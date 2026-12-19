@@ -1589,6 +1589,9 @@ def test_production_release_credential_scope() -> None:
            and "            .github/ios-app-store" in workflow, "checkout includes the approval from main")
     _check("run-name: cmux iOS ${{ inputs.version }} (${{ inputs.build_number }}) at ${{ inputs.sha }}" in workflow,
            "the release owner can identify a run by version, build and source")
+    _check("ALLOW_PROTECTED_SIGNER: ${{ inputs.allow_protected_signer }}" in step
+           and "default: false" in workflow.split("      allow_protected_signer:", 1)[1].split("concurrency:", 1)[0],
+           "protected signer requires explicit dispatch opt-in")
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         trusted = root / ".workflow-src"
@@ -1614,6 +1617,7 @@ def test_production_release_credential_scope() -> None:
         (root / relative).parent.mkdir(parents=True)
         (root / relative).write_text(expected)
         release = dict(SHA=source, VERSION=version, FINAL_BUILD_NUMBER=build, GITHUB_SHA=approved,
+                       ALLOW_PROTECTED_SIGNER="true", GITHUB_RUN_ATTEMPT="1",
                        ASC_API_KEY_ID="EXAMPLE123", ASC_API_ISSUER_ID="94d76068-119d-45cd-8700-86eb7a1a6235",
                        ASC_API_KEY_P8_BASE64="fixture", PATH=os.environ["PATH"])
         for change, allowed in [({}, True), ({"SHA": "b" * 40}, False), ({"VERSION": "1.2.4"}, False),
@@ -1621,10 +1625,47 @@ def test_production_release_credential_scope() -> None:
                                 ({"GITHUB_SHA": extra}, False), ({"GITHUB_SHA": "0" * 40}, False),
                                 ({"ASC_API_KEY_ID": ""}, False), ({"ASC_API_KEY_ID": "../invalid"}, False),
                                 ({"ASC_API_ISSUER_ID": "wrong"}, False), ({"ASC_API_KEY_P8_BASE64": ""}, False),
-                                ({"ASC_API_KEY_ID": "RUML2V4CW7", "GITHUB_SHA": current}, True),
+                                ({"ALLOW_PROTECTED_SIGNER": "false"}, False), ({"GITHUB_RUN_ATTEMPT": "2"}, False),
+                                ({"ASC_API_KEY_ID": "RUML2V4CW7", "GITHUB_SHA": current,
+                                  "ALLOW_PROTECTED_SIGNER": "false"}, True),
                                 ({"ASC_API_KEY_ID": "RUML2V4CW7", "ASC_API_ISSUER_ID": "wrong"}, False)]:
             result = subprocess.run(["bash", "-c", guard], env={**release, **change}, cwd=root, capture_output=True)
             _check((result.returncode == 0) == allowed, f"release credential scope for {list(change)}")
+
+
+def test_production_dispatch_replay() -> None:
+    from unittest.mock import patch
+    from io import BytesIO
+
+    workflow = (ROOT / ".github" / "workflows" / "ios-app-store.yml").read_text(encoding="utf-8")
+    step = workflow.split("      - name: Check for an earlier protected build", 1)[1].split("      - name:", 1)[0]
+    _check("if: inputs.allow_protected_signer" in step and "actions: read" in workflow,
+           "protected signers check earlier dispatches before archiving")
+    script = textwrap.dedent(step.split("<<'PYTHON'", 1)[1].rsplit("PYTHON", 1)[0])
+    build = "20261219000123"
+    dispatch = dict(id=123, display_title=f"cmux iOS 1.2.3 ({build}) at {'a' * 40}")
+    other = dict(id=45, display_title="unrelated")
+    full = [dispatch] + [dict(other, id=i) for i in range(200, 299)]
+    pages = [([(2, [dispatch, other])], True), ([(0, [])], False), ([(1, [other])], False),
+             ([(2, [dispatch, dict(dispatch, id=122)])], False),
+             ([(101, full), (101, [dict(dispatch, id=122)])], False),
+             ([(101, full), (101, [other])], True),
+             ([(2, [dispatch])], False),
+             ([(101, full), (101, [])], False),
+             ([(101, full), (101, [full[1]])], False),
+             ([(101, full), (102, [other, dict(other, id=46)])], False)]
+    for groups, expected in pages:
+        replies = [BytesIO(json.dumps({"workflow_runs": rows, "total_count": count}).encode())
+                   for count, rows in groups]
+        with patch.dict(os.environ, GH_TOKEN="fixture", GITHUB_RUN_ID="123", BUILD_NUMBER=build), \
+                patch("urllib.request.urlopen", side_effect=replies) as fetch:
+            try:
+                exec(script, {})
+                allowed = True
+            except SystemExit:
+                allowed = False
+        _check(allowed == expected and fetch.call_count == len(groups),
+               f"protected signer checks current dispatch uniqueness across {groups[0][0]} runs")
 
 
 def test_production_dispatch_inputs() -> None:
@@ -2398,6 +2439,7 @@ def main() -> None:
         test_official_testflight_workflow_publishes_generated_notes()
         test_production_release_credential_scope()
         test_production_dispatch_inputs()
+        test_production_dispatch_replay()
         test_production_archive_identity(tmp)
         test_production_workflow_refuses_the_classic_app()
         test_upload_appstore_refuses_classic_upload_without_override(tmp / "upload-refuse-test", fakebin)
