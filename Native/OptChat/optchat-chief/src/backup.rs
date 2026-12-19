@@ -79,7 +79,11 @@ pub struct BackupConfig {
 /// `cli/chief/home.rs`): like a tagged home, its remote backup stays off
 /// unless configured, so dogfood tags and second identities make no
 /// repositories. NIGHTLY's shared home is `~/.cmux/chief/<account>`.
-fn is_dev_build_home(home: &Path) -> bool {
+fn local_by_default(home: &Path) -> bool {
+    let parent = home.parent().and_then(Path::file_name);
+    if parent.is_some_and(|name| name == "tags" || name == "isolated") {
+        return true;
+    }
     home.file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|name| {
@@ -106,12 +110,14 @@ impl BackupConfig {
         let remote = crate::cli::env("OPTCHAT_BACKUP_REMOTE")
             .and_then(|v| on_off(&v))
             .or(settings);
-        let tagged = paths
+        // Named Chiefs live under <app home>/c/<id> (chief_brains::brain_home).
+        // Inherit only the default, never another Chief's settings or destination.
+        let owner = paths
             .home
             .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|n| n == "tags" || n == "isolated")
-            || is_dev_build_home(&paths.home);
+            .filter(|dir| dir.file_name().is_some_and(|n| n == "c"))
+            .and_then(Path::parent);
+        let tagged = local_by_default(&paths.home) || owner.is_some_and(local_by_default);
         BackupConfig {
             remote,
             tagged,
