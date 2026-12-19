@@ -15,8 +15,8 @@ extension SidebarDocument {
     /// `daemon`'s sections in the document's order, or nil when the document is not shown.
     func sections(of daemon: DaemonService, room: ProfileID, machines: MachineRegistry) -> [CmuxNextDaemon.SidebarSection]? {
         guard let shown = store?.shown, let session = daemon.store.registryID else { return nil }
-        return docSections.sections(shown, session: session, workspaces: WindowProfiles.workspaces(of: daemon, in: room, machines: machines),
-                                    room: self.room(room.rawValue), spaces: spaces, unplacedOrder: { PersonalSidebar.personalOrder($0, of: daemon, machines: machines, doc: self) })
+        return docSections.sections(shown, session: session, workspaces: WindowProfiles.workspaces(of: daemon, in: room, machines: machines, identities: identities?.observed()),
+                                    room: self.room(room.rawValue), spaces: spaces, identities: identities, unplacedOrder: { PersonalSidebar.personalOrder($0, of: daemon, machines: machines, doc: self) })
     }
 
     /// Builds this app's store and follows its home daemon; once per app (`AppServices.sidebarLayout`'s first read).
