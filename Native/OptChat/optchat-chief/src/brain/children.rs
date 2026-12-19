@@ -408,7 +408,8 @@ impl Brain {
                     .recovery_session(&orphan.session)
                     .map(|s| s.map(|s| s.status))
             };
-            let idle = matches!(status, Ok(Some(SessionStatus::Idle)))
+            let idle_session = matches!(status, Ok(Some(SessionStatus::Idle)));
+            let idle = idle_session
                 && self.state.resumes.is_empty()
                 && !self.state.moved_reports.contains_key(&orphan.session);
             let misses = self.idle_misses.remove(&orphan.session).unwrap_or(0);
@@ -486,6 +487,20 @@ impl Brain {
                         self.state.moved_reports.remove(&orphan.session);
                     }
                     (self.log)(&format!("folded orphan turn session {}", orphan.session))
+                }
+                // On an old daemon, an idle turn whose history was
+                // fully committed needs only cleanup. Keep it protected
+                // from the reaper until a later capable link can close
+                // it, without blocking the resume or polling forever.
+                Ok(crate::turn::Adoption::Deferred) if idle_session => {
+                    self.idle_misses.insert(orphan.session.clone(), 2);
+                    self.state.orphan_replies.remove(&orphan.session);
+                    self.state.orphans.push(orphan);
+                }
+                Ok(crate::turn::Adoption::Deferred) => {
+                    self.orphan_retry =
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                    self.state.orphans.push(orphan);
                 }
                 Err(e) if e.contains("no session matches") => {
                     (self.log)(&format!(

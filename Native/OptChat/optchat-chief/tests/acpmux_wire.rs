@@ -197,6 +197,16 @@ fn serve_with_history(
                                 );
                             }
                         }
+                        "initialize" if unknown.contains(&"text-only") => {
+                            send(reply(
+                                json!({"_meta":{"acpmux":{"features":["stopIfIdle","cancelTextAtRevision"]}}}),
+                            ));
+                        }
+                        "session/cancel" if unknown.contains(&"text-only") => {
+                            send(
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32030,"message":"revision moved"}}),
+                            );
+                        }
                         "initialize" if unknown.contains(&"guarded-close") => {
                             send(reply(
                                 json!({"_meta":{"acpmux":{"features":["stopIfIdle"]}}}),
@@ -2770,30 +2780,34 @@ fn a_final_gap_on_a_live_socket_does_not_erase_the_receipt() {
 
 #[test]
 fn an_unconfirmed_receipt_on_an_open_daemon_does_not_purge_a_live_command() {
-    let dir = tempfile::tempdir().unwrap();
-    let agents = common::FakeAgents::new(Box::new(|_, _| {
-        let mut events = turn_events("exit-gap");
-        streamed_exit(&mut events);
-        events.truncate(6);
-        events
-    }));
-    let chat = common::open_chat(&dir.path().join("chat"));
-    agents.inner.lock().unwrap().answer_error = Some(optchat_chief::acpmux::UNCONFIRMED.into());
-    let outcome = turn::run(
-        &*agents,
-        &chat,
-        &paged_start(dir.path(), "open-unconfirmed"),
-        &Interrupt::new(),
-        &|_| {},
-        &|_, _| {},
-        &optchat_chief::trace::Trace::off(),
-    );
-    assert!(
-        agents.inner.lock().unwrap().ended.is_empty(),
-        "killed an unresolved command"
-    );
-    assert!(outcome.no_replay && outcome.orphan.is_some());
-    assert!(chat.state("fold-terminal/s1").unwrap().is_some());
+    for count in [6, 5, 4] {
+        let dir = tempfile::tempdir().unwrap();
+        let agents = common::FakeAgents::new(Box::new(move |_, _| {
+            let mut events = turn_events("exit-gap");
+            streamed_exit(&mut events);
+            events.truncate(count);
+            events
+        }));
+        let chat = common::open_chat(&dir.path().join("chat"));
+        agents.inner.lock().unwrap().answer_error = Some(optchat_chief::acpmux::UNCONFIRMED.into());
+        let outcome = turn::run(
+            &*agents,
+            &chat,
+            &paged_start(dir.path(), "open-unconfirmed"),
+            &Interrupt::new(),
+            &|_| {},
+            &move |_, _| {},
+            &optchat_chief::trace::Trace::off(),
+        );
+        assert!(
+            agents.inner.lock().unwrap().ended.is_empty(),
+            "killed an unresolved command"
+        );
+        assert!(outcome.no_replay && outcome.orphan.is_some());
+        if count == 6 {
+            assert!(chat.state("fold-terminal/s1").unwrap().is_some());
+        }
+    }
 }
 
 #[test]
@@ -2831,4 +2845,39 @@ fn an_adopted_session_on_an_older_daemon_must_not_receive_a_blind_purge() {
             .all(|r| r["method"] != "_acpmux/kill")
     );
     assert_eq!(chat.message(2).unwrap().1, "receipt QZ-318");
+}
+
+#[test]
+fn an_adopted_text_interrupt_never_falls_back_to_a_plain_cancel() {
+    for (features, enabled) in [
+        (&["text-only"][..], true),
+        (&["guarded-close"][..], false),
+        (&[][..], false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("link.sock");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        serve_with(
+            UnixListener::bind(&socket).unwrap(),
+            calls.clone(),
+            false,
+            features,
+        );
+        let port = Acpmux::new(socket, None, Vec::new());
+        connect(&port);
+        port.interrupt_text("adopted", 874).unwrap();
+        let calls = calls.lock().unwrap();
+        let cancels: Vec<_> = calls
+            .iter()
+            .filter(|c| c["method"] == "session/cancel")
+            .collect();
+        assert_eq!(cancels.len(), usize::from(enabled));
+        if let Some(req) = cancels.first() {
+            assert_eq!(
+                req["params"],
+                json!({"sessionId":"adopted","_meta":{"acpmux":{"ifTextAtRevision":874}}})
+            );
+        }
+        assert!(!calls.iter().any(|c| c["method"] == "_acpmux/kill"));
+    }
 }

@@ -591,6 +591,7 @@ pub struct Agents {
     /// purge: an unreadable chat "may be a fork").
     pub end_error: Option<String>,
     pub conditional_busy: bool,
+    pub legacy_close: bool,
     pub before_second_read: Option<(String, usize, Vec<Value>)>,
     /// Each session's system prompt when it started: the text its preset
     /// carried (acpmux `systemPrompt`), None without one.
@@ -1142,9 +1143,43 @@ impl AgentPort for FakeAgents {
             .collect())
     }
 
+    fn interrupt_text(&self, session: &str, revision: u64) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.legacy_close
+            && !inner.conditional_busy
+            && inner
+                .events
+                .get(session)
+                .and_then(|events| events.last())
+                .map_or(0, |e| e.seq)
+                == revision
+            && inner
+                .session_status
+                .get(session)
+                .map_or_else(|| !inner.turn_over.contains(session), |s| s == "running")
+        {
+            inner.cancels.push(session.to_owned());
+            inner
+                .session_status
+                .insert(session.to_owned(), "idle".into());
+        }
+        Ok(())
+    }
+
     fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {
-        if self.inner.lock().unwrap().conditional_busy {
-            return Ok(false);
+        {
+            let inner = self.inner.lock().unwrap();
+            if inner.legacy_close {
+                return Err("conditional session close unavailable".into());
+            }
+            if inner.conditional_busy
+                || inner
+                    .session_status
+                    .get(session)
+                    .is_some_and(|s| matches!(s.as_str(), "running" | "waiting" | "starting"))
+            {
+                return Ok(false);
+            }
         }
         if self
             .inner

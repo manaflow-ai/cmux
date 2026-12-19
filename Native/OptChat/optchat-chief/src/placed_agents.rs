@@ -263,6 +263,10 @@ impl AgentPort for PlacedPort {
     fn end_session(&self, session: &str) -> Result<(), String> {
         self.port(session).end_session(session)
     }
+    fn interrupt_text(&self, session: &str, revision: u64) -> Result<(), String> {
+        self.port(session).interrupt_text(session, revision)
+    }
+
     fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {
         self.port(session).end_moved_if_idle(session, after)
     }

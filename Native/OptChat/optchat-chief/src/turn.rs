@@ -1092,6 +1092,7 @@ pub fn run_with_drafts(
     // `turn_end`): the session is not kept.
     let mut answer_failed = false;
     let mut unconfirmed = false;
+    let mut timed_out = false;
     let mut acknowledged_cancel = false;
     let mut usage_limit = None;
     let mut recorded_failure = false;
@@ -1254,6 +1255,7 @@ pub fn run_with_drafts(
             && idle_at.is_some_and(|at| Instant::now() >= at)
             && deadline.is_none_or(|by| Instant::now() < by)
         {
+            timed_out = true;
             let cancelled = agents.cancel(&session);
             let fetched = fetch(&mut fold);
             // An idle retry gets a fresh prompt id. Never issue it after
@@ -1299,6 +1301,7 @@ pub fn run_with_drafts(
                     if answer_by.is_some_and(|by| Instant::now() >= by)
                         || carry_by.is_some_and(|by| Instant::now() >= by) =>
                 {
+                    timed_out = true;
                     TurnSignal::Done(Err(crate::acpmux::UNCONFIRMED.into()))
                 }
                 Err(RecvTimeoutError::Timeout) if deadline.is_none_or(|d| Instant::now() < d) => {
@@ -1630,11 +1633,18 @@ pub fn run_with_drafts(
     // Keep both a preview and its replay cursor until the daemon
     // confirms close. An exit arriving after a failed close supersedes
     // the preview. A crash after close still publishes it exactly once.
-    if unconfirmed
-        && !interrupt.ends_session()
-        && orphan.is_none()
-        && (fold.tool_running() || fold.terminal_after().is_some())
-    {
+    // finish() seals the local fold. It says nothing about whether
+    // the agent has started a command or even sent its first byte.
+    if unconfirmed && !interrupt.ends_session() && orphan.is_none() {
+        // The idle watchdog or receipt deadline has already expired.
+        // Give a silent text turn the same guarded interruption as an
+        // adopted correction. Never cancel an unseen command to make
+        // the recovery queue progress.
+        if timed_out && !fold.saw_tool() && missing_page.get().is_none() && !fold.expects_carry() {
+            if let Err(e) = agents.interrupt_text(&session, fold.seq()) {
+                log(&format!("retiring expired text turn: {e}"))
+            }
+        }
         // An unadopted host can still be executing this command even
         // though the replacement daemon has the earlier log pages.
         orphan = Some(Orphan {

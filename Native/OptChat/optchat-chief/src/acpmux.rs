@@ -269,6 +269,8 @@ pub enum AgentEvent {
 /// The wait for a steer's answer (`AgentPort::start_steer`).
 pub type SteerWait = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
+pub(crate) const NO_CONDITIONAL_CLOSE: &str = "conditional session close unavailable";
+
 /// The acpmux operations the Chief needs. Implemented over the socket here
 /// and by in-process fakes in tests.
 pub trait AgentPort: Send + Sync {
@@ -364,7 +366,12 @@ pub trait AgentPort: Send + Sync {
     /// have reached the outbox. False means the session moved or is
     /// still busy. Ports without this guard must not issue a blind kill.
     fn end_moved_if_idle(&self, _session: &str, _after: u64) -> Result<bool, String> {
-        Err("conditional session close unavailable".into())
+        Err(NO_CONDITIONAL_CLOSE.into())
+    }
+    /// Ask to stop generation only if the exact folded revision is
+    /// still text-only. A different or older daemon never gets a Stop.
+    fn interrupt_text(&self, _session: &str, _revision: u64) -> Result<(), String> {
+        Ok(())
     }
     /// A session's id by name.
     fn find(&self, name: &str) -> Result<Option<String>, String>;
@@ -645,6 +652,7 @@ impl Drop for Receipt {
 struct ActiveClient {
     rpc: Arc<RpcClient>,
     stop_if_idle: bool,
+    interrupt_text: bool,
     resume: bool,
     listening: std::collections::HashSet<String>,
 }
@@ -1080,15 +1088,16 @@ impl Acpmux {
                 list,
                 builtin_presets(&init),
                 has_feature(&init, "stopIfIdle"),
+                has_feature(&init, "cancelTextAtRevision"),
                 has_feature(&init, "sessionResume"),
             ))
         })();
         match result {
-            Ok((list, builtins, stop_if_idle, resume)) => {
+            Ok((list, builtins, stop_if_idle, interrupt_text, resume)) => {
                 self.builtins
                     .store(builtins, std::sync::atomic::Ordering::SeqCst);
                 self.install_presets(&client, log, builtins, None);
-                self.link_up(client, stop_if_idle, resume);
+                self.link_up(client, stop_if_idle, interrupt_text, resume);
                 log(&format!("acpmux connected at {}", self.socket.display()));
                 sink(AgentEvent::Up(list));
                 Ok(closed_rx)
@@ -1971,6 +1980,30 @@ impl AgentPort for Acpmux {
             .map_err(|e| format!("kill: {e}"))
     }
 
+    fn interrupt_text(&self, session: &str, revision: u64) -> Result<(), String> {
+        let client = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|link| link.stop_if_idle && link.interrupt_text)
+            .map(|link| link.rpc.clone());
+        let Some(client) = client else { return Ok(()) };
+        // Never forward a guarded interrupt to a connection other
+        // than the one that negotiated both conditions.
+        match client.request_within(
+            "session/cancel",
+            json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":revision}}}),
+            Duration::from_secs(2),
+        ) {
+            Ok(_)
+            | Err(RpcError::Remote {
+                code: Some(-32030), ..
+            }) => Ok(()),
+            Err(e) => Err(format!("interrupting text generation: {e}")),
+        }
+    }
+
     fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {
         let (client, supported) = self
             .client
@@ -1982,7 +2015,7 @@ impl AgentPort for Acpmux {
         // An older daemon silently ignores ifIdle. Do not send it
         // a destructive request even after an apparently clean read.
         if !supported {
-            return Err("conditional session close unavailable".into());
+            return Err(NO_CONDITIONAL_CLOSE.into());
         }
         match client.request_within(
             "_acpmux/kill",

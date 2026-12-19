@@ -131,13 +131,27 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
             }
         }
     }
+    // A correction can have been accepted while its neighbour still
+    // lacks a receipt. It belongs to this turn even if record_turn_input
+    // couldn't commit the batch before the restart.
+    let mut adopted_answers = turn.answers.clone();
+    super::turns::add_answers(
+        &mut adopted_answers,
+        turn.pending_steer
+            .iter()
+            .filter(|(seq, _)| turn.confirmed_steer.contains_key(seq))
+            .map(|(_, id)| id.clone())
+            .collect(),
+    );
     // Messages in the log stay there and are not logged again (section 7);
     // the turn runs again on the resume note and answers them once.
     if turn.owner_stopped {
         // The stop may have committed just before the worker exited. Do
         // not reconstruct a resume or let the reply watchdog restart it.
-        state.awaiting.retain(|a| !turn.answers.contains(&a.id));
-        state.carry_answers.retain(|id| !turn.answers.contains(id));
+        state.awaiting.retain(|a| !adopted_answers.contains(&a.id));
+        state
+            .carry_answers
+            .retain(|id| !adopted_answers.contains(id));
     } else if !turn.pending_steer.is_empty()
         && let Some(conversation) = &turn.conversation
     {
@@ -243,7 +257,7 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 state.orphan_replies.insert(
                     session.clone(),
                     crate::state::AdoptedReply {
-                        answers: turn.answers.clone(),
+                        answers: adopted_answers,
                         requires_approval,
                     },
                 );

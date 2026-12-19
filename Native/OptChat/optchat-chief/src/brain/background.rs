@@ -149,9 +149,13 @@ impl Reports {
         }
         if let Some(tool) = cause["origin"].as_str().filter(|v| !v.is_empty()) {
             notified.insert(tool.to_owned());
-        } else if notified.is_empty() {
-            // Older translators do not name a tool. Only consume
-            // calls already known to have exited.
+        } else if notified.is_empty()
+            && self.pending.len() == 1
+            && (cause.is_null() || cause["kind"] == "shell")
+        {
+            // A legacy shell result can identify the sole pending
+            // call by exclusion. A subagent's report or one ambiguous
+            // notification must never retire a group of exited jobs.
             notified.extend(self.pending.difference(&self.running).cloned());
         }
         let mut acknowledged = self.seen.is_empty();

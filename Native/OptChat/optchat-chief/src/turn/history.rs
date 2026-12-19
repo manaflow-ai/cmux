@@ -140,12 +140,14 @@ pub fn adopt_orphan(
 ) -> Result<(), String> {
     match adopt_with_reports(agents, chat, orphan, None, false, log)? {
         Adoption::Done(_) => Ok(()),
+        Adoption::Deferred => Err(crate::acpmux::NO_CONDITIONAL_CLOSE.into()),
         Adoption::Running => Err("adopted session is still active".into()),
     }
 }
 
 pub(crate) enum Adoption {
     Done(Option<u64>),
+    Deferred,
     Running,
 }
 
@@ -213,11 +215,20 @@ pub(crate) fn adopt_with_reports(
             // cursor together, before starting the first history read.
             return Ok(Adoption::Done(Some(after)));
         }
+        // An idle-only close necessarily refuses a text turn too.
+        // Only the daemon can fence a correction against a command
+        // starting after our last read. Always re-check at close.
+        if was_running {
+            agents.interrupt_text(&orphan.session, revision)?;
+        }
         // The daemon holds the admission locks while checking both
         // revision and idleness. Status alone can be stale until a
         // live host has been adopted and all events have arrived.
-        if !agents.end_moved_if_idle(&orphan.session, revision)? {
-            return Ok(Adoption::Running);
+        match agents.end_moved_if_idle(&orphan.session, revision) {
+            Ok(true) => {}
+            Ok(false) => return Ok(Adoption::Running),
+            Err(e) if e == crate::acpmux::NO_CONDITIONAL_CLOSE => return Ok(Adoption::Deferred),
+            Err(e) => return Err(e),
         }
     } else if let Err(e) = agents.end_session(&orphan.session)
         && !e.contains("no session matches")

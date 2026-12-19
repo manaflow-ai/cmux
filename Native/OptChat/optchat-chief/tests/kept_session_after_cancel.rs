@@ -1036,6 +1036,24 @@ fn a_moved_report_is_not_superseded_by_a_scheduled_wake_or_an_unrelated_shell() 
     assert!(h.agents.inner.lock().unwrap().ended.is_empty());
     reported(&mut h, "An unrelated shell.");
     moved_process(&h, "one", "exited");
+    moved_process(&h, "two", "exited");
+    for (kind, text) in [
+        ("subagent", "A subagent finished."),
+        ("shell", "Ambiguous completion."),
+    ] {
+        report(
+            &h,
+            "task_notification",
+            serde_json::json!({"kind":kind,"weight":"result","status":"completed"}),
+            text,
+        );
+        report_ended(&mut h);
+        reported(&mut h, text);
+        assert!(
+            h.agents.inner.lock().unwrap().ended.is_empty(),
+            "early close on {kind}"
+        );
+    }
     report(
         &h,
         "task_notification",
@@ -1045,7 +1063,6 @@ fn a_moved_report_is_not_superseded_by_a_scheduled_wake_or_an_unrelated_shell() 
     report_ended(&mut h);
     reported(&mut h, "First shell finished.");
     assert!(h.agents.inner.lock().unwrap().ended.is_empty());
-    moved_process(&h, "two", "exited");
     report(
         &h,
         "task_notification",

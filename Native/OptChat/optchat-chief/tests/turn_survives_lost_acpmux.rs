@@ -1491,3 +1491,36 @@ fn an_adopted_session_marked_idle_does_not_kill_a_live_unadopted_host() {
     assert!(h.brain.state().orphans.is_empty());
     assert!(h.agents.inner.lock().unwrap().ended.contains(&session));
 }
+
+#[test]
+fn an_adopted_legacy_idle_session_must_not_deadlock_an_owner_resume() {
+    let mut h = Harness::new(cut_first_script());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "read the note");
+    h.step_to_prompts(1);
+    let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.agents.inner.lock().unwrap().lose = true;
+    h.agents.hold(false);
+    h.agents.release();
+    drain(&mut h, Duration::from_millis(400));
+    assert!(!h.brain.state().resumes.is_empty());
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.session_status.insert(session.clone(), "idle".into());
+        a.legacy_close = true;
+    }
+    h.connect();
+    h.say("user_local", "continue please");
+    drain(&mut h, Duration::from_millis(600));
+    {
+        let a = h.agents.inner.lock().unwrap();
+        assert!(!a.ended.contains(&session));
+        assert_eq!(a.prompts.len(), 2, "a retired session held Home");
+    }
+    h.agents.inner.lock().unwrap().legacy_close = false;
+    h.connect();
+    h.settle_posts();
+    assert!(h.agents.inner.lock().unwrap().ended.contains(&session));
+}

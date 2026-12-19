@@ -1092,7 +1092,7 @@ fn restart_during_a_receipt_gap_resumes_only_the_confirmed_correction() {
         };
         h.brain.step(Input::Steered { id, result: Ok(()) });
         let (tx, _rx) = std::sync::mpsc::channel();
-        let restored = Brain::new(
+        let mut restored = Brain::new(
             h.chat.clone(),
             h.agents.clone(),
             settings(h.dir.path()),
@@ -1116,6 +1116,31 @@ fn restart_during_a_receipt_gap_resumes_only_the_confirmed_correction() {
                 .count(),
             1
         );
+        let session = state.orphans[0].session.clone();
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .session_status
+            .insert(session.clone(), "running".into());
+        restored.step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
+            Vec::new(),
+        )));
+        assert_eq!(restored.state().orphans.len(), 1);
+        let (reply, answer) = std::sync::mpsc::channel();
+        restored.step(Input::Stop { reply });
+        assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+        assert!(
+            restored
+                .state()
+                .awaiting
+                .iter()
+                .all(|m| m.id != confirmed.id),
+            "watchdog retained stopped correction"
+        );
+        assert!(!restored.state().carry_answers.contains(&confirmed.id));
+        restored.fire_reply_checks_at(u64::MAX / 2);
+        assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
     }
 }
 
