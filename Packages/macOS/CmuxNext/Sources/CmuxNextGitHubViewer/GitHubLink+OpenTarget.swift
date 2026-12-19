@@ -1,6 +1,6 @@
 public import Foundation
 public import CmuxNextSettings
-import CmuxNextDesign
+import CmuxNextDesignTokens
 
 /// Where a pull request link clicked in an agent chat opens (Leo, 2026-11-07: "you should be able
 /// to have an option to, like, default open in normal GitHub.com if you want, optionally"): its

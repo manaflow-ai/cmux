@@ -1,4 +1,4 @@
-public import CmuxNextDesign
+public import CmuxNextDesignTokens
 import CmuxNextPages
 
 /// The GitHub page's kill switch (Debug Settings `links.githubNativeViewer`). On: a pull request
