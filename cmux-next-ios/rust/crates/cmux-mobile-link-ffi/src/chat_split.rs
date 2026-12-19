@@ -88,10 +88,10 @@ async fn read(mut receiver: ChannelReceiver, inbound: mpsc::Sender<Inbound>, zst
         match receiver.recv().await {
             Some(ChannelEvent::Data(bytes)) => {
                 let Some(reader) = stream.as_mut() else {
-                    if let Some(message) = joiner.push(&bytes) {
-                        if inbound.send(Inbound::Message(message)).await.is_err() {
-                            return ("closed".into(), String::new());
-                        }
+                    if let Some(message) = joiner.push(&bytes)
+                        && inbound.send(Inbound::Message(message)).await.is_err()
+                    {
+                        return ("closed".into(), String::new());
                     }
                     continue;
                 };
@@ -113,10 +113,10 @@ async fn read(mut receiver: ChannelReceiver, inbound: mpsc::Sender<Inbound>, zst
                     };
                     let message =
                         if reader.chose_stream() == Some(true) { Some(item) } else { joiner.push(&item) };
-                    if let Some(message) = message {
-                        if inbound.send(Inbound::Message(message)).await.is_err() {
-                            return ("closed".into(), String::new());
-                        }
+                    if let Some(message) = message
+                        && inbound.send(Inbound::Message(message)).await.is_err()
+                    {
+                        return ("closed".into(), String::new());
                     }
                 }
             }
