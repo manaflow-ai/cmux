@@ -317,6 +317,25 @@ describe("the file header", () => {
     expect(toggles()).toBe(1);
   });
 
+  test("no control of the bar sits inside a button role, and the caret is the keyboard toggle", async () => {
+    // WebKit makes a role="button"'s children presentational: with the whole bar a role="button", the "More
+    // actions for" menu, Viewed and the name were missing from the accessibility tree (VoiceOver, and the
+    // feature-flow walk's open-in-editor: "0 elements match AXButton 'More actions for'").
+    const { toggles } = await render({ name: "src/upload.ts", type: "change" });
+    const bar = host.querySelector<HTMLElement>(".file-header")!;
+    expect(bar.getAttribute("role")).toBeNull();
+    for (const control of bar.querySelectorAll("button, [role]")) {
+      expect(control.parentElement?.closest("button, [role='button']")).toBeNull();
+    }
+    expect(host.querySelector(".file-header-menu-button")?.getAttribute("aria-label")).toBe(
+      "More actions for upload.ts",
+    );
+    const caret = host.querySelector<HTMLButtonElement>("button.file-header-caret")!;
+    expect(caret.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => caret.click());
+    expect(toggles()).toBe(1);
+  });
+
   test("a drag over the name selects it and opens nothing", async () => {
     const { opened } = await render({ name: "src/upload.ts", type: "change" });
     const button = nameButton()!;
