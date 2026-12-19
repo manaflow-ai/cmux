@@ -122,6 +122,8 @@ const FLING_SPEED = 12;
 const FLING_MOVES = 3;
 // motion: allow a gesture rest timer, not an animation step.
 const FLING_REST_MS = 120;
+/// A render counter's next value (`setListMoves`).
+const bump = (count: number) => count + 1;
 /// Whether `node` holds focus from a navigation key, not a click; still true after a pointer move
 /// removes its ring (focusCameFromKey).
 function keyboardFocused(node: HTMLElement): boolean {
@@ -578,10 +580,20 @@ function ThreadMinimapView({
   const [, setBandMoves] = useState(0);
   // Read at mount too, so the ticks' entrance (threadMinimap.css) does not run under the app's gate.
   const [reduce, setReduce] = useState(reducedMotion);
-  const [listTop, setListTop] = useState(0);
+  /// Renders the list at its offset (`listOffset`). A count, not the offset: a scroll that changes nothing drawn commits nothing (the list's onScroll), so the last committed offset can't tell whether a later move needs a render.
+  const [, setListMoves] = useState(0);
   /// The list's offset as last set by the rail or its scroll event, so a commit needs no layout read
   /// (reading `scrollTop` after a commit lays out the whole transcript).
   const listOffset = useRef(0);
+  const listTop = listOffset.current;
+  /// The frame a list scroll's commit waits for (the list's onScroll); 0 when none.
+  const listFrame = useRef(0);
+  useEffect(
+    () => () => {
+      if (listFrame.current) cancelAnimationFrame(listFrame.current);
+    },
+    [],
+  );
   /// A wheel over the rail means browsing its history: keep that offset until a tick click returns to
   /// the transcript; transcript scrolling must not snap the rail. Held per session, since the
   /// transcript is reused across chats.
@@ -1439,7 +1451,7 @@ function ThreadMinimapView({
           listOffset.current = next;
           moved -= next - scrolled;
           scrolled = next;
-          setListTop(next);
+          setListMoves(bump);
         }
         // Where a glide still under way has the rail now.
         let from = 0;
@@ -1500,7 +1512,8 @@ function ThreadMinimapView({
   /// on the rail, or a key focuses a tick past the list's end and the browser scrolls the list to it),
   /// no pointerenter comes, so the magnified row would stay the old one while another sits under the
   /// pointer. The hovered row becomes the one under it now. A scrub sets its own row from its pointer.
-  const followPointer = useCallback(
+  /// The row now under a still pointer, if the list moved another row under it; else undefined.
+  const pointerMoved = useCallback(
     (node: HTMLElement): number | undefined => {
       const over = live.current.hovered;
       const y = pointerY.current;
@@ -1508,12 +1521,19 @@ function ThreadMinimapView({
       if (over === undefined || y === undefined || count === 0 || scrub.current?.moved) return undefined;
       const under = Math.floor((y - listOrigin(node)) / rowPitch);
       const index = Math.max(0, Math.min(count - 1, under));
-      if (index === over) return undefined;
+      return index === over ? undefined : index;
+    },
+    [rowPitch],
+  );
+  const followPointer = useCallback(
+    (node: HTMLElement): number | undefined => {
+      const index = pointerMoved(node);
+      if (index === undefined) return undefined;
       setHovered(index);
       setCardRow(index);
       return index;
     },
-    [rowPitch],
+    [pointerMoved],
   );
   /// The band's last move and how many fast moves ran into it (FLING_SPEED): a fling.
   const bandMotion = useRef<
@@ -1568,7 +1588,7 @@ function ThreadMinimapView({
       railBrowsing.current = undefined;
       if (listOffset.current === 0) return;
       listOffset.current = 0;
-      setListTop(0);
+      setListMoves(bump);
       return;
     }
     // A list that no longer overflows (another chat, fewer prompts) starts at its top again.
@@ -1579,7 +1599,7 @@ function ThreadMinimapView({
       node.scrollTop = 0;
       dropListOrigin(node);
       listOffset.current = 0;
-      setListTop(0);
+      setListMoves(bump);
       return;
     }
     // The commit that added older turns placed the list itself, around the band.
@@ -1625,7 +1645,7 @@ function ThreadMinimapView({
       dropListOrigin(node);
       // railScrollTop keeps it inside the list's room, so the list takes it as is.
       listOffset.current = next;
-      setListTop(next);
+      setListMoves(bump);
       followPointer(node);
     };
     // Place in the next frame's callback, before paint, never in the commit. A chat switch or rail click mounts new rows in the commit, so an offset write there was the first forced style/layout of the whole new chat, repeated by the transcript's anchor pass (bench/settled-page.bench.ts chat_switch: 45 ms of a 190 ms switch; rail clicks paid it on every commit while pages arrive, bench/chat-fast-scroll.bench.ts rail_click_paint). By the frame the page is laid out once and the write only moves the list; a commit moving the band again replaces the pending place. With no frames (DOM test env) the commit places it. Under a relaunch's chat copy (chatSnapshot/live.ts) it also places in the commit: the swap waits for the live rail to match the copy's, and waiting a frame held every relaunch (bench/first-load-after-restart.bench.ts).
@@ -1835,6 +1855,41 @@ function ThreadMinimapView({
   const cardMarked = cardTurn ? marks.has(cardTurn) : false;
   /// The card centers on its row and stays inside the view (PreviewCard `place`).
   const cardCenter = cardRow === undefined ? 0 : railTop + cardRow * rowPitch + rowPitch / 2 - listTop;
+  /// Whether the list at `offset` draws anything other than this render drew at `listTop`: the drawn rows (row-quantized), an edge fade turning on or off, the card (its center moves with every px), or another row under a still pointer. The fades' depth is continuous and the list's scroll writes it itself (`writeFadeReach`).
+  const listRedraws = (node: HTMLElement, offset: number) => {
+    if (showCard) return true;
+    const was = tickRanges(ticks.length, listTop, height, [], rowPitch)[0];
+    const now = tickRanges(ticks.length, offset, height, [], rowPitch)[0];
+    if (was?.[0] !== now?.[0] || was?.[1] !== now?.[1]) return true;
+    const browsingNow = railBrowsing.current !== undefined && railBrowsing.current.sessionId === sessionId;
+    const next = railFades(
+      browsingNow ? undefined : { first: keptFirst, last: keptLast },
+      turns.length,
+      height,
+      offset,
+      rowPitch,
+    );
+    if (next.top !== fades.top || next.bottom !== fades.bottom) return true;
+    return pointerMoved(node) !== undefined;
+  };
+  const writeFadeReach = (node: HTMLElement, offset: number) => {
+    const reach = railFadeReach(turns.length, height, offset, rowPitch);
+    node.style.setProperty("--acpmux-minimap-fade-top-reach", String(reach.top));
+    node.style.setProperty("--acpmux-minimap-fade-bottom-reach", String(reach.bottom));
+  };
+  /// Renders the list at its offset and moves the row under a still pointer with it, before paint.
+  const commitListMove = () => {
+    listFrame.current = 0;
+    const node = list.current;
+    if (!node) return;
+    let followed: number | undefined;
+    flushSync(() => {
+      setListMoves(bump);
+      followed = followPointer(node);
+    });
+    // Ticks moved under a still pointer: the wave follows to the row now under it.
+    if (followed !== undefined) wave?.followRow(followed);
+  };
   return (
     <div
       className="acpmux-minimap"
@@ -1995,14 +2050,11 @@ function ThreadMinimapView({
               if (offset === listOffset.current && offset === listTop && pointerY.current === undefined) return;
               dropListOrigin(node);
               listOffset.current = offset;
-              // Committed in the scroll event, before paint: React renders a scroll's update in a task after the frame, so the frame showed the new offset with old rows (blank at the edge on a fast wheel, Leo 2026-10-31: "it can flicker and disapper at the edges"). The row under a still pointer (the card's row) moves in the same commit.
-              let followed: number | undefined;
-              flushSync(() => {
-                setListTop(listOffset.current);
-                followed = followPointer(node);
-              });
-              // Ticks moved under a still pointer: the wave follows to the row now under it.
-              if (followed !== undefined) wave?.followRow(followed);
+              writeFadeReach(node, offset);
+              // Most scrolled frames of a long rail draw the same rows, fades and card: no render (a whole rail render per scroll event was the rail wheel's cost). One that changes them commits in this frame, before paint: React renders a scroll's update in a task after the frame, so the frame showed the new offset with old rows (blank at the edge on a fast wheel, Leo 2026-10-31: "it can flicker and disapper at the edges"). The browser fires scroll events in the frame's rendering steps, before its animation frame callbacks, so a callback asked for here runs in this frame (Chromium and WebKit, bench/thread-rail-wheel.bench.ts checks it). The row under a still pointer (the card's row) moves in the same commit.
+              if (listFrame.current || !listRedraws(node, offset)) return;
+              if (typeof requestAnimationFrame !== "function") commitListMove();
+              else listFrame.current = requestAnimationFrame(commitListMove);
             }}
             onPointerOver={(event) => {
               pointerY.current = event.clientY;

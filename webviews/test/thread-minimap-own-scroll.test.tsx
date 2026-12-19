@@ -2,7 +2,8 @@
 // pointer over the rail) commits nothing: the rail's list handler flushed synchronously on every
 // scroll event, and that flushSync rendered every pending update of the pane before the frame
 // painted, 7-10 ms inside each chat switch's first frame (settled-page bench, chat_switch). A scroll
-// to a new offset still commits in its event (ThreadMinimap.tsx, the list's onScroll).
+// that changes the rows drawn commits in its frame, before paint; one that changes nothing drawn
+// commits nothing and only writes the edge fades' depth (ThreadMinimap.tsx, the list's onScroll).
 import { afterAll, expect, mock, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
@@ -90,7 +91,7 @@ const chat = (count: number) =>
     { ...row(`t${index}-end`, "turnSummary"), status: "completed", durationMs: 1_000 },
   ]).flat();
 
-test("the rail's own scroll write flushes nothing; a scroll to a new offset still commits in its event", async () => {
+test("the rail's own scroll write flushes nothing; a scroll that moves the drawn rows commits in its frame", async () => {
   const root = createRoot(document.getElementById("root")!);
   await act(async () =>
     root.render(
@@ -101,24 +102,34 @@ test("the rail's own scroll write flushes nothing; a scroll to a new offset stil
     const list = document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
     expect(list).toBeTruthy();
     const pitch = Number.parseFloat(list.style.getPropertyValue("--acpmux-minimap-pitch")) || 10;
-    const scrollBy = (by: number) =>
+    const scrollTo = (offset: number) =>
       act(async () => {
-        list.scrollTop += by;
+        list.scrollTop = offset;
         list.dispatchEvent(new dom.window.Event("scroll"));
         await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
       });
-    // A scroll to a new offset: the rail learns it in its event (a flush).
+    const drawn = () => [...list.querySelectorAll<HTMLElement>("[data-tick]")].map((tick) => Number(tick.dataset.tick));
+    // A wheel over the list browses it: the rail keeps the person's offset instead of placing the list at the band.
+    await act(async () => list.dispatchEvent(new dom.window.WheelEvent("wheel", { deltaY: -120, bubbles: true })));
+    // A scroll to rows not drawn: they are drawn in its frame (a flush).
     flushes.count = 0;
-    await scrollBy(-40 * pitch);
+    await scrollTo(200 * pitch);
     expect(flushes.count).toBeGreaterThanOrEqual(1);
+    expect(drawn()).toContain(200);
     // The same offset again, as the event a write the rail already drew sends: no flush.
     flushes.count = 0;
-    await scrollBy(0);
+    await scrollTo(200 * pitch);
     expect(flushes.count).toBe(0);
-    // And a further scroll still commits in its event.
+    // A pixel inside the drawn rows: nothing drawn changes, so no flush.
     flushes.count = 0;
-    await scrollBy(-3 * pitch);
+    await scrollTo(200 * pitch + 1);
+    expect(flushes.count).toBe(0);
+    // Back to the top: other rows, and the top fade's depth goes to none, in its frame.
+    flushes.count = 0;
+    await scrollTo(0);
     expect(flushes.count).toBeGreaterThanOrEqual(1);
+    expect(drawn()).toContain(0);
+    expect(list.style.getPropertyValue("--acpmux-minimap-fade-top-reach")).toBe("0");
   } finally {
     await act(async () => root.unmount());
   }
