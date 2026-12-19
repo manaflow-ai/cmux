@@ -626,8 +626,10 @@ fn build_harness_command(
     if chief_route {
         // The launcher's bundled CLI can belong to a different app.
         // Preserve the profile's tools, then append the plain login PATH.
-        let bin = std::env::current_exe()
-            .ok()
+        let bin = env
+            .get(crate::login_env::BUNDLED_CLI_ENV)
+            .map(std::path::Path::new)
+            .filter(|p| p.is_absolute())
             .and_then(|p| p.parent().map(|dir| dir.display().to_string()));
         let own = env.get("PATH").map(String::as_str).unwrap_or_default();
         cmd.env("PATH", crate::login_env::with_bundled_first(own, crate::login_env::path(), bin));

@@ -445,7 +445,12 @@ async fn restarted_codex(tag: &str, nightly: bool) {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null());
         if explicit {
-            cmd.env("ACPMUX_CHIEF_MUX_HOME", &mux);
+            // The app itself can start acpmux with a direct control
+            // socket before its first Chief or MCP gateway is launched.
+            cmd.env("ACPMUX_CHIEF_MUX_HOME", &mux)
+                .env("CMUX_SOCKET_PATH", user.join("direct.sock"))
+                .env_remove("CMUX_APP_DAEMON_SOCKET")
+                .env_remove("CMUX_CHIEF_OWNER_SOCKET");
         } else {
             cmd.env("CMUX_TUI_SOCKET", user.join("unrelated.sock"))
                 .env("CMUX_BUNDLE_ID", "com.cmuxterm.app.debug.unrelated")
@@ -470,7 +475,7 @@ async fn restarted_codex(tag: &str, nightly: bool) {
         let set =
             chief.call("_acpmux/presets", json!({"name": name,"set":{"harness":"fcodex"}})).await;
         let get = chief.call("_acpmux/presets", json!({"name": name})).await;
-        if !explicit && allowed {
+        if allowed {
             let other = format!("optchat-chief-other-{id}");
             let install = chief
                 .call("_acpmux/presets", json!({"name":other,"set":{"harness":"fother"}}))
@@ -479,6 +484,9 @@ async fn restarted_codex(tag: &str, nightly: bool) {
             for (profile, preset) in
                 [("fother", Some(&other)), ("fother", None), ("fother", Some(&other))]
             {
+                if explicit && preset.is_none() {
+                    break;
+                }
                 if preset.is_none() {
                     // The app is restarting. Only its owner is a valid fallback.
                     std::fs::remove_file(&daemon).unwrap();
@@ -506,7 +514,7 @@ async fn restarted_codex(tag: &str, nightly: bool) {
                     let path = chief.prompt_text(session, "env: PATH").await;
                     let dirs: Vec<_> =
                         std::env::split_paths(path.strip_prefix("PATH=").unwrap()).collect();
-                    assert_ne!(dirs.first(), Some(&foreign_bin), "{dirs:?}");
+                    assert_eq!(dirs.first(), Some(&tool_bin), "{dirs:?}");
                     assert!(dirs.contains(&profile_bin), "{dirs:?}");
                     let servers: Value =
                         serde_json::from_str(&chief.prompt_text(session, "mcp").await).unwrap();
@@ -516,9 +524,14 @@ async fn restarted_codex(tag: &str, nightly: bool) {
                         .iter()
                         .find(|s| s["name"] == "cmux")
                         .expect("Chief's cmux server");
+                    assert_eq!(mcp["command"], json!(tool_bin.join("cmux")));
                     let route = mcp["env"].as_array().unwrap();
                     for (k, v) in [
-                        ("CMUX_CHIEF_OWNER_SOCKET", String::new()),
+                        (
+                            "CMUX_CHIEF_OWNER_SOCKET",
+                            mux.join("optchat/owner.sock").display().to_string(),
+                        ),
+                        ("CMUX_BUNDLED_CLI_PATH", tool_bin.join("cmux").display().to_string()),
                         ("CMUX_CHIEF_HOME", mux.display().to_string()),
                         ("CMUX_SOCKET_PATH", control.display().to_string()),
                         ("CMUX_APP_DAEMON_SOCKET", daemon.display().to_string()),

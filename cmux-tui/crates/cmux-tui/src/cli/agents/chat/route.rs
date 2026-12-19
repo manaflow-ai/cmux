@@ -30,7 +30,7 @@ impl ChatRoute {
         let chief_owner_fallback = global.app_socket.is_none()
             && global.socket.is_none()
             && global.session.is_none()
-            && matches!(&daemon, Ok((path, false))
+            && matches!(&daemon, Ok((path, _))
                 if std::env::var_os(chief_target::OWNER_KEY)
                     .is_some_and(|owner| Path::new(&owner) == path));
         // Existing chats in Chief's owner daemon stay reachable while the app links are

@@ -177,7 +177,8 @@ impl AppIdentity {
             // A daemon restored from another app's terminal knows the
             // Chief home, but the executable may belong to that other
             // app. Never substitute its socket for a missing link.
-            if env("CMUX_CHIEF_OWNER_SOCKET").is_some_and(|v| v.is_empty())
+            if env("CMUX_CHIEF_OWNER_SOCKET")
+                .is_some_and(|v| Path::new(&v).ends_with("optchat/owner.sock"))
                 && env("CMUX_CHIEF_HOME")
                     .is_some_and(|v| Path::new(&v).join("state/app.sock") == *path)
             {

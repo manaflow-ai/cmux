@@ -276,13 +276,24 @@ pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) 
     if env.get("MUX_HOME").map(Path::new) != Some(home.as_path()) {
         return;
     }
-    let root = root.to_string_lossy();
-    let links = cmux_home_rules::chief_home::acpmux::links(&root);
+    let links = cmux_home_rules::chief_home::acpmux::links(&root.to_string_lossy());
     let restored = handoff::restored().is_some();
+    // NIGHTLY can start the shared daemon before the host. It names
+    // the control socket directly and has no Chief owner of its own.
+    let app_launch = ctx.pinned.contains_key("CMUX_SOCKET_PATH")
+        && !ctx.pinned.contains_key("CMUX_APP_DAEMON_SOCKET")
+        && !ctx.pinned.contains_key("CMUX_CHIEF_OWNER_SOCKET")
+        && dirs::home_dir()
+            .and_then(|user| handoff::candidate(&crate::config::home(), &user))
+            .as_ref()
+            == Some(root);
     // Persist the original host's verified app links in the MCP launch
     // too. That launch can outlive the daemon. Keep standalone and
     // explicitly configured custom socket routes unchanged.
-    if !restored && !links.host_environment.iter().all(|(k, v)| ctx.pinned.get(k) == Some(v)) {
+    if !restored
+        && !app_launch
+        && !links.host_environment.iter().all(|(k, v)| ctx.pinned.get(k) == Some(v))
+    {
         return;
     }
     env.insert(APP_ROUTE.into(), "1".into());
@@ -290,11 +301,14 @@ pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) 
     for key in ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET"] {
         env.insert(key.to_owned(), links.daemon_link.clone());
     }
-    // With no trusted owner path, the CLI resolves the owner from
-    // this exact Chief home using its normal platform runtime rules.
+    // The nonempty owner is also the CLI's Chief permissions marker.
+    // Follow this host's private owner link independent of the runtime
+    // directory inherited from the launcher. Keep explicit owner routes.
     let owner = if restored { None } else { ctx.pinned.get("CMUX_CHIEF_OWNER_SOCKET") };
-    env.insert("CMUX_CHIEF_OWNER_SOCKET".into(), owner.cloned().unwrap_or_default());
-    env.insert("CMUX_CHIEF_HOME".into(), root.into_owned());
+    let owner =
+        owner.cloned().unwrap_or_else(|| home.join("optchat/owner.sock").display().to_string());
+    env.insert("CMUX_CHIEF_OWNER_SOCKET".into(), owner);
+    env.insert("CMUX_CHIEF_HOME".into(), root.display().to_string());
     for key in ["CMUX_BUNDLE_ID", "CMUX_TAG"] {
         env.insert(key.to_owned(), String::new());
     }
@@ -302,7 +316,8 @@ pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) 
         .bundle
         .as_ref()
         .map(|bin| bin.join("cmux"))
-        .filter(|cli| cli.is_file())
+        .filter(|cli| cli.is_absolute() && crate::agent_tools::is_executable(cli))
+        .or_else(|| crate::agent_tools::cmux_cli().filter(|cli| cli.is_absolute()))
         .map(|cli| cli.display().to_string())
         .unwrap_or_default();
     for key in ["CMUX_TUI_CLI", "CMUX_BUNDLED_CLI_PATH", "CMUX_BIN"] {

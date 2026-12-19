@@ -20,12 +20,6 @@ mod control;
 mod editor;
 mod home;
 mod hyperlink;
-
-/// A restored daemon can name the verified home without knowing the
-/// platform-specific runtime directory of its owner's socket.
-pub(super) fn owner_socket_for(root: &std::path::Path) -> Option<std::path::PathBuf> {
-    home::ChiefHome::resolve_for(Some(root), |_| None, root, root, None).socket().ok()
-}
 mod launch;
 /// `cmux import` merges another build's Chief memory through the brain's own tool.
 pub(super) use launch::brain_binary;

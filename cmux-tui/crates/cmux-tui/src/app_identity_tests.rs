@@ -124,7 +124,9 @@ fn a_gone_chief_app_link_reaches_the_builds_own_app() {
     std::fs::write(&own, b"").unwrap();
     assert_eq!(nightly(&link).control_socket(home.path()), own, "gone link");
     let restored = |key: &str| match key {
-        "CMUX_CHIEF_OWNER_SOCKET" => Some(std::ffi::OsString::new()),
+        "CMUX_CHIEF_OWNER_SOCKET" => {
+            Some(state.parent().unwrap().join("optchat/owner.sock").into_os_string())
+        }
         "CMUX_CHIEF_HOME" => Some(state.parent().unwrap().as_os_str().to_owned()),
         _ => None,
     };

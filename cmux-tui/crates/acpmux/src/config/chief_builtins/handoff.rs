@@ -22,7 +22,7 @@ pub(super) fn restored() -> Option<PathBuf> {
 
 /// The private daemon lives in <Chief>/acpmux. NIGHTLY uses the app's ~/.acpmux
 /// for its default Chief. Never enumerate accounts or take a directory from a preset.
-fn candidate(home: &Path, user: &Path) -> Option<PathBuf> {
+pub(super) fn candidate(home: &Path, user: &Path) -> Option<PathBuf> {
     if !home.is_absolute() || home.components().any(|part| part == std::path::Component::ParentDir)
     {
         return None;
