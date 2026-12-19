@@ -406,6 +406,9 @@ def strip(line: str) -> str:
     return code.split("//", 1)[0]
 
 
+_PAREN_BRACE = re.compile(r"[(){}]")
+
+
 def main_actor_lines(lines: list[str], default_main: bool) -> list[bool]:
     """Whether each line is main-actor code, by lexical scope (brace depth).
 
@@ -436,7 +439,8 @@ def main_actor_lines(lines: list[str], default_main: bool) -> list[bool]:
         main = stack[-1][1] if stack else default_main
         result.append(main if pending is None else pending)
         skipped = False  # a `{` inside the declaration's own parentheses was passed over on this line
-        for char in code:
+        for tok in _PAREN_BRACE.finditer(code):
+            char = tok.group(0)
             if char == "(":
                 parens += 1
             elif char == ")":
@@ -448,7 +452,7 @@ def main_actor_lines(lines: list[str], default_main: bool) -> list[bool]:
                     pending = None
                 elif pending is not None:
                     skipped = True
-            elif char == "}":
+            else:
                 while stack and stack[-1][0] >= depth:
                     stack.pop()
                 depth -= 1
@@ -469,49 +473,103 @@ ATTRIBUTE_ONLY = re.compile(r"^\s*((@\w+(\([^)]*\))?|nonisolated)\s*)+$")
 DECL_KEYWORD = re.compile(r"\b(func|init|var|class|struct|enum|extension|actor)\b")
 
 
+_PER_RULE_NEEDLES: dict[str, tuple[str, ...]] = {
+    "line split of a whole input": (".components(separatedBy:", ".split(", ".enumerateLines"),
+    "regular expression": ("NSRegularExpression(", "Regex", "#/", ".matches(in:", ".firstMatch(of:", ".wholeMatch(of:"),
+    "JSON / property-list decode": ("JSONDecoder()", "JSONSerialization.jsonObject(", "PropertyListDecoder()", "PropertyListSerialization.propertyList("),
+    "JSON / property-list encode": ("JSONSerialization.data(", "JSONEncoder()", "PropertyListEncoder()", "PropertyListSerialization.data("),
+    "JSON encode with sorted keys": (".sortedKeys",),
+    "directory walk": (".enumerator(", ".contentsOfDirectory(", ".subpathsOfDirectory(", ".subpaths("),
+    "process launch": ("Process()", "posix_spawn("),
+    "keychain call (securityd IPC; can wait on a prompt)": ("SecItem", "SecKeychain"),
+    "trust evaluation (can fetch revocation over the network)": ("SecTrustEvaluate",),
+    "Accessibility IPC (waits up to 6 s on an app that does not answer)": ("AXUIElement",),
+    "window-server list query (CGWindowList*)": ("CGWindowList",),
+    "DNS lookup": ("getaddrinfo(", "gethostbyname", "getnameinfo(", "CFHostStartInfoResolution("),
+    "child wait (waitpid blocks until the child exits)": ("waitpid(", "wait4(", "waitid("),
+    "fsync (waits for the disk)": ("fsync(", "F_FULLFSYNC", "F_BARRIERFSYNC"),
+    "SQLite statement": ("sqlite3_",),
+    "synchronous file write or file-system change": (
+        ".write(to", ".blockingWrite(to:",
+        ".createDirectory(", ".removeItem(", ".moveItem(", ".copyItem(", ".linkItem(",
+        ".replaceItemAt(", ".trashItem(", ".createFile(", ".createSymbolicLink(", ".setAttributes(",
+    ),
+}
+_RULE_NEEDLE_LIST = [(name, rx, _PER_RULE_NEEDLES.get(name)) for name, rx in RULES]
+_SCAN_NEEDLES = (
+    ".range(of:", ".firstRange(of:", ".firstIndex(of:", ".lastIndex(of:",
+    ".index(after:", ".index(", ".components(separatedBy:", ".distance(from:",
+    ".hasPrefix(", '.contains("',
+)
+_LOOP_MULTILINE = re.compile(LOOP.pattern, re.M)
+
+
 def scan_file(path: str, default_main: bool, rows: list[Row] | None = None) -> list[tuple[int, str, str]]:
     """(line number, rule, source line) for every main-actor hit; ROWS are the file's exemption rows."""
     with open(path, encoding="utf-8", errors="replace") as handle:
-        lines = handle.read().split("\n")
-    main_lines = main_actor_lines(lines, default_main)
+        text = handle.read()
+    has_inline = "main-actor-ok" in text
+    has_main_task = "Task" in text and "@MainActor" in text
+    active_rules = [
+        (name, rx)
+        for name, rx, needles in _RULE_NEEDLE_LIST
+        if (needles is None or any(n in text for n in needles)) and rx.search(text)
+    ]
+    has_loop_scan = (
+        ("while" in text or "repeat" in text)
+        and any(n in text for n in _SCAN_NEEDLES)
+        and bool(_LOOP_MULTILINE.search(text))
+        and bool(SCAN.search(text))
+    )
+    if not rows and not has_inline and not has_main_task and not active_rules and not has_loop_scan:
+        return []
+    lines = text.split("\n")
     exempt, stale = row_lines(lines, rows or [])
     hits: list[tuple[int, str, str]] = []
     # Any isolation: the callback itself may run anywhere; the Task lands on main.
-    for index, raw in enumerate(lines):
-        if COMMENT_ONLY.match(raw) or index in exempt or not MAIN_TASK.search(strip(raw)):
-            continue
-        window = lines[max(0, index - PER_LINE_WINDOW):index + 1]
-        if any(PER_LINE_CALLBACK.search(strip(line)) for line in window):
-            hits.append((index + 1, PER_LINE_RULE, raw.strip()))
-    for index, raw in enumerate(lines):
-        if INLINE.search(raw):
-            hits.append((index + 1, INLINE_RULE, raw.strip()))
+    if has_main_task:
+        for index, raw in enumerate(lines):
+            if "Task" not in raw or "@MainActor" not in raw:
+                continue
+            if COMMENT_ONLY.match(raw) or index in exempt or not MAIN_TASK.search(strip(raw)):
+                continue
+            window = lines[max(0, index - PER_LINE_WINDOW):index + 1]
+            if any(PER_LINE_CALLBACK.search(strip(line)) for line in window):
+                hits.append((index + 1, PER_LINE_RULE, raw.strip()))
+    if has_inline:
+        for index, raw in enumerate(lines):
+            if "main-actor-ok" in raw and INLINE.search(raw):
+                hits.append((index + 1, INLINE_RULE, raw.strip()))
     for index, row in sorted(exempt.items()):
         if not row.typed:
             hits.append((index + 1, UNTYPED_RULE, lines[index].strip()))
     for row in stale:
         hits.append((0, STALE_RULE, row.site))
+    if not active_rules and not has_loop_scan:
+        return hits
+    main_lines = main_actor_lines(lines, default_main)
     loop_until, loop_open = -1, None
     for index, raw in enumerate(lines):
         if COMMENT_ONLY.match(raw) or not main_lines[index] or index in exempt:
             continue
         code = strip(raw)
-        for name, rx in RULES:
+        for name, rx in active_rules:
             if rx.search(raw if name == "line split of a whole input" else code):
                 hits.append((index + 1, name, raw.strip()))
-        loop = LOOP.search(code)
-        if loop:
-            loop_until = index + LOOP_WINDOW
-            loop_open = None  # the body's open braces, from the loop's own `{` on
-        if index <= loop_until and SCAN.search(raw):
-            hits.append((index + 1, LOOP_RULE, raw.strip()))
-            loop_until = -1
-        if index <= loop_until:
-            body = code[loop.start(2):] if loop else code
-            if loop_open is not None or "{" in body:
-                loop_open = (loop_open or 0) + body.count("{") - body.count("}")
-                if loop_open <= 0:
-                    loop_until = -1
+        if has_loop_scan:
+            loop = LOOP.search(code)
+            if loop:
+                loop_until = index + LOOP_WINDOW
+                loop_open = None  # the body's open braces, from the loop's own `{` on
+            if index <= loop_until and SCAN.search(raw):
+                hits.append((index + 1, LOOP_RULE, raw.strip()))
+                loop_until = -1
+            if index <= loop_until:
+                body = code[loop.start(2):] if loop else code
+                if loop_open is not None or "{" in body:
+                    loop_open = (loop_open or 0) + body.count("{") - body.count("}")
+                    if loop_open <= 0:
+                        loop_until = -1
     return hits
 
 

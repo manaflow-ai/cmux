@@ -156,6 +156,7 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
         "user: RC-77 stays in staging even if signed. Use build 42 for 東京. No production deploy.";
     let with_reasoning = |text: &str, count: u64| {
         let mut value = response(text);
+        value["model"] = json!("morph-served-revision");
         value["usage"]["completion_tokens_details"] = json!({"reasoning_tokens": count});
         value
     };
@@ -166,7 +167,11 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
             ("200 OK", with_reasoning("user: ping", 0)),
             ("200 OK", with_reasoning(&"界".repeat(200), 173)),
             ("200 OK", with_reasoning(leaf, 141)),
-            ("200 OK", response(merged)),
+            ("200 OK", {
+                let mut value = response(merged);
+                value["model"] = json!("private text that is not a model ID");
+                value
+            }),
         ],
     );
     let system = crate::prompt::compactor_system_text();
@@ -223,16 +228,24 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
     let nodes: Vec<_> = events.iter().filter(|v| v["ev"] == "node").collect();
     assert_eq!(nodes.len(), 3);
     let retry = nodes.iter().find(|v| v["prompts"] == 2).unwrap();
+    let step = input(1).split_once("</chat>\n\n").unwrap().1;
+    assert_eq!(retry["context"]["step_bytes"], step.len());
+    assert_eq!(retry["context"]["system_bytes"], system.len());
+    assert_eq!(retry["context"]["room_bytes"], optchat_core::NODE);
+    assert!(!retry["context"].to_string().contains("RC-77"));
     assert_eq!(
         retry["usage"],
         json!({"input": 904, "cache_read": 4096, "cache_write": 0, "output": 390})
     );
     // Reasoning is part of the 390 output tokens above. Never count it twice.
     assert_eq!(retry["reasoning_tokens"], 314);
+    assert_eq!(retry["served_model"], "morph-served-revision");
+    assert_eq!(retry["model"], MODEL);
     let probe = nodes.iter().find(|v| v["node"] == "probe").unwrap();
     assert_eq!(probe["reasoning_tokens"], 0);
     let merge = nodes.iter().find(|v| v["node"] == "0+2").unwrap();
     assert!(merge["reasoning_tokens"].is_null());
+    assert!(merge["served_model"].is_null());
     assert!(!format!("{events:?}").contains("private"));
     assert_eq!(retry["transport"], "chat.completions");
     assert_eq!(retry["timing"]["session_start_ms"], 0);
@@ -349,6 +362,61 @@ fn nonstandard_harness_or_explicit_effort_stays_on_the_agent() {
     owner.spec.effort = None;
     owner.spec.harness = "codex".into();
     assert!(Morph::configured(&owner, |_, _| unreachable!()).is_none());
+}
+
+#[test]
+fn an_explicit_profile_is_rechecked_before_parking_a_node() {
+    use optchat_host::CompactModel;
+    for harness in ["opencode", "pi"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut model, handle) = server_for(
+            dir.path(),
+            harness,
+            "direct:morph-ultra/morph-dsv41flash",
+            vec![("200 OK", response("keep this fact"))],
+        );
+        let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
+        let resolve = std::mem::replace(&mut route.resolve, Box::new(|_, _| unreachable!()));
+        let reads = AtomicU64::new(0);
+        route.resolve = Box::new(move |owner, name| {
+            if reads.fetch_add(1, Ordering::Relaxed) == 0 {
+                return Ok(None);
+            }
+            resolve(owner, name)
+        });
+        let request = CompactRequest {
+            imported: false,
+            node: NodeId::new(0, 2),
+            system: "summarize".into(),
+            context: "original".into(),
+            step: "keep this fact".into(),
+            cut: None,
+        };
+        let answer = model.call(&request, &[]).unwrap();
+        model.end(&request);
+        assert_eq!(answer.text, "keep this fact");
+        assert_eq!(handle.join().unwrap().len(), 1);
+
+        let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
+        route.resolve = Box::new(|_, _| Ok(None));
+        let missing = model.call(&request, &[]).unwrap_err();
+        assert!(missing.setup && missing.message.contains("cannot verify"));
+        model.end(&request);
+
+        let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
+        let reads = AtomicU64::new(0);
+        route.resolve = Box::new(move |owner, _| {
+            match reads.fetch_add(1, Ordering::Relaxed) {
+                0 => {}
+                1 => owner.route_changed(),
+                _ => panic!("old route checked after a switch"),
+            }
+            Ok(None)
+        });
+        let changed = model.call(&request, &[]).unwrap_err();
+        assert!(!changed.setup && changed.message.contains("route changed"));
+        model.end(&request);
+    }
 }
 
 #[test]

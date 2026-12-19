@@ -30,6 +30,8 @@ files); without, every `Packages/**/Tests/**/*.swift`. Handbook: cmuxterm-hq doc
 from __future__ import annotations
 
 import argparse
+import bisect
+import os
 import re
 import sys
 from pathlib import Path
@@ -49,61 +51,130 @@ TEST_ATTR = re.compile(r"@Test\s*\(")
 NAME_REF = re.compile(r"(?<![\w.$])(?:(?P<qual>Self|[A-Z]\w*)\s*\.\s*)?(?P<name>[a-z_]\w*)\b(?!\s*:)")
 
 
+_STRIP_NEXT = re.compile(r'//|/\*|#*(?:"""|")')
+_BLOCK_TOK = re.compile(r"/\*|\*/")
+_NON_NL = re.compile(r"[^\n]+")
+_STR_STOP_NO_HASH = {
+    '"': re.compile(r'[\\"]'),
+    '"""': re.compile(r'\\|"""'),
+}
+_PAIR_RE: dict[str, re.Pattern[str]] = {
+    "{}": re.compile(r"[{}]"),
+    "()": re.compile(r"[()]"),
+}
+
+
+def _blank_span(chunk: str) -> str:
+    if "\n" not in chunk:
+        return " " * len(chunk)
+    return _NON_NL.sub(lambda m: " " * len(m.group(0)), chunk)
+
+
+def _walk_packages(root: Path) -> tuple[list[Path], list[Path]]:
+    """Walk `root/Packages` once, pruning `.build` and `.git`, returning sorted manifests and test Swift files."""
+    packages_dir = root / "Packages"
+    if not packages_dir.is_dir():
+        return [], []
+    manifests: list[Path] = []
+    test_swifts: list[Path] = []
+    for dirpath, dirs, files in os.walk(packages_dir):
+        dirs[:] = [d for d in dirs if d != ".build" and d != ".git"]
+        rel = os.path.relpath(dirpath, packages_dir)
+        in_tests = "Tests" in rel.split(os.sep) if rel != "." else False
+        for name in files:
+            if name == "Package.swift":
+                manifests.append(Path(dirpath) / name)
+            elif in_tests and name.endswith(".swift"):
+                test_swifts.append(Path(dirpath) / name)
+    manifests.sort()
+    test_swifts.sort()
+    return manifests, test_swifts
+
+
 def strip_comments_and_strings(text: str) -> str:
     """Blank comments and string literals, keeping offsets and newlines, so braces and names in them are not read."""
-    out = list(text)
-    i, n = 0, len(text)
-
-    def blank(a: int, b: int) -> None:
-        for k in range(a, b):
-            if out[k] != "\n":
-                out[k] = " "
-
+    out: list[str] = []
+    i, last, n = 0, 0, len(text)
     while i < n:
-        if text.startswith("//", i):
-            j = text.find("\n", i)
+        m = _STRIP_NEXT.search(text, i)
+        if m is None:
+            break
+        pos = m.start()
+        tok = m.group(0)
+        if tok == "//":
+            j = text.find("\n", pos + 2)
             j = n if j < 0 else j
-            blank(i, j)
-            i = j
-        elif text.startswith("/*", i):
-            depth, j = 1, i + 2
+            if pos > last:
+                out.append(text[last:pos])
+            out.append(" " * (j - pos))
+            last = i = j
+        elif tok == "/*":
+            depth, j = 1, pos + 2
             while j < n and depth:
-                if text.startswith("/*", j):
-                    depth, j = depth + 1, j + 2
-                elif text.startswith("*/", j):
-                    depth, j = depth - 1, j + 2
-                else:
-                    j += 1
-            blank(i, j)
-            i = j
-        elif text[i] == '"' or (text[i] == "#" and re.match(r'#+"', text[i:])):
-            m = re.match(r'(#*)("""|")', text[i:])
-            hashes, quote = m.group(1), m.group(2)
-            end = quote + hashes
-            j = i + len(hashes) + len(quote)
-            while j < n and not text.startswith(end, j):
-                j += 2 if (text[j] == "\\" and not hashes) else 1
-            j = min(n, j + len(end))
-            blank(i + len(hashes) + len(quote), max(i + len(hashes) + len(quote), j - len(end)))
-            i = j
+                bm = _BLOCK_TOK.search(text, j)
+                if bm is None:
+                    j = n
+                    break
+                depth += 1 if bm.group(0) == "/*" else -1
+                j = bm.end()
+            if pos > last:
+                out.append(text[last:pos])
+            out.append(_blank_span(text[pos:j]))
+            last = i = j
         else:
-            i += 1
+            hashes_len = len(tok) - (3 if tok.endswith('"""') else 1)
+            quote = '"""' if tok.endswith('"""') else '"'
+            end = quote + "#" * hashes_len
+            body_start = m.end()
+            if hashes_len:
+                found = text.find(end, body_start)
+                j = n if found < 0 else found + len(end)
+            else:
+                stop = _STR_STOP_NO_HASH[quote]
+                cur = body_start
+                j = n
+                while cur < n:
+                    sm = stop.search(text, cur)
+                    if sm is None:
+                        j = n
+                        break
+                    if sm.group(0) == "\\":
+                        cur = sm.start() + 2
+                        continue
+                    j = sm.end()
+                    break
+            blank_end = max(body_start, j - len(end))
+            if body_start > last:
+                out.append(text[last:body_start])
+            if blank_end > body_start:
+                out.append(_blank_span(text[body_start:blank_end]))
+            if j > blank_end:
+                out.append(text[blank_end:j])
+            last = i = j
+    if last == 0:
+        return text
+    if last < n:
+        out.append(text[last:])
     return "".join(out)
 
 
 def matching(text: str, open_at: int, pair: str = "{}") -> int:
+    pat = _PAIR_RE.get(pair)
+    if pat is None:
+        pat = _PAIR_RE[pair] = re.compile("[" + re.escape(pair) + "]")
     depth = 0
-    for k in range(open_at, len(text)):
-        if text[k] == pair[0]:
+    open_ch = pair[0]
+    for m in pat.finditer(text, open_at):
+        if m.group(0) == open_ch:
             depth += 1
-        elif text[k] == pair[1]:
+        else:
             depth -= 1
             if depth == 0:
-                return k
+                return m.start()
     return len(text) - 1
 
 
-def test_target_modes(root: Path) -> tuple[list[Path], list[Path]]:
+def test_target_modes(root: Path, manifests: list[Path] | None = None) -> tuple[list[Path], list[Path]]:
     """(test dirs built with .defaultIsolation(MainActor.self), test dirs in Swift 5 language mode), per Package.swift.
 
     Swift 5 mode reports a nonisolated read of a main-actor value as a warning, not an error, so its targets compile
@@ -111,7 +182,9 @@ def test_target_modes(root: Path) -> tuple[list[Path], list[Path]]:
     """
     dirs: list[Path] = []
     v5: list[Path] = []
-    for manifest in sorted(root.glob("Packages/**/Package.swift")):
+    if manifests is None:
+        manifests, _ = _walk_packages(root)
+    for manifest in manifests:
         if ".build" in manifest.parts:
             continue
         raw = manifest.read_text(encoding="utf-8", errors="replace")
@@ -188,18 +261,23 @@ def scopes_of(code: str, default_main: bool) -> tuple[Scope, list[Scope]]:
         inside = [t for t in types if t.start < pos <= t.end]
         return max(inside, key=lambda t: t.start) if inside else top
 
-    depth_at = [0] * (len(code) + 1)
+    brace_pos: list[int] = []
+    brace_depth: list[int] = [0]
     d = 0
-    for k, ch in enumerate(code):
-        depth_at[k] = d
-        d += (ch == "{") - (ch == "}")
-    depth_at[len(code)] = d
+    for bm in _PAIR_RE["{}"].finditer(code):
+        brace_pos.append(bm.start())
+        d += 1 if bm.group(0) == "{" else -1
+        brace_depth.append(d)
+
+    def depth_before(pos: int) -> int:
+        return brace_depth[bisect.bisect_left(brace_pos, pos)]
+
     for m in MEMBER_DECL.finditer(code):
         owner = innermost(m.start())
         mods = m.group("mods")
         # Directly in the owner's body: one brace deeper than the owner's `{` (file scope: depth 0).
-        want = 0 if owner is top else depth_at[owner.start] + 1
-        if depth_at[m.start()] != want:
+        want = 0 if owner is top else depth_before(owner.start) + 1
+        if depth_before(m.start()) != want:
             continue  # a local inside a function body
         if owner is top or re.search(r"\b(static|class)\b", mods):
             # A member of an extension belongs to its type.
@@ -213,11 +291,26 @@ def scopes_of(code: str, default_main: bool) -> tuple[Scope, list[Scope]]:
 
 
 ARGS_HINT = re.compile(r"@Test\s*\([^)]*?\barguments\s*:", re.S)
+_ARGS_COLON_BYTES = re.compile(rb"\barguments\s*:")
 
 
-def check_file(path: Path, rel: str, default_main: bool) -> list[str]:
-    raw = path.read_text(encoding="utf-8", errors="replace")
-    if "arguments" not in raw or not ARGS_HINT.search(raw):
+def _may_have_test_args(raw_bytes: bytes) -> bool:
+    return (
+        b"arguments" in raw_bytes
+        and b"@Test" in raw_bytes
+        and (b"arguments:" in raw_bytes or bool(_ARGS_COLON_BYTES.search(raw_bytes)))
+    )
+
+
+def check_file(path: Path, rel: str, default_main: bool, raw_bytes: bytes | None = None) -> list[str]:
+    if raw_bytes is None:
+        raw_bytes = path.read_bytes()
+    if not _may_have_test_args(raw_bytes):
+        return []
+    raw = raw_bytes.decode("utf-8", errors="replace")
+    if "\r" in raw:
+        raw = raw.replace("\r\n", "\n").replace("\r", "\n")
+    if not ARGS_HINT.search(raw):
         return []
     code = strip_comments_and_strings(raw)
     if not re.search(r"@Test\s*\([^)]*\barguments\s*:", code, re.S):
@@ -275,20 +368,27 @@ def main(argv: list[str]) -> int:
     ap.add_argument("files", nargs="*", type=Path)
     args = ap.parse_args(argv)
     root = args.root.resolve()
-    main_raw, v5_raw = test_target_modes(root)
+    manifests, discovered_tests = _walk_packages(root)
+    main_raw, v5_raw = test_target_modes(root, manifests=manifests)
     main_dirs = tuple(str(d.resolve()) + "/" for d in main_raw)
     v5_dirs = tuple(str(d.resolve()) + "/" for d in v5_raw)
-    files = [f if f.is_absolute() else root / f for f in args.files] if args.files else [
-        p for p in sorted(root.glob("Packages/**/Tests/**/*.swift")) if ".build" not in p.parts]
+    files = [f if f.is_absolute() else root / f for f in args.files] if args.files else discovered_tests
     hits: list[str] = []
+    from_args = bool(args.files)
     for f in files:
-        if f.suffix != ".swift" or not f.is_file():
+        if from_args and (f.suffix != ".swift" or not f.is_file()):
+            continue
+        try:
+            raw_bytes = f.read_bytes()
+        except OSError:
+            continue
+        if not _may_have_test_args(raw_bytes):
             continue
         rf = f.resolve()
         if str(rf).startswith(v5_dirs):
             continue  # Swift 5 mode: a warning there, and the target compiles
         default_main = str(rf).startswith(main_dirs)
-        hits += check_file(f, str(rf.relative_to(root)) if root in rf.parents else str(f), default_main)
+        hits += check_file(f, str(rf.relative_to(root)) if root in rf.parents else str(f), default_main, raw_bytes=raw_bytes)
     for h in hits:
         print(h)
     if hits:

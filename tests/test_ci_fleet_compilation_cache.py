@@ -409,6 +409,44 @@ class FleetCacheTests(unittest.TestCase):
         self.assertIn("echo 'with the local cache'", step)
         self.assertIn('exit "$release_status"', step)
 
+    def test_release_and_pr_workflows_align_compilation_cache_flags_with_nightly(self):
+        """Release, PR Release, and nightly-next Release builds must pass matching
+        CompilationCache, index-store, package-cache, and Swift size-opt flags so
+        CAS entries are shared across channels instead of missing on flag drift."""
+        release_wf = (ROOT / ".github/workflows/release.yml").read_text()
+        release_steps = [
+            chunk.split("      - name:", 1)[0]
+            for chunk in release_wf.split("      - name: Build app (Release)\n")[1:]
+        ]
+        self.assertEqual(len(release_steps), 2, "expected universal and per-variant Build app (Release) steps")
+        ci_macos = (ROOT / ".github/workflows/ci-macos.yml").read_text()
+        pr_release_step = ci_macos.split("      - name: Build app (Release)\n", 1)[1].split("      - name:", 1)[0]
+
+        for label, step in (
+            ("release.yml universal", release_steps[0]),
+            ("release.yml per-variant", release_steps[1]),
+            ("ci-macos.yml PR release", pr_release_step),
+        ):
+            with self.subTest(step=label):
+                self.assertIn("COMPILER_INDEX_STORE_ENABLE=NO", step)
+                self.assertIn('-packageCachePath "$PWD/.spm-cache/.package-cache"', step)
+                self.assertIn('COMPILATION_CACHE_LIMIT_SIZE="$cas_limit_bytes"', step)
+                self.assertIn("cas_limit_bytes=3221225472", step)
+                self.assertIn("cas_limit_bytes=10737418240", step)
+                self.assertIn("scripts/cmux-next/lib/swift-size-opt.sh", step)
+                self.assertIn("swift_size_opt_xcodebuild_args", step)
+                self.assertIn('${size_opt_args[@]+"${size_opt_args[@]}"}', step)
+                self.assertIn("CMUX_FLEET_CAS_DERIVED_DATA=", step)
+                self.assertIn("fleet-compilation-cache.sh", step)
+
+        size_opt_out = subprocess.check_output(
+            ["bash", "-euo", "pipefail", "-c",
+             f"source '{ROOT}/scripts/cmux-next/lib/swift-size-opt.sh'; swift_size_opt_xcodebuild_args"],
+            text=True,
+        ).splitlines()
+        self.assertIn("SWIFT_OPTIMIZATION_LEVEL=$(CMUX_SWIFT_OPT_$(TARGET_NAME):default=-Osize)", size_opt_out)
+        self.assertIn("CMUX_SWIFT_OPT_CmuxNextTerminal=-O", size_opt_out)
+
 
 if __name__ == "__main__":
     unittest.main()
