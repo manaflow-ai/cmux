@@ -11,7 +11,7 @@ use std::os::unix::net::UnixListener;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use optchat_chief::acpmux_daemon::{Action, Mode, decide, ensure_with};
+use optchat_chief::acpmux_daemon::{Action, Mode, await_next, decide, ensure_with};
 
 /// An ACPMUX_BIN that would prove a spawn by writing a marker file.
 fn spawn_marker(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -36,6 +36,165 @@ fn the_rule_in_one_table() {
         Action::Refuse,
         "never respawn after a shutdown it saw"
     );
+}
+
+#[test]
+fn a_kept_listener_is_not_a_daemon_even_while_its_old_pid_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let _keeper = UnixListener::bind(dir.path().join("listeners-held.sock")).unwrap();
+    let lock = dir.path().join("daemon.lock");
+    std::fs::write(&lock, format!("{}\n", std::process::id())).unwrap();
+    // acpmux __hold-listeners keeps the socket open without accepting.
+    // The exited child may still have a pid until the host reaps it.
+    assert!(!await_next(&socket, Duration::from_millis(60)));
+    for (mode, seen) in [(Mode::Local, true), (Mode::Supervised, false)] {
+        let result = ensure_with(
+            &socket,
+            mode,
+            &AtomicBool::new(seen),
+            None,
+            Duration::ZERO,
+            &|_| {},
+        );
+        assert!(result.is_err(), "{mode:?} must not join the keeper");
+    }
+    let cold = ensure_with(
+        &socket,
+        Mode::Local,
+        &AtomicBool::new(false),
+        None,
+        Duration::ZERO,
+        &|_| {},
+    );
+    assert!(cold.unwrap_err().contains("ACPMUX_BIN is not set"));
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "never fill the keeper's backlog with probes"
+    );
+    // A stale marker cannot hide the live successor.
+    let successor = std::fs::File::open(&lock).unwrap();
+    successor.try_lock().unwrap();
+    assert!(await_next(&socket, Duration::ZERO));
+    listener.accept().unwrap();
+}
+
+#[test]
+fn a_cold_harness_read_does_not_wait_out_a_stopping_daemons_lock() {
+    read_during_handoff(Handoff::Overlap);
+}
+
+#[test]
+fn a_late_successor_has_time_to_take_the_listener_and_answer() {
+    read_during_handoff(Handoff::Late);
+}
+
+#[test]
+fn a_stale_marker_does_not_cut_off_a_slow_healthy_peer() {
+    read_during_handoff(Handoff::Stale);
+}
+
+#[test]
+fn a_keeper_can_leave_before_the_new_listener_is_published() {
+    read_during_handoff(Handoff::Publishing);
+}
+
+#[test]
+fn a_host_first_arriving_during_publication_can_join_the_new_listener() {
+    read_during_handoff(Handoff::AlreadyLeft);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Handoff {
+    Overlap,
+    Late,
+    Stale,
+    Publishing,
+    AlreadyLeft,
+}
+
+fn read_during_handoff(case: Handoff) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::mpsc::channel;
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let marker = dir.path().join("listeners-held.sock");
+    let keeper = UnixListener::bind(&marker).unwrap();
+    if case == Handoff::Stale {
+        drop(keeper);
+    }
+    if case == Handoff::AlreadyLeft {
+        std::fs::remove_file(&marker).unwrap();
+    }
+    let lock = std::fs::File::create(dir.path().join("daemon.lock")).unwrap();
+    lock.try_lock().unwrap();
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(optchat_chief::acpmux::query_harnesses(&socket, &|_| {}));
+    });
+    let serve = std::thread::spawn(move || {
+        let mut queued = None;
+        let mut methods = Vec::new();
+        for incoming in listener.incoming() {
+            let mut stream = incoming.unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap() > 0 {
+                let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+                line.clear();
+                let method = req["method"].as_str().unwrap();
+                methods.push(method.to_string());
+                if case == Handoff::AlreadyLeft && methods.len() == 1 {
+                    break;
+                }
+                if case != Handoff::AlreadyLeft && queued.is_none() {
+                    // The first peer remains open without answering. The
+                    // replacement accepts on a fresh connection.
+                    queued = Some(stream);
+                    if case == Handoff::Late {
+                        // The previous process releases its lock after the
+                        // host queued initialize. A service manager takes
+                        // longer than two short attempts to restart it.
+                        lock.unlock().unwrap();
+                        std::thread::sleep(Duration::from_secs(5));
+                        lock.lock().unwrap();
+                        std::fs::remove_file(&marker).unwrap();
+                    } else if case == Handoff::Publishing {
+                        std::fs::remove_file(&marker).unwrap();
+                    }
+                    break;
+                }
+                if case == Handoff::Publishing && methods.len() == 2 {
+                    // The keeper gave up its descriptors, but a connect
+                    // still found the old peer on the way out.
+                    break;
+                }
+                if matches!(case, Handoff::Late | Handoff::Stale) && method == "initialize" {
+                    // The successor must receive its ordinary deadline.
+                    std::thread::sleep(Duration::from_millis(2500));
+                }
+                let answer = serde_json::json!({"jsonrpc":"2.0","id":req["id"],"result":{}});
+                writeln!(stream, "{answer}").unwrap();
+                if method == "_acpmux/harnesses" {
+                    return methods;
+                }
+            }
+        }
+        unreachable!()
+    });
+    let limit = if case == Handoff::Late { 15 } else { 8 };
+    rx.recv_timeout(Duration::from_secs(limit))
+        .unwrap()
+        .unwrap();
+    let attempts = if case == Handoff::Publishing { 3 } else { 2 };
+    let mut expected = vec!["initialize"; attempts];
+    expected.push("_acpmux/harnesses");
+    assert_eq!(serve.join().unwrap(), expected);
 }
 
 #[test]
