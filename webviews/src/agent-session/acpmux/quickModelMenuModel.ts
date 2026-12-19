@@ -209,6 +209,9 @@ export type QuickFamily = {
   /// Its models have not come (check pending or never answered): showing its tab runs `logIn`
   /// (Refresh models) once per opening, so the check runs as a person's ask, not in the queue.
   checksOnShow?: true;
+  /// What showing the tab runs instead of `logIn`: Refresh models of this harness alone, so one
+  /// shown tab never re-checks every harness's CLI (~25 on one Mac).
+  checkModels?(): void;
   /// Sets up a harness this machine does not have (its Install… row); it runs in place, so the
   /// menu stays open and shows its progress (`setup`).
   setUp?(): void;

@@ -224,6 +224,7 @@ impl Hub {
         if crate::harness_fixture::active().is_some() {
             return;
         }
+        self.load_signed_out(dir.clone()).await;
         let cached = tokio::task::spawn_blocking(move || AcpCache::new(dir).load_all())
             .await
             .unwrap_or_default();
@@ -235,32 +236,38 @@ impl Hub {
     }
 
     /// Serves the disk copy (`model_lists`, stale) for each ACP profile that has no list yet and
-    /// was probed under the same profile. Also after a catalog reload: a profile found on the
-    /// login PATH appears only then. Restores cached reasoning efforts so the picker never shows
-    /// "None" before the background probe finishes.
+    /// was probed under the same profile, else the list acpmux ships for its agent
+    /// (`bundled_models.rs`: Antigravity's, whose probe can wait minutes at a cold start). Also
+    /// after a catalog reload: a profile found on the login PATH appears only then. Restores
+    /// cached reasoning efforts so the picker never shows "None" before the background probe
+    /// finishes.
     pub(super) fn serve_acp_cache(
         &self,
         harnesses: &std::collections::BTreeMap<String, HarnessProfile>,
     ) {
-        let cached = self.acp_cached.lock().unwrap_or_else(PoisonError::into_inner);
-        if cached.is_empty() {
+        // A capture fixture's harnesses show no list of this host's, nor a shipped one.
+        if crate::harness_fixture::active().is_some() {
             return;
         }
+        let cached = self.acp_cached.lock().unwrap_or_else(PoisonError::into_inner);
         let lists: Vec<_> = harnesses
             .iter()
             .filter_map(|(name, profile)| {
                 if profile.kind != crate::config::HarnessKind::Acp {
                     return None;
                 }
-                let entry = cached.get(name)?;
-                if entry.profile != AcpCache::profile_key(profile) {
-                    return None;
-                }
-                Some((name.clone(), entry.list.clone()))
+                let kept = cached
+                    .get(name)
+                    .filter(|entry| entry.profile == AcpCache::profile_key(profile))
+                    .map(|entry| entry.list.clone());
+                let list = kept.or_else(|| bundled::bundled_acp_list(name, profile))?;
+                Some((name.clone(), list))
             })
             .collect();
         drop(cached);
-        self.model_lists.serve_acp_from_disk_with(lists);
+        if !lists.is_empty() {
+            self.model_lists.serve_acp_from_disk_with(lists);
+        }
     }
 
     /// A probe of `name` under `profile` answered: its list goes to disk when the disk copy is
@@ -294,7 +301,8 @@ impl Hub {
                 }
                 hub.model_lists.acp_list(&harness)
             };
-            let Some(list) = list else { return Ok(()) };
+            // The shipped list (`bundled_models.rs`) is no answer of this machine's agent.
+            let Some(list) = list.filter(|list| !list.bundled) else { return Ok(()) };
             let entry = AcpCachedEntry { profile: AcpCache::profile_key(&profile), list };
             if hub.acp_cached.lock().unwrap_or_else(PoisonError::into_inner).get(&harness)
                 != Some(&entry)
@@ -378,9 +386,9 @@ impl Hub {
             return;
         }
         let picked = |n: &str| only.as_ref().is_none_or(|o| o.contains(n));
-        // A person's Refresh models (`refresh_models`: waited on, every harness) probes every ACP
-        // harness, the ones a client's start-time list left out included (`probes_when`).
-        let asked = wait && only.is_none();
+        // A person's Refresh models (waited on: every harness, or those named, `refresh_models_of`)
+        // probes them, those a client's start-time list left out included (`probes_when`).
+        let asked = wait;
         let agents: Vec<(String, HarnessProfile)> = {
             let cfg = self.config.read().await;
             // A stale list (served from disk, its profile changed) is probed again all the same
@@ -396,6 +404,8 @@ impl Hub {
                 .map(|(n, p)| (n.clone(), p.clone()))
                 .collect()
         };
+        // Skips what cannot answer and puts the person's harnesses first (`probe_order.rs`).
+        let agents = self.probes_to_run(agents, wait, only.is_none()).await;
         if let Some(token) = retry
             && let Some(only) = only.as_ref()
         {
@@ -412,8 +422,10 @@ impl Hub {
             let only = only.clone();
             handles.push(tokio::spawn(async move { hub.probe_live_models(wait, only).await }));
         }
+        let mut turns = probe_order::Turns::default();
         for (name, profile) in agents {
             let hub = self.clone();
+            let turn = turns.next();
             handles.push(tokio::spawn(async move {
                 // ProbeStarted, whichever entry point began it (`probe_retry.rs`): Checking until
                 // this task ends, and a fresh episode unless it is a retry's own.
@@ -425,14 +437,20 @@ impl Hub {
                 hub.wait_kept_list_probe(wait).await;
                 // Nobody waits on it: one of the daemon's background CLI slots, shared with the
                 // live lists, the harness check and auto-update (`background_cli`); its 60 s
-                // bound starts then. A refresh someone waits on takes none.
-                let _slot = crate::background_cli::GATE.slot(asker(wait)).await;
+                // bound starts then. A refresh someone waits on takes none. In the sweep's order
+                // (`probe_order.rs`). The slot covers the agent's busy start only
+                // (`STARTUP_WINDOW`): an unanswered probe must not keep the next one queued.
+                let slot = turn.slot(asker(wait)).await;
                 // Resolved here, once, so neither this probe nor a later
                 // session spawn launches through npx.
                 hub.resolve_launcher(&profile.argv).await;
                 match tokio::time::timeout(
                     std::time::Duration::from_secs(60),
-                    hub.probe_one_at(&name, &profile, !wait, Some(run.generation())),
+                    crate::background_cli::hold_for_startup(
+                        slot,
+                        crate::background_cli::STARTUP_WINDOW,
+                        hub.probe_one_at(&name, &profile, !wait, Some(run.generation())),
+                    ),
                 )
                 .await
                 {
@@ -889,19 +907,6 @@ impl Hub {
         changed
     }
 
-    /// Why the probe of `name` failed, as the picker shows it: an Antigravity CLI older than
-    /// [`AGY_ACP_SINCE`] has no `agy acp` at all, so the reason is the version and the update,
-    /// not the error its missing subcommand gave. The Antigravity tab otherwise falls back to the
-    /// legacy Gemini CLI route (Default / Auto Edit / YOLO modes, no reasoning level) with nothing
-    /// saying why (#74400).
-    pub(super) fn explain_probe_failure(&self, name: &str, error: String) -> String {
-        let row = self.health.rows().into_iter().find(|row| row.id == name);
-        match row.as_ref().and_then(|row| agy_too_old(name, row.version.as_deref())) {
-            Some(hint) => format!("{hint} ({error})"),
-            None => error,
-        }
-    }
-
     /// Stale-while-revalidate for ACP harnesses (Antigravity/Gemini, Gemini CLI, OpenCode, Grok,
     /// etc.), mirroring `revalidate_live_models`:
     /// - by age (`LIVE_MAX_AGE`): catches server-side model rollouts and keychain sign-ins;
@@ -961,38 +966,27 @@ pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
     }
 }
 
-/// The first Antigravity CLI with `agy acp`, the ACP server acpmux runs (its changelog, 1.5.0:
-/// "Added `acp` to `agy --help`"). An older `agy` cannot list models or start a chat.
-pub(super) const AGY_ACP_SINCE: &str = "1.5.0";
-
-/// The hint for an Antigravity harness (`antigravity`) whose installed `agy` (`version`, as its
-/// `--version` printed it) predates [`AGY_ACP_SINCE`].
-pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String> {
-    if harness != "antigravity" {
-        return None;
-    }
-    let version = version?.split_whitespace().next()?;
-    (crate::harness_health::probe::compare_versions(version, AGY_ACP_SINCE)
-        == Some(std::cmp::Ordering::Less))
-    .then(|| {
-        format!(
-            "Antigravity CLI {version} is too old for cmux: `agy acp` needs {AGY_ACP_SINCE} or newer. Update it with `agy update`"
-        )
-    })
-}
+#[cfg(all(test, acpmux_tests_hub))]
+use errors::agy_too_old;
 
 /// The longest a kept list's background probe waits after startup for the list's first read
 /// (`wait_kept_list_probe`).
 pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
 
+#[path = "bundled_models.rs"]
+mod bundled;
 #[path = "probe_early_options.rs"]
 mod early_options;
 #[path = "model_probe_efforts.rs"]
 mod efforts;
 #[path = "probe_errors.rs"]
 mod errors;
+#[path = "probe_order.rs"]
+mod probe_order;
 #[path = "probe_stamps.rs"]
 pub(super) mod probe_stamps;
+#[path = "probe_start_skip.rs"]
+mod probe_start_skip;
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_parity_tests.rs"]

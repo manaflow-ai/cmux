@@ -269,7 +269,7 @@ keyed! {
     /// `_acpmux/mcp/reconnect`.
     McpReconnectParams: ["sessionId", "server"];
     /// `_acpmux/models`.
-    ModelsParams: ["refresh", "probe", "localOnly"];
+    ModelsParams: ["refresh", "probe", "localOnly", "harnesses"];
     /// `_acpmux/move_targets`.
     MoveTargetsParams: ["source", "sourceKind"];
     /// `_acpmux/native_history`.

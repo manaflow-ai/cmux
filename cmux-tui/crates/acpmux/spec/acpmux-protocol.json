@@ -6705,6 +6705,7 @@
         "_meta": {
           "$ref": "#/types/RequestMeta"
         },
+        "harnesses": true,
         "localOnly": true,
         "probe": true,
         "refresh": true

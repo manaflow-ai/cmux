@@ -550,6 +550,11 @@ impl Hub {
         else {
             return;
         };
+        // A sign-in refusal of an ACP probe is kept, so the next daemon start skips it while
+        // nothing changed (`probe_start_skip.rs`).
+        if matches!(after, AfterFailure::Stands { .. }) && kind == ProbeKind::Acp {
+            self.note_probe_signed_out(harness, &reason).await;
+        }
         match after {
             AfterFailure::Stands { changed } | AfterFailure::Joined { changed } => {
                 if changed {
@@ -600,6 +605,7 @@ impl Hub {
     /// `harness` answered (a probe listed, a chat started). Whether the views change.
     /// `kind`: the probe that answered (its episode ends); None: a chat started (every episode).
     pub(crate) fn probe_answered(&self, harness: &str, kind: Option<ProbeKind>) -> bool {
+        self.forget_probe_signed_out(harness);
         self.probe_state().answered(harness, kind)
     }
 
@@ -609,6 +615,8 @@ impl Hub {
         kind: ProbeKind,
         generation: u64,
     ) -> bool {
+        // Any run's answer: the harness is signed in now, whichever run is the latest.
+        self.forget_probe_signed_out(harness);
         self.probe_state().answered_for_generation(harness, kind, generation)
     }
 

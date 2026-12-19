@@ -451,6 +451,9 @@ pub struct AcpModelList {
     pub binary: Option<CacheKey>,
     pub(crate) auth: Option<AuthFingerprint>,
     pub from_model_option: bool,
+    /// The list shipped with acpmux (`hub/bundled_models.rs`), served only until this machine's
+    /// agent answers once: never written to disk, and never an earlier answer to keep anything of.
+    pub bundled: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -521,6 +524,7 @@ impl AcpCache {
                         binary: file.binary,
                         auth: file.auth,
                         from_model_option: file.from_model_option,
+                        bundled: false,
                     },
                 },
             );

@@ -13179,6 +13179,7 @@
         "_meta": {
           "$ref": "#/types/acpmux.RequestMeta"
         },
+        "harnesses": true,
         "localOnly": true,
         "probe": true,
         "refresh": true

@@ -879,7 +879,7 @@ function Columns({
     }
     if (query || !shown?.checksOnShow || !shown.logIn || checkedOnShow.current.has(shown.id)) return;
     checkedOnShow.current.add(shown.id);
-    shown.logIn();
+    (shown.checkModels ?? shown.logIn)();
   }, [open, query, shown]);
   // A setup shows under its own harness's tab only (the person, 2026-12-13: oh-my-pi's install showed
   // over Prime Intellect's Install); a menu handed one setup of its own (`setup`) shows it.

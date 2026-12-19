@@ -253,7 +253,7 @@ export function usePickerCatalog(
   },
   /** acpmux's chats: a provider's pick starts the profile its chats last completed a turn on. */
   sessions: AcpmuxSnapshot["sessions"] = [],
-): { catalog: PickerCatalog; date?: string; refresh(): Promise<void> } {
+): { catalog: PickerCatalog; date?: string; refresh(harnesses?: readonly string[]): Promise<void> } {
   const { catalog, user, provisional } = useModelCatalogState();
   const queryClient = useQueryClient();
   const workedKey = workedProfiles(sessions).join("\n");
@@ -270,14 +270,17 @@ export function usePickerCatalog(
   return {
     catalog: picker,
     date: catalog.generatedAt,
-    async refresh() {
-      // The agents' live lists: the pane's direct client re-probes them; without one the catalog
-      // only re-reads. A host without `models.catalog` keeps the bundled catalog, which is no failure.
+    async refresh(harnesses?: readonly string[]) {
+      // The agents' live lists: the pane's direct client re-probes them (`harnesses`: only those);
+      // without one the catalog only re-reads. A host without `models.catalog` keeps the bundled
+      // catalog, which is no failure.
       const probe = window.cmuxAcpmuxActions?.["models.refresh"];
       await Promise.all([
         loadModelCatalog(true).catch(keepBundledWhenUnserved),
         withinTime(
-          probe ? probe({}) : queryClient.invalidateQueries({ queryKey: ["acpmux", "harnesses"] }),
+          probe
+            ? probe(harnesses ? { harnesses: [...harnesses] } : {})
+            : queryClient.invalidateQueries({ queryKey: ["acpmux", "harnesses"] }),
           ACPMUX_REFRESH_WAIT_MS,
         ),
       ]);

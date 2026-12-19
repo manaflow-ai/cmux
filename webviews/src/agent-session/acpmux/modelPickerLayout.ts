@@ -120,7 +120,8 @@ export type ModelCombo = { harness: string; model: string; effort?: string; fast
 export type CatalogRefreshState = {
   status?: "idle" | "fetching" | "updated" | "error";
   date?: string;
-  refresh(): void | Promise<void>;
+  /** `harnesses`: re-check only these harness ids (a shown tab with no models yet); none: every one. */
+  refresh(harnesses?: readonly string[]): void | Promise<void>;
   /** How long a Refresh models may run before the button reads failed and can be pressed again
    *  (default `CATALOG_REFRESH_BOUND_MS`). */
   boundMs?: number;
