@@ -132,7 +132,7 @@ final class OnboardingPageProvider: PageProvider {
             guard let rows = params["writes"]?.arrayValue, !rows.isEmpty else { throw PageError.invalidParams("writes is required") }
             let writes = try rows.map { row in
                 guard let path = row["path"]?.stringValue, !path.isEmpty else { throw PageError.invalidParams("path is required") }
-                let value = row["value"].flatMap { $0 == .null ? nil : $0 }
+                let value = row["value"].flatMap { $0 == .null ? Optional.none : $0 }
                 return FirstRunWalkWrite(path: path.split(separator: ".").map(String.init), value: value)
             }
             guard model.makeItYours.setWalk(writes) else { throw PageError.invalidParams("not a setting the intro writes") }

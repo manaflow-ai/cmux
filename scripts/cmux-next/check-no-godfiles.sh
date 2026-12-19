@@ -76,6 +76,7 @@ check_swift=0; check_rust=0
 [[ "$only" != swift ]] && check_rust=1
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="${1:-$(git -C "$script_dir" rev-parse --show-toplevel)/Packages/macOS/CmuxNext}"
+while [[ "$root" == */ && "$root" != / ]]; do root="${root%/}"; done
 repo="$(git -C "$root" rev-parse --show-toplevel)"
 baseline="$script_dir/godfile-baseline.tsv"
 
@@ -102,8 +103,17 @@ slack="${GODFILES_WARN_SLACK:-0}"
 # --file scoping. in_files keeps the stdin paths that are named (all without --file).
 pkg_rel() { # root repo -> the package path relative to the repository (symlinks resolved)
   local r p
-  r="$(cd "$1" && pwd -P)"; p="$(cd "$2" && pwd -P)"
-  echo "${r#"$p"/}"
+  p="$(cd "$2" && pwd -P)"
+  if [[ -d "$1" ]]; then
+    r="$(cd "$1" && pwd -P)"
+    [[ "$r" == "$p" ]] && return 0
+    echo "${r#"$p"/}"
+  else
+    r="${1#"$2"/}"
+    r="${r#"$p"/}"
+    [[ "$r" == "$p" || "$r" == "$2" ]] && return 0
+    echo "$r"
+  fi
 }
 promisor_remote() { # the remote missing blobs come from, by any name; empty in a full clone
   local name
@@ -132,25 +142,29 @@ fetch_blobs() { # stdin: blob ids a blobless clone lacks; fetch them from its pr
 }
 in_files() { if [[ -z "$files" ]]; then cat; else grep -xF -f <(printf '%s' "$files") || true; fi; }
 swift_files() { # root repo -> NUL-separated Swift files to measure
-  local root="$1" repo="$2" pkg rel
+  local root="$1" repo="$2" pkg pkg_prefix rel
+  [[ -d "$root" ]] || return 0
   if [[ -z "$files" ]]; then
     find "$root/Sources" "$root/Tests" -name '*.swift' -print0 2>/dev/null
     return 0
   fi
   pkg="$(pkg_rel "$root" "$repo")"
+  pkg_prefix="${pkg:+$pkg/}"
   while IFS= read -r rel; do
-    [[ "$rel" == "$pkg"/Sources/*.swift || "$rel" == "$pkg"/Tests/*.swift ]] || continue
+    [[ "$rel" == "${pkg_prefix}"Sources/*.swift || "$rel" == "${pkg_prefix}"Tests/*.swift ]] || continue
     [[ -f "$repo/$rel" ]] && printf '%s\0' "$repo/$rel"
   done < <(printf '%s' "$files")
   return 0
 }
 type_dirs() { # root repo -> module directories whose types to measure
-  local root="$1" repo="$2" pkg rel module
+  local root="$1" repo="$2" pkg pkg_prefix rel module
+  [[ -d "$root/Sources" ]] || return 0
   if [[ -z "$files" ]]; then echo "$root/Sources"; return 0; fi
   pkg="$(pkg_rel "$root" "$repo")"
+  pkg_prefix="${pkg:+$pkg/}"
   while IFS= read -r rel; do
-    [[ "$rel" == "$pkg"/Sources/*.swift ]] || continue
-    module="${rel#"$pkg"/Sources/}"; module="${module%%/*}"
+    [[ "$rel" == "${pkg_prefix}"Sources/*.swift ]] || continue
+    module="${rel#"${pkg_prefix}"Sources/}"; module="${module%%/*}"
     [[ -d "$root/Sources/$module" ]] && echo "$root/Sources/$module"
   done < <(printf '%s' "$files") | sort -u
   return 0
@@ -186,7 +200,7 @@ count_rows() {
       my $count = grep { /$re/ } split /\n/, $text;
       my ($limit, $climit);
       if ($kind eq "swift-file") {
-        ($limit, $climit) = $file =~ m{/Tests/} ? ($ENV{STFL}, 0) : ($ENV{SFL}, 3);
+        ($limit, $climit) = $path =~ m{(?:^|/)Tests/} ? ($ENV{STFL}, 0) : ($ENV{SFL}, 3);
       } elsif ($path =~ m{/(tests|benches|examples)/} || $path =~ m{(^|/|_)tests\.rs$}) {
         ($limit, $climit) = ($ENV{RTFL}, $ENV{RTFN});
       } else {
@@ -195,58 +209,156 @@ count_rows() {
       printf "%s\t%s\t%d\t%d\t%d\t%d\n", $kind, $path, $lines, $count, $limit, $climit;
     }'
 }
+# Single-pass Swift measurement: reads each Swift file once for both swift-file
+# absolute limits and swift-type per-module declaration + extension line sums.
+measure_swift_files() { # root repo (reads NUL-separated paths on stdin)
+  local root="$1" repo="$2" want_rel="" pkg pkg_prefix root_canon repo_canon
+  while [[ "$root" == */ && "$root" != / ]]; do root="${root%/}"; done
+  root_canon="$(cd "$root" 2>/dev/null && pwd -P || printf '%s' "${root%/}")"
+  repo_canon="$(cd "$repo" 2>/dev/null && pwd -P || printf '%s' "${repo%/}")"
+  pkg="$(pkg_rel "$root" "$repo")"
+  pkg_prefix="${pkg:+$pkg/}"
+  if [[ -n "$files" ]]; then
+    if [[ -z "$pkg" ]]; then
+      want_rel="$files"
+    else
+      want_rel="$(printf '%s' "$files" | awk -v p="$pkg_prefix" 'index($0, p) == 1 { print substr($0, length(p) + 1) }')"
+    fi
+  fi
+  PREFIX="${root%/}/" PREFIX_CANON="${root_canon%/}/" \
+  PREFIX_REPO="${repo%/}/${pkg_prefix}" PREFIX_REPO_CANON="${repo_canon%/}/${pkg_prefix}" \
+  SWIFT_RE="$swift_type_re" SFL=$swift_file_limit STFL=$swift_test_file_limit \
+  STL=$swift_type_limit FILE_SCOPED="${files:+1}" WANT_FILES="$want_rel" perl -e '
+    use strict; use warnings;
+    my @prefixes = grep { defined $_ && $_ ne "" } @ENV{qw(PREFIX PREFIX_CANON PREFIX_REPO PREFIX_REPO_CANON)};
+    my $swift_re = qr/$ENV{SWIFT_RE}/;
+    my $sfl = $ENV{SFL};
+    my $stfl = $ENV{STFL};
+    my $stl = $ENV{STL};
+    my $scoped = $ENV{FILE_SCOPED} ? 1 : 0;
+    my %want;
+    if ($scoped) {
+      for my $w (split /\n/, ($ENV{WANT_FILES} // "")) {
+        $want{$w} = 1 if $w ne "";
+      }
+    }
+    my (%seen, %declared, %total);
+    local $/ = "\0";
+    while (my $file = <STDIN>) {
+      chomp $file;
+      next if $file eq "";
+      my $rel = $file;
+      for my $p (@prefixes) {
+        if (index($rel, $p) == 0) {
+          $rel = substr($rel, length $p);
+          $rel =~ s{^/+}{};
+          last;
+        }
+      }
+      next if $seen{$rel}++;
+      open(my $fh, "<", $file) or next;
+      my $text = do { local $/; <$fh> } // "";
+      close $fh;
+      my @lines = split /\n/, $text, -1;
+      pop @lines if @lines && $lines[-1] eq "";
+      if (!$scoped || $want{$rel}) {
+        my $nlines = ($text =~ tr/\n//);
+        my $count = grep { /$swift_re/ } @lines;
+        my ($limit, $climit) = $rel =~ m{(?:^|/)Tests/} ? ($stfl, 0) : ($sfl, 3);
+        printf "swift-file\t%s\t%d\t%d\t%d\t%d\n", $rel, $nlines, $count, $limit, $climit;
+      }
+      if ($rel =~ m{^Sources/([^/]+)/}) {
+        my $module = $1;
+        my ($in_decl, $kind, $name, $start, $fnr) = (0, "", "", 0, 0);
+        for my $line (@lines) {
+          $fnr++;
+          if ($in_decl) {
+            if ($line =~ /^\}/) {
+              my $k = "$module/$name";
+              $declared{$k} = 1 if $kind eq "decl";
+              $total{$k} += ($fnr - $start + 1);
+              $in_decl = 0;
+            }
+            next;
+          }
+          next if $line !~ /^[\@a-z]/;
+          my $rest = $line;
+          while ($rest =~ s/^(\@[A-Za-z_]+(?:\([^)]*\))?|public|internal|package|fileprivate|private|final|nonisolated|indirect|open) +//) {}
+          if ($rest =~ /^(class|struct|enum|actor|protocol|extension) +([A-Za-z_][A-Za-z0-9_]*)/) {
+            $kind = ($1 eq "extension") ? "ext" : "decl";
+            $name = $2;
+            $start = $fnr;
+            my $opens = ($line =~ tr/{//);
+            my $closes = ($line =~ tr/}//);
+            if ($opens > 0 && $opens == $closes) {
+              my $k = "$module/$name";
+              $declared{$k} = 1 if $kind eq "decl";
+              $total{$k} += 1;
+            } else {
+              $in_decl = 1;
+            }
+          }
+        }
+      }
+    }
+    for my $k (keys %total) {
+      printf "swift-type\t%s\t%d\t0\t%d\t0\n", $k, $total{$k}, $stl if $declared{$k};
+    }
+  '
+}
+measure_swift_part() {
+  local root="$1" repo="$2"
+  [[ -d "$root" ]] || return 0
+  if [[ -z "$files" ]]; then
+    measure_swift_files "$root" "$repo" < <(find "$root/Sources" "$root/Tests" -name '*.swift' -print0 2>/dev/null)
+  else
+    measure_swift_files "$root" "$repo" < <(
+      swift_files "$root" "$repo"
+      if [[ -d "$root/Sources" ]] && [[ -n "$(type_dirs "$root" "$repo")" ]]; then
+        type_dirs "$root" "$repo" | tr '\n' '\0' | xargs -0 -I{} find {} -name '*.swift' -print0 2>/dev/null
+      fi
+    )
+  fi
+}
+measure_rust_part() {
+  local repo="$1" rev="${2:-}"
+  count_rows rust-file "$repo/" < <(if [[ -n "$rev" ]]; then git -C "$script_repo" ls-tree -r --name-only "$rev" -- cmux-tui; else git -C "$repo" ls-files 'cmux-tui/*.rs'; fi \
+    | grep -E '\.rs$' | grep -vE '^cmux-tui/(vendor/|bindings/rust/src/generated/)' | in_files | tr '\n' '\0')
+}
+swift_tmp=""
+rust_tmp=""
 measure() {
   local root="$1" repo="$2" rev="${3:-}"
-  # 1. Swift files: absolute limits.
-  (( check_swift )) && count_rows swift-file "$root/" < <(swift_files "$root" "$repo")
-
-  # 2. Ratcheted entries. Swift types: a top-level declaration starts at column 0
-  # and ends at the next line that starts with "}" (the package is formatted that way).
-  if (( check_swift )) && [[ -d "$root/Sources" ]] && [[ -n "$(type_dirs "$root" "$repo")" ]]; then
-    type_dirs "$root" "$repo" | tr '\n' '\0' | xargs -0 -I{} find {} -name '*.swift' -print0 | xargs -0 awk '
-      FNR == 1 {
-        in_decl = 0
-        module = FILENAME
-        sub(/(^|.*\/)Sources\//, "", module)
-        sub(/\/.*/, "", module)
-      }
-      {
-        if (in_decl) {
-          if ($0 ~ /^}/) { printf "%s\t%s\t%s\t%d\n", module, kind, name, FNR - start + 1; in_decl = 0 }
-          next
-        }
-        if ($0 !~ /^[@a-z]/) next
-        rest = $0
-        while (match(rest, /^(@[A-Za-z_]+(\([^)]*\))?|public|internal|package|fileprivate|private|final|nonisolated|indirect|open) +/)) {
-          rest = substr(rest, RLENGTH + 1)
-        }
-        if (match(rest, /^(class|struct|enum|actor|protocol|extension) +[A-Za-z_][A-Za-z0-9_]*/)) {
-          split(substr(rest, 1, RLENGTH), parts, / +/)
-          kind = (parts[1] == "extension") ? "ext" : "decl"
-          name = parts[2]
-          start = FNR
-          line = $0
-          opens = gsub(/{/, "{", line); closes = gsub(/}/, "}", line)
-          if (opens > 0 && opens == closes) printf "%s\t%s\t%s\t%d\n", module, kind, name, 1
-          else in_decl = 1
-        }
-      }' | awk -F'\t' -v limit="$swift_type_limit" '
-        $2 == "decl" { declared[$1 "/" $3] = 1 }
-        { total[$1 "/" $3] += $4 }
-        END { for (k in total) if (k in declared) printf "swift-type\t%s\t%d\t0\t%d\t0\n", k, total[k], limit }
-      '
+  if (( check_swift && check_rust )) && [[ -z "$files" ]]; then
+    # Run Swift and Rust scans concurrently on full-repo invocations; preserve deterministic output order.
+    local pid_s pid_r rc_s=0 rc_r=0
+    swift_tmp="$(mktemp)"
+    rust_tmp="$(mktemp)"
+    measure_swift_part "$root" "$repo" > "$swift_tmp" &
+    pid_s=$!
+    measure_rust_part "$repo" "$rev" > "$rust_tmp" &
+    pid_r=$!
+    wait "$pid_s" || rc_s=$?
+    wait "$pid_r" || rc_r=$?
+    if (( rc_s || rc_r )); then
+      rm -f "$swift_tmp" "$rust_tmp"
+      swift_tmp="" rust_tmp=""
+      return $(( rc_s ? rc_s : rc_r ))
+    fi
+    cat "$swift_tmp" "$rust_tmp"
+    rm -f "$swift_tmp" "$rust_tmp"
+    swift_tmp="" rust_tmp=""
+    return 0
   fi
-
-  # Rust files in cmux-tui (tracked only, so build output never counts).
-  (( check_rust )) && count_rows rust-file "$repo/" < <(if [[ -n "$rev" ]]; then git -C "$script_repo" ls-tree -r --name-only "$rev" -- cmux-tui; else git -C "$repo" ls-files 'cmux-tui/*.rs'; fi \
-    | grep -E '\.rs$' | grep -vE '^cmux-tui/(vendor/|bindings/rust/src/generated/)' | in_files | tr '\n' '\0')
+  (( check_swift )) && measure_swift_part "$root" "$repo"
+  (( check_rust )) && measure_rust_part "$repo" "$rev"
   return 0
 }
 
 measurements="$(mktemp)"
 base_measurements="$(mktemp)"
-base_tree=""
-cleanup() { rm -f "$measurements" "$base_measurements"; [[ -z "$base_tree" ]] || rm -rf "$base_tree"; }
+base_manifest=""
+cleanup() { rm -f "$measurements" "$base_measurements" ${base_manifest:+"$base_manifest"} ${swift_tmp:+"$swift_tmp"} ${rust_tmp:+"$rust_tmp"}; }
 trap cleanup EXIT
 script_repo="$repo"
 measure "$root" "$repo" > "$measurements"
@@ -339,54 +451,170 @@ report="$(evaluate 0)"
 report_lines() { printf '%s\n' "$report"; }
 has_line() { [[ $'\n'"$report" == *$'\n'"$1"$'\t'* ]]; } # a report line of that tag; no grep -q (pipefail)
 
-# --base: measure REF's tree (an archive of it) only when something here would
-# fail, then keep only the failures this change caused.
+# --base: measure ONLY the FAIL/WARN entries at REF directly from git objects
+# (one ls-tree + one cat-file --batch stream, no archive/read-tree/checkout-index
+# to disk), then keep only the failures this change caused.
 if [[ -n "$base_ref" ]] && has_line FAIL; then
   if base_commit="$(git -C "$repo" rev-parse --verify --quiet "$base_ref^{commit}")"; then
-    base_tree="$(mktemp -d)"
-    # ROOT is often a temporary worktree path while REPO is the main clone;
-    # normalize both before deriving the repository-relative package path.
-    # Without this, a /var versus /private/var spelling mismatch makes the
-    # base archive empty and turns inherited god-file debt into new failures.
     package_rel="$(pkg_rel "$root" "$repo")"
-    if [[ -n "$files" ]]; then
-      # --file: the base side measures only what the head side does, the named files and the
-      # modules of named Swift Sources files, so write only those. git archive in a blobless
-      # clone fetches every blob of the commit whatever its pathspec: thousands for cmux, before
-      # the first line is counted, and agent-preflight's no-godfiles "timed out after 12s" (run
-      # 49665636337, 2026-12-15). A scratch index of the base (trees are local) names the blobs;
-      # the missing ones come in one fetch, and checkout-index writes only those paths.
-      base_index="$base_tree.index"
-      GIT_INDEX_FILE="$base_index" git -C "$repo" read-tree "$base_commit"
-      base_paths="$(printf '%s' "$files" | while IFS= read -r rel; do
-          printf '%s\n' "$rel"
-          if [[ "$rel" == "$package_rel"/Sources/*.swift ]]; then
-            module="${rel#"$package_rel"/Sources/}"
-            printf '%s\n' "$package_rel/Sources/${module%%/*}"
-          fi
-        done | LC_ALL=C sort -u | tr '\n' '\0' |
-        xargs -0 env GIT_INDEX_FILE="$base_index" git -C "$repo" --literal-pathspecs ls-files -s -- 2>/dev/null || true)"
-      if [[ -n "$base_paths" ]]; then
-        printf '%s\n' "$base_paths" | awk '{ print $2 }' |
-          GIT_NO_LAZY_FETCH=1 git -C "$repo" cat-file --batch-check 2>/dev/null |
-          awk '$2 == "missing" { print $1 }' | fetch_blobs
-        printf '%s\n' "$base_paths" | cut -f2- | tr '\n' '\0' |
-          GIT_INDEX_FILE="$base_index" git -C "$repo" checkout-index -f -z --stdin --prefix="$base_tree/" 2>/dev/null || true
+    want_swift_files=""
+    want_rust_files=""
+    want_swift_mods=""
+    base_specs=()
+    while IFS=$'\t' read -r _ kind key _; do
+      case "$kind" in
+        swift-file)
+          sf_path="${package_rel:+$package_rel/}$key"
+          want_swift_files+="$sf_path"$'\n'
+          base_specs+=("$sf_path")
+          ;;
+        rust-file)
+          want_rust_files+="$key"$'\n'
+          base_specs+=("$key")
+          ;;
+        swift-type)
+          mod="${key%%/*}"
+          want_swift_mods+="$mod"$'\n'
+          base_specs+=("${package_rel:+$package_rel/}Sources/$mod")
+          ;;
+      esac
+    done < <(report_lines | awk -F'\t' '$1 == "FAIL" || $1 == "WARN" { print $1 "\t" $2 "\t" $3 "\t" }' | LC_ALL=C sort -u)
+    if (( ${#base_specs[@]} )); then
+      uniq_specs=()
+      while IFS= read -r spec; do
+        [[ -n "$spec" ]] && uniq_specs+=("$spec")
+      done < <(printf '%s\n' "${base_specs[@]}" | LC_ALL=C sort -u)
+      base_manifest="$(mktemp)"
+      git -C "$repo" --literal-pathspecs ls-tree -r -z "$base_commit" -- "${uniq_specs[@]}" 2>/dev/null |
+        PKG_REL="$package_rel" WANT_SF="$want_swift_files" WANT_RF="$want_rust_files" WANT_MODS="$want_swift_mods" perl -e '
+          use strict; use warnings;
+          my $pkg = $ENV{PKG_REL};
+          my $src_prefix = $pkg ne "" ? "$pkg/Sources/" : "Sources/";
+          my (%sf, %rf, %mods);
+          for my $x (split /\n/, ($ENV{WANT_SF} // "")) { $sf{$x} = 1 if $x ne ""; }
+          for my $x (split /\n/, ($ENV{WANT_RF} // "")) { $rf{$x} = 1 if $x ne ""; }
+          for my $x (split /\n/, ($ENV{WANT_MODS} // "")) { $mods{$x} = 1 if $x ne ""; }
+          local $/ = "\0";
+          while (my $entry = <STDIN>) {
+            chomp $entry;
+            my ($meta, $path) = split /\t/, $entry, 2;
+            next unless defined $path && $meta =~ /^\d+ blob ([0-9a-f]+)$/;
+            my $oid = $1;
+            my $keep = $sf{$path} || $rf{$path};
+            if (!$keep && $path =~ /\.swift$/ && index($path, $src_prefix) == 0) {
+              my $sub = substr($path, length($src_prefix));
+              my ($m) = split /\//, $sub, 2;
+              $keep = 1 if defined $m && $mods{$m};
+            }
+            print "$oid\t$path\n" if $keep;
+          }
+        ' > "$base_manifest"
+      if [[ -s "$base_manifest" ]]; then
+        if [[ -n "$(promisor_remote)" ]]; then
+          cut -f1 "$base_manifest" | LC_ALL=C sort -u |
+            GIT_NO_LAZY_FETCH=1 git -C "$repo" cat-file --batch-check 2>/dev/null |
+            awk '$2 == "missing" { print $1 }' | fetch_blobs
+        fi
+        cut -f1 "$base_manifest" | git -C "$repo" cat-file --batch 2>/dev/null |
+          MANIFEST="$base_manifest" PKG_REL="$package_rel" \
+          WANT_SF="$want_swift_files" WANT_RF="$want_rust_files" WANT_MODS="$want_swift_mods" \
+          SWIFT_RE="$swift_type_re" RUST_RE="$rust_fn_re" \
+          SFL=$swift_file_limit STFL=$swift_test_file_limit STL=$swift_type_limit \
+          RFL=$rust_file_limit RFN=$rust_fn_limit RTFL=$rust_test_file_limit RTFN=$rust_test_fn_limit perl -e '
+            use strict; use warnings;
+            binmode(STDIN);
+            my $pkg = $ENV{PKG_REL};
+            my $swift_re = qr/$ENV{SWIFT_RE}/;
+            my $rust_re = qr/$ENV{RUST_RE}/;
+            my (%sf, %rf, %mods);
+            for my $x (split /\n/, ($ENV{WANT_SF} // "")) { $sf{$x} = 1 if $x ne ""; }
+            for my $x (split /\n/, ($ENV{WANT_RF} // "")) { $rf{$x} = 1 if $x ne ""; }
+            for my $x (split /\n/, ($ENV{WANT_MODS} // "")) { $mods{$x} = 1 if $x ne ""; }
+            my @paths;
+            open(my $mf, "<", $ENV{MANIFEST}) or die $!;
+            while (my $line = <$mf>) {
+              chomp $line;
+              my (undef, $path) = split /\t/, $line, 2;
+              push @paths, $path;
+            }
+            close $mf;
+            my (%declared, %total);
+            for my $path (@paths) {
+              my $hdr = <STDIN>;
+              last unless defined $hdr;
+              chomp $hdr;
+              next unless $hdr =~ /^[0-9a-f]+ blob (\d+)$/;
+              my $size = $1;
+              my $text = "";
+              my $left = $size;
+              while ($left > 0) {
+                my $got = read(STDIN, my $buf, $left);
+                last unless $got;
+                $text .= $buf;
+                $left -= $got;
+              }
+              read(STDIN, my $nl, 1);
+              my @lines = split /\n/, $text, -1;
+              pop @lines if @lines && $lines[-1] eq "";
+              if ($rf{$path}) {
+                my $nlines = ($text =~ tr/\n//);
+                my $count = grep { /$rust_re/ } @lines;
+                my ($limit, $climit) = ($path =~ m{/(tests|benches|examples)/} || $path =~ m{(^|/|_)tests\.rs$})
+                  ? ($ENV{RTFL}, $ENV{RTFN}) : ($ENV{RFL}, $ENV{RFN});
+                printf "rust-file\t%s\t%d\t%d\t%d\t%d\n", $path, $nlines, $count, $limit, $climit;
+              }
+              if ($sf{$path}) {
+                my $pkg_prefix = $pkg ne "" ? "$pkg/" : "";
+                my $rel = ($pkg_prefix ne "" && index($path, $pkg_prefix) == 0) ? substr($path, length($pkg_prefix)) : $path;
+                my $nlines = ($text =~ tr/\n//);
+                my $count = grep { /$swift_re/ } @lines;
+                my ($limit, $climit) = $path =~ m{(?:^|/)Tests/} ? ($ENV{STFL}, 0) : ($ENV{SFL}, 3);
+                printf "swift-file\t%s\t%d\t%d\t%d\t%d\n", $rel, $nlines, $count, $limit, $climit;
+              }
+              my $src_prefix = $pkg ne "" ? "$pkg/Sources/" : "Sources/";
+              if ($path =~ /\.swift$/ && index($path, $src_prefix) == 0) {
+                my $sub = substr($path, length($src_prefix));
+                my ($module) = split /\//, $sub, 2;
+                if (defined $module && $mods{$module}) {
+                  my ($in_decl, $kind, $name, $start, $fnr) = (0, "", "", 0, 0);
+                  for my $line (@lines) {
+                    $fnr++;
+                    if ($in_decl) {
+                      if ($line =~ /^\}/) {
+                        my $k = "$module/$name";
+                        $declared{$k} = 1 if $kind eq "decl";
+                        $total{$k} += ($fnr - $start + 1);
+                        $in_decl = 0;
+                      }
+                      next;
+                    }
+                    next if $line !~ /^[\@a-z]/;
+                    my $rest = $line;
+                    while ($rest =~ s/^(\@[A-Za-z_]+(?:\([^)]*\))?|public|internal|package|fileprivate|private|final|nonisolated|indirect|open) +//) {}
+                    if ($rest =~ /^(class|struct|enum|actor|protocol|extension) +([A-Za-z_][A-Za-z0-9_]*)/) {
+                      $kind = ($1 eq "extension") ? "ext" : "decl";
+                      $name = $2;
+                      $start = $fnr;
+                      my $opens = ($line =~ tr/{//);
+                      my $closes = ($line =~ tr/}//);
+                      if ($opens > 0 && $opens == $closes) {
+                        my $k = "$module/$name";
+                        $declared{$k} = 1 if $kind eq "decl";
+                        $total{$k} += 1;
+                      } else {
+                        $in_decl = 1;
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            for my $k (keys %total) {
+              printf "swift-type\t%s\t%d\t0\t%d\t0\n", $k, $total{$k}, $ENV{STL} if $declared{$k};
+            }
+          ' > "$base_measurements"
       fi
-      rm -f "$base_index"
-    else
-      archive_paths=("$package_rel")
-      # cmux-tui is optional in focused fixtures and partial checkouts. A missing
-      # pathspec makes git archive fail before it writes the Swift package, which
-      # leaves base measurements empty and falsely turns inherited debt into new
-      # failures.
-      if git -C "$repo" cat-file -e "$base_commit:cmux-tui" 2>/dev/null; then
-        archive_paths+=(cmux-tui)
-      fi
-      git -C "$repo" archive "$base_commit" -- "${archive_paths[@]}" 2>/dev/null |
-        tar -x -C "$base_tree" 2>/dev/null || true
     fi
-    measure "$base_tree/$package_rel" "$base_tree" "$base_commit" > "$base_measurements"
     report="$(evaluate 1)"
   else
     echo "::warning::--base $base_ref is not a commit here; checking every file"
