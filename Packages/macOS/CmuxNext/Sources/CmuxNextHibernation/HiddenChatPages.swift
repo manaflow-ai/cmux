@@ -24,8 +24,8 @@ package protocol HiddenChatPagesHost: AnyObject {
     func pagePinned(_ key: String) -> Bool
     /// The acpmux turn watch is up: without it no chat's turn is known.
     func pageTurnsKnown() -> Bool
-    /// The chat is working (acpmux's facts): its turn runs or waits on the person (a permission or a
-    /// question), or a subagent or background command it started still runs.
+    /// The chat needs its page live: its foreground turn runs or waits on the person (a permission or
+    /// question). Background commands and subagents remain owned by acpmux without the page renderer.
     func pageTurnBusy(_ key: String) -> Bool
     /// The chat is archived (acpmux's `archived` tag): its hidden page goes at once, when nothing keeps it.
     func pageArchived(_ key: String) -> Bool
@@ -64,9 +64,9 @@ package protocol HiddenChatPagesHost: AnyObject {
 ///   chats cost the drawn pages plus that set (Leo, 2026-11-16: "the dream is infinite chats of infinite length
 ///   with flat or no growth in cpu/memory/even disk"). The least recently seen goes first.
 ///
-/// Proven idle: the turn watch is up, the turn neither runs nor waits on the person, and no subagent or
-/// background command of it runs (``HiddenChatPagesHost/pageTurnBusy(_:)``). A working chat, a pinned tab
-/// (unless `browser.hibernation` includes them) and what the App keeps (``HiddenChatPagesHost/pageMayRelease(_:onScreen:)``)
+/// Proven idle: the turn watch is up, no foreground turn runs or waits on the person, and no other page-owned
+/// reason keeps it. A background command or subagent may still run: acpmux owns that work, so the page can
+/// freeze or go while the same session continues. A pinned tab (unless `browser.hibernation` includes it) and what the App keeps (``HiddenChatPagesHost/pageMayRelease(_:onScreen:)``)
 /// keep their page; one holding an unsaved send or edit stays and is asked again. Draft, chips, shell text and scroll
 /// place return when the chat shows. No page goes before ``minimumHidden`` (the composer's last keys reach acpmux);
 /// events only, one deadline. Untouched New Tabs past the shared cap go after it and follow `browser.hibernation`.
@@ -356,7 +356,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         if host.pagePinned(key), !setting.includesPinnedTabs { return .pinned }
         // No watch, no known turn: a chat that looks idle may be working.
         if !host.pageTurnsKnown() { return .agentTurnsUnknown }
-        // Working (its turn, a permission or question, a subagent or background command): it keeps its page.
+        // A foreground turn or a permission/question needs the page; child work does not.
         if host.pageTurnBusy(key) { return .agentBusy }
         return nil
     }
@@ -413,7 +413,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     }
 
     /// Its workspace hibernates (plans/cmux-next/workspace-hibernation-DESIGN.md): hidden chat page
-    /// `key` goes now unless its turn runs or waits, or the App keeps it. Returns why not, or nil when it started.
+    /// `key` goes now unless its foreground turn runs or waits, or the App keeps it. Returns why not, or nil when it started.
     @discardableResult
     package func releaseForWorkspace(_ key: String) -> HibernationPlanner.Exemption? {
         guard let host, host.hibernationPage(key) != nil else { return .disabled }

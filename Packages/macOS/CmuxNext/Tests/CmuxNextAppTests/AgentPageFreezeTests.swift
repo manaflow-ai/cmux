@@ -97,6 +97,23 @@ struct AgentPageFreezeTests {
         #expect(rig.hibernation.keepsAwake("tab_idle") == .agentBusy)
     }
 
+    @Test(arguments: ["subagent", "command"])
+    func aChatWithOnlyBackgroundWorkCanFreezeWithoutStoppingIt(_ work: String) throws {
+        let rig = Self.rig()
+        rig.hibernation.update(setting: .fallback, pressure: .normal)
+        let session = "s-\(work)"
+        let detail = AgentChatDetail(subagentsRunning: work == "subagent" ? 1 : 0, commandsRunning: work == "command" ? 1 : 0)
+        rig.turns.apply(session: session, state: nil, lastMessage: nil, muted: false, title: nil, detail: detail)
+        _ = try rig.hiddenChat("tab_\(work)", session: session)
+
+        advance(rig, seconds: 31)
+
+        #expect(page(rig, "tab_\(work)")?.frozen == true, "background work kept the page renderer awake")
+        #expect(rig.hibernation.keepsAwake("tab_\(work)") == nil)
+        let ref = AgentSessionRef(host: AgentPageHibernationTests.thisMac, hostName: "This Mac", session: session, harness: "claude")
+        #expect(rig.turns.detail(for: ref) == detail, "freezing the page stopped the background work")
+    }
+
     @Test func offPinnedAndUnknownTurnsKeepAHiddenChatAwake() throws {
         let rig = Self.rig()
         rig.hibernation.update(setting: BrowserHibernationSetting(mode: .off), pressure: .normal)
