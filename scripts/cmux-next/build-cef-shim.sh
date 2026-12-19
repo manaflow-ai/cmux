@@ -110,7 +110,9 @@ done
   "$OUT_DIR/obj/shim/shim_js_dialog.mm.o" \
   "$OUT_DIR/obj/shim/shim_capture.mm.o" "$OUT_DIR/obj/shim/capture_client.mm.o" \
   "$OUT_DIR/obj/shim/shim_location.mm.o" "$OUT_DIR/obj/shim/location_sessions.mm.o" \
-  "$OUT_DIR/libcef_dll_wrapper.a" -framework AppKit -framework Cocoa -framework IOSurface -lobjc -lz
+  "$OUT_DIR/obj/shim/shim_passkey_config.mm.o" \
+  "$OUT_DIR/libcef_dll_wrapper.a" -framework AppKit -framework Cocoa -framework IOSurface \
+  -framework AuthenticationServices -lobjc -lz
 
 # The helpers are copied into five helper apps each. -dead_strip (as CEF's own
 # CMake links every target) keeps only the wrapper code each one reaches. The

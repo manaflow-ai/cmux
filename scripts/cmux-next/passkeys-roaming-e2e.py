@@ -23,19 +23,26 @@ go through the capture helper when --capture and --pid are given (nx-remote: $NX
 `--real` (a person at the Mac, real key or phone): Register and Authenticate with no virtual
 authenticator; `say` tells the person when to touch the key or type the PIN; a picture every 3 s.
 
+`--platform` needs a person at the Mac for both native prompts. The handoff only starts
+each request. Only a successful registration followed by the site's profile counts.
+
 Usage: passkeys-roaming-e2e.py --socket SOCK [--pid PID --capture HELPER] [--out DIR]
        [--transports usb,usb-u2f,nfc,ble,cable] [--site https://webauthn.io] [--no-dialogs]
        [--real [--real-seconds 120] [--discoverable discouraged]]
+       [--platform [--platform-seconds 90]]
 Writes roaming.json to --out. Exit 0 when every judged transport passes.
 """
 import argparse, json, os, socket, subprocess, sys, time, uuid
+from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from state_wait import wait_until, wait_stable
+from passkey_sample import main_stack
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--socket", required=True)
 parser.add_argument("--pid", type=int, default=0)
+parser.add_argument("--launch-start-ms", type=int, help="measure a fresh DEV launch from this epoch time, then exit")
 parser.add_argument("--capture", default="")
 parser.add_argument("--out", default="/tmp")
 parser.add_argument("--transports", default="usb,usb-u2f,nfc,ble,cable")
@@ -46,9 +53,15 @@ parser.add_argument("--real", action="store_true", help="a real key or phone and
 parser.add_argument("--real-seconds", type=int, default=120, help="--real: how long each step waits for the person")
 parser.add_argument("--hybrid-only", action="store_true", help="--real: only the phone step")
 parser.add_argument("--hybrid", action="store_true", help="--real: after the key, register and sign in with a phone (QR + Bluetooth)")
+parser.add_argument("--platform", action="store_true", help="use the Mac platform authenticator on webauthn.io (no virtual authenticator)")
+parser.add_argument("--platform-seconds", type=int, default=90, help="--platform: how long each real ceremony may wait")
 parser.add_argument("--discoverable", default="", choices=["", "discouraged", "preferred", "required"],
                     help="webauthn.io Discoverable Credential; `discouraged` needs only a touch on a key with no PIN")
 opts = parser.parse_args()
+if opts.platform:
+    if opts.real or not 1 <= opts.platform_seconds <= 120:
+        parser.error("--platform needs its own run and a timeout between 1 and 120 seconds")
+    opts.transports, opts.no_dialogs = "", True
 
 AUTHENTICATORS = {
     # A YubiKey 5 over USB: CTAP 2.1, discoverable credentials, user verification (its PIN).
@@ -273,6 +286,64 @@ def ceremony(tab, transport):
         devtools("WebAuthn.disable")  # drops every virtual authenticator, one whose id was lost too
 
 
+def platform_step(tab, button, reason, **condition):
+    # Agent clicks are refused by CEFTab. Use the app's handoff to the person,
+    # then only read the page. Even a page.eval would take control back.
+    request = rpc("browser.page.passkey", {"tab": tab, "selector": "#" + button,
+                                           "agent": "Passkey test", "reason": reason})
+    if not isinstance(request, dict) or request.get("status") not in ("pending", "triggered"):
+        return "handoff failed"
+    seconds = opts.platform_seconds
+    result = rpc("browser.page.wait", {"tab": tab, "timeout_ms": seconds * 1000, **condition},
+                 timeout=seconds + 5)
+    if not isinstance(result, dict) or result.get("waited") is not True:
+        return f"site did not confirm success within {seconds} s (handoff {request['status']})"
+    return None
+
+
+def platform_ceremony(tab):
+    """Register and authenticate with Apple's platform passkey provider.
+
+    This deliberately leaves DevTools WebAuthn disabled. The page's platform
+    attachment therefore reaches Chromium's native platform authenticator and
+    exercises the CEF shim's cached macOS availability decision.
+    """
+    if not load_site(tab):
+        return "FAIL", f"{opts.site} did not load: {js(tab, 'location.href')}"
+    # browser.page.eval doesn't await promises. Store the resolved boolean in
+    # an object so a negative answer is distinct from a pending probe.
+    js(tab, """(async () => {
+        window.__cmuxPlatform = null;
+        try {
+            const uvpa = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+            window.__cmuxPlatform = {secure: isSecureContext, uvpa, origin: location.origin,
+                                     chromium: navigator.userAgent.includes('Chrome/')};
+        } catch (error) {
+            window.__cmuxPlatform = {error: error.name};
+        }
+    })()""")
+    probe = wait(lambda: js(tab, "window.__cmuxPlatform"), 10)
+    if (not isinstance(probe, dict) or probe.get("secure") is not True or probe.get("uvpa") is not True
+            or probe.get("chromium") is not True or probe.get("origin") != opts.site):
+        return "FAIL", f"platform availability: {probe!r}"
+    row("platform availability", "PASS", probe)
+    username = f"cmux-platform-{uuid.uuid4().hex[:8]}"
+    if fill(tab, username, "platform") != "platform":
+        selected = js(tab, "document.getElementById('attachment').value")
+        return "FAIL", f"platform attachment not selected: {selected}"
+    error = platform_step(tab, "register-button", "Register a test passkey", selector=".alert.alert-success")
+    if error:
+        return "FAIL", f"platform register: {error}"
+    error = platform_step(tab, "login-button", "Sign in with the test passkey", url_contains="/profile")
+    if error:
+        return "FAIL", f"platform sign in: {error}"
+    state = rpc("browser.page.state", {"tab": tab})
+    url = state.get("url") if isinstance(state, dict) else None
+    if not url or urlsplit(url)._replace(query="", fragment="").geturl() != opts.site + "/profile":
+        return "FAIL", "platform sign in: unexpected profile URL"
+    return "PASS", f"{username}: platform authenticator registered and signed in (/profile); probe {probe}"
+
+
 def dialogs(tab):
     """Chromium's dialog in the pane: recorded and captured, a person judges the picture."""
     row("dialog: none (baseline)", "NOTE", shot("dialog-baseline"))
@@ -360,8 +431,51 @@ def typing(tab):
     return ("PASS" if value == text[:-1] else "FAIL"), f"field value {value!r} (expected {text[:-1]!r})"
 
 
+def launch_check():
+    """Force CEF to answer a page evaluation and sample the app, not the renderer."""
+    sample = os.path.join(opts.out, "launch.sample")
+    sampler = subprocess.Popen(["/usr/bin/sample", str(opts.pid), "35", "5", "-file", sample])
+    def elapsed():
+        return round(time.time() - opts.launch_start_ms / 1000, 3)
+
+    def responsive():
+        reply = rpc("system.identify", timeout=1)
+        return isinstance(reply, dict) and "error" not in reply
+
+    ready = wait(responsive, max(0, 35 - elapsed()))
+    identified = elapsed()
+    opened = run("openBrowser", {"url": "about:blank", "engine": "cef"}) if ready else {}
+    tab = ((opened or {}).get("created") or [None])[0]
+    chromium = tab and wait(lambda: js(tab, "navigator.userAgent.includes('Chrome/')") is True,
+                            max(0, 35 - elapsed()))
+    evaluated = elapsed()
+    # Two consecutive low-CPU readings plus a live socket distinguish idle from hung.
+    consecutive = 0
+    def idle():
+        nonlocal consecutive
+        cpu = subprocess.check_output(["ps", "-p", str(opts.pid), "-o", "%cpu="], text=True)
+        consecutive = consecutive + 1 if float(cpu) < 10 and responsive() else 0
+        return consecutive >= 2
+
+    quiet = chromium and wait(idle, max(0, 35 - elapsed()), 1)
+    finished = elapsed()
+    sampled = sampler.wait(timeout=45) == 0
+    main, blocked = None, False
+    if sampled:
+        with open(sample, errors="replace") as stream:
+            main, blocked = main_stack(stream)
+    ok = quiet and finished < 35 and main and not blocked
+    row("launch", "PASS" if ok else "FAIL",
+        dict(identify_s=identified if ready else None, chromium_s=evaluated if chromium else None,
+             idle_s=finished if quiet else None, sampled_main=bool(main), main_header=main,
+             main_passkey_frame=blocked))
+    return 0 if ok else 1
+
+
 def main():
     os.makedirs(opts.out, exist_ok=True)
+    if opts.launch_start_ms:
+        return launch_check()
     if not wait(lambda: "error" not in (rpc("system.identify") or {"error": 1}), 90):
         sys.exit("the app does not answer")
     run("palette.closeOtherWorkspaces")
@@ -375,6 +489,9 @@ def main():
         if opts.typing:
             status, detail = typing(tab)
             row("typing (trusted key events)", status, detail)
+        if opts.platform:
+            status, detail = platform_ceremony(tab)
+            row("webauthn.io platform", status, detail)
         if opts.real and not opts.hybrid_only:
             status, detail = real_key(tab, f"cmux-key-{uuid.uuid4().hex[:8]}", opts.discoverable, (
                 "Passkey test. Touch the security key now. If a PIN box appears, press Cancel.",
