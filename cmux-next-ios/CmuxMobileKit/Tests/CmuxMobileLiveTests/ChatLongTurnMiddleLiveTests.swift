@@ -130,6 +130,13 @@ import Testing
         }
     }
 
+    /// A measurement for the report: printed, and kept as the test's attachment (the evidence's
+    /// `kit-attachments`), since the simulator step keeps no test's standard output.
+    static func timing(_ line: String) {
+        print(line)
+        Attachment.record(line, named: "LONGTURN_TIMING.txt")
+    }
+
     static func ms(_ duration: Duration) -> Int {
         Int(Double(duration.components.seconds) * 1000 + Double(duration.components.attoseconds) / 1e15)
     }
@@ -198,7 +205,7 @@ import Testing
         let reads = wire.middleReads
         #expect(reads.count <= bound, "\(reads.count) reads for \(bytes) bytes")
         #expect(reads.first?.before == missing.before, "the newest of the middle first")
-        print("LONGTURN_TIMING fold-whole direct: \(bytes) bytes in \(reads.count) reads (bound \(bound)), \(Self.ms(ContinuousClock.now - asked)) ms")
+        Self.timing("LONGTURN_TIMING fold-whole direct: \(bytes) bytes in \(reads.count) reads (bound \(bound)), \(Self.ms(ContinuousClock.now - asked)) ms")
     }
 
     /// A read of the middle lost on a channel that went dead (no reply, nothing more on it): the
@@ -226,7 +233,7 @@ import Testing
         #expect(Self.turn(store, "t1")?.missingSteps == nil, "the turn ended whole after the lost read")
         #expect(Self.calls(Self.turn(store, "t1")) == steps)
         #expect(wire.middleReads.isEmpty == false)
-        print("LONGTURN_TIMING stuck-retry: whole \(Self.ms(ContinuousClock.now - asked)) ms after the ask, \(wire.middleReads.count) answered middle reads")
+        Self.timing("LONGTURN_TIMING stuck-retry: whole \(Self.ms(ContinuousClock.now - asked)) ms after the ask, \(wire.middleReads.count) answered middle reads")
     }
 
     /// Aziz's bar: from the moment the reader reaches the top of what is drawn (the chat's top,
@@ -256,7 +263,7 @@ import Testing
             let screen = ContinuousClock.now - start
             await Self.until(seconds: 60) { Self.turn(store, "t1")?.missingSteps == nil }
             let whole = ContinuousClock.now - start
-            print("LONGTURN_TIMING relay cold: older page \(Self.ms(older)) ms; fold's next screen \(Self.ms(screen)) ms; whole middle (\(Self.middleBytes(log, first)) bytes, \(wire.middleReads.count) reads) \(Self.ms(whole)) ms")
+            Self.timing("LONGTURN_TIMING relay cold: older page \(Self.ms(older)) ms; fold's next screen \(Self.ms(screen)) ms; whole middle (\(Self.middleBytes(log, first)) bytes, \(wire.middleReads.count) reads) \(Self.ms(whole)) ms")
             #expect(older < .seconds(3), "the older page above came in \(Self.ms(older)) ms")
             #expect(screen < .seconds(3), "the fold's next screen came in \(Self.ms(screen)) ms")
             #expect(Self.turn(store, "t1")?.missingSteps == nil)
@@ -288,7 +295,7 @@ import Testing
             let screen = ContinuousClock.now - start
             await Self.until(seconds: 30) { Self.turn(store, "t1")?.missingSteps == nil }
             let whole = ContinuousClock.now - start
-            print("LONGTURN_TIMING relay warm: read-ahead whole in \(aheadMs) ms; older page \(Self.ms(older)) ms; fold's next screen \(Self.ms(screen)) ms; whole middle \(Self.ms(whole)) ms; Mac asked \(wire.otherReads + wire.middleReads.count - asked) times")
+            Self.timing("LONGTURN_TIMING relay warm: read-ahead whole in \(aheadMs) ms; older page \(Self.ms(older)) ms; fold's next screen \(Self.ms(screen)) ms; whole middle \(Self.ms(whole)) ms; Mac asked \(wire.otherReads + wire.middleReads.count - asked) times")
             #expect(older < .seconds(1), "the older page came off disk in \(Self.ms(older)) ms")
             #expect(screen < .seconds(1), "the fold's next screen came off disk in \(Self.ms(screen)) ms")
             #expect(Self.calls(Self.turn(store, "t1")) == steps)
