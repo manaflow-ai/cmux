@@ -15,9 +15,17 @@ struct SidebarSearchOpensCenteredTests {
             let window = try #require(services.windows.active?.window)
             let palette = services.palette, registry = services.registry
             palette.bindRegistryActions()
-            window.setFrame(CGRect(x: 100, y: 100, width: 960, height: 640), display: false)
-            window.center()
+            // A package test can run without a display. Give its host a real
+            // center inside the palette's fallback desktop instead of asking
+            // AppKit to center the window on a nonexistent screen.
+            let size = PaletteLayout.windowSize(palette.model.experiments)
+            let desktop = NSScreen.main?.visibleFrame ?? NSRect(origin: .zero, size: size)
+            let width = max(960, size.width), height = max(640, size.height)
+            let centerX = min(desktop.midX, desktop.maxX - size.width / 2)
+            let centerY = min(desktop.midY, desktop.maxY - size.height / 2)
             window.orderFront(nil)
+            window.setFrame(NSRect(x: centerX - width / 2, y: centerY - height / 2,
+                                   width: width, height: height), display: false)
             try await PasswordManagerRouteTests.until({ !PasswordManagerRouteTests.tabs(services).isEmpty })
             if viaPalette {
                 try #require(registry.perform("commandPalette", invocation: ActionInvocation(origin: .user)))
@@ -40,8 +48,9 @@ struct SidebarSearchOpensCenteredTests {
                 palette.model.currentPageID == GlobalSearchPage.pageID && palette.visiblePanel != nil
             }, report: { "Expected Search All Windows, got \(palette.model.currentPageID ?? "no page")" })
             let panel = try #require(palette.visiblePanel)
-            #expect(abs(panel.frame.midX - window.frame.midX) <= 1)
-            #expect(panel.frame.maxY > window.frame.maxY - window.frame.height / 3)
+            let host = window.frame, result = panel.frame
+            #expect(abs(result.midX - host.midX) <= 1, "panel \(result), host \(host), desktop \(desktop)")
+            #expect(result.maxY > host.maxY - host.height / 3, "panel \(result), host \(host)")
         }
     }
 }

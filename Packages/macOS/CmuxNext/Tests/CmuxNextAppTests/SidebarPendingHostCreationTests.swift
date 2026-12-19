@@ -16,7 +16,8 @@ struct SidebarPendingHostCreationTests {
         try await PasswordManagerRouteTests.withApp { services, _ in
             let binary = try #require(SameTreeDaemonBinary.url)
             let name = "cn-group-\(UUID().uuidString.prefix(8).lowercased())"
-            let root = FileManager.default.temporaryDirectory.appending(path: name)
+            let root = URL(fileURLWithPath: "/private/tmp").appending(path: name)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             let owner = AppTestDaemonOwner(DaemonLauncher(
                 configuration: .init(binary: binary, session: name, stateDirectory: root.appending(path: "state"),
                                      exitWithProcess: ProcessInfo.processInfo.processIdentifier),
@@ -24,11 +25,12 @@ struct SidebarPendingHostCreationTests {
             let host = try MachineIconTests.sshMachine(services, host: "me@delayed.invalid")
             host.autoConnect = false
             host.isMarkingHostGroup = true
-            host.daemon.start {
-                DaemonConnection(configuration: .init(terminalEnvironment: nil), endpointProvider: owner.endpointProvider)
-            }
             let result: Result<Void, any Error>
             do {
+                let endpoint = try await owner.endpointProvider()
+                host.daemon.start {
+                    DaemonConnection(endpoint: endpoint, configuration: .init(terminalEnvironment: nil))
+                }
                 try await Self.exercise(services, host)
                 result = .success(())
             } catch { result = .failure(error) }
@@ -43,10 +45,15 @@ struct SidebarPendingHostCreationTests {
 
     private static func exercise(_ services: AppServices, _ host: SSHMachineSession) async throws {
         let local = services.daemon.store, remote = host.daemon.store
-        try await PasswordManagerRouteTests.until({ host.daemon.connection != nil && !remote.workspaces.isEmpty },
-                                                  within: .seconds(60), report: { "Second daemon never supplied its workspace" })
+        try await PasswordManagerRouteTests.until({ host.daemon.connection != nil },
+                                                  report: { "Second daemon startup: \(host.daemon.startup)" })
+        // Only the local window gets automatic first-workspace restoration.
+        // Seed a known member on the second daemon before pressing New Workspace.
+        let connection = try #require(host.daemon.connection)
+        let member = try await connection.createWorkspace(name: "Remote member")
+        try await PasswordManagerRouteTests.until({ remote.workspace(key: member.key) != nil })
         let window = try #require(services.windows.active)
-        let selected = try #require(remote.workspaces.first?.id)
+        let selected = try #require(remote.workspace(key: member.key)?.id)
         let localIDs = Set(local.workspaces.map(\.id)), remoteIDs = Set(remote.workspaces.map(\.id))
         window.state.workspaceID = selected
         window.sidebar.model.setSections([])
