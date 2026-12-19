@@ -758,3 +758,115 @@ fn pi_review_rechecks_the_account_and_cancels_on_a_switch_before_http() {
     assert!(!format!("{rows:?}").contains("private content"));
     assert!(http.join().unwrap().is_empty());
 }
+
+#[test]
+fn pi_review_observes_a_harness_change_but_not_a_summary_change_during_resolution() {
+    use crate::brain::ReactionJudge;
+    use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+    use crate::compactor_follow::{FollowingCompactor, RouteInputs};
+    use optchat_host::CompactModel;
+    for switch_turn in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("engine.json");
+        let mut choice = crate::engine::EngineChoice {
+            harness: Some("pi".into()),
+            model: Some(MODEL.into()),
+            compactor_harness: Some("opencode".into()),
+            compactor_model: Some("direct:morph-ultra/morph-dsv41flash".into()),
+            ..Default::default()
+        };
+        crate::engine::save(&path, &choice).unwrap();
+        let ask = JudgeAsk {
+            harness: choice.harness.clone(),
+            model: choice.model.clone(),
+            effort: None,
+            prompt: "private preferences".into(),
+        };
+        let (mut owner, http) = server_for(
+            dir.path(),
+            "pi",
+            MODEL,
+            if switch_turn {
+                vec![]
+            } else {
+                vec![("200 OK", response("ok"))]
+            },
+        );
+        let r = Arc::get_mut(&mut owner).unwrap().morph.as_mut().unwrap();
+        let resolve = std::mem::replace(&mut r.resolve, Box::new(|_, _| unreachable!()));
+        let engine = path.clone();
+        if switch_turn {
+            choice.harness = Some("codex".into());
+            choice.model = Some("chat".into());
+        } else {
+            choice.compactor_model = Some("direct:morph-ultra/morph-kimik31".into());
+        }
+        r.resolve = Box::new(move |owner, model| {
+            crate::engine::save(&engine, &choice).unwrap();
+            // With summaries pinned, only the second edit changes the
+            // summary route and invalidates this backend's summaries.
+            if !switch_turn {
+                owner.route_changed();
+            }
+            resolve(owner, model)
+        });
+        let follower = FollowingCompactor::from_engine(
+            path,
+            RouteInputs {
+                followable: [
+                    ("pi".into(), Family::Other),
+                    ("codex".into(), Family::Codex),
+                    ("opencode".into(), Family::Other),
+                ]
+                .into_iter()
+                .collect(),
+                ..Default::default()
+            },
+            Box::new(move |_| owner.clone()),
+            Arc::new(|_| {}),
+        );
+        let before = follower.route();
+        let result = follower.judge_for(&ask, JudgePurpose::MemoryReview);
+        assert_eq!(before == follower.route(), switch_turn);
+        if switch_turn {
+            assert!(result.unwrap_err().contains("route changed"));
+        } else {
+            assert_eq!(result.unwrap().0, "ok");
+        }
+        assert_eq!(http.join().unwrap().len(), usize::from(!switch_turn));
+    }
+}
+
+#[test]
+fn pi_review_checks_the_pinned_hosts_live_pick_again_just_before_sending() {
+    use crate::dream::{DreamModel, JudgeDream};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut owner, http) = server_for(dir.path(), "pi", MODEL, vec![]);
+    let r = Arc::get_mut(&mut owner).unwrap().morph.as_mut().unwrap();
+    let resolve = std::mem::replace(&mut r.resolve, Box::new(|_, _| unreachable!()));
+    let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let switched = active.clone();
+    r.resolve = Box::new(move |owner, model| {
+        switched.store(false, Ordering::SeqCst);
+        resolve(owner, model)
+    });
+    let dream = JudgeDream {
+        judge: owner,
+        pick_route: Arc::new(move || {
+            let model = active.load(Ordering::SeqCst).then(|| MODEL.to_owned());
+            (Some("pi".into()), model)
+        }),
+    };
+    assert!(
+        dream
+            .ask("review", "private")
+            .unwrap_err()
+            .contains("route changed")
+    );
+    assert!(http.join().unwrap().is_empty());
+    let rows = traces(dir.path());
+    assert!(
+        rows.iter()
+            .any(|row| row["node"] == "memory_review" && row["prompts"] == 0)
+    );
+}

@@ -2121,12 +2121,22 @@ impl crate::brain::reaction_wake::ReactionJudge for AcpmuxCompactor {
         self.judge_for(ask, crate::brain::reaction_wake::JudgePurpose::Reaction)
     }
 
+    fn review_if_current(
+        &self,
+        ask: &crate::brain::reaction_wake::JudgeAsk,
+        current: &dyn Fn() -> bool,
+    ) -> Result<(String, Option<f64>), String> {
+        let purpose = crate::brain::reaction_wake::JudgePurpose::MemoryReview;
+        self.pi_memory_review(ask, purpose, Some(current))
+            .unwrap_or_else(|| Err("A verified Pi memory review account is required.".into()))
+    }
+
     fn judge_for(
         &self,
         ask: &crate::brain::reaction_wake::JudgeAsk,
         purpose: crate::brain::reaction_wake::JudgePurpose,
     ) -> Result<(String, Option<f64>), String> {
-        if let Some(result) = self.pi_memory_review(ask, purpose) {
+        if let Some(result) = self.pi_memory_review(ask, purpose, None) {
             return result;
         }
         if let Some(h) = ask.harness.as_deref() {

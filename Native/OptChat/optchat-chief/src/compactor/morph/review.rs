@@ -12,6 +12,7 @@ impl AcpmuxCompactor {
         &self,
         ask: &JudgeAsk,
         purpose: JudgePurpose,
+        current: Option<&dyn Fn() -> bool>,
     ) -> Option<Review> {
         let name = ask.model.as_deref()?;
         let direct = name.strip_prefix("direct:");
@@ -26,23 +27,47 @@ impl AcpmuxCompactor {
                 Err("A direct memory review requires a Pi Morph Ultra model.".to_owned())
             });
         }
-        let Some(http) = self.morph.as_ref().filter(|http| http.model == name) else {
+        // A pinned harness may be using a different model for summaries.
+        // Construct only the text client and share its quota, never its
+        // credentials, cached sessions, or agent fallback.
+        let other;
+        let owner = if self.spec.model.as_deref() == Some(name) {
+            self
+        } else {
+            let mut spec = self.spec.clone();
+            spec.model = Some(name.into());
+            other = Self::new(self.port.clone(), spec, self.slots.clone())
+                .with_trace(self.trace.clone())
+                .with_text_provider();
+            &other
+        };
+        let Some(http) = owner.morph.as_ref().filter(|http| http.model == name) else {
             return Some(Err(
                 "The selected Pi memory review model is unavailable.".to_owned()
             ));
         };
-        Some(http.review(self, &ask.prompt))
+        Some(http.review(owner, &ask.prompt, current))
     }
 }
 
 impl Morph {
-    fn review(&self, owner: &AcpmuxCompactor, prompt: &str) -> Review {
+    fn review(
+        &self,
+        owner: &AcpmuxCompactor,
+        prompt: &str,
+        selection: Option<&dyn Fn() -> bool>,
+    ) -> Review {
         let generation = self.generation.load(Ordering::Acquire);
-        let current = || self.generation.load(Ordering::Acquire) == generation;
+        let static_route = || self.generation.load(Ordering::Acquire) == generation;
+        let current = selection.unwrap_or(&static_route);
         let start = Instant::now();
         // A nightly backfill queues with imported history. Live
         // summaries share the quota and remain eligible to go first.
-        let ticket = self.budget.acquire(prompt.len(), true, current);
+        // A following review is independent of summary invalidations.
+        // Don't read engine.json while holding a shared budget lock.
+        let ticket = self
+            .budget
+            .acquire(prompt.len(), true, || selection.is_some() || static_route());
         let wait = start.elapsed();
         let mut charge = None;
         let mut served = None;
@@ -54,6 +79,9 @@ impl Morph {
                 Err(AdmissionError::Changed) => return Err(changed()),
                 Err(AdmissionError::Throttled(delay)) => return Err(throttled(429, delay)),
             };
+            if !current() {
+                return Err(changed());
+            }
             // Check for custom Pi extensions here, after waiting for quota.
             let provider = (self.resolve)(owner, &self.model)?.ok_or_else(|| {
                 ModelError::setup(

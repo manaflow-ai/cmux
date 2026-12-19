@@ -193,10 +193,11 @@ fn run_probe(real: bool) {
         let pi_wrong = port.allows_pi_compaction(home);
         let pi = AcpmuxCompactor::new(port.clone(), pi_spec, slots()).shared();
         let pi_result = optchat_host::probe(pi.as_ref(), "SYS");
+        let pi_review = review(&pi, false);
         assert!(optchat_chief::acpmux_daemon::shutdown_started(&|_| {}));
         assert_eq!(pi_admitted, Ok(true));
         assert_eq!(pi_wrong, Ok(false));
-        assert_eq!(review(&pi, false), "Pi memory review network error");
+        assert_eq!(pi_review, "Pi memory review network error");
         assert_eq!(pi_result.unwrap_err().message, "Pi compactor network error");
         assert_eq!(admitted, Ok(true));
         assert_eq!(wrong_dir, Ok(false));
@@ -229,6 +230,9 @@ fn run_probe(real: bool) {
     assert!(!err.message.contains("127.0.0.1"));
 
     assert_eq!(review(&pi, false), "Pi memory review network error");
+    // A pinned Pi summary backend still supports the independent
+    // review setting, including an explicit static profile.
+    assert_eq!(review(&pi, true), "Pi memory review network error");
     // A plugin could change the Pi account. The ordinary route must
     // honor it. A person explicitly choosing models.json names that file.
     let extensions = config.parent().unwrap().join(".pi/agent/extensions");

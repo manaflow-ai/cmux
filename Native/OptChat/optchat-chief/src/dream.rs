@@ -693,13 +693,20 @@ pub struct JudgeDream {
 impl DreamModel for JudgeDream {
     fn ask(&self, system: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
         let (harness, model) = (self.pick_route)();
+        let ask = crate::brain::reaction_wake::JudgeAsk {
+            harness,
+            model,
+            effort: None,
+            prompt: format!("{system}\\n\\n{prompt}"),
+        };
+        if ask.pi_text_review() {
+            return self.judge.review_if_current(&ask, &|| {
+                let (harness, model) = (self.pick_route)();
+                harness == ask.harness && model == ask.model
+            });
+        }
         self.judge.judge_for(
-            &crate::brain::reaction_wake::JudgeAsk {
-                harness,
-                model,
-                effort: None,
-                prompt: format!("{system}\n\n{prompt}"),
-            },
+            &ask,
             crate::brain::reaction_wake::JudgePurpose::MemoryReview,
         )
     }

@@ -1787,9 +1787,10 @@ fn start(
                         })
                     };
                     let following = Arc::new(
-                        crate::compactor_follow::FollowingCompactor::from_engine(
+                        crate::compactor_follow::FollowingCompactor::from_engine_with_default(
                             crate::engine::path(home),
                             inputs,
+                            env("OPTCHAT_CHIEF_MODEL"),
                             build_route,
                             compactor_log.clone(),
                         )
@@ -2337,6 +2338,7 @@ fn start(
     let turn_limit = env("OPTCHAT_CHIEF_TURN_LIMIT_MIN")
         .and_then(|m| m.parse::<u64>().ok())
         .unwrap_or(DEFAULT_TURN_LIMIT_MIN);
+    let default_turn_harness = harness.clone();
     let settings = Settings {
         session_dir: paths.session.clone(),
         harness,
@@ -2521,8 +2523,22 @@ fn start(
             };
             let pick_route: Arc<dyn Fn() -> crate::compactor_follow::Route + Send + Sync> =
                 match follower.clone() {
-                    Some(f) => Arc::new(move || f.auxiliary_route()),
-                    None => Arc::new(move || static_route.clone()),
+                    Some(f) => Arc::new(move || f.review_route()),
+                    None => {
+                        let engine = crate::engine::path(home);
+                        let default_model = env("OPTCHAT_CHIEF_MODEL");
+                        Arc::new(move || {
+                            let mut route = static_route.clone();
+                            if route.harness == "pi" {
+                                route.use_pi_turn(
+                                    &crate::engine::load(&engine),
+                                    &default_turn_harness,
+                                    default_model.as_deref(),
+                                );
+                            }
+                            route
+                        })
+                    }
                 };
             let pick_route_and_model: Arc<
                 dyn Fn() -> (Option<String>, Option<String>) + Send + Sync,
@@ -2533,7 +2549,7 @@ fn start(
                 Arc::new(move || {
                     let route = pick_route();
                     let model = crate::dream::model_for_route(explicit.as_deref(), &route);
-                    let harness = (!pinned).then_some(route.harness);
+                    let harness = (!pinned || route.harness == "pi").then_some(route.harness);
                     (harness, model)
                 })
             };
