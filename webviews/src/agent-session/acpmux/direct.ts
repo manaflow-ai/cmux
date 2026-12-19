@@ -92,7 +92,7 @@ import { liftInlineImages } from "./inlineImages";
 import { primeSentImages, withSentShapes } from "./conversation/imageEntries";
 import { resentAttachments } from "./pastedText";
 import { withoutFrames } from "./composer/videoPrompt";
-import { isBehindSend, sendBehind, settleAllBehindSend } from "./composer/sendBehind";
+import { isBehindSend, settleAllBehindSend } from "./composer/sendBehind";
 import { PeerStateEvents } from "./peerStateEvents";
 import {
   peerCloudRegistriesFromStatus,
@@ -13379,20 +13379,19 @@ export class AcpmuxDirectClient {
       this.drawSentAhead(sessionId, promptId, input, attachments, steer, false);
     }
     if (sessionId) this.emit();
-    const standIns = attachments.filter(isBehindSend).map((chip) => chip.id);
     const [{ attachments: settled, error }] = await Promise.all([settleAllBehindSend(attachments), before]);
     const here = generation === this.selectionGeneration && this.selectedSessionId === sessionId;
     if (error === undefined && (here || !sessionId)) return settled;
     if (!sessionId) throw new Error(error);
     this.aheadDrawn.delete(promptId);
-    if (here) {
-      // File failed: row fails, kept unsent (Edit, Remove, Details, Retry; survives reload).
-      this.queue = this.queue.filter((entry) => entry.id !== promptId);
-      // Retry fails again rather than send without the file; re-drop it from Edit.
+    if (error !== undefined) {
+      // A page-local promise cannot protect a Retry after relaunch. Keep failed chips
+      // with their original chat even when the person left during attachment.
+      if (here) this.queue = this.queue.filter((entry) => entry.id !== promptId);
       const went = new Map(settled.map((chip) => [chip.id, chip]));
-      for (const id of standIns) if (!went.has(id)) sendBehind(id, Promise.resolve({ error: error! }));
-      const kept = shown.map((chip) => went.get(chip.id) ?? chip);
-      this.failAheadRow(sessionId, { promptId, input, attachments: kept, at }, error!);
+      const kept = attachments.map((chip) => went.get(chip.id) ?? { ...chip, attachmentError: error });
+      const failure = { code: "attachment.failed", reason: "attachment.failed" };
+      this.failAheadRow(sessionId, { promptId, input, attachments: kept, at, failure }, error);
       return undefined;
     }
     // Chat left: kept there as unsent.
@@ -13467,7 +13466,11 @@ export class AcpmuxDirectClient {
   /// Fails an ahead row with `error`; host keeps it unsent (unsentPrompts.ts).
   private failAheadRow(sessionId: string, record: UnsentPromptRecord, error: string): void {
     const failedAt = Date.now();
-    const kept: UnsentPromptRecord = { ...record, error, failure: { hop: "connection", error, failedAt } };
+    const kept: UnsentPromptRecord = {
+      ...record,
+      error,
+      failure: { hop: "connection", error, failedAt, ...record.failure },
+    };
     this.keepUnsent(sessionId, kept);
     // Other chat shown: store restores later.
     if (this.selectedSessionId !== sessionId) return;
@@ -14293,7 +14296,9 @@ export class AcpmuxDirectClient {
   private drawUnsentRow(sessionId: string, record: UnsentPromptRecord): void {
     const { promptId, input, attachments, at } = record;
     const rowId = `local-${promptId}`;
-    const { inline, text, pasted } = sentPromptShape(input, attachments, { dropped: () => false });
+    // A failed file's name belongs in the row, never in the path Retry or Edit receives.
+    const shown = attachments.map((chip) => (isBehindSend(chip) ? { ...chip, path: chip.path ?? chip.name } : chip));
+    const { inline, text, pasted } = sentPromptShape(input, shown, { dropped: () => false });
     const failure = record.failure ?? {};
     // In flight at quit: plain "Not sent" + Retry (sendFailure.ts host-away); refusals keep words.
     const error = record.error ?? translate("prompt.failure.hostAway");
