@@ -7,6 +7,7 @@ use std::collections::HashMap;
 #[cfg(unix)]
 mod agent_activity;
 mod agent_hook_fences;
+mod agent_hook_resume;
 mod agent_hook_retry;
 #[cfg(unix)]
 mod agent_hooks_at_rest;
@@ -27,6 +28,7 @@ mod agent_roster_poison;
 mod agent_roster_restore;
 mod agent_screen_exit;
 mod agent_start_mark;
+mod agent_terminal_exit;
 #[cfg(unix)]
 mod agent_turn_end_commits;
 #[cfg(unix)]
@@ -159,6 +161,27 @@ fn unique_test_mux(label: &str) -> Arc<Mux> {
         format!("{label}-{}", crate::workspace_registry::new_uuid_v4()),
         SurfaceOptions::default(),
     )
+}
+
+/// Whether `mux` journaled, after sequence `after`, the end of the agent hook session that a
+/// lost terminal's process took with it (#22995). It is journaled only for an agent the roster
+/// held working or blocked, so after a reopen it also proves the replay restored that state.
+fn terminal_exit_end_journaled(mux: &Mux, after: u64, terminal_id: &str) -> bool {
+    mux.workspace_registry
+        .lock()
+        .unwrap()
+        .session_journal_after(after, 1024)
+        .unwrap()
+        .records
+        .iter()
+        .any(|record| {
+            record.kind == "agent.session.ended"
+                && record.payload["native_event"] == crate::agent_hooks::TERMINAL_EXIT_NATIVE_EVENT
+                && record
+                    .subjects
+                    .iter()
+                    .any(|subject| subject.kind == "terminal" && subject.id == terminal_id)
+        })
 }
 
 fn open_persistent_test_mux(session: &str, state_root: &Path) -> Arc<Mux> {
