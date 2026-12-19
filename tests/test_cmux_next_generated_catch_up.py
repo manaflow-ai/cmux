@@ -45,6 +45,8 @@ KEYWISE_DRIVERS = {
     "cmux-export-v1": "scripts/merge-insertions.py",
     # Generated files: three-way when clean, else this branch's copy for the rebuild (never `true`).
     "cmux-generated-v1": "scripts/merge-insertions.py",
+    # .github/workflows/*.yml: the generated ci-infra-overlay `if` never conflicts (#81295).
+    "cmux-overlay-if-v1": "scripts/merge-workflow-overlay-if.py",
 }
 WORKFLOW = ROOT / ".github/workflows/cmux-next-generated-catch-up.yml"
 
