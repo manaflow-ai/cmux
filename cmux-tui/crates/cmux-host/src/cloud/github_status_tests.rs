@@ -53,13 +53,13 @@ fn a_token_hidden_in_a_profile_field_is_dropped() {
 #[test]
 fn not_connected_carries_only_a_connect_link() {
     let reply = sanitize(&json!({
-        "connected": false, "connectUrl": "https://github.com/apps/cmux/installations/new",
+        "connected": false, "connectUrl": "https://github.com/apps/cmux-gh/installations/new",
         "login": "octocat",
     }));
     assert_eq!(
         reply,
         json!({"ok": true, "connected": false,
-               "connectUrl": "https://github.com/apps/cmux/installations/new"})
+               "connectUrl": "https://github.com/apps/cmux-gh/installations/new"})
     );
     let reply = sanitize(&json!({"connected": false, "connectUrl": "http://phish.example"}));
     assert_eq!(reply, json!({"ok": true, "connected": false}));

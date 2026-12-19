@@ -146,7 +146,7 @@ import Testing
         let bounce = URL(string: "https://app.example.com/done?installation_id=7")!
         let next = URL(string: "https://api.example.com/authorize?installation_id=7")!
         let request = InAppWebAuthRequest(
-            url: URL(string: "https://github.com/apps/cmux/installations/new")!,
+            url: URL(string: "https://github.com/apps/cmux-gh/installations/new")!,
             callback: .https(host: "app.example.com", path: "/done"),
             matches: { $0.query?.contains("code=") == true },
             redirect: { $0 == bounce ? next : nil },

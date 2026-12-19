@@ -950,14 +950,14 @@ fn a_full_name_is_githubs_owner_and_name() {
 fn connect_github_asks_integration_connect_in_the_named_team_and_answers_the_install_page() {
     let (origin, seen) = fake(|_| {
         ok(
-            r#"{"ok":true,"value":{"connection":{"id":"conn_1","provider":"github"},"authorize_url":"https://github.com/apps/cmux/installations/new?state=s"}}"#,
+            r#"{"ok":true,"value":{"connection":{"id":"conn_1","provider":"github"},"authorize_url":"https://github.com/apps/cmux-gh/installations/new?state=s"}}"#,
         )
     });
     let args = json!({ "team": "team_01HZX9", "idempotencyKey": "key-1" });
     let answer = go(&request(&origin, Auth::Owner, "owner.github_connect", args)).unwrap();
     assert_eq!(
         answer,
-        json!({ "authorize_url": "https://github.com/apps/cmux/installations/new?state=s", "connection": "conn_1" })
+        json!({ "authorize_url": "https://github.com/apps/cmux-gh/installations/new?state=s", "connection": "conn_1" })
     );
     let refused =
         go(&request(&origin, Auth::Owner, "owner.github_connect", json!({ "team": "x" })));
@@ -1063,7 +1063,7 @@ fn a_feed_op_refuses_another_route_a_bad_name_or_version_before_any_request() {
 fn connect_github_sends_the_apps_return_link_and_key_in_the_requests_team() {
     let (origin, seen) = fake(|_| {
         ok(
-            r#"{"ok":true,"value":{"connection":{"id":"conn_1"},"authorize_url":"https://github.com/apps/cmux/installations/new?state=s"}}"#,
+            r#"{"ok":true,"value":{"connection":{"id":"conn_1"},"authorize_url":"https://github.com/apps/cmux-gh/installations/new?state=s"}}"#,
         )
     });
     let args = json!({ "idempotencyKey": "6F9619FF-8B86-D011-B42D-00C04FC964FF:plain", "returnTo": "cmux-dev+x://integration/complete" });

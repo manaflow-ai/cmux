@@ -44,7 +44,7 @@ struct BrowserExternalAppConsentTests {
         apps.isOwnHandoff = { $0.host == "integration" }
         apps.closesHandoffTab = { $0?.host == "github.com" }
         let back = try #require(URL(string: "cmux-nightly://integration/complete?state=a.b.c&installation_id=1"))
-        let install = URL(string: "https://github.com/apps/cmux/installations/new")
+        let install = URL(string: "https://github.com/apps/cmux-gh/installations/new")
 
         apps.open(back, from: install, userGesture: false, firstPage: install, close: { closed += 1 }) { _, _, _ in asked += 1 }
         #expect(routed == [back] && asked == 0 && closed == 1)
@@ -138,7 +138,7 @@ struct BrowserExternalAppConsentTests {
         var routed: [URL] = [], closed = 0
         let back = try #require(URL(string: "https://console.cmux.dev/integrations/callback?state=a.b.c&code=1"))
         let own = try #require(URL(string: "cmux-nightly://integration/complete?state=a.b.c&code=1"))
-        let install = URL(string: "https://github.com/apps/cmux/installations/new")
+        let install = URL(string: "https://github.com/apps/cmux-gh/installations/new")
         #expect(!apps.handOffReturn(back, firstPage: install) { closed += 1 }, "no route installed: it loads")
         apps.openOwnURL = { routed.append($0) }
         apps.ownReturn = { $0 == back ? own : nil }

@@ -165,13 +165,13 @@ fn an_organization_account_says_so() {
 fn not_connected_fails_like_gh_and_points_at_cmux() {
     let reply = json!({
         "ok": true, "connected": false,
-        "connectUrl": "https://github.com/apps/cmux/installations/new", "token": TOKEN,
+        "connectUrl": "https://github.com/apps/cmux-gh/installations/new", "token": TOKEN,
     });
     let out = run(&["auth", "status"], reply.clone());
     assert_eq!(out.code, 1);
     assert_eq!(out.stdout, "");
     assert!(out.stderr.starts_with("You are not logged into any GitHub hosts."), "{}", out.stderr);
-    assert!(out.stderr.contains("https://github.com/apps/cmux/installations/new"));
+    assert!(out.stderr.contains("https://github.com/apps/cmux-gh/installations/new"));
     let out = run(&["api", "user", "--jq", ".login"], reply);
     assert_eq!(out.code, 1);
     assert!(out.stderr.starts_with("gh: Requires authentication (HTTP 401)\n"), "{}", out.stderr);

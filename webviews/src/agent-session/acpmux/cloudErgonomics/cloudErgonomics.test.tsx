@@ -44,7 +44,7 @@ test("controls leave out Details, disclosures, disabled and hidden buttons", () 
     <button aria-expanded="false">Show steps</button>
     <details><summary>Details</summary><button>Copy error</button></details>
     <span aria-hidden="true"><button>Hidden</button></span>
-    <a href="https://github.com/apps/cmux">Install</a>
+    <a href="https://github.com/apps/cmux-gh">Install</a>
   </div>`);
   expect(controlsIn([body.querySelector(".card")!]).map((node) => node.textContent)).toEqual(["Retry", "Install"]);
 });

@@ -567,7 +567,7 @@ mod tests {
             )
             .collect();
         let result = ok(
-            json!({"repos": repos, "connect": {"install_url": "https://github.com/apps/cmux/installations/new"}}),
+            json!({"repos": repos, "connect": {"install_url": "https://github.com/apps/cmux-gh/installations/new"}}),
         );
         assert_eq!(result["isError"], false);
         let text = result["content"][0]["text"].as_str().unwrap();
@@ -576,7 +576,7 @@ mod tests {
         assert!(text.contains("\n- leo/r199 (github)"), "{text}");
         assert!(!text.contains("leo/r200"), "{text}");
         assert!(text.contains("...and 2 more"), "{text}");
-        assert!(text.contains("https://github.com/apps/cmux/installations/new"), "{text}");
+        assert!(text.contains("https://github.com/apps/cmux-gh/installations/new"), "{text}");
         let one = ok(json!({"repos": [{"fullName": "leo/x"}]}));
         assert_eq!(
             one["content"][0]["text"],
@@ -590,7 +590,7 @@ mod tests {
     /// payload the chat's card reads rides on the same text.
     #[test]
     fn no_access_says_the_grant_does_not_cover_the_owner_in_one_line() {
-        let url = "https://github.com/apps/cmux/installations/new";
+        let url = "https://github.com/apps/cmux-gh/installations/new";
         let result = ok(
             json!({"code":"repo.no_access","message":"Install GitHub access.","org":"manaflow-ai","install_url":url}),
         );

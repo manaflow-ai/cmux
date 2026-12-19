@@ -21,9 +21,9 @@ fn reads_the_seeds_copys_and_fallbacks_lines_and_nothing_else() {
         ("copy", Some(1), Some(3))
     );
     let fallback =
-        parse(r#"{"progress":{"phase":"copy","fallback_code":"seed.needs_github","install_url":"https://github.com/apps/cmux"}}"#).unwrap();
+        parse(r#"{"progress":{"phase":"copy","fallback_code":"seed.needs_github","install_url":"https://github.com/apps/cmux-gh"}}"#).unwrap();
     assert_eq!(fallback.fallback_code.as_deref(), Some("seed.needs_github"));
-    assert_eq!(fallback.install_url.as_deref(), Some("https://github.com/apps/cmux"));
+    assert_eq!(fallback.install_url.as_deref(), Some("https://github.com/apps/cmux-gh"));
     assert_eq!(parse("warning: something"), None);
     assert_eq!(parse(r#"{"ok":true}"#), None);
     assert_eq!(parse(r#"{"progress":{"bytes_done":1}}"#), None, "no phase and no files");

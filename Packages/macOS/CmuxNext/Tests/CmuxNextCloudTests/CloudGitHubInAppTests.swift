@@ -8,11 +8,11 @@ struct CloudGitHubInAppTests {
     private let api = URL(string: "https://api.cmux.dev")!
 
     @Test(arguments: [
-        ("https://github.com/apps/cmux/installations/new?state=s", true),
-        ("https://GitHub.com/apps/cmux/installations/select_target", true),
-        ("http://github.com/apps/cmux/installations/new", false),
-        ("https://github.com.evil.example/apps/cmux", false),
-        ("https://me@github.com/apps/cmux", false),
+        ("https://github.com/apps/cmux-gh/installations/new?state=s", true),
+        ("https://GitHub.com/apps/cmux-gh/installations/select_target", true),
+        ("http://github.com/apps/cmux-gh/installations/new", false),
+        ("https://github.com.evil.example/apps/cmux-gh", false),
+        ("https://me@github.com/apps/cmux-gh", false),
         ("https://console.cmux.dev/integrations/callback", false),
     ] as [(String, Bool)])
     func opensOnlyGitHubPages(url: String, opens: Bool) {

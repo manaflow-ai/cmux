@@ -117,7 +117,7 @@ export default componentEntry<Props>({
               record.opened.push(
                 walk === "reuse"
                   ? "https://github.com/login/oauth/authorize"
-                  : "https://github.com/apps/cmux/installations/new/permissions",
+                  : "https://github.com/apps/cmux-gh/installations/new/permissions",
               );
             },
             continue: async () => void record.sent.push("Continue"),

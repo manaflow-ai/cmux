@@ -19,7 +19,7 @@ const retry = {
 };
 const needsGithub: RepoRecovery = {
   code: "repo.needs_github",
-  installUrl: "https://github.com/apps/cmux/installations/new",
+  installUrl: "https://github.com/apps/cmux-gh/installations/new",
   retry,
 };
 const needsGithubNoUrl: RepoRecovery = { code: "repo.needs_github", retry };
