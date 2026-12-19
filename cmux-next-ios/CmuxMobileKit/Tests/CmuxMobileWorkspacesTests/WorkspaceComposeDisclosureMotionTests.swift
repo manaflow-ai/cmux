@@ -9,7 +9,7 @@ import UIKit
 
 /// Aziz, 2026-12-19, on the compose panel: "See how the rows bounce and separate from their icons
 /// unappealingly." Opening or closing Open Recent moved each row's words on one curve and its icon on
-/// another, so for several frames a row's title sat far from its icon (178 pt apart on the third
+/// another, so for several frames a row's title sat far from its icon (145 pt apart on the fourth
 /// frame, read from the drawn layers), and the rows overshot where they stop. A row that opens or
 /// closes in place now moves the rows around it as rigid units, icon and words together, on one curve
 /// with no overshoot.

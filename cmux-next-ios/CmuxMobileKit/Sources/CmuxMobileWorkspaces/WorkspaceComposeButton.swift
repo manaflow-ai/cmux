@@ -717,7 +717,7 @@ private struct ComposeOptionLabel: View {
         // the row's own place animates. A row that opens in place moves the rows around it in one
         // update and grows the panel in the next; without this each icon, title and subtitle was
         // animated from whichever update last moved it, and they came apart (Aziz, 2026-12-19: "the
-        // rows ... separate from their icons"; 178 pt apart on the third frame, read from the drawn
+        // rows ... separate from their icons"; 145 pt apart on the fourth frame, read from the drawn
         // layers in `WorkspaceComposeDisclosureMotionTests`).
         .geometryGroup()
     }
