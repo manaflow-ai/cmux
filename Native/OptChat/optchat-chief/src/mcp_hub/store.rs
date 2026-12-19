@@ -219,6 +219,9 @@ pub struct OAuthTokens {
     #[serde(default)]
     pub issuer: String,
     pub resource: String,
+    /// The authorization server's revocation endpoint (RFC 7009), used when the server is removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation_endpoint: Option<String>,
 }
 
 /// The machine's shared MCP store (cmux-mcp-connect's `shared`: one
