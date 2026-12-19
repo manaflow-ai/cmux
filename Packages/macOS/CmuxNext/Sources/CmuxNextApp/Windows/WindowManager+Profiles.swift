@@ -52,7 +52,7 @@ extension WindowManager {
             // and the switch shows it as soon as the daemon mirrors it.
             state.enterProfile(profile)
             recordSaver.stateDidChange(state)
-            let create = startWorkspace(WorkspaceSpawn(newTabPage: opensNewTabPage), into: state.id)
+            let create = startWorkspace(WorkspaceSpawner.spawn(wantsNewTabPage: opensNewTabPage, byPerson: opensNewTabPage, services: services), into: state.id)
             Task { _ = try? await create() } // a failure releases the claim (`createFailed`)
             return
         }

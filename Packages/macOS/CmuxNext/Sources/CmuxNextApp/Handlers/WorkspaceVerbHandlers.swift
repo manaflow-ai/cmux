@@ -16,18 +16,17 @@ enum WorkspaceVerbHandlers {
         registry.bind("workspace.newAbove", run: { try create(context, $0) { .above($0.id) } })
         // On one of several selected rows: below the last of them (Chrome's New Tab Below).
         registry.bind("workspace.newBelow", run: { invocation in
-            let anchor = try WindowMembershipHandlers.rowTargets(invocation, context).last ?? context.workspace(invocation).model
-            try spawn(context, anchor: anchor, cwd: nil, slot: .below(anchor.id), newTabPage: invocation.origin == .user)
+            let anchor = try WindowMembershipHandlers.rowTargets(invocation, context).last ?? context.workspace(invocation).model, byPerson = invocation.origin == .user
+            try spawn(context, anchor: anchor, cwd: nil, slot: .below(anchor.id), newTabPage: byPerson, byPerson: byPerson)
         })
         registry.bind("workspace.newAtTop", run: { try create(context, $0, anchorFree: .top(anchor: nil)) })
         registry.bind("workspace.newAtBottom", run: { try create(context, $0, anchorFree: .bottom(anchor: nil)) })
         // Its directory, its place (below it, so in its group) and its first tab's kind
         // (cmuxterm-hq#1829); also what New Workspace in This Group and in Same Directory ran.
         registry.bind("workspace.newLikeThis", run: { invocation in
-            let anchor = try context.workspace(invocation).model
-            let cwd = directory(of: anchor, context)
-            let first = firstTab(like: anchor, cwd: cwd, user: invocation.origin == .user, context)
-            try spawn(context, anchor: anchor, cwd: cwd, slot: .below(anchor.id), newTabPage: first.newTabPage, firstChat: first.chat)
+            let anchor = try context.workspace(invocation).model, cwd = directory(of: anchor, context), byPerson = invocation.origin == .user
+            let first = firstTab(like: anchor, cwd: cwd, user: byPerson, context)
+            try spawn(context, anchor: anchor, cwd: cwd, slot: .below(anchor.id), newTabPage: first.newTabPage, byPerson: byPerson, followsWorkStyle: first.followsWorkStyle, firstChat: first.chat)
         })
         registry.bind("workspace.newInNewGroup", run: { invocation in
             let name = invocation["name"]?.stringValue ?? ""
@@ -106,8 +105,8 @@ enum WorkspaceVerbHandlers {
     /// placed at `slot` once the daemon reports it.
     private static func create(_ context: AppActionContext, _ invocation: ActionInvocation, cwd: String? = nil,
                                _ slot: (WorkspaceModel) throws -> WorkspaceSlot) throws {
-        let anchor = try context.workspace(invocation).model
-        try spawn(context, anchor: anchor, cwd: cwd, slot: try slot(anchor), newTabPage: invocation.origin == .user)
+        let anchor = try context.workspace(invocation).model, byPerson = invocation.origin == .user
+        try spawn(context, anchor: anchor, cwd: cwd, slot: try slot(anchor), newTabPage: byPerson, byPerson: byPerson)
     }
 
     /// New workspace in the target workspace's window (else the active
@@ -116,8 +115,9 @@ enum WorkspaceVerbHandlers {
     /// showed no workspace (`WorkspaceSpawn.placesFromCurrent`).
     static func create(_ context: AppActionContext, _ invocation: ActionInvocation, anchorFree slot: WorkspaceSlot?,
                        fromCurrent: Bool = true, then: (@MainActor @Sendable (String, any WorkspaceSpawnSidebar) -> Void)? = nil) throws {
-        try spawn(context, anchor: try? context.workspace(invocation).model, cwd: nil, slot: slot, newTabPage: invocation.origin == .user,
-                  fromCurrent: fromCurrent, then: then)
+        let byPerson = invocation.origin == .user
+        try spawn(context, anchor: try? context.workspace(invocation).model, cwd: nil, slot: slot, newTabPage: byPerson,
+                  byPerson: byPerson, fromCurrent: fromCurrent, then: then)
     }
 
     /// The window a new workspace next to `anchor` opens in: the anchor's window, else the active one. A Home anchor
@@ -129,27 +129,14 @@ enum WorkspaceVerbHandlers {
     }
 
     private static func spawn(_ context: AppActionContext, anchor: WorkspaceModel?, cwd: String?, slot: WorkspaceSlot?,
-                              newTabPage: Bool, firstChat: AgentPaneSeed? = nil, fromCurrent: Bool = true,
+                              newTabPage: Bool, byPerson: Bool = true, followsWorkStyle: Bool = true, firstChat: AgentPaneSeed? = nil, fromCurrent: Bool = true,
                               then: (@MainActor @Sendable (String, any WorkspaceSpawnSidebar) -> Void)? = nil) throws {
-        let windows = context.services.windows
-        let target = windows.targetWindow(preferring: window(for: anchor, context))
+        let windows = context.services.windows, target = windows.targetWindow(preferring: window(for: anchor, context))
         var spawn = WorkspaceSpawn(cwd: cwd)
-        spawn.slot = slot
-        spawn.onListed = then
-        // `then` places it itself (New Workspace in New Group): no second write.
-        spawn.placesBySetting = then == nil
-        spawn.placesFromCurrent = fromCurrent
-        spawn.opensNewTabPage = newTabPage
-        spawn.firstChat = firstChat
+        (spawn.slot, spawn.onListed, spawn.placesBySetting, spawn.placesFromCurrent, spawn.firstChat) = (slot, then, then == nil, fromCurrent, firstChat)
         let daemon = anchor.flatMap { context.services.machines.daemon(forWorkspace: $0.id) }
-        context.services.registry.track(Task {
-            do {
-                _ = try await windows.createWorkspace(spawn, on: daemon, into: target)
-                return nil
-            } catch {
-                return ActionWorkFailure("new workspace", error)
-            }
-        })
+        let run = WorkspaceSpawner.start(spawn, wantsNewTabPage: newTabPage, byPerson: byPerson, followsWorkStyle: followsWorkStyle, on: daemon, into: target, inheritingCwd: true, services: context.services)
+        context.services.registry.track(Task { do { _ = try await run(); return nil } catch { return ActionWorkFailure("new workspace", error) } })
     }
 
     /// New Workspace on Machine: a new workspace on `daemon` in the active window, born in that
@@ -158,12 +145,13 @@ enum WorkspaceVerbHandlers {
     /// terminal and waits for the create, so `action.run` answers with what it made
     /// (``createdFields``) and lists it in `created`.
     static func newWorkspace(on daemon: DaemonService, _ invocation: ActionInvocation, _ context: AppActionContext) {
-        let services = context.services, windows = services.windows
-        let target = windows.targetWindow(preferring: context.activeWindow?.state.id)
-        let command = invocation["command"]?.stringValue, spawn = WorkspaceSpawn(name: invocation["name"]?.stringValue, command: command, keep: command != nil, newTabPage: command == nil && invocation.origin == .user) // `command`: Screen Sharing's Run Command runs it and keeps its output
+        let services = context.services, target = services.windows.targetWindow(preferring: context.activeWindow?.state.id)
+        let command = invocation["command"]?.stringValue, byPerson = invocation.origin == .user
+        let spawn = WorkspaceSpawn(name: invocation["name"]?.stringValue, command: command, keep: command != nil) // `command`: Screen Sharing's Run Command runs it and keeps its output
+        let run = WorkspaceSpawner.start(spawn, wantsNewTabPage: command == nil && byPerson, byPerson: byPerson, on: daemon, into: target, services: services)
         services.registry.track(result: Task {
             do {
-                let id = try await windows.createWorkspace(spawn, on: daemon, into: target)
+                let id = try await run()
                 // The store lists it (its `ws_` id and name) once it applied the create's events.
                 if let connection = daemon.connection { await daemon.appliedThroughReply(on: connection, after: "new workspace on machine") }
                 return .success(createdFields(id, on: daemon, services: services))
@@ -190,13 +178,13 @@ enum WorkspaceVerbHandlers {
     /// New Tab page or a new agent chat in `cwd`. A browser tab has no first-tab spawn: the
     /// New Tab page for a person, else a terminal, as for an empty workspace.
     private static func firstTab(like anchor: WorkspaceModel, cwd: String?, user: Bool,
-                                 _ context: AppActionContext) -> (newTabPage: Bool, chat: AgentPaneSeed?) {
-        guard let tab = anchor.screens.first?.panes.first?.tabs.first else { return (user, nil) }
+                                 _ context: AppActionContext) -> (newTabPage: Bool, followsWorkStyle: Bool, chat: AgentPaneSeed?) {
+        guard let tab = anchor.screens.first?.panes.first?.tabs.first else { return (user, true, nil) }
         switch NewTabKind.of(tab.id, tab: tab, services: context.services) {
-        case .terminal: return (false, nil)
-        case .page: return (true, nil)
-        case .agent: return (false, AgentPaneSeed(cwd: cwd))
-        case .browser: return (user, nil)
+        case .terminal: return (false, false, nil)
+        case .page: return (true, false, nil)
+        case .agent: return (false, false, AgentPaneSeed(cwd: cwd))
+        case .browser: return (user, true, nil)
         }
     }
 

@@ -144,7 +144,7 @@ extension AppActions {
         // `machine` (App machine id; the CLI's `--session`): born on that session's daemon (plans/cmux-next/data-model.md 1.3).
         let daemon = (invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue).flatMap(services.machines.daemon(machine:))
         let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
-        let terminalFirst = spawn.workStyle(terminals: services.settings?.snapshot.newTabTemplate == .terminal) // Settings > General
+        let terminalFirst = spawn.workStyle(terminals: WorkspaceSpawner.isTerminals(services)) // Settings > General
         // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
         let decision = NewWorkspaceDecision(spawn, facts: NewWorkspaceDecision.Facts(
             origin: invocation.origin.rawValue, runOrigin: ActionRunScope.current?.origin.rawValue,
