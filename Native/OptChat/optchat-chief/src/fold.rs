@@ -245,7 +245,7 @@ impl TurnFold {
             .tools
             .into_iter()
             .filter(|(_, tool)| {
-                tool.used_terminal || (terminal && !tool.done && tool.terminal.has_output())
+                tool.used_terminal || (terminal && !tool.done && tool.terminal.after.is_some())
             })
             .collect();
         self.terminal_cursors = self
@@ -627,7 +627,8 @@ impl TurnFold {
     /// The prompt's answer says Claude Code runs on into a carried turn
     /// (`_meta.claude.carried`): wait for its `turn_started`, unless it came.
     pub fn expect_carry(&mut self) {
-        if self.ended.is_some() && self.carries == 0 {
+        // The answer can arrive before the first history page.
+        if self.carries == 0 {
             self.expect_carry = true;
         }
     }

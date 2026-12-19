@@ -10,10 +10,12 @@ use serde_json::Value;
 
 #[derive(Debug, Default)]
 pub(super) struct TerminalOutput {
+    /// Some bridges allocate a separate ID for this call's terminal.
+    binding: Option<String>,
     head: String,
     tail: VecDeque<char>,
     seen: usize,
-    /// Last event before this call began to stream to the terminal.
+    /// Last event before the first required binding or output.
     pub(super) after: Option<u64>,
 }
 
@@ -27,19 +29,41 @@ impl TerminalOutput {
         seq: u64,
         cursors: &mut BTreeSet<u64>,
     ) {
+        let declaration = update
+            .pointer("/_meta/terminal_info/terminal_id")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                update.get("content")?.as_array()?.iter().find_map(|item| {
+                    (item.get("type")?.as_str()? == "terminal")
+                        .then(|| item.get("terminalId")?.as_str())
+                        .flatten()
+                })
+            })
+            .filter(|s| !s.is_empty());
+        if let Some(bound) = declaration
+            && self.binding.is_none()
+            && self.seen == 0
+        {
+            self.binding = Some(bound.to_owned());
+            // The implicit same-ID form is reconstructible from the
+            // first output. A distinct ID needs the earlier declaration.
+            if bound != id {
+                self.remember(seq, cursors);
+            }
+        }
         let Some(output) = update.pointer("/_meta/terminal_output") else {
             return;
         };
-        if output.get("terminal_id").and_then(Value::as_str) != Some(id) {
+        if output.get("terminal_id").and_then(Value::as_str)
+            != Some(self.binding.as_deref().unwrap_or(id))
+        {
             return;
         }
         let Some(data) = output.get("data").and_then(Value::as_str) else {
             return;
         };
-        if !data.is_empty() && self.after.is_none() {
-            let cursor = seq.saturating_sub(1);
-            self.after = Some(cursor);
-            cursors.insert(cursor);
+        if !data.is_empty() {
+            self.remember(seq, cursors);
         }
         for ch in data.chars() {
             if self.seen < CAP / 2 {
@@ -54,11 +78,20 @@ impl TerminalOutput {
         }
     }
 
+    fn remember(&mut self, seq: u64, cursors: &mut BTreeSet<u64>) {
+        if self.after.is_none() {
+            let cursor = seq.saturating_sub(1);
+            self.after = Some(cursor);
+            cursors.insert(cursor);
+        }
+    }
+
     /// The run displays the actual output and the exit code in separate
     /// fields. Only the plain-text memory entry needs a nonzero status.
     pub(super) fn finish(self, update: &Value, failed: bool) -> Preview {
         let status = update
             .pointer("/rawOutput/exit_code")
+            .or_else(|| update.pointer("/rawOutput/exitCode"))
             .and_then(Value::as_i64)
             .filter(|code| *code != 0)
             .map(|code| format!("\n[exit code {code}]"))
@@ -124,7 +157,12 @@ pub(super) fn exit_only(update: &Value) -> bool {
         None | Some(Value::Null) => true,
         Some(Value::String(s)) => s.is_empty(),
         Some(Value::Object(obj)) => {
-            obj.is_empty() || (obj.len() == 1 && obj.get("exit_code").is_some_and(Value::is_i64))
+            obj.is_empty()
+                || (obj.len() == 1
+                    && obj
+                        .get("exit_code")
+                        .or_else(|| obj.get("exitCode"))
+                        .is_some_and(Value::is_i64))
         }
         _ => false,
     }

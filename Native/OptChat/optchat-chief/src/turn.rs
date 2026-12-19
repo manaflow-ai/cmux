@@ -1116,7 +1116,7 @@ pub fn run_with_drafts(
         if let Some(by) = *carry_by {
             *carry_by = receipt::carry_deadline(agents, &session, fetched.is_ok(), by);
         }
-        if fold.ended().is_some() {
+        if fold.ended().is_some() && fetched.is_ok() {
             ended_at.get_or_insert_with(Instant::now);
         } else {
             *ended_at = None;
@@ -1375,19 +1375,6 @@ pub fn run_with_drafts(
                             break;
                         }
                     }
-                    // An unread page could contain the effects of a
-                    // completed command. Never replay a retryable error
-                    // or hand a half-read session to the next prompt.
-                    if fetched.is_err() {
-                        answer_failed = true;
-                        // A confirmed cancel still supersedes this turn.
-                        // Missing history prevents reuse but must not
-                        // turn a correction into a connection-loss post.
-                        acknowledged_cancel = answer.as_ref().is_ok_and(|v| {
-                            v.get("stopReason").and_then(Value::as_str) == Some("cancelled")
-                        });
-                        unconfirmed = !interrupt.is_hard() && !acknowledged_cancel;
-                    }
                 }
                 if answer.as_ref().is_ok_and(carried) {
                     fold.expect_carry();
@@ -1395,15 +1382,25 @@ pub fn run_with_drafts(
                 // A saved outcome may omit Claude's carried metadata. Its
                 // turn_result and the carried turn_started are durable too.
                 if answer.is_ok()
-                    && fetched.is_ok()
                     && (fold.expects_carry() || fold.carries() > 0)
-                    && !fold.settled(true)
+                    && (fetched.is_err() || !fold.settled(true))
+                    && !(fetched.is_err() && interrupt.is_hard())
                 {
                     // Bounded: a carried turn that never starts or ends.
-                    ended_at = fold.ended().map(|_| Instant::now());
+                    ended_at = fold
+                        .ended()
+                        .filter(|_| fetched.is_ok())
+                        .map(|_| Instant::now());
                     // The handoff can precede the receipt. An idle session
                     // may have only a failed turn_result for its carry.
-                    if handoff_until.is_some() {
+                    if fetched.is_err() {
+                        // The first answer is not an answer for the
+                        // correction. A carried command on a live
+                        // connection still has its own Done events.
+                        if handoff_until.is_some() || agents.link_down(&session) {
+                            carry_by = Some(receipt::deadline());
+                        }
+                    } else if handoff_until.is_some() {
                         carry_by =
                             receipt::carry_deadline(agents, &session, true, receipt::deadline());
                     }
@@ -1412,6 +1409,29 @@ pub fn run_with_drafts(
                         start.key
                     ));
                     continue;
+                }
+                // An unread page could contain the effects of a
+                // completed command. Never replay a retryable error
+                // or hand a half-read session to the next prompt.
+                if fetched.is_err() {
+                    answer_failed = true;
+                    // A confirmed cancel still supersedes this turn.
+                    // Missing history prevents reuse but must not
+                    // turn a correction into a connection-loss post.
+                    acknowledged_cancel = answer.as_ref().is_ok_and(|v| {
+                        v.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+                    });
+                    unconfirmed = !interrupt.is_hard() && !acknowledged_cancel;
+                }
+                if fetched.is_err() && !interrupt.is_hard() && agents.link_down(&session) {
+                    // The prompt receipt can beat a relaunch while the
+                    // last page is still in flight. Protect the cursor
+                    // and let reconciliation finish it on the new link.
+                    orphan = Some(Orphan {
+                        session: session.clone(),
+                        after: durable.get(),
+                        owner_stopped: interrupt.ends_session(),
+                    });
                 }
                 if let Err(e) = &fetched {
                     log(&format!("turn {}: {e}", start.key));

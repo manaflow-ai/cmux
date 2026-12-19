@@ -306,6 +306,11 @@ pub trait AgentPort: Send + Sync {
     }
     /// The session's recorded events after `after`, oldest first.
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String>;
+    /// Whether a failed history read lost its transport. A live daemon
+    /// can reject a page too. Never block the turn on another RPC here.
+    fn link_down(&self, _session: &str) -> bool {
+        false
+    }
     /// Stream a live or interrupted turn. Each page is delivered before
     /// requesting the next one. A later request can fail after delivery.
     fn visit_event_pages(
@@ -1744,6 +1749,9 @@ impl AgentPort for Acpmux {
         self.prompt(session, blocks, prompt_id, signals, true)
     }
 
+    fn link_down(&self, _session: &str) -> bool {
+        self.client().is_err()
+    }
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         events(&*self.client()?, session, after)
     }

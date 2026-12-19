@@ -238,6 +238,9 @@ impl Brain {
                         };
                         let stale = ttl_stale.load(Ordering::SeqCst);
                         let outcome = match (&outcome.error, ours) {
+                            // The refusal can be for a later API request.
+                            // Changing the key would run the original tools again.
+                            _ if outcome.no_replay => outcome,
                             // The API refused our TTL next to Claude Code's.
                             // A pooled session started under the other TTL
                             // (cache.ttl changed since the prewarm): the

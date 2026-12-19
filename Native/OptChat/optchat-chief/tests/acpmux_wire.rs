@@ -147,12 +147,22 @@ fn serve_with(
     fail_presets: bool,
     unknown: &'static [&'static str],
 ) {
+    serve_with_history(listener, requests, fail_presets, unknown, Vec::new());
+}
+
+fn serve_with_history(
+    listener: UnixListener,
+    requests: Arc<Mutex<Vec<Value>>>,
+    fail_presets: bool,
+    unknown: &'static [&'static str],
+    history: Vec<Value>,
+) {
     std::thread::spawn(move || {
         for conn in listener.incoming().flatten() {
+            let mut events = history.clone();
             let requests = requests.clone();
             std::thread::spawn(move || {
                 let mut out = conn.try_clone().unwrap();
-                let mut events: Vec<Value> = Vec::new();
                 let mut deferred_answer = None;
                 let mut hidden_tool = 0;
                 let mut final_failures = 0;
@@ -281,7 +291,13 @@ fn serve_with(
                                 } else {
                                     &events[..0]
                                 }
-                            } else if matches!(prompt_id.as_str(), "carry-last" | "carry-error") {
+                            } else if matches!(
+                                prompt_id.as_str(),
+                                "carry-last" | "carry-error" | "carry-gapped"
+                            ) {
+                                if prompt_id == "carry-gapped" {
+                                    first_failures = 7;
+                                }
                                 let mux = |kind: &str, msg: Value| json!({"at":1, "dir":"mux", "kind":kind, "msg":msg});
                                 let mut tool = events[4..6].to_vec();
                                 for event in &mut tool {
@@ -407,8 +423,22 @@ fn serve_with(
                                 });
                                 continue;
                             }
-                            if prompt.is_some_and(|p| p == "carry-last" || p == "carry-error") {
+                            if prompt.is_some_and(|p| {
+                                p == "carry-last" || p == "carry-error" || p == "carry-gapped"
+                            }) {
                                 match after {
+                                    0 if prompt.is_some_and(|p| p == "carry-gapped") => {
+                                        send(reply(json!({"events":&events[..11],"hasMore":true})));
+                                    }
+                                    11 if first_failures > 0 => {
+                                        first_failures -= 1;
+                                        send(
+                                            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"carried command in progress"}}),
+                                        );
+                                    }
+                                    11 if prompt.is_some_and(|p| p == "carry-gapped") => {
+                                        send(reply(json!({"events":&events[11..]})));
+                                    }
                                     0 if prompt.is_some_and(|p| p == "carry-error") => {
                                         send(reply(json!({"events":&events[..10]})));
                                         let mut params = events[10]["msg"]["params"].clone();
@@ -472,6 +502,9 @@ fn serve_with(
                                 let ready = page_ready_at
                                     .get_or_insert(now + std::time::Duration::from_millis(100));
                                 final_failures = usize::from(now < *ready);
+                            }
+                            if after == 6 && prompt.is_some_and(|p| p == "exit-drop") {
+                                return;
                             }
                             if final_failures > 0 {
                                 if after == 0 {
@@ -659,6 +692,85 @@ fn a_carried_tool_error_on_a_recovered_page_cannot_repeat_work() {
     check_carry("carry-error");
 }
 
+#[test]
+fn a_disconnect_during_the_receipt_keeps_the_session_until_the_exit_is_recovered() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("old.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+    );
+    let port = Acpmux::new(socket.clone(), None, Vec::new());
+    connect(&port);
+    // The existing connection still works. The replacement daemon
+    // will only be reachable after the prompt worker returns.
+    std::fs::rename(&socket, dir.path().join("old-renamed.sock")).unwrap();
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let outcome = turn::run(
+        &*port,
+        &chat,
+        &paged_start(dir.path(), "exit-drop"),
+        &Interrupt::new(),
+        &|_| {},
+        &|_, _| {},
+        &optchat_chief::trace::Trace::off(),
+    );
+    assert_eq!(
+        outcome.error.as_deref(),
+        Some(optchat_chief::acpmux::UNCONFIRMED)
+    );
+    assert!(
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|r| r["method"] != "_acpmux/kill")
+    );
+    let orphan = outcome
+        .orphan
+        .expect("the unread session must survive the disconnect");
+    assert_eq!(orphan.after, 6);
+    assert_eq!(chat.status().messages, 2);
+    let mut history = turn_events("exit-drop");
+    streamed_exit(&mut history);
+    history[6]["msg"]["params"]["update"]["_meta"] =
+        json!({"terminal_output":{"terminal_id":"tc1","data":" after relaunch"}});
+    let next = dir.path().join("new.sock");
+    serve_with_history(
+        UnixListener::bind(&next).unwrap(),
+        requests.clone(),
+        false,
+        &[],
+        history,
+    );
+    let restored = Acpmux::new(next, None, Vec::new());
+    connect(&restored);
+    turn::adopt_orphan(&*restored, &chat, &orphan, &|_| {}).unwrap();
+    assert_eq!(chat.message(2).unwrap().1, "receipt QZ-318 after relaunch");
+    let calls = requests.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|r| r["method"] == "session/prompt")
+            .count(),
+        1
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|r| r["method"] == "_acpmux/kill")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_receipt_gap_cannot_kill_a_running_carried_command() {
+    check_carry("carry-gapped");
+}
+
 fn check_carry(prompt: &str) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
@@ -673,7 +785,9 @@ fn check_carry(prompt: &str) {
     let chat = common::open_chat(&dir.path().join("chat"));
     let interrupt = Interrupt::new();
     let mut start = paged_start(dir.path(), prompt);
-    start.limit = Some(Duration::from_secs(3));
+    start.limit = Some(Duration::from_secs(12));
+    // An eligible warm session must survive the gap and the correction.
+    start.keep = prompt == "carry-gapped";
     let outcome = turn::run(
         &*port,
         &chat,
@@ -704,6 +818,11 @@ fn check_carry(prompt: &str) {
         .collect();
     if prompt == "carry-error" {
         assert_eq!(reads, [0, 10, 12, 12]);
+    } else if prompt == "carry-gapped" {
+        assert_eq!(reads, [0, 11, 11, 11, 11, 11, 11, 11, 11]);
+        assert_eq!(outcome.stats.tools, 2);
+        assert!(outcome.kept.is_some());
+        assert!(requests.iter().all(|r| r["method"] != "_acpmux/kill"));
     } else {
         assert_eq!(reads, [0, 10, 11, 12, 12]);
     }

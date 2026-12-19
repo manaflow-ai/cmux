@@ -194,3 +194,31 @@ fn failed_stream_fits_the_budget_with_a_single_marker_and_reports_truncation() {
     assert_eq!(tool["exit_code"], 9);
     assert!(tool["output"].as_str().unwrap().ends_with("end"));
 }
+
+#[test]
+fn an_explicit_terminal_binding_and_camel_case_exit_are_honored() {
+    for declaration in [
+        json!({"content":[{"type":"terminal","terminalId":"t1"}]}),
+        json!({"_meta":{"terminal_info":{"terminal_id":"t1"}}}),
+    ] {
+        let mut fold = TurnFold::new();
+        let mut start = declaration;
+        start["title"] = json!("Bash");
+        start["rawInput"] = json!({"command":"echo hi"});
+        send(&mut fold, 1, "sh", start);
+        chunk(&mut fold, 2, "sh", "unrelated");
+        send(
+            &mut fold,
+            3,
+            "sh",
+            json!({"status":"in_progress","_meta":{"terminal_output":{"terminal_id":"t1","data":"bound"}}}),
+        );
+        let result = send(
+            &mut fold,
+            4,
+            "sh",
+            json!({"status":"failed","rawOutput":{"exitCode":7}}),
+        );
+        assert_eq!(echo(&result), "error: bound\n[exit code 7]");
+    }
+}

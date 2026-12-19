@@ -515,6 +515,15 @@ fn terminal_output_first_seen_during_a_failed_adoption_survives_the_retry() {
 
 #[test]
 fn terminal_output_before_link_loss_is_in_the_adopted_result_once() {
+    recover_bound_terminal("c");
+}
+
+#[test]
+fn terminal_output_with_a_distinct_binding_survives_adoption() {
+    recover_bound_terminal("pty-37");
+}
+
+fn recover_bound_terminal(terminal: &'static str) {
     let fallback = default_script();
     let mut h = Harness::new(Box::new(move |turn, blocks| {
         if turn > 0 {
@@ -524,12 +533,12 @@ fn terminal_output_before_link_loss_is_in_the_adopted_result_once() {
             json!({"dir":"mux","kind":"turn_started","msg":{}}),
             update(
                 "tool_call",
-                json!({"toolCallId":"c","title":"Bash","rawInput":{"command":"receipt"}}),
+                json!({"toolCallId":"c","title":"Bash","rawInput":{"command":"receipt"},"content":[{"type":"terminal","terminalId":terminal}]}),
             ),
             update(
                 "tool_call_update",
                 json!({"toolCallId":"c","status":"in_progress",
-                    "_meta":{"terminal_output":{"terminal_id":"c","data":"receipt-81-"}}}),
+                    "_meta":{"terminal_output":{"terminal_id":terminal,"data":"receipt-81-"}}}),
             ),
         ]
     }));
@@ -562,7 +571,7 @@ fn terminal_output_before_link_loss_is_in_the_adopted_result_once() {
             update(
                 "tool_call_update",
                 json!({"toolCallId":"c","status":"completed","rawOutput":{"exit_code":0},
-                    "_meta":{"terminal_output":{"terminal_id":"c","data":"tail"}}}),
+                    "_meta":{"terminal_output":{"terminal_id":terminal,"data":"tail"}}}),
             ),
             json!({"dir":"mux","kind":"turn_end","msg":{}}),
         ],
