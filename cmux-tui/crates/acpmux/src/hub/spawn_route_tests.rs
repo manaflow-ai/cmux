@@ -1194,6 +1194,7 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
             .env("ACPMUX_CHIEF_MUX_HOME", home)
             .env("CMUX_AGENT_TOOLS_BIN_DIR", home)
             .env("HOME", home)
+            .env_remove("XDG_CONFIG_HOME")
             .output()
             .unwrap();
         assert!(
@@ -1209,6 +1210,7 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
         serde_json::from_value(json!({"store":{"mode":"memory"},"harnesses":{}})).unwrap();
     config.path = Some(home.join("config.json"));
     config.profile_sources = crate::config::ProfileSources::none();
+    config.profile_sources.cmux_json = Some(home.join("cmux.json"));
     add_cmux_models(
         &mut config.harnesses,
         Some("claude".into()),
@@ -1262,6 +1264,30 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
     if compact {
         assert_eq!(launch.env.get("ACPMUX_AGENT_TOOLS").map(String::as_str), Some("0"));
         assert!(!launch.env.contains_key("CMUX_CHIEF_OWNER_SOCKET"));
+    }
+    // A chat binding has priority over a profile's default endpoint.
+    // Never send a selected credential alongside a rewritten cmux URL.
+    let token = home.join("route-login");
+    std::fs::write(&token, "sk-ant-oat01-fixture\n").unwrap();
+    crate::private_file::owner_only(&token);
+    let (dir, state) = routes::places(&*hub.config.read().await);
+    let reference = format!("file:{}", token.display());
+    let route = routes::add_claude_token(dir.as_deref(), &reference, None).unwrap();
+    routes::set_binding(&state, "chat:chief-model", Some(&route.id)).unwrap();
+    let bound = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await;
+    assert!(
+        bound.is_err_and(|e| e.message.contains("explicit credential")),
+        "accepted a mixed model route or returned the wrong refusal"
+    );
+    routes::set_binding(&state, "chat:chief-model", None).unwrap();
+    if !saved {
+        let path = crate::user_settings::resolved_path();
+        assert!(path.starts_with(&home));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, r#"{"agents.providers.claude.path":"/verified/custom/claude"}"#)
+            .unwrap();
+        let selected = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await.unwrap();
+        assert_eq!(selected.argv.first().map(String::as_str), Some("/verified/custom/claude"));
     }
     hub.shutdown_all().await;
 }

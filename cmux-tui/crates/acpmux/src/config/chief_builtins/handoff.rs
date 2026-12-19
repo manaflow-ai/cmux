@@ -6,7 +6,7 @@
 mod models;
 use super::CHIEF_MUX_HOME_ENV;
 use crate::home_fs;
-pub(crate) use models::restore_model;
+pub(crate) use models::{restore_model, retry};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;

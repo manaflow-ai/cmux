@@ -106,6 +106,9 @@ pub(super) async fn prepare_chief_route(
             && profile.kind == crate::config::HarnessKind::ClaudeStdio
             && profile.env.contains_key(crate::byo_endpoint::CMUX_HELPER_TTL_ENV)
             && profile.env.contains_key(crate::byo_endpoint::OWN_ENDPOINT_KEY));
+    if model && (p.env.contains_key(COMPACTOR) || p.env.contains_key(APP_ROUTE)) {
+        cloud::check_model_route(&p.env).map_err(RpcError::invalid_params)?;
+    }
     if model && p.env.contains_key(COMPACTOR) {
         let mut launch = p.clone();
         launch.env = compactor_route(meta.preset.as_deref().unwrap_or_default())

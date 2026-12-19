@@ -229,6 +229,27 @@ pub(crate) fn account_model(profile: &crate::config::HarnessProfile) -> bool {
         })
 }
 
+/// A provider's explicit key, headers or sign-in must never be
+/// forwarded after rebinding a model to the owner's router.
+#[cfg(unix)]
+pub(crate) fn check_model_route(
+    env: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    if [
+        crate::routes::NAME_KEY,
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+    ]
+    .iter()
+    .any(|key| env.get(*key).is_some_and(|v| !v.is_empty()))
+    {
+        return Err("Chief cmux models cannot combine the app login with an explicit credential route. Remove the route or choose its provider.".into());
+    }
+    Ok(())
+}
+
 /// Both Settings and discovery capture a platform and helper before
 /// the parent app is known. Replace both using the pinned app.
 #[cfg(unix)]

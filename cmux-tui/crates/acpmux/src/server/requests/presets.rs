@@ -22,6 +22,10 @@ pub(super) async fn handle(
         let name = name
             .clone()
             .ok_or_else(|| RpcError::invalid_params("name is required to change a preset"))?;
+        #[cfg(unix)]
+        if !clear && conn.origin == Origin::Local && set.is_some() {
+            hub.retry_chief_model().await;
+        }
         let mut cfg = hub.config.write().await;
         let mut logged = None;
         // REMOTE-FLOOR v3: a remote-origin client builds its settings

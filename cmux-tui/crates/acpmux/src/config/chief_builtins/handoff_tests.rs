@@ -114,28 +114,46 @@ async fn a_cold_chief_daemon_rediscovers_the_owner_model_without_inheriting_plat
             crate::test_exec::write_executable(&root.join("claude"), "#!/bin/sh\nexit 0\n");
             std::fs::create_dir_all(root.join("state")).unwrap();
             let links = cmux_home_rules::chief_home::acpmux::links(root.to_str().unwrap());
-            let result = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["a_cold_chief_daemon_rediscovers_the_owner_model", "--nocapture"])
-                .env_clear()
-                .env("HOME", user)
-                .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
-                .env("ACPMUX_HOME", home)
-                .env(CHIEF_MUX_HOME_ENV, root)
-                .env(ID, root)
-                .envs(links.host_environment)
-                .output()
-                .unwrap();
-            assert!(
-                result.status.success(),
-                "{} {}",
-                String::from_utf8_lossy(&result.stdout),
-                String::from_utf8_lossy(&result.stderr)
-            );
+            for mode in ["early", "late", "foreign"] {
+                let _ = std::fs::remove_file(&links.control_link);
+                let result = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["a_cold_chief_daemon_rediscovers_the_owner_model", "--nocapture"])
+                    .env_clear()
+                    .env("HOME", user)
+                    .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+                    .env("ACPMUX_HOME", home)
+                    .env(CHIEF_MUX_HOME_ENV, root)
+                    .env(ID, root)
+                    .env("TEST_OWNER_LATE", mode)
+                    .env(
+                        "CMUX_PLATFORM_ORIGIN",
+                        if mode == "foreign" { "https://unknown.invalid" } else { "" },
+                    )
+                    .envs(&links.host_environment)
+                    .output()
+                    .unwrap();
+                assert!(
+                    result.status.success(),
+                    "{} {}",
+                    String::from_utf8_lossy(&result.stdout),
+                    String::from_utf8_lossy(&result.stderr)
+                );
+            }
         });
         return;
     };
     let home = root.join("acpmux");
     let links = cmux_home_rules::chief_home::acpmux::links(root.to_str().unwrap());
+    let load =
+        || Config::load_from_with(&home.join("config.json"), &ProfileSources::none()).unwrap();
+    let mut cfg = load();
+    assert!(!cfg.harnesses.contains_key(CMUX_MODELS_PROFILE));
+    let late = std::env::var("TEST_OWNER_LATE").unwrap() != "early";
+    if late {
+        cfg.store.mode = crate::config::StoreMode::Memory;
+        restore(&home, &home.join("acpmux.sock"), &mut cfg).await;
+        assert!(!cfg.harnesses.contains_key(CMUX_MODELS_PROFILE));
+    }
     let server = tokio::net::UnixListener::bind(&links.control_link).unwrap();
     let status = tokio::spawn(async move {
         let (stream, _) = server.accept().await.unwrap();
@@ -146,11 +164,15 @@ async fn a_cold_chief_daemon_rediscovers_the_owner_model_without_inheriting_plat
         let reply = serde_json::json!({"id":msg["id"],"ok":true,"result":{"backend":Backend::Staging.owner_api()}});
         w.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
     });
-    let load =
-        || Config::load_from_with(&home.join("config.json"), &ProfileSources::none()).unwrap();
-    let mut cfg = load();
-    assert!(!cfg.harnesses.contains_key(CMUX_MODELS_PROFILE));
-    restore(&home, &home.join("acpmux.sock"), &mut cfg).await;
+    if late {
+        let store = crate::store::open(&cfg.store, &home).unwrap();
+        let hub = crate::hub::Hub::new(cfg, store);
+        let _ = hub.harnesses_view().await;
+        cfg = hub.config.read().await.clone();
+        hub.shutdown_all().await;
+    } else {
+        restore(&home, &home.join("acpmux.sock"), &mut cfg).await;
+    }
     for snapshot in [cfg, load()] {
         let model =
             snapshot.harnesses.get(CMUX_MODELS_PROFILE).expect("cmux disappeared after restart");

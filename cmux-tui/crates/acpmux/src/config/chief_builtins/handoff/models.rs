@@ -14,14 +14,33 @@ struct Owner {
 }
 
 static OWNER: OnceLock<Owner> = OnceLock::new();
+static BINDING: OnceLock<(std::path::PathBuf, std::path::PathBuf)> = OnceLock::new();
 
 pub(super) async fn discover(cfg: &mut Config, home: &Path, user: &Path) {
-    if cfg.harnesses.contains_key(CMUX_MODELS_PROFILE)
-        || crate::harness_fixture::active().is_some()
-        || cmux_cloud_client::backend::platform_origin_env().is_some()
-        || super::check_owner().is_err()
-        || super::standalone().is_some()
-    {
+    if crate::harness_fixture::active().is_some() || super::standalone().is_some() {
+        return;
+    }
+    if super::candidate(home, user).is_none() {
+        return;
+    }
+    let _ = BINDING.set((home.to_owned(), user.to_owned()));
+    retry(cfg).await;
+}
+
+fn missing(cfg: &Config) -> bool {
+    !cfg.harnesses.contains_key(CMUX_MODELS_PROFILE)
+        && !cfg.harnesses.values().any(|p| {
+            p.env
+                .get("ANTHROPIC_BASE_URL")
+                .is_some_and(|url| crate::byo_endpoint::is_cmux_models_url(url))
+        })
+}
+
+/// Both a late app publication and an early timeout are recoverable.
+/// A launcher-supplied origin is never evidence of the owning app.
+async fn identify() {
+    let Some((home, user)) = BINDING.get() else { return };
+    if OWNER.get().is_some() || super::check_owner().is_err() {
         return;
     }
     let Some(root) = super::super::chief_home() else { return };
@@ -42,9 +61,36 @@ pub(super) async fn discover(cfg: &mut Config, home: &Path, user: &Path) {
         return;
     };
     let _ = OWNER.set(Owner { control, backend });
+}
+
+fn join(cfg: &mut Config) {
     let mut found = BTreeMap::new();
     restore_model(&mut found);
     cfg.join_discovered(found);
+}
+
+pub(crate) async fn retry(cfg: &mut Config) {
+    if BINDING.get().is_some() && missing(cfg) {
+        identify().await;
+        join(cfg);
+    }
+}
+
+impl crate::hub::Hub {
+    /// No config lock across a callback to a starting app. A custom
+    /// profile loaded while it answered must still take precedence.
+    pub(crate) async fn retry_chief_model(&self) {
+        if BINDING.get().is_none() || !missing(&*self.config.read().await) {
+            return;
+        }
+        identify().await;
+        if OWNER.get().is_some() {
+            let mut cfg = self.config.write().await;
+            if missing(&cfg) {
+                join(&mut cfg);
+            }
+        }
+    }
 }
 
 async fn backend_at(control: &str) -> Option<Backend> {

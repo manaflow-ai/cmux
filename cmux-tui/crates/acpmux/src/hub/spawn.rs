@@ -35,6 +35,8 @@ impl Hub {
         let mut prompt_file = None;
         #[cfg(unix)]
         let discovered;
+        #[cfg(unix)]
+        let mut trusted = std::borrow::Cow::Borrowed(profile);
         {
             let cfg = self.config.read().await;
             #[cfg(unix)]
@@ -50,6 +52,14 @@ impl Hub {
                 cfg.discovered.contains(&meta.harness),
             ) {
                 crate::provider_settings::Launch::current(provider).apply(&mut p, provider);
+                // The provider path is trusted, preset arguments are not.
+                #[cfg(unix)]
+                if meta.harness == crate::config::CMUX_MODELS_PROFILE
+                    && let Some(program) = p.argv.first()
+                    && let Some(exe) = trusted.to_mut().argv.first_mut()
+                {
+                    exe.clone_from(program);
+                }
             }
             // A local saved Chief can outlive its preset. Never launch
             // it without the approved homes, tool scope and arguments.
@@ -878,7 +888,7 @@ impl Hub {
             p.env.insert(crate::opencode_ask::MARKER.to_owned(), "1".to_owned());
         }
         #[cfg(unix)]
-        requirements::prepare_chief_route(meta, &mut p, profile, discovered).await?;
+        requirements::prepare_chief_route(meta, &mut p, &trusted, discovered).await?;
         Ok((p, digest, account_home))
     }
 
