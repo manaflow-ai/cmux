@@ -303,6 +303,11 @@ def overflow_jobs_that_need_the_controller() -> list[str]:
 
 
 class GatewayJobsOnLinuxTests(unittest.TestCase):
+    def test_swift_typecheck_submit_checks_the_submitted_head(self) -> None:
+        workflow = (WORKFLOWS / "cmux-next-swift-typecheck.yml").read_text(encoding="utf-8")
+        self.assertIn("contents/ci/steps.toml?ref=$SHA", workflow)
+        self.assertNotIn("contents/ci/steps.toml?ref=feat-cmux-next", workflow)
+
     def test_harness_parity_waits_outside_the_packed_slot(self) -> None:
         filename, job = HARNESS_PARITY.split("#")
         parity = yaml.safe_load((WORKFLOWS / filename).read_text(encoding="utf-8"))["jobs"][job]
