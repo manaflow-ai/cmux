@@ -51,6 +51,9 @@ def check(result, phase):
 
 def unittest_summary(log):
     """One terminal unittest summary only; do not count unrelated job output."""
+    # A child process on Windows writes CRLF, which leaves a stray \r before
+    # each newline and stops the $ anchors below from matching.
+    log = log.replace("\r\n", "\n")
     runs = re.findall(r"^Ran (\d+) tests? in [^\n]+$", log, re.M)
     finals = re.findall(r"^(OK(?: \([^\n]*\))?|FAILED \([^\n]*\))$", log, re.M)
     if len(runs) != 1 or len(finals) != 1:

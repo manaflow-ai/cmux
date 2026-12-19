@@ -34,6 +34,12 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(counts, {"runner_reported": 4, "executed": 2, "skipped": 2})
 
+    def test_summary_with_windows_line_endings_is_parsed(self):
+        # A child process on Windows writes CRLF; the counts must still be read.
+        counts, ok = a.unittest_summary("Ran 4 tests in 0.01s\r\nOK (skipped=2)\r\n")
+        self.assertTrue(ok)
+        self.assertEqual(counts, {"runner_reported": 4, "executed": 2, "skipped": 2})
+
     def test_unknown_or_ambiguous_summary_is_not_pass(self):
         for output in ("OK", "Ran 2 tests in 0s\nOK\nRan 2 tests in 0s\nOK",
                        "Ran 1 test in 0s\nOK (skipped=2)"):
