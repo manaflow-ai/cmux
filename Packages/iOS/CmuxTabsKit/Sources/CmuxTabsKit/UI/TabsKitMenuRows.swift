@@ -226,7 +226,8 @@ struct OverviewMoreMenu<Source: TabsDataSource>: View, Equatable {
         // workspace, which every Mac publish changes (agents at work), and rows read live were
         // built again with each one, open or not.
         let source = source
-        MenuSnapshotHost(read: { source.overviewMenuModel() }) { model, _ in
+        let model: TabsKitMenuModel? = nil
+        do {
             Menu {
                 #if DEBUG
                 let _ = MenuBuildProbe.built("tabs.grid.more")
