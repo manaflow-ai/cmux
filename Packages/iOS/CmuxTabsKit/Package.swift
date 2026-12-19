@@ -15,10 +15,13 @@ platforms: [.iOS(.v18), .macOS(.v15)],
     dependencies: [
         // MobileKeyboardPopHold: the bottom row stays on its screen through a back swipe.
         .package(path: "../CmuxMobileSupport"),
+        // The New Agent Chat row's trio mark (`TabsKitNewTabOption.agents`).
+        .package(path: "../../Shared/CmuxAgentBrands"),
     ],
     targets: [
         .target(name: "CmuxTabsKit", dependencies: [
             .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+            .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
         ]),
         .testTarget(name: "CmuxTabsKitTests", dependencies: ["CmuxTabsKit"]),
     ],

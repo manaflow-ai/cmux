@@ -1,3 +1,4 @@
+import CmuxMobileAgentChat
 import CmuxMobileModel
 import Foundation
 import Observation
@@ -181,6 +182,26 @@ import SwiftUI
         #expect(!source.newTabOptions.contains { $0.title.hasPrefix("New Agent Chat With") || $0.id == "agent-choose" })
         #expect(!titles.contains { $0.contains("Claude") || $0.contains("Codex") })
         #expect(WorkspaceTabsSource.kind(of: source.newTabOptions[0]) == .agentChat)
+    }
+
+    /// Every New Agent Chat button shows the person's most used agents (acpmux `newChatTrio`): + ›
+    /// New Agent Chat and the palette's rows carry this Mac's trio; the other kinds keep their symbol;
+    /// a Mac that sends none shows no trio.
+    @Test func newAgentChatCarriesTheMacsTrio() throws {
+        let (_, source) = make()
+        let trios = NewChatTrios()
+        source.newChatTrios = trios
+        let macID = try #require(source.workspaceSnapshot?.macID)
+        // Before any catalog: the placeholder.
+        #expect(source.newTabOptions.first { $0.id == "agent" }?.agents == ["claude", "codex", "gemini"])
+        trios.note(AgentCatalog(harnesses: [], newChatTrio: ["codex", "claude"]), mac: macID)
+        #expect(source.newTabOptions.first { $0.id == "agent" }?.agents == ["codex", "claude"])
+        let others = source.newTabOptions.filter { $0.id != "agent" }
+        #expect(others.allSatisfy { $0.agents.isEmpty })
+        #expect(source.paletteActions().first { $0.id == "new.agent" }?.agents == ["codex", "claude"])
+        #expect(source.paletteText("fix the flaky test").first { $0.id == "newTab.chat" }?.agents == ["codex", "claude"])
+        trios.note(AgentCatalog(harnesses: [], newChatTrio: []), mac: macID)
+        #expect(source.newTabOptions.first { $0.id == "agent" }?.agents == [])
     }
 
     /// The Mac's agents (a started chat's picker) and a chat on another of them.

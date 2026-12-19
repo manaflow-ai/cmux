@@ -519,7 +519,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let kinds = creator.backend.tabKinds(on: workspace.macID)
         var options: [TabsKitNewTabOption] = []
         for kind in kinds {
-            options.append(Self.option(kind))
+            var option = Self.option(kind)
+            // The Mac's default agent: the person's most used agents' trio (none: buddy stays).
+            if kind == .agentChat { option.agents = newChatTrios.agents(mac: workspace.macID) }
+            options.append(option)
         }
         // Launch Claude Teams and Launch Codex Teams (the Mac's palette rows): a terminal that
         // runs the team, while this Mac opens terminals for the phone. Each only while its
@@ -535,6 +538,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if offersScreenSharing { options.append(Self.screenSharingOption) }
         return options
     }
+
+    /// Each Mac's New Agent Chat trio (+ › New Agent Chat, the palette's rows); tests set their own.
+    @ObservationIgnored var newChatTrios: NewChatTrios = .shared
 
     static let teamsPrefix = "teams:"
     /// Where the unfinished features' DEV switches are read (`UnfinishedFeature`); tests set their own.
