@@ -28,10 +28,19 @@ describe("createTailwindPlugin", () => {
   test("compiles each tailwind.css entry once across concurrent and sequential esbuild builds", async () => {
     const { dir, entryA, entryB } = makeFixture();
     let calls = 0;
+    let release!: () => void;
+    let markStarted!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
     const plugin = createTailwindPlugin({
       compiler: async () => {
         calls += 1;
-        await new Promise((resolve) => setTimeout(resolve, 15));
+        markStarted();
+        await gate;
         return "@layer utilities { .flex { display: flex; } }\n";
       },
     });
@@ -45,7 +54,11 @@ describe("createTailwindPlugin", () => {
         plugins: [plugin],
       });
 
-    const [r1, r2] = await Promise.all([run(entryA, "out1"), run(entryB, "out2")]);
+    const p1 = run(entryA, "out1");
+    const p2 = run(entryB, "out2");
+    await started;
+    release();
+    const [r1, r2] = await Promise.all([p1, p2]);
     const r3 = await run(entryA, "out3");
 
     expect(calls).toBe(1);

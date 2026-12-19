@@ -46,7 +46,11 @@ const artifactRuntimeCssStubPlugin = {
 const jsonCssStubPlugin = {
   name: "json-css-stub",
   setup(builder) {
-    builder.onLoad({ filter: /\.json$/ }, () => ({ contents: "export default {};", loader: "js" }));
+    builder.onLoad({ filter: /\.json$/ }, (args) =>
+      args.path.replaceAll("\\", "/").includes("/node_modules/")
+        ? undefined
+        : { contents: "export default {};", loader: "js" },
+    );
   },
 };
 const shikiDataCssStubPlugin = {
