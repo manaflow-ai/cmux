@@ -588,6 +588,7 @@ pub fn event_text(event: &str) -> Words {
         "permission_changed" => ("devices.event.permission", "Access changed"),
         "device_added" => ("devices.event.added", "Device added"),
         "device_removed" => ("devices.event.removed", "Device removed"),
+        "remote_command" => ("devices.event.remoteCommand", "Terminal"),
         "agents_allowed" => {
             return Words::in_table(
                 "CmuxRemote",
@@ -611,7 +612,7 @@ pub fn event_tone(event: &str) -> &'static str {
     match event {
         "approved" | "started" | "shared" | "device_added" => "success",
         "denied" | "device_removed" => "danger",
-        "requested" | "permission_changed" => "attention",
+        "requested" | "permission_changed" | "remote_command" => "attention",
         _ => "neutral",
     }
 }
@@ -696,10 +697,38 @@ fn detail_text(entry: &AuditEntry, viewer: &Name, host: &Name, subject: &Name) -
             "deny" => Words::t("macScreen.approval.deny", "Deny"),
             _ => Words::said(detail),
         },
+        "remote_command" => remote_command_text(detail),
         "ended" if detail == "bye" => Words::t("devices.history.bye", "Disconnected"),
         "ended" => end_text(EndReason::of(Some(detail)), viewer, host),
         _ => Words::said(detail),
     }
+}
+
+/// A `remote_command` entry's detail (the hub's JSON, `remoteCommands.ts`): what was run, or
+/// that a terminal opened, and a failure when the daemon refused it.
+fn remote_command_text(detail: &str) -> Words {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Detail {
+        command: Option<String>,
+        result: String,
+    }
+    let Ok(d) = serde_json::from_str::<Detail>(detail) else { return Words::said(detail) };
+    let done = match d.command {
+        Some(command) => Words::with("devices.history.ranCommand", "Ran %@", Words::said(command)),
+        None => Words::t("devices.history.openedTerminal", "Opened a terminal"),
+    };
+    if d.result == "error" {
+        Words::with("devices.history.remoteCommandFailed", "%@ (failed)", done)
+    } else {
+        done
+    }
+}
+
+/// The asking machine's name in a `remote_command` entry's detail.
+fn remote_command_by(detail: Option<&str>) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(detail?).ok()?;
+    value.get("by")?.as_str().filter(|by| !by.is_empty()).map(str::to_owned)
 }
 
 /// "22m 27s", "1h 4m", "8s".
@@ -737,7 +766,13 @@ pub fn history_row(entry: &AuditEntry, names: &HashMap<String, String>) -> Histo
         .device_id
         .as_deref()
         .map(|id| Name::of(Some(id), entry.device_name.as_deref(), names));
-    let device = subject.clone().unwrap_or_else(|| viewer.clone());
+    let mut device = subject.clone().unwrap_or_else(|| viewer.clone());
+    if entry.event == "remote_command" && !device.known() {
+        // An asking machine the hub could not match to one device keeps the name its host gave.
+        if let Some(by) = remote_command_by(entry.detail.as_deref()) {
+            device = Name::Named(by);
+        }
+    }
     HistoryRow {
         id: entry.id.clone(),
         event: entry.event.clone(),
