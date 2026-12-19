@@ -10,7 +10,11 @@
 //! command's `-R owner/repo`, the folders' remotes) and every `owner/repo#N` they named, and per chat
 //! the numbers that chat named with their repositories. Short names come from the repositories seen,
 //! never a list shipped in the app: a repository's own name (`cmux-infra`) and the last dash part
-//! of it (`infra`, `hq` of `cmuxterm-hq`). A name two seen repositories share names neither.
+//! of it (`infra`, `hq` of `cmuxterm-hq`). A name two seen repositories share names neither. Only a
+//! repository the chats showed a github.com address of, or a folder's remote, gives short names: one
+//! only written in text (`8803/HQ#2`) links where it is written and nowhere else (Leo, 2026-12-16,
+//! of `hq#59438` opened as github.com/8803/HQ/pull/59438: "this github link heuristic? its'
+//! broken").
 //!
 //! [`Store::link`] finds `owner/repo#N`, `owner/repo #N`, `name#N`, `name #N` and bare `#N` in a
 //! reply. A named one links to the repository of that name, or stays text. A bare `#N` takes, in
@@ -114,6 +118,9 @@ pub struct Store {
     home_names: HashMap<String, Alias>,
     home_derived: HashMap<String, Alias>,
     home: HashSet<RepoId>,
+    /// The repositories whose short names name: an address the chats showed, a folder's remote.
+    /// Any other (`owner/repo#N` or `-R owner/repo` in text, which a typo or a port makes) gives none.
+    vouched: HashSet<RepoId>,
     chat_ids: HashMap<String, ChatId>,
     chats: Vec<Chat>,
     dirty: bool,
@@ -270,14 +277,25 @@ impl Store {
         let id = RepoId::try_from(self.repos.len()).ok()?;
         self.repos.push(repo.to_owned());
         self.by_lower.insert(lower, id);
-        Self::index(repo, id, &mut self.names, &mut self.derived);
         self.dirty = true;
+        Some(id)
+    }
+
+    /// A repository the chats showed for certain (a github.com address): its short names name.
+    pub fn add_seen_repo(&mut self, repo: &str) -> Option<RepoId> {
+        let id = self.add_repo(repo)?;
+        if self.vouched.insert(id) {
+            if let Some(repo) = self.repos.get(id as usize) {
+                Self::index(repo, id, &mut self.names, &mut self.derived);
+            }
+            self.dirty = true;
+        }
         Some(id)
     }
 
     /// A repository this machine has (a folder's remote): its names come before any other's.
     pub fn add_home_repo(&mut self, repo: &str) -> Option<RepoId> {
-        let id = self.add_repo(repo)?;
+        let id = self.add_seen_repo(repo)?;
         if self.home.insert(id) {
             let (names, derived) = (&mut self.home_names, &mut self.home_derived);
             if let Some(repo) = self.repos.get(id as usize) {
@@ -343,9 +361,10 @@ impl Store {
         self.chats.get(chat as usize).map_or(0, |state| state.version)
     }
 
-    /// How many repositories the store knows: short names change only when it grows.
+    /// How many repositories the store knows, and how many of them give short names: short names
+    /// change only when it grows.
     pub fn repo_count(&self) -> usize {
-        self.repos.len()
+        self.repos.len() + self.vouched.len()
     }
 
     /// Sets a chat's folder remote (`owner/repo`), or none.
@@ -486,7 +505,9 @@ impl Store {
             let owned = !owner.is_empty()
                 && !repo.is_empty()
                 && !NOT_OWNERS.split(' ').any(|not| not.eq_ignore_ascii_case(owner));
-            if let Some(id) = owned.then(|| self.add_repo(&format!("{owner}/{repo}"))).flatten() {
+            if let Some(id) =
+                owned.then(|| self.add_seen_repo(&format!("{owner}/{repo}"))).flatten()
+            {
                 let kind = parts.next();
                 let number = parts.next().and_then(|n| n.parse::<u64>().ok()).filter(|&n| n > 0);
                 let number = matches!(kind, Some("pull" | "issues")).then_some(number).flatten();
@@ -704,15 +725,34 @@ impl Store {
         out
     }
 
-    /// The app-wide part, the repositories seen (their short names name across chats), one a line.
+    /// The app-wide part, the repositories whose short names name across chats, one a line, each
+    /// marked `seen`. One only written in text is not kept: it names nothing past its own text.
     pub fn export(&self) -> String {
-        self.repos.join("\n")
+        let mut out = String::new();
+        for (id, repo) in self.repos.iter().enumerate() {
+            if RepoId::try_from(id).is_ok_and(|id| self.vouched.contains(&id)) {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(repo);
+                out.push_str(" seen");
+            }
+        }
+        out
     }
 
-    /// Adds what [`Store::export`] wrote; a line that is no repository is skipped.
+    /// Adds what [`Store::export`] wrote; a line that is no repository is skipped. A line not
+    /// marked `seen` (a store saved before names needed an address, which kept `8803/HQ` from a
+    /// reply's text) is known but gives no short name until an address shows it again.
     pub fn import(&mut self, saved: &str) {
         for line in saved.lines() {
-            self.add_repo(line.split(' ').next().unwrap_or(""));
+            let mut words = line.split(' ');
+            let repo = words.next().unwrap_or("");
+            if words.any(|word| word == "seen") {
+                self.add_seen_repo(repo);
+            } else {
+                self.add_repo(repo);
+            }
         }
     }
 }

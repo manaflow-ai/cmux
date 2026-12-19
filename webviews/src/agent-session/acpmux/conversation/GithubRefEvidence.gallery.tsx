@@ -68,6 +68,30 @@ const CASES = {
       ),
     ],
   },
+  port: {
+    // Leo, 2026-12-16, of hq#59438 opened as github.com/8803/HQ/pull/59438: "github link heuristic? its' broken".
+    // A line that wrote `8803/HQ#2` once made `HQ` a repository whose own name `hq` beat cmuxterm-hq's.
+    folder: "manaflow-ai/cmux",
+    rows: [
+      user("What merged?", 4),
+      activity(
+        [
+          listed("manaflow-ai/cmuxterm-hq", [59430]),
+          listed("manaflow-ai/cmux-infra", [9330]),
+          tool("curl 127.0.0.1:8803/HQ#2", "execute", "completed", {
+            command: "curl -s 127.0.0.1:8803/HQ#2",
+            output: "served 127.0.0.1:8803/HQ#2",
+            exitCode: 0,
+          }),
+        ],
+        3,
+      ),
+      assistant(
+        "Fixes merged:\n\n- hq#59438 fixes step 16 of the nightly build.\n- infra#9338 stops deploys from swapping tool files one at a time.",
+        2,
+      ),
+    ],
+  },
 } as const;
 
 type Props = { case: keyof typeof CASES };
@@ -106,5 +130,9 @@ export default componentEntry<Props>({
     hq: { props: { case: "hq" }, note: "hq#52828 is cmuxterm-hq's: a short name from the repositories seen." },
     table: { props: { case: "table" }, note: "Every cell links to its own repository." },
     bare: { props: { case: "bare" }, note: "Bare numbers the chat named in hq link to hq, never cmux." },
+    port: {
+      props: { case: "port" },
+      note: "hq#59438 is cmuxterm-hq's even after a line wrote 8803/HQ#2: text gives no short name.",
+    },
   },
 });
