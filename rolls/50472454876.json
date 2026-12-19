@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50472454876",
+  "recorded_at": "2026-12-19T09:58:47Z",
+  "reason": "cmux-tui 37a22b70dd91 changes the image's cmux-tui (pinned 634e71314be7)",
+  "dry_run": false,
+  "cmux_tui": "37a22b70dd919d5bf824c1c5336c123a38e9ba1a",
+  "fixes": [
+    {
+      "sha": "c7fd3c1054b1a3560171ef6901c3fe6306fdfdbb",
+      "mergedAt": "2026-12-19T01:13:53-08:00",
+      "subject": "fix(acpmux): emit steer_read and split reply segment on Antigravity steer handoff (#86824)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T09:58:47Z",
+    "snapshot_id": "sh-7cdde6c6801749f5b3a657574fa05302",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50472454876): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6025d525ee9f428ca1c06c390d05b9f1151f00f0",
+    "image": "cloud-native-auto-37a22b70-50472454876-1",
+    "revision": "ci-50472454876-1",
+    "at": "2026-12-19T09:58:47Z"
+  },
+  "rolled_back": false
+}
