@@ -95,4 +95,36 @@ GODFILES_WARN_SLACK=0 bash "$srepo/scripts/cmux-next/check-no-godfiles.sh" --onl
 grep -q 'god file: Sources/Fixture/New.swift has 420 lines (limit 400)' "$tmp/swift.out" || { cat "$tmp/swift.out"; fail "New.swift must be named"; }
 grep -q 'Sources/Fixture/Old.swift has 450 lines (limit 400), over budget on the base too' "$tmp/swift.out" || { cat "$tmp/swift.out"; fail "Old.swift must be a base note"; }
 grep -q 'god file: .*Old.swift' "$tmp/swift.out" && { cat "$tmp/swift.out"; fail "Old.swift did not grow and must not fail"; }
+
+# Regression 1: relative package root with --file Swift test file (>600 lines must fail)
+# and Swift source file (must not double-count across swift_files + type_dirs).
+mkdir -p "$spkg/Tests/FixtureTests"
+lines 620 > "$spkg/Tests/FixtureTests/BigTests.swift"
+git -C "$srepo" add -A; git -C "$srepo" commit -qm "add big swift test"
+rc=0
+(cd "$srepo" && GODFILES_WARN_SLACK=0 bash scripts/cmux-next/check-no-godfiles.sh --only swift --file Packages/macOS/CmuxNext/Tests/FixtureTests/BigTests.swift Packages/macOS/CmuxNext) > "$tmp/rel.out" 2>&1 || rc=$?
+[[ "$rc" == 1 ]] || { cat "$tmp/rel.out"; fail "relative package root + --file Swift test over 600 lines must fail (exit $rc)"; }
+grep -q 'god file: Tests/FixtureTests/BigTests.swift has 620 lines (limit 600)' "$tmp/rel.out" || { cat "$tmp/rel.out"; fail "BigTests.swift must be reported with relative root"; }
+
+# Regression 2: package root == repo root (pkg == "") with --file Swift test & source files + --base archive path.
+rrepo="$(cd "$tmp" && pwd -P)/rootpkg"
+mkdir -p "$rrepo/Sources/RootMod" "$rrepo/Tests/RootTests" "$rrepo/scripts/cmux-next"
+cp "$script" "$rrepo/scripts/cmux-next/check-no-godfiles.sh"
+: > "$rrepo/scripts/cmux-next/godfile-baseline.tsv"
+git -C "$rrepo" init -q -b main
+git -C "$rrepo" config user.email test@example.invalid
+git -C "$rrepo" config user.name test
+lines 500 > "$rrepo/Tests/RootTests/OkTests.swift"
+lines 10 > "$rrepo/Tests/RootTests/GrownTests.swift"
+git -C "$rrepo" add -A; git -C "$rrepo" commit -qm base
+rbase="$(git -C "$rrepo" rev-parse HEAD)"
+lines 620 > "$rrepo/Tests/RootTests/GrownTests.swift"
+git -C "$rrepo" add -A; git -C "$rrepo" commit -qm grow-test
+rc=0
+GODFILES_WARN_SLACK=0 bash "$rrepo/scripts/cmux-next/check-no-godfiles.sh" --only swift --base "$rbase" \
+  --file Tests/RootTests/OkTests.swift --file Tests/RootTests/GrownTests.swift "$rrepo" > "$tmp/rootpkg.out" 2>&1 || rc=$?
+[[ "$rc" == 1 ]] || { cat "$tmp/rootpkg.out"; fail "pkg == empty + --file Swift test over 600 lines must fail (exit $rc)"; }
+grep -q 'god file: Tests/RootTests/GrownTests.swift has 620 lines (limit 600)' "$tmp/rootpkg.out" || { cat "$tmp/rootpkg.out"; fail "GrownTests.swift must fail when pkg is empty"; }
+grep -q 'OkTests.swift' "$tmp/rootpkg.out" && { cat "$tmp/rootpkg.out"; fail "OkTests.swift (500 lines) must get the 600-line test limit when pkg is empty"; }
+
 echo "godfiles grower: ok"
