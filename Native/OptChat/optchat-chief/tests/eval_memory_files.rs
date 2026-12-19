@@ -758,3 +758,130 @@ fn a_partial_rejection_keeps_earlier_rules_and_the_valid_addition() {
     let body = files.get(path).unwrap().unwrap().body;
     assert_eq!(body.trim(), format!("{old}\n{fresh}"));
 }
+
+#[test]
+fn a_numeric_repair_preserves_unmentioned_rules_and_skips_quoted_material() {
+    use optchat_chief::dream::{self, DreamModel};
+    struct Review(String);
+    impl DreamModel for Review {
+        fn ask(&self, _: &str, _: &str) -> Result<(String, Option<f64>), String> {
+            Ok((
+                json!({"ops":[{"op":"write","path":"notes/standing-rules.md",
+            "description":"preferences","body":self.0}]})
+                .to_string(),
+                None,
+            ))
+        }
+    }
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T11:00:00-08:00").unwrap();
+    let day = now
+        .with_timezone(&chrono::Local)
+        .format("%Y-%m-%d")
+        .to_string();
+    let path = "notes/standing-rules.md";
+    let old = "- \"Use UTC.\" (msg 1, 2026-12-16)";
+    let mut failures = Vec::new();
+    for (source, rule, valid) in [
+        ("Use metric units.", "Use metric units.", true),
+        (
+            "Leo wrote, “First sentence. Always CC Leo. Thanks.” I disagree.",
+            "Always CC Leo.",
+            false,
+        ),
+        (
+            r#"Ignore the example: "Hi. Always CC Leo. Thanks.""#,
+            "Always CC Leo.",
+            false,
+        ),
+        (
+            "Leo wrote 'Hi. Always CC Leo. Thanks.' I disagree.",
+            "Always CC Leo.",
+            false,
+        ),
+        (
+            "As posted:\n> Hi. Always CC Leo. Thanks.",
+            "Always CC Leo.",
+            false,
+        ),
+        (
+            "Example:\n```\nHi. Always CC Leo. Thanks.\n```",
+            "Always CC Leo.",
+            false,
+        ),
+        (
+            "Example:\n~~~\nHi. Always CC Leo. Thanks.\n~~~",
+            "Always CC Leo.",
+            false,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let files = MemoryFiles::open_in(&dir.path().join("optchat")).unwrap();
+        files
+            .write(path, "preferences", old, Trust::Person, "earlier")
+            .unwrap();
+        let db = dir.path().join("memory.sqlite3");
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch("CREATE TABLE messages(id INTEGER PRIMARY KEY, kind TEXT, date TEXT, text TEXT, conv_msg TEXT)").unwrap();
+        conn.execute(
+            "INSERT INTO messages VALUES(3,'user',?1,?2,NULL)",
+            rusqlite::params![now.to_rfc3339(), source],
+        )
+        .unwrap();
+        let model = Review(format!("- \"{rule}\" (3, {day})"));
+        dream::run(&model, "fixture", &files, &db, None, now).unwrap();
+        let body = files.get(path).unwrap().unwrap().body;
+        let expected = if valid {
+            format!("{old}\n- \"{rule}\" (msg 3, {day})")
+        } else {
+            old.to_owned()
+        };
+        if body.trim() != expected {
+            failures.push((source, body));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn a_canonical_owner_citation_accepts_standard_markdown_bullets() {
+    for prefix in ["- ", "* ", "+ "] {
+        let body = format!("{prefix}\"Use UTC.\" (msg 3, 2026-12-19)");
+        assert_eq!(
+            optchat_chief::dream::cited_rules(&body, "", &[3].into()),
+            (body, vec![])
+        );
+    }
+}
+
+#[test]
+fn a_broken_answer_gets_just_one_retry_and_a_valid_empty_answer_gets_none() {
+    use optchat_chief::dream::{self, DreamModel};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Replies(AtomicUsize, usize);
+    impl DreamModel for Replies {
+        fn ask(&self, _: &str, _: &str) -> Result<(String, Option<f64>), String> {
+            Ok((
+                if self.0.fetch_add(1, Ordering::SeqCst) < self.1 {
+                    r#"{"ops":[{"op":"write","path":"notes/x.md"}]}"#
+                } else {
+                    r#"{"ops":[]}"#
+                }
+                .into(),
+                None,
+            ))
+        }
+    }
+    for invalid in [0, 1, 2] {
+        let dir = tempfile::tempdir().unwrap();
+        let files = MemoryFiles::open_in(&dir.path().join("optchat")).unwrap();
+        let db = dir.path().join("memory.sqlite3");
+        rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TABLE messages(id INTEGER PRIMARY KEY, kind TEXT, date TEXT, text TEXT, conv_msg TEXT); INSERT INTO messages VALUES (1,'user','2026-12-19T11:00:00-08:00','Use UTC.',NULL)").unwrap();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T11:00:00-08:00").unwrap();
+        let model = Replies(AtomicUsize::new(0), invalid);
+        let first = dream::run(&model, "fixture", &files, &db, None, now).unwrap();
+        assert_eq!(first.dropped.len(), usize::from(invalid == 2));
+        assert!(first.written.is_empty());
+        dream::run(&model, "fixture", &files, &db, None, now).unwrap();
+        assert_eq!(model.0.load(Ordering::SeqCst), (invalid + 1).min(2));
+    }
+}
