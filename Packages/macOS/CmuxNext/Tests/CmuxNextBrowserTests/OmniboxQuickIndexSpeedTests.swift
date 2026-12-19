@@ -102,6 +102,7 @@ nonisolated struct OmniboxQuickIndexSpeedTests {
             ("https://github.com/manaflow-ai/cmux/pull/85293", "Omnibar: the bar icon shows site icon", []),
             ("http://docs.swift.org/swift-book/documentation", "docs.swift.org", [NSRange(location: 0, length: 14)]),
             ("a.b/c", "a.b", [NSRange(location: 0, length: 3)]),
+            ("a.academy/path", "xa.a.academy", [NSRange(location: 3, length: 9)]),
             ("ab/c", "ab", []),
         ]
         for item in cases {

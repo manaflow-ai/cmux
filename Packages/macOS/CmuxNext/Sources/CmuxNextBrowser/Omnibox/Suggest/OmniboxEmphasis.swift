@@ -55,8 +55,13 @@ public nonisolated struct OmniboxEmphasis {
         while from < string.length {
             let range = string.range(of: word, options: .caseInsensitive, range: NSRange(location: from, length: string.length - from))
             guard range.location != NSNotFound else { break }
-            if startsWord(at: range.location, in: string) { found.append(range) }
-            from = range.location + max(range.length, 1)
+            if startsWord(at: range.location, in: string) {
+                found.append(range)
+                from = range.location + max(range.length, 1)
+            } else {
+                // Rejected non-word-start match: step by 1 UTF-16 unit so an overlapping word-start match is never skipped.
+                from = range.location + 1
+            }
         }
         return found
     }
