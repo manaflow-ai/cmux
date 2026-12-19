@@ -11585,9 +11585,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useEffect(() => {
     if (heroShown !== undefined) acpmuxPerf.noteStartState(heroShown);
   });
-  // A tour task's Start (repoTour/TourCard.tsx): a new worktree of the chat's folder, then a tagged
-  // chat there opened as this chat's side chat before its prompt goes. The prompt is the agent's
-  // words, so it never runs in the person's checkout: no worktree means no task, and the card says why.
+  // A tour task's Start (repoTour/TourCard.tsx): opens a worktree side chat with the task prompt.
   const startTourTask = useCallback(async (task: TourTask) => {
     const client = directClient.current;
     const summary = snapshotRef.current?.summary;
@@ -11604,18 +11602,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Stable: memoized transcript rows compare it.
   const toggleActivity = useCallback((id: string, covers?: readonly string[]) => {
     const view = chatViewRef.current;
-    // A held-open Worked (`heldWorked`) is closed by the reader's click: it was never their open fold
-    // (pane/useTurnActions.ts `letGoHeldWorked`). In Thinking and Verbose the view opens it too, so the
-    // click also closes it below; else it needed a second click.
+    // A held-open Worked (`heldWorked` / `turnEndKeep`) closes on the first click.
     const letGo = letGoHeldWorked(heldWorked.current, id);
     if (letGo) {
       heldWorked.current = letGo;
       releaseCalls();
       if (view === "normal") return;
     }
-    // A turn's fold opens with every line in it closed, whatever the reader opened before (Lucas,
-    // 2026-11-11): the toggle forgets them. Closed, nothing draws, so open or close alike.
     if (isWorkedFold(id)) {
+      const released = turnEndKeep.current?.releaseFold(id);
+      if (released) {
+        letGoTurnEnd();
+        releaseCalls();
+        if (released === "closed" && view === "normal") return;
+      }
       const edits = new Set<string>();
       forgetInsideTurn(shownSessionRef.current, turnInsideIds(turnRowsRef.current, id, edits), edits);
     }

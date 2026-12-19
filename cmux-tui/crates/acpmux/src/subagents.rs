@@ -685,8 +685,9 @@ impl SubagentTree {
                 if let Some(tokens) = update.get("tokens").and_then(Value::as_u64) {
                     event.insert("tokens".into(), json!(tokens));
                 }
-                // An end acpmux wrote after the fact (`expiry.rs`): when it really ended and
-                // started, and that it was recovered, so a client draws it where it ended.
+                if let Some(msgs) = update.get("parentMessages").filter(|v| v.is_array()) {
+                    event.insert("parentMessages".into(), msgs.clone());
+                }
                 for key in ["endedAt", "startedAt"] {
                     if let Some(at) = update.get(key).and_then(Value::as_u64) {
                         event.insert(key.into(), json!(at));
@@ -726,9 +727,8 @@ impl SubagentTree {
                     "model",
                     "effort",
                     "reasoningEffort",
-                    "lastMessage",
-                    "last_message",
-                    "agentId",
+                    "lastMessage", "last_message",
+                    "agentId", "parentMessages",
                 ] {
                     if let Some(v) = update.get(key).filter(|v| !v.is_null()) {
                         let key = if key == "reasoningEffort" {

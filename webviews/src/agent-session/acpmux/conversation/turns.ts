@@ -2526,6 +2526,10 @@ const harnessEnd = (row: AcpmuxRow) =>
     (row.backgroundTask?.state === "completed" || row.backgroundTask?.state === "stopped"));
 const isEndState = (state: string | undefined) =>
   state === "completed" || state === "cancelled" || state === "disconnected";
+const liveFoldedWork = (row: AcpmuxRow) =>
+  (row.kind === SUBAGENT_DONE && isEndState(row.subagents?.[0]?.state)) ||
+  (row.kind === "backgroundTask" && (row.backgroundTask?.state === "completed" || row.backgroundTask?.state === "stopped")) ||
+  (row.kind === "user" && row.incoming?.kind === "message" && row.incoming.message.lineOrigin === "subagent");
 
 /// `turn` (an ended turn's rows) with each harness-written burst moved into the stretch it followed,
 /// before the ending summary, so it folds under that stretch's "Worked for" like a call after the answer
@@ -4345,7 +4349,7 @@ function withoutLiveWrapUp(rows: AcpmuxRow[], wrapUp: LiveWrapUp): AcpmuxRow[] {
   const out: AcpmuxRow[] = [];
   for (const row of rows) {
     if (row.kind !== "activity") {
-      out.push(row);
+      if (!(lineOnly && index > ended && liveFoldedWork(row))) out.push(row);
       continue;
     }
     const items = row.items ?? [];
@@ -4627,10 +4631,6 @@ function livesUnderHeader(
   // worked for/working heading should always be there anyways so it disappearing means there's multiple
   // problems"). Its end draws the "Worked for" in the same place (shapedTurn `holdsHeader`).
   // Work the open read folded counts too (`worked`, shapeLiveTurn): the line stands over it as over work it watched.
-  // The person's own prompt holds its slot too, from the turn's first row: the heading standing late (at the
-  // first call) or going at the end moves what is under it (Leo, 2026-11-22: "accounting for space for the
-  // worked for/working heading should always be there anyways so it disappearing means there's multiple
-  // problems"). Its end draws the "Worked for" in the same place (shapedTurn `holdsHeader`).
   // The person's message into the running turn holds no slot of its own: the ended turn draws a
   // "Worked for" under it only over work (`holdsHeader` is the prompt's), so with only a reply after it
   // a line drawn from the send would go at the end and pull the reply up (cmux#66217).
@@ -5804,7 +5804,7 @@ function liveFoldHidesWork(rows: AcpmuxRow[], named: string | undefined): boolea
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
     if (row.kind === "turnSummary") return false;
-    // Not activity, or a run keeping its own row (`keepsRowWith`): `line` draws it as `open` does.
+    if (liveFoldedWork(row)) return true;
     if (row.kind !== "activity" || keepsRowWith(row, rowPerCall)) continue;
     if (index !== latest) {
       if (earlierRun(row, named, false).some(shows)) return true;
