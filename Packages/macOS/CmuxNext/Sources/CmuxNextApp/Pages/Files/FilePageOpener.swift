@@ -9,12 +9,13 @@ import typealias CmuxNextDaemon.SurfaceID
 /// the cmux picker, `file.open` and `cmux file open`, Finder drops on a file page, a followed link
 /// in a markdown file) comes here. Markdown files open the markdown page, other files the code
 /// editor page (read only when binary or not UTF-8), in a pane tab; images, PDFs and media keep
-/// the browser tab's preview, which shows them and runs nothing. A web page (HTML, SVG) opens
-/// rendered in a browser tab on every open, the person's, an agent's or a script's (u18051);
-/// Open as Text (`asText`) and a tab's Edit Source show its source in the editor.
+/// the browser tab's preview, and Office documents use the system Quick Look panel. A web page
+/// (HTML, SVG) opens rendered in a browser tab on every open, the person's, an agent's or a
+/// script's (u18051); Open as Text (`asText`) and a tab's Edit Source show its source in the editor.
 final class FilePageOpener: FileOpening {
     // crash-allow: AppServices owns ViewerService, which owns this opener, for the app's whole life.
     private unowned let services: AppServices
+    private let quickLook = FilePageQuickLook()
 
     init(services: AppServices) {
         self.services = services
@@ -35,11 +36,12 @@ final class FilePageOpener: FileOpening {
         return nil
     }
 
-    /// The page that opens `url`, nil for a file the browser tab previews.
+    /// The page that opens `url`, nil for a file the browser tab or Quick Look previews.
     nonisolated static func kind(for url: URL) -> FilePageKind? {
         if FilePageKind.isMarkdown(url) { return .markdown }
-        // Files the browser tab previews (images, PDFs, media), an explicit list (``FileOpenKind``).
-        return FileOpenKind.previewExtensions.contains(url.pathExtension.lowercased()) ? nil : .editor
+        // Files shown outside the editor, an explicit list (``FileOpenKind``).
+        let ext = url.pathExtension.lowercased()
+        return FileOpenKind.previewExtensions.contains(ext) || FileOpenKind.officeExtensions.contains(ext) ? nil : .editor
     }
 
     func open(_ file: URL, in pane: PaneController?) -> String? {
@@ -73,6 +75,9 @@ final class FilePageOpener: FileOpening {
         case .preview:
             guard AgentPaneFileOpen.showsInTab(url) else { return FilePageStrings.notAFile }
             pane.newBrowserTab(url: url, engine: Self.tabEngine(for: url), background: placed != nil, placementOwner: placed != nil, then: placed)
+        case .quickLook:
+            quickLook.show(url)
+            shownInPlace?()
         }
         return nil
     }
@@ -97,7 +102,7 @@ final class FilePageOpener: FileOpening {
         case .editor, .renderedPage:
             services.viewers.editorPages.open(url, in: pane, focus: placed == nil, userChose: userChose, at: position, on: machine,
                                               noFollow: noFollow, placed: placed, shownInPlace: shownInPlace)
-        case .preview:
+        case .preview, .quickLook:
             return RemoteFilePageFiles.remotePreview(url.lastPathComponent)
         }
         return nil
