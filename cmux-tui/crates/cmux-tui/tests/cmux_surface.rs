@@ -54,6 +54,24 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
+fn ios_verify_help_works_without_a_checkout_or_git() {
+    let names = Names::new("ios-verify-help");
+    for flag in ["-h", "--help"] {
+        let output = Command::new(names.dir.join("cmux"))
+            .args(["ios", "verify", flag])
+            .current_dir(&names.dir)
+            .env("CMUX_UI_LAYER_REPO", &names.dir)
+            .env("PATH", &names.dir)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flag}: {}", text(&output.stderr));
+        let help = text(&output.stdout);
+        assert!(help.contains("Usage: cmux ios verify"), "{help}");
+        assert!(help.contains("--plan"), "{help}");
+    }
+}
+
+#[test]
 fn cmux_help_lists_only_the_curated_scopes() {
     let names = Names::new("help");
     let output = names.run("cmux", &["--help"]);
