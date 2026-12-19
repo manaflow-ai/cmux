@@ -63,7 +63,9 @@ extension WorkspaceLabelPublisher {
             send: { shown, publish, onFailure in
                 guard let daemon = daemons().first(where: { $0.machineID == shown.machineID }), daemon.supports(capability) else { return false }
                 daemon.send("publish workspace label", onFailure: { _ in onFailure() }) { connection in
-                    _ = try await connection.setWorkspaceLabel(publish.key, label: publish.label)
+                    // `set-workspace-label`: in memory on the daemon, no mutation envelope.
+                    let request = SetWorkspaceLabelRequest(workspace: .key(publish.key), label: publish.label)
+                    _ = try await connection.request(request)
                 }
                 return true
             })
