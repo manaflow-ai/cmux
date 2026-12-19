@@ -250,8 +250,10 @@ public final class MockTerminalSession: TerminalSession {
     }
 
     /// Rows 11 and 12: paths under the Mac's home folder as Claude Code prints them (T124), one
-    /// after a label and one on a row of its own under a short row, ending a sentence.
+    /// after a label and one on a row of its own under a short row, ending a sentence. A blank
+    /// row first: row 10's path ends at the edge, and a number on the next row reads as its tail.
     nonisolated static let homePaths = [
+        "",
         "11 home   Report: ~/Development/reports/agent-triple-logo.html",
         "12 near   material moved to",
         "  ~/Development/reports/agent-triple-logo-mac-dropped/.",

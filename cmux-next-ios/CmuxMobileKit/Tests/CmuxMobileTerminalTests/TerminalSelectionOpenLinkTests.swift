@@ -22,8 +22,8 @@ import Testing
     }
 
     /// The link the edit menu offers for a selection from `start` to `end`.
-    private func menuLink(_ rows: [String] = reply, columns: Int = columns,
-                          _ start: TerminalCellPoint, _ end: TerminalCellPoint) -> URL? {
+    private func menuLink(_ start: TerminalCellPoint, _ end: TerminalCellPoint,
+                          rows: [String] = reply, columns: Int = columns) -> URL? {
         let spans = TerminalTextSelection(anchor: start, head: end).rowSpans(columns: columns)
         return TerminalSelectionLink.resolve(hyperlinks: [], textLinks: finder(rows, columns: columns).links(touching: spans))
     }
@@ -38,7 +38,7 @@ import Testing
     @Test func aURLWrappedAcrossRowsIsOneLink() {
         // A narrower phone: the program broke the URL at the right edge.
         let rows = ["  - PR: https://github.com/manaflow-ai/cm", "ux/pull/86709 (draft)"]
-        let link = menuLink(rows, columns: 41, cell(1, 2), cell(1, 4))
+        let link = menuLink(cell(1, 2), cell(1, 4), rows: rows, columns: 41)
         #expect(link?.absoluteString == "https://github.com/manaflow-ai/cmux/pull/86709")
     }
 
@@ -51,7 +51,7 @@ import Testing
     }
 
     @Test func anAbsolutePathOffersOpenLink() {
-        let url = menuLink(["see /Users/me/reports/proof.html now"], cell(0, 10), cell(0, 12))
+        let url = menuLink(cell(0, 10), cell(0, 12), rows: ["see /Users/me/reports/proof.html now"])
         #expect(url == URL(fileURLWithPath: "/Users/me/reports/proof.html"))
         #expect(url.map(TerminalSelectionLink.copyText) == "/Users/me/reports/proof.html")
     }
@@ -59,13 +59,13 @@ import Testing
     @Test func trailingPunctuationIsTrimmed() throws {
         let url = try #require(menuLink(cell(5, 30), cell(5, 33)))
         #expect(TerminalSelectionLink.copyText(url) == "~/Development/reports/agent-triple-logo-mac-dropped/")
-        let web = menuLink(["(see https://cmux.com/blog)."], cell(0, 10), cell(0, 12))
+        let web = menuLink(cell(0, 10), cell(0, 12), rows: ["(see https://cmux.com/blog)."])
         #expect(web?.absoluteString == "https://cmux.com/blog")
     }
 
     @Test func aTildeThatIsNotAHomePathIsNoLink() {
         for text in ["~", "~/", "~user/x", "a~/b/c", "~/ next"] {
-            #expect(menuLink([text], cell(0, 0), cell(0, 8)) == nil, "\(text)")
+            #expect(menuLink(cell(0, 0), cell(0, 8), rows: [text]) == nil, "\(text)")
         }
     }
 }

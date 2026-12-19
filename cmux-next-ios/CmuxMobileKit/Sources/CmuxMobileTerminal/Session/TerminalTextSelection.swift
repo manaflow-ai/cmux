@@ -67,12 +67,12 @@ public struct TerminalTextSelection: Equatable, Sendable {
     public static func pressed(at point: TerminalCellPoint, line: (Int) -> String?, columns: Int,
                                link: (TerminalCellPoint) -> TerminalLink?) -> TerminalTextSelection {
         if let found = link(point) { return covering(found) }
-        let word = word(at: point, line: line(point.row) ?? "", columns: columns)
-        guard word.anchor == word.head, !isWordCharacter(character(of: line(point.row), at: point.column)) else { return word }
+        let byWord = word(at: point, line: line(point.row) ?? "", columns: columns)
+        guard byWord.anchor == byWord.head, !isWordCharacter(character(of: line(point.row), at: point.column)) else { return byWord }
         for row in [point.row + 1, point.row - 1] {
             if let found = link(TerminalCellPoint(row: row, column: point.column)) { return covering(found) }
         }
-        return word
+        return byWord
     }
 
     private static func character(of line: String?, at column: Int) -> Character {
