@@ -12,7 +12,7 @@ import { SkillWord } from "./SkillWord";
 import { ToolBadge } from "../chips/ToolBadge";
 import { toolOfHref, toolWords } from "../toolMentions";
 import { TimeHover } from "./timeHover";
-import { splitTimeTokens } from "./timeHoverModel";
+import { hasTimeToken, splitTimeTokens } from "./timeHoverModel";
 import type { InlineOptions } from "./inlineMarkdown";
 import { ClaimMark } from "./ClaimMark";
 import { splitClaims } from "./claimMarks";
@@ -135,6 +135,21 @@ export function proseText(text: string, key: string, opts: InlineOptions): React
             ],
       );
     }
+  }
+  if (!hasTimeToken(text) && !opts.started?.mentions.length && !opts.skills?.size) {
+    return softBreakNodes(
+      linkedGithubText(
+        text,
+        `${key}-0`,
+        opts.githubRepository,
+        opts.linkGithubReferences !== false,
+        opts.commits === "quiet",
+        opts.linkBareReferences !== false,
+        !opts.insideLink,
+        opts.helpers,
+      ),
+      `${key}-0`,
+    );
   }
   const out: ReactNode[] = [];
   let index = 0;
