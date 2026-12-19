@@ -3,15 +3,31 @@ public import CmuxNextActions
 public import CmuxNextSidebar
 
 extension ActionRegistry {
+    public func installSidebarFooter(in footer: SidebarView) {
+        footer.onSearch = { [weak self] in
+            _ = self?.perform("commandPalette", invocation: ActionInvocation(origin: .user))
+        }
+        footer.followSearchShortcut { [weak self] in self?.shortcutDisplay(for: "commandPalette") }
+        footer.createMenuProvider = { [weak self, weak footer] in
+            guard let footer, footer.plusStyle != .off else { return nil }
+            return self?.sidebarCreateMenu(icons: footer.plusStyle == .full)
+        }
+    }
+
     /// The window's shared footer is independent of the rows currently shown.
-    public func sidebarCreateMenu() -> NSMenu {
+    public func sidebarCreateMenu(icons: Bool = false) -> NSMenu {
         let menu = NSMenu()
-        for id: ActionID in ["newTab", "newWindow", "space.new", "newWorkspaceGroup", "remote.newGroup"] {
+        let commands: [(ActionID, String)] = [
+            ("newTab", "rectangle.split.2x1"), ("newWindow", "macwindow"), ("space.new", "square.stack"),
+            ("newWorkspaceGroup", "folder"), ("remote.newGroup", "network"),
+        ]
+        for (id, symbol) in commands {
             guard let item = id == "space.new" ? makeSpaceCreationItem(in: self) : makeMenuItem(for: id) else { continue }
             if id == "newWorkspaceGroup" {
                 menu.addItem(.separator())
                 item.title = SidebarGroup.named("")
             }
+            if icons { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
             menu.addItem(item)
         }
         return menu

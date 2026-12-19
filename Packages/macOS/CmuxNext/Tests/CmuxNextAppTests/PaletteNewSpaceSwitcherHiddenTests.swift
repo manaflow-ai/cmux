@@ -4,7 +4,7 @@ import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextPalette
-import CmuxNextSidebar
+@testable import CmuxNextSidebar
 @testable import CmuxNextSettings
 import CmuxNextTestSupport
 import Foundation
@@ -43,6 +43,10 @@ struct PaletteNewSpaceSwitcherHiddenTests {
             #expect(listed.contains("space.switch"), "the palette has no Switch to Space while the switcher is hidden")
             if viaFooter {
                 try #require(before.count == 1)
+                let design = window.sidebar.container.sidebarView.design
+                let saved = design.sidebarSections
+                defer { design.sidebarSections = saved }
+                design.sidebarSections.plus = .compact
                 let menu = try #require(window.sidebar.container.sidebarView.createMenuProvider?())
                 let index = try #require(menu.items.firstIndex { ActionRegistry.menuRun(of: $0)?.id == "space.new" })
                 let item = menu.items[index]

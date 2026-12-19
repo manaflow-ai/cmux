@@ -98,7 +98,10 @@ public final class SettingsPaletteProvider: PaletteProvider {
             revealInSettings(&item, row)
         }
         item.swatches = row.swatches
-        if id == Self.globalThemeSettingID {
+        if id == "sidebar.plus" {
+            item.isDemoted = false
+            item.aliases = ["sidebar plus", "sidebar +"]
+        } else if id == Self.globalThemeSettingID {
             item.isDemoted = false
             item.aliases = Self.globalThemeAliases
         } else {
@@ -149,7 +152,7 @@ public final class SettingsPaletteProvider: PaletteProvider {
             var item = PaletteItem(
                 id: "option:\(option.id)", title: option.title,
                 accessory: option.isCurrent ? PaletteStrings.current : option.isRecent ? PaletteStrings.sectionRecent : nil,
-                symbol: option.isCurrent ? "checkmark" : "circle", section: section,
+                symbol: option.isCurrent ? (id == "sidebar.plus" ? "largecircle.fill.circle" : "checkmark") : "circle", section: section,
                 primary: PaletteCommand(id: "choose", title: PaletteStrings.choose, symbol: "return",
                                         effect: .perform { source.commit(row: id, option: option.id) }),
                 frecencyKey: nil
@@ -176,6 +179,7 @@ public final class SettingsPaletteProvider: PaletteProvider {
             keepsSectionOrder: true,
             emptyQuerySelection: options.firstIndex(where: \.isCurrent) ?? 0
         )
+        if id == "sidebar.plus" { return page } // Only a committed choice changes the footer.
         page.onHighlight = { item in
             source.preview(row: id, option: item.flatMap { $0.id.hasPrefix("option:") ? String($0.id.dropFirst("option:".count)) : nil })
         }

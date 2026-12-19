@@ -1,6 +1,6 @@
 {
   "caption": "Use the + menu to create a workspace, window, Space, or group.",
-  "settings": { "sidebar": { "side": "left" } },
+  "settings": { "sidebar": { "side": "left", "plus": "compact" } },
   "menus": true,
   "steps": [
     {

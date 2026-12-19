@@ -92,7 +92,11 @@ public final class SidebarView: NSView {
     /// on left of plus is ugly"): the + itself remains a one-click workspace action.
     let newWorkspaceOptionsButton = TitlebarBandButton(symbol: "chevron.down")
     /// The footer's creation menu keeps the existing visibility preference and accessory slot.
-    let createButton = SidebarIconButton(plus: Strings.createButton)
+    private let footerCommand = SidebarFooterCommand()
+    var createButton: SidebarIconButton { footerCommand.button }
+    public var plusStyle: SidebarPlusStyle { design.sidebarSections.plus }
+    public var onSearch: (() -> Void)?
+    public func followSearchShortcut(_ shortcut: @escaping @MainActor () -> String?) { footerCommand.followShortcut(shortcut) }
     /// The footer's Live button, right after the profile avatar (Leo 2026-11-24: "an icon maybe toggle somewhere
     /// omnipresent... say the bottom left of the sidebar area"): a click runs ``onLiveToggle``, a right-click lists who
     /// is live (SidebarView+Live). `sidebar.showLiveToggle` hides it.
@@ -374,17 +378,7 @@ public final class SidebarView: NSView {
         footer.addSubview(profileBar)
         // A switcher menu keeps the strip revealed while it is open, as the + menu does.
         profileBar.onMenuOpenChange = { [weak self] open in self?.chromeMenuOpenChanged(open) }
-        createButton.setAccessibilityIdentifier("cmux.sidebar.create")
-        createButton.takesKeyFocus = true
-        createButton.onPress = { [weak self] in
-            guard let self, let menu = createMenuProvider?() else { return }
-            chromeMenuOpenChanged(true)
-            defer { chromeMenuOpenChanged(false) }
-            menu.update()
-            let point = CmuxPopoverAnchor.menuPoint(in: createButton, gap: PopupPlacement.defaultGap + menu.size.height, edge: .minY)
-            menu.popUp(positioning: nil, at: point, in: createButton)
-        }
-        addSubview(createButton)
+        footerCommand.install(in: self)
         liveButton.setAccessibilityIdentifier("cmux.sidebar.live")
         liveButton.showsLabelToolTip = false
         liveButton.onPress = { [weak self] in self?.onLiveToggle?() }
@@ -483,6 +477,7 @@ public final class SidebarView: NSView {
         // The strip shows from the second space on (`ProfileBarLogic.isVisible`), at the bottom or the top.
         // `sidebar.showSpaces` off (cx-wab7m) shows no strip, wherever it would sit.
         // `sidebar.noFade` (Lawrence 2026-10-26) hides the bottom profile and search bar and every edge fade.
+        footerCommand.update(in: self)
         let noFade = design.sidebarSections.noFade
         let showsProfiles = ProfileBarLogic.isVisible(profileCount: model.profiles.count)
             && design.sidebarSections.showSpaces && !noFade

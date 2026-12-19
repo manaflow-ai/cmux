@@ -7203,6 +7203,17 @@
       "title" : "Scroll Tall Sections",
       "type" : "boolean"
     },
+    "sidebar.plus" : {
+      "default" : "off",
+      "description" : "Replace Search with a creation menu. Compact shows labels and shortcuts. Full adds icons.",
+      "enum" : [
+        "off",
+        "compact",
+        "full"
+      ],
+      "title" : "Sidebar Plus…",
+      "type" : "string"
+    },
     "sidebar.priorityView.enabled" : {
       "default" : false,
       "description" : "A bell listing every agent chat, the ones waiting on you first.",
@@ -7346,8 +7357,8 @@
     },
     "sidebar.showSearchButton" : {
       "default" : true,
-      "description" : "Show the + menu in the sidebar footer.",
-      "title" : "Show Create Button",
+      "description" : "A search button after the profile button. Off: search from the palette.",
+      "title" : "Show Search Button",
       "type" : "boolean"
     },
     "sidebar.showSpaces" : {

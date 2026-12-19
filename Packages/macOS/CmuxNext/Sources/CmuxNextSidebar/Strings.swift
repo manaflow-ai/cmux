@@ -23,6 +23,7 @@ enum Strings {
     static var newWorkspaceOptions: String {
         String(localized: "sidebar.newWorkspace.options", defaultValue: "New Workspace Options", bundle: .localizedModule)
     }
+    static var searchButton: String { String(localized: "sidebar.search", defaultValue: "Search", bundle: .localizedModule) }
     static var createButton: String { String(localized: "sidebar.create", defaultValue: "Create", bundle: .localizedModule) }
     /// The thin rail's VoiceOver label (`sidebar.style` = rail).
     static var railLabel: String { String(localized: "sidebar.rail.label", defaultValue: "Workspaces", bundle: .localizedModule) }

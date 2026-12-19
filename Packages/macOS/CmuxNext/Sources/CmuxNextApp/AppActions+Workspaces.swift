@@ -250,7 +250,8 @@ extension AppActions {
 @MainActor enum WorkspaceCreationAction {
     /// Keep the requested host separate from its connection so missing hosts fail closed.
     static func destination(_ services: AppServices, _ invocation: ActionInvocation, _ sourceWindow: WindowController?) -> String? {
-        invocation.sidebarCreationMachine(workspace: sourceWindow?.state.workspaceID, sidebar: sourceWindow?.sidebar.model) { id in
+        let source = sourceWindow.flatMap { $0.sidebar.container.sidebarView.plusStyle == .off ? nil : $0 }
+        return invocation.sidebarCreationMachine(workspace: source?.state.workspaceID, sidebar: source?.sidebar.model) { id in
             // Existing SSH rows can arrive before the sidebar has projected the group header.
             guard let owner = services.machines.daemon(forWorkspace: id), !owner.isLocal,
                   let host = services.machines.sshSession(owner.machineID) else { return nil }

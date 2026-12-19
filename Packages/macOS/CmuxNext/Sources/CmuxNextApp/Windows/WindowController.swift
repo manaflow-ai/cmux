@@ -104,9 +104,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         let sidebar = SidebarBridge(services: services, state: state)
         self.sidebar = sidebar; DebugTimings.markLaunch("window.sidebar_bridge_made") // startup-tti: window.make_start to window.sidebar_made split
         SidebarProfileControl(services: services, state: state).install(model: sidebar.model, sidebar: sidebar.container.sidebarView); DebugTimings.markLaunch("window.profile_control_made")
-        sidebar.container.sidebarView.createMenuProvider = { [weak registry = services.registry] in
-            registry?.sidebarCreateMenu()
-        }
+        services.registry.installSidebarFooter(in: sidebar.container.sidebarView)
         DebugTimings.markLaunch("window.sidebar_made"); root = WindowRootView(sidebar: sidebar.container, activeLook: services.activeLook) // startup-tti sub-marks
         services.wallpaperBadge.add(root.backdropView) // a live wallpaper's badge shows the signed-in account
         // The static toggle runs the same action as the shortcut, palette and menu (R68).

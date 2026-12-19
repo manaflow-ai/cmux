@@ -23,11 +23,12 @@ import Testing
         func frame(of view: NSView) -> NSRect { sidebar.convert(view.bounds, from: view) }
     }
 
-    private func make() async -> Harness {
+    private func make(style: SidebarPlusStyle = .compact) async -> Harness {
         _ = NSApplication.shared
         let model = SidebarModel()
         model.profileAvatar = SidebarAvatar(name: "Default", color: .blue)
         let design = DesignSettings()
+        design.sidebarSections.plus = style
         let sidebar = SidebarView(model: model, design: design)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 600), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
@@ -98,6 +99,11 @@ import Testing
     @Test func menuUsesLiveBindingsAndOnlyTheFiveCreationCommands() throws {
         let registry = ActionRegistry(catalog: ActionCatalog.all, aliases: ActionCatalog.legacyAliases)
         let before = registry.sidebarCreateMenu()
+        let full = registry.sidebarCreateMenu(icons: true)
+        #expect(full.items.map(\.title) == before.items.map(\.title))
+        #expect(full.items.map(\.keyEquivalent) == before.items.map(\.keyEquivalent))
+        #expect(before.items.allSatisfy { $0.image == nil })
+        #expect(full.items.filter { !$0.isSeparatorItem }.allSatisfy { $0.image != nil })
         let rows = before.items.map { ActionRegistry.menuRun(of: $0)?.id.rawValue }
         #expect(rows == ["newTab", "newWindow", "space.new", nil, "newWorkspaceGroup", "remote.newGroup"])
         try #require(before.items.count == 6)
@@ -128,6 +134,23 @@ import Testing
         #expect(!create.isHidden)
         menu.performActionForItem(at: 2)
         #expect(runs == 1)
+    }
+
+    @Test func offRestoresSearchWithoutRequestingAMenu() async {
+        let h = await make(style: .off)
+        defer { h.window.close() }
+        var searches = 0, menus = 0
+        h.sidebar.onSearch = { searches += 1 }
+        h.sidebar.createMenuProvider = { menus += 1; return nil }
+        for choice: SidebarPlusStyle in [.off, .compact, .full, .off] {
+            h.design.sidebarSections.plus = choice
+            h.settle()
+            let button = h.sidebar.createButton
+            #expect(button.accessibilityIdentifier() == (choice == .off ? "cmux.sidebar.search" : "cmux.sidebar.create"))
+            button.performClick(nil)
+        }
+        #expect(searches == 2)
+        #expect(menus == 2)
     }
 
     @Test func theSettingHidesTheButton() async {

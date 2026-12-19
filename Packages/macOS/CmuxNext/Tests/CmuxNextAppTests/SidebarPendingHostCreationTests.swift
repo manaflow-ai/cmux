@@ -3,7 +3,8 @@ import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextDaemon
 import CmuxNextDaemonService
-import CmuxNextSidebar
+import CmuxNextDesign
+@testable import CmuxNextSidebar
 import Foundation
 import Testing
 
@@ -50,6 +51,12 @@ struct SidebarPendingHostCreationTests {
         window.state.workspaceID = selected
         window.sidebar.model.setSections([])
         let user = ActionInvocation(target: ActionTargetRef(kind: .window, id: window.state.id), origin: .user)
+        let design = window.sidebar.container.sidebarView.design
+        let saved = design.sidebarSections
+        defer { design.sidebarSections = saved }
+        design.sidebarSections.plus = .off
+        #expect(WorkspaceCreationAction.destination(services, user, window) == nil)
+        design.sidebarSections.plus = .full
         try #require(WorkspaceCreationAction.destination(services, user, window) == host.machineID)
         let run = services.registry.capturingRun { _ = services.registry.perform("newTab", invocation: user) }
         try #require(!run.work.isEmpty)
