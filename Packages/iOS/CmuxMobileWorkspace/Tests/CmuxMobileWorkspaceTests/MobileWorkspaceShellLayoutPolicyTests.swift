@@ -167,6 +167,29 @@ import Testing
         )
     }
 
+    /// Unfolding while the stack is off screen can leave its old route
+    /// behind (the workspace may since have been closed). A fold that
+    /// carries nothing must start the stack on the list, not on that route.
+    @Test func foldReplacesTheStackPathEvenWhenNothingIsCarried() {
+        typealias Policy = MobileWorkspaceShellLayoutPolicy
+        #expect(Policy.compactStackPathAfterLayoutChange(wasCompact: false, isCompact: true, carriedWorkspaceID: "ws-1") == ["ws-1"])
+        #expect(Policy.compactStackPathAfterLayoutChange(wasCompact: false, isCompact: true, carriedWorkspaceID: String?.none) == [])
+        // A launch in the stack layout and an unfold keep the path.
+        #expect(Policy.compactStackPathAfterLayoutChange(wasCompact: true, isCompact: true, carriedWorkspaceID: String?.none) == nil)
+        #expect(Policy.compactStackPathAfterLayoutChange(wasCompact: true, isCompact: false, carriedWorkspaceID: String?.none) == nil)
+    }
+
+    /// Creating a workspace from the launch list must not open the store's
+    /// earlier selection while the create runs, nor after it fails.
+    @Test func onlyTheCreatedWorkspaceEndsTheLaunchWait() {
+        typealias Policy = MobileWorkspaceShellLayoutPolicy
+        let before: Set<String> = ["ws-old"]
+        #expect(!Policy.selectionEndsLaunchWaitForCreate(selectedWorkspaceID: "ws-old", workspaceIDsBeforeCreate: before))
+        #expect(!Policy.selectionEndsLaunchWaitForCreate(selectedWorkspaceID: String?.none, workspaceIDsBeforeCreate: before))
+        #expect(Policy.selectionEndsLaunchWaitForCreate(selectedWorkspaceID: "ws-new", workspaceIDsBeforeCreate: before))
+        #expect(!Policy.selectionEndsLaunchWaitForCreate(selectedWorkspaceID: "ws-new", workspaceIDsBeforeCreate: nil))
+    }
+
     /// A phone split that comes back with its sidebar already shown can open
     /// with the sidebar over the detail: after an iPhone Duo folds and unfolds
     /// upright, UIKit lays the 380 pt sidebar over the 669 pt window's detail,

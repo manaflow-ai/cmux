@@ -113,6 +113,45 @@ public struct MobileWorkspaceShellLayoutPolicy {
         return selectedWorkspaceID
     }
 
+    /// The compact stack's path after the shell changes layout, or `nil` to
+    /// keep it.
+    ///
+    /// Only a change from the split to the stack replaces the path: with the
+    /// workspace the split detail carried, or with the list when it carried
+    /// none, so a route left from an earlier fold can't come back.
+    /// - Parameters:
+    ///   - wasCompact: Whether the shell showed the stack before the change.
+    ///   - isCompact: Whether the shell shows the stack now.
+    ///   - carriedWorkspaceID: The workspace the split detail carries, from
+    ///     ``workspaceCarriedIntoCompactStack(hasPresentedSplitDetail:splitDetailAwaitsWorkspacePick:selectedWorkspaceID:)``.
+    /// - Returns: The stack's new path, or `nil` to leave it as it is.
+    public static func compactStackPathAfterLayoutChange<ID>(
+        wasCompact: Bool,
+        isCompact: Bool,
+        carriedWorkspaceID: ID?
+    ) -> [ID]? {
+        guard isCompact, let carriedWorkspaceID else { return nil }
+        return [carriedWorkspaceID]
+    }
+
+    /// Whether the store's selection ends the launch's wait for a pick
+    /// after a create started during it.
+    ///
+    /// The create counts as the pick only once the store selects a workspace
+    /// that didn't exist when the create started, so the detail never shows
+    /// the store's earlier selection, and a failed create leaves the list.
+    /// - Parameters:
+    ///   - selectedWorkspaceID: The store's selected workspace.
+    ///   - workspaceIDsBeforeCreate: The workspaces when the create started,
+    ///     or `nil` when no create is pending.
+    /// - Returns: `true` when the selection is the created workspace.
+    public static func selectionEndsLaunchWaitForCreate<ID: Hashable>(
+        selectedWorkspaceID: ID?,
+        workspaceIDsBeforeCreate: Set<ID>?
+    ) -> Bool {
+        workspaceIDsBeforeCreate != nil
+    }
+
     /// The scene-storage key holding the workspace open when the scene was
     /// last saved.
     public static let openWorkspaceSceneStorageKey = "cmux.workspaces.openWorkspaceID"
