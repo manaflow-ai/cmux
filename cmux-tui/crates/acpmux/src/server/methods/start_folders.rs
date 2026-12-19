@@ -17,7 +17,7 @@ pub(super) async fn handle(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Resul
         let peer =
             hub.peer_by_name(name).ok_or_else(|| RpcError::invalid_params("unknown peer"))?;
         // Forward no metadata, session selector or folder from the pane.
-        return peer.request(METHOD, json!({})).await;
+        return crate::server::peer_targeted::request(&peer, METHOD, json!({})).await;
     }
     if params.get("peer").is_some() || !owner_control(conn.origin, conn.auth, params) {
         return Err(RpcError::invalid_params("only the owner's daemon may list start folders"));
