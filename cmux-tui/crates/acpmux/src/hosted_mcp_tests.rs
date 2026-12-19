@@ -343,3 +343,24 @@ fn hosted_mcp_on_cloud_says_why_a_call_failed() {
         json!({"ok": true, "status": 200, "body": {"jsonrpc": "2.0", "id": 8, "result": {}}});
     assert!(cloud_reply(&other_id, &id).is_err());
 }
+
+#[tokio::test]
+async fn a_chief_gateway_mints_only_from_the_scoped_app() {
+    let dir = temp_dir("owner-mint");
+    let cmux = script(
+        &dir,
+        r#"[ "$*" = "--json auth token" ] || exit 9
+[ "$CMUX_SOCKET_PATH" = "/owned/control.sock" ] || exit 10
+[ "$CMUX_TUI_SOCKET" = "/owned/daemon.sock" ] || exit 11
+[ -z "$UNRELATED_SECRET_FOR_TEST" ] || exit 12
+printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","expires_in":540,"api_origin":"https://cmux-api-development.debussy.workers.dev"}'"#,
+    );
+    let env = std::collections::HashMap::from([
+        ("CMUX_SOCKET_PATH".into(), "/owned/control.sock".into()),
+        ("CMUX_TUI_SOCKET".into(), "/owned/daemon.sock".into()),
+        ("UNRELATED_SECRET_FOR_TEST".into(), "do-not-export".into()),
+    ]);
+    let result = crate::tool_env::scope(env, mint(&cmux, None)).await;
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(result.is_ok(), "mint command did not receive the scoped sockets");
+}

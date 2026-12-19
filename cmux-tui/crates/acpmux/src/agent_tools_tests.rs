@@ -418,6 +418,43 @@ fn a_chief_route_preserves_the_probed_mcp_command() {
     );
 }
 
+#[cfg(acpmux_tests_rest)]
+#[test]
+fn a_chief_route_overrides_only_its_own_nested_utility_sockets() {
+    let computer = crate::computer_use::mcp::SERVER_NAME;
+    let repo = crate::cloud_repo_mcp::SERVER_NAME;
+    let server = |name: &str, key: &str| super::McpServer {
+        name: name.into(),
+        command: "x".into(),
+        args: vec![],
+        env: vec![(key.into(), "/unrelated".into())],
+    };
+    let tools = super::AgentTools {
+        servers: vec![
+            server("cmux", "CMUX_TUI_SOCKET"),
+            server(computer, "CMUX_TUI_SOCKET"),
+            server(repo, "CMUX_SOCKET_PATH"),
+        ],
+        cmux_for_agents: true,
+        ..Default::default()
+    };
+    let env = std::collections::BTreeMap::from([
+        (crate::config::chief_builtins::APP_ROUTE.to_owned(), "1".to_owned()),
+        ("CMUX_TUI_SOCKET".to_owned(), "/owned/daemon".to_owned()),
+        ("CMUX_SOCKET_PATH".to_owned(), "/owned/control".to_owned()),
+    ]);
+    let folded = tools.scoped(&env).for_session("s").folded();
+    let env = &folded.servers[0].env;
+    let encoded = &env.iter().find(|(k, _)| k == super::UPSTREAMS_ENV).unwrap().1;
+    let nested: serde_json::Value = serde_json::from_str(encoded).unwrap();
+    let route =
+        |name: &str| &nested.as_array().unwrap().iter().find(|s| s["name"] == name).unwrap()["env"];
+    assert_eq!(route(computer)["CMUX_TUI_SOCKET"], "/owned/daemon");
+    assert_eq!(route(repo)["CMUX_SOCKET_PATH"], "/owned/control");
+    assert!(route(computer).get("CMUX_SOCKET_PATH").is_none());
+    assert!(route(repo).get("CMUX_TUI_SOCKET").is_none());
+}
+
 /// The Chief's engine file reaches only the `cmux` server (its `cloud_computer` default machine),
 /// and a daemon's own value never does.
 #[cfg(acpmux_tests_rest)]
@@ -1660,4 +1697,18 @@ fn forum_tools_come_only_in_a_team_or_forum() {
     assert!(!gate(None, false, Some(false), false));
     assert!(gate(Some("1"), false, None, false) && !gate(Some("0"), true, Some(true), true));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(all(unix, acpmux_tests_rest))]
+#[test]
+fn a_chief_route_uses_a_valid_original_bundle_with_external_acpmux() {
+    let root = cmux_unix_socket::short_test_dir("ccb");
+    let supplied = root.path().join("app-cli");
+    crate::test_exec::write_executable(&supplied, "#!/bin/sh\n");
+    let original = supplied.to_str();
+    assert_eq!(super::chief_cli(None, original), Some(supplied.clone()));
+    let configured = root.path().join("override");
+    assert_eq!(super::chief_cli(Some(configured.clone()), original), Some(configured));
+    assert_eq!(super::chief_cli(None, Some("/missing/cmux")), None);
+    assert_eq!(super::chief_cli(None, None), None);
 }

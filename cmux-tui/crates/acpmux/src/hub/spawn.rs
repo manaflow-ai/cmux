@@ -319,6 +319,16 @@ impl Hub {
             && let Some(name) = &meta.preset
         {
             crate::config::chief_builtins::restore_app_route(name, &mut p.env);
+            // A built-in subagent preset snapshots the launching
+            // daemon's PATH. The live app's CLI goes first at exec.
+            // Retain tools configured on the actual harness too.
+            if p.env.contains_key(crate::config::chief_builtins::APP_ROUTE)
+                && p.env.contains_key("OPTCHAT_SUBAGENT")
+                && let Some(path) = profile.env.get("PATH")
+            {
+                let path = expand_env_value(path, &meta.cwd, &home, &model);
+                p.env.insert("PATH".into(), path);
+            }
         }
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.

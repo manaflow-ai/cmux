@@ -308,14 +308,20 @@ pub(crate) async fn signed_in_platform(cmux: &std::ffi::OsStr) -> Result<String,
 
 /// Run `cmux --json auth token` and read its answer.
 async fn mint(cmux: &std::ffi::OsStr, origin: Option<&str>) -> Result<Minted, String> {
-    let mut child = tokio::process::Command::new(cmux)
-        .args(["--json", "auth", "token"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| refusal_text(Some("app.not_found")))?;
+    let mut child =
+        tokio::process::Command::new(cmux)
+            .args(["--json", "auth", "token"])
+            // A gateway serves many chats from one process. The mint
+            // belongs to this chat's app, not the one that restarted us.
+            .envs(crate::tool_env::scoped().into_iter().filter(|(key, _)| {
+                crate::config::chief_builtins::ROUTE_KEYS.contains(&key.as_str())
+            }))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|_| refusal_text(Some("app.not_found")))?;
     let (Some(mut out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(refusal_text(None));
     };

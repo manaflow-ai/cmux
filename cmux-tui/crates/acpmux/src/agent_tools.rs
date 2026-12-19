@@ -568,6 +568,15 @@ pub fn cmux_cli() -> Option<PathBuf> {
     Some(dir.join("cmux")).filter(|path| is_executable(path))
 }
 
+/// A verified app launch may use an external acpmux without a
+/// sibling CLI. Only the original app may supply this fallback.
+#[cfg(unix)]
+pub(crate) fn chief_cli(configured: Option<PathBuf>, original: Option<&str>) -> Option<PathBuf> {
+    configured
+        .filter(|p| p.is_absolute())
+        .or_else(|| original.map(PathBuf::from).filter(|p| p.is_absolute() && is_executable(p)))
+}
+
 impl Inputs {
     pub fn current() -> Self {
         let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
@@ -1518,12 +1527,18 @@ impl AgentTools {
             {
                 server.env.push((CHIEF_ENGINE_ENV.to_owned(), engine.clone()));
             }
-            if server.name == CMUX_SERVER
-                && session_env.contains_key(crate::config::chief_builtins::APP_ROUTE)
-            {
-                // resolve already verified this server supports MCP.
-                // Carry the destination without replacing its command.
-                let keys = crate::config::chief_builtins::ROUTE_KEYS;
+            if session_env.contains_key(crate::config::chief_builtins::APP_ROUTE) {
+                // The nested servers override their parent's environment.
+                // Scope only the specific socket each one consumes. Keep
+                // the commands whose capabilities resolve already probed.
+                let keys: &[&str] = match server.name.as_str() {
+                    CMUX_SERVER => crate::config::chief_builtins::ROUTE_KEYS,
+                    crate::computer_use::mcp::SERVER_NAME => {
+                        &[crate::computer_use::client::DAEMON_SOCKET_ENV]
+                    }
+                    crate::cloud_repo_mcp::SERVER_NAME => &["CMUX_SOCKET_PATH"],
+                    _ => &[],
+                };
                 server.env.retain(|(key, _)| !keys.contains(&key.as_str()));
                 server.env.extend(
                     keys.iter().filter_map(|&key| {
@@ -1631,6 +1646,12 @@ impl AgentTools {
                 server.env.push(("ACPMUX_SESSION_ID".to_owned(), session_id.to_owned()));
             }
             if server.name == crate::computer_use::mcp::SERVER_NAME {
+                let key = crate::computer_use::client::DAEMON_SOCKET_ENV;
+                let routed = server
+                    .env
+                    .iter()
+                    .find(|(k, _)| k == key)
+                    .map(|(_, s)| std::path::PathBuf::from(s));
                 // The session key, this daemon (remote machines go through
                 // its peer links) and the cmux-tui daemon that names the worker.
                 server.env = vec![
@@ -1641,9 +1662,12 @@ impl AgentTools {
                     ),
                     ("ACPMUX_HOME".to_owned(), home_env()),
                 ];
-                let socket = std::env::var_os(crate::computer_use::client::DAEMON_SOCKET_ENV)
-                    .filter(|s| !s.is_empty())
-                    .map(std::path::PathBuf::from)
+                let socket = routed
+                    .or_else(|| {
+                        std::env::var_os(key)
+                            .filter(|s| !s.is_empty())
+                            .map(std::path::PathBuf::from)
+                    })
                     .or_else(app_daemon_socket);
                 if let Some(socket) = socket {
                     server.env.push((

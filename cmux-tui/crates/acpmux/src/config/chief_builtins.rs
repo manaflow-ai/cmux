@@ -259,6 +259,7 @@ pub(crate) const ROUTE_KEYS: &[&str] = &[
     "CMUX_BUNDLED_CLI_PATH",
     "CMUX_TUI_CLI",
     "CMUX_BIN",
+    "CMUX_BROWSER_HOST_SOCKET",
 ];
 
 /// A neutral restart can run inside a terminal of another cmux build.
@@ -313,15 +314,16 @@ pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) 
         owner.cloned().unwrap_or_else(|| home.join("optchat/owner.sock").display().to_string());
     env.insert("CMUX_CHIEF_OWNER_SOCKET".into(), owner);
     env.insert("CMUX_CHIEF_HOME".into(), root.display().to_string());
-    for key in ["CMUX_BUNDLE_ID", "CMUX_TAG"] {
+    for key in ["CMUX_BUNDLE_ID", "CMUX_TAG", "CMUX_BROWSER_HOST_SOCKET"] {
         env.insert(key.to_owned(), String::new());
     }
     // Use the daemon's configured tools directory, which may
     // override a sibling cmux that lacks MCP support.
-    let cli = crate::agent_tools::cmux_cli()
-        .filter(|cli| cli.is_absolute())
-        .map(|cli| cli.display().to_string())
-        .unwrap_or_default();
+    let original = ctx.pinned.get(crate::login_env::BUNDLED_CLI_ENV).filter(|_| !restored);
+    let cli =
+        crate::agent_tools::chief_cli(crate::agent_tools::cmux_cli(), original.map(String::as_str))
+            .map(|cli| cli.display().to_string())
+            .unwrap_or_default();
     for key in ["CMUX_TUI_CLI", "CMUX_BUNDLED_CLI_PATH", "CMUX_BIN"] {
         env.insert(key.to_owned(), cli.clone());
     }

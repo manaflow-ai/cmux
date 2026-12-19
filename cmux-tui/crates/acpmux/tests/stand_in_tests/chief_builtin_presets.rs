@@ -460,6 +460,7 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
             }
         } else {
             cmd.env("CMUX_TUI_SOCKET", user.join("unrelated.sock"))
+                .env("CMUX_BROWSER_HOST_SOCKET", user.join("bh-nightly/browser-host.sock"))
                 .env("CMUX_BUNDLE_ID", "com.cmuxterm.app.debug.unrelated")
                 .env("CMUX_TAG", "unrelated")
                 .env("CMUX_BUNDLED_CLI_PATH", foreign_bin.join("cmux"))
@@ -488,9 +489,17 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
                 .call("_acpmux/presets", json!({"name":other,"set":{"harness":"fother"}}))
                 .await;
             assert!(install.get("error").is_none(), "{install}");
-            for (profile, preset) in
-                [("fother", Some(&other)), ("fother", None), ("fother", Some(&other))]
-            {
+            let sub = format!("optchat-sub-{id}-other");
+            let install =
+                chief.call("_acpmux/presets", json!({"name":sub,"set":{"harness":"fother"}})).await;
+            assert!(install.get("error").is_none(), "{install}");
+            for (profile, preset) in [
+                ("fother", Some(&sub)),
+                ("fother", Some(&other)),
+                ("fother", None),
+                ("fother", Some(&sub)),
+                ("fother", Some(&other)),
+            ] {
                 if explicit && preset.is_none() {
                     break;
                 }
@@ -533,6 +542,25 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
                         .expect("Chief's cmux server");
                     assert_eq!(mcp["command"], json!(tool_bin.join("cmux")));
                     let route = mcp["env"].as_array().unwrap();
+                    if preset == Some(&sub) {
+                        let upstreams = route
+                            .iter()
+                            .find(|e| e["name"] == "CMUX_MCP_UPSTREAMS")
+                            .expect("subagent upstreams");
+                        let list: Value =
+                            serde_json::from_str(upstreams["value"].as_str().unwrap()).unwrap();
+                        let computer = list
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|s| s["name"] == "cmux-computer-use")
+                            .expect("Computer Use");
+                        assert_eq!(
+                            computer["env"]["CMUX_TUI_SOCKET"],
+                            json!(daemon),
+                            "nested MCP socket"
+                        );
+                    }
                     for (k, v) in [
                         (
                             "CMUX_CHIEF_OWNER_SOCKET",
@@ -542,6 +570,7 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
                         ("CMUX_CHIEF_HOME", mux.display().to_string()),
                         ("CMUX_SOCKET_PATH", control.display().to_string()),
                         ("CMUX_APP_DAEMON_SOCKET", daemon.display().to_string()),
+                        ("CMUX_BROWSER_HOST_SOCKET", String::new()),
                         ("CMUX_TAG", String::new()),
                         ("CMUX_BUNDLE_ID", String::new()),
                     ] {
