@@ -10,7 +10,8 @@ export type McpBearerAuth =
   | { readonly kind: "oauth"; readonly caller: McpOauthCaller };
 
 // A connector calls `/api/mcp` several times per user message. Cache a
-// resolved token briefly so each call does not cost a Stack lookup. An entry
+// resolved personal token briefly so each call does not cost a Stack lookup.
+// Team grants recheck membership on every request. A personal entry
 // never outlives its token, and a revocation on this instance evicts it at
 // once (`withCallerCacheEviction`); another instance stops within the window.
 const CALLER_CACHE_TTL_MS = 30_000;
@@ -77,8 +78,10 @@ export async function authenticateMcpBearer(
   // connection never approved. The client signs in again and picks a team.
   if (!grant.teamId && user.teamIds.length > 0) return { kind: "invalid" };
   const caller = { grant, user };
-  if (callerCache.size >= MAX_CALLER_CACHE_ENTRIES) callerCache.delete(callerCache.keys().next().value!);
-  callerCache.set(key, { caller, expiresAt: Math.min(now.getTime() + CALLER_CACHE_TTL_MS, live.expiresAt.getTime()) });
+  if (!grant.teamId) {
+    if (callerCache.size >= MAX_CALLER_CACHE_ENTRIES) callerCache.delete(callerCache.keys().next().value!);
+    callerCache.set(key, { caller, expiresAt: Math.min(now.getTime() + CALLER_CACHE_TTL_MS, live.expiresAt.getTime()) });
+  }
   void store.touchGrant(grant.id, now).catch(() => undefined);
   return { kind: "oauth", caller };
 }
