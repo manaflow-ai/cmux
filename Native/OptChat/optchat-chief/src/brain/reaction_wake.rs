@@ -313,8 +313,8 @@ impl super::Brain {
         let target_harness = raw
             .harness
             .clone()
+            .or_else(|| self.auxiliary_harness.as_ref().map(|route| route()))
             .or_else(|| self.compactor_harness())
-            .or_else(|| choice.compactor_harness.clone())
             .unwrap_or_else(|| self.resolve_engine(choice).harness);
         let family = if self.settings.families.is_empty() {
             crate::acpmux::Family::from_name(

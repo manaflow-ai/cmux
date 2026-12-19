@@ -99,8 +99,53 @@ function lineLabel(path: string, written: string): string | undefined {
 /// backtick) takes its place, and `keptCode` gives its content back when the span draws. The
 /// stand-in never reaches the page. A span of several backticks drops one space from each end of
 /// its content when both have one, as CommonMark does.
-function keepCodeSpans(source: string): { text: string; codes: string[] } | undefined {
-  const spans = codeSpans(source);
+function isEscaped(source: string, index: number): boolean {
+  let slashes = 0;
+  for (let i = index - 1; i >= 0 && source[i] === "\\"; i--) slashes++;
+  return slashes % 2 === 1;
+}
+
+function unescapedCodeSpans(source: string): ReturnType<typeof codeSpans> {
+  if (!source.includes("`")) return [];
+  if (!source.includes("\\")) return codeSpans(source);
+  const out: ReturnType<typeof codeSpans> = [];
+  let at = 0;
+  while (at < source.length) {
+    const tick = source.indexOf("`", at);
+    if (tick < 0) break;
+    if (isEscaped(source, tick)) {
+      at = tick + 1;
+      continue;
+    }
+    let open = tick;
+    while (source[open] === "`") open++;
+    const run = open - tick;
+    const closer = "`".repeat(run);
+    let from = open;
+    let found = -1;
+    while (from < source.length) {
+      const next = source.indexOf(closer, from);
+      if (next < 0) break;
+      let stop = next;
+      while (source[stop] === "`") stop++;
+      if (stop - next === run && source[next - 1] !== "`") {
+        found = next;
+        break;
+      }
+      from = stop;
+    }
+    if (found >= 0) {
+      out.push({ start: tick, end: found + run, inner: [open, found], run });
+      at = found + run;
+    } else {
+      at = open;
+    }
+  }
+  return out;
+}
+
+function keepCodeSpans(source: string, commonmark = false): { text: string; codes: string[] } | undefined {
+  const spans = commonmark ? codeSpans(source) : unescapedCodeSpans(source);
   if (!spans.length) return undefined;
   const codes: string[] = [];
   let text = "";
@@ -145,11 +190,16 @@ export function linkLabel(source: string, opts: InlineOptions): ReactNode {
 }
 
 const DIRECTIVE_EXACT_RE = new RegExp(`^${DIRECTIVE_RE.source}$`);
+// Every branch of `INLINE_RE` starts with one of these characters; plain prose without them
+// can skip `keepCodeSpans`, `capDataUrls`, and `INLINE_RE.matchAll` completely.
+const MAY_HAVE_INLINE_SYNTAX = /[`*~_[\n$\\]/;
 
 /** Render inline Markdown (code, bold, italic, strikethrough, links, line breaks). */
 export function renderInline(source: string, outer: InlineOptions = {}): ReactNode[] {
+  if (!source) return [];
+  if (!MAY_HAVE_INLINE_SYNTAX.test(source)) return proseText(source, "t0", outer);
   const refs: string[] = [];
-  const kept = outer.commonmark && !outer.codes ? keepCodeSpans(source) : undefined;
+  const kept = !outer.codes ? keepCodeSpans(source, outer.commonmark === true) : undefined;
   const text = capDataUrls(kept ? kept.text : source, refs);
   const withCodes = kept ? { ...outer, codes: kept.codes } : outer;
   const opts = refs.length ? { ...withCodes, dataRefs: refs } : withCodes;

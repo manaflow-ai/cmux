@@ -607,9 +607,7 @@ export function WorkStyleStepPane({ state, call }: { state: SetupModalPayload; c
           </div>
           <div className="imm-wf-copy">
             <div className="imm-wf-name">Terminal</div>
-            <div className="imm-wf-desc">
-              ⌘N and ⌘T open a terminal for commands and CLI agents.
-            </div>
+            <div className="imm-wf-desc">⌘N and ⌘T open a terminal for commands and CLI agents.</div>
           </div>
         </Button>
 
@@ -626,9 +624,7 @@ export function WorkStyleStepPane({ state, call }: { state: SetupModalPayload; c
           </div>
           <div className="imm-wf-copy">
             <div className="imm-wf-name">Chat</div>
-            <div className="imm-wf-desc">
-              ⌘N and ⌘T open a chat for agents, commands, and URLs.
-            </div>
+            <div className="imm-wf-desc">⌘N and ⌘T open a chat for agents, commands, and URLs.</div>
           </div>
         </Button>
       </div>
@@ -686,11 +682,16 @@ export function MakeItYoursStepPane({ state, call }: { state: SetupModalPayload;
                 name="window-style"
                 value={style.id}
                 checked={state.chromeStyle === style.id}
-                onChange={() =>
-                  call("cmux.onboarding.makeItYours.chromeStyle", { value: style.id })
-                }
+                onChange={() => call("cmux.onboarding.makeItYours.chromeStyle", { value: style.id })}
               />
-              <img className="sm-window-preview" src={style.preview} width={918} height={398} alt="" draggable={false} />
+              <img
+                className="sm-window-preview"
+                src={style.preview}
+                width={918}
+                height={398}
+                alt=""
+                draggable={false}
+              />
               <span className="sm-window-caption">
                 {style.name}
                 {state.chromeStyle === style.id && <DoneCheckIcon />}
@@ -706,8 +707,7 @@ export function MakeItYoursStepPane({ state, call }: { state: SetupModalPayload;
             <div className="sm-setting-label">Density</div>
             <div className="imm-seg-control sm-seg-uniform" role="radiogroup" aria-label="Density">
               {visibleDensities.map((d) => {
-                const label =
-                  d.id.toLowerCase() === "cozy" || d.name === "Default" ? "Standard" : d.name;
+                const label = d.id.toLowerCase() === "cozy" || d.name === "Default" ? "Standard" : d.name;
                 return (
                   <Button
                     bare
@@ -744,11 +744,7 @@ export function MakeItYoursStepPane({ state, call }: { state: SetupModalPayload;
               <div className="imm-textsize-rail" aria-hidden="true" />
               <div className="imm-textsize-ticks" aria-hidden="true">
                 {sizeChoices.map((choice, idx) => (
-                  <span
-                    key={choice.step}
-                    className="imm-textsize-tick"
-                    data-active={idx === activeSizeIndex}
-                  />
+                  <span key={choice.step} className="imm-textsize-tick" data-active={idx === activeSizeIndex} />
                 ))}
               </div>
               <div
@@ -812,10 +808,7 @@ export function MakeItYoursStepPane({ state, call }: { state: SetupModalPayload;
             const bgLabel = bg.name || bg.id;
             const tooltipLabel = isLive ? `${bgLabel} (Live)` : bgLabel;
             return (
-              <Tooltip
-                key={bg.id}
-                /* tooltip-allow: tile shows picture without name */ label={tooltipLabel}
-              >
+              <Tooltip key={bg.id} /* tooltip-allow: tile shows picture without name */ label={tooltipLabel}>
                 <Button
                   bare
                   type="button"
@@ -846,11 +839,7 @@ export function MakeItYoursStepPane({ state, call }: { state: SetupModalPayload;
         {hasBackdrop && m.materials.length > 0 && (
           <div className="sm-setting-row">
             <div className="sm-setting-label">Surface blur</div>
-            <div
-              className="imm-seg-control sm-seg-uniform"
-              role="radiogroup"
-              aria-label="Surface blur"
-            >
+            <div className="imm-seg-control sm-seg-uniform" role="radiogroup" aria-label="Surface blur">
               {m.materials.map((mat) => (
                 <Button
                   bare

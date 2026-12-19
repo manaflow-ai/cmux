@@ -768,6 +768,7 @@ mod route_tests {
     #[test]
     fn dream_model_follows_route_and_never_sends_claude_to_non_claude() {
         let claude = Route {
+            fast: false,
             harness: "claude".into(),
             family: Family::Claude,
             model: Some("claude-haiku-5-5".into()),
@@ -782,6 +783,7 @@ mod route_tests {
         );
 
         let codex = Route {
+            fast: false,
             harness: "codex".into(),
             family: Family::Codex,
             model: Some("gpt-6.1-sol".into()),
@@ -800,6 +802,7 @@ mod route_tests {
         );
 
         let agy = Route {
+            fast: false,
             harness: "antigravity".into(),
             family: Family::Other,
             model: None,

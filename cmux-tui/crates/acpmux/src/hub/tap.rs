@@ -545,7 +545,8 @@ impl Hub {
                     && is_antigravity
                     && let Some(update) = params.get("update")
                 {
-                    antigravity_bound = tap_hub.resolve_antigravity_before_annotate(
+                    antigravity_bound = tap_hub.resolve_antigravity_before_annotate_for_session(
+                        &tap_session,
                         &mut tree,
                         own.as_deref(),
                         update,

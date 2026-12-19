@@ -77,6 +77,30 @@ import Testing
         #expect(Self.face(nil, Self.github, after) != nil, "after relaunch or an update the strip shows the icon, not the globe")
     }
 
+    /// Leo 2026-12-16: "yo the omnibar favicon isn't fixed yet!" After a relaunch, typing "chatgpt.com" drew the
+    /// globe on the typed-address row and ChatGPT's icon on the history row under it: both asked while the kept icon
+    /// was still on disk, and only the history row (whose fetch failed after the disk read landed) asked again. Every
+    /// row kind reads through `settledFace`, which waits for the disk read whoever started it.
+    @Test func everyOmnibarRowKindGetsTheKeptIconAfterARelaunch() async throws {
+        let directory = Self.tempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let chatgpt = "https://chatgpt.com", address = "https://chatgpt.com/favicon.ico"
+        let before = OriginFaviconKeeper(directory: directory, persistWindow: 0.01)
+        _ = Self.face(Self.icon(), chatgpt, before)
+        let file = directory.appendingPathComponent(BrowserProfileID.default.rawValue.uuidString, isDirectory: true)
+        await Self.until { (try? FileManager.default.contentsOfDirectory(atPath: file.path))?.isEmpty == false }
+
+        let store = TabFaviconStore(loader: FailingLoader(), originDirectory: directory)
+        // One row's first read starts the fetch and the disk read; the typed-address row asks while both are out.
+        #expect(store.face(for: address, profile: .default, origin: chatgpt) == nil, "the first frame reads the disk off the main thread")
+        #expect(await store.settledFace(for: address, profile: .default, origin: chatgpt, fetching: false) != nil,
+                "the typed-address row shows the kept icon, not the globe")
+        #expect(await store.settledFace(for: address, profile: .default, origin: chatgpt, fetching: true) != nil,
+                "and so does the history row, whose fetch failed")
+        #expect(await store.settledFace(for: address, profile: .default, origin: "https://unknown.example", fetching: false) == nil,
+                "a host cmux knows no icon for keeps the globe")
+    }
+
     @Test func aTabRecreatedByAPaneMoveOrWakeGetsItsOriginsIcon() {
         let keeper = OriginFaviconKeeper(directory: nil)
         let known = Self.icon()
