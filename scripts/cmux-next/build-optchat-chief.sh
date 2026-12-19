@@ -135,11 +135,22 @@ deliver() {
   local found="$cache_bin" verb="$1"
   if [[ -n "$output" && "$output" != "$cache_bin" ]]; then
     mkdir -p "$(dirname "$output")"
-    # cp follows a link at the destination; remove links before copying.
-    rm -f "$output" "$output.ref"
-    cp -f "$cache_bin" "$output"
-    cp -f "$cache_bin.ref" "$output.ref" 2>/dev/null || true
-    chmod 755 "$output"
+    # Preserve unchanged regular executables (inode/signature); remove symlinks
+    # or stale Mach-O binaries before copying so cp never follows a link or
+    # overwrites a signed executable in place.
+    if ! { [[ -x "$output" && ! -L "$output" ]] && cmp -s "$cache_bin" "$output"; }; then
+      rm -f "$output"
+      cp -f "$cache_bin" "$output"
+      chmod 755 "$output"
+    fi
+    if [[ -f "$cache_bin.ref" ]]; then
+      if [[ ! -f "$output.ref" || -L "$output.ref" ]] || ! cmp -s "$cache_bin.ref" "$output.ref"; then
+        rm -f "$output.ref"
+        cp -f "$cache_bin.ref" "$output.ref"
+      fi
+    else
+      rm -f "$output.ref"
+    fi
     found="$output"
   fi
   if [[ "$print_path" -eq 1 ]]; then printf '%s\n' "$found"; else echo "optchat-chief $verb at $found"; fi
@@ -231,15 +242,22 @@ mkdir -p "$cache_dir"
 # and any directory in a file's place, before anything is written. The entry
 # directories are not links (checked above), so this stays inside the cache.
 rm -rf "$cache_bin" "$cache_bin.ref"
-slices=()
-for target in "${targets[@]}"; do
-  echo "==> building optchat-chief ($commit, $target)"
-  # A persistent target dir under the crate keeps later fleet builds incremental.
-  target_dir="${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:-$crate/target/app}"
+target_dir_for_chief() {
+  local target="$1" dir
   if [[ -n "$fleet_target_helper" ]]; then
-    target_dir="$(fleet_rust_target_dir chief "$target" "$repo_root/cmux-tui")"
-    mkdir -p "$target_dir"
+    dir="$(fleet_rust_target_dir chief "$target" "$repo_root/cmux-tui")"
+  elif [[ ${#targets[@]} -gt 1 ]]; then
+    dir="${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:-$crate/target/app}/$target"
+  else
+    dir="${CMUX_NEXT_OPTCHAT_CHIEF_TARGET_DIR:-$crate/target/app}"
   fi
+  mkdir -p "$dir"
+  printf '%s\n' "$dir"
+}
+
+build_chief_target() {
+  local target="$1" target_dir="$2"
+  echo "==> building optchat-chief ($commit, $target)"
   # An app build never ships the inspector's placeholder page: build.rs fails
   # when the page was not built (build-web-bundles.sh runs before this).
   # A kept target dir that lost a build script's output fails every later
@@ -247,7 +265,29 @@ for target in "${targets[@]}"; do
   (cd "$crate" && cargo_build_healing "$target_dir" "$target_dir/$target" -- \
     env OPTCHAT_BUILD_COMMIT="${commit:0:11}" OPTCHAT_REQUIRE_INSPECTOR_PAGE=1 CARGO_TARGET_DIR="$target_dir" \
     cargo "+$toolchain" build --locked --release --bin optchat-chief --target "$target")
-  slice="$target_dir/$target/release/optchat-chief"
+}
+
+target_dirs=()
+for target in "${targets[@]}"; do
+  target_dirs+=("$(target_dir_for_chief "$target")")
+done
+if [[ ${#targets[@]} -eq 1 ]]; then
+  build_chief_target "${targets[0]}" "${target_dirs[0]}"
+else
+  build_pids=()
+  for i in "${!targets[@]}"; do
+    build_chief_target "${targets[$i]}" "${target_dirs[$i]}" &
+    build_pids+=("$!")
+  done
+  build_status=0
+  for pid in "${build_pids[@]}"; do
+    wait "$pid" || build_status=1
+  done
+  (( build_status == 0 )) || exit 1
+fi
+slices=()
+for i in "${!targets[@]}"; do
+  slice="${target_dirs[$i]}/${targets[$i]}/release/optchat-chief"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }
   slices+=("$slice")
 done

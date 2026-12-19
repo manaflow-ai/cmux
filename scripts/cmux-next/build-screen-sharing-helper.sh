@@ -112,9 +112,19 @@ cache_bin="$cache_dir/cmux-screen-sharing"
 copy_output() {
   [[ -n "$output" && "$output" != "$cache_bin" ]] || return 0
   mkdir -p "$(dirname "$output")"
-  cp -f "$cache_bin" "$output"
-  cp -f "$cache_bin.ref" "$output.ref" 2>/dev/null || true
-  chmod 755 "$output"
+  if ! { [[ -x "$output" && ! -L "$output" ]] && cmp -s "$cache_bin" "$output"; }; then
+    rm -f "$output"
+    cp -f "$cache_bin" "$output"
+    chmod 755 "$output"
+  fi
+  if [[ -f "$cache_bin.ref" ]]; then
+    if [[ ! -f "$output.ref" || -L "$output.ref" ]] || ! cmp -s "$cache_bin.ref" "$output.ref"; then
+      rm -f "$output.ref"
+      cp -f "$cache_bin.ref" "$output.ref"
+    fi
+  else
+    rm -f "$output.ref"
+  fi
 }
 
 if [[ -x "$cache_bin" ]]; then
@@ -143,12 +153,39 @@ source "$repo_root/scripts/lib/rust-targets.sh"
 # is incremental. Cargo locks it.
 build_root="${CMUX_NEXT_SCREEN_HELPER_TARGET_DIR:-$crate/target/screen-sharing-helper-app}"
 mkdir -p "$build_root" "$cache_dir"
-slices=()
-for target in "${rust_targets[@]}"; do
+build_screen_target() {
+  local target="$1" target_dir="$2"
   echo "==> building the Screen Sharing helper ($source_key, $target)"
-  (cd "$crate" && env "${size_profile[@]}" CARGO_TARGET_DIR="$build_root" cargo build --locked --release \
+  mkdir -p "$target_dir"
+  (cd "$crate" && env "${size_profile[@]}" CARGO_TARGET_DIR="$target_dir" cargo build --locked --release \
     --no-default-features --features "$features" --bin cmux-rd --target "$target")
-  slice="$build_root/$target/release/cmux-rd"
+}
+
+target_dirs=()
+for target in "${rust_targets[@]}"; do
+  if [[ ${#rust_targets[@]} -gt 1 ]]; then
+    target_dirs+=("$build_root/$target")
+  else
+    target_dirs+=("$build_root")
+  fi
+done
+if [[ ${#rust_targets[@]} -eq 1 ]]; then
+  build_screen_target "${rust_targets[0]}" "${target_dirs[0]}"
+else
+  build_pids=()
+  for i in "${!rust_targets[@]}"; do
+    build_screen_target "${rust_targets[$i]}" "${target_dirs[$i]}" &
+    build_pids+=("$!")
+  done
+  build_status=0
+  for pid in "${build_pids[@]}"; do
+    wait "$pid" || build_status=1
+  done
+  (( build_status == 0 )) || exit 1
+fi
+slices=()
+for i in "${!rust_targets[@]}"; do
+  slice="${target_dirs[$i]}/${rust_targets[$i]}/release/cmux-rd"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }
   slices+=("$slice")
 done
@@ -159,6 +196,6 @@ if [[ ${#slices[@]} -eq 1 ]]; then cp "${slices[0]}" "$staged"; else lipo -creat
 chmod 755 "$staged"
 mv -f "$staged" "$cache_bin"
 printf '%s\n' "key=$source_key" "commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || true)" "archs=$archs" \
-  "sha256=$(shasum -a 256 "$cache_bin" | awk '{print $1}')" > "$cache_bin.ref"
+  "sha256=$(sha256 < "$cache_bin" | awk '{print $1}')" > "$cache_bin.ref"
 copy_output
 if [[ "$print_path" -eq 1 ]]; then printf '%s\n' "$cache_bin"; else echo "Screen Sharing helper built at $cache_bin"; fi
