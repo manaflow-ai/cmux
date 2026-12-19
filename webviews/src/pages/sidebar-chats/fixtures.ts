@@ -28,6 +28,10 @@ export const FIXTURE_STRINGS: SidebarChatsStrings = {
   earlier: "Earlier",
   showMore: "Show More",
   loading: "Loading chats…",
+  inCloud: "In the cloud",
+  downloading: "Downloading",
+  onMachine: "On {machine}",
+  offline: "offline",
 };
 
 const TITLES = [
@@ -46,15 +50,20 @@ const HARNESSES = ["claude-code", "codex"];
 /** `count` chats, newest first; every fifth one from a harness no mark knows, whose mark takes a theme colour
  * (the host sends its group colour as CSS). */
 export function fixtureRows(count: number, offset = 0): SidebarChatRow[] {
+  const places = ["here", "here", "cloud", "fetching", "fetching", "elsewhere", "elsewhere", "here"] as const;
   return Array.from({ length: count }, (_, index) => {
     const n = index + offset;
     const unknown = n % 5 === 4;
+    const place = places[n % places.length]!;
     return {
       id: `chat-${n}`,
       title: TITLES[n % TITLES.length]!,
       meta: AGES[Math.min(n, AGES.length - 1)]!,
       harness: unknown ? "acme-agent" : HARNESSES[n % 2]!,
       markColor: unknown ? "var(--cmux-app-success)" : null,
+      ...(place === "here" ? {} : { place }),
+      ...(place === "fetching" ? { progress: n % 2 === 0 ? 0.4 : 0.95 } : {}),
+      ...(place === "elsewhere" ? { home: "Mac mini", offline: n % 2 === 0 } : {}),
     };
   });
 }

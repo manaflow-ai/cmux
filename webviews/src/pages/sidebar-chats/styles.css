@@ -127,6 +127,31 @@ body {
   white-space: nowrap;
 }
 
+.sc-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--sc-glyph, 14px);
+  height: var(--sc-glyph, 14px);
+  margin-right: var(--sc-edge);
+  color: var(--cmux-text-tertiary);
+}
+
+.sc-row[data-offline="true"] {
+  opacity: 0.5;
+}
+
+.sc-fetching-ring {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid color-mix(in srgb, var(--cmux-accent) 20%, transparent);
+  border-top-color: var(--cmux-accent);
+  border-right-color: color-mix(in srgb, var(--cmux-accent) calc(var(--sc-progress, 0) * 100%), transparent);
+  border-radius: 50%;
+  transform: rotate(-45deg);
+}
+
 .sc-title:last-child {
   margin-right: var(--sc-edge);
 }
