@@ -471,7 +471,15 @@ fn apply_part(
                             .collect::<Vec<_>>()
                             .join("\n");
                         for line in kept.lines().map(str::trim) {
+                            // A live write may have stored a quote from this
+                            // same review window. Confirming its original wording
+                            // cannot override a later, verified withdrawal.
                             if !line.is_empty()
+                                && !repairs.revoked.contains(line)
+                                && !repairs
+                                    .replacements
+                                    .iter()
+                                    .any(|(from, to)| from == line && rules(&kept).any(|l| l == to))
                                 && line != "# Standing rules"
                                 && !merged.lines().any(|l| l.trim() == line)
                             {

@@ -708,6 +708,12 @@ fn copied_rules_and_a_rejected_line_do_not_prevent_an_explicit_revocation() {
     reconcile("bad_date");
 }
 
+#[test]
+fn confirming_an_earlier_fragment_cannot_restore_a_rule_the_owner_later_withdrew() {
+    reconcile("overlap");
+    reconcile("older_withdrawal");
+}
+
 fn reconcile(case: &str) {
     use optchat_chief::dream::{self, DreamModel};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -730,6 +736,14 @@ fn reconcile(case: &str) {
                     "superseded":[{"prior":"- \"Always CC Leo.\" (msg 1, 2026-12-16)","by":replacement},
                         {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)", "by":"invented text"}]});
                 let raw = match self.2 {
+                    "overlap"|"older_withdrawal" => {
+                        let (source,withdrawal)=if self.2=="overlap"{(3,4)}else{(4,3)};
+                        let line=format!("- \"Use UTC.\" (msg {source}, {day})");
+                        assert!(prompt.contains("Revoke my UTC rule."));
+                        json!({"confirmed":[line],"superseded":[],"revoked":[
+                            {"prior":line,"msg":withdrawal,"evidence":"Revoke my UTC rule."}
+                        ]}).to_string()
+                    }
                     "revoked_group" => {
                         let evidence="Revoke my short dates rule. Use UTC.";
                         assert_eq!(prompt.matches(evidence).count(),1);
@@ -766,7 +780,8 @@ fn reconcile(case: &str) {
                 "confirmed" => {
                     format!("# Standing rules\n{replacement}\n- \"Use UTC.\" (4, {day})")
                 }
-                "last"=>format!("# Standing rules\n- \"Use UTC.\" (4, {day})"),
+                "overlap"=>format!("# Standing rules\n- \"Use UTC.\" (3, {day})"),
+                "older_withdrawal"|"last"=>format!("# Standing rules\n- \"Use UTC.\" (4, {day})"),
                 "bad_date"=>"# Standing rules\n- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use UTC.\" (4, 2020-05-05)".into(),
                 "no_replacements" | "copied_full" | "revoked" | "revoked_group" | "forged" => {
                     format!("- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use UTC.\" (4, {day})")
@@ -840,6 +855,29 @@ fn reconcile(case: &str) {
         .with_timezone(&chrono::Local)
         .format("%Y-%m-%d")
         .to_string();
+    if matches!(case, "overlap" | "older_withdrawal") {
+        let (source, withdrawal) = if case == "overlap" { (3, 4) } else { (4, 3) };
+        files
+            .write(
+                path,
+                "preferences",
+                &format!("- \"Use UTC.\" (msg {source}, {day})"),
+                Trust::Person,
+                "live",
+            )
+            .unwrap();
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute(
+            "UPDATE messages SET text='One preference. Use UTC.' WHERE id=?1",
+            [source],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE messages SET text='Revoke my UTC rule.' WHERE id=?1",
+            [withdrawal],
+        )
+        .unwrap();
+    }
     let outcome = dream::run(
         &Review(&files, day, case, AtomicUsize::new(0)),
         "fixture",
@@ -860,7 +898,8 @@ fn reconcile(case: &str) {
     match case {
         "forget" => assert!(rules.is_none()),
         "fenced" => assert!(rules.unwrap().body.contains("Use UTC.")),
-        "last" => assert_eq!(rules.unwrap().body.trim(), "# Standing rules"),
+        "older_withdrawal" => assert!(rules.unwrap().body.contains("Use UTC.")),
+        "overlap" | "last" => assert_eq!(rules.unwrap().body.trim(), "# Standing rules"),
         "bad_date" => {
             let body = rules.unwrap().body;
             assert!(

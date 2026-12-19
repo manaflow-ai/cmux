@@ -102,6 +102,11 @@ pub(super) struct Repairs {
     pub(super) replacements: Vec<(String, String)>,
 }
 
+fn message_id(line: &str) -> Option<u64> {
+    let (_, suffix) = line.strip_suffix(')')?.rsplit_once(" (msg ")?;
+    suffix.split_once(", ")?.0.parse().ok()
+}
+
 pub(super) fn rules(body: &str) -> impl Iterator<Item = &str> {
     body.lines()
         .map(str::trim)
@@ -326,7 +331,10 @@ pub(super) fn citation_repairs(
                 ) else {
                     return Err("dream: invalid revocation decision".into());
                 };
-                if prior.contains(&from) && evidence.get(&id) == Some(&text) {
+                if prior.contains(&from)
+                    && evidence.get(&id) == Some(&text)
+                    && message_id(from).is_some_and(|original| id > original)
+                {
                     repairs.revoked.insert(from.to_owned());
                 }
             }
@@ -339,6 +347,9 @@ pub(super) fn citation_repairs(
                 return Err("dream: invalid replacement decision".into());
             };
             if prior.contains(&from)
+                && message_id(from)
+                    .zip(message_id(to))
+                    .is_some_and(|(old, new)| new > old)
                 && (proposed.contains(&to) || repaired.values().any(|s| s == to))
             {
                 repairs.replacements.push((from.to_owned(), to.to_owned()));
