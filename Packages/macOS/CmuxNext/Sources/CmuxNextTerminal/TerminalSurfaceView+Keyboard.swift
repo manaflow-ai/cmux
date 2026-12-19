@@ -3,11 +3,32 @@ import Carbon.HIToolbox
 import CmuxNextWakeups
 import GhosttyNextKit
 
+/// One invocation of interpretKeyEvents can deliver both text and an editing command.
+@MainActor
+struct TerminalKeyInput {
+    var commits: [String] = []
+    var requestedDeleteBackward = false
+
+    func sendCommit(to view: TerminalSurfaceView, action: ghostty_input_action_e, event: NSEvent, translation: NSEvent) {
+        var sentText = false
+        for text in commits where !text.isEmpty && !GhosttyInput.isComposingControl(text, composing: true) {
+            view.sendCommittedText(text, action: action)
+            sentText = true
+        }
+        // Korean 2-Set commits the last consonant, then asks for deleteBackward:.
+        // A cancelled preedit or empty insert must leave the preceding character alone.
+        let delete = requestedDeleteBackward && Int(event.keyCode) == kVK_Delete && sentText && !view.hasMarkedText()
+        if delete || GhosttyInput.shouldReplayAfterCommit(event) {
+            view.sendKey(action, event: event, translationEvent: translation)
+        }
+    }
+}
+
 // Keyboard and IME input.
 //
 // keyDown runs the event through `interpretKeyEvents` so input methods
 // (Japanese, Korean, Chinese, dead keys, emoji) see it first. Committed text
-// accumulates in `keyTextAccumulator` and goes to `ghostty_surface_key` with
+// accumulates in `keyInput` and goes to `ghostty_surface_key` with
 // the physical key attached, marked text goes to `ghostty_surface_preedit`,
 // and the IME candidate window is positioned from `ghostty_surface_ime_point`
 // (ghostty.h:1571, :1586, :1656).
@@ -17,8 +38,12 @@ extension TerminalSurfaceView {
         if TerminalClipboardRequests.isPasteChord(event), !clipboardRequests.userPasteInProgress {
             return clipboardRequests.asUserPaste { keyDown(with: event) }
         }
+        handleKeyDown(event) { interpretKeyEvents([$0]) }
+    }
+
+    func handleKeyDown(_ event: NSEvent, interpret: (NSEvent) -> Void) {
         guard let surface else {
-            interpretKeyEvents([event])
+            interpret(event)
             return
         }
         // Copy mode takes every key except Command chords before Ghostty or
@@ -33,8 +58,8 @@ extension TerminalSurfaceView {
         let translationEvent = GhosttyInput.translationEvent(for: event, translationMods: translationGhosttyMods)
 
         let action = event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS
-        keyTextAccumulator = []
-        defer { keyTextAccumulator = nil }
+        keyInput = TerminalKeyInput()
+        defer { keyInput = nil }
 
         let hadMarkedText = markedText.length > 0
         // A key that switches the input source (for example Ctrl-Space) must
@@ -45,7 +70,7 @@ extension TerminalSurfaceView {
         let inputSourceBefore = mayChangeInputSource ? GhosttyInput.currentInputSourceID() : nil
         lastPerformKeyEventTimestamp = nil
 
-        interpretKeyEvents([translationEvent])
+        interpret(translationEvent)
 
         if mayChangeInputSource, inputSourceBefore != GhosttyInput.currentInputSourceID() {
             return
@@ -56,21 +81,13 @@ extension TerminalSurfaceView {
         // Composing covers the key that ended a composition too: Backspace
         // that cancels Japanese preedit must not also delete a character.
         let composing = markedText.length > 0 || hadMarkedText
-        let committed = keyTextAccumulator ?? []
-
-        if hadMarkedText, !committed.isEmpty {
-            for text in committed where !GhosttyInput.isComposingControl(text, composing: composing) {
-                sendCommittedText(text, action: action)
-            }
-            if GhosttyInput.shouldReplayAfterCommit(event) {
-                sendKey(action, event: event, translationEvent: translationEvent)
-            }
-            return
-        }
-
-        if !committed.isEmpty {
-            for text in committed where !GhosttyInput.isComposingControl(text, composing: composing) {
-                sendKey(action, event: event, translationEvent: translationEvent, text: text)
+        if let input = keyInput, !input.commits.isEmpty {
+            if hadMarkedText {
+                input.sendCommit(to: self, action: action, event: event, translation: translationEvent)
+            } else {
+                for text in input.commits where !GhosttyInput.isComposingControl(text, composing: composing) {
+                    sendKey(action, event: event, translationEvent: translationEvent, text: text)
+                }
             }
             return
         }
@@ -124,6 +141,7 @@ extension TerminalSurfaceView {
     /// Swallows unhandled selectors so AppKit does not beep, and re-sends a
     /// Command/Control chord that `performKeyEquivalent` passed on.
     public override func doCommand(by selector: Selector) {
+        if selector == #selector(deleteBackward(_:)) { keyInput?.requestedDeleteBackward = true }
         guard let previous = lastPerformKeyEventTimestamp,
               let current = NSApp.currentEvent,
               previous == current.timestamp else { return }
