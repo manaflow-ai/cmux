@@ -130,6 +130,10 @@ settings:
     # the app instead of handing over what was typed.
     CMUX_MOBILE_APP_GROUP: "NO"
     "CMUX_MOBILE_APP_GROUP[sdk=iphonesimulator*]": "YES"
+    # Simulator builds stay on the build host and never upload dSYMs.
+    # Use plain DWARF on iphonesimulator to skip serial dsymutil and ~250 MB of .dSYM
+    # output per Demo/Release simulator build while keeping device archives on dwarf-with-dsym.
+    "DEBUG_INFORMATION_FORMAT[sdk=iphonesimulator*]": dwarf
     # Info.plist `CmuxMobileAppGroup`: the group only in a build signed with it,
     # so a build without it never asks containermanagerd for one (the app also
     # checks its own signed entitlements, PushAppGroup.swift).
