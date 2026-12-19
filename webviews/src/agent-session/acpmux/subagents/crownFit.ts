@@ -36,35 +36,45 @@ function setLevel(bar: HTMLElement, level: number): void {
   } else if (bar.dataset.fit !== value) bar.dataset.fit = value;
 }
 
-/** Whether `element` lays its content out in its own box, `slack` px to spare. Widths are layout widths (scroll and
+/** Whether `element` lays its content out in its own box. Widths are layout widths (scroll and
  *  client), never client rects, so a zoomed composer (`--cmux-composer-zoom`) measures in one unit. */
-function holds(element: Element | null, slack: number): boolean {
+function holds(element: Element | null): boolean {
   if (!(element instanceof HTMLElement)) return true;
-  return element.scrollWidth <= element.clientWidth + 0.5 - slack;
+  return element.scrollWidth <= element.clientWidth + 0.5;
 }
 
 /** Whether the bar at its current step draws everything it shows in its own room. */
-export function crownFits(bar: HTMLElement, slack = 0): boolean {
+export function crownFits(bar: HTMLElement): boolean {
   // The head button shrinks (its title gives way) but its badges and clock never do: they would spill out of it
   // over the spinner and the buttons. The bar's own items (the state slot, the tools, the chevron) never shrink.
   const head = bar.querySelector(".acpmux-crown__head-btn");
-  if (!holds(head, slack) || !holds(bar, slack)) return false;
+  if (!holds(head) || !holds(bar)) return false;
   if (bar.dataset.fit) return true;
   const name = bar.querySelector<HTMLElement>(".acpmux-crown__name");
   if (!name || name.scrollWidth <= name.clientWidth + 0.5) return true;
   const em = Number.parseFloat(getComputedStyle(name).fontSize) || 13;
-  return name.clientWidth >= NAME_MIN_EM * em + slack;
+  return name.clientWidth >= NAME_MIN_EM * em;
 }
 
 /** Puts the bar at the fewest steps whose controls fit; returns that step. */
 export function fitCrown(bar: HTMLElement): number {
   const now = levelOf(bar);
-  for (let level = 0; level < CROWN_FIT_STEPS.length; level++) {
-    setLevel(bar, level);
-    if (crownFits(bar, level < now ? LABELS_BACK : 0)) return level;
+  // scrollWidth is at least clientWidth even on an empty bar. Reserve the extra room in flex layout
+  // while trying richer steps, then restore the full width before paint.
+  const head = now > 0 ? bar.querySelector<HTMLElement>(".acpmux-crown__head-btn") : null;
+  const margin = head?.style.marginInlineEnd ?? "";
+  if (head) head.style.marginInlineEnd = `${LABELS_BACK}px`;
+  try {
+    for (let level = 0; level < CROWN_FIT_STEPS.length; level++) {
+      if (head && level === now) head.style.marginInlineEnd = margin;
+      setLevel(bar, level);
+      if (crownFits(bar)) return level;
+    }
+    setLevel(bar, CROWN_FIT_STEPS.length);
+    return CROWN_FIT_STEPS.length;
+  } finally {
+    if (head) head.style.marginInlineEnd = margin;
   }
-  setLevel(bar, CROWN_FIT_STEPS.length);
-  return CROWN_FIT_STEPS.length;
 }
 
 /** What the fit watches: the bar (the pane's width) and the parts whose own width changes with their words (a new
