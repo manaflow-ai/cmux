@@ -316,6 +316,7 @@ mod own_host;
 #[cfg(test)]
 mod owned_scope_bench_tests;
 pub(crate) mod owner_return;
+mod page_bytes;
 mod page_first;
 pub(crate) mod page_replies;
 mod paging;
@@ -517,6 +518,7 @@ pub use team_directory::{TeamView, view_of_book};
 mod best_of_n;
 pub(crate) mod cache_rebuild;
 mod chunk_join;
+mod lean;
 mod team_information;
 mod team_sent;
 mod team_settings;

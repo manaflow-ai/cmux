@@ -49,9 +49,13 @@ public actor AcpmuxConnection {
     public nonisolated let notifications: AsyncStream<Notification>
     private let continuation: AsyncStream<Notification>.Continuation
 
-    /// The `acpmux` channel's open args: large replies (the chat list) come compressed from a
-    /// Mac that can (`DeflatedMessage`, CMUX-563); an older Mac ignores them.
-    public static let channelArgs = ["compression": "deflate"]
+    /// The `acpmux` channel's open args. A Mac that knows `zstd-stream-v2` sends every message
+    /// through one zstd stream for the channel's life (a chat's history repeats itself megabytes
+    /// apart); the link reads it below Swift (cmux-mobile-link-ffi `ZstdStreamReader`), so the
+    /// messages arrive here whole. A Mac before it reads only `compression` and sends large
+    /// replies as deflate envelopes (`DeflatedMessage`, CMUX-563), and one before that ignores
+    /// both and sends text. PROTOCOL.md "acpmux compression".
+    public static let channelArgs = ["compression": "deflate", "compressions": "zstd-stream-v2,deflate"]
 
     /// `held`: a channel opened before this phone checked the Mac (``AcpmuxHub/bind(_:requestTimeout:until:)``).
     /// Until ``admit()``, nothing reaches `notifications`: at most ``heldNotificationLimit``

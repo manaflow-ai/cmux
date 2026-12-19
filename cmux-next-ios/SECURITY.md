@@ -1558,12 +1558,13 @@ so a prompt carrying an image reaches acpmux whole. A frame sequence that is
 not JSON closes the channel with `bad_request`. This adds no new method and
 does not change acpmux's own guard.
 
-## `acpmux`: one zstd stream per channel (`zstd-stream-v1`, 2026-11-24)
+## `acpmux`: one zstd stream per channel (`zstd-stream-v2`, 2026-12-18)
 
-A phone that lists `zstd-stream-v1` in the channel's `compressions` gets every
+A phone that lists `zstd-stream-v2` in the channel's `compressions` gets every
 acpmux message from the Mac through one zstd stream kept for the channel's
 life (PROTOCOL.md "acpmux compression"). It adds no method and changes no
-policy: hostd compresses what acpmux sends this phone. Two things to know:
+policy: hostd compresses what acpmux sends this phone, after its exposure
+filter. Three things to know:
 
 - **Size hints across messages.** Like WebSocket permessage-deflate's context
   takeover, a message that repeats something earlier on the channel comes out
@@ -1573,10 +1574,23 @@ policy: hostd compresses what acpmux sends this phone. Two things to know:
   per-message deflate. The stream carries only the Mac's messages to the
   phone, so the phone cannot mix chosen text with the Mac's secrets in one
   context (the CRIME/BREACH shape), and no relay or Worker sees either.
-- **Decoder bounds.** The phone's decoder (Rust, `ZstdStreamDecoder`) refuses a
-  window over 1 MiB, a text over 64 MiB and any envelope that does not decode
-  to exactly its stated length; a refusal closes the channel. Before the
-  pairing check the joiner's held-byte budget still bounds what it keeps.
+- **Decoder bounds.** The phone's reader (Rust, cmux-mobile-link
+  `stream_zstd.rs`) refuses a window over 16 MiB, a text over 64 MiB, a zstd
+  length past zstd's bound for its text, and any envelope that does not decode
+  to exactly its stated length; a refusal closes the channel. A data frame is
+  only kept when it comes in: the reader decodes one envelope per call, as the
+  channel's reader takes messages, so a frame packed with envelopes that each
+  expand to 64 MiB (about 2 KiB each on the wire) costs one 64 MiB message at a
+  time, never the frame's whole expansion. So one channel decodes at most a
+  16 MiB window and one 64 MiB message at a time on the phone, the same message
+  bound as before (review of 2026-12-19).
+- **Before the pairing check.** The reader decodes a message whole before the
+  Swift joiner sees it, so a held channel's byte budget
+  (`AcpmuxConnection.heldByteLimit`) applies to what is kept, not to the one
+  decode: a peer that never passes the check can make the phone decode one
+  message of at most 64 MiB before the channel is cut off, where a deflate
+  envelope was refused by its header. The bound is the one every answer to the
+  phone's own requests already had.
 
 ## `upload`: phone attachments into this Mac
 

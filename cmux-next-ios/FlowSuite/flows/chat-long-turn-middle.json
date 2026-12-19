@@ -1,0 +1,27 @@
+{
+  "id": "chat-long-turn-middle",
+  "title": "An older turn longer than a page shows from its prompt and its newest records; its opened Worked for fold shows a loading row where its middle goes, which reads the middle newest first and leaves the turn whole, a stuck read is asked again, and the next screen above comes within 3 s on a relay and 1 s off disk",
+  "source": [
+    "report:aziz-2026-12-18"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/ChatLongTurnMiddleLiveTests",
+    "CmuxMobileLiveTests/ChatLongTurnOlderPageLiveTests",
+    "CmuxMobileAgentChatTests/ChatBatchToolIndexTests",
+    "CmuxMobileLiveTests/ChatLeanPagesLiveTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxSessionSource+LongTurn.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxSessionSource+TurnStart.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/ChatPagePrefetcher.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AgentChatPageCache.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptRows.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/MacTurnFold.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/MissingStepsRow.swift",
+    "cmux-tui/crates/acpmux/src/hub/paging.rs",
+    "cmux-tui/crates/acpmux/src/server/requests/events.rs"
+  ]
+}

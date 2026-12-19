@@ -251,7 +251,10 @@ const ACPMUX_MAX_MESSAGE_BYTES: usize = 64 << 20;
 /// `daemon-deflate-stream-v1`: a `daemon` channel opened with `compression: "deflate-stream"`
 /// gets its lines as one deflate stream (cmux-mobile-link `stream_deflate.rs`). A phone asks
 /// only a host that lists it, so it never has to tell a frame from a line of an older host.
-pub const CAPABILITIES: [&str; 8] = [
+/// `zstd-stream-v2`: an `acpmux` channel whose `args.compressions` lists it gets every message
+/// through one zstd stream (cmux-mobile-link `stream_zstd.rs`, `acpmux_framing.rs`). The phone
+/// asks without waiting for this list: the channel's first byte says what the Mac chose.
+pub const CAPABILITIES: [&str; 9] = [
     "removal-v1",
     "file-preview-v1",
     "localhost-forward-v1",
@@ -260,6 +263,7 @@ pub const CAPABILITIES: [&str; 8] = [
     "needs-you-v1",
     "appearance-v1",
     DAEMON_DEFLATE_STREAM,
+    cmux_mobile_link::stream_zstd::NAME,
 ];
 /// In [`CAPABILITIES`]: the host frames a `daemon` channel that asks as one deflate stream.
 pub const DAEMON_DEFLATE_STREAM: &str = "daemon-deflate-stream-v1";
@@ -1472,8 +1476,12 @@ async fn acpmux(
         None => connect_dashboard(&config.acpmux).await?,
     };
     let (mut ws_sink, mut ws_source) = socket.split();
-    // The phone reads compressed envelopes (`link_deflate.rs`, CMUX-563).
-    let deflate = crate::link_deflate::asked(args);
+    // The phone reads the channel's zstd stream or deflate envelopes, as it asked
+    // (`acpmux_framing.rs`).
+    let mut framing = crate::acpmux_framing::AcpmuxFraming::asked(args);
+    if framing.is_stream() {
+        tracing::info!(phone = %peer.device_id, "acpmux channel sends its messages as one zstd stream");
+    }
     let mut message = MessageAssembler::default();
     // What this channel's bytes are, for the minute's `chat traffic` line (`chat_traffic.rs`).
     let mut asked = crate::chat_traffic::Asked::default();
@@ -1528,10 +1536,11 @@ async fn acpmux(
                     // Which chats the phone shows (`acpmux_row_pace.rs`): answered here, it
                     // changes only when a row goes, and acpmux never sees it.
                     if let Some(reply) = rows.note_hint(&text, std::time::Instant::now()) {
-                        if let Some(reply) = reply
-                            && sender.send(Bytes::from(reply.into_bytes())).await.is_err()
-                        {
-                            break;
+                        if let Some(reply) = reply {
+                            let Some(framed) = framing.raw(Bytes::from(reply.into_bytes())).await else { break };
+                            if sender.send(framed).await.is_err() {
+                                break;
+                            }
                         }
                         continue;
                     }
@@ -1540,7 +1549,8 @@ async fn acpmux(
                     let Some((text, dependencies)) = canonicalize_requests(&config.acpmux, &text, hidden, &mut unknown).await else {
                         tracing::warn!(unknown, "acpmux request refused: its session could not be resolved");
                         let answer = unresolved_reply(&text, unknown);
-                        let _ = sender.send(Bytes::from(answer)).await;
+                        let Some(framed) = framing.raw(Bytes::from(answer)).await else { break };
+                        let _ = sender.send(framed).await;
                         continue;
                     };
                     let state = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
@@ -1549,7 +1559,8 @@ async fn acpmux(
                     }
                     let required = if machine { crate::acpmux_policy::machine_session_refusal(&text) } else { None };
                     if let Some(answer) = required.or_else(|| crate::acpmux_policy::exposure_refusal_with_replies(&text, &state, &bound_sessions, &server_reply_ids)) {
-                        if sender.send(Bytes::from(answer.into_bytes())).await.is_err() { break; }
+                        let Some(framed) = framing.raw(Bytes::from(answer.into_bytes())).await else { break };
+                        if sender.send(framed).await.is_err() { break; }
                         continue;
                     }
                     if let Ok(value) = serde_json::from_str::<Value>(&text) {
@@ -1615,7 +1626,7 @@ async fn acpmux(
                 let state = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
                 for text in rows.flush(std::time::Instant::now()) {
                     let Some(text) = crate::acpmux_policy::filter_response(&text, &state, &bound_sessions) else { continue };
-                    let framed = crate::link_deflate::frame(deflate, &text).await;
+                    let Some(framed) = framing.frame(Bytes::from(text.clone())).await else { lost = true; break };
                     crate::chat_traffic::count(&text, framed.len(), &mut asked);
                     if sender.send(framed).await.is_err() {
                         lost = true;
@@ -1644,7 +1655,7 @@ async fn acpmux(
                         }
                     }
                     let Some(text) = rows.take(text, std::time::Instant::now()) else { continue };
-                    let framed = crate::link_deflate::frame(deflate, &text).await;
+                    let Some(framed) = framing.frame(Bytes::from(text.clone())).await else { break };
                     crate::chat_traffic::count(&text, framed.len(), &mut asked);
                     if sender.send(framed).await.is_err() {
                         break;
@@ -1653,6 +1664,7 @@ async fn acpmux(
                 Some(Ok(Message::Binary(bytes))) => {
                     let state = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
                     if state.configured || !state.available { break; }
+                    let Some(bytes) = framing.raw(bytes).await else { break };
                     if sender.send(bytes).await.is_err() {
                         break;
                     }
@@ -2567,7 +2579,8 @@ mod tests {
                 "cloud-acpmux-v1",
                 "needs-you-v1",
                 "appearance-v1",
-                DAEMON_DEFLATE_STREAM
+                DAEMON_DEFLATE_STREAM,
+                cmux_mobile_link::stream_zstd::NAME
             ]
         );
         let launcher: crate::browser::Launcher = std::sync::Arc::new(|_| {
@@ -2585,6 +2598,7 @@ mod tests {
                 "needs-you-v1",
                 "appearance-v1",
                 DAEMON_DEFLATE_STREAM,
+                cmux_mobile_link::stream_zstd::NAME,
                 BROWSER_STREAM,
                 BROWSER_VIDEO_TRACK,
                 BROWSER_PREVIEW
