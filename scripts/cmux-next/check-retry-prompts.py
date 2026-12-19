@@ -152,7 +152,7 @@ def tracked(root: Path) -> list[str]:
 
 
 _RETRY_STEMS_B = (b"again", b"retry", b"re-try", b"reload", b"reconnect")
-_KEY_TOKEN_B = re.compile(rb"""(?:["'`]|>\s*)([A-Za-z0-9_]+(?:[.\-][A-Za-z0-9_]+)+)(?:["'`]|\s*<)""")
+_KEY_TOKEN_B = re.compile(rb"[A-Za-z0-9_]+(?:[.\-][A-Za-z0-9_]+)+")
 
 
 def retry_keys(root: Path, files: list[str]) -> set[str]:
@@ -380,7 +380,7 @@ def has_default_value_after(lines: list[str], i: int) -> bool:
 
 _RETRY_STEMS = ("again", "retry", "re-try", "reload", "reconnect")
 # A dotted/hyphenated key can only match a string literal (quotes) or JSX text (>...<).
-_KEY_TOKEN = re.compile(r"""(?:["'`]|>\s*)([A-Za-z0-9_]+(?:[.\-][A-Za-z0-9_]+)+)(?:["'`]|\s*<)""")
+_KEY_TOKEN = re.compile(r"[A-Za-z0-9_]+(?:[.\-][A-Za-z0-9_]+)+")
 
 
 def _scan_lines(path: str, raw_text: str, keys: set[str], has_words: bool, has_keys: bool) -> tuple[list[Site], int]:
@@ -397,7 +397,7 @@ def _scan_lines(path: str, raw_text: str, keys: set[str], has_words: bool, has_k
         if has_words:
             low = line.lower()
             line_hit = any(stem in low for stem in _RETRY_STEMS)
-        if not line_hit and has_keys and "." in line:
+        if not line_hit and has_keys and ("." in line or "-" in line):
             line_hit = not keys.isdisjoint(_KEY_TOKEN.findall(line))
         if not line_hit:
             continue
@@ -427,7 +427,7 @@ def sites_in(path: str, raw: str, keys: set[str]) -> tuple[list[Site], int]:
     """The unmarked prompts in one file, and how many marked ones it has."""
     low = raw.lower()
     has_words = any(stem in low for stem in _RETRY_STEMS)
-    has_keys = bool(keys) and "." in raw and not keys.isdisjoint(_KEY_TOKEN.findall(raw))
+    has_keys = bool(keys) and ("." in raw or "-" in raw) and not keys.isdisjoint(_KEY_TOKEN.findall(raw))
     if not has_words and not has_keys:
         return [], 0
     if path.endswith(".rs") and "cfg(" in raw and "test" in raw:
@@ -454,7 +454,7 @@ def _scan_one_retry(path: str) -> tuple[str, list[Site], int]:
     has_key_b = (
         not has_word_b
         and bool(keys_b)
-        and b"." in raw_b
+        and (b"." in raw_b or b"-" in raw_b)
         and not keys_b.isdisjoint(_KEY_TOKEN_B.findall(raw_b))
     )
     if not has_word_b and not has_key_b:
