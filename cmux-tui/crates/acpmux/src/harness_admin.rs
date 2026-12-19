@@ -1553,6 +1553,12 @@ pub fn doctor_value(report: &DoctorReport) -> Value {
             if let Some(fix) = &s.fix {
                 step.set("fix", json!(fix));
             }
+            // Why it failed, for a caller that acts on it: `harness_protocol_mismatch` on
+            // Codex's app-server says the doctor could not judge a harness acpmux runs through
+            // its own bridge (the Chief card's harness check).
+            if let Some(reason) = s.reason {
+                step.set("reason", json!(reason));
+            }
             step
         })
         .collect();
@@ -1650,5 +1656,33 @@ mod endpoint_lock_tests {
         let free = crate::fork_tests::free(&dir.path().join(".endpoint-add.lock"));
         drop(keeper);
         assert!(free, "a dropped endpoint lock stayed held through a forked child's copy");
+    }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod doctor_value_tests {
+    use crate::cli::harness::{DoctorReport, Step, StepStatus};
+
+    /// The daemon's doctor answer carries a failed step's reason: the Chief card's harness check
+    /// reads `harness_protocol_mismatch` to tell Codex's app-server (which acpmux runs through
+    /// its own bridge, so the doctor's plain ACP session/new cannot judge it) from a real failure.
+    #[test]
+    fn a_failed_steps_reason_reaches_the_wire() {
+        let report = DoctorReport {
+            id: "codex".into(),
+            ok: false,
+            steps: vec![Step {
+                step: "session",
+                status: StepStatus::Fail,
+                detail: "session/new failed (-32600): unknown variant `session/new`".into(),
+                fix: None,
+                reason: Some("harness_protocol_mismatch"),
+                data: None,
+            }],
+            reply: None,
+        };
+        let wire = super::doctor_value(&report);
+        assert_eq!(wire["steps"][0]["reason"], "harness_protocol_mismatch");
+        assert_eq!(wire["steps"][0]["ok"], false);
     }
 }

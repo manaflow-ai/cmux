@@ -23,6 +23,8 @@ fn harness_ids_read_as_their_engine_and_route() {
         ("pi", "Pi".into()),
         ("opencode", "OpenCode".into()),
         ("muse", "Muse Code".into()),
+        ("muse-code", "Muse Code".into()),
+        ("github-copilot", "GitHub (Copilot)".into()),
         ("", String::new()),
     ] {
         assert_eq!(op("harnessName", json!({ "id": id })), json!(name), "{id}");
@@ -55,6 +57,53 @@ fn the_picker_never_offers_the_coderouter_route() {
         values(json!({ "routeConfigured": true, "listed": ["claude-cr"] }))
             .contains(&"claude-cr".to_owned())
     );
+}
+
+#[test]
+fn two_harnesses_of_one_name_read_apart_in_the_picker() {
+    // acpmux lists `antigravity` (agy) and `gemini` (the Gemini CLI); both read as "Antigravity",
+    // and the picker showed two same-titled items (PR 77080's Chief card).
+    let request = json!({ "listed": ["antigravity", "codex", "gemini", "opencode"] });
+    let items = op("harnessItems", request);
+    let items = items.as_array().expect("items");
+    let title = |id: &str| -> String {
+        items
+            .iter()
+            .find(|item| item["value"] == id)
+            .and_then(|item| item["title"].as_str())
+            .unwrap_or_else(|| panic!("{id} offered"))
+            .to_owned()
+    };
+    assert_eq!(title("antigravity"), "Antigravity");
+    assert_eq!(title("gemini"), "Antigravity (gemini)");
+    assert_eq!(title("opencode"), "OpenCode");
+    // An official engine listed again is offered once.
+    assert_eq!(items.iter().filter(|item| item["value"] == "codex").count(), 1);
+    let mut titles: Vec<&str> = items.iter().filter_map(|item| item["title"].as_str()).collect();
+    let count = titles.len();
+    titles.sort_unstable();
+    titles.dedup();
+    assert_eq!(titles.len(), count, "no two items share a title");
+}
+
+#[test]
+fn an_official_engine_this_mac_lacks_is_not_offered() {
+    // This Mac's acpmux has Muse Code only as a terminal harness (not listed) and no UniiChat: the
+    // picker offers Claude, Codex and the listed harnesses. A paired server's brain (no list)
+    // offers every official engine.
+    let values = |request: Value| -> Vec<String> {
+        op("harnessItems", request)
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["value"].as_str().expect("a value").to_owned())
+            .collect()
+    };
+    assert_eq!(
+        values(json!({ "listed": ["codex", "muse-code", "opencode"] })),
+        ["claude", "codex", "muse-code", "opencode"]
+    );
+    assert_eq!(values(json!({})), ["claude", "codex", "muse", "unii"]);
 }
 
 #[test]
