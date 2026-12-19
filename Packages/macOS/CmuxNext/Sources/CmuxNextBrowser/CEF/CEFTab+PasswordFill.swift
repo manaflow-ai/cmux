@@ -24,6 +24,7 @@ extension CEFTab {
         applyHistoryActor()
         CEFAgentURLGuard.applyShimGuard(self)
         CEFAgentURLGuard.leave(self, committedURL ?? state.url)
+        darkPagesStore?.markAgentTab(id)
     }
 
     func applyPasswordFill() { CEFPasswordFill.apply(self) }

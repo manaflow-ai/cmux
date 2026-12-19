@@ -3,6 +3,7 @@ public import Foundation
 /// Canned Page Info data for `MockBrowserTab` (demos and tests).
 public struct MockPageInfoData {
     public var settings = BrowserSharedStores.inMemory().siteSettings
+    public var darkPages: DarkPagesStore?
     public var supported: Set<SitePermissionKind> = Set(SitePermissionKind.allCases)
     public var certificates: [Data] = []
     /// Cookie domains the page's jar holds (".cdn.example.com").
@@ -37,6 +38,7 @@ public struct MockPageInfoData {
 
 extension MockBrowserTab: PageInfoProviding {
     public var pageInfoSettings: SiteSettingsRegistry { pageInfoFake.settings }
+    public var darkPagesStore: DarkPagesStore? { pageInfoFake.darkPages }
     public var supportedSitePermissions: Set<SitePermissionKind> { pageInfoFake.supported }
     public var pageInfoInUse: Set<SitePermissionKind> { pageInfoFake.inUse }
 

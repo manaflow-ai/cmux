@@ -92,6 +92,10 @@ nonisolated enum PageInfoStrings {
 
     // Rows
     static var siteSettings: String { String(localized: "pageInfo.siteSettings", defaultValue: "Site settings", table: "PageInfo", bundle: .localizedModule) }
+    static var darkPage: String { String(localized: "pageInfo.darkPage.title", defaultValue: "Dark Page", table: "PageInfo", bundle: .localizedModule) }
+    static var darkPageOn: String { String(localized: "pageInfo.darkPage.on", defaultValue: "On", table: "PageInfo", bundle: .localizedModule) }
+    static var darkPageOff: String { String(localized: "pageInfo.darkPage.off", defaultValue: "Off", table: "PageInfo", bundle: .localizedModule) }
+    static var darkPageSiteOwn: String { String(localized: "pageInfo.darkPage.own", defaultValue: "Site's own dark theme", table: "PageInfo", bundle: .localizedModule) }
     static var aboutThisPage: String { String(localized: "pageInfo.about.title", defaultValue: "About this page", table: "PageInfo", bundle: .localizedModule) }
     static var aboutThisPageDescription: String { String(localized: "pageInfo.about.description", defaultValue: "Learn about its source and topic", table: "PageInfo", bundle: .localizedModule) }
     static var close: String { String(localized: "pageInfo.close", defaultValue: "Close", table: "PageInfo", bundle: .localizedModule) }

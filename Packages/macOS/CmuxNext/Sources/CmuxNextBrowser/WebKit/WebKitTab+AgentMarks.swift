@@ -10,6 +10,7 @@ extension WebKitTab {
         guard !isAgentDriven else { return }
         isAgentDriven = true
         WebKitVisitedLinks.stopAdding(webView)
+        darkPagesStore?.markAgentTab(id)
     }
 
     public func noteAgentSession(_ session: String) { agentSessionID = session }
