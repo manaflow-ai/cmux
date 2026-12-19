@@ -391,7 +391,7 @@ impl Hub {
         let mut missed = None;
         let pooled = if shaped {
             self.pool_claim(
-                &meta,
+                &mut meta,
                 &profile,
                 &defaults.env,
                 credential.as_ref(),
@@ -571,8 +571,8 @@ impl Hub {
         if let Some(c) = &model_rewrite {
             self.record_model_rewrite(&session, c, "new");
         }
-        // Opt-in usage patterns: one more chat on this harness (its kind, not the chat).
-        cmux_usage_patterns::count("agent-chat", agent);
+        // One more chat on this harness: opt-in usage patterns, and New Agent Chat's logos (new_chat_trio.rs).
+        self.count_new_chat(agent);
         if let Some(a) = &adopt {
             let adopted = if fork_from.is_some() {
                 json!({"agentSessionId": a.agent_session_id, "fork": true})

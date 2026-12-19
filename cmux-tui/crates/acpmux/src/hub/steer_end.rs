@@ -26,7 +26,7 @@ pub(in crate::hub) use handoff::{clear_handoffs_for_handoff, mark_handoffs_for_h
 
 /// Records `init_supports_steering(init)` on `session` and wakes queued `steer_on_start`
 /// waiters when steering becomes available.
-pub(super) fn record_init_steering(session: &Session, init: &Value) -> bool {
+pub(in crate::hub) fn record_init_steering(session: &Session, init: &Value) -> bool {
     let steering = init_supports_steering(init);
     session.steering.store(steering, std::sync::atomic::Ordering::SeqCst);
     if steering {

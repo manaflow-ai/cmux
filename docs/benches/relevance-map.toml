@@ -4957,6 +4957,12 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper", "ca
 dependents = ["cmux-app-ffi", "cmux-app-manifest"]
 
 [[unit]]
+name = "rust:cmux-wallpaper-manifest"
+paths = ["cmux-tui/crates/cmux-wallpaper-manifest/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper-manifest", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-manifest -p cmux-wallpaper"]
+dependents = ["cmux-app-manifest", "cmux-wallpaper"]
+
+[[unit]]
 name = "rust:cmux-wallpaper-signature"
 paths = ["cmux-tui/crates/cmux-wallpaper-signature/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper-signature", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-wallpaper"]
@@ -6282,6 +6288,10 @@ paths = ["skills/cmux-localization/**"]
 [[unit]]
 name = "skills:cmux-markdown"
 paths = ["skills/cmux-markdown/**"]
+
+[[unit]]
+name = "skills:cmux-native-pane"
+paths = ["skills/cmux-native-pane/**"]
 
 [[unit]]
 name = "skills:cmux-next-feature"

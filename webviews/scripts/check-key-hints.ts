@@ -20,7 +20,15 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import * as ts from "typescript";
+import { createRequire } from "node:module";
+import type * as ts from "typescript";
+
+const require = createRequire(import.meta.url);
+let tsModule: typeof import("typescript") | undefined;
+function getTs(): typeof import("typescript") {
+  tsModule ??= require("typescript") as typeof import("typescript");
+  return tsModule;
+}
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "../src");
 
@@ -56,7 +64,7 @@ function badClassTokens(text: string): string[] {
 }
 
 function isStringish(node: ts.Node): node is ts.StringLiteral | ts.NoSubstitutionTemplateLiteral {
-  return ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
+  return getTs().isStringLiteral(node) || getTs().isNoSubstitutionTemplateLiteral(node);
 }
 
 /** The literal text pieces (strings, template parts, object keys) anywhere inside a class expression. */
@@ -64,17 +72,18 @@ function classPieces(node: ts.Node): { node: ts.Node; text: string }[] {
   const pieces: { node: ts.Node; text: string }[] = [];
   const visit = (n: ts.Node) => {
     if (isStringish(n)) pieces.push({ node: n, text: n.text });
-    else if (ts.isTemplateExpression(n)) {
+    else if (getTs().isTemplateExpression(n)) {
       pieces.push({ node: n, text: n.head.text });
       for (const span of n.templateSpans) {
         visit(span.expression);
         pieces.push({ node: span.literal, text: span.literal.text });
       }
       return;
-    } else if (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) {
-      if (ts.isStringLiteral(n.name) || ts.isIdentifier(n.name)) pieces.push({ node: n.name, text: n.name.text });
+    } else if (getTs().isPropertyAssignment(n) || getTs().isShorthandPropertyAssignment(n)) {
+      if (getTs().isStringLiteral(n.name) || getTs().isIdentifier(n.name))
+        pieces.push({ node: n.name, text: n.name.text });
     }
-    ts.forEachChild(n, visit);
+    getTs().forEachChild(n, visit);
   };
   visit(node);
   return pieces;
@@ -82,43 +91,58 @@ function classPieces(node: ts.Node): { node: ts.Node; text: string }[] {
 
 /** The string-ish expressions a JSX child or a text assignment resolves to (through ?:, &&, ||, ??). */
 function textValues(node: ts.Expression): ts.Expression[] {
-  if (ts.isParenthesizedExpression(node)) return textValues(node.expression);
-  if (ts.isConditionalExpression(node)) return [...textValues(node.whenTrue), ...textValues(node.whenFalse)];
+  if (getTs().isParenthesizedExpression(node)) return textValues(node.expression);
+  if (getTs().isConditionalExpression(node)) return [...textValues(node.whenTrue), ...textValues(node.whenFalse)];
   if (
-    ts.isBinaryExpression(node) &&
+    getTs().isBinaryExpression(node) &&
     [
-      ts.SyntaxKind.AmpersandAmpersandToken,
-      ts.SyntaxKind.BarBarToken,
-      ts.SyntaxKind.QuestionQuestionToken,
-      ts.SyntaxKind.PlusToken,
+      getTs().SyntaxKind.AmpersandAmpersandToken,
+      getTs().SyntaxKind.BarBarToken,
+      getTs().SyntaxKind.QuestionQuestionToken,
+      getTs().SyntaxKind.PlusToken,
     ].includes(node.operatorToken.kind)
   )
     return [...textValues(node.left), ...textValues(node.right)];
-  if (isStringish(node) || ts.isTemplateExpression(node)) return [node];
+  if (isStringish(node) || getTs().isTemplateExpression(node)) return [node];
   return [];
 }
 
 function literalText(node: ts.Expression): string {
   if (isStringish(node)) return node.text;
-  if (ts.isTemplateExpression(node)) return node.head.text + node.templateSpans.map((s) => s.literal.text).join("");
+  if (getTs().isTemplateExpression(node))
+    return node.head.text + node.templateSpans.map((s) => s.literal.text).join("");
   return "";
 }
 
 function calleeName(expr: ts.Expression): string | undefined {
-  if (ts.isIdentifier(expr)) return expr.text;
-  if (ts.isPropertyAccessExpression(expr)) return expr.name.text;
+  if (getTs().isIdentifier(expr)) return expr.text;
+  if (getTs().isPropertyAccessExpression(expr)) return expr.name.text;
   return undefined;
 }
 
 /** Ad-hoc key-hint markup in one .ts/.tsx file (`file` is its path under src/). */
+const KEY_HINT_ESCAPE_HINT =
+  /\\(?:u(?:00(?:2d|4[1-9a-f]|5[0-9a]|6[1-9a-f]|7[0-9a])|2318|2325|2303|21e7|\{0*(?:2d|4[1-9a-f]|5[0-9a]|6[1-9a-f]|7[0-9a]|2318|2325|2303|21e7)\})|x(?:2d|4[1-9a-f]|5[0-9a]|6[1-9a-f]|7[0-9a])|0?55|1[0-7][0-7]|\r?\n)|&#/i;
+const KEY_HINT_DOM_TEXT_HINT = /\b(?:textContent|innerText)\b/;
+
 export function keyHintFindings(file: string, text: string): KeyHintFinding[] {
   if (KEY_HINT_HOME.has(file)) return [];
-  const kind = file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
-  const lines = text.split("\n");
+  const isTsx = file.endsWith(".tsx");
+  if (
+    !HINT_CLASS.test(text) &&
+    !KEY_HINT_ESCAPE_HINT.test(text) &&
+    !(MODIFIER.test(text) && (isTsx || KEY_HINT_DOM_TEXT_HINT.test(text)))
+  ) {
+    return [];
+  }
+  const tsRuntime = getTs();
+  const kind = isTsx ? tsRuntime.ScriptKind.TSX : tsRuntime.ScriptKind.TS;
+  const source = tsRuntime.createSourceFile(file, text, tsRuntime.ScriptTarget.Latest, false, kind);
+  let lines: string[] | undefined;
   const findings: KeyHintFinding[] = [];
   const seen = new Set<string>();
   const report = (node: ts.Node, what: string) => {
+    lines ??= text.split("\n");
     const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
     const key = `${line}:${what}`;
     if (seen.has(key) || allowed(lines, line)) return;
@@ -135,27 +159,27 @@ export function keyHintFindings(file: string, text: string): KeyHintFinding[] {
         report(value, `shortcut text ${JSON.stringify(literalText(value))} ${where}`);
   };
 
-  const visit = (node: ts.Node) => {
+  const visit = (node: ts.Node, inJsxContainer = false) => {
     // a. <kbd>
     if (
-      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
-      ts.isIdentifier(node.tagName) &&
+      (getTs().isJsxOpeningElement(node) || getTs().isJsxSelfClosingElement(node)) &&
+      getTs().isIdentifier(node.tagName) &&
       node.tagName.text === "kbd"
     )
       report(node, "<kbd> element");
 
-    if (ts.isCallExpression(node)) {
+    if (getTs().isCallExpression(node)) {
       const name = calleeName(node.expression);
       // b. createElement("kbd"), make(doc, "kbd", ...)
       const kbdArg = node.arguments.some((arg) => isStringish(arg) && arg.text.toLowerCase() === "kbd");
       if (kbdArg && (name === "createElement" || node.arguments.length >= 2)) report(node, `${name ?? "call"}("kbd")`);
       // c. classList.add("x-keycap"), cx("x-keycap", ...), setAttribute("class", ...)
-      const target = ts.isPropertyAccessExpression(node.expression) ? node.expression.expression : undefined;
+      const target = getTs().isPropertyAccessExpression(node.expression) ? node.expression.expression : undefined;
       if (
         name &&
         ["add", "toggle", "remove", "replace"].includes(name) &&
         target &&
-        ts.isPropertyAccessExpression(target) &&
+        getTs().isPropertyAccessExpression(target) &&
         target.name.text === "classList"
       )
         for (const arg of node.arguments) checkClasses(arg);
@@ -171,22 +195,22 @@ export function keyHintFindings(file: string, text: string): KeyHintFinding[] {
 
     // c. className="..." / class="..." / className={...}
     if (
-      ts.isJsxAttribute(node) &&
-      ts.isIdentifier(node.name) &&
+      getTs().isJsxAttribute(node) &&
+      getTs().isIdentifier(node.name) &&
       ["className", "class"].includes(node.name.text) &&
       node.initializer
     )
       checkClasses(node.initializer);
     // c. { className: "..." } (props objects, DOM builders)
     if (
-      ts.isPropertyAssignment(node) &&
-      (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
+      getTs().isPropertyAssignment(node) &&
+      (getTs().isIdentifier(node.name) || getTs().isStringLiteral(node.name)) &&
       ["className", "class"].includes(node.name.text)
     )
       checkClasses(node.initializer);
 
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-      const prop = ts.isPropertyAccessExpression(node.left) ? node.left.name.text : undefined;
+    if (getTs().isBinaryExpression(node) && node.operatorToken.kind === getTs().SyntaxKind.EqualsToken) {
+      const prop = getTs().isPropertyAccessExpression(node.left) ? node.left.name.text : undefined;
       // c. el.className = "..."
       if (prop === "className") checkClasses(node.right);
       // d. el.textContent = "⌘K"
@@ -194,23 +218,40 @@ export function keyHintFindings(file: string, text: string): KeyHintFinding[] {
     }
 
     // d. <span>⌘K</span>
-    if (ts.isJsxText(node) && MODIFIER.test(node.text))
+    if (getTs().isJsxText(node) && MODIFIER.test(node.text))
       report(node, `shortcut text ${JSON.stringify(node.text.trim())} in JSX`);
     // d. <span>{"⌃⌘M"}</span>
-    if (ts.isJsxExpression(node) && node.expression && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent)))
+    if (tsRuntime.isJsxExpression(node) && node.expression && inJsxContainer)
       checkText(node.expression, "as a JSX child");
 
-    ts.forEachChild(node, visit);
+    const childInJsx = tsRuntime.isJsxElement(node) || tsRuntime.isJsxFragment(node);
+    tsRuntime.forEachChild(node, (child) => visit(child, childInJsx));
   };
-  visit(source);
+  visit(source, false);
   return findings;
 }
 
 /** Key-hint selectors in one stylesheet (`file` is its path under src/). */
 export function cssKeyHintFindings(file: string, text: string): KeyHintFinding[] {
   if (file === KEY_HINT_CSS) return [];
+  if (!HINT_CLASS.test(text)) return [];
   const lines = text.split("\n");
-  const lineOf = (index: number) => text.slice(0, index).split("\n").length;
+  let cursor = 0;
+  let cursorLine = 1;
+  const lineOf = (index: number) => {
+    if (index < cursor) {
+      cursor = 0;
+      cursorLine = 1;
+    }
+    while (cursor < index) {
+      const nl = text.indexOf("\n", cursor);
+      if (nl === -1 || nl >= index) break;
+      cursorLine++;
+      cursor = nl + 1;
+    }
+    cursor = index;
+    return cursorLine;
+  };
   // Comments and strings go to spaces so offsets (and lines) stay; the allow comment is read raw.
   const plain = text
     .replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "))

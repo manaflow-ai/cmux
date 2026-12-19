@@ -23,7 +23,7 @@ default = ["git-cache"]
 git-cache = ["dep:cmux-git-cache"]
 
 [dependencies]
-cmux-cloud-environment.workspace = true
+cmux-cloud-environment = { path = "../cmux-cloud-environment", default-features = false }
 # The machine's git cache (`git_cache.rs`, `cmux host git-cache`).
 cmux-git-cache = { workspace = true, optional = true }
 # The machine.toml idle window (`machine_config::idle`), reported with the activity.

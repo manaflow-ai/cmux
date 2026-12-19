@@ -72,6 +72,7 @@ dependencies = [
  "cmux-presence",
  "cmux-process",
  "cmux-pty",
+ "cmux-redact",
  "cmux-relay",
  "cmux-remote",
  "cmux-remote-protocol",
@@ -1579,9 +1580,11 @@ name = "cmux-app-manifest"
 version = "0.1.0"
 dependencies = [
  "cmux-action-catalog",
+ "cmux-app-manifest",
  "cmux-config",
  "cmux-embed",
  "cmux-wallpaper",
+ "cmux-wallpaper-manifest",
  "hex",
  "jsonschema",
  "regex",
@@ -3147,8 +3150,14 @@ dependencies = [
 name = "cmux-redact"
 version = "0.1.0"
 dependencies = [
- "acpmux",
+ "aho-corasick",
+ "base64 0.22.1",
+ "cmux-embed",
+ "memchr",
+ "regex",
+ "serde",
  "serde_json",
+ "toml 0.8.23",
 ]
 
 [[package]]
@@ -3665,7 +3674,8 @@ dependencies = [
  "cmux-json",
  "cmux-remote",
  "cmux-remote-protocol",
- "cmux-tui-core",
+ "cmux-terminal-host-protocol",
+ "cmux-tui-util",
  "cmux-wg",
  "getrandom 0.3.4",
  "ghostty-vt",
@@ -3694,6 +3704,7 @@ dependencies = [
  "anyhow",
  "cmux-pty",
  "getrandom 0.3.4",
+ "ghostty-vt",
  "serde",
  "socket2",
 ]
@@ -4515,8 +4526,16 @@ dependencies = [
 name = "cmux-wallpaper"
 version = "0.1.0"
 dependencies = [
+ "cmux-wallpaper-manifest",
  "cmux-wallpaper-signature",
  "naga",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-wallpaper-manifest"
+version = "0.1.0"
+dependencies = [
  "serde_json",
 ]
 
