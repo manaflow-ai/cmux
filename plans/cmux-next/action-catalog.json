@@ -89256,7 +89256,7 @@
         "default_aliases" : [
 
         ],
-        "is_palette_visible" : false,
+        "is_palette_visible" : true,
         "palette_family" : "duplicate.remote.newWorkspace",
         "palette_suggestion_rank" : null,
         "palette_tier" : "niche"
@@ -89303,7 +89303,7 @@
           }
         ],
         "mcpExemption" : null,
-        "palette" : "duplicateOfDefault"
+        "palette" : "offered"
       },
       "surfaces" : [
         "palette",

@@ -177,7 +177,9 @@ public final class RegistryPaletteProvider: PaletteProvider {
             let registry = provider.registry
             let descriptor = entry.descriptor
             let actionID = descriptor.id
-            guard descriptor.isPaletteVisible, !provider.hiddenIDs.contains(actionID),
+            guard descriptor.isPaletteVisible,
+                  descriptor.id != "remote.newWorkspace",
+                  !provider.hiddenIDs.contains(actionID),
                   registry.isAvailable(actionID, in: provider.paletteContext(for: descriptor)) else { return .unlisted }
             // An override is decided when its row runs (`PaletteEffect.deferred`), never on open:
             // Rename Tab and Rename Workspace read every tab and workspace, an action page builds

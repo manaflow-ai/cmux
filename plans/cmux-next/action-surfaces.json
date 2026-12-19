@@ -39183,7 +39183,7 @@
       "id" : "remote.newWorkspace",
       "main_menu" : null,
       "mcp" : "offered",
-      "palette" : "duplicateOfDefault",
+      "palette" : "offered",
       "palette_section" : {
         "id" : "category.remote",
         "order" : 111,

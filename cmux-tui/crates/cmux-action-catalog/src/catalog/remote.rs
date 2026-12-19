@@ -183,10 +183,7 @@ pub static ACTIONS: &[Action] = &[
         category: "remote",
         symbol: "plus.rectangle.on.rectangle",
         surfaces: PALETTE | CONTEXT_MENU,
-        // Keep the SSH-specific command for its CLI and machine-row menu callers, while the
-        // palette exposes the canonical workspace verb only (palette.rs marks this as its
-        // duplicate). Searching must not return two rows with the same user-facing action.
-        surface_plan: SurfacePlan { palette: Decision::Exempt("duplicateOfDefault"), cli: Some(Decision::Offered), context_menus: &[Placement::at("sshMachine", "create", 0)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("sshMachine", "create", 0)], ..SurfacePlan::DEFAULT },
         palette_target: Some("machine"),
         palette_target_source: Some("ssh"),
         targets: &["machine"],
