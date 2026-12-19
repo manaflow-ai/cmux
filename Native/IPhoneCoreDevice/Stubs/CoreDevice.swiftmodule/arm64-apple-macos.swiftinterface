@@ -18,7 +18,57 @@ import Swift
   public var deviceInfo: CoreDeviceProtocols.DeviceInfo { get }
   public func connect() async throws
   public func getImplementation<A>(for: CoreDevice.CapabilityStaticMember<A>) async throws -> A.ProtocolType where A : CoreDevice.DeviceCapability
+  public func startMediaStream(with: CoreDevice.DeviceMediaStream.StartRequest) async throws -> CoreDevice.DeviceMediaStream.StartResponse
+  public func stopMediaStream(with: CoreDevice.DeviceMediaStream.StopRequest) async throws -> CoreDevice.DeviceMediaStream.StopResponse
   @objc deinit
+}
+
+// The media-stream request/response types. The real ones live in CoreDeviceUtilities but keep the CoreDevice module
+// name through @_originallyDefinedIn, so we declare them here. Only the few members the raw receiver reads or passes
+// are declared; every one maps to a getter, init or enum-case symbol the installed framework exports.
+public enum CodableValue {
+  case int(Swift.Int)
+  case uint(Swift.UInt)
+  case bool(Swift.Bool)
+  case string(Swift.String)
+  case uuid(Foundation.UUID)
+  case data(Foundation.Data)
+}
+public enum DeviceMediaStream {
+  public enum StreamType {
+    case video
+    case audio
+  }
+  public enum Direction {
+    case input
+    case output
+  }
+  public struct NetworkInfo {
+    public var ipv6Address: Swift.String { get }
+    public var port: Swift.UInt16 { get }
+  }
+  public struct MediaStreamConfig {
+    public var SRTPCipherSuite: Swift.Int { get }
+    public var RxPayloadType: Swift.UInt { get }
+    public var TransportProtocolType: Swift.Int { get }
+  }
+  public struct ConnectionInfo {
+    public var receiver: CoreDevice.DeviceMediaStream.NetworkInfo { get }
+    public var sender: CoreDevice.DeviceMediaStream.NetworkInfo { get }
+    public var streamConfig: CoreDevice.DeviceMediaStream.MediaStreamConfig { get }
+  }
+  public struct StartRequest {
+    public init(timeout: Swift.UInt, type: CoreDevice.DeviceMediaStream.StreamType, direction: CoreDevice.DeviceMediaStream.Direction, negotiatorOffer: Foundation.Data, clientSupportedFeatures: Swift.UInt64, receiverIP: Swift.String?, receiverPort: Swift.UInt16?, options: [Swift.String : CoreDevice.CodableValue])
+  }
+  public struct StartResponse {
+    public var connection: CoreDevice.DeviceMediaStream.ConnectionInfo { get }
+    public var negotiatorAnswer: Foundation.Data { get }
+  }
+  public struct StopRequest {
+    public init(stopAll: Swift.Bool, identifiers: [Swift.UInt32]?)
+  }
+  public struct StopResponse {
+  }
 }
 
 public protocol DeviceCapability {

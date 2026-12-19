@@ -27,7 +27,7 @@ static const char *frameworks[] = {
     "/Library/Developer/PrivateFrameworks/CoreDeviceUtilities.framework/Versions/A/CoreDeviceUtilities",
     COREDEVICE "/Versions/A/Frameworks/CoreDeviceMediaStreamSupport.framework/Versions/A/CoreDeviceMediaStreamSupport",
 };
-#define SHIM_ABI 1
+#define SHIM_ABI 2
 
 typedef char *(*str_fn)(void);
 typedef char *(*open_fn)(const char *);
@@ -37,6 +37,7 @@ typedef char *(*h_fn)(int);
 typedef char *(*touch_fn)(int, double, double, int);
 typedef char *(*button_fn)(int, int, int, int);
 typedef char *(*key_fn)(int, int, int);
+typedef char *(*raw_fn)(int, const char *, int, int);
 typedef double (*diff_fn)(const char *, const char *);
 typedef int (*abi_fn)(void);
 typedef void (*free_fn)(char *);
@@ -44,7 +45,7 @@ typedef void (*close_fn)(int);
 
 static struct {
     abi_fn abi; str_fn list; open_fn open; h_int_fn stream_start; frame_fn frame; h_fn stream_stop;
-    touch_fn touch; button_fn button; key_fn key; diff_fn diff; free_fn free_; close_fn close_;
+    touch_fn touch; button_fn button; key_fn key; raw_fn raw; diff_fn diff; free_fn free_; close_fn close_;
 } shim;
 
 static int g_argc;
@@ -127,7 +128,7 @@ static int load(void) {
     SYM(abi, "iu_cd_abi_version") SYM(list, "iu_cd_list") SYM(open, "iu_cd_open")
     SYM(stream_start, "iu_cd_stream_start") SYM(frame, "iu_cd_stream_frame") SYM(stream_stop, "iu_cd_stream_stop")
     SYM(touch, "iu_cd_touch") SYM(button, "iu_cd_button") SYM(key, "iu_cd_key") SYM(diff, "iu_cd_image_diff")
-    SYM(free_, "iu_cd_free") SYM(close_, "iu_cd_close")
+    SYM(raw, "iu_cd_raw_stream") SYM(free_, "iu_cd_free") SYM(close_, "iu_cd_close")
     if (shim.abi() != SHIM_ABI) {
         printf("{\"step\":\"load\",\"ok\":false,\"error\":\"shim ABI %d, host wants %d\"}\n", shim.abi(), SHIM_ABI);
         return 0;
@@ -233,12 +234,31 @@ static void demo(const char *udid, const char *dir) {
     shim.close_(session);
 }
 
+// raw UDID DIR [dur MS] [frames N]: open the phone, start a mirrored stream the phone sends to our own socket,
+// decode it ourselves (no AVConference, no entitlement), and save N PNG frames with timing.
+static void raw_stream(const char *udid, const char *dir) {
+    int dur = 8000, frames = 10;
+    for (int i = 4; i < g_argc; i++) {
+        if (!strcmp(g_argv[i], "dur") && i + 1 < g_argc) dur = atoi(g_argv[++i]);
+        else if (!strcmp(g_argv[i], "frames") && i + 1 < g_argc) frames = atoi(g_argv[++i]);
+    }
+    mkdir(dir, 0755);
+    char *r = shim.open(udid);
+    int ok = json_ok(r);
+    int session = json_int(r, "session");
+    emit_free("open", r);
+    if (!ok) return;
+    emit_free("rawStream", shim.raw(session, dir, dur, frames));
+    shim.close_(session);
+}
+
 static void *run(void *unused) {
     (void)unused;
     const char *command = g_argc > 1 ? g_argv[1] : "info";
     if (!load()) exit(2);
     if (!strcmp(command, "list")) emit_free("list", shim.list());
     else if (!strcmp(command, "demo") && g_argc > 3) demo(g_argv[2], g_argv[3]);
+    else if (!strcmp(command, "raw") && g_argc > 3) raw_stream(g_argv[2], g_argv[3]);
     fflush(stdout);
     exit(0);
 }

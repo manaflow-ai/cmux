@@ -9,4 +9,5 @@ public struct DeviceInfo {
   public var identifier: Foundation.UUID { get }
   public var name: Swift.String? { get }
   public var udid: Swift.String? { get }
+  public var tunnelIPAddressString: Swift.String? { get }
 }
