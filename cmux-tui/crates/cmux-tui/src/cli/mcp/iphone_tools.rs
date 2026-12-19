@@ -177,7 +177,7 @@ pub(super) static TOOLS: &[IpTool] = &[
     IpTool {
         name: GET_UI_TREE,
         title: "Read a phone's screen elements",
-        description: "The front app's accessibility tree: each element's id, role, label, value and frame in points. Act on an element by its id (element) rather than by pixels when you can. format: outline (default, one line per element) or json.",
+        description: "The front app's accessibility tree: each element's id, role, label, value and frame in points. Only for a phone whose ip_list_phones entry lists `ui`: a phone driven over Bluetooth has no tree, so use ip_screenshot and points. format: outline (default, one line per element) or json.",
         action: Some("phone ui"),
         kind: Kind::Reads,
         properties: || json!({"format": {"type": "string", "enum": ["outline", "json"], "description": "outline (default) or json."}}),
@@ -332,8 +332,10 @@ pub(super) static TOOLS: &[IpTool] = &[
 /// The rules every `ip_*` description carries once (`cmux.docs("ip")` has them as the family's).
 pub(super) const RULES: &str = "cmux iPhone Use, for a real iPhone connected to this Mac (not a \
     simulator; use Computer Use for simulators): see and drive it without taking the person's \
-    focus. Loop: ip_list_phones, then ip_screenshot or \
-    ip_get_ui_tree, act (prefer element ids from the tree), and check the screen after. \
+    focus. First open the phone pane beside you (app_pane_new_phone {device}, it takes no \
+    focus) so the person watches each step there. Loop: ip_list_phones, ip_screenshot, act on points from that screenshot, \
+    and check the screen after; ip_get_ui_tree only when the phone lists `ui` (a phone driven \
+    over Bluetooth has no tree). \
     Coordinates are points from the screen's top-left, as in ip_screenshot's image. Never type a \
     password or a one-time code, and stop before sending a message, paying, buying, deleting or \
     changing an account or security setting that the person did not ask for: say what is left. \

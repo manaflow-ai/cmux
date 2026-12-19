@@ -292,31 +292,30 @@ pub(super) const GUIDES: &[Guide] = &[
         to this Mac (not a simulator; use Computer Use for simulators), without taking the \
         person's focus; in cmux_exec, `ip.<tool>(args)` is `cmux.ip_<tool>(args)`. The loop: \
         ip.list_phones (connected iPhones, ids dev:<udid>; pass one as phone, or none for the \
-        only one connected; with none connected a call is refused with ip.no_iphone), then \
-        ip.screenshot or ip.get_ui_tree, act, and look again. Coordinates are points from the \
-        screen's top-left, the space of ip.screenshot's image (one image pixel per point). Prefer \
-        element ids from the tree: `ip.tap({element: e.id})`; `ip.find(tree, {role: \"Button\", \
-        label: /Wi-Fi/})` finds one (a RegExp matches), `ip.center(e)` is its center. Acting tools: \
-        tap, double_tap, long_press {seconds}, swipe {from_x, from_y, to_x, to_y, seconds}, drag \
-        {hold}, type_text {text} (into the focused field), press_key {key: return|delete|escape|\
-        tab|space|up|down|left|right|home|end, modifiers, repeat}, press_button {button: home|\
-        lock|volume-up|volume-down|siri|app-switch}, open_url {url}, launch_app {bundle_id}, \
-        wait {ms} (scripts have no timers), batch {steps: [{action, ...}]}. \
+        only one connected; with none connected a call is refused with ip.no_iphone). First \
+        open the phone pane beside you with app_pane_new_phone {device} (it opens to the right \
+        of your pane and takes no focus) so the person watches each step there. Then ip.screenshot, act on points from it, and look again. Coordinates are points \
+        from the screen's top-left, the space of ip.screenshot's image (one image pixel per \
+        point). A phone driven over Bluetooth has no accessibility tree: ip.get_ui_tree and \
+        `element` work only when the phone's ip.list_phones entry lists `ui`. Acting tools: \
+        tap {x, y}, double_tap, long_press {seconds}, swipe {from_x, from_y, to_x, to_y, seconds}, \
+        drag {hold}, type_text {text} (into the focused field: tap the field first), press_key \
+        {key: return|delete|escape|tab|space|up|down|left|right|home|end, modifiers, repeat}, \
+        press_button {button: home|lock|volume-up|volume-down|siri|app-switch}, open_url {url}, \
+        launch_app {bundle_id}, wait {ms} (scripts have no timers), batch {steps: [{action, \
+        ...}]}. Taps need AssistiveTouch on the phone; typing does not. \
         In a script an acting call skips its screenshot unless you pass observe: true; return \
         an ip.screenshot result to see the screen. ip.status says which inputs the iPhone takes, whether \
         its Bluetooth driver is ready (cmux drives it as a Bluetooth keyboard and pointer and \
-        sees it over the cable) and what iPhone Use allows; a refused \
+        sees it over the cable, which stays plugged in) and what iPhone Use allows; a refused \
         call (iphone_use_off, phone_never_allowed, approval_denied) is final: tell the person \
         which setting in Settings > iPhone Use would allow it. Never type a \
         password or one-time code; stop before sending, paying, buying, deleting or changing an \
         account or security setting the person did not ask for. \
-        Open Settings and Wi-Fi: `await ip.launch_app({bundle_id: \"com.apple.Preferences\"}); \
-        await ip.wait({ms: 800}); const t = await ip.get_ui_tree({}); const wifi = ip.find(t, \
-        {label: /Wi-Fi/}); await ip.tap({element: wifi.id}); return await ip.screenshot({});` \
-        Scroll until something shows: `for (let i = 0; i < 8; i++) { const t = await \
-        ip.get_ui_tree({}); const row = ip.find(t, {label: /Privacy/}); if (row) return \
-        ip.tap({element: row.id, observe: true}); await ip.swipe({from_x: 200, from_y: 700, \
-        to_x: 200, to_y: 300, seconds: 0.4}); } return {found: false};`",
+        Write a note: `await ip.launch_app({bundle_id: \"com.apple.mobilenotes\"}); await \
+        ip.wait({ms: 800}); return await ip.screenshot({});` then, with points from that image, \
+        `await ip.tap({x: 215, y: 300}); await ip.type_text({text: \"Hello\"}); return await \
+        ip.screenshot({});`",
     },
     Guide {
         topic: "Build on cmux: which primitive to use",

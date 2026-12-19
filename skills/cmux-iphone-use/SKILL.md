@@ -17,7 +17,9 @@ are driven with Computer Use (the `cu_*` tools, the cmux-computer-use skill). No
 forward, no keystroke goes through the Mac's keyboard.
 
 cmux drives the iPhone over Bluetooth, as a keyboard and a pointer the
-iPhone follows with AssistiveTouch, and sees its screen over the cable.
+iPhone follows with AssistiveTouch, and sees its screen over the cable, which
+stays plugged in. A phone driven over Bluetooth has no accessibility tree:
+work from screenshots and tap by points.
 
 ## How to work
 
@@ -27,16 +29,24 @@ iPhone follows with AssistiveTouch, and sees its screen over the cable.
    allows. Pass the id as `phone`
    to every other call; without it cmux uses the only iPhone connected (with
    several, the call asks which). Simulators are never listed.
-2. `ip_get_ui_tree` (elements with ids, roles, labels, values and frames) or
-   `ip_screenshot` (an image one pixel per point; `full: true` for every
-   pixel).
-3. Act on an element id from the tree (`element`), or on points from your
-   latest screenshot (`x`, `y`, from the top-left): `ip_tap`,
-   `ip_double_tap`, `ip_long_press`, `ip_swipe`, `ip_drag`, `ip_type_text`
-   (into the focused field), `ip_press_key` (`return`, `delete`, arrows, with
-   `modifiers`), `ip_press_button` (`home`, `lock`, volume, `siri`),
-   `ip_open_url`, `ip_launch_app` (`bundle_id`).
-4. Check the screen. Called directly, an acting call returns a screenshot
+2. Before the first action, open the phone pane beside you:
+   `app_pane_new_phone` with `device` set to the id (in a script,
+   `cmux.app_pane_new_phone({device})`). It opens to the right of your pane
+   and takes no focus, so the person watches each step there: a banner says
+   an agent is using the phone, with a Stop button, each tap draws a ripple
+   where it landed, and the screen refreshes after every action. Open it
+   once per task; with the pane already showing the phone, skip it.
+3. `ip_screenshot` (an image one pixel per point; `full: true` for every
+   pixel). `ip_get_ui_tree` only when the phone lists `ui` in what it can do;
+   over Bluetooth it does not.
+4. Act on points from your latest screenshot (`x`, `y`, from the top-left):
+   `ip_tap`, `ip_double_tap`, `ip_long_press`, `ip_swipe`, `ip_drag`,
+   `ip_type_text` (into the focused field: tap the field first),
+   `ip_press_key` (`return`, `delete`, arrows, with `modifiers`),
+   `ip_press_button` (`home`, `lock`, volume, `siri`), `ip_open_url`,
+   `ip_launch_app` (`bundle_id`). Taps need AssistiveTouch on the phone;
+   typing and keys do not.
+5. Check the screen. Called directly, an acting call returns a screenshot
    taken a moment after it (`observe: false` skips it). `ip_wait` waits up
    to 10 s.
 
@@ -48,7 +58,9 @@ ask for one. A simulator's id or name passed as `phone` is refused with
 A real phone is driven over Bluetooth, the only driver: the Mac is its
 keyboard and pointer. Leave `driver` out. When `ip_status` shows the
 Bluetooth driver not ready, it names the one step left (plug in and tap
-Trust, allow cmux to use Bluetooth, pair, AssistiveTouch, Developer Mode).
+Trust, allow cmux to use Bluetooth, pair, Developer Mode). AssistiveTouch is
+not checked: if taps do nothing while typing works, ask the person to turn
+on Settings > Accessibility > Touch > AssistiveTouch.
 Tell the person that step; they see the same step in Settings > iPhone Use.
 The phone steps are theirs.
 
@@ -56,22 +68,26 @@ The phone steps are theirs.
 
 ```js
 const phone = (await ip.list_phones({})).devices[0].id;
-await ip.launch_app({phone, bundle_id: "com.apple.Preferences"});
-const tree = await ip.get_ui_tree({phone});
-await ip.tap({phone, element: ip.find(tree, {role: "Button", label: /wi-fi/i}).id});
+await ip.launch_app({phone, bundle_id: "com.apple.mobilenotes"});
+await ip.wait({phone, ms: 800});
 return await ip.screenshot({phone});
+// next call, with points read from that screenshot:
+// await ip.tap({phone, x: 215, y: 300});
+// await ip.type_text({phone, text: "Hello"});
+// return await ip.screenshot({phone});
 ```
 
 - In a script an acting call skips its screenshot unless you pass
-  `observe: true`, and `get_ui_tree` returns the tree as JSON.
-- `ip.find(tree, {role, label, value})` finds an element (a RegExp
-  matches; `ip.findAll` lists, `ip.elements(tree)` flattens, `ip.center(el)`
-  is its middle point).
+  `observe: true`.
+- On a phone that lists `ui`, `get_ui_tree` returns the tree as JSON and
+  `ip.find(tree, {role, label, value})` finds an element (a RegExp matches;
+  `ip.findAll` lists, `ip.elements(tree)` flattens, `ip.center(el)` is its
+  middle point).
 - Only the screenshots your script returns reach you as images.
 - A refused call throws; its error has the code (below).
 
 When the steps are fixed, `ip_batch` runs up to 50 of them on one iPhone
-(`{"action": "tap", "element": "e1"}`, `{"action": "wait", "ms": 300}`, ...)
+(`{"action": "tap", "x": 215, "y": 300}`, `{"action": "wait", "ms": 300}`, ...)
 and returns one screenshot at the end. The first failing step stops it; later
 steps are `not_run`.
 

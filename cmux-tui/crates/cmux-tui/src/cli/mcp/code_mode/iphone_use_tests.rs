@@ -38,3 +38,20 @@ fn family_docs_answer_only_the_familys_words() {
     assert_eq!(answer["tools"][0]["description"], "Tap.");
     assert_eq!(answer["rules"], RULES);
 }
+
+/// A phone driven over Bluetooth reads no tree, but the rules, the script note and the guide sent
+/// agents to `ip_get_ui_tree` first and to element ids (iphone-use-preview15, 2026-12-18): they now
+/// work from screenshots and points, and open the phone tab so the person watches.
+#[test]
+fn the_guidance_works_from_screenshots_and_shows_the_phone_tab() {
+    let guide: String = crate::cli::docs::guides(FAMILY).iter().map(|guide| guide.text).collect();
+    for text in [RULES, NOTE, guide.as_str()] {
+        assert!(!text.contains("prefer element ids"), "{text}");
+        assert!(!text.contains("ip.tap({element"), "{text}");
+        assert!(!text.contains("ip.get_ui_tree({})"), "{text}");
+    }
+    for text in [RULES, guide.as_str()] {
+        assert!(text.contains("app_pane_new_phone"), "{text}");
+        assert!(text.contains("over Bluetooth has no"), "{text}");
+    }
+}
