@@ -3,7 +3,7 @@
 // added to a file fails the check. Which files a change checks: check-compiler-bails.test.ts.
 import { expect, test } from "bun:test";
 import path from "node:path";
-import { compareToBaseline, findBails } from "../scripts/check-compiler-bails.mjs";
+import { compareToBaseline, findBails, findBailsBatch, shouldSkipBailCheck } from "../scripts/check-compiler-bails.mjs";
 import { compilerSkips } from "../scripts/reactCompilerSkips.mjs";
 
 const file = path.resolve(import.meta.dir, "../src/agent-session/acpmux/Canary.tsx");
@@ -100,4 +100,33 @@ test("a skip added to a file fails the check, by either route", () => {
     expect(compareToBaseline(found, baseline, () => true).grew).toHaveLength(1);
   }
   expect(compareToBaseline(new Map([[relative, findBails(file, clean)]]), baseline, () => true).grew).toEqual([]);
+});
+
+test("shouldSkipBailCheck skips pure non-JSX .ts files without React signals and keeps JSX/hook files", () => {
+  expect(shouldSkipBailCheck("/src/pure.ts", "export const add = (a: number, b: number) => a + b;")).toBe(true);
+  expect(shouldSkipBailCheck("/src/Canary.tsx", "export const x = 1;")).toBe(false);
+  expect(shouldSkipBailCheck("/src/hook.ts", "export function useLabel(x: string) { return x; }")).toBe(false);
+  expect(shouldSkipBailCheck("/src/opt.ts", "export function f() { \x27use no memo\x27; return 1; }")).toBe(false);
+});
+
+test("findBailsBatch worker-pool execution matches single-threaded findBails exactly", async () => {
+  const skipped = clean.replace("{\n", '{\n  "use no memo";\n');
+  const errFn = clean.replace("  return", "  try {\n  } finally {\n  }\n  return");
+  const baseDir = path.dirname(file);
+  const items = [
+    { file: path.join(baseDir, "Pure.ts"), source: "export const n = 42;" },
+    { file: path.join(baseDir, "Clean1.tsx"), source: clean },
+    { file: path.join(baseDir, "Skip1.tsx"), source: skipped },
+    { file: path.join(baseDir, "Err1.tsx"), source: errFn },
+    { file: path.join(baseDir, "Skip2.tsx"), source: skipped },
+    { file: path.join(baseDir, "Err2.tsx"), source: errFn },
+    { file: path.join(baseDir, "Clean2.tsx"), source: clean },
+  ];
+  const single = await findBailsBatch(items, { workers: 1 });
+  const parallel = await findBailsBatch(items, { workers: 3 });
+  expect(parallel).toEqual(single);
+  expect(parallel[0]).toEqual([]);
+  expect(parallel[1]).toEqual([]);
+  expect(parallel[2]).toHaveLength(1);
+  expect(parallel[3]).toHaveLength(1);
 });

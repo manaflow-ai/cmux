@@ -1,7 +1,9 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { transformSync, traverse } from "@babel/core";
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { cleanFiles } from "./clean-files.mjs";
 import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
 
@@ -32,13 +34,38 @@ import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
  *
  * Scope: every source file under webviews/src. Under the fast gates (CMUX_WEB_LINT_CHANGED_FILES, as
  * check-compiler-bails.mjs reads it) only the change's own files: each file's findings depend on its
- * source, this script, reactCompiler.mjs and the compiler's version alone. A full run compiles every
- * file (about 2 min); the feat-cmux-next push's web lint runs it.
+ * source, this script, reactCompiler.mjs and the compiler's version alone. A full run checks every
+ * candidate file in parallel across worker threads; the feat-cmux-next push's web lint runs it.
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const scope = path.join(root, "src");
 const ALLOW = /stable-ref-read:\s*\S/;
+
+// `stableBindings` only tracks bindings initialized from `useState` or `useMemo`. Any file whose
+// source contains neither identifier is guaranteed to produce zero findings without invoking Babel.
+export const STABLE_BINDING_HINT = /\b(?:useState|useMemo)\b/;
+
+/**
+ * Whether `source` can skip Babel compilation without changing `findStableRefReads` output.
+ * @param {string} source
+ */
+export function shouldSkipStableRefCheck(source) {
+  return !STABLE_BINDING_HINT.test(source);
+}
+
+/** @type {{ transformSync: Function, traverse: Function, pluginItem: unknown } | null} */
+let babelRuntime = null;
+function getBabelRuntime() {
+  if (babelRuntime) return babelRuntime;
+  const req = createRequire(import.meta.url);
+  const babel = req("@babel/core");
+  const compilerMod = req("babel-plugin-react-compiler");
+  const compilerPlugin = compilerMod.default ?? compilerMod;
+  const pluginItem = babel.createConfigItem([compilerPlugin, { target: REACT_COMPILER_TARGET }], { type: "plugin" });
+  babelRuntime = { transformSync: babel.transformSync, traverse: babel.traverse, pluginItem };
+  return babelRuntime;
+}
 
 /** @param {string} name */
 const isComponentOrHook = (name) => /^[A-Z]/.test(name) || /^use[A-Z0-9]/.test(name);
@@ -103,6 +130,8 @@ function allowed(source, line) {
  * @returns {string[]}
  */
 export function findStableRefReads(file, source) {
+  if (shouldSkipStableRefCheck(source)) return [];
+  const { transformSync, traverse, pluginItem } = getBabelRuntime();
   const compiled = transformSync(source, {
     filename: file,
     babelrc: false,
@@ -110,7 +139,7 @@ export function findStableRefReads(file, source) {
     ast: true,
     code: false,
     parserOpts: { plugins: ["typescript", "jsx"] },
-    plugins: [["babel-plugin-react-compiler", { target: REACT_COMPILER_TARGET }]],
+    plugins: [pluginItem],
   });
   const ast = compiled?.ast;
   if (!ast) return [];
@@ -204,6 +233,117 @@ function sourceLine(source, line, text) {
   return at >= 0 ? at + 1 : (line ?? 0);
 }
 
+/** @param {number | undefined} workersOption */
+function resolveWorkerCount(workersOption) {
+  if (typeof workersOption === "number" && Number.isFinite(workersOption)) {
+    return Math.max(1, Math.floor(workersOption));
+  }
+  const envRaw = process.env.CMUX_REACT_COMPILER_WORKERS;
+  if (envRaw !== undefined && envRaw !== "") {
+    const parsed = Number.parseInt(envRaw, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) return parsed;
+  }
+  const parallelism = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
+  return Math.max(1, Math.min(parallelism, 4));
+}
+
+if (!isMainThread && workerData?.stableRefWorker && parentPort) {
+  parentPort.on("message", ({ seq, file, source }) => {
+    try {
+      const findings = findStableRefReads(file, source);
+      parentPort.postMessage({ seq, findings });
+    } catch (err) {
+      parentPort.postMessage({
+        seq,
+        error: { message: err?.message ?? String(err), stack: err?.stack },
+      });
+    }
+  });
+}
+
+/**
+ * Runs `findStableRefReads` over a batch of `{ file, source }` items, fast-skipping files without
+ * `useState`/`useMemo` and using worker threads when enough candidates warrant parallelism.
+ * @param {Array<{ file: string, source: string }>} items
+ * @param {{ workers?: number }} [options]
+ * @returns {Promise<string[][]>}
+ */
+export async function findStableRefReadsBatch(items, { workers } = {}) {
+  /** @type {string[][]} */
+  const results = Array.from({ length: items.length }, () => []);
+  /** @type {Array<{ index: number, file: string, source: string }>} */
+  const candidates = [];
+  for (let index = 0; index < items.length; index += 1) {
+    const { file, source } = items[index];
+    if (!shouldSkipStableRefCheck(source)) candidates.push({ index, file, source });
+  }
+  if (!candidates.length) return results;
+
+  const maxWorkers = Math.min(resolveWorkerCount(workers), candidates.length);
+  if (maxWorkers <= 1 || candidates.length <= 4) {
+    for (const item of candidates) results[item.index] = findStableRefReads(item.file, item.source);
+    return results;
+  }
+
+  let next = 0;
+  /** @type {Worker[]} */
+  const spawned = [];
+  const workerFile = fileURLToPath(import.meta.url);
+  try {
+    await Promise.all(
+      Array.from({ length: maxWorkers }, () => {
+        const worker = new Worker(workerFile, { workerData: { stableRefWorker: true } });
+        spawned.push(worker);
+        return new Promise((resolve, reject) => {
+          /** @type {{ index: number, file: string, source: string } | null} */
+          let current = null;
+          let seq = 0;
+          const dispatchNext = () => {
+            if (next >= candidates.length) {
+              current = null;
+              resolve(undefined);
+              return;
+            }
+            current = candidates[next];
+            next += 1;
+            worker.postMessage({ seq: ++seq, file: current.file, source: current.source });
+          };
+          worker.on("message", (msg) => {
+            if (!current) return;
+            if (msg.error) {
+              const err = new Error(msg.error.message);
+              if (msg.error.stack) err.stack = msg.error.stack;
+              reject(err);
+              return;
+            }
+            results[current.index] = msg.findings;
+            dispatchNext();
+          });
+          worker.on("error", (err) => {
+            if (current) {
+              try {
+                results[current.index] = findStableRefReads(current.file, current.source);
+                resolve(undefined);
+              } catch (fallbackErr) {
+                reject(fallbackErr);
+              }
+            } else {
+              reject(err);
+            }
+          });
+          worker.on("exit", (code) => {
+            if (current) reject(new Error(`check-stable-ref-reads worker exited with code ${code}`));
+          });
+          dispatchNext();
+        });
+      }),
+    );
+  } finally {
+    await Promise.all(spawned.map((worker) => worker.terminate().catch(() => {})));
+  }
+  return results;
+}
+
 /** The files (relative to webviews/) every file's findings depend on: a change to one checks every file. */
 const GLOBAL_INPUTS = [
   "scripts/check-stable-ref-reads.mjs",
@@ -234,7 +374,7 @@ function isSource(name) {
   return /\.[jt]sx?$/.test(name) && !name.endsWith(".d.ts") && !/[._](?:test|spec)\.[jt]sx?$/.test(name);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainThread && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   /** @type {string[]} */
   const found = [];
   const named = process.argv.slice(2).filter((arg) => !arg.startsWith("-"));
@@ -242,6 +382,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // Frozen install pins Babel and the compiler. Babel reads no project config.
   // Explicit lists and the separate comparison checkout always run directly.
   const receipt = process.env.CMUX_STABLE_REF_RECEIPT;
+  const shadow = process.env.CMUX_WEB_RULE_SHADOW !== "false";
   const cache =
     !only && receipt && root === path.join(process.env.GITHUB_WORKSPACE ?? "", "webviews")
       ? cleanFiles(
@@ -256,29 +397,46 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
             REACT_COMPILER_TARGET,
             ...GLOBAL_INPUTS.map((file) => readFileSync(path.join(root, file), "utf8")),
           ],
-          process.env.CMUX_WEB_RULE_SHADOW !== "false",
+          shadow,
         )
       : null;
+
+  /** @type {Array<{ rel: string, file: string, source: string }>} */
+  const files = [];
   /** @param {string} directory */
-  function scan(directory) {
+  function collect(directory) {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name);
-      if (entry.isDirectory()) scan(file);
+      if (entry.isDirectory()) collect(file);
       else if (isSource(entry.name)) {
-        const source = readFileSync(file, "utf8");
-        const check = () => findStableRefReads(file, source);
-        found.push(...(cache ? cache.run(path.relative(root, file), source, check) : check()));
+        files.push({ rel: path.relative(root, file), file, source: readFileSync(file, "utf8") });
       }
     }
   }
+
   if (only) {
     for (const file of only) {
       const full = path.resolve(named.length ? process.cwd() : root, file);
-      if (existsSync(full)) found.push(...findStableRefReads(full, readFileSync(full, "utf8")));
+      if (existsSync(full))
+        files.push({ rel: path.relative(root, full), file: full, source: readFileSync(full, "utf8") });
     }
+    const batch = await findStableRefReadsBatch(files);
+    for (const findings of batch) found.push(...findings);
     console.log(`check-stable-ref-reads: ${only.length} file(s) checked (the change's own)`);
   } else {
-    scan(scope);
+    collect(scope);
+    if (!cache || shadow) {
+      const batch = await findStableRefReadsBatch(files);
+      for (let index = 0; index < files.length; index += 1) {
+        const item = files[index];
+        const findings = cache ? cache.run(item.rel, item.source, () => batch[index]) : batch[index];
+        found.push(...findings);
+      }
+    } else {
+      for (const item of files) {
+        found.push(...cache.run(item.rel, item.source, () => findStableRefReads(item.file, item.source)));
+      }
+    }
     cache?.finish();
   }
   if (found.length) {

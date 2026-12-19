@@ -1,7 +1,9 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { transformSync } from "@babel/core";
+import { Worker } from "node:worker_threads";
 import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
 import { compilerSkips } from "./reactCompilerSkips.mjs";
 import { shrinkVerdict } from "./ratchet-shrink.mjs";
@@ -33,6 +35,79 @@ const baselinePath = path.join(root, "scripts/compiler-bails-baseline.tsv");
 const HEADER =
   "# Functions the React Compiler skips, per file, from before the rule (scripts/check-compiler-bails.mjs). Only moves down.\n";
 
+// In React Compiler's default `infer` compilation mode, a non-JSX `.ts`/`.js` file can only be
+// compiled or emit skip diagnostics if it defines/calls a hook, calls React element/wrapper
+// factories, or contains a compiler directive.
+const NON_JSX_REACT_FILTER =
+  /\buse[A-Z0-9]|\buse\s*\(|\b(?:createElement|jsxs?|memo|forwardRef)\b|['"]use (?:no )?(?:memo|forget)/;
+
+/**
+ * Whether `file` cannot produce React Compiler bails and can skip Babel without changing results.
+ * @param {string} file
+ * @param {string} source
+ */
+export function shouldSkipBailCheck(file, source) {
+  return !/\.[jt]sx$/.test(file) && !NON_JSX_REACT_FILTER.test(source);
+}
+
+/** @type {{ run: (file: string, source: string) => import("./reactCompilerSkips.mjs").CompilerEvent[] } | null} */
+let inProcessRunner = null;
+function getInProcessRunner() {
+  if (inProcessRunner) return inProcessRunner;
+  const req = createRequire(import.meta.url);
+  const babel = req("@babel/core");
+  const compilerMod = req("babel-plugin-react-compiler");
+  const compilerPlugin = compilerMod.default ?? compilerMod;
+  /** @type {import("./reactCompilerSkips.mjs").CompilerEvent[] | null} */
+  let activeEvents = null;
+  const pluginItem = babel.createConfigItem(
+    [
+      compilerPlugin,
+      {
+        target: REACT_COMPILER_TARGET,
+        logger: {
+          logEvent(_filename, event) {
+            if (activeEvents) activeEvents.push(event);
+          },
+        },
+      },
+    ],
+    { type: "plugin" },
+  );
+  inProcessRunner = {
+    run(file, source) {
+      /** @type {import("./reactCompilerSkips.mjs").CompilerEvent[]} */
+      const events = [];
+      const previous = activeEvents;
+      activeEvents = events;
+      try {
+        babel.transformSync(source, {
+          filename: file,
+          babelrc: false,
+          configFile: false,
+          code: false,
+          parserOpts: { plugins: ["typescript", "jsx"] },
+          plugins: [pluginItem],
+        });
+      } finally {
+        activeEvents = previous;
+      }
+      return events;
+    },
+  };
+  return inProcessRunner;
+}
+
+/**
+ * Format `events` collected from the compiler logger into `file:line reason` strings.
+ * @param {string} file
+ * @param {import("./reactCompilerSkips.mjs").CompilerEvent[]} events
+ * @returns {string[]}
+ */
+function formatSkips(file, events) {
+  return compilerSkips(events).map((skip) => `${path.relative(root, file)}:${skip.line} ${skip.reason.slice(0, 120)}`);
+}
+
 /**
  * Each skipped function in `source` as `file:line reason`, one per function (reactCompilerSkips.mjs: a
  * compile error, a pipeline error or a `"use no memo"` opt-out).
@@ -41,21 +116,204 @@ const HEADER =
  * @returns {string[]}
  */
 export function findBails(file, source) {
-  /** @type {import("./reactCompilerSkips.mjs").CompilerEvent[]} */
+  if (shouldSkipBailCheck(file, source)) return [];
+  return formatSkips(file, getInProcessRunner().run(file, source));
+}
+
+const WORKER_SCRIPT = String.raw`"use strict";
+const { parentPort, workerData } = require("node:worker_threads");
+const babel = require(workerData.babelPath);
+const compilerMod = require(workerData.compilerPath);
+const compilerPlugin = compilerMod.default ?? compilerMod;
+const SKIP_KINDS = new Set(["CompileError", "CompileSkip", "PipelineError"]);
+const copyLoc = (loc) =>
+  loc && typeof loc === "object"
+    ? {
+        start: loc.start ? { line: loc.start.line } : null,
+        end: loc.end ? { line: loc.end.line } : null,
+      }
+    : null;
+const serializeEvent = (event) => {
+  if (event.kind === "CompileSuccess") {
+    return event.fnLoc ? { kind: "CompileSuccess", fnLoc: copyLoc(event.fnLoc), fnName: event.fnName ?? null } : null;
+  }
+  if (!SKIP_KINDS.has(event.kind)) return null;
+  const detail = event.detail && typeof event.detail === "object" ? event.detail : null;
+  const options = detail && detail.options && typeof detail.options === "object" ? detail.options : null;
+  const firstDetailLoc = Array.isArray(detail?.details) ? copyLoc(detail.details[0]?.loc) : null;
+  const firstOptDetailLoc = Array.isArray(options?.details) ? copyLoc(options.details[0]?.loc) : null;
+  return {
+    kind: event.kind,
+    fnLoc: copyLoc(event.fnLoc),
+    fnName: event.fnName ?? null,
+    reason: event.reason !== undefined ? String(event.reason) : undefined,
+    loc: copyLoc(event.loc),
+    data: event.data !== undefined ? String(event.data) : undefined,
+    detail: detail
+      ? {
+          reason: detail.reason !== undefined ? String(detail.reason) : undefined,
+          loc: copyLoc(detail.loc),
+          details: firstDetailLoc ? [{ loc: firstDetailLoc }] : undefined,
+          options: options
+            ? {
+                reason: options.reason !== undefined ? String(options.reason) : undefined,
+                loc: copyLoc(options.loc),
+                details: firstOptDetailLoc ? [{ loc: firstOptDetailLoc }] : undefined,
+              }
+            : undefined,
+        }
+      : undefined,
+  };
+};
+let activeEvents = null;
+const pluginItem = babel.createConfigItem(
+  [
+    compilerPlugin,
+    {
+      target: workerData.target,
+      logger: {
+        logEvent(_filename, event) {
+          if (!activeEvents) return;
+          const kept = serializeEvent(event);
+          if (kept) activeEvents.push(kept);
+        },
+      },
+    },
+  ],
+  { type: "plugin" },
+);
+parentPort.on("message", ({ seq, file, source }) => {
   const events = [];
-  transformSync(source, {
-    filename: file,
-    babelrc: false,
-    configFile: false,
-    parserOpts: { plugins: ["typescript", "jsx"] },
-    plugins: [
-      [
-        "babel-plugin-react-compiler",
-        { target: REACT_COMPILER_TARGET, logger: { logEvent: (_, event) => events.push(event) } },
-      ],
-    ],
-  });
-  return compilerSkips(events).map((skip) => `${path.relative(root, file)}:${skip.line} ${skip.reason.slice(0, 120)}`);
+  activeEvents = events;
+  try {
+    babel.transformSync(source, {
+      filename: file,
+      babelrc: false,
+      configFile: false,
+      code: false,
+      parserOpts: { plugins: ["typescript", "jsx"] },
+      plugins: [pluginItem],
+    });
+    parentPort.postMessage({ seq, events });
+  } catch (err) {
+    parentPort.postMessage({
+      seq,
+      error: { message: err?.message ?? String(err), stack: err?.stack, isBabelError: true },
+    });
+  } finally {
+    activeEvents = null;
+  }
+});
+`;
+
+/** @param {number | undefined} workersOption */
+function resolveWorkerCount(workersOption) {
+  if (typeof workersOption === "number" && Number.isFinite(workersOption)) {
+    return Math.max(1, Math.floor(workersOption));
+  }
+  const envRaw = process.env.CMUX_REACT_COMPILER_WORKERS;
+  if (envRaw !== undefined && envRaw !== "") {
+    const parsed = Number.parseInt(envRaw, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) return parsed;
+  }
+  const parallelism = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
+  return Math.max(1, Math.min(parallelism, 4));
+}
+
+/**
+ * Runs `findBails` over a batch of `{ file, source }` items, fast-skipping non-JSX files without
+ * React signals and using a worker-thread pool when the candidate count warrants parallelism.
+ * @param {Array<{ file: string, source: string }>} items
+ * @param {{ workers?: number }} [options]
+ * @returns {Promise<string[][]>}
+ */
+export async function findBailsBatch(items, { workers } = {}) {
+  /** @type {string[][]} */
+  const results = Array.from({ length: items.length }, () => []);
+  /** @type {Array<{ index: number, file: string, source: string }>} */
+  const candidates = [];
+  for (let index = 0; index < items.length; index += 1) {
+    const { file, source } = items[index];
+    if (!shouldSkipBailCheck(file, source)) candidates.push({ index, file, source });
+  }
+  if (!candidates.length) return results;
+
+  const maxWorkers = Math.min(resolveWorkerCount(workers), candidates.length);
+  if (maxWorkers <= 1 || candidates.length <= 4) {
+    for (const item of candidates) results[item.index] = findBails(item.file, item.source);
+    return results;
+  }
+
+  const req = createRequire(import.meta.url);
+  let babelPath;
+  let compilerPath;
+  try {
+    babelPath = req.resolve("@babel/core");
+    compilerPath = req.resolve("babel-plugin-react-compiler");
+  } catch {
+    for (const item of candidates) results[item.index] = findBails(item.file, item.source);
+    return results;
+  }
+
+  let next = 0;
+  /** @type {Worker[]} */
+  const spawned = [];
+  try {
+    await Promise.all(
+      Array.from({ length: maxWorkers }, () => {
+        const worker = new Worker(WORKER_SCRIPT, {
+          eval: true,
+          workerData: { babelPath, compilerPath, target: REACT_COMPILER_TARGET },
+        });
+        spawned.push(worker);
+        return new Promise((resolve, reject) => {
+          /** @type {{ index: number, file: string, source: string } | null} */
+          let current = null;
+          let seq = 0;
+          const dispatchNext = () => {
+            if (next >= candidates.length) {
+              current = null;
+              resolve(undefined);
+              return;
+            }
+            current = candidates[next];
+            next += 1;
+            worker.postMessage({ seq: ++seq, file: current.file, source: current.source });
+          };
+          worker.on("message", (msg) => {
+            if (!current) return;
+            if (msg.error) {
+              const err = new Error(msg.error.message);
+              if (msg.error.stack) err.stack = msg.error.stack;
+              reject(err);
+              return;
+            }
+            results[current.index] = formatSkips(current.file, msg.events);
+            dispatchNext();
+          });
+          worker.on("error", (err) => {
+            if (current) {
+              try {
+                results[current.index] = findBails(current.file, current.source);
+                resolve(undefined);
+              } catch (fallbackErr) {
+                reject(fallbackErr);
+              }
+            } else {
+              reject(err);
+            }
+          });
+          worker.on("exit", (code) => {
+            if (current) reject(new Error(`check-compiler-bails worker exited with code ${code}`));
+          });
+          dispatchNext();
+        });
+      }),
+    );
+  } finally {
+    await Promise.all(spawned.map((worker) => worker.terminate().catch(() => {})));
+  }
+  return results;
 }
 
 /** @returns {Map<string, number>} */
@@ -138,29 +396,35 @@ export function changedSources(list) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  /** @type {Map<string, string[]>} */
-  const found = new Map();
+  /** @type {Array<{ rel: string, file: string, source: string }>} */
+  const files = [];
   /** @param {string} directory */
-  function scan(directory) {
+  function collect(directory) {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name);
-      if (entry.isDirectory()) scan(file);
+      if (entry.isDirectory()) collect(file);
       else if (isSource(entry.name)) {
-        const bails = findBails(file, readFileSync(file, "utf8"));
-        if (bails.length) found.set(path.relative(root, file), bails);
+        files.push({ rel: path.relative(root, file), file, source: readFileSync(file, "utf8") });
       }
     }
   }
   const updating = process.argv.includes("--update-baseline");
   const only = updating ? null : changedSources(process.env.CMUX_WEB_LINT_CHANGED_FILES);
   if (only) {
-    for (const file of only) {
-      if (existsSync(path.join(root, file)) && isSource(path.basename(file))) {
-        const bails = findBails(path.join(root, file), readFileSync(path.join(root, file), "utf8"));
-        if (bails.length) found.set(file, bails);
+    for (const rel of only) {
+      const full = path.join(root, rel);
+      if (existsSync(full) && isSource(path.basename(rel))) {
+        files.push({ rel, file: full, source: readFileSync(full, "utf8") });
       }
     }
-  } else scan(scope);
+  } else collect(scope);
+
+  /** @type {Map<string, string[]>} */
+  const found = new Map();
+  const batch = await findBailsBatch(files);
+  for (let index = 0; index < files.length; index += 1) {
+    if (batch[index].length) found.set(files[index].rel, batch[index]);
+  }
   const counts = new Map([...found].map(([file, bails]) => [file, bails.length]));
   const baseline = only ? new Map([...readBaseline()].filter(([file]) => only.includes(file))) : readBaseline();
   const { grew, shrank } = compareToBaseline(found, baseline, (file) => existsSync(path.join(root, file)));
