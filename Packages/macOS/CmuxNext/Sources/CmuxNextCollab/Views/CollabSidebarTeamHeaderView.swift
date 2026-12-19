@@ -55,6 +55,7 @@ public final class CollabSidebarTeamHeaderView: NSView {
         teamNameLabel.font = Typography.body
         teamNameLabel.lineBreakMode = .byTruncatingTail
         teamNameLabel.maximumNumberOfLines = 1
+        teamNameLabel.usesSingleLineMode = true
         switcherRow.addSubview(teamNameLabel)
 
         chevronView.image = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)
@@ -65,6 +66,7 @@ public final class CollabSidebarTeamHeaderView: NSView {
         presenceSummary.font = Typography.captionDigits
         presenceSummary.lineBreakMode = .byClipping
         presenceSummary.maximumNumberOfLines = 1
+        presenceSummary.usesSingleLineMode = true
         switcherRow.addSubview(presenceSummary)
 
         shareButton.toolTip = CollabStrings.shareRemoteWorkspace
@@ -210,20 +212,22 @@ public final class CollabSidebarTeamHeaderView: NSView {
         let chevronW: CGFloat = 10
         let showsPresence = !presenceSummary.stringValue.isEmpty && b.width >= 255
         presenceSummary.isHidden = !showsPresence
-        let presenceW: CGFloat = showsPresence ? ceil(presenceSummary.intrinsicContentSize.width) : 0
+        let presenceSize = presenceSummary.sizeThatFits(NSSize(width: CGFloat.greatestFiniteMagnitude, height: rowH))
+        let presenceW: CGFloat = showsPresence ? ceil(presenceSize.width) + 2 : 0
 
         var rightX = rowW - Metrics.space1
         if showsPresence {
-            let ph = ceil(presenceSummary.intrinsicContentSize.height)
+            let ph = ceil(presenceSize.height)
             presenceSummary.frame = NSRect(x: rightX - presenceW, y: (rowH - ph) / 2, width: presenceW, height: ph)
             rightX = presenceSummary.frame.minX - Metrics.space1
         }
 
         let nameX = monogramCircle.frame.maxX + Metrics.space1 + 2
         let maxNameW = max(24, rightX - nameX - chevronW - Metrics.space1)
-        let naturalNameW = ceil(teamNameLabel.intrinsicContentSize.width)
+        let nameSize = teamNameLabel.sizeThatFits(NSSize(width: CGFloat.greatestFiniteMagnitude, height: rowH))
+        let naturalNameW = ceil(nameSize.width) + 2
         let nameW = min(maxNameW, naturalNameW)
-        let nameH = ceil(teamNameLabel.intrinsicContentSize.height)
+        let nameH = ceil(nameSize.height)
         teamNameLabel.frame = NSRect(x: nameX, y: (rowH - nameH) / 2, width: nameW, height: nameH)
         chevronView.frame = NSRect(x: teamNameLabel.frame.maxX + 3, y: (rowH - 11) / 2, width: chevronW, height: 11)
 

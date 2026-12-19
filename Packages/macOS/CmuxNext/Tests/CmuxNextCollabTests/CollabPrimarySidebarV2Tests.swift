@@ -1,5 +1,6 @@
+import AppKit
 import CmuxNextCollab
-import CmuxNextSidebar
+@testable import CmuxNextSidebar
 import Foundation
 import Testing
 
@@ -188,5 +189,56 @@ struct CollabPrimarySidebarV2Tests {
         #expect(CollabSidebarIDs.parseGroup(CollabSidebarIDs.channelGroupID(workspaceID: "w1", channelID: "c1")) == .channel(workspaceID: "w1", channelID: "c1"))
         #expect(CollabSidebarIDs.parseItem(CollabSidebarIDs.threadItemID(workspaceID: "w1", channelID: "c1", threadID: "t1")) == .thread(workspaceID: "w1", channelID: "c1", threadID: "t1"))
         #expect(CollabSidebarIDs.parseItem(CollabSidebarIDs.linkedWorkspaceItemID(ownerWorkspaceID: "w1", channelID: "c1", remoteWorkspaceID: "w2")) == .linkedWorkspace(ownerWorkspaceID: "w1", channelID: "c1", remoteWorkspaceID: "w2"))
+    }
+
+    @MainActor
+    @Test("Selectable project channels never draw opaque block cards and Team Header fits full team name at wide widths")
+    func selectableChannelsSkipOpaqueBlocksAndTeamHeaderFitsName() {
+        var state = CollabState(isEnabled: true, sidebarVariant: .integrated)
+        state.teams = [CollabTeam(id: "team_manaflow", name: "Manaflow Core", unreadCount: 3)]
+        state.selectedTeamID = "team_manaflow"
+        let ws = CollabSharedWorkspace(id: "remote_ws_01", remoteWorkspaceID: "remote_ws_01", displayName: "Staging", role: .owner, memberEpoch: 1)
+        state.sharedWorkspaces = [ws]
+        let chOpen = CollabChannel(
+            id: "chan_platform",
+            workspaceID: ws.id,
+            name: "platform",
+            kind: .project,
+            linkedWorkspaceIDs: [ws.id],
+            threads: [CollabThreadSummary(id: "thr_1", channelID: "chan_platform", title: "Worker migration", unreadCount: 1)],
+            unreadCount: 1
+        )
+        let chClosed = CollabChannel(id: "chan_release", workspaceID: ws.id, name: "release-ops", kind: .project, unreadCount: 2)
+        state.channelsByWorkspace[ws.id] = [chOpen, chClosed]
+        state.expandedChannelKeys = [CollabChannelKey(workspaceID: ws.id, channelID: chOpen.id)]
+
+        let projected = CollabSidebarProjection.project(state: state, isShowingCollabPage: true)
+        let layout = SidebarLayout.make(sections: projected.sections, metrics: .standard)
+        var groups: [GroupID: SidebarGroup] = [:]
+        for section in projected.sections {
+            for node in section.nodes {
+                if case let .group(group) = node { groups[group.id] = group }
+            }
+        }
+        let lines = SidebarGroupLine.lines(layout.rows, colors: groups, blocks: true, style: .auto) { row in
+            CGRect(x: 8, y: row.y, width: 260, height: row.height)
+        }
+        // Only the expanded channel gets a slim vertical rail; collapsed channel gets no block or line at all.
+        #expect(lines.count == 1)
+        #expect(lines[0].group == CollabSidebarIDs.channelGroupID(workspaceID: ws.id, channelID: chOpen.id))
+        #expect(lines[0].isBlock == false)
+        #expect(lines[0].frame.width < 8)
+
+        // Team switcher header lays out "Manaflow Core" without premature truncation at 320pt.
+        let header = CollabSidebarTeamHeaderView(frame: NSRect(x: 0, y: 0, width: 320, height: 32))
+        header.update(state: state)
+        header.layoutSubtreeIfNeeded()
+        #expect(header.fittingSize.height == 32)
+        let nameField = header.subviews.flatMap(\.subviews).compactMap { $0 as? NSTextField }.first { $0.stringValue == "Manaflow Core" }
+        #expect(nameField != nil)
+        if let nameField {
+            let needed = ceil(nameField.sizeThatFits(NSSize(width: CGFloat.greatestFiniteMagnitude, height: 26)).width)
+            #expect(nameField.frame.width >= needed)
+        }
     }
 }

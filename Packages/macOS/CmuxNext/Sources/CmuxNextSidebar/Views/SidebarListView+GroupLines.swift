@@ -77,7 +77,8 @@ extension SidebarListViewComponents {
         return lines.map { line in
             var line = line
             if groups[line.group]?.isSelectableRow == true {
-                line.background = .tree
+                line.isBlock = false
+                line.background = background == .card ? .auto : background
                 line.color = .none
                 return line
             }
@@ -272,7 +273,8 @@ extension SidebarGroupLine {
             return CGRect(x: railX(head, layout), y: top, width: width, height: bottom - top)
         }
         return soleLines + headers.compactMap { id, header in
-            if cards || (blocks && tint(id, last[id] ?? header).isNone) {
+            let isSelectable = colors[id]?.isSelectableRow == true
+            if !isSelectable, cards || (blocks && tint(id, last[id] ?? header).isNone) {
                 let end = header.isCollapsed ? header : [lastAny[id], last[id]].compactMap { $0 }.max { $0.y < $1.y } ?? header
                 var tail = frame(end)
                 if !header.isCollapsed, let bottom = reach(id), bottom > tail.maxY { tail.size.height = bottom - tail.minY }
@@ -282,7 +284,8 @@ extension SidebarGroupLine {
             guard let rail = railFrame(id, header) else { return nil }
             let end = last[id].flatMap { $0.y > header.y ? $0 : nil }
             return SidebarGroupLine(group: id, frame: rail,
-                                    color: colors[id]?.tint ?? (end ?? header).groupColor.map(GroupTint.palette) ?? .none, level: nested ? header.depth : 0)
+                                    color: isSelectable ? .none : (colors[id]?.tint ?? (end ?? header).groupColor.map(GroupTint.palette) ?? .none),
+                                    level: nested ? header.depth : 0)
         }
     }
 }
