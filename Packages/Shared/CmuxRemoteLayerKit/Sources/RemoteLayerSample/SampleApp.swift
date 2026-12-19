@@ -10,6 +10,9 @@ import CmuxRemoteLayerKit
 //   --draw-delay MS         take MS milliseconds more to lay out each new size, as a heavy app does (how a slow helper
 //                           paces a live resize, and how cmux stops waiting for one that falls too far behind)
 //   Crash / Hang / Quit     end the process with a signal / block its main thread / exit cleanly
+// It is a v2 helper: one process serves every pane opened on it (Open Another Pane asks cmux for one more), declares
+// CMUXHelperBackground in its embedded Info.plist (Info.plist beside Package.swift), and logs its lifecycle to
+// ~/Library/Logs/cmux-helper-sample/<pid>.log (SampleLifecycleLog.swift).
 
 @main
 enum SampleMain {
@@ -21,8 +24,13 @@ enum SampleMain {
             arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         }
         if let delay = argument("--start-delay").flatMap(Double.init) { Thread.sleep(forTimeInterval: delay) }
+        var panes = 0
+        weak var running: RemoteLayerHelper?
         let helper = RemoteLayerHelper(name: "Sample Helper") { open, cmux in
+            panes += 1
             let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+            view.showPane(open.id, number: panes)
+            view.onOpenAnother = { running?.requestSurface(args: ["--from", open.id]) }
             let surface = RemoteLayerSurface(view: view)
             surface.onTheme = { view.apply($0) }
             surface.onFocus = { view.log($0 ? "focus: pane has the keyboard" : "focus: keyboard left the pane") }
@@ -42,6 +50,9 @@ enum SampleMain {
             view.onContent = { [weak surface] in surface?.contentDidChange() }
             return surface
         }
+        running = helper
+        let lifecycle = SampleLifecycleLog()
+        lifecycle.follow(helper)
         helper.run()
     }
 }
@@ -53,6 +64,8 @@ final class SampleView: NSView, NSTextFieldDelegate {
     var onTitle: ((String) -> Void)?
     /// The log changed (a new line), so cmux's copy of the helper's accessibility tree shows it.
     var onContent: (() -> Void)?
+    /// Asks cmux for one more pane on this same process.
+    var onOpenAnother: (() -> Void)?
     private let header = NSTextField(labelWithString: "Sample Helper")
     private let subtitle = NSTextField(labelWithString: "A separate process, drawn in this pane")
     private let field = NSTextField(string: "")
@@ -68,6 +81,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
     private let crash = NSButton(title: "Crash Helper", target: nil, action: nil)
     private let hang = NSButton(title: "Hang Helper", target: nil, action: nil)
     private let quit = NSButton(title: "Quit Helper", target: nil, action: nil)
+    private let another = NSButton(title: "Open Another Pane", target: nil, action: nil)
     private let statesLabel = NSTextField(labelWithString: "Test pane states:")
     private let logView = NSTextView()
     private let logScroll = NSScrollView()
@@ -104,6 +118,9 @@ final class SampleView: NSView, NSTextFieldDelegate {
         hang.action = #selector(hangNow)
         quit.target = self
         quit.action = #selector(quitNow)
+        another.bezelStyle = .push
+        another.target = self
+        another.action = #selector(openAnother)
         statesLabel.textColor = .secondaryLabelColor
         canvas.log = { [weak self] in self?.log($0) }
         dropZone.log = { [weak self] in self?.log($0) }
@@ -125,7 +142,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         logScroll.documentView = logView
         logScroll.hasVerticalScroller = true
         logScroll.borderType = .lineBorder
-        for view in [header, subtitle, field, button, checkbox, slider, popup, cmuxRow, canvas, dropZone, hoverZone, textScroll, logScroll, statesLabel, crash, hang, quit] as [NSView] {
+        for view in [header, subtitle, field, button, checkbox, slider, popup, cmuxRow, canvas, dropZone, hoverZone, textScroll, logScroll, statesLabel, crash, hang, quit, another] as [NSView] {
             addSubview(view)
         }
         log("sample helper pid \(getpid())")
@@ -172,6 +189,8 @@ final class SampleView: NSView, NSTextFieldDelegate {
         checkbox.frame = NSRect(x: right + buttonWidth + 8, y: 64, width: min(checkbox.fittingSize.width, max(column - buttonWidth - 8, 40)), height: 24)
         slider.frame = NSRect(x: pad, y: 98, width: column, height: 24)
         popup.frame = NSRect(x: right, y: 96, width: min(120, column), height: 28)
+        let anotherWidth = min(another.fittingSize.width, max(column - min(120, column) - 8, 40))
+        another.frame = NSRect(x: w - pad - anotherWidth, y: 96, width: anotherWidth, height: 28)
         cmuxRow.frame = NSRect(x: pad, y: 130, width: w - pad * 2, height: 26)
         let top: CGFloat = 164
         let statesRow: CGFloat = 28, statesGap: CGFloat = 16
@@ -238,6 +257,17 @@ final class SampleView: NSView, NSTextFieldDelegate {
         storage.endEditing()
         logView.scrollToEndOfDocument(nil)
         onContent?()
+    }
+
+    /// Which pane of this process this view is: every pane shows the same pid, each its own id.
+    func showPane(_ id: String, number: Int) {
+        subtitle.stringValue = "Pane \(number) (\(id)) of process \(getpid()), drawn in this pane"
+        log("pane \(number): surface \(id)")
+    }
+
+    @objc private func openAnother() {
+        log("open another pane: asked cmux")
+        onOpenAnother?()
     }
 
     @objc private func pressed() {

@@ -55,6 +55,9 @@ public final class RemoteLayerHelper {
     public var onIdle: ((Bool) -> Void)?
     public var onWillQuit: (() -> Void)?
     public var onActive: ((Bool) -> Void)?
+    /// Every app lifecycle message, unknown events included, after `isActive`, `isIdle`, the theme and access took it in
+    /// (and before `onWillQuit` for `willQuit`): one place to log or trace all of them.
+    public var onLifecycle: ((RemoteLayerMessage.Lifecycle) -> Void)?
     public var onTheme: ((Theme) -> Void)? { didSet { if makeSurface == nil { legacy.onTheme = onTheme } } }
     public private(set) var theme: Theme?
     public var onFocus: ((Bool) -> Void)? { didSet { legacy.onFocus = onFocus } }
@@ -253,6 +256,8 @@ public final class RemoteLayerHelper {
             if state.state == .closed { close(.init(id: state.id)) }
         case .surfaceClose(let request): close(request)
         case .lifecycle(let lifecycle):
+            // willQuit is reported before the helper's own flush; every other event once its state is applied.
+            if lifecycle.event == .willQuit { onLifecycle?(lifecycle) }
             switch lifecycle.event {
             case .idle, .resumed:
                 isIdle = lifecycle.event == .idle
@@ -265,6 +270,7 @@ public final class RemoteLayerHelper {
             case .accessChanged: if let access = lifecycle.access { cmux.apply(access) }
             case .unknown: break
             }
+            if lifecycle.event != .willQuit { onLifecycle?(lifecycle) }
         case .quit:
             willQuit()
             channel?.close()

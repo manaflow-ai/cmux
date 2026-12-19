@@ -25,6 +25,7 @@ struct RemoteLayerSurfaceTests {
         var idle: [Bool] = []
         var states: [Message.SurfaceStateValue] = []
         var quits = 0
+        var lifecycle: [(Message.LifecycleEvent, Bool, Bool, Int)] = []
         var messages: [Message] = []
         let helper = RemoteLayerHelper(name: "test") { open, cmux in
             opened.append(open.args)
@@ -38,6 +39,8 @@ struct RemoteLayerSurfaceTests {
         }
         helper.onIdle = { idle.append($0) }
         helper.onWillQuit = { quits += 1 }
+        // Every lifecycle event, with the state it left behind; willQuit before the helper's flush.
+        helper.onLifecycle = { [weak helper] in lifecycle.append(($0.event, helper?.isActive ?? false, helper?.isIdle ?? false, quits)) }
         helper.onSurfaceState = { states.append($0.state) }
         let host = RemoteLayerMainChannel(fd: pair[1], label: "helper-test", onMessage: { messages.append($0) }, onClose: { _ in })
         defer { host.close() }
@@ -95,6 +98,10 @@ struct RemoteLayerSurfaceTests {
         host.send(.quit)
         try await until { host.isClosed }
         #expect(quits == 1)
+        #expect(lifecycle.map(\.0) == [.idle, .cmuxActive, .resumed, .accessChanged, .willQuit])
+        #expect(lifecycle.map(\.1) == [false, true, true, true, true])
+        #expect(lifecycle.map(\.2) == [true, true, false, false, false])
+        #expect(lifecycle.last?.3 == 0)
         try await until { !helper.isActive }
     }
 
