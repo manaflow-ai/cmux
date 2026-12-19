@@ -5243,6 +5243,8 @@ inputs = [
   "scripts/ci/ios_sim_udid.py",
   # The measured tests' run of their own after the rest (T43).
   "scripts/ci/ios_kit_measured_alone.py",
+  # What a crashed test runner said (its result bundle's diagnostics and crash reports).
+  "scripts/ci/ios_kit_crash_report.py",
   "scripts/ci/ios-sim-pool.sh",
   # ios-sim-pool.sh off the tailnet: upload and submit by OIDC to the controller's public route.
   "scripts/ci/ios_sim_public.py",
@@ -5350,7 +5352,12 @@ mac_start=$(date +%s)
 udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 bundle="${RUNNER_TEMP:-$CI_TOOLS}/ios-sim.xcresult"
 rm -rf "$bundle"
-(cd cmux-next-ios/CmuxMobileKit && xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+# Swift Testing starts every test at once in one runner unless capped; the cores, as every other kit test run caps it
+# (TEST_RUNNER_ carries it into the simulator's test process; tests/test_ci_kit_test_width.py). Uncapped, the runner
+# of CmuxMobileAgentChatTests trapped in five of five runs on three hosts (2026-12-13, steps 82f6d855d4fb to
+# 25746a535b48: 311 to 366 tests "crashed with signal trap"); capped, none did (steps 05574d973ed8, 95e71a8e30ac).
+(cd cmux-next-ios/CmuxMobileKit && TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}" \
+  xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
   CODE_SIGNING_ALLOWED=NO -quiet -skip-testing:CmuxMobileInstantPerfTests -resultBundlePath "$bundle") || sim=$?
 mac_seconds=$(( $(date +%s) - mac_start ))
@@ -5375,6 +5382,13 @@ for root in json.load(sys.stdin).get("testNodes", []):
     walk(root, [root.get("name", "")])
 print("iOS simulator test cases:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
 ' || echo "::warning::could not read the result bundle"
+# A runner that crashed fails every test it had not finished with one line ("Crash: xctest at <symbol>", "Test crashed
+# with signal trap"): print what the result bundle and the crash reports say, which name the test and the reason
+# (scripts/ci/ios_kit_crash_report.py). Read into a variable: `grep -q` ending the pipe early fails it under pipefail.
+crashes="$(xcrun xcresulttool get test-results tests --path "$bundle" --compact 2>/dev/null | grep -Eo 'Crash: |crashed with signal' | sort -u || true)"
+if [ -n "$crashes" ]; then
+  python3 -I scripts/ci/ios_kit_crash_report.py "$(( mac_seconds + 120 ))" "$bundle" || true
+fi
 # The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone: beside the other
 # @MainActor suites their frames measured those suites' work too (T43). Same products, no build.
 measured=0
@@ -5444,7 +5458,12 @@ mkdir -p "$out"
 bash scripts/ci/ios_link_ffi.sh 4
 udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 # Not -quiet: the report reads each test's result and its MATRIX lines.
-(cd cmux-next-ios/CmuxMobileKit && xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+# Swift Testing starts every test at once in one runner unless capped; the cores, as every other kit test run caps it
+# (TEST_RUNNER_ carries it into the simulator's test process; tests/test_ci_kit_test_width.py). Uncapped, the runner
+# of CmuxMobileAgentChatTests trapped in five of five runs on three hosts (2026-12-13, steps 82f6d855d4fb to
+# 25746a535b48: 311 to 366 tests "crashed with signal trap"); capped, none did (steps 05574d973ed8, 95e71a8e30ac).
+(cd cmux-next-ios/CmuxMobileKit && TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}" \
+  xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
   CODE_SIGNING_ALLOWED=NO \
   -only-testing:CmuxMobileLiveTests/ConnectivityMatrixTests \
