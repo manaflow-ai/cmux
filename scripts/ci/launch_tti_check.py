@@ -18,7 +18,8 @@ with an agent chat on the acpmux test agent, one turn answered), then workspaces
   KIND     `cold_install`: the copy is deleted and copied again (ditto) from the one kept at the start, so the launch
            is the first exec of new files, as a fresh install; `cold_after_update`: a fresh copy after the updater's
            StagedUpdatePrewarm sequence, run in a staging folder that is then renamed into place (updated_copy, as
-           nightly-fresh-launch.py's update arm): the launch after an update, of the same pre-warmed copy; `warm`:
+           nightly-fresh-launch.py's update arm): the launch after an update, of the same pre-warmed copy;
+           `cold_after_pkg`: a new copy after the installer package's full postinstall; `warm`:
            the same copy relaunched right after the quit (launch-ready.sh prerun=0); `warm60`: before it, one full run
            of the same copy that stays up 60 s after its window shows, then quits (launch-ready.sh prerun=60).
 
@@ -39,7 +40,8 @@ Every number is ms since the app's own process start (sysctl p_starttime), the c
 first_frame_ms (`first_window_frame_committed`), main_ms (`main_start`), input_ms (the front took a key: the
 interaction), split at `main` into premain_ms (the system's part: a new copy's policy check, dyld) and ours_ms (main
 to the key taken), accepted_ms (terminal: the first key the app wrote toward the pty), and spawn_to_start_ms (the harness's
-exec to the process start; a Dock click's own delta is not measured here). Keys are paced KEY_EVERY_S apart, so
+launch request to the process start). Each cold round also reports launch_to_input_ms and copy_to_input_ms. The
+latter includes the copy and any prewarm, excluding the harness's load wait. Keys are paced KEY_EVERY_S apart, so
 a chat input_ms is late by at most that; the terminal's is the echo of the key that reached the pty, each key on its own clock. Each round also carries `stages`: the launch's startup stages from its marks
 (premain, did_finish_launching, daemon_connected, first_window_shown, first_frame, webview_ready, first_chat_paint,
 first_interaction; launch_stages.py), and the run's `stages` is each stage's median per front.
@@ -127,7 +129,9 @@ import launch_stages  # noqa: E402  (the per-stage startup spans the app's launc
 
 KEY_EVERY_S = 0.04
 KEY_X = 7  # kVK_ANSI_X
-KINDS = ("cold_install", "cold_after_update", "warm", "warm60")
+PKG_KIND = "cold_after_pkg"
+DEFAULT_KINDS = ("cold_install", "cold_after_update", "warm", "warm60")
+KINDS = (*DEFAULT_KINDS, PKG_KIND)
 FRONTS = ("chat", "terminal", "browser")
 DEFAULT_FRONTS = ("chat", "terminal")  # the default plan's fronts; `browser` runs when a plan names it
 DEFAULT_PLAN = ("cold_install:chat,cold_install:terminal,cold_after_update:chat,cold_after_update:terminal,"
@@ -802,6 +806,36 @@ def updated_copy(app: Path, pristine: Path, n: int, env: dict) -> tuple[Path, di
     return placed / staged.name, prewarm
 
 
+def pkg_prewarm(app: Path, home: Path, out: Path, n: int) -> dict:
+    """Run the installer's postinstall on this round's copy, inside the harness's GUI account and home."""
+    with (app / "Contents" / "Info.plist").open("rb") as handle:
+        info = plistlib.load(handle)
+    marker = home / "Library" / "Application Support" / info["CFBundleIdentifier"] / "launch-prewarm"
+    if marker.exists() or marker.is_symlink():
+        raise RuntimeError("the fixture already has a launch-prewarm marker")
+    tag = f"tti-{n}"
+    log_path = out / f"pkg-prewarm-{n}.log"
+    command = 'source "$1"; console() { "$@"; }; OUT="$2"; pkg_postinstall "$3" "$4" "$5"'
+    started = time.monotonic()
+    with log_path.open("w") as log_file:
+        subprocess.run(["/bin/bash", "-c", command, "_", str(HERE.parent / "measure" / "launch-fresh-install.sh"),
+                        str(out), str(app), tag, str(home)], cwd=HERE.parent.parent,
+                       stdout=log_file, stderr=subprocess.STDOUT, check=True, timeout=60)
+    lines = log_path.read_text(errors="replace").splitlines()
+    prefix = f'cmux pkg pre-warm: {info["CFBundleExecutable"]}'
+    framework_logs = (app / "Contents" / "Frameworks").is_dir()
+    if (sum(line.startswith(prefix + " --cmux-prewarm-launch exit 0 ") for line in lines) != 2
+            or not any(line.startswith(prefix + " --cmux-prewarm-chromium exit 0 ") for line in lines)
+            or not any(line.startswith("cmux pkg pre-warm: clone link gone ") for line in lines)
+            or (framework_logs and not any(line.startswith("cmux pkg pre-warm: Frameworks read exit 0 ")
+                                           for line in lines))
+            or any(" stopped at " in line or line.startswith("cmux pkg pre-warm: stopping what") for line in lines)
+            or not any(line.startswith("cmux pkg pre-warm: done in ") for line in lines)
+            or not marker.is_file() or marker.read_text().strip() != str(info["CFBundleVersion"])):
+        raise RuntimeError(f"the full package prewarm did not finish ({log_path.name})")
+    return {"ms": round((time.monotonic() - started) * 1000, 1), "log": log_path.name}
+
+
 def staged_prewarm_plan(app: Path) -> list[tuple[Path, list[str]]]:
     """The ordered process part of ``StagedUpdatePrewarm.runs(bundle:)`` for APP."""
     with open(app / "Contents" / "Info.plist", "rb") as handle:
@@ -979,6 +1013,14 @@ def round_has_marks(which: str, args) -> dict:
     return {"paint": True, "input": True}
 
 
+def cold_input_intervals(row: dict, copy_to_launch_ms: float | None) -> dict:
+    if copy_to_launch_ms is None or row.get("input_ms") is None or row.get("spawn_to_start_ms") is None:
+        return {}
+    launch_to_input_ms = row["spawn_to_start_ms"] + row["input_ms"]
+    return {"launch_to_input_ms": round(launch_to_input_ms, 1),
+            "copy_to_input_ms": round(copy_to_launch_ms + launch_to_input_ms, 1)}
+
+
 def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: Path, pristine: Path, env: dict,
                made: dict, keys: Keys, args, out: Path):
     """One quit and measured launch; returns (row, the new process, the app it ran: a cold round's is a new copy)."""
@@ -995,8 +1037,10 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     quit_end = time.monotonic()
     if why:
         failures.append(why)
-    if kind in ("cold_install", "cold_after_update"):
+    copy_started = None
+    if kind in ("cold_install", "cold_after_update", PKG_KIND):
         try:
+            copy_started = time.monotonic()
             if kind == "cold_after_update":
                 app, row["prewarm"] = updated_copy(app, pristine, n, env)
             else:
@@ -1007,6 +1051,13 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
             return row, process, app
         # The seeded session's CLI is the running copy's (Instance.cli): follow the app to its new path.
         inst.app, inst.cli = str(app), os.path.join(str(app), "Contents", "Resources", "bin", "cmux")
+        if kind == PKG_KIND:
+            try:
+                row["pkg_prewarm"] = pkg_prewarm(app, Path(env["HOME"]), out, n)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                failures.append(f"package prewarm failed: {error}")
+                rr.safe_print("TTI-ROUND " + json.dumps(row, default=str), flush=True)
+                return row, process, app
     elif kind == "warm60":
         _, why = prerun(inst, app, env, out, PRERUN_S)
         if why:
@@ -1016,10 +1067,15 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     # The old process's end to this launch (a cold round's copy and prewarm sit in it, a warm round's is ~0), and the
     # Mac's 1-minute load at the launch: a stage median mixes rounds, and both decide whether rounds compare.
     row["quit_to_launch_ms"] = round((time.monotonic() - quit_end) * 1000, 1)
+    waiting = time.monotonic()
     row["load_per_core"], row["load_wait_s"] = wait_for_quiet(args.max_load_per_core, getattr(args, "round_wait", args.load_wait))
+    load_wait_ms = (time.monotonic() - waiting) * 1000
     row["load_1m"], row["cpus"] = load_1m(), os.cpu_count()
     # --load busy starts after the quiet wait: started before it, the round would wait out --load-wait on its own load.
     args.load_runner.start()
+    copy_to_launch_ms = (
+        (time.monotonic() - copy_started) * 1000 - load_wait_ms if copy_started is not None else None
+    )
     spawned = uptime_ns()
     launched_wall = time.time()
     try:
@@ -1124,6 +1180,7 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
             row["no_mark"] = True  # this build has no browser pane marks
     else:
         row.update(term)
+    row.update(cold_input_intervals(row, copy_to_launch_ms))
     if row.get("first_paint_ms") is None:
         failures.append(f"the {which} never painted within {args.settle:.0f} s ({PAINT_MARK[which]})")
     row.update(split(row.get("input_ms"), row["main_ms"]))
@@ -1288,6 +1345,11 @@ def check(args) -> int:
         failures = []
         slowest = 0.0
         waited = 0.0
+        pkg_marker = None
+        if any(kind == PKG_KIND for kind, _ in args.plan):
+            with (app / "Contents" / "Info.plist").open("rb") as handle:
+                identifier = plistlib.load(handle)["CFBundleIdentifier"]
+            pkg_marker = Path(env["HOME"]) / "Library" / "Application Support" / identifier / "launch-prewarm"
         for n, (kind, which) in enumerate(args.plan, 1):
             short = cell_short(result["rounds"], kind, which, args.max_load_per_core, args.min_quiet)
             args.round_wait = next_round_wait(args.load_wait, args.load_wait_total,
@@ -1300,7 +1362,14 @@ def check(args) -> int:
                 failures.append(f"deadline: {n - 1} of {len(args.plan)} rounds in {args.deadline_s:.0f} s")
                 break
             round_began = time.monotonic()
-            row, process, app = round_once(n, kind, which, process, inst, app, pristine, env, made, keys, args, out)
+            clear_pkg_marker = (
+                kind == PKG_KIND and pkg_marker is not None and not (pkg_marker.exists() or pkg_marker.is_symlink())
+            )
+            try:
+                row, process, app = round_once(n, kind, which, process, inst, app, pristine, env, made, keys, args, out)
+            finally:
+                if clear_pkg_marker:
+                    pkg_marker.unlink(missing_ok=True)
             row_wait = float(row.get("load_wait_s") or 0.0)
             waited += row_wait
             slowest = max(slowest, time.monotonic() - round_began - row_wait)
@@ -1347,7 +1416,8 @@ def check(args) -> int:
         args.load_runner.stop()
     fronts = [f for f in FRONTS if f in DEFAULT_FRONTS or any(w == f for _, w in args.plan)]
     summary = {}
-    for kind in KINDS:
+    kinds = KINDS if any(kind == PKG_KIND for kind, _ in args.plan) else DEFAULT_KINDS
+    for kind in kinds:
         for which in fronts:
             got = [r["input_ms"] for r in result["rounds"] if r.get("kind") == kind and r.get("front") == which
                    and isinstance(r.get("input_ms"), (int, float))]
@@ -1409,7 +1479,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workspaces", type=int, default=120)
     parser.add_argument("--chats", type=int, default=6)
     parser.add_argument("--plan", default=DEFAULT_PLAN, help="KIND:FRONT rounds in order; KIND cold_install, "
-                                                             "cold_after_update, warm or warm60, FRONT chat, terminal "
+                                                             "cold_after_update, cold_after_pkg, warm or warm60, FRONT chat, terminal "
                                                              "or browser")
     parser.add_argument("--deadline-s", type=float, default=DEADLINE_S,
                         help="start no round that would end past this many seconds after the check began")

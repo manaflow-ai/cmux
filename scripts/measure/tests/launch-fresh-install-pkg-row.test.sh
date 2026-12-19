@@ -45,4 +45,12 @@ done
 marker="$OUT/home-k-1/h/Library/Application Support/com.cmuxterm.next.test/launch-prewarm"
 [[ "$(cat "$marker" 2>/dev/null)" == 4242 ]] || { cat "$root/log"; fail "launch marker not in the launch's HOME"; }
 grep -q '^EXECUTABLE=cmux-next$' "$OUT/pkgscripts-k-1/pkg.env" || fail "pkg.env does not name the executable"
+env -u RUNNER_TEMP OUT="$OUT" LF_PLISTBUDDY="$root/plistbuddy" APP="$app" TTI_HOME="$root/tti home" bash -c '
+  source "$1"
+  console() { "$@"; }
+  pkg_postinstall "$APP" tti-1 "$TTI_HOME"
+' _ "$here/launch-fresh-install.sh" >"$root/tti.log" 2>&1 || { cat "$root/tti.log"; fail "TTI postinstall failed"; }
+tti_marker="$root/tti home/Library/Application Support/com.cmuxterm.next.test/launch-prewarm"
+[[ "$(cat "$tti_marker" 2>/dev/null)" == 4242 ]] || fail "launch marker not in TTI HOME"
+[[ ! -e "$OUT/home-tti-1" ]] || fail "TTI wrote to the fallback HOME"
 echo "launch-fresh-install pkg row: all passed"
