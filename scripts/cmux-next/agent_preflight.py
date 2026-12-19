@@ -707,7 +707,10 @@ def check_no_godfiles(repo: Path, scripts_root: Path, base: str, changed: list[s
     # check only the language this change touched, so a head without that package still runs.
     swift = any(t.endswith(".swift") for t in targets)
     rust = any(t.endswith(".rs") for t in targets)
-    package = repo / "Packages" / "macOS" / "CmuxNext"
+    # Resolve the package before handing it to check-no-godfiles. The checker
+    # compares head paths with a temporary base tree, so a relative sparse-clone
+    # path would leave the head rows absolute and make inherited debt look new.
+    package = (repo / "Packages" / "macOS" / "CmuxNext").resolve()
     argv = ["bash", str(script), "--base", base]
     if not (swift and rust):
         argv.extend(["--only", "swift" if swift else "rust"])
@@ -724,7 +727,7 @@ def check_no_godfiles(repo: Path, scripts_root: Path, base: str, changed: list[s
     combined = (out + "\n" + err).strip()
     for raw in combined.splitlines():
         line = raw.strip()
-        if not line or line.startswith("::warning") or line.startswith("note:"):
+        if not line or line.startswith("::warning") or line.startswith(("note:", "NOTE\t", "NOTE ")):
             continue
         file_hit = next((t for t in targets if t in line), targets[0])
         if any(kw in line.lower() for kw in ("error", "over", "exceed", "limit", "lines", "types", "fns", "fail")):

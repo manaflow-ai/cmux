@@ -6,8 +6,7 @@ extension DaemonService {
     /// executable's file is gone (``DaemonLauncher/launchDecision(running:bundled:executableGone:)``): `.restart` when the
     /// app should hand the owner off (``DaemonLauncher/handOffIfStale(identity:using:bundled:)``
     /// then decides again and sends it), else `.keep` with the reason, which the app logs.
-    nonisolated static func launchVersionCheck(identity: DaemonIdentity, bundled: DaemonBuildStamp?) -> DaemonVersionDecision {
-        guard let bundled else { return .keep("bundled build unknown") }
-        return DaemonLauncher.launchDecision(running: identity, bundled: bundled)
+    nonisolated static func launchVersionCheck(identity: DaemonIdentity, bundled: DaemonBuildStamp?, appHostExpected: Bool = false) -> DaemonVersionDecision {
+        return DaemonAppHostLaunchSupport.decision(running: identity, bundled: bundled, appHostExpected: appHostExpected)
     }
 }

@@ -104,6 +104,7 @@ swift-type	CmuxNextDaemon/DaemonConnection	1446	0
 swift-type	CmuxNextTabs/TabStripView	3629	0
 swift-type	CmuxNextOnboarding/ImmersiveOnboardingController	2354	0
 swift-type	CmuxNextTerminal/TerminalSurfaceView	1032	0
+swift-type	CmuxNextDaemonService/DaemonService	2657	0
 rust-file	cmux-tui/crates/cmux-tui-hooks/src/lib.rs	3941	139
 rust-file	cmux-tui/crates/acpmux/src/placement.rs	1006	51
 rust-file	cmux-tui/crates/acpmux-client/src/lib.rs	2370	74

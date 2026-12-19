@@ -25,6 +25,22 @@ import Testing
             == .keep("same build"))
     }
 
+    @Test func aSameBuildOwnerWithoutTheExpectedAppHostIsRestarted() {
+        let owner = identity(commit: "abc1234", id: "abc1234")
+        #expect(DaemonService.launchVersionCheck(identity: owner,
+                                                 bundled: DaemonBuildStamp(identity: owner),
+                                                 appHostExpected: true)
+            == .restart(running: "abc1234 (app host missing)", bundled: "abc1234"))
+    }
+
+    @Test func anOwnerWithTheAppHostCapabilityIsKept() {
+        let owner = DaemonIdentity(buildCommit: "abc1234", buildID: "abc1234", capabilities: ["apps-v1"],
+                                   generation: DaemonGeneration(rawValue: "launch-check"))
+        #expect(DaemonService.launchVersionCheck(identity: owner,
+                                                 bundled: DaemonBuildStamp(identity: owner),
+                                                 appHostExpected: true) == .keep("same build"))
+    }
+
     /// No bundled answer keeps the owner, with that reason.
     @Test func noBundledAnswerKeepsTheOwnerWithItsReason() {
         let owner = identity(commit: "abc1234", id: "abc1234")

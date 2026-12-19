@@ -76,6 +76,10 @@ check_swift=0; check_rust=0
 [[ "$only" != swift ]] && check_rust=1
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="${1:-$(git -C "$script_dir" rev-parse --show-toplevel)/Packages/macOS/CmuxNext}"
+# Callers such as agent-preflight may pass a relative package root while measuring a
+# sparse checkout. Resolve it once so head and temporary base trees use the same
+# repository-relative paths in --file comparisons.
+root="$(cd "$root" && pwd -P)"
 repo="$(git -C "$root" rev-parse --show-toplevel)"
 baseline="$script_dir/godfile-baseline.tsv"
 
