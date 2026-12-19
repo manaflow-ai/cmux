@@ -7660,6 +7660,7 @@ jobs:
       - name: Remove this job's checkout, DMG and deltas
         if: always()
         run: rm -rf "$GITHUB_WORKSPACE/.nightly-next-deltas" "$RUNNER_TEMP/nightly-next-deltas-handoff"
+  # Deltas after the feed: docs/ci/nightly-workflow-notes.md#note-31
   nightly-next-deltas:
     needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-next-signer, nightly-next-one, nightly-next-deltas-prebuild]
     if: "!cancelled() && needs.nightly-next-deltas-prebuild.outputs.handed == 'true'"
