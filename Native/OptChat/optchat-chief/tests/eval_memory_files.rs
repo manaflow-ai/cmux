@@ -802,6 +802,7 @@ fn a_numeric_repair_preserves_unmentioned_rules_and_skips_quoted_material() {
     let mut failures = Vec::new();
     for (source, rule, valid) in [
         ("Use metric units.", "Use metric units.", true),
+        ("Use short dates.", "Use short dates.", true),
         ("    Always CC Leo.", "Always CC Leo.", false),
         ("Use /Work/Red  Team.", "Use /Work/Red Team.", false),
         (
@@ -878,7 +879,12 @@ fn a_numeric_repair_preserves_unmentioned_rules_and_skips_quoted_material() {
             rusqlite::params![now.to_rfc3339(), source],
         )
         .unwrap();
-        let model = Review(format!("- \"{rule}\" (3, {day})"));
+        let heading = if rule == "Use short dates." {
+            "# Standing rules\n"
+        } else {
+            ""
+        };
+        let model = Review(format!("{heading}- \"{rule}\" (3, {day})"));
         dream::run(&model, "fixture", &files, &db, None, now).unwrap();
         let body = files.get(path).unwrap().unwrap().body;
         let expected = if valid {
@@ -1105,4 +1111,74 @@ fn a_verifier_transport_error_never_consumes_the_message() {
         "retry later"
     );
     assert!(files.last_dream().unwrap().is_none());
+}
+
+#[test]
+fn a_repaired_citation_does_not_restore_a_revoked_canonical_rule() {
+    verify_mixed_rules(false);
+}
+
+#[test]
+fn a_forgotten_rules_file_cannot_trigger_a_verifier_or_stall_other_notes() {
+    verify_mixed_rules(true);
+}
+
+fn verify_mixed_rules(forgotten: bool) {
+    use optchat_chief::dream::{self, DreamModel};
+    struct Review(String, bool);
+    impl DreamModel for Review {
+        fn ask(&self, _: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
+            if prompt.starts_with('[') && prompt.contains("\"candidate\"") {
+                return Err("no verifier available".into());
+            }
+            let day = &self.0;
+            let n = if self.1 { 5 } else { 4 };
+            let body = format!(
+                "# Standing rules\n- \"Never CC Leo.\" (msg 3, {day})\n- \"Use UTC.\" ({n}, {day})"
+            );
+            Ok((json!({"ops":[{"op":"write","path":"notes/standing-rules.md","description":"Owner instructions","body":body},{"op":"write","path":"notes/scope.md","description":"project","body":"Cedar Creek"}]}).to_string(),None))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let files = MemoryFiles::open_in(&dir.path().join("optchat")).unwrap();
+    let path = "notes/standing-rules.md";
+    files
+        .write(
+            path,
+            "preferences",
+            "# Standing rules\n- \"Always CC Leo.\" (msg 1, 2026-12-16)",
+            Trust::Person,
+            "earlier",
+        )
+        .unwrap();
+    if forgotten {
+        files.forget(path, "person").unwrap();
+    }
+    let db = dir.path().join("memory.sqlite3");
+    rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TABLE messages(id INTEGER PRIMARY KEY, kind TEXT, date TEXT, text TEXT, conv_msg TEXT); INSERT INTO messages VALUES (3,'user','2026-12-19T11:00:00-08:00','Never CC Leo.',NULL),(4,'user','2026-12-19T11:00:00-08:00','Use UTC.',NULL),(5,'user','2026-12-19T11:00:00-08:00','One preference. Use UTC.',NULL)").unwrap();
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T11:00:00-08:00").unwrap();
+    let day = now
+        .with_timezone(&chrono::Local)
+        .format("%Y-%m-%d")
+        .to_string();
+    dream::run(&Review(day, forgotten), "fixture", &files, &db, None, now).unwrap();
+    assert!(
+        files
+            .get("notes/scope.md")
+            .unwrap()
+            .unwrap()
+            .body
+            .contains("Cedar Creek")
+    );
+    if forgotten {
+        assert!(files.get(path).unwrap().is_none());
+    } else {
+        let body = files.get(path).unwrap().unwrap().body;
+        assert!(
+            !body.contains("Always CC Leo.")
+                && body.contains("Never CC Leo.")
+                && body.contains("Use UTC."),
+            "{body}"
+        );
+    }
 }

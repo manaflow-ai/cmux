@@ -573,7 +573,18 @@ fn apply_part(
                         .collect::<Vec<_>>()
                         .join("\n");
                     let (kept, dropped) = cited_rules(&labeled, &old, person_ids);
-                    let partial = labeled != body || !dropped.is_empty();
+                    // A clean replacement is still a replacement after
+                    // normalizing a citation. Don't bring a revoked rule
+                    // back just because another bullet needed a label.
+                    // A bare set of numeric additions alone has no such
+                    // evidence. Keep existing rules in that case.
+                    let addition_only = labeled != body
+                        && !body.split('\n').any(|line| {
+                            !line.trim().is_empty()
+                                && line.trim() != "# Standing rules"
+                                && !repairs.contains_key(line)
+                        });
+                    let partial = addition_only || !dropped.is_empty();
                     // Diagnostics survive the review in SQLite and can be
                     // printed by the CLI. Never retain rejected content.
                     for _ in dropped {
@@ -778,7 +789,13 @@ pub fn run(
             match parse(&answer) {
                 Ok(o) => {
                     let verify = last_error.is_empty().then_some(model);
-                    let repairs = citation_repairs(&o, part, verify, &mut cost)?;
+                    let repairs = if hidden.contains(crate::memory_files::RULES)
+                        || forgotten.iter().any(|p| p == crate::memory_files::RULES)
+                    {
+                        HashMap::new()
+                    } else {
+                        citation_repairs(&o, part, verify, &mut cost)?
+                    };
                     ops = Some((o, repairs));
                     break;
                 }
