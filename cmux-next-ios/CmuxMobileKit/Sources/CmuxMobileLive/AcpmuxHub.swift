@@ -98,6 +98,8 @@ public final class AcpmuxHub {
     @ObservationIgnored var stallAfter: Duration = AcpmuxHub.defaultStallAfter
     /// Recoveries since a read was last answered within ``stallAfter`` (``stallWindow``).
     @ObservationIgnored var stallStrikes = 0
+    /// Probes the stall watch sent on this hub (tests: a healthy path sends none).
+    @ObservationIgnored var stallProbes = 0
     @ObservationIgnored var steadyClock: any Clock<Duration> = ContinuousClock()
     /// Callers of `waitUntilReady` (a Feed answer whose Mac's link is opening).
     @ObservationIgnored private var readyWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]

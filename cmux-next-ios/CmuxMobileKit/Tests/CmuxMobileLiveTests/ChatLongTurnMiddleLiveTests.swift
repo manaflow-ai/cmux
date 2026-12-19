@@ -41,6 +41,8 @@ import Testing
 
         /// Every request the fake was sent, when, and whether it answered (the stuck-read trace).
         private var sent: [(method: String, at: ContinuousClock.Instant, answered: Bool)] = []
+        /// How many requests of `method` the fake got.
+        func count(_ method: String) -> Int { lock.withLock { sent.filter { $0.method == method }.count } }
         func calls(since start: ContinuousClock.Instant) -> [(method: String, after: Duration, answered: Bool)] {
             lock.withLock { sent.filter { $0.at >= start }.map { ($0.method, $0.at - start, $0.answered) } }
         }
@@ -301,6 +303,7 @@ import Testing
         #expect(Self.calls(Self.turn(store, "t1")) == steps)
         #expect(wire.middleReads.isEmpty == false)
         #expect(screen < .seconds(3), "the fold's next screen came \(Self.ms(screen)) ms after a lost read")
+        #expect(hub.stallProbes >= 1 && rebinds.count == 1, "the lost read was probed and recovered once (\(hub.stallProbes) probes, \(rebinds.count) rebinds)")
     }
 
     /// The older reads stop while the opened fold's middle is being read (the first page landing
@@ -333,6 +336,18 @@ import Testing
         #expect(ids == (0 ..< steps).map { "c\($0)" }, "every call once, in order")
     }
 
+    /// The app's stall recovery on `hub` (`LiveCoordinator` sets one; a hub without it runs no stall
+    /// watch): a fresh channel on `link`, counted.
+    final class Rebinds { var count = 0 }
+    static func recovers(_ hub: AcpmuxHub, on link: MockMacLink) -> Rebinds {
+        let rebinds = Rebinds()
+        hub.onStall = { [weak hub] in
+            rebinds.count += 1
+            await hub?.bind(try? await link.openChannel(service: "acpmux", args: [:]))
+        }
+        return rebinds
+    }
+
     /// Aziz's bar: from the moment the reader reaches the top of what is drawn (the chat's top,
     /// or the fold's loading row), the next screen shows within 3 s on a relay (300 ms round trip,
     /// 20 Mbps) when nothing is on disk, and within 1 s once the read-ahead ran. The turn's
@@ -345,7 +360,9 @@ import Testing
         do {
             let wire = Wire()
             let hub = AcpmuxHub()
-            await hub.bind(try await Self.fake(wire, log: log, stamp: nil, shape: relay).openChannel(service: "acpmux", args: [:]))
+            let link = Self.fake(wire, log: log, stamp: nil, shape: relay)
+            let rebinds = Self.recovers(hub, on: link)
+            await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
             let source = hub.source(sessionID: "s1", summary: Ahead.summary)
             let store = AgentChatStore(source: source)
             defer { withExtendedLifetime((hub, store)) {} }
@@ -362,7 +379,9 @@ import Testing
             await Self.until(seconds: 60) { Self.turn(store, "t1")?.missingSteps == nil }
             let whole = ContinuousClock.now - start
             Self.trace("relay cold", source, store, wire, since: start)
-            Self.timing("LONGTURN_TIMING relay cold: older page \(Self.ms(older)) ms; fold's next screen \(Self.ms(screen)) ms; whole middle (\(Self.middleBytes(log, first)) bytes, \(wire.middleReads.count) reads) \(Self.ms(whole)) ms")
+            Self.timing("LONGTURN_TIMING relay cold: older page \(Self.ms(older)) ms; fold's next screen \(Self.ms(screen)) ms; whole middle (\(Self.middleBytes(log, first)) bytes, \(wire.middleReads.count) reads) \(Self.ms(whole)) ms; stall probes \(hub.stallProbes), rebinds \(rebinds.count)")
+            // The app's 1 s stall watch on a healthy, pipelined path: never a probe, never a rebind.
+            #expect(hub.stallProbes == 0 && rebinds.count == 0, "\(hub.stallProbes) probes, \(rebinds.count) rebinds on a healthy link")
             #expect(older < .seconds(3), "the older page above came in \(Self.ms(older)) ms")
             #expect(screen < .seconds(3), "the fold's next screen came in \(Self.ms(screen)) ms")
             #expect(Self.turn(store, "t1")?.missingSteps == nil)
@@ -374,7 +393,9 @@ import Testing
             defer { try? FileManager.default.removeItem(at: directory) }
             let cache = AgentChatPageCache(directory: directory, freeBytes: { _ in nil })
             let wire = Wire()
-            let (hub, source) = try await Ahead.opened(Self.fake(wire, log: log, stamp: 0, shape: relay), cache: cache)
+            let link = Self.fake(wire, log: log, stamp: 0, shape: relay)
+            let (hub, source) = try await Ahead.opened(link, cache: cache)
+            let rebinds = Self.recovers(hub, on: link)
             let store = AgentChatStore(source: source)
             defer { withExtendedLifetime((hub, store)) {} }
             await Self.until { store.turns.count == 1 }
@@ -395,7 +416,9 @@ import Testing
             await Self.until(seconds: 30) { Self.turn(store, "t1")?.missingSteps == nil }
             let whole = ContinuousClock.now - start
             Self.trace("relay warm", source, store, wire, since: start)
-            Self.timing("LONGTURN_TIMING relay warm: read-ahead whole in \(aheadMs) ms; older page \(Self.ms(older)) ms; fold's next screen \(Self.ms(screen)) ms; whole middle \(Self.ms(whole)) ms; Mac asked \(wire.otherReads + wire.middleReads.count - asked) times")
+            Self.timing("LONGTURN_TIMING relay warm: read-ahead whole in \(aheadMs) ms; older page \(Self.ms(older)) ms; fold's next screen \(Self.ms(screen)) ms; whole middle \(Self.ms(whole)) ms; Mac asked \(wire.otherReads + wire.middleReads.count - asked) times; stall probes \(hub.stallProbes), rebinds \(rebinds.count)")
+            // The read-ahead's pages and the fold's reads pipelined on one channel: still no probe.
+            #expect(hub.stallProbes == 0 && rebinds.count == 0, "\(hub.stallProbes) probes, \(rebinds.count) rebinds during the read-ahead")
             #expect(older < .seconds(1), "the older page came off disk in \(Self.ms(older)) ms")
             #expect(screen < .seconds(1), "the fold's next screen came off disk in \(Self.ms(screen)) ms")
             #expect(Self.calls(Self.turn(store, "t1")) == steps)

@@ -221,6 +221,7 @@ extension AcpmuxHub {
         if let probing, probing.channel == ObjectIdentifier(stale) { return await probing.task.value }
         let task = Task { @MainActor [stallWindow] in await Self.answers(stale, within: stallWindow) }
         probing = (ObjectIdentifier(stale), task)
+        stallProbes += 1
         Self.traceStall("probe window=\(stallWindow)")
         let alive = await task.value
         Self.traceStall(alive ? "probe alive" : "probe silent")
