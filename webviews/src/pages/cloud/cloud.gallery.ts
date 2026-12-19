@@ -2,7 +2,7 @@
 import { cloudPageEntry } from "../../gallery/format";
 import { sampleMachines, sampleSnapshots, sampleSurge } from "./mockData";
 import type { PoolStanding } from "./pool";
-import type { CloudDiskHealth, CloudMachine, CloudRetention, CloudSnapshot, PortForward, CloudUsage } from "./ops";
+import type { CloudMachine, CloudRetention, CloudSnapshot, PortForward, CloudDiskHealth, CloudUsage } from "./ops";
 
 const machines = sampleMachines();
 const surgeDone = sampleSurge(25);
@@ -658,6 +658,19 @@ export default cloudPageEntry({
     loading: {
       note: "Cloud is still loading the account and machine projection.",
       mode: "loading",
+      machines,
+      snapshots,
+    },
+    "start-timings-entry": {
+      note: "DEV and NIGHTLY: the server serves start traces, so the header shows Start timings beside the storefront switch.",
+      startTraces: true,
+      machines,
+      snapshots,
+    },
+    "start-timings": {
+      note: "DEV and NIGHTLY: #/timings, the newest Cloud start as a waterfall with the day's p50 and p95.",
+      startTraces: true,
+      hash: "#/timings",
       machines,
       snapshots,
     },
