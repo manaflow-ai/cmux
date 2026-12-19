@@ -4,6 +4,14 @@
 
 pub use acpmux_sandbox::daemon_parts::{daemon_prefix, set_daemon_prefix};
 
+#[cfg(unix)]
+#[path = "daemon_parts/listener_slots.rs"]
+pub(crate) mod listener_slots;
+#[path = "daemon_parts/mcp_listed_sink.rs"]
+pub(crate) mod mcp_listed_sink;
+#[path = "daemon_parts/supervision_files.rs"]
+pub(crate) mod supervision_files;
+
 /// The fixed dashboard port belongs to the shared daemon (`~/.acpmux`). Any other home (a
 /// tagged dev build's, `ACPMUX_HOME`) listens on a free port and never saves the fixed one,
 /// so it can never take the release daemon's port; a home that saved it before is moved off.
