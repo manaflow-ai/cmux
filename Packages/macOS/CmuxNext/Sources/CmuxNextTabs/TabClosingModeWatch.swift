@@ -19,7 +19,24 @@ import CmuxNextWakeups
     private var trackingArea: NSTrackingArea?
     private weak var trackingHost: NSView?
 
+    /// The content width the strip's scroll stays clamped to in closing mode (``TabStripView/scrollContentWidth``): the
+    /// strip as wide as before the closes, so a close in an overflowed strip scrolled to its end leaves the scroll where
+    /// it was and the next tab slides under the pointer, its trailing room empty until the mode ends. nil: not held.
+    private(set) var scrollExtent: CGFloat?
+    /// The selection moved in closing mode to a tab the strip did not scroll to (the mode holds the scroll): the exit reveals it.
+    var revealsSelectionOnExit = false
+
     init(strip: TabStripView) { self.strip = strip }
+
+    /// A mouse close of `id` in `result` (the layout before it): the scroll keeps the strip's width as it was. Closing the
+    /// strip's last tab gives up that tab's width, so the scroll comes back by it and the tab left of it slides under the
+    /// pointer, as a strip that fits lets its tabs grow back toward the pointer (``TabLayoutEngine/closingModeWidth(afterClosing:in:current:)``).
+    func holdScroll(closing id: TabID, in result: TabLayoutResult) {
+        guard let slot = result.slot(id) else { return }
+        var extent = max(scrollExtent ?? 0, result.contentWidth)
+        if result.slots.last(where: { $0.id != TabStripView.placeholderID })?.id == id { extent -= slot.width }
+        scrollExtent = extent
+    }
 
     /// The strip with Chrome's exit margins, in strip coordinates (flipped: y grows down).
     var area: CGRect {
@@ -134,15 +151,19 @@ import CmuxNextWakeups
         exitTimer.cancel()
     }
 
-    /// Ends closing mode: the tabs resize to the full strip on the close tween.
+    /// Ends closing mode: the tabs resize to the full strip and the scroll comes back within it, on the close tween;
+    /// a selection a close moved off screen comes into view with them.
     func exit() {
+        let reveals = revealsSelectionOnExit
         end()
         guard let strip, strip.closingModeWidth != nil else { return }
         strip.closingModeWidth = nil
-        strip.relayout(animated: !strip.reduceMotion, token: .tabClose)
+        strip.relayout(animated: !strip.reduceMotion, token: .tabClose, keepsSelectedInView: reveals)
     }
 
     func end() {
+        scrollExtent = nil
+        revealsSelectionOnExit = false
         exitTimer.cancel()
         if let exitMonitor { NSEvent.removeMonitor(exitMonitor) }
         if let exitGlobalMonitor { NSEvent.removeMonitor(exitGlobalMonitor) }
