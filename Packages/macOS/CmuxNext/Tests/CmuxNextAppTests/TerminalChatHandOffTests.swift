@@ -7,6 +7,7 @@ import CmuxNextAgentLanes
 @testable import CmuxNextDaemon
 import CmuxNextTabs
 @testable import CmuxNextTerminal
+import CmuxNextTestSupport
 import CmuxNextWindowRules
 import Foundation
 import Testing
@@ -241,7 +242,7 @@ struct TerminalChatHandOffTests {
     // A hand-off's terminal is one tab of one machine: a forked workspace keeps its tab ids on another machine, and
     // a same-id tab there named the conversation too (its Switch to Chat row, and the resume line typed into it).
     @Test func aHandOffsTerminalIsItsTabOnItsOwnMachineOnly() {
-        let chats = TerminalChatTabs(defaults: UserDefaults(suiteName: "terminal-chat-machine-\(UUID().uuidString)")!)
+        let chats = TerminalChatTabs(defaults: UserDefaults(testSuiteName: "terminal-chat-machine-\(UUID().uuidString)")!)
         chats.holders["codex:s-1"] = TerminalChatTabs.Holder(tab: "tab-1", machine: "mac-1")
         #expect(chats.conversation(heldBy: "tab-1", machine: "mac-1").map { [$0.harness, $0.session] } == ["codex", "s-1"])
         #expect(chats.conversation(heldBy: "tab-1", machine: "mac-2") == nil)
@@ -251,7 +252,7 @@ struct TerminalChatHandOffTests {
 
     // A hand-off that failed after its terminal was made leaves no look behind: the new shell read as the chat.
     @Test func aFailedHandOffLeavesNoTerminalThatReadsAsItsChat() {
-        let chats = TerminalChatTabs(defaults: UserDefaults(suiteName: "terminal-chat-failed-\(UUID().uuidString)")!)
+        let chats = TerminalChatTabs(defaults: UserDefaults(testSuiteName: "terminal-chat-failed-\(UUID().uuidString)")!)
         let made = SurfaceID(rawValue: 31), other = SurfaceID(rawValue: 32)
         chats.keep(TerminalChatTabs.Face(title: "Fix the build", icon: .terminalAgentMark("claude"), machine: "mac-1", run: "run-1"), on: made)
         chats.keep(TerminalChatTabs.Face(title: "Other", icon: .terminalAgentMark("codex"), machine: "mac-1", run: "run-2"), on: other)
@@ -264,7 +265,7 @@ struct TerminalChatHandOffTests {
     // set: it dropped by key order, so a conversation whose key sorts first lost its terminal at once (its Switch to
     // Chat then opened a second tab beside the terminal).
     @Test func theBoundOnHandOffTerminalsNeverDropsTheOneJustSet() {
-        let chats = TerminalChatTabs(defaults: UserDefaults(suiteName: "terminal-chat-holders-\(UUID().uuidString)")!)
+        let chats = TerminalChatTabs(defaults: UserDefaults(testSuiteName: "terminal-chat-holders-\(UUID().uuidString)")!)
         let holder = { (tab: String) in TerminalChatTabs.Holder(tab: tab, machine: "mac-1") }
         for index in 0..<TerminalChatTabs.holdersKept { chats.holders[String(format: "codex:%03d", index)] = holder("tab-\(index)") }
         chats.holders["antigravity:first"] = holder("tab-new")

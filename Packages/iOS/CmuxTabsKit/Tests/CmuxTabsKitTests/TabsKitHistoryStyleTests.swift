@@ -18,7 +18,7 @@ struct TabsKitHistoryStyleTests {
         #expect(TabsKitHistoryStyle.named("nope") == .dock)
         #expect(TabsKitHistoryStyle.named("today") == .today)
         #expect(TabsKitHistoryStyle.named(" Dock ") == .dock)
-        let defaults = UserDefaults(suiteName: "tabs-history-style-tests")!
+        let defaults = UserDefaults(testSuiteName: "tabs-history-style-tests")!
         defaults.removePersistentDomain(forName: "tabs-history-style-tests")
         #expect(TabsKitHistoryStyle.current(defaults: defaults) == .dock)
         // The developer switch `tabs.history` (CmuxMobileModel's DevSwitches catalog).

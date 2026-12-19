@@ -2,6 +2,7 @@ import CmuxHomeCore
 import CmuxNextDaemon
 @testable import CmuxNextHomeEngine
 import CmuxNextHomeModel
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -11,7 +12,7 @@ import Testing
 @MainActor
 @Suite struct CloudHomeRulesSmokeTests {
     @Test func theDefaultChiefStaysHiddenHereOnly() async {
-        let defaults = UserDefaults(suiteName: "CloudHomeRulesSmokeTests.\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "CloudHomeRulesSmokeTests.\(UUID().uuidString)")!
         let archive = HomeChiefArchive(store: .init(defaults: defaults))
         let chief = HomeChiefRecord(id: "agent_default", name: "Chief", isDefault: true, rev: 1, mainConversation: nil)
         var calls = 0

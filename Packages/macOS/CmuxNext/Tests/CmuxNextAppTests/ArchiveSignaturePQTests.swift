@@ -1,3 +1,4 @@
+import CmuxNextTestSupport
 @testable import CmuxNextUpdater
 import CmuxUpdater
 import CryptoKit
@@ -117,7 +118,7 @@ import Testing
 
     @Test func endToEndHybridVerificationArmsRatchetAutomaticallyAndRejectsFieldTampering() throws {
         let suite = "com.cmuxterm.test.sparkle-pq-e2e.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let ratchet = ArchiveSignaturePQRatchet(suiteName: suite)
 
@@ -219,7 +220,7 @@ import Testing
 
     @Test func sparkleMetadataGateEnforcesSidecarAgreementFreshnessAndRatchet() throws {
         let suite = "com.cmuxterm.test.sparkle-meta.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let ratchet = ArchiveSignaturePQRatchet(suiteName: suite)
 

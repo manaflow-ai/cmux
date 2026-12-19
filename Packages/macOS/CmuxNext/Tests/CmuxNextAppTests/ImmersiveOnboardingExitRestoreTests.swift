@@ -33,7 +33,7 @@ import Testing
 
     private func freshDefaults() -> UserDefaults {
         let suite = "cn-immersive-exit-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = UserDefaults(testSuiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         return defaults
     }

@@ -1,4 +1,5 @@
 import CmuxNextDesign
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -8,7 +9,7 @@ import Testing
 @Suite(.serialized)
 struct ScrollerStylePinTests {
     private func withArguments(_ arguments: [String: Any], _ body: (UserDefaults) -> Void) {
-        let defaults = UserDefaults(suiteName: "ScrollerStylePinTests-\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "ScrollerStylePinTests-\(UUID().uuidString)")!
         let saved = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
         defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
         defaults.setVolatileDomain(saved.merging(arguments) { $1 }, forName: UserDefaults.argumentDomain)

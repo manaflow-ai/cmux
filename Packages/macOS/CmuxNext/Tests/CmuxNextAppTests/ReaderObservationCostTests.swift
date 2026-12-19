@@ -6,6 +6,7 @@ import CmuxNextCompat
 import CmuxNextDesign
 @testable import CmuxNextMobileHost
 import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -122,7 +123,7 @@ extension LargeSessionObservationTests {
         let lanes = AgentLaneStore()
         for chat in chats { lanes.set(LargeSessionFixture.session(chat.workspace), lane(LargeSessionFixture.session(chat.workspace))) }
         lanes.set(moved, lane(moved))
-        let history = SidebarChatHistory(defaults: UserDefaults(suiteName: "reader-cost-chats-\(UUID().uuidString)")!)
+        let history = SidebarChatHistory(defaults: UserDefaults(testSuiteName: "reader-cost-chats-\(UUID().uuidString)")!)
         let windows = AcpmuxChatWindows()
         let requests = ReaderObservationCostTests.EarlierRequests()
         windows.connected(send: requests.record)

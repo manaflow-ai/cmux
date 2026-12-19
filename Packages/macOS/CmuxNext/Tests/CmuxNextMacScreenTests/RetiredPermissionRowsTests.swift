@@ -1,5 +1,6 @@
 @testable import CmuxNextMacScreen
 import CmuxNextCompat
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -26,7 +27,7 @@ import Testing
 
     private static func withSuite(_ body: (String, UserDefaults) async throws -> Void) async throws {
         let name = "cmux.tests.RetiredPermissionRows.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(UserDefaults(testSuiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
         try await body(name, defaults)
     }

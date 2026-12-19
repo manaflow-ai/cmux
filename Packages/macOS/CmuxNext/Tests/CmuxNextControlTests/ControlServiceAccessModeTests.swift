@@ -2,6 +2,7 @@ import CmuxNextActions
 @testable import CmuxNextControl
 import CmuxNextDesign
 import CmuxNextSettings
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -72,7 +73,7 @@ import Testing
     /// mode in classic's Settings keeps it; cmux.json and the environment still win.
     @Test func classicsStoredChoiceOutranksTheNewDefault() throws {
         let name = "cn-classic-socket-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
+        let defaults = try #require(UserDefaults(testSuiteName: name))
         defer { UserDefaults().removePersistentDomain(forName: name) }
         #expect(ControlService.classicStoredMode(defaults) == nil)
         #expect(ControlService.resolveAccessMode(explicit: nil, environment: [:], configured: nil,

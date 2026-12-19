@@ -10,6 +10,7 @@ import CmuxNextCompat
 import CmuxNextDesign
 @testable import CmuxNextMobileHost
 import CmuxNextSidebar
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -144,7 +145,7 @@ struct LargeSessionObservationTests {
         let saved = DesignSettings.shared.sidebarSections
         DesignSettings.shared.sidebarSections.sessionTree = true
         defer { DesignSettings.shared.sidebarSections = saved }
-        let tree = SidebarSessionTree(defaults: UserDefaults(suiteName: "large-session-o2-\(UUID().uuidString)")!, showsStarted: true)
+        let tree = SidebarSessionTree(defaults: UserDefaults(testSuiteName: "large-session-o2-\(UUID().uuidString)")!, showsStarted: true)
         let feed = SidebarSessionTreeFeed(recordedParents: AgentSessionParents(defaults: nil))
         feed.start(workspaces: { [store = fixture.store] in store.workspaces }, localHost: LargeSessionFixture.host,
                    lanes: AgentLaneStore(), remote: RemoteAgentSessionLinks(), tree: tree)
@@ -219,7 +220,7 @@ struct LargeSessionObservationTests {
         let saved = DesignSettings.shared.sidebarSections
         DesignSettings.shared.sidebarSections.sessionTree = true
         defer { DesignSettings.shared.sidebarSections = saved }
-        let history = SidebarChatHistory(defaults: UserDefaults(suiteName: "large-session-o6-\(UUID().uuidString)")!)
+        let history = SidebarChatHistory(defaults: UserDefaults(testSuiteName: "large-session-o6-\(UUID().uuidString)")!)
         let feed = SidebarChatHistoryFeed()
         feed.start(liveTabs: { [store = fixture.store] in store.liveTabs }, localHost: LargeSessionFixture.host, open: { _ in },
                    windows: AcpmuxChatWindows(), lanes: AgentLaneStore(), history: history)

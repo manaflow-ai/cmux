@@ -225,7 +225,7 @@ struct PhonePushSharedStateTests {
     @Test("Mac pins stored by the previous defaults format keep working")
     func macDefaultsKeepLegacyPins() throws {
         let suite = "PhonePushSharedStateTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let storage = PhonePushUserDefaultsStateStorage(defaults: defaults)
         let older = tuple(macInstanceTag: "older")

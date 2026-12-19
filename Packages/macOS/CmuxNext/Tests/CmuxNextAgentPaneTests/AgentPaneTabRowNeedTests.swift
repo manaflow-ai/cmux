@@ -1,4 +1,5 @@
 import CmuxNextDesign
+import CmuxNextTestSupport
 import CoreGraphics
 import Foundation
 import Testing
@@ -64,7 +65,7 @@ struct AgentPaneTabRowReloadTests {
     /// report laid it below the strip and then under it, a 34 px drop of the composer after every launch.
     @Test func aRelaunchedRowStartsWhereTheLastLaunchLeftIt() throws {
         let suite = "AgentPaneTabRowKept-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(AgentPaneTabRow(defaults: defaults).sharedWidth(zoom: 1) == nil)
         AgentPaneTabRow(defaults: defaults).report(width: 180)
@@ -78,7 +79,7 @@ struct AgentPaneTabRowReloadTests {
     /// A first launch (nothing kept) starts under the strip too, from the shipped width, until the page reports.
     @Test func aFirstLaunchRowStartsFromTheShippedWidth() throws {
         let suite = "AgentPaneTabRowFirst-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let first = AgentPaneTabRow(defaults: defaults, firstLaunchWidth: 128)
         #expect(first.sharedWidth(zoom: 1) == 128)

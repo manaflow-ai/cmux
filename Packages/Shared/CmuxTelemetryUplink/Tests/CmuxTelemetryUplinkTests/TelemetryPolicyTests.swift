@@ -9,7 +9,7 @@ import Testing
             for isTeam in [false, true] {
                 for developerSwitch in [false, true] {
                     for choice in [nil, false, true] as [Bool?] {
-                        let suite = UserDefaults(suiteName: "telemetry-policy-\(UUID().uuidString)")!
+                        let suite = UserDefaults(testSuiteName: "telemetry-policy-\(UUID().uuidString)")!
                         TelemetryPreference.setUserChoice(choice, defaults: suite)
                         let policy = TelemetryEnablement(config: config, isTeam: isTeam,
                                                          appStoreShares: TelemetryPreference.appStoreShares(suite),
@@ -30,7 +30,7 @@ import Testing
     @Test func appStoreSharesOnlyAfterOptIn() throws {
         #expect(!TelemetryPreference.appStoreDefaultOn)
         let suite = "telemetry-default-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         func enabled() -> Bool {
             TelemetryEnablement(config: .appStore, isTeam: false,
@@ -87,7 +87,7 @@ import Testing
     }
 
     @Test func installIDIsMadeOnceAndKept() {
-        let suite = UserDefaults(suiteName: "telemetry-install-\(UUID().uuidString)")!
+        let suite = UserDefaults(testSuiteName: "telemetry-install-\(UUID().uuidString)")!
         let first = TelemetryInstallID.loadOrCreate(suite)
         #expect(TelemetryInstallID.loadOrCreate(suite) == first)
     }

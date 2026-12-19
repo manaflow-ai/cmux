@@ -106,7 +106,7 @@ extension MacKeyboardSelectionTests {
 
     @Test func textSizeCommandsScaleTheTranscriptAndPersist() async throws {
         let suite = "cmux.conversation.test.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         let saved = MacConversationTextSize.defaults
         MacConversationTextSize.defaults = defaults
         defer {

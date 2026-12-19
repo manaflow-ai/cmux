@@ -21,7 +21,7 @@ struct TabCollectionsTests {
     }
 
     @Test func pinsPersistPerHost() {
-        let d = UserDefaults(suiteName: "TabCollectionsTests")!
+        let d = UserDefaults(testSuiteName: "TabCollectionsTests")!
         d.removePersistentDomain(forName: "TabCollectionsTests")
         TabPins(keys: ["x"]).save(host: "h1", to: d)
         #expect(TabPins.load(host: "h1", from: d).keys == ["x"])

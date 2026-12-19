@@ -1,5 +1,6 @@
 import CmuxNextCloud
 import CmuxNextCompat
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -7,7 +8,7 @@ import Testing
 struct CmuxFeatureFlagsTests {
     private func freshDefaults() -> UserDefaults {
         let suite = "test.cmux.flags.\(UUID().uuidString)"
-        let d = UserDefaults(suiteName: suite)!
+        let d = UserDefaults(testSuiteName: suite)!
         d.removePersistentDomain(forName: suite)
         return d
     }

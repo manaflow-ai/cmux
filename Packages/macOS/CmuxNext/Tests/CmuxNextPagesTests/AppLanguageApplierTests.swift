@@ -1,5 +1,6 @@
 @testable import CmuxNextPages
 import CmuxNextSettings
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -15,7 +16,7 @@ struct AppLanguageApplierTests {
         init() throws {
             let name = "app-language-\(UUID().uuidString)"
             self.name = name
-            defaults = try #require(UserDefaults(suiteName: name))
+            defaults = try #require(UserDefaults(testSuiteName: name))
         }
         /// What the suite's own domain holds (`stringArray(forKey:)` falls back to the global domain).
         var languages: [String]? { defaults.persistentDomain(forName: name)?[AppLanguageApplier.languagesKey] as? [String] }

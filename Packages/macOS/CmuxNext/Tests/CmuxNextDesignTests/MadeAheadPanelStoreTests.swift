@@ -1,4 +1,5 @@
 @testable import CmuxNextDesign
+import CmuxNextTestSupport
 import Foundation
 import Testing
 import CmuxNextWakeupsTestSupport
@@ -59,7 +60,7 @@ struct MadeAheadPanelStoreTests {
     private nonisolated final class AppDefaults {
         let name = "MadeAheadPanelStoreTests.\(UUID().uuidString)"
         nonisolated(unsafe) let defaults: UserDefaults
-        init() { defaults = UserDefaults(suiteName: name)! }
+        init() { defaults = UserDefaults(testSuiteName: name)! }
         deinit { defaults.removePersistentDomain(forName: name) }
     }
 

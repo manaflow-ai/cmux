@@ -1,4 +1,5 @@
 @testable import CmuxNextDaemon
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -18,7 +19,7 @@ import Testing
     private func home() -> (LaunchSnapshotLocation, URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("launch-other-session-\(UUID().uuidString)")
         let suite = "launch-other-session-\(UUID().uuidString)"
-        let location = LaunchSnapshotLocation(defaults: { UserDefaults(suiteName: suite) ?? UserDefaults() },
+        let location = LaunchSnapshotLocation(defaults: { UserDefaults(testSuiteName: suite) ?? UserDefaults() },
                                               applicationSupport: { root })
         return (location, root)
     }

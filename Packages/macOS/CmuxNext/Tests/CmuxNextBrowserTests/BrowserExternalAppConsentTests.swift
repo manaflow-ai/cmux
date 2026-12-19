@@ -1,4 +1,5 @@
 @testable import CmuxNextBrowser
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -6,7 +7,7 @@ import Testing
 struct BrowserExternalAppConsentTests {
     @Test func firstClickAndRememberedConsent() throws {
         let suite = "BrowserExternalAppConsentTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let apps = BrowserExternalApps(defaults: defaults)
         let site = "https://example.test"
@@ -152,7 +153,7 @@ struct BrowserExternalAppConsentTests {
 
     private static func apps() throws -> (BrowserExternalApps, () -> Void) {
         let suite = "BrowserExternalAppConsentTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         return (BrowserExternalApps(defaults: defaults, ownSchemes: ["cmux-nightly"]), { defaults.removePersistentDomain(forName: suite) })
     }
 }
@@ -164,7 +165,7 @@ struct BrowserExternalAppConsentTests {
 struct BrowserExternalAppNoAppTests {
     @Test func aPageSentToASchemeNoAppOpensIsToldOnceAClickStaysSilent() throws {
         let suite = "BrowserExternalAppNoAppTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let apps = BrowserExternalApps(defaults: defaults, ownSchemes: [], appFor: { _ in nil })
         var clock = Date(timeIntervalSince1970: 1_000)
@@ -196,7 +197,7 @@ struct BrowserExternalAppNoAppTests {
     /// time is per tab, not app-wide (the live run's "popup ending on vscode" was silent in WebKit).
     @Test func eachTabIsToldItsOwnNoAppReturn() throws {
         let suite = "BrowserExternalAppNoAppTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let apps = BrowserExternalApps(defaults: defaults, ownSchemes: [], appFor: { _ in nil })
         var clock = Date(timeIntervalSince1970: 1_000)
@@ -216,7 +217,7 @@ struct BrowserExternalAppNoAppTests {
 
     @Test func aSchemeWithAnAppStillAsksToOpenIt() throws {
         let suite = "BrowserExternalAppNoAppTests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let apps = BrowserExternalApps(defaults: defaults, ownSchemes: [],
                                        appFor: { _ in URL(fileURLWithPath: "/Applications/Visual Studio Code.app") })

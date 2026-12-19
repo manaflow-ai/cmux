@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextComputerUsePreview
 import CmuxNextDaemon
+import CmuxNextTestSupport
 import Testing
 
 /// The floating Computer Use preview (`computerUse.floatingPreview`, prototype). User 2026-11-22:
@@ -24,7 +25,7 @@ struct ComputerUseFloatingPreviewTests {
 
     static func defaults() -> UserDefaults {
         let name = "cmux.tests.floatingPreview.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+        let defaults = UserDefaults(testSuiteName: name)!
         defaults.removePersistentDomain(forName: name)
         return defaults
     }

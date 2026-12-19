@@ -550,7 +550,7 @@ struct CmuxRemoteSharingSetupTests {
     /// instead of reviving the old yes (review of #47312, P1).
     @Test func turningTheSettingOffForgetsTheYes() throws {
         let suite = "ss-share-consent-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(Date(), forKey: CmuxRemoteShareConsent.recordKey)
 
@@ -593,7 +593,7 @@ struct CmuxRemoteSharingSetupTests {
 
     func withDefaults(_ body: (UserDefaults) async throws -> Void) async throws {
         let suite = "ss-share-join-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         try await body(defaults)
     }
