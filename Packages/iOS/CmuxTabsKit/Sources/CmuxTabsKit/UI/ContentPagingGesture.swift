@@ -1,6 +1,10 @@
 #if os(iOS)
+import OSLog
 import SwiftUI
 import UIKit
+
+/// The page swipe's decisions, for a trace of quick swipes (`log stream --level debug`, category tabs.paging).
+let pagingLog = Logger(subsystem: "dev.cmux.mobile", category: "tabs.paging")
 
 /// What the tabs screen does with a page swipe (`ContentPaging`).
 @MainActor
@@ -148,7 +152,10 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
         }
         guard recognizer === pan, let anchor, anchor.window != nil else { return false }
         let point = touch.location(in: anchor)
-        guard anchor.bounds.contains(point), !Self.editsText(touch.view), handlers.allows(point, touch) else { return false }
+        guard anchor.bounds.contains(point), !Self.editsText(touch.view), handlers.allows(point, touch) else {
+            pagingLog.debug("receive refused at \(Int(point.x)),\(Int(point.y))")
+            return false
+        }
         trackedTouch = touch
         touchedView = touch.view
         touchDownTime = touch.timestamp
@@ -161,14 +168,25 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
         guard recognizer === pan, let anchor else { return true }
         let moved = pan.translation(in: anchor)
         let motion = moved == .zero ? pan.velocity(in: anchor) : moved
-        guard ContentPaging.isSideways(dx: motion.x, dy: motion.y) else { return false }
+        guard ContentPaging.isSideways(dx: motion.x, dy: motion.y) else {
+            pagingLog.debug("begin refused: not sideways \(Int(motion.x)),\(Int(motion.y))")
+            return false
+        }
         // Measured between the touch's own events (its timestamp is its latest move's), not on the
         // clock now: a main thread that fell behind would otherwise make a quick swipe a press.
         if let down = touchDownTime,
-           ContentPaging.wasPress(held: (trackedTouch?.timestamp ?? ProcessInfo.processInfo.systemUptime) - down) { return false }
+           ContentPaging.wasPress(held: (trackedTouch?.timestamp ?? ProcessInfo.processInfo.systemUptime) - down) {
+            pagingLog.debug("begin refused: a press")
+            return false
+        }
         // A scroll view under the finger that can still scroll this way keeps the drag.
-        if Self.scrollerKeeps(from: touchedView, upTo: pan.view, translation: motion.x) { return false }
-        return handlers.canBegin()
+        if Self.scrollerKeeps(from: touchedView, upTo: pan.view, translation: motion.x) {
+            pagingLog.debug("begin refused: a scroll view keeps it")
+            return false
+        }
+        let begins = handlers.canBegin()
+        pagingLog.debug("begin \(begins ? "ok" : "refused by the screen")")
+        return begins
     }
 
     /// A horizontal scroll view under the finger (one that overflows, or bounces sideways) waits
@@ -242,6 +260,9 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
     @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
         guard let anchor else { return }
         let translation = recognizer.translation(in: anchor).x
+        if recognizer.state != .changed {
+            pagingLog.debug("pan state \(recognizer.state.rawValue) dx \(Int(translation)) v \(Int(recognizer.velocity(in: anchor).x))")
+        }
         switch recognizer.state {
         case .began, .changed:
             handlers.changed(translation)

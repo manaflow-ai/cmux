@@ -2074,6 +2074,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             let target = ContentPaging.caughtTarget(position: position, heading: paging.heading ?? paging.index, count: pages.count,
                                                     velocity: velocity)
             paging.endCatch()
+            pagingLog.debug("caught release at \(Double(position)) v \(Int(velocity)) -> \(target)")
             settleContentPage(on: pages.indices.contains(target) ? pages[target].id : activeID, velocity: velocity)
             return
         }
@@ -2114,6 +2115,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         paging.catchTranslation = dx
         paging.heading = settle.target
         paging.catches += 1
+        pagingLog.debug("caught at \(Int(caught)) heading \(settle.target)")
         StripProbe.note { log, _ in log.swipeBegan() }
         var t = Transaction()
         t.disablesAnimations = true
