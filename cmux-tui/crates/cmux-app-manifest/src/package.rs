@@ -186,7 +186,7 @@ fn wallpaper_folders(dir: &Path, m: &Value) -> Vec<Issue> {
         let at = format!("/contributes/wallpapers/{i}/path");
         let Some(rel) = w["path"].as_str() else { continue };
         let manifest_rel = format!("{}/wallpaper.json", rel.trim_end_matches('/'));
-        let limit = cmux_wallpaper::manifest::MAX_MANIFEST_BYTES as u64;
+        let limit = cmux_wallpaper_manifest::MAX_MANIFEST_BYTES as u64;
         let raw = match inside(dir, &manifest_rel).and_then(|path| read_limited(&path, limit)) {
             Some(raw) if raw.len() as u64 > limit => {
                 out.push(Issue::error(
@@ -206,7 +206,7 @@ fn wallpaper_folders(dir: &Path, m: &Value) -> Vec<Issue> {
                 continue;
             }
         };
-        let manifest = match cmux_wallpaper::Manifest::parse(&raw) {
+        let manifest = match cmux_wallpaper_manifest::Manifest::parse(&raw) {
             Ok(manifest) => manifest,
             Err(e) => {
                 out.push(Issue::error(
@@ -227,7 +227,7 @@ fn wallpaper_folders(dir: &Path, m: &Value) -> Vec<Issue> {
         ids.push(manifest.id.clone());
         // The manifest's shader path is checked relative (no `..`, no leading `/`).
         let shader_rel = format!("{}/{}", rel.trim_end_matches('/'), manifest.shader);
-        let limit = cmux_wallpaper::MAX_SOURCE_BYTES as u64;
+        let limit = cmux_wallpaper_manifest::MAX_SOURCE_BYTES as u64;
         match inside(dir, &shader_rel).and_then(|path| read_limited(&path, limit)) {
             None => out.push(Issue::error(
                 at,
@@ -239,28 +239,44 @@ fn wallpaper_folders(dir: &Path, m: &Value) -> Vec<Issue> {
                 "wallpaper.program",
                 format!("{shader_rel} is larger than 64 KiB"),
             )),
-            Some(source) => match cmux_wallpaper::check_program(&source) {
-                cmux_wallpaper::ProgramCheck::Passed => {}
-                cmux_wallpaper::ProgramCheck::Refused { message, location } => {
-                    let place = location.map(|(l, c)| format!(":{l}:{c}")).unwrap_or_default();
-                    out.push(Issue::error(
+            Some(source) => {
+                #[cfg(feature = "wallpaper-programs")]
+                match cmux_wallpaper::check_program(&source) {
+                    cmux_wallpaper::ProgramCheck::Passed => {}
+                    cmux_wallpaper::ProgramCheck::Refused { message, location } => {
+                        let place = location.map(|(l, c)| format!(":{l}:{c}")).unwrap_or_default();
+                        out.push(Issue::error(
+                            at,
+                            "wallpaper.program",
+                            format!("{rel}/{}{place}: {message}", manifest.shader),
+                        ));
+                    }
+                    cmux_wallpaper::ProgramCheck::NotChecked => out.push(Issue::warning(
                         at,
-                        "wallpaper.program",
-                        format!("{rel}/{}{place}: {message}", manifest.shader),
-                    ));
+                        "wallpaper.programNotChecked",
+                        format!(
+                            "{rel}/{} was not checked: this build has no wallpaper program check \
+                             (cmux-app-manifest feature wallpaper-programs)",
+                            manifest.shader
+                        ),
+                    )),
                 }
                 // This build has no shader compiler (feature `wallpaper-programs` off,
                 // as in the app, the daemon and the CLI): say so, never imply a pass.
-                cmux_wallpaper::ProgramCheck::NotChecked => out.push(Issue::warning(
-                    at,
-                    "wallpaper.programNotChecked",
-                    format!(
-                        "{rel}/{} was not checked: this build has no wallpaper program check \
-                         (cmux-app-manifest feature wallpaper-programs)",
-                        manifest.shader
-                    ),
-                )),
-            },
+                #[cfg(not(feature = "wallpaper-programs"))]
+                {
+                    let _ = source;
+                    out.push(Issue::warning(
+                        at,
+                        "wallpaper.programNotChecked",
+                        format!(
+                            "{rel}/{} was not checked: this build has no wallpaper program check \
+                             (cmux-app-manifest feature wallpaper-programs)",
+                            manifest.shader
+                        ),
+                    ));
+                }
+            }
         }
     }
     out
