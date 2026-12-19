@@ -166,6 +166,9 @@ final class ComposerTourUITests: UIStateCaptureCase {
             // Effort is its own control: after the model on its row, or under it on a row of its own.
             if effort.midY > picker.minY, effort.midY < picker.maxY {
                 XCTAssertLessThanOrEqual(picker.maxX, effort.minX + 0.5, "\(name): effort after the model, not over it")
+                // No capsules or chevrons (Aziz, 2026-12-18): space alone keeps the two apart
+                // (`ComposerChip.spacing`, 14 pt).
+                XCTAssertGreaterThanOrEqual(effort.minX - picker.maxX, 13.5, "\(name): a clear gap between model and effort")
             } else {
                 XCTAssertGreaterThanOrEqual(effort.minY, picker.maxY - 10.5, "\(name): effort under the model, not over it")
             }

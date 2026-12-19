@@ -62,21 +62,19 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         attach(app, "empty-\(look)-1-claude")
 
         picker().tap()
-        let codex = agentRow(app, "Codex")
-        let listed = codex.waitForExistence(timeout: 5)
+        // One flat list: Codex's models are rows of the menu itself, under "Codex", no submenu.
+        let luna = app.buttons["GPT-6 Luna"].firstMatch
+        let listed = luna.waitForExistence(timeout: 5)
         pause(0.6)
         attach(app, "empty-\(look)-2-menu-other-agents")
-        XCTAssertTrue(listed, "the picker lists Codex, another harness of the Mac\n\(app.debugDescription)")
-        let cursor = agentRow(app, "Cursor")
+        XCTAssertTrue(listed, "the flat list carries Codex's models\n\(app.debugDescription)")
+        XCTAssertTrue(agentListed(app, "codex").exists, "Codex's rows")
+        let cursor = agentListed(app, "cursor")
         XCTAssertTrue(cursor.exists, "Cursor is listed too")
         XCTAssertTrue(cursor.isEnabled, "T45: a harness an older acpmux called not startable is offered")
         XCTAssertFalse(cursor.label.contains("Not available from here"), "no phone-side refusal: \(cursor.label)")
-        XCTAssertTrue(agentRow(app, "Antigravity").exists, "Antigravity is listed")
-        XCTAssertFalse(agentRow(app, "Claude").exists, "the chat's own harness is not listed twice")
-
-        codex.tap()
-        let luna = app.buttons["GPT-6 Luna"].firstMatch
-        XCTAssertTrue(luna.waitForExistence(timeout: 5), "Codex's models\n\(app.debugDescription)")
+        XCTAssertTrue(agentListed(app, "antigravity").exists, "Antigravity is listed")
+        XCTAssertFalse(agentListed(app, "claude").exists, "the chat's own harness is not listed twice")
         attach(app, "empty-\(look)-3-codex-models")
         luna.tap()
         XCTAssertTrue(waitFor(5) { (picker().value as? String)?.hasPrefix("GPT-6 Luna") ?? false },
@@ -88,8 +86,8 @@ final class AgentHarnessSwitchUITests: XCTestCase {
 
         // The menu now offers Claude Code as the other one.
         picker().tap()
-        XCTAssertTrue(agentRow(app, "Claude").waitForExistence(timeout: 5), "Claude Code is listed now")
-        XCTAssertFalse(agentRow(app, "Codex").exists, "Codex is the chat's own now")
+        XCTAssertTrue(agentListed(app, "claude").waitForExistence(timeout: 5), "Claude Code is listed now")
+        XCTAssertFalse(agentListed(app, "codex").exists, "Codex is the chat's own now")
         attach(app, "empty-\(look)-5-menu-after")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
         pause(0.6)
@@ -109,10 +107,10 @@ final class AgentHarnessSwitchUITests: XCTestCase {
 
     // MARK: A started chat
 
-    /// Aziz, 2026-12-18: "this should just be a simple list of all models". A started chat's
-    /// picker lists its own models, the one in force checked, and nothing else: no Mode (the
-    /// chat's menu has it), no Fork Conversation… (the chat's menu), no other agent (another agent's
-    /// model can't run in this chat). The chat's menu has the Mode row.
+    /// Aziz, 2026-12-18: "this should just be a simple list of all models", then "why do the model
+    /// options only show claude". A started chat's picker is one flat list: its own models, the
+    /// one in force checked, then every other agent's models under the agent's name (a pick opens
+    /// a new chat on it); no Mode, no Fork Conversation… (the chat's menu has both), no submenus.
     @MainActor
     private func startedChat(dark: Bool) throws {
         let look = dark ? "dark" : "light"
@@ -125,7 +123,8 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5), "the current model \(current) is listed\n\(app.debugDescription)")
         pause(0.6)
         attach(app, "started-\(look)-1-models")
-        XCTAssertFalse(agentRow(app, "Codex").exists, "no other agent in a started chat's picker")
+        XCTAssertTrue(app.buttons["GPT-6 Luna"].firstMatch.exists, "Codex's models are in the list too\n\(app.debugDescription)")
+        XCTAssertTrue(agentListed(app, "cursor").exists, "and Cursor's")
         XCTAssertFalse(forkRow(app).exists, "no Fork Conversation… in the picker")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mode'")).firstMatch.exists, "no Mode in the picker")
         XCTAssertFalse(app.staticTexts["New Chat With"].firstMatch.exists, "no New Chat With section")
@@ -151,12 +150,11 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         let app = launchNewChat(look, catalog: try Self.catalogWithLaunchers())
         defer { app.terminate() }
         openPicker(app)
-        let codex = agentRow(app, "Codex")
-        XCTAssertTrue(codex.waitForExistence(timeout: 5), "Codex is listed\n\(app.debugDescription)")
+        XCTAssertTrue(agentListed(app, "codex").waitForExistence(timeout: 5), "Codex is listed\n\(app.debugDescription)")
         pause(0.6)
         attach(app, "agents-\(look)-1-menu")
-        XCTAssertEqual(codex.label, "Codex", "by its plain name")
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Codex'")).count, 1, "Codex once")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == 'Codex'")).count, 1, "Codex once, by its plain name")
+        XCTAssertFalse(agentListed(app, "codex-acp").exists, "a second Codex launcher is not in the list")
         XCTAssertFalse(agentRow(app, "Claude Code (claude-sr)").exists, "a second Claude launcher is not in the list")
         XCTAssertFalse(agentRow(app, "unii").exists, "an unknown launcher is not in the list")
         let more = app.buttons.matching(NSPredicate(format: "label == 'More Agents'")).firstMatch
@@ -259,6 +257,14 @@ final class AgentHarnessSwitchUITests: XCTestCase {
     @MainActor
     private func agentRow(_ app: XCUIApplication, _ name: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND identifier != 'agentChat.composer.model.harness'", name)).firstMatch
+    }
+
+    /// A known agent's rows in the flat list: its models (`agentChat.composer.agent.ID.MODEL`), or
+    /// its single row when it has none.
+    @MainActor
+    private func agentListed(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier BEGINSWITH %@",
+                                         "agentChat.composer.agent.\(id)", "agentChat.composer.agent.\(id).")).firstMatch
     }
 
     /// Fork Conversation… in the picker's menu (in its own Section, so by label too).

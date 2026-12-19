@@ -470,18 +470,18 @@ struct ChatComposer: View {
         store.newChatPickerLoading || store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty
     }
 
-    /// Model and effort, two pickers side by side, each its own chip with its own chevron (Aziz,
+    /// Model and effort, two pickers side by side, each its own icon and words (Aziz,
     /// 2026-12-17: "make the model and effort buttons separate menu pickers, not consolidated into
     /// one, and make sure they feel that way"). On their own row at accessibility sizes, the effort
     /// chip goes under the model's when the two don't fit side by side.
     @ViewBuilder private var pickers: some View {
         if pillOwnRow {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) { pickerChips }
+                HStack(spacing: ComposerChip.spacing) { pickerChips }
                 VStack(alignment: .leading, spacing: 4) { pickerChips }
             }
         } else {
-            HStack(spacing: 6) { pickerChips }
+            HStack(spacing: ComposerChip.spacing) { pickerChips }
                 // Ahead of the Spacer: at large text sizes the model's name truncates rather than
                 // the chips being squeezed to nothing.
                 .layoutPriority(1)
@@ -497,15 +497,16 @@ struct ChatComposer: View {
     /// other agents below them. The chip names the model.
     private var pickerMenu: some View {
         Menu {
-            // A plain list of the chat's models, checked in place: a pick changes the model of this
-            // chat (Aziz, 2026-12-18: "this should just be a simple list of all models"). Mode is in
-            // the chat's menu, Fork Conversation… too; another agent's models can't run in this
-            // chat, so a started chat lists none (a new chat opens from +, beside the tabs).
+            // One flat list of every model (Aziz, 2026-12-18: "this should just be a simple list
+            // of all models"; "why do the model options only show claude"): the chat's own first,
+            // checked in place, then each other agent's under its name with its logo. Mode and
+            // Fork Conversation… are in the chat's menu.
             modelList
             // An agent with modes and no models: its modes are what the chip picks.
             if store.models.isEmpty, store.currentModelID == nil, !store.modes.isEmpty { modeList }
-            // A chat that has not started yet: another agent becomes this chat's agent.
-            if agentSwitch?.opensNewChat == false { otherAgentsSection }
+            // Another agent's model: before the first message it becomes this chat's agent; in a
+            // started chat it opens a new chat on that agent (a session keeps its agent).
+            otherAgentsSection
         } label: {
             modelLabel
                 // Loading: the chip's own shape, its words a placeholder bar until the Mac answers.
@@ -543,7 +544,6 @@ struct ChatComposer: View {
                     .foregroundStyle(ACPMode.isFullAccess(mode) ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                     .accessibilityHidden(true)
             }
-            ComposerChip.chevron
         }
     }
 
@@ -565,7 +565,6 @@ struct ChatComposer: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 Text(currentEffortName ?? "Effort")
-                ComposerChip.chevron
             }
             .modifier(ComposerChip(lineLimit: 1))
         }
@@ -610,20 +609,35 @@ struct ChatComposer: View {
     @ViewBuilder private var otherAgentsSection: some View {
         if let agentSwitch {
             let list = AgentPickerList(agents: agentSwitch.agents, own: store.newChatHarness ?? store.summary.harness)
-            // The section's title says where a pick goes, so the rows are the agents' names alone.
-            let title = agentSwitch.opensNewChat ? "New Chat With" : "Other Agents"
-            if !list.main.isEmpty || !list.more.isEmpty {
-                Section(title) {
-                    ForEach(list.main) { row in otherAgentRow(row, agentSwitch) }
-                    if !list.more.isEmpty {
-                        Menu {
-                            ForEach(list.more) { row in otherAgentRow(row, agentSwitch) }
-                        } label: {
-                            Label("More Agents", systemImage: "ellipsis.circle")
-                        }
-                        .menuOrder(.fixed)
-                        .accessibilityIdentifier("agentChat.composer.agent.more")
+            // Each known agent's models inline, under its plain name: one flat list, no submenus.
+            ForEach(list.main) { row in otherAgentSection(row, agentSwitch) }
+            if !list.more.isEmpty {
+                Section {
+                    Menu {
+                        ForEach(list.more) { row in otherAgentRow(row, agentSwitch) }
+                    } label: {
+                        Label("More Agents", systemImage: "ellipsis.circle")
                     }
+                    .menuOrder(.fixed)
+                    .accessibilityIdentifier("agentChat.composer.agent.more")
+                }
+            }
+        }
+    }
+
+    /// A known agent's models as rows of the flat list, each with the agent's logo, under the
+    /// agent's plain name. One with no models (or that can't start now) is its single row.
+    @ViewBuilder private func otherAgentSection(_ row: AgentPickerList.Row, _ agentSwitch: ChatAgentSwitch) -> some View {
+        let agent = row.agent
+        let models = AgentNewChatChoices.models(of: agent)
+        let mark = AgentPickerList.mark(agent.family.isEmpty ? agent.id : agent.family, dark: appearance == .dark)
+        Section(row.title) {
+            if agent.unavailableReason != nil || models.isEmpty {
+                otherAgentRow(row, agentSwitch)
+            } else {
+                ForEach(models) { model in
+                    Button { agentSwitch.pick(agent.id, model.id) } label: { agentLabel(model.displayName, mark) }
+                        .accessibilityIdentifier("agentChat.composer.agent.\(agent.id).\(model.id)")
                 }
             }
         }
@@ -1097,28 +1111,23 @@ enum ChatComposerMetrics {
 /// (``ChatComposerMetrics``) at the default size, growing with Dynamic Type up to 1.4 times.
 /// Fixed, + and the send circle read as specks beside an accessibility size's draft, and the
 /// targets stay at least 44 pt.
-/// A picker chip on the composer's card (model, effort): its words on a faint capsule, so two
-/// side by side read as two controls, in a 44 pt target that the press fills.
+/// A picker on the composer's card (model, effort): plain words, no capsule and no chevron (Aziz,
+/// 2026-12-18: "why do they have capsules and a bottom arrow, those are unnecessary"). Each is
+/// its own icon and words (the brand mark, the gauge) with space between, in a 44 pt target.
 struct ComposerChip: ViewModifier {
     let lineLimit: Int
 
-    static var chevron: some View {
-        Image(systemName: "chevron.down")
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(.tertiary)
-            .accessibilityHidden(true)
-    }
+    /// Space between the model and the effort picker: wide enough that the two read as two.
+    static let spacing: CGFloat = 14
 
     func body(content: Content) -> some View {
         content
             .font(.subheadline.weight(.medium))
-            .foregroundStyle(.primary)
+            .foregroundStyle(.secondary)
             .lineLimit(lineLimit)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(Color.primary.opacity(0.06), in: .capsule)
+            .padding(.horizontal, 4)
             .frame(minHeight: 44)
-            .contentShape(.capsule)
+            .contentShape(.rect)
     }
 }
 
