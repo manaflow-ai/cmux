@@ -183,9 +183,7 @@ impl CompactPrompt {
     }
 }
 
-/// The ruler of the compaction task: `NODE` dashes. Models cannot count
-/// bytes, so the ruler shows the length (a real sample line as the ruler got
-/// its content copied: spec 4, gist 3c190e0).
+/// Original reference ruler, retained for callers that render the spec prompt.
 pub const RULER: &str = "--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------";
 
 /// One compaction (spec 4, gist 3c190e0): the system prompt (the turns' own),
@@ -198,8 +196,7 @@ pub struct CompactRequest {
     /// The compaction view's lines before the node (level 0) or up to its
     /// last message (merge), built lines only, `id+n|text`, inside `<chat>`.
     pub context: String,
-    /// The task, verbatim from the spec, with the ruler: the message whole,
-    /// or the two lines.
+    /// The size instructions followed by the source message or the two lines.
     pub step: String,
     /// For a message longer than `STEP_MESSAGE` characters: what the line
     /// starts with, saying how much of the message the call did not show
@@ -227,6 +224,14 @@ impl std::fmt::Display for MissingNode {
 }
 
 impl std::error::Error for MissingNode {}
+
+// Let the model spend its time selecting facts. Counting bytes against
+// a line of dashes is slow and unreliable. The host already measures the
+// result. This instruction follows the cached view.
+const WORD_GOAL: usize = 55;
+const FIT: &str = "The host checks the length. Estimate by eye. Do not count, calculate, \
+or rehearse drafts. Write the line directly. Keep exact IDs, corrections, \
+limits and open blockers. Use terse clauses and combine repeats.";
 
 /// The call that builds `node`. Its view is the compaction view, up to the
 /// node, and stops at the first unbuilt line, so no call ever sees a
@@ -280,11 +285,7 @@ pub fn compact_request(
         None => {
             let (kind, text) = store.message(node.i);
             let total = text.chars().count();
-            let head = format!(
-                "Compaction: compress message {} into one line of at most {NODE} bytes\n\
-                 (about 70 words), the length of this ruler:\n{RULER}\n",
-                node.i
-            );
+            let head = CompactRequest::message_heading(node.i);
             if total > STEP_MESSAGE {
                 // Deviation (README): the spec sends the message whole, which
                 // a paste larger than the model's context fails on every try.
@@ -310,7 +311,7 @@ pub fn compact_request(
             let tb = store.node(b).ok_or(MissingNode(b))?;
             format!(
                 "Compaction: merge lines {} and {}, adjacent, into one line of at most\n\
-                 {NODE} bytes (about 70 words), the length of this ruler:\n{RULER}\n\
+                 {NODE} bytes (roughly {WORD_GOAL} words for both lines together). {FIT}\n\
                  <chat> may hold their messages, {} to {}, in more detail: take details\n\
                  of them from there too.\n<input>\n{}\n{}\n</input>",
                 a.name(),
@@ -344,6 +345,14 @@ fn cut_middle(text: &str, keep: usize) -> String {
 }
 
 impl CompactRequest {
+    /// The same size instructions for a real leaf and a full-view probe.
+    pub fn message_heading(index: u64) -> String {
+        format!(
+            "Compaction: compress message {index} into one line of at most {NODE} bytes.\n\
+             Aim for roughly {WORD_GOAL} words. {FIT}\n"
+        )
+    }
+
     /// The bytes the model may write: NODE, less the cut prefix the host
     /// adds in front of a cut message's line.
     pub fn room(&self) -> usize {
@@ -363,7 +372,7 @@ pub fn finish_line(request: &CompactRequest, line: &str) -> String {
 /// What to do with the model's latest reply (section 4.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SizeCheck {
-    /// Keep this text: the reply fits, or the tries ran out (the shortest try wins).
+    /// Keep this text: the reply fits or the attempts ran out.
     Accept(String),
     /// Send this message in the same conversation and read the next reply.
     Retry(String),
@@ -464,12 +473,45 @@ pub fn size_check_for(tries: &[String], limit: usize, input: &str) -> SizeCheck 
             last.len()
         ));
     }
+    // A fresh retry sees the complete input. Repeating a cut-off copy of
+    // the draft used to anchor it on the first part of a merge, often at
+    // the same size. Estimate a usable word count from this draft's actual
+    // density. A line without word boundaries gets a character count.
+    let units = |line: &str| {
+        let words = line.split_whitespace().count();
+        let chars = line.chars().count();
+        if words.saturating_mul(12) >= chars {
+            (words, "words")
+        } else {
+            (chars, "characters")
+        }
+    };
+    let (count, unit) = units(last);
+    // A draft with shorter words should not relax an earlier target.
+    // Use the densest valid overshoot in the same unit, ignoring refusals
+    // and fragments. The byte check and final choice stay exact.
+    let percent = 84 - 6 * real.len().saturating_sub(1).min(3);
+    let target = limit.saturating_mul(percent) / 100;
+    let cap = if unit == "words" {
+        WORD_GOAL.saturating_sub(4 * real.len())
+    } else {
+        target
+    };
+    let aim = real
+        .iter()
+        .filter_map(|line| {
+            let (n, kind) = units(line);
+            (kind == unit && line.len() > limit).then(|| n.saturating_mul(target) / line.len())
+        })
+        .fold(cap, usize::min)
+        .max(1);
     SizeCheck::Retry(format!(
-        "Too long: your last line for this <input> was {} bytes,\n\
-         over the {limit}-byte limit. Write the whole line again, cutting just\n\
-         enough of the least valuable items to fit before this cut:\n{}| ← LIMIT",
-        last.len(),
-        cut_at_bytes(last, limit)
+        "Too long: {} bytes ({count} {unit}) exceeded the {limit}-byte limit. \
+         Replace the earlier target with about {aim} {unit} TOTAL. Estimate by eye. \
+         Write one terse line from <input>. Keep who said what, the latest corrections, \
+         prohibitions, exact IDs and blockers from both ends. Drop background and repeated wording. \
+         No need to count or explain.",
+        last.len()
     ))
 }
 

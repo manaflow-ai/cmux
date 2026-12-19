@@ -55,8 +55,8 @@ final class TrustRefusingBackend: WorkspaceCreationBackend, FolderTrustRecording
     }
 }
 
-/// T45 fix-forward (Aziz: "Everything should be allowed by default"): New Task and New Agent Chat
-/// With… whose start the Mac refused for its folder's trust (acpmux `trust.pending`, or
+/// T45 fix-forward (Aziz: "Everything should be allowed by default"): New Task and another agent's
+/// chat whose start the Mac refused for its folder's trust (acpmux `trust.pending`, or
 /// `trust.untrusted` for a folder the person marked Don't Trust) ask the Mac's trust question on
 /// the phone, as the Mac's pane does. Trust Folder records the answer on the Mac and the start goes
 /// on; Not Now gives the refusal back as it came. Before, both were a flat refusal.

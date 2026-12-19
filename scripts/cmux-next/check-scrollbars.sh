@@ -139,20 +139,26 @@ def files(base, exts):
                 path = os.path.join(dirpath, name)
                 yield os.path.relpath(path, root), path
 
-def scan(rel, path, rules, strip):
-    if rel in ALLOWED:
-        return []
-    text = open(path, encoding="utf-8", errors="replace").read()
-    if strip:
+_SWIFT_RULE_NEEDLES = ("scrollerStyle", "showsIndicators", "scrollIndicators", "autohidesScrollers")
+_NEXT_SWIFT_NEEDLES = ("NSScrollView",)
+_WEB_RULE_NEEDLES = ("overflow", "scrollbar")
+
+
+def scan_text(rel, text, rules, strip, needles=None):
+    if strip and "/*" in text:
         # Keep line numbers: replace each comment by its newlines.
         text = BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+    if needles is not None and not any(n in text for n in needles):
+        return []
     off = ALLOWED_RULES.get(rel, {})
+    active = [(rule, pattern, why) for rule, pattern, why in rules if rule not in off and pattern.search(text)]
+    if not active:
+        return []
+    is_swift = rel.endswith(".swift")
     out = []
     for number, line in enumerate(text.splitlines(), 1):
-        code = line.split("//", 1)[0] if rel.endswith(".swift") else line
-        for rule, pattern, why in rules:
-            if rule in off:
-                continue
+        code = line.split("//", 1)[0] if is_swift else line
+        for rule, pattern, why in active:
             if pattern.search(code):
                 out.append(f"{rel}:{number}: {why}: {line.strip()}")
     return out
@@ -166,10 +172,9 @@ SWIFTUI_IMPORT = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package
                             re.M)
 STRING = re.compile(r'"(?:[^"\\\n]|\\.)*"')
 
-def swiftui_scrolls(rel, path):
-    if rel in ALLOWED:
+def swiftui_scrolls_text(rel, text):
+    if "SwiftUI" not in text or ("ScrollView" not in text and "List" not in text):
         return []
-    text = open(path, encoding="utf-8", errors="replace").read()
     if not SWIFTUI_IMPORT.search(text):
         return []
     lines = [STRING.sub('""', line).split("//", 1)[0] for line in text.splitlines()]
@@ -180,15 +185,34 @@ def swiftui_scrolls(rel, path):
             for number in scrolls]
 
 problems = []
+_ANY_SWIFT_BYTE_NEEDLES = (b"scrollerStyle", b"showsIndicators", b"scrollIndicators", b"autohidesScrollers")
+_ANY_NEXT_BYTE_NEEDLES = _ANY_SWIFT_BYTE_NEEDLES + (b"NSScrollView", b"SwiftUI")
+_ANY_WEB_BYTE_NEEDLES = (b"overflow", b"scrollbar", b"/*")
 for base in SWIFT_ROOTS:
+    is_next = base == "Packages/macOS/CmuxNext/Sources"
+    byte_needles = _ANY_NEXT_BYTE_NEEDLES if is_next else _ANY_SWIFT_BYTE_NEEDLES
     for rel, path in files(base, (".swift",)):
-        problems += scan(rel, path, SWIFT_RULES, strip=False)
-        if base == "Packages/macOS/CmuxNext/Sources":
-            problems += swiftui_scrolls(rel, path)
-            problems += scan(rel, path, NEXT_SWIFT_RULES, strip=False)
+        if rel in ALLOWED:
+            continue
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        if not any(n in raw for n in byte_needles):
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        problems += scan_text(rel, text, SWIFT_RULES, strip=False, needles=_SWIFT_RULE_NEEDLES)
+        if is_next:
+            problems += swiftui_scrolls_text(rel, text)
+            problems += scan_text(rel, text, NEXT_SWIFT_RULES, strip=False, needles=_NEXT_SWIFT_NEEDLES)
 for base in WEB_ROOTS:
     for rel, path in files(base, WEB_EXT):
-        problems += scan(rel, path, WEB_RULES, strip=True)
+        if rel in ALLOWED:
+            continue
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        if not any(n in raw for n in _ANY_WEB_BYTE_NEEDLES):
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        problems += scan_text(rel, text, WEB_RULES, strip=True, needles=_WEB_RULE_NEEDLES)
 
 warn_max = int(os.environ.get("SCROLLBARS_WARN_MAX") or 0)
 if problems and len(problems) <= warn_max:

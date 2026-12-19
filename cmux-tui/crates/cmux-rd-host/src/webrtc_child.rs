@@ -32,6 +32,31 @@ pub const CHILD_IDENTIFIER_PREFIX: &str = "com.cmuxterm.app";
 #[cfg(all(target_os = "macos", feature = "browser-capture"))]
 pub(crate) use platform::check_audit_token_peer;
 
+#[cfg(target_os = "macos")]
+pub(crate) use platform::check_import_parent;
+
+/// The kernel binds the process identity to the peer of this local socket.
+#[cfg(target_os = "macos")]
+pub(crate) fn audit_token(fd: std::os::fd::RawFd) -> Result<[u32; 8], String> {
+    // `SOL_LOCAL` and `LOCAL_PEERTOKEN` from `<sys/un.h>`.
+    const SOL_LOCAL: libc::c_int = 0;
+    const LOCAL_PEERTOKEN: libc::c_int = 0x006;
+
+    let mut token = [0u32; 8];
+    let mut length = size_of_val(&token) as libc::socklen_t;
+    // SAFETY: the out-buffer is valid for `length` bytes.
+    let result = unsafe {
+        libc::getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, token.as_mut_ptr().cast(), &raw mut length)
+    };
+    if result != 0 || length as usize != size_of_val(&token) {
+        return Err(format!(
+            "the control channel is not the app's socket (LOCAL_PEERTOKEN: {})",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(token)
+}
+
 /// Runs the child to its end; the process exit code.
 pub fn run(args: &[String]) -> i32 {
     let Some((executable, rest)) = args.split_first().filter(|(path, _)| path.starts_with('/'))
@@ -50,7 +75,7 @@ pub fn run(args: &[String]) -> i32 {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use std::ffi::{c_char, c_void, CString};
+    use std::ffi::{CString, c_char, c_void};
     use std::ptr;
 
     type CFTypeRef = *const c_void;
@@ -73,7 +98,6 @@ mod platform {
         static kCFTypeDictionaryKeyCallBacks: Opaque;
         static kCFTypeDictionaryValueCallBacks: Opaque;
         fn CFNumberCreate(allocator: CFTypeRef, kind: CFIndex, value: *const c_void) -> CFTypeRef;
-        #[cfg(feature = "browser-capture")]
         fn CFDataCreate(allocator: CFTypeRef, bytes: *const u8, length: CFIndex) -> CFTypeRef;
         fn CFDictionaryCreate(
             allocator: CFTypeRef,
@@ -132,11 +156,7 @@ mod platform {
 
     impl Owned {
         fn new(object: CFTypeRef, what: &str) -> Result<Self, String> {
-            if object.is_null() {
-                Err(format!("{what} failed"))
-            } else {
-                Ok(Self(object))
-            }
+            if object.is_null() { Err(format!("{what} failed")) } else { Ok(Self(object)) }
         }
     }
 
@@ -148,11 +168,7 @@ mod platform {
     }
 
     fn status(result: OSStatus, what: &str) -> Result<(), String> {
-        if result == 0 {
-            Ok(())
-        } else {
-            Err(format!("{what} returned {result}"))
-        }
+        if result == 0 { Ok(()) } else { Err(format!("{what} returned {result}")) }
     }
 
     /// Spawns `executable` suspended on this process's stdio, checks its code, lets it run and
@@ -289,6 +305,31 @@ mod platform {
 
     /// The suspended child's running code satisfies Apple's anchor and `team`.
     fn check_child(pid: libc::pid_t, team: &str) -> Result<(), String> {
+        check_pid(pid, &team_requirement(team))
+    }
+
+    /// Browser import must authenticate its caller even on an ad hoc build. A local
+    /// debug helper can be built for exactly one already-signed preview app.
+    pub(crate) fn check_import_parent() -> Result<(), String> {
+        // SAFETY: getppid takes no arguments and reads this process's parent.
+        let pid = unsafe { libc::getppid() };
+        let token = super::audit_token(libc::STDOUT_FILENO)?;
+        if pid <= 1 || u32::try_from(pid).ok() != Some(token[5]) {
+            return Err("import socket does not belong to the parent app".into());
+        }
+        if let Some(team) = own_team()? {
+            return check_socket_peer(&token, &team_requirement(&team));
+        }
+        #[cfg(debug_assertions)]
+        if let Some(hash) = option_env!("CMUX_IMPORT_PREVIEW_CDHASH") {
+            if hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return check_socket_peer(&token, &format!("cdhash H\"{hash}\""));
+            }
+        }
+        Err("browser import requires a verified cmux app".into())
+    }
+
+    fn check_pid(pid: libc::pid_t, requirement: &str) -> Result<(), String> {
         let value: i32 = pid;
         // SAFETY: `value` is live for the call; CFNumber copies it.
         let number = Owned::new(
@@ -297,7 +338,7 @@ mod platform {
         )?;
         // `kSecGuestAttributePid` is the string "pid" (Security/SecCode.h). Made here rather than linked:
         // the fleet's macOS cross SDK does not export the symbol, so linking it broke every fleet app build.
-        check_guest(b"pid", &number, team)
+        check_guest(b"pid", &number, requirement)
     }
 
     /// `__browser-capture`'s peer (src/browser_capture.rs): when this helper is signed by a team, the
@@ -307,6 +348,10 @@ mod platform {
     #[cfg(feature = "browser-capture")]
     pub(crate) fn check_audit_token_peer(token: &[u32; 8]) -> Result<(), String> {
         let Some(team) = own_team()? else { return Ok(()) };
+        check_socket_peer(token, &team_requirement(&team))
+    }
+
+    fn check_socket_peer(token: &[u32; 8], requirement: &str) -> Result<(), String> {
         // SAFETY: the token is live for the call; CFData copies it.
         let data = Owned::new(
             unsafe {
@@ -315,14 +360,17 @@ mod platform {
             "CFDataCreate",
         )?;
         // `kSecGuestAttributeAudit` is the string "audit" (Security/SecCode.h), made here like "pid".
-        check_guest(b"audit", &data, &team).map_err(|e| {
+        check_guest(b"audit", &data, requirement).map_err(|e| {
             format!("the app on the control channel is not a cmux app of this helper's team: {e}")
         })
     }
 
-    /// The guest `key` = `value` names satisfies Apple's anchor and `team`, with a cmux app's
-    /// signing identifier.
-    fn check_guest(key: &[u8], value: &Owned, team: &str) -> Result<(), String> {
+    fn team_requirement(team: &str) -> String {
+        format!("anchor apple generic and certificate leaf[subject.OU] = \"{team}\"")
+    }
+
+    /// The guest must satisfy the code requirement and have a cmux signing identifier.
+    fn check_guest(key: &[u8], value: &Owned, text: &str) -> Result<(), String> {
         // SAFETY: the bytes are live for the call; CFString copies them.
         let key = Owned::new(
             unsafe {
@@ -353,7 +401,6 @@ mod platform {
             "SecCodeCopyGuestWithAttributes",
         )?;
         let guest = Owned::new(guest, "SecCodeCopyGuestWithAttributes")?;
-        let text = format!("anchor apple generic and certificate leaf[subject.OU] = \"{team}\"");
         // SAFETY: the bytes are live for the call; CFString copies them.
         let text = Owned::new(
             unsafe {

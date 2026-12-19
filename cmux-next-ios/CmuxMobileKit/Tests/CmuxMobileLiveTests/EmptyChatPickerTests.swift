@@ -276,6 +276,57 @@ import Testing
         try await waitUntil { mac.sink.sent.contains { if case .prompt(_, _, _, "p1", _) = $0 { true } else { false } } }
     }
 
+    /// A new chat opens on the Mac's last New Tab picks (acpmux `lastPicks`): its agent, that agent's
+    /// model and its permission mode show before any message. Nothing picked, the start carries no pick
+    /// of the phone's (so a New Tab's own picks stand); the start fills them (`fillingMacsLastPicks`).
+    @Test func aNewChatOpensOnTheMacsLastAgentModelAndMode() async throws {
+        var catalog = try Self.macCatalog()
+        catalog.lastPicks = AgentLastPicks(global: .init(harness: "codex", model: "gpt-6.2-sol"),
+                                           modes: ["codex": "agent-full-access", "claude": "bypassPermissions"])
+        let mac = Mac(catalog: catalog, harness: "codex")
+        let (source, store) = chat(mac, harness: nil)
+        try await waitUntil { store.newChatHarness != nil && !store.modes.isEmpty }
+        #expect(store.newChatHarness == "codex")
+        #expect(store.currentModelID == "gpt-6.2-sol")
+        #expect(store.currentModeID == "agent-full-access")
+        source.send(prompt("hi", "p1"))
+        try await waitUntil { mac.starts.count == 1 }
+        #expect(mac.starts.first == AgentChatStart())
+    }
+
+    /// An effort picked alone runs on the model the picker showed, the Mac's last one. The mode shown,
+    /// the Mac's last, is not made a pick: the start fills it and sets it quietly, so a phone whose Full
+    /// access is off gets no refusal notice for a mode the person never chose.
+    @Test func anEffortPickedAloneKeepsTheMacsLastModelAndLeavesItsModeUnpicked() async throws {
+        var catalog = try Self.macCatalog()
+        catalog.lastPicks = AgentLastPicks(global: .init(harness: "claude", model: "claude-sonnet-5-5"),
+                                           modes: ["claude": "bypassPermissions"])
+        let mac = Mac(catalog: catalog, harness: "claude")
+        let (source, store) = chat(mac, harness: "claude")
+        try await waitUntil { store.currentModelID == "claude-sonnet-5-5" && !store.modes.isEmpty }
+        store.setConfig("effort", value: "high")
+        try await waitUntil { store.effortOption?.currentValue == "high" }
+        source.send(prompt("go", "p1"))
+        try await waitUntil { mac.starts.count == 1 }
+        #expect(store.currentModeID == "bypassPermissions")
+        #expect(mac.starts.first == AgentChatStart(harness: "claude", model: "claude-sonnet-5-5", effort: "high"))
+    }
+
+    /// A last pick the agent no longer offers (a model it dropped, a mode it does not report) is not shown.
+    @Test func aLastPickTheAgentNoLongerOffersIsNotShown() async throws {
+        var catalog = try Self.macCatalog()
+        catalog.lastPicks = AgentLastPicks(global: .init(harness: "claude", model: "claude-retired-1"),
+                                           modes: ["claude": "no-such-mode"])
+        let mac = Mac(catalog: catalog, harness: "claude")
+        let (_, store) = chat(mac, harness: nil)
+        try await waitUntil { store.newChatHarness != nil && !store.modes.isEmpty }
+        // What the same Mac shows with no last picks at all.
+        let (_, plain) = chat(Mac(catalog: try Self.macCatalog(), harness: "claude"), harness: nil)
+        try await waitUntil { plain.newChatHarness != nil && !plain.modes.isEmpty }
+        #expect(store.currentModelID == "claude-opus-5-5")
+        #expect(store.currentModeID == plain.currentModeID)
+    }
+
     @Test func nothingPickedStartsTheMacsOwnWay() async throws {
         let mac = Mac(catalog: try Self.macCatalog(), harness: "claude")
         let (source, store) = chat(mac, harness: "claude")

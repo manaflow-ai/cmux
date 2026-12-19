@@ -147,6 +147,13 @@ fn a_second_disconnect_only_repeats_the_read() {
 }
 
 #[test]
+fn successive_short_lived_links_do_not_outwait_the_pending_prompt() {
+    // A reconnect delay inherited across successes would reach 30 s
+    // on the seventh link, past the receipt deadline. Still one write.
+    exercise(false, 6, Finish::Answer);
+}
+
+#[test]
 fn a_stop_during_the_handoff_stays_stopped() {
     exercise(false, 0, Finish::Stopped);
 }

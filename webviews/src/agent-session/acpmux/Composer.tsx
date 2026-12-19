@@ -153,7 +153,7 @@ import { remoteComposer } from "./remoteEditing";
 import { UsageRingMenu } from "./composerChrome";
 import { useComposerChrome } from "./composerChromeModel";
 import { useQueueing } from "./queueing";
-import { followUpSteers, returnQueues } from "./followUpMode";
+import { commandReturnSteers, followUpSteers, returnQueues } from "./followUpMode";
 import { useMenuPressGuard } from "./menuPressGuard";
 import { setScrollToBottomOnSend, useComposerSettings } from "./composerSettings";
 import { lookRowInBox } from "./composerLook";
@@ -2645,8 +2645,8 @@ function ComposerFrame({
     !snapshot.isWorking &&
     snapshot.summary?.steering === true &&
     !commandWaitsForTurn(facts.command ?? "", snapshot.summary?.harness, commands);
-  // Settings' Follow-Up Messages (agentPane.followUpMode, followUpMode.ts): "queue" swaps the keys, so Return and Send hold for after the turn and ⌘Return steers.
-  const followUp = { returnSteers, steersAlways, steersUnseen };
+  const queuedAhead = running && !snapshot.summary?.queuePaused && ownQueue(turnQueue ?? snapshot.queue).length > 0;
+  const followUp = { returnSteers, steersAlways, steersUnseen, queuedAhead };
   // The annotation editor's ⌘Return sends one annotation alone, as its own turn, and leaves the
   // draft as it is; closing the editor puts focus back in the prompt (annotations/AnnotationLayer.tsx).
   const annotationSend = useRef<(annotations: readonly ResponseAnnotation[], taken: () => void) => boolean>(
@@ -3423,9 +3423,9 @@ function ComposerFrame({
                         !snapshot.isWorking
                           ? "composer.sendTooltip"
                           : returnHolds
-                            ? onOpenInWindow
-                              ? "composer.queueTooltip"
-                              : COMPOSER_LABELS.queueSteerTooltip
+                            ? !onOpenInWindow && commandReturnSteers(followUpMode, followUp)
+                              ? COMPOSER_LABELS.queueSteerTooltip
+                              : "composer.queueTooltip"
                             : returnSteers && !steersAlways && !onOpenInWindow
                               ? COMPOSER_LABELS.steerQueueTooltip
                               : steersAlways || returnSteers
