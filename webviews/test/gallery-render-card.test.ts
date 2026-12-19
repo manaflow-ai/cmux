@@ -48,6 +48,7 @@ describe("gallery render-card CLI and HTML assembler", () => {
   test("parseRenderCardArgs rejects invalid scheme or missing entry", () => {
     expect(() => parseRenderCardArgs([])).toThrow(/Missing gallery entry/);
     expect(() => parseRenderCardArgs(["pages.changelog.go-back", "--scheme", "sepia"])).toThrow(/--scheme/);
+    expect(() => parseRenderCardArgs(["pages.changelog.go-back", "--locale", "xx"])).toThrow(/--locale must be one of/);
   });
 
   test("detectGalleryHost recognizes typed entry helpers and explicit hosts", () => {
@@ -143,15 +144,15 @@ describe("gallery render-card CLI and HTML assembler", () => {
   });
 
   test("buildGalleryCard bundles a real component entry into a self-contained offline card under 1 MiB", async () => {
-    const result = await buildGalleryCard(parseRenderCardArgs(["pages.changelog.go-back/footer-open"]));
+    const result = await buildGalleryCard(parseRenderCardArgs(["pages.changelog.go-back", "--locale", "de"]));
     expect(result.entry).toBe("pages.changelog.go-back");
-    expect(result.variant).toBe("footer-open");
+    expect(result.variant).toBe("footer");
     expect(result.host).toBe("component");
     expect(result.sha256).toBe(createHash("sha256").update(result.html, "utf8").digest("hex"));
     expect(result.source.entryPath).toBe("src/pages/changelog/goBack.gallery.tsx");
     const fixture = fs.readFileSync(new URL("../src/pages/changelog/goBack.gallery.tsx", import.meta.url), "utf8");
     expect(result.source.entrySha256).toBe(createHash("sha256").update(fixture, "utf8").digest("hex"));
-    expect(result.presentation.requestedLocale).toBe("en");
+    expect(result.presentation.requestedLocale).toBe("de");
     expect(result.presentation.requestedScheme).toBe("auto");
     expect(result.presentation.width).toBeNull();
     expect(result.title).toContain("Go back to an earlier build");
@@ -160,6 +161,16 @@ describe("gallery render-card CLI and HTML assembler", () => {
     expect(result.html).toStartWith("<!doctype html>");
     expect(result.html).not.toMatch(/<script[^>]+src=/i);
     expect(result.html).not.toMatch(/<link[^>]+href=/i);
+    const encoded = /atob\("([^\"]+)"\)/.exec(result.html)?.[1];
+    expect(encoded).toBeTruthy();
+    const payload = JSON.parse(gunzipSync(Buffer.from(encoded!, "base64")).toString("utf8")) as { js: string };
+    expect(payload.js).toMatch(/locale:(?:["'`])de(?:["'`])/);
+  }, 30_000);
+
+  test("buildGalleryCard rejects an unknown fixture variant before bundling", async () => {
+    await expect(buildGalleryCard(parseRenderCardArgs(["pages.changelog.go-back/not-a-fixture"]))).rejects.toThrow(
+      /has no variant.*not-a-fixture/,
+    );
   }, 30_000);
 
   test("resolveHostModulePath resolves every non-component host module inside webviews/src", () => {
