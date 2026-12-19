@@ -46,6 +46,7 @@ struct ShellTabs: View {
                     .modifier(TabBarVisibility(shell: shell, tab: .chief))
                     .modifier(TabBarProbeHost())
             }
+            .badge(shell.tabBadges.chief)
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
                 WorkspacesScreen(shell: shell)
                     .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.workspacesPath.isEmpty,
