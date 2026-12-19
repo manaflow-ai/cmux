@@ -947,7 +947,9 @@ pub fn run_with_drafts(
         };
     }
     let over_budget: std::cell::Cell<Option<f64>> = std::cell::Cell::new(None);
+    let missing_page = std::cell::Cell::new(None::<Instant>);
     let fetch = |fold: &mut TurnFold| -> Result<(), String> {
+        let initial = fold.seq();
         // Publish and commit each page before requesting another. If the
         // next request fails, the next fetch resumes after the last commit.
         let read = agents.visit_event_pages(&session, fold.seq(), &mut |page| {
@@ -990,7 +992,14 @@ pub fn run_with_drafts(
             }
         });
         if read.is_ok() {
+            missing_page.set(None);
             interrupt.set_tool_running(fold.tool_running());
+        } else if fold.seq() != initial || missing_page.get().is_some() {
+            // The next page can contain a tool start or completion. Until
+            // we have it, neither the steer timer nor the idle watchdog
+            // knows the tool is done. A handoff may send no more signals.
+            interrupt.set_tool_running(true);
+            missing_page.set(Some(Instant::now() + CANCEL_RESEND));
         }
         read
     };
@@ -1022,7 +1031,8 @@ pub fn run_with_drafts(
         // tool call finish (Claude Code's interrupt would abort it), and
         // send the stop again until the turn ends. Read the newest events
         // first: a tool may have started since the last fetch.
-        let requested = interrupt.is_set() && fold.ended().is_none();
+        let requested =
+            interrupt.is_set() && (fold.ended().is_none() || missing_page.get().is_some());
         let due = last_cancel.is_none_or(|t| t.elapsed() >= CANCEL_RESEND);
         let mut retry_read = None;
         if requested
@@ -1037,7 +1047,7 @@ pub fn run_with_drafts(
             retry_read = Some(Instant::now() + CANCEL_RESEND);
         }
         let stopping = requested
-            && fold.ended().is_none()
+            && (fold.ended().is_none() || missing_page.get().is_some())
             && (interrupt.is_hard() || (retry_read.is_none() && !fold.tool_running()));
         if stopping && due {
             if last_cancel.is_none() {
@@ -1060,7 +1070,7 @@ pub fn run_with_drafts(
         let idle_at = start
             .idle_limit
             .filter(|_| {
-                (!fold.tool_running() || fold.awaits_permission())
+                ((!fold.tool_running() && missing_page.get().is_none()) || fold.awaits_permission())
                     && last_cancel.is_none()
                     && fold.ended().is_none()
             })
@@ -1078,7 +1088,8 @@ pub fn run_with_drafts(
             break;
         }
         let answer_by = ended_at.map(|t| (t + ANSWER_WAIT).max(handoff_until.unwrap_or(t)));
-        let wake = [deadline, resend, stream_due, idle_at, answer_by, carry_by]
+        let read_due = stream_due.into_iter().chain(missing_page.get()).min();
+        let wake = [deadline, resend, read_due, idle_at, answer_by, carry_by]
             .into_iter()
             .flatten()
             .min();
@@ -1087,7 +1098,7 @@ pub fn run_with_drafts(
             Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
                 Ok(signal) => signal,
                 Err(RecvTimeoutError::Timeout)
-                    if stream_due.is_some_and(|due| Instant::now() >= due) =>
+                    if read_due.is_some_and(|due| Instant::now() >= due) =>
                 {
                     TurnSignal::Noted
                 }
@@ -1178,7 +1189,7 @@ pub fn run_with_drafts(
                 if let Err(e) = &fetched {
                     log(&format!("turn {}: {e}", start.key));
                 }
-                if fold.settled(answered) {
+                if fetched.is_ok() && fold.settled(answered) {
                     break;
                 }
                 if let Some(by) = carry_by {
@@ -1233,7 +1244,7 @@ pub fn run_with_drafts(
             }
             // The connection closed after the turn ended: as before, only
             // its answer is missing.
-            TurnSignal::Lost if fold.settled(true) => {
+            TurnSignal::Lost if missing_page.get().is_none() && fold.settled(true) => {
                 answer_failed = true;
                 break;
             }

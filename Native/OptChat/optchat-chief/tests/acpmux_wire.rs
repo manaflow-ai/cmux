@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use optchat_chief::acpmux::{Acpmux, AgentEvent, AgentPort, Preset, SessionSpec};
 use optchat_chief::prompt::turn_blocks;
@@ -185,8 +186,8 @@ fn serve_with(
                             events = turn_events(&prompt_id);
                             // One notification wakes the reader. No further
                             // signal can rescue a missed interrupt retry.
-                            let notify = if prompt_id == "cancel-gap" {
-                                hidden_tool = 4;
+                            let notify = if prompt_id.ends_with("-gap") {
+                                hidden_tool = 5;
                                 &events[4..5]
                             } else {
                                 &events[..]
@@ -209,7 +210,7 @@ fn serve_with(
                                 }
                             }
                             let answer = reply(json!({"stopReason":"end_turn"}));
-                            if prompt_id == "paged-live" || prompt_id == "cancel-gap" {
+                            if prompt_id == "paged-live" || hidden_tool > 0 {
                                 deferred_answer = Some(answer);
                             } else {
                                 send(answer);
@@ -224,7 +225,12 @@ fn serve_with(
                             let after = req["params"]["afterSeq"].as_u64().unwrap();
                             if hidden_tool > 0 {
                                 match after {
-                                    0 => send(reply(json!({"events": &events[..5]}))),
+                                    0 => {
+                                        let more = events[0]["msg"]["promptId"] == "watch-gap";
+                                        send(reply(
+                                            json!({"events": &events[..5], "hasMore":more}),
+                                        ));
+                                    }
                                     5 => send(reply(
                                         json!({"events": &events[5..6], "hasMore":true}),
                                     )),
@@ -338,15 +344,38 @@ fn paged_start(dir: &std::path::Path, id: &str) -> TurnStart {
 
 #[test]
 fn a_correction_does_not_cancel_a_hidden_tool_after_a_partial_read() {
-    interrupt_during_a_gap(false);
+    interrupt_during_a_gap(GapAction::Correct, None);
 }
 
 #[test]
-fn explicit_stop_still_cancels_despite_a_partial_read() {
-    interrupt_during_a_gap(true);
+fn a_quiet_tool_does_not_become_idle_in_a_gap_during_a_correction() {
+    interrupt_during_a_gap(GapAction::Correct, Some(Duration::from_millis(150)));
 }
 
-fn interrupt_during_a_gap(hard: bool) {
+#[test]
+fn partial_live_delivery_retries_without_a_correction_or_another_notification() {
+    interrupt_during_a_gap(GapAction::Watch, Some(Duration::from_millis(150)));
+}
+
+#[test]
+fn explicit_stop_can_cancel_before_a_safety_read() {
+    interrupt_during_a_gap(GapAction::Stop, None);
+}
+
+#[test]
+fn explicit_stop_overrides_an_incomplete_safety_read() {
+    interrupt_during_a_gap(GapAction::Escalate, None);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum GapAction {
+    Watch,
+    Correct,
+    Stop,
+    Escalate,
+}
+
+fn interrupt_during_a_gap(action: GapAction, idle_limit: Option<Duration>) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -359,18 +388,29 @@ fn interrupt_during_a_gap(hard: bool) {
     connect(&port);
     let chat = common::open_chat(&dir.path().join("chat"));
     let interrupt = Interrupt::new();
+    let prompt = if action == GapAction::Watch {
+        "watch-gap"
+    } else {
+        "cancel-gap"
+    };
+    let mut start = paged_start(dir.path(), prompt);
+    start.idle_limit = idle_limit;
     let outcome = turn::run(
         &*port,
         &chat,
-        &paged_start(dir.path(), "cancel-gap"),
+        &start,
         &interrupt,
-        &|_| {},
+        &|line| {
+            if action == GapAction::Escalate && line.contains("unread tool page") {
+                interrupt.request_hard();
+            }
+        },
         &|_, seq| {
             if seq == 5 {
-                if hard {
-                    interrupt.request_hard();
-                } else {
-                    interrupt.request_resumable();
+                match action {
+                    GapAction::Watch => {}
+                    GapAction::Stop => interrupt.request_hard(),
+                    GapAction::Correct | GapAction::Escalate => interrupt.request_resumable(),
                 }
             }
         },
@@ -386,12 +426,16 @@ fn interrupt_during_a_gap(hard: bool) {
         .filter(|(_, r)| r["method"] == "_acpmux/events" && r["params"]["afterSeq"] == 6)
         .map(|(i, _)| i)
         .collect();
-    if hard {
-        assert!(cancel.is_some_and(|i| i < *reads.get(1).unwrap_or(&usize::MAX)));
+    if action == GapAction::Stop {
+        assert!(cancel.is_some() && reads.is_empty());
+    } else if action == GapAction::Escalate {
+        // The prompt response can cause another read after cancellation.
+        let sent = cancel.expect("Stop reaches the harness");
+        assert_eq!(reads.iter().filter(|&&i| i < sent).count(), 1);
     } else {
         assert_eq!(cancel, None, "a partial read does not prove tool safety");
         assert_eq!(outcome.error, None);
-        assert_eq!(reads.len(), 4, "recover even without new notifications");
+        assert_eq!(reads.len(), 5, "recover even without new notifications");
         assert_eq!(chat.status().messages, 6);
     }
 }
