@@ -134,17 +134,23 @@ struct FeedbackComposer: View {
         !sending && attachmentValidationError == nil && FeedbackDraft.isValid(message: message, email: replyTo)
     }
 
-    private var metadataRows: [(String, String)] {
+    private struct MetadataRow: Identifiable {
+        let id: String
+        let name: String
+        let value: String
+    }
+
+    private var metadataRows: [MetadataRow] {
         [
-            ("App version", metadata.versionDisplay),
-            ("App build", metadata.appBuild.isEmpty ? "Unavailable" : metadata.appBuild),
-            ("Build type", metadata.buildType.isEmpty ? "Unavailable" : metadata.buildType),
-            ("iOS version", metadata.osVersion.isEmpty ? "Unavailable" : metadata.osVersion),
-            ("Device model", metadata.deviceModel.isEmpty ? "Unavailable" : metadata.deviceModel),
-            ("Locale", metadata.localeIdentifier.isEmpty ? "Unavailable" : metadata.localeIdentifier),
-            ("Paired Mac app version", metadata.pairedMacAppVersion.isEmpty ? "Unavailable" : metadata.pairedMacAppVersion),
-            ("Connection state", metadata.connectionState.isEmpty ? "Not connected" : metadata.connectionState),
-            ("Recent error codes", metadata.recentErrorCodes.isEmpty ? "None observed" : metadata.recentErrorCodes.joined(separator: ", ")),
+            MetadataRow(id: "app-version", name: "App version", value: metadata.versionDisplay),
+            MetadataRow(id: "app-build", name: "App build", value: metadata.appBuild.isEmpty ? "Unavailable" : metadata.appBuild),
+            MetadataRow(id: "build-type", name: "Build type", value: metadata.buildType.isEmpty ? "Unavailable" : metadata.buildType),
+            MetadataRow(id: "ios-version", name: "iOS version", value: metadata.osVersion.isEmpty ? "Unavailable" : metadata.osVersion),
+            MetadataRow(id: "device-model", name: "Device model", value: metadata.deviceModel.isEmpty ? "Unavailable" : metadata.deviceModel),
+            MetadataRow(id: "locale", name: "Locale", value: metadata.localeIdentifier.isEmpty ? "Unavailable" : metadata.localeIdentifier),
+            MetadataRow(id: "paired-mac", name: "Paired Mac app version", value: metadata.pairedMacAppVersion.isEmpty ? "Unavailable" : metadata.pairedMacAppVersion),
+            MetadataRow(id: "connection", name: "Connection state", value: metadata.connectionState.isEmpty ? "Not connected" : metadata.connectionState),
+            MetadataRow(id: "errors", name: "Recent error codes", value: metadata.recentErrorCodes.isEmpty ? "None observed" : metadata.recentErrorCodes.joined(separator: ", ")),
         ]
     }
 
@@ -305,10 +311,10 @@ struct FeedbackComposer: View {
     private var attachmentStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(Array(attachments.enumerated()), id: \.offset) { index, attachment in
+                // The server and UI cap this horizontal strip at 10 attachments.
+                ForEach(attachments) { attachment in
                     FeedbackAttachmentChip(attachment: attachment) {
-                        guard attachments.indices.contains(index) else { return }
-                        attachments.remove(at: index)
+                        attachments.removeAll { $0.id == attachment.id }
                     }
                 }
             }
@@ -324,12 +330,11 @@ struct FeedbackComposer: View {
                 Text(FeedbackStrings.metadataBody)
                     .font(feedbackTheme.type.meta)
                     .foregroundStyle(feedbackTheme.colors.label2)
-                ForEach(Array(metadataRows.enumerated()), id: \.offset) { _, row in
-                    let (name, value) = row
+                ForEach(metadataRows) { row in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(name).foregroundStyle(feedbackTheme.colors.label2)
+                        Text(row.name).foregroundStyle(feedbackTheme.colors.label2)
                         Spacer(minLength: 8)
-                        Text(value).multilineTextAlignment(.trailing)
+                        Text(row.value).multilineTextAlignment(.trailing)
                     }
                     .font(feedbackTheme.type.meta)
                 }

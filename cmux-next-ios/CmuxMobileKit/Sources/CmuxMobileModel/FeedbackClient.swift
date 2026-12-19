@@ -146,12 +146,14 @@ public struct FeedbackAppMetadata: Equatable, Sendable {
 }
 
 /// A user-selected image/video included in a feedback report.
-public struct FeedbackAttachment: Equatable, Sendable {
+public struct FeedbackAttachment: Identifiable, Equatable, Sendable {
+    public let id: UUID
     public let data: Data
     public let fileName: String
     public let mimeType: String
 
-    public init(data: Data, fileName: String, mimeType: String) {
+    public init(id: UUID = UUID(), data: Data, fileName: String, mimeType: String) {
+        self.id = id
         self.data = data
         self.fileName = fileName
         self.mimeType = mimeType
