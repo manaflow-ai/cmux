@@ -4,33 +4,31 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
-/// Settings → Appearance → App Icon: every Home Screen icon the app ships, each as the Home Screen
-/// draws it, the chosen one ringed in the accent. Automatic is
-/// drawn half light, half dark: it follows the Home Screen's look.
-struct AppIconPage: View {
+/// Settings → Appearance's App Icon section: every Home Screen icon the app ships, each as the Home Screen
+/// draws it, the chosen one ringed in the accent, in a card like Theme's above it (Aziz, 2026-12-19: the
+/// picker sits on Appearance itself, no page of its own). Automatic is drawn half light, half dark: it
+/// follows the Home Screen's look.
+struct AppIconSection: View {
     let store: AppIconStore
 
     var body: some View {
-        List {
-            Section {
-                AppIconGrid(choices: AppIconChoice.allCases, store: store)
-            } footer: {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Automatic follows your Home Screen: light, dark, tinted or clear. The others keep their look; a tinted or clear Home Screen still restyles every icon.")
-                    if let failure = store.failure {
-                        Text(verbatim: failure)
-                            .foregroundStyle(theme.colors.dangerText)
-                            .accessibilityIdentifier("settings.appIcon.failure")
-                    }
+        Section {
+            AppIconGrid(choices: AppIconChoice.allCases, store: store)
+        } header: {
+            Text(verbatim: String(localized: "mobile.settings.appIcon.header", defaultValue: "App Icon", bundle: .module))
+        } footer: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: String(localized: "mobile.settings.appIcon.footer",
+                                      defaultValue: "Automatic follows your Home Screen: light, dark, tinted or clear. The others keep their look; a tinted or clear Home Screen still restyles every icon.",
+                                      bundle: .module))
+                if let failure = store.failure {
+                    Text(verbatim: failure)
+                        .foregroundStyle(theme.colors.dangerText)
+                        .accessibilityIdentifier("settings.appIcon.failure")
                 }
             }
         }
-        .settingsPage("App Icon")
-        .onAppear { store.refresh() }
     }
-
-    /// The Appearance row's value: the chosen icon's name.
-    static func title(_ store: AppIconStore) -> String { store.choice.title }
 }
 
 /// The icon tiles: four to a row, or at accessibility text sizes one per row beside its name.
@@ -46,13 +44,13 @@ private struct AppIconGrid: View {
                     ForEach(choices) { choice in tile(choice, stacked: true) }
                 }
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 4), spacing: 16) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: 4), spacing: 16) {
                     ForEach(choices) { choice in tile(choice, stacked: false) }
                 }
             }
         }
-        .padding(.vertical, 8)
-        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+        // Theme's card insets (AppearancePage), so the two cards read as one set.
+        .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
         .accessibilityElement(children: .contain)
     }
 

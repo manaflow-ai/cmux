@@ -35,7 +35,9 @@ final class AppearanceAppIconInlineUITests: XCTestCase {
             XCTAssertTrue(app.buttons["settings.appIcon.\(name)"].waitForExistence(timeout: 5), "\(appearance): no tile \(name) on Appearance")
         }
         let footer = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Automatic follows your Home Screen")).firstMatch
-        XCTAssertTrue(footer.exists, "\(appearance): no footer under the icons")
+        if !footer.exists { app.swipeUp() }
+        XCTAssertTrue(footer.waitForExistence(timeout: 5), "\(appearance): no footer under the icons")
+        shot(app, "\(appearance)-footer")
 
         // A tap picks the icon here, without leaving Appearance.
         pick(app, "AppIcon-Mono")
