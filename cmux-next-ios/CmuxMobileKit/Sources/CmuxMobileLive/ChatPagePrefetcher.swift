@@ -70,6 +70,10 @@ final class ChatPagePrefetcher {
     private var flights: [Int: Task<Int?, Never>] = [:]
     /// The reader's reads on the wire.
     private var readerReads = 0
+    /// Searches for a long turn's prompt on the wire, by their `before` (``keptTurnStart(before:for:)``).
+    private var starts: [Int: Task<Result<TurnStart?, any Error>, Never>] = [:]
+    /// The chat holds no prompt below this seq (it starts inside a turn): not searched for again.
+    private var noPromptBelow: Int?
 
     /// Counters (logs, tests): pages and bytes read ahead, and the reader's pages by where they came from.
     private(set) var pagesAhead = 0
@@ -137,6 +141,7 @@ final class ChatPagePrefetcher {
             task?.cancel()
             task = nil
             for flight in flights.values { flight.cancel() }
+            for search in starts.values { search.cancel() }
         }
         if let chat {
             let landing = Array(flights.values)
@@ -154,9 +159,11 @@ final class ChatPagePrefetcher {
         task?.cancel()
         task = nil
         for flight in flights.values { flight.cancel() }
+        for search in starts.values { search.cancel() }
         if let chat, open { inOrder { await $0.release(chat.key) } }
         chat = nil
         anchor = nil
+        noPromptBelow = nil
         state = .idle
     }
 
@@ -214,25 +221,47 @@ final class ChatPagePrefetcher {
     /// The prompt of the turn holding the records before `before`, for the reader: off disk when
     /// it was kept, else from the Mac, and then kept as a page of its own that holds only the
     /// prompt, so the turn's other records are never read ahead (``AcpmuxSessionSource/turnStart(before:read:)``).
-    func turnStart(before: Int) async throws -> JSONValue? {
+    func turnStart(before: Int) async throws -> TurnStart? {
         readerReads += 1
         defer { readerReads -= 1 }
-        return try await keptTurnStart(before: before)
+        guard let chat else {
+            guard let userMessages else { return nil }
+            return try await AcpmuxSessionSource.turnStart(before: before, read: userMessages)
+        }
+        return try await keptTurnStart(before: before, for: chat)
     }
 
-    private func keptTurnStart(before: Int) async throws -> JSONValue? {
-        guard let userMessages else { return nil }
-        guard let chat else { return try await AcpmuxSessionSource.turnStart(before: before, read: userMessages) }
+    /// One search for the prompt before `before` at a time: the reader and the read-ahead that
+    /// want the same one wait on the same read (it is not asked for twice).
+    private func keptTurnStart(before: Int, for chat: Chat) async throws -> TurnStart? {
+        guard userMessages != nil else { return nil }
+        // A chat that starts inside a turn: no prompt below where none was found.
+        if let none = noPromptBelow, before <= none { return nil }
         if let page = await cache.read(chat.key, version: chat.version, before: before),
-           let prompt = AcpmuxSessionSource.lastPrompt(page.records) {
-            return prompt
+           let start = AcpmuxSessionSource.heldTurnStart(page.records, before: before, more: page.hasMore) {
+            return start
         }
-        guard let prompt = try await AcpmuxSessionSource.turnStart(before: before, read: userMessages) else { return nil }
-        // Forgotten or dropped while it was on the wire: it is shown, not kept.
-        if self.chat == chat {
-            await cache.write(chat.key, version: chat.version, before: before, records: [prompt], hasMore: true)
+        if let search = starts[before] { return try await search.value.get() }
+        let search = Task { @MainActor [weak self] () -> Result<TurnStart?, any Error> in
+            guard let self, let userMessages = self.userMessages else { return .success(nil) }
+            do {
+                let start = try await AcpmuxSessionSource.turnStart(before: before, read: userMessages)
+                // Forgotten, dropped or given up while it was on the wire: it is shown, not kept.
+                guard !Task.isCancelled, self.chat == chat else { return .success(start) }
+                if let start {
+                    await self.cache.write(chat.key, version: chat.version, before: before, records: [start.prompt],
+                                           hasMore: start.earlier)
+                } else {
+                    self.noPromptBelow = max(self.noPromptBelow ?? 0, before)
+                }
+                return .success(start)
+            } catch {
+                return .failure(error)
+            }
         }
-        return prompt
+        starts[before] = search
+        defer { starts[before] = nil }
+        return try await search.value.get()
     }
 
     static func reply(_ page: AgentChatPageCache.Page) -> JSONValue {
@@ -306,7 +335,7 @@ final class ChatPagePrefetcher {
                 // failed read of it reads the next page, which tries again.
                 if !Task.isCancelled, let events = reply["events"]?.arrayValue, reply["hasMore"] == .bool(true),
                    !events.contains(where: AcpmuxSessionSource.isPrompt), let oldest = events.first.flatMap(AgentChatPageCache.firstSeq) {
-                    _ = try? await self.keptTurnStart(before: Int(oldest))
+                    _ = try? await self.keptTurnStart(before: Int(oldest), for: chat)
                 }
                 return kept
             }

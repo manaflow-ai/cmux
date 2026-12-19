@@ -23,9 +23,13 @@ import Testing
     nonisolated static let perPage = 100
 
     /// The chat: turn t0 (seqs 1-5), the long turn t1 from seq 6, then the newest turn t2.
-    nonisolated static let log: [String] = {
-        var records = Open.turnRecords(0)
-        var seq = 6
+    nonisolated static let log = makeLog(olderTurn: true)
+    /// The chat whose long turn t1 is its first (Aziz's chat of 2026-12-18), from seq 1.
+    nonisolated static let firstLongLog = makeLog(olderTurn: false)
+
+    nonisolated static func makeLog(olderTurn: Bool) -> [String] {
+        var records = olderTurn ? Open.turnRecords(0) : []
+        var seq = olderTurn ? 6 : 1
         func add(_ kind: String, _ dir: String, _ msg: String) {
             records.append(#"{"sessionId":"s1","seq":\#(seq),"at":1,"dir":"\#(dir)","kind":"\#(kind)","msg":\#(msg)}"#)
             seq += 1
@@ -43,17 +47,17 @@ import Testing
         add("turn_started", "mux", #"{"turnId":"t2"}"#)
         add("turn_result", "mux", #"{"status":"cancelled","turnId":"t2"}"#)
         return records
-    }()
+    }
 
     nonisolated static func seq(_ record: String) -> Int {
         let object = try? JSONSerialization.jsonObject(with: Data(record.utf8)) as? [String: Any]
         return (object?["seq"] as? NSNumber)?.intValue ?? 0
     }
 
-    nonisolated static let seqs: [Int] = log.map(seq)
-    nonisolated static let userMessages: [Int] = zip(log, seqs).filter { $0.0.contains(#""kind":"user_message""#) }.map(\.1)
-    /// The newest turn's prompt: the attach shows from it, and older pages are read before it.
-    nonisolated static var anchor: Int { userMessages.last! }
+    nonisolated static func isUserMessage(_ record: String) -> Bool { record.contains(#""kind":"user_message""#) }
+    /// The newest turn's prompt in `log`: the attach shows from it, and older pages are read before it.
+    nonisolated static func newestPrompt(in log: [String]) -> Int { log.filter(isUserMessage).map(seq).last! }
+    nonisolated static var anchor: Int { newestPrompt(in: log) }
 
     /// What the fake was asked: each `_acpmux/events` read's `beforeSeq`, and whether it read user messages only.
     final class Reads: @unchecked Sendable {
@@ -65,11 +69,14 @@ import Testing
         var count: Int { lock.withLock { seen.count } }
     }
 
-    /// A fake acpmux holding ``log``: the attach answers the newest turn, each page the newest
+    /// A fake acpmux holding `log`: the attach answers the newest turn, each page the newest
     /// ``perPage`` records before `beforeSeq`, and a `kinds: ["user_message"]` read the newest
-    /// `limit` user messages before it.
-    nonisolated static func fakeAcpmux(_ reads: Reads, stamp: Int?) -> MockMacLink {
+    /// `limit` user messages before it (`ignoresKinds`: the newest `limit` records of any kind, as
+    /// a Mac that does not filter by kind sends them).
+    nonisolated static func fakeAcpmux(_ reads: Reads, stamp: Int?, log: [String] = ChatLongTurnOlderPageLiveTests.log, ignoresKinds: Bool = false) -> MockMacLink {
         let said = stamp.map { #","logStamp":\#($0)"# } ?? ""
+        let seqs = log.map(seq)
+        let newestPrompt = Self.newestPrompt(in: log)
         return MockMacLink { _, data in
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let method = object["method"] as? String else { return [] }
@@ -84,14 +91,14 @@ import Testing
                 if (params?["afterSeq"] as? NSNumber)?.intValue ?? 0 > 0 {
                     return [reply(#"{"session":{"sessionId":"s1","status":"idle","pending":[]},"hasMore":false,"events":[]\#(said)}"#)]
                 }
-                let newest = zip(log, seqs).filter { $0.1 >= anchor }.map(\.0).joined(separator: ",")
+                let newest = zip(log, seqs).filter { $0.1 >= newestPrompt }.map(\.0).joined(separator: ",")
                 return [reply(#"{"session":{"sessionId":"s1","status":"idle","pending":[]},"hasMore":true,"events":[\#(newest)]\#(said)}"#)]
             case "_acpmux/events":
                 let before = (params?["beforeSeq"] as? NSNumber)?.intValue ?? 0
                 let onlyUser = (params?["kinds"] as? [String]) == ["user_message"]
                 reads.append(before, onlyUser)
                 let limit = onlyUser ? (params?["limit"] as? NSNumber)?.intValue ?? 16 : perPage
-                let below = zip(log, seqs).filter { $0.1 < before && (!onlyUser || $0.0.contains(#""kind":"user_message""#)) }.map(\.0)
+                let below = zip(log, seqs).filter { $0.1 < before && (!onlyUser || ignoresKinds || isUserMessage($0.0)) }.map(\.0)
                 let page = below.suffix(limit)
                 return [reply(#"{"hasMore":\#(below.count > page.count),"createdAt":1,"events":[\#(page.joined(separator: ","))]\#(said)}"#)]
             default:
@@ -119,7 +126,10 @@ import Testing
         let long = try #require(await Ahead.nextOlderPage(&events))
         #expect(long.turns.first == "t1", "the long turn shows under its prompt")
         #expect(long.hasEarlier)
-        #expect(reads.pages == [Self.anchor], "one page of the long turn, not every page of it")
+        // One page of the long turn, not every page of it (the page after it, before the long turn's
+        // prompt, may already be on its way: the source reads one page ahead).
+        #expect(reads.pages.first == Self.anchor)
+        #expect(reads.pages.allSatisfy { $0 == Self.anchor || $0 == 6 }, "no page inside the long turn: \(reads.pages)")
         #expect(reads.userMessageReads.count == 2, "its prompt, past the steered messages: \(reads.userMessageReads)")
 
         source.loadEarlierHistory()
@@ -127,6 +137,43 @@ import Testing
         #expect(oldest.turns == ["t0"])
         #expect(!oldest.hasEarlier)
         #expect(reads.pages == [Self.anchor, 6], "the next page is the one before the long turn's prompt")
+    }
+
+    /// Aziz's chat: the long turn is the chat's first. Its page says nothing is older, and the chat
+    /// asks for nothing before its prompt (no "Load earlier" over an empty read).
+    @Test func aLongFirstTurnEndsTheChatsHistoryAtItsPrompt() async throws {
+        let reads = Reads()
+        let hub = AcpmuxHub()
+        await hub.bind(try await Self.fakeAcpmux(reads, stamp: nil, log: Self.firstLongLog).openChannel(service: "acpmux", args: [:]))
+        let source = hub.source(sessionID: "s1", summary: Ahead.summary)
+        defer { withExtendedLifetime((hub, source)) {} }
+        var events = source.events().makeAsyncIterator()
+        _ = try #require(await Ahead.firstBatch(&events))
+
+        source.loadEarlierHistory()
+        let long = try #require(await Ahead.nextOlderPage(&events))
+        #expect(long.turns.first == "t1")
+        #expect(!long.hasEarlier, "the long turn's prompt is the chat's first")
+        #expect(reads.pages == [Self.newestPrompt(in: Self.firstLongLog)], "nothing read before the prompt: \(reads.pages)")
+    }
+
+    /// A Mac that does not filter by kind answers the prompt read with records of every kind: the
+    /// search gives up at once (it would page back through the turn a few records a read), and the
+    /// turn is read back page by page as before, still landing whole under its prompt.
+    @Test func aMacThatIgnoresKindsStillLandsTheLongTurn() async throws {
+        let reads = Reads()
+        let hub = AcpmuxHub()
+        await hub.bind(try await Self.fakeAcpmux(reads, stamp: nil, ignoresKinds: true).openChannel(service: "acpmux", args: [:]))
+        let source = hub.source(sessionID: "s1", summary: Ahead.summary)
+        defer { withExtendedLifetime((hub, source)) {} }
+        var events = source.events().makeAsyncIterator()
+        _ = try #require(await Ahead.firstBatch(&events))
+
+        source.loadEarlierHistory()
+        let long = try #require(await Ahead.nextOlderPage(&events))
+        #expect(long.turns.first == "t1")
+        #expect(long.hasEarlier)
+        #expect(reads.userMessageReads.count == 1, "the search stopped at the first answer of other kinds")
     }
 
     /// The pages kept ahead read the long turn as the reader does: its newest page, its prompt,

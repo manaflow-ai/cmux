@@ -11,24 +11,51 @@ import Foundation
 /// no prompt is followed by one small read of the prompt alone (`kinds: ["user_message"]`), and
 /// the turn shows under it with its newest records: the open already shows a long newest turn
 /// that way (``readPages``). The records between are not read, on the phone as at the open.
+/// The prompt that starts a turn, and whether the chat has anything older than it.
+struct TurnStart: Sendable {
+    var prompt: JSONValue
+    /// The prompt's seq.
+    var seq: Int
+    /// Older records exist before the prompt (older turns). False only when the Mac said the
+    /// prompt is the chat's first user message: then the chat starts there, as at the open.
+    var earlier: Bool
+}
+
 extension AcpmuxSessionSource {
     /// User messages one turn-start read asks for: a long turn's steered messages are user
     /// messages too, and are read past to its prompt.
     static let turnStartLimit = 16
+    /// Turn-start reads before the search gives up (``turnStartLimit`` each: 128 steered
+    /// messages). Then the turn is read back page by page, as before.
+    static let turnStartReads = 8
 
     /// The prompt that starts the turn holding the records before `before`: the newest prompt
-    /// before it, read `turnStartLimit` user messages at a time. Nil when the log holds none
-    /// there (a chat that starts inside a turn). The prompt always has its seq.
-    static func turnStart(before: Int, read: @MainActor (_ before: Int) async throws -> JSONValue) async throws -> JSONValue? {
+    /// before it, read ``turnStartLimit`` user messages at a time, at most ``turnStartReads``
+    /// times. Nil when the log holds none there (a chat that starts inside a turn), when the
+    /// search runs out, or when the Mac answered other kinds than user messages (one that ignores
+    /// `kinds` would have the search page back through the whole turn, a few records a read).
+    static func turnStart(before: Int, read: @MainActor (_ before: Int) async throws -> JSONValue) async throws -> TurnStart? {
         var cursor = before
-        while true {
+        for _ in 0 ..< turnStartReads {
             let reply = try await read(cursor)
             let records = reply["events"]?.arrayValue ?? []
-            if let prompt = lastPrompt(records) { return prompt }
-            guard reply["hasMore"] == .bool(true), let oldest = records.first.flatMap(firstSeq),
+            guard records.allSatisfy({ $0["kind"]?.stringValue == "user_message" }) else { return nil }
+            let hasMore = reply["hasMore"] == .bool(true)
+            if let index = records.lastIndex(where: { isPrompt($0) && Self.seq($0, below: cursor) != nil }),
+               let at = Self.seq(records[index], below: cursor) {
+                return TurnStart(prompt: records[index], seq: at, earlier: index > 0 || hasMore)
+            }
+            guard hasMore, let oldest = records.first.flatMap(firstSeq),
                   oldest.isFinite, oldest >= 0, Int(oldest) < cursor else { return nil }
             cursor = Int(oldest)
         }
+        return nil
+    }
+
+    /// A record's seq when it is below `cursor` (a Mac that ignores `beforeSeq` sends newer ones).
+    static func seq(_ record: JSONValue, below cursor: Int) -> Int? {
+        guard let seq = record["seq"]?.numberValue, seq.isFinite, seq >= 0, seq < Double(cursor) else { return nil }
+        return Int(seq)
     }
 
     /// One read of the user messages before `before`, newest last: what ``turnStart(before:read:)`` reads.
@@ -39,13 +66,11 @@ extension AcpmuxSessionSource {
         ]), timeout: pageTimeout)
     }
 
-    /// With the link down: the prompt before `before` in the kept copy, nil when it holds none there.
-    static func keptTurnStart(_ kept: [JSONValue], before: Int) -> JSONValue? {
-        kept.last { isPrompt($0) && ($0["seq"]?.numberValue ?? .infinity) < Double(before) }
-    }
-
-    /// The newest prompt with a seq in `records`, nil when they hold none.
-    static func lastPrompt(_ records: [JSONValue]) -> JSONValue? {
-        records.last { isPrompt($0) && $0["seq"]?.numberValue != nil }
+    /// The newest prompt before `before` in records this phone holds (the kept copy, a page on
+    /// disk), nil when they hold none there. `more`: what holds them says older records exist.
+    static func heldTurnStart(_ records: [JSONValue], before: Int, more: Bool) -> TurnStart? {
+        guard let index = records.lastIndex(where: { isPrompt($0) && Self.seq($0, below: before) != nil }),
+              let at = Self.seq(records[index], below: before) else { return nil }
+        return TurnStart(prompt: records[index], seq: at, earlier: index > 0 || more)
     }
 }

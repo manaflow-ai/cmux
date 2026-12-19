@@ -3415,9 +3415,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 return ChatPagePrefetcher.reply(onDisk)
             }, turnStart: { cursor in
                 // What this phone holds: the kept copy, or the turn's prompt the pages kept ahead hold.
-                if let prompt = Self.keptTurnStart(kept, before: cursor) { return prompt }
+                if let start = Self.heldTurnStart(kept, before: cursor, more: keptEarlier) { return start }
                 guard let cache, let version, let onDisk = await cache.read(key, version: version, before: cursor) else { return nil }
-                return Self.lastPrompt(onDisk.records)
+                return Self.heldTurnStart(onDisk.records, before: cursor, more: onDisk.hasMore)
             })
             page.notKept = page.failed
             guard !Task.isCancelled else { return }
@@ -3444,7 +3444,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// (`AcpmuxSessionSource+TurnStart.swift`). Only when it finds none is the turn read back further.
     private static func fetchEarlier(before: Int, carry: [JSONValue], mapper: AcpmuxRecords,
                                      read: @MainActor (_ before: Int) async throws -> JSONValue,
-                                     turnStart: @MainActor (_ before: Int) async throws -> JSONValue?) async -> AcpmuxEarlierPage {
+                                     turnStart: @MainActor (_ before: Int) async throws -> TurnStart?) async -> AcpmuxEarlierPage {
         var page = AcpmuxEarlierPage(before: before)
         let carried = Task.detached(priority: .userInitiated) { carry.flatMap(mapper.map) }
         var cursor = before
@@ -3477,14 +3477,15 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 }
                 // Inside a turn longer than a page: it shows from its prompt with the records read
                 // so far, and the next page is the one before its prompt.
-                var start: JSONValue?
+                var start: TurnStart?
                 if prompt == nil, more, !startless, let oldest = events.first.flatMap(firstSeq) {
                     start = try await turnStart(Int(oldest))
                     startless = start == nil
                 }
-                if let start, let seq = start["seq"]?.numberValue {
-                    page.nextBefore = Int(seq)
-                    events = [start] + events
+                if let start {
+                    // A prompt that is the chat's first user message: the chat starts there.
+                    page.nextBefore = start.earlier ? start.seq : nil
+                    events = [start.prompt] + events
                 }
                 page.records += events.count
                 let shown = events
