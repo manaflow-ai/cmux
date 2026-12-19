@@ -28,6 +28,21 @@ public struct AuthDebugLog: Sendable {
         #endif
     }
 
+    /// Log one redacted line at `.default` level, which the unified log
+    /// persists in Release builds. `log(_:)` files routine lines at `.debug`,
+    /// which is never persisted, so a session clear logged there leaves no
+    /// trace. Every token clear and its cause goes through this method.
+    public func notice(_ message: String) {
+        let redactedMessage = Self.redacted(message)
+        Self.logger.log(level: .default, "\(redactedMessage, privacy: .public)")
+        #if DEBUG && os(macOS)
+        let line = "[\(Date().formatted(Self.timestampFormat))] auth: \(redactedMessage)\n"
+        for path in Self.debugLogPaths(environment: ProcessInfo.processInfo.environment) {
+            appendAuthDebugLineToFile(line, path: path)
+        }
+        #endif
+    }
+
     private static let logger = Logger(subsystem: "com.cmuxterm.app", category: "auth")
 
     #if DEBUG && os(macOS)

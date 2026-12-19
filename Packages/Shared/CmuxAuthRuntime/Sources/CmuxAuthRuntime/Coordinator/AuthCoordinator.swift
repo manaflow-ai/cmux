@@ -495,6 +495,7 @@ public final class AuthCoordinator {
             let signOutBeganSinceFlowStart = flow.signOutEpoch != signOutEpoch
             if (signOutBeganSinceFlowStart || !isAuthenticated)
                 && tokenStoreWriteHighWater == flow.attempt {
+                log.notice("auth.session.clear cause=sign_in_superseded")
                 await client.clearLocalSession()
             }
             throw CancellationError()
@@ -610,6 +611,7 @@ public final class AuthCoordinator {
         // LOCAL-FIRST: clear everything local before any network I/O. From
         // here the device is signed out no matter what the network does.
         latestSignInRefreshToken = nil
+        log.notice("auth.session.clear cause=user_sign_out")
         await client.clearLocalSession()
         finishSignOutCredentialCapture()
         if launch.includesDevAuth { debugCredentials = nil }
@@ -883,7 +885,7 @@ public final class AuthCoordinator {
 
     func clearPersistedAuthForUITest() async {
         if launch.includesDevAuth { debugCredentials = nil }
-        await clearPersistedStackSession()
+        await clearPersistedStackSession(cause: "ui_test_reset")
     }
 
     /// Clear the locally persisted Stack session, with no server round trip.
@@ -896,7 +898,9 @@ public final class AuthCoordinator {
     /// nothing, so they clear locally only. Interactive sign-out
     /// (``signOut(onSignedOut:teardownTimeout:)``) still attempts a bounded
     /// best-effort revocation.
-    func clearPersistedStackSession() async {
+    /// - Parameter cause: Logged with the clear, so a sign-out is never silent.
+    func clearPersistedStackSession(cause: String) async {
+        log.notice("auth.session.clear cause=\(cause)")
         await client.clearLocalSession()
     }
 
