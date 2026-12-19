@@ -1570,7 +1570,10 @@ impl State {
             serde_json::json!({"sessionId": check.session_id}),
         );
         let mut tap = cancel.to_value();
-        tap["params"]["_meta"] = serde_json::json!({"acpmux":{"yieldedTurn":check.turn_id}});
+        let Some(params) = tap.get_mut("params").and_then(Value::as_object_mut) else {
+            return false;
+        };
+        params.insert("_meta".into(), serde_json::json!({"acpmux":{"yieldedTurn":check.turn_id}}));
         if let Some(tr) = self.translator.clone() {
             let Some(line) = tr.yield_text_step().await else { return false };
             self.push(Entry::Tap { dir: TapDir::Out, msg: tap });

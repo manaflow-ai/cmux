@@ -552,7 +552,9 @@ pub struct Session {
     /// load's replay of one's end is the only replayed record kept of a tool call
     /// (`unread_records.rs`), as a cut turn's continuation counts it ended (`restart_resume.rs`).
     /// Unlike [`Self::open_tools`], a new agent for the turn keeps them.
-    pub(super) unclosed_tools: StdMutex<std::collections::HashSet<String>>,
+    /// The value is the sequence just before the latest live update. A text
+    /// interrupt waits for this turn's commands, not a prior cut turn's.
+    pub(super) unclosed_tools: StdMutex<std::collections::HashMap<String, u64>>,
     /// What the running load replayed of the conversation's past, while a load collects it
     /// (`load_history.rs` `collect`): the log keeps none of it (`unread_records.rs`). None when
     /// no load collects.

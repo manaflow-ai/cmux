@@ -2480,6 +2480,20 @@ def handle_prompt(rid, params):
                      "content": {"type": "text", "text": f"worked {seconds:g} s"}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
+    # Hold an acknowledged interrupt across controller replacement, until the test opens its gate.
+    if text.startswith("hold-yield:"):
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "running"}})
+        for _ in range(600):
+            if sid in cancelled:
+                cancelled.discard(sid)
+                update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "received-yield"}})
+                with open(text[len("hold-yield:"):].strip()) as gate:
+                    gate.read()
+                send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
+                return
+            time.sleep(0.05)
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     # "until-cancel" streams "running" and ends only on session/cancel (bounded at 30 s).
     if text == "until-cancel" or (os.environ.get("FAKE_UNTIL_CANCEL_IN") or "\0") in text:
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "running"}})

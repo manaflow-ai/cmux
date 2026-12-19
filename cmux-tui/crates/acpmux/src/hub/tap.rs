@@ -470,17 +470,9 @@ impl Hub {
                             .as_ref()
                             .and_then(|p| p.pointer("/_meta/acpmux/yieldedTurn"))
                             .and_then(Value::as_str)
-                        && tap_session.turn().is_some_and(|t| t.turn_id == turn)
+                        && super::stop_cause::note_yield(&tap_session, turn)
                     {
-                        let mut slot = tap_session
-                            .stop_cause
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        *slot = Some(super::stop_cause::noted(
-                            slot.take(),
-                            turn,
-                            super::stop_cause::StopCause::Requested,
-                        ));
+                        super::cut_cause::set(&tap_session, super::cut_cause::CLIENT_YIELD);
                     }
                     ("out", method.clone())
                 }
@@ -653,6 +645,7 @@ impl Hub {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .remove(id)
+                        .is_some()
                 });
                 let Some((_, kept)) = closes else {
                     tap_hub.touch(&tap_session);
@@ -814,10 +807,10 @@ fn note_live_tool(session: &Session, update: Option<&Value>) {
             open.remove(id);
         }
         (Some("tool_call"), _) | (Some("tool_call_update"), Some(_)) => {
-            if open.len() >= MAX_UNCLOSED_TOOLS && !open.contains(id) {
+            if open.len() >= MAX_UNCLOSED_TOOLS && !open.contains_key(id) {
                 open.clear();
             }
-            open.insert(id.to_owned());
+            open.insert(id.to_owned(), session.seq.load(Ordering::SeqCst));
         }
         _ => {}
     }

@@ -443,7 +443,8 @@ async fn text_takeover_refuses_incomplete_replay_and_a_tool_waiting_for_publicat
     drop(adopting);
     // An update tapped after the recovery fold and before the turn
     // was installed is absent from both of the restored tool sets.
-    s.unclosed_tools.lock().unwrap().insert("after-fold".to_owned());
+    let revision = Hub::revision(&s);
+    s.unclosed_tools.lock().unwrap().insert("after-fold".to_owned(), revision);
     assert!(s.open_tools.lock().unwrap().is_empty());
     assert!(!s.turn().unwrap().doing.tool_in_flight());
     let replay = hub.interrupt_text(&s, Hub::revision(&s)).await;

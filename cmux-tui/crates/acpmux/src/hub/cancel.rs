@@ -749,7 +749,7 @@ impl Hub {
                 || !tools.is_empty()
                 // Also covers tools tapped between folding the adoption
                 // checkpoint and installing the recovered TurnInfo.
-                || !live.is_empty()
+                || live.values().any(|before| *before >= turn.turn_seq)
                 || subagents.running_count() != 0
                 || turn.doing.tool_in_flight()
                 || session.agent_requests.load(SeqCst) > 0

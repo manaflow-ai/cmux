@@ -75,6 +75,9 @@ pub(super) struct OpenWork {
     turn_activity: TurnActivity,
     /// That turn's tool calls with no end logged (`stalled_turn.rs`).
     open_tools: std::collections::HashSet<String>,
+    /// A conditional interrupt written by the host for this open turn.
+    #[serde(default)]
+    yielded: bool,
     /// The `session/prompt` request id written to this host for that turn,
     /// and its answer when it is already logged.
     prompt_request: Option<Value>,
@@ -1131,6 +1134,7 @@ impl Hub {
                         accepted: true,
                         device: device.clone(),
                     });
+                    work.restore_yield(session, &turn_id);
                     if work.turn_trigger {
                         self.restore_trigger_background(session, &turn_id);
                     }

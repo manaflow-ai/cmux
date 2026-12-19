@@ -462,6 +462,14 @@ fn always(request: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
+impl OpenWork {
+    pub(super) fn restore_yield(&self, session: &Session, turn: &str) {
+        if self.yielded && super::super::stop_cause::note_yield(session, turn) {
+            super::super::cut_cause::set(session, super::super::cut_cause::CLIENT_YIELD);
+        }
+    }
+}
+
 impl WorkFold {
     pub(super) fn new(inputs: &FoldInputs) -> Self {
         let mut fold = Self::default();
@@ -640,6 +648,7 @@ impl WorkFold {
                 work.next_raised = false;
                 work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
+                work.yielded = false;
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
@@ -694,6 +703,7 @@ impl WorkFold {
                 // (`open_work_reads`), so none of them may outlive it here.
                 work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
+                work.yielded = false;
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
@@ -773,6 +783,13 @@ impl WorkFold {
                         self.ancestors.remove(aid);
                     }
                 }
+            }
+            ("out", method::SESSION_CANCEL) if current && work.turn.is_some() => {
+                work.yielded = e.host_seq.is_some()
+                    && work.turn.as_ref().is_some_and(|t| {
+                        e.msg.pointer("/params/_meta/acpmux/yieldedTurn").and_then(Value::as_str)
+                            == Some(t.1.as_str())
+                    });
             }
             ("out", method::SESSION_PROMPT | crate::protocol::SESSION_STEERING)
                 if current && work.turn.is_some() =>
@@ -957,7 +974,9 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
                 ) || (turn_open
                     && matches!(
                         head.kind,
-                        method::SESSION_PROMPT | crate::protocol::SESSION_STEERING
+                        method::SESSION_PROMPT
+                            | crate::protocol::SESSION_STEERING
+                            | method::SESSION_CANCEL
                     )))
         }
         "in" => {

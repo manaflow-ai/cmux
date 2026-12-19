@@ -75,6 +75,20 @@ pub(super) fn resolved(
     }
 }
 
+/// A hosted yield may also arrive during replay after a reconnect. Record
+/// it only for its original prompt, preserving a person's explicit Stop.
+pub(super) fn note_yield(session: &Session, turn_id: &str) -> bool {
+    let turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
+    if turn.as_ref().is_none_or(|t| t.turn_id != turn_id) {
+        return false;
+    }
+    let mut slot = session.stop_cause.lock().unwrap_or_else(|e| e.into_inner());
+    let next = noted(slot.take(), turn_id, StopCause::Requested);
+    let requested = next.1 == StopCause::Requested;
+    *slot = Some(next);
+    requested
+}
+
 impl Hub {
     /// Notes who asked to stop `session`'s running turn; nothing with no turn running.
     pub(crate) fn note_stop_cause(&self, session: &Session, cause: StopCause) {

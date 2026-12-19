@@ -242,3 +242,91 @@ async fn a_command_with_a_published_exit_can_yield_during_the_following_text() {
     assert_eq!(result["msg"]["stopCause"], "requested", "{result}");
     client.call("_acpmux/kill", json!({"sessionId":session})).await;
 }
+
+#[tokio::test]
+async fn a_text_interrupt_does_not_inherit_an_unpaired_tool_from_a_prior_turn() {
+    let daemon = Daemon::new("it-quiet", "approve-all");
+    let session = new_session(&daemon).await;
+    let mut client = daemon.rpc().await;
+    let prompt = |text: &str| json!({"sessionId": session, "prompt":[{"type":"text","text":text}]});
+    let result = client.call("session/prompt", prompt("quiet-tool")).await;
+    assert_eq!(result["stopReason"], "end_turn");
+    let history = daemon.events(&session);
+    assert!(history.iter().any(|e| e["kind"] == "tool_call"));
+    assert!(!history.iter().any(|e| e["kind"] == "tool_call_update"));
+    let mut speaker = daemon.rpc().await;
+    speaker.send("session/prompt", prompt("until-cancel")).await;
+    daemon.wait_event(&session, "a new text-only turn", |e| chunk(e, "running"));
+    let start = std::time::Instant::now();
+    loop {
+        let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+        let reply = client.reply("session/cancel",json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}})).await;
+        if reply["result"]["accepted"] == true {
+            break;
+        }
+        assert_eq!(reply["error"]["code"], -32030, "{reply}");
+        assert!(
+            start.elapsed() < Duration::from_secs(4),
+            "older tool blocked the next turn: {reply}"
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    let result = daemon.wait_event(&session, "yielded text", |e| {
+        e["kind"] == "turn_result" && e.to_string().contains("cancelled")
+    });
+    assert_eq!(result["msg"]["stopCause"], "requested", "{result}");
+    let next = client.call("session/prompt", prompt("hello")).await;
+    assert_eq!(next["stopReason"], "end_turn");
+    daemon.wait_event(&session, "a cause for the model", |e| {
+        e["msg"]["params"]["update"]["content"]["text"]
+            .as_str()
+            .is_some_and(|s| s.contains("a client asking to pause the current reply"))
+    });
+    client.call("_acpmux/kill", json!({"sessionId":session})).await;
+}
+
+#[tokio::test]
+async fn a_text_interrupt_names_its_requester_after_a_second_controller_takes_over() {
+    let mut daemon = Daemon::new("it-reyield", "approve-all");
+    let session = new_session(&daemon).await;
+    let gate = daemon.home.join("release-yield");
+    make_fifo(&gate);
+    let mut client = daemon.rpc().await;
+    let prompt = |text: &str| json!({"sessionId": session, "prompt":[{"type":"text","text":text}]});
+    let mut speaker = daemon.rpc().await;
+    speaker.send("session/prompt", prompt(&format!("hold-yield: {}", gate.display()))).await;
+    daemon.wait_event(&session, "a new text-only turn", |e| chunk(e, "running"));
+    let start = std::time::Instant::now();
+    loop {
+        let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+        let reply = client.reply("session/cancel",json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}})).await;
+        if reply["result"]["accepted"] == true {
+            break;
+        }
+        assert_eq!(reply["error"]["code"], -32030, "{reply}");
+        assert!(start.elapsed() < Duration::from_secs(4), "host would not yield: {reply}");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    daemon
+        .wait_event(&session, "the harness received the interrupt", |e| chunk(e, "received-yield"));
+    daemon.sigterm();
+    drop(client);
+    drop(speaker);
+    daemon.start();
+    let mut client = daemon.rpc().await;
+    daemon.wait_event(&session, "host adopted", |e| e["kind"] == "host_adopted");
+    until_turn_restored(&daemon, &session).await;
+    std::fs::write(gate, b"finish").unwrap();
+    let result = daemon.wait_event(&session, "yielded text", |e| {
+        e["kind"] == "turn_result" && e.to_string().contains("cancelled")
+    });
+    assert_eq!(result["msg"]["stopCause"], "requested", "{result}");
+    let next = client.call("session/prompt", prompt("hello")).await;
+    assert_eq!(next["stopReason"], "end_turn");
+    daemon.wait_event(&session, "a cause for the model", |e| {
+        e["msg"]["params"]["update"]["content"]["text"]
+            .as_str()
+            .is_some_and(|s| s.contains("a client asking to pause the current reply"))
+    });
+    client.call("_acpmux/kill", json!({"sessionId":session})).await;
+}
