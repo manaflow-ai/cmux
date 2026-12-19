@@ -148,7 +148,7 @@ function promptValue(field = container.querySelector<MarkdownFieldElement>(".nt-
   return (field?.acpmuxMarkdownField?.plainText() ?? "").replace(/\n$/, "");
 }
 
-test.each(["minimal", "default"] as const)("%s home offers creation only as matching suggestions", async (template) => {
+test.each(["minimal", "default"] as const)("%s shows New terminal until typing", async (template) => {
   const creates: string[] = [];
   const asks: unknown[][] = [];
   await act(async () =>
@@ -162,9 +162,11 @@ test.each(["minimal", "default"] as const)("%s home offers creation only as matc
       />,
     ),
   );
+  expect(container.querySelector(".nt-open-terminal")).toBeTruthy();
   expect(container.querySelector("[data-create]")).toBeNull();
   expect(document.querySelector(".nt-popover")).toBeNull();
   await typePrompt("unrelated question");
+  expect(container.querySelector(".nt-open-terminal")).toBeNull();
   for (const kind of ["terminal", "browser", "chat"] as const)
     expect(document.querySelector(".nt-popover")?.textContent).not.toContain(translateNewTab(`create.${kind}`));
   for (const kind of ["terminal", "browser", "chat"] as const) {
@@ -180,6 +182,35 @@ test.each(["minimal", "default"] as const)("%s home offers creation only as matc
   expect(asks.length).toBe(1);
   expect(asks[0]?.[1]).toBe("");
   expect(creates).toEqual([]);
+});
+
+test("the blank terminal action stays local and can retry after a refused open", async () => {
+  let attempts = 0;
+  const onCreate = async () => {
+    if (++attempts === 1) throw new Error("refused");
+  };
+  const button = () => container.querySelector<HTMLButtonElement>(".nt-open-terminal");
+  for (const mode of ["cloud", "sandboxed", "persistent"] as const) {
+    await act(async () =>
+      root!.render(
+        <NewTabScreen
+          {...firstRunProps}
+          snapshot={noChat()}
+          onCreate={onCreate}
+          runMode={{ mode, onMode: () => {} }}
+        />,
+      ),
+    );
+    if (mode !== "persistent") expect(button()).toBeNull();
+  }
+  await act(async () => button()!.click());
+  await act(async () => button()!.click());
+  // Acknowledging tab.open can also leave the page here if the daemon refuses later.
+  await act(async () => button()!.click());
+  await act(async () => {
+    button()!.dispatchEvent(new dom!.window.MouseEvent("click", { bubbles: true, detail: 2 }));
+  });
+  expect(attempts).toBe(3);
 });
 
 // Lucas 2026-11-20: a hovered row and the arrow keys' row lit up at once. The pointer moves the one selection.
@@ -247,6 +278,7 @@ test.each(["terminal", "browser", "chat"] as const)(
     );
     const field = await promptField();
     await settleReact();
+    expect(container.querySelector(".nt-open-terminal")).toBeNull();
     const rows = [...document.querySelectorAll<HTMLElement>(".nt-row")];
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.every((row) => row.dataset.type === "ask")).toBe(true);
@@ -2242,8 +2274,9 @@ test("a closed agent chat uses the semantic agent glyph and preserves its title"
   expect(container.querySelector(".nt-row-title")?.textContent).toBe("Pinned chat");
 });
 
-test("a recent project pick reports its folder", async () => {
+test("a recent project pick reports its folder and opens the terminal there", async () => {
   const picked: string[] = [];
+  const opened: unknown[][] = [];
   await act(async () => {
     root!.render(
       <NewTabScreen
@@ -2251,15 +2284,16 @@ test("a recent project pick reports its folder", async () => {
         cwd="/Users/you"
         environments
         projects={[{ cwd: "/Users/you/src/cmux", label: "cmux" }]}
+        onCreate={(...args) => opened.push(args)}
         onProjectPicked={(cwd) => picked.push(cwd)}
       />,
     );
   });
   await act(async () => container.querySelector<HTMLButtonElement>(".nt-location .acpmux-location-button")!.click());
-  const option = document.querySelector<HTMLElement>('[role="option"]:has([title="/Users/you/src/cmux"])');
-  expect(option).toBeTruthy();
-  await act(async () => option!.click());
+  await clickProjectOption("cmux");
   expect(picked).toEqual(["/Users/you/src/cmux"]);
+  await act(async () => container.querySelector<HTMLButtonElement>(".nt-open-terminal")!.click());
+  expect(opened).toEqual([["terminal", "/Users/you/src/cmux"]]);
 });
 
 test.each(["project", "saved"] as const)(

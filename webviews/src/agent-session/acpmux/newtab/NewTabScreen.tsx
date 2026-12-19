@@ -20,6 +20,8 @@ import React, {
   useSyncExternalStore,
   useInsertionEffect,
 } from "react";
+import { Button } from "../../../ui/Button";
+import { Tooltip } from "../../../ui/Tooltip";
 import { useScrollEdges } from "../../../ui/scrollEdges";
 import { MODIFIER_KEYS, useKeyStyleSettings, useListKeys } from "../../../ui/useListKeys";
 import type { ConnectKind } from "../environments";
@@ -287,7 +289,7 @@ export type NewTabScreenActions = NewTabCommandActions & {
   /// picker and Create environment.
   savedEnvironments?: SavedEnvironmentHost;
   /// New terminal / New browser tab (cx-ag5.7): the host replaces this tab with a blank one.
-  onCreate?(kind: "terminal" | "browser"): void;
+  onCreate?(kind: "terminal" | "browser", folder?: string): unknown;
   /// Now Playing player controls (`nowPlaying.command`); without it no player.
   onNowPlaying?(command: NowPlayingCommand): void;
   /// With `environments`, Run as (Persistent or Sandboxed, hq#3367); in Sandboxed, Enter hands the
@@ -1971,7 +1973,7 @@ export function NewTabScreen(props: Props) {
       case "ask":
         return askChat(row.harness, row.text, project, row.harness === harness ? chipModel : undefined);
       case "create":
-        return row.kind === "chat" ? startChat() : create(row.kind);
+        return row.kind === "chat" ? startChat() : void create(row.kind);
       case "action":
         return props.onAction?.(row.id);
       case "inProfile":
@@ -2132,13 +2134,19 @@ export function NewTabScreen(props: Props) {
     }
     askChat(harness, prompt, project, chipModel);
   };
-  // One create per page: a double click or click during terminal spawn opens one tab.
   const created = useRef(false);
-  const create = (kind: "terminal" | "browser") => {
+  const create = async (kind: "terminal" | "browser", blankPage = false) => {
     touch();
     if (created.current) return;
     created.current = true;
-    props.onCreate?.(kind);
+    try {
+      await props.onCreate?.(kind, blankPage ? chatFolder : undefined);
+      // tab.open acknowledges dispatch. If the daemon later refuses the shell, this page
+      // stays open. The host guards duplicate replacements until the daemon answers.
+      if (blankPage) created.current = false;
+    } catch {
+      created.current = false;
+    }
   };
   // New chat starts an empty chat with the selected model and environment.
   const startChat = () => {
@@ -2821,11 +2829,44 @@ export function NewTabScreen(props: Props) {
       />
     </>
   );
+  // A blank local page can become a shell in place. Never replace a draft or
+  // substitute a local shell for a remote, sandbox or pending project.
+  const offerTerminal =
+    props.onCreate &&
+    !text &&
+    !attachments.length &&
+    !reading.length &&
+    !listening &&
+    !shell &&
+    starting === undefined &&
+    !props.cloudStarting &&
+    !runsElsewhere &&
+    !newProject &&
+    !pendingGitHubFolder &&
+    !projectPending;
   // Where the chat starts: the folder Enter asks in (askFolder), picked as in the agent composer's
   // location strip; never the inherited home ~ (cx-7fje0).
   const folderStrip = (
     <div className="nt-location" data-project-pending={projectPending || undefined} onPointerDownCapture={touch}>
       <ComposerContext
+        trailing={
+          offerTerminal && (
+            <Tooltip label={nt("create.terminal")}>
+              <Button
+                className="nt-open-terminal"
+                variant="ghost"
+                size="sm"
+                aria-label={nt("create.terminal")}
+                onClick={(event) => {
+                  if (event.detail < 2) void create("terminal", true);
+                }}
+              >
+                <Icon name="terminal" size={14} />
+                <span>{nt("create.terminal")}</span>
+              </Button>
+            </Tooltip>
+          )
+        }
         // As the chat composer says it (Composer.tsx): without it the New Tab page's strip never listed Cloud v2's
         // machines under Add project ("None yet") and never read their list for a Cloud draft.
         cloudV2={cloudV2On(snapshot.catalog)}
