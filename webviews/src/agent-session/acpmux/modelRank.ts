@@ -38,42 +38,67 @@ export type VersionKey = {
 
 const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
-/// Keys by name: a catalog lists one name many times (each provider, each search), and a router's
-/// thousands of names are read on every key. Bounded; past it, the next read starts over.
+/// Keys and name parts by name: a catalog lists one name many times (each provider, each search),
+/// and a router's thousands of names are read on every key. One bounded map holds both so
+/// `newestFirst` (`versionKey`) followed immediately by `matchStrength` (`nameParts`) shares a
+/// single lookup via the one-entry cache below.
+type NameEntry = { key: VersionKey; parts?: NameParts };
 const KEYS_KEPT = 50_000;
-const keysKept = new Map<string, VersionKey>();
+const entriesKept = new Map<string, NameEntry>();
+let lastEntryName = "";
+let lastEntry: NameEntry | undefined;
+
+function nameEntry(name: string): NameEntry {
+  if (name === lastEntryName && lastEntry) return lastEntry;
+  let entry = entriesKept.get(name);
+  if (!entry) {
+    const head = name.split(" · ")[0] ?? name;
+    const dated = DATE.exec(head);
+    const date = dated ? Number(dated[1]) * 10_000 + Number(dated[2]) * 100 + Number(dated[3] ?? 0) : 0;
+    const undated = dated ? head.slice(0, dated.index) + " " + head.slice(dated.index + dated[0].length) : head;
+    const found = VERSION.exec(undated);
+    const key: VersionKey = {
+      // A word with digits is the version or a size, except its letters before them: "R1" and "V3"
+      // are the lines "r" and "v", so DeepSeek R1 and DeepSeek V3 stay apart.
+      line: words(undated)
+        .map((word) => (/\d/u.test(word) ? (/^\p{L}+(?=\d)/u.exec(word)?.[0] ?? "") : word))
+        .filter(Boolean)
+        .join(" "),
+      version: found ? found[0].split(".").map(Number) : [],
+      date,
+    };
+    if (entriesKept.size >= KEYS_KEPT) entriesKept.clear();
+    entry = { key };
+    entriesKept.set(name, entry);
+  }
+  lastEntryName = name;
+  lastEntry = entry;
+  return entry;
+}
 
 /// The line, version and date a model's name states. The part after " · " is a detail
 /// ("Opus 5.5 · 1M context"), never the version.
 export function versionKey(name: string): VersionKey {
-  let key = keysKept.get(name);
-  if (key) return key;
-  const head = name.split(" · ")[0] ?? name;
-  const dated = DATE.exec(head);
-  const date = dated ? Number(dated[1]) * 10_000 + Number(dated[2]) * 100 + Number(dated[3] ?? 0) : 0;
-  const undated = dated ? head.slice(0, dated.index) + " " + head.slice(dated.index + dated[0].length) : head;
-  const found = VERSION.exec(undated);
-  key = {
-    // A word with digits is the version or a size, except its letters before them: "R1" and "V3"
-    // are the lines "r" and "v", so DeepSeek R1 and DeepSeek V3 stay apart.
-    line: words(undated)
-      .map((word) => (/\d/u.test(word) ? (/^\p{L}+(?=\d)/u.exec(word)?.[0] ?? "") : word))
-      .filter(Boolean)
-      .join(" "),
-    version: found ? found[0].split(".").map(Number) : [],
-    date,
-  };
-  if (keysKept.size >= KEYS_KEPT) keysKept.clear();
-  keysKept.set(name, key);
-  return key;
+  return nameEntry(name).key;
 }
 
 /// Negative when `a` comes first: the higher version (a missing number counts lowest, so 5.1 is
 /// above 5), a version above none, then the newer date, a date above none.
 export function compareVersions(a: VersionKey, b: VersionKey): number {
-  if ((a.version.length === 0) !== (b.version.length === 0)) return b.version.length - a.version.length;
-  for (let index = 0; index < Math.max(a.version.length, b.version.length); index += 1) {
-    const difference = (b.version[index] ?? -1) - (a.version[index] ?? -1);
+  const av = a.version;
+  const bv = b.version;
+  const al = av.length;
+  const bl = bv.length;
+  if (al === 0 || bl === 0) {
+    if (al !== bl) return bl - al;
+    return b.date - a.date;
+  }
+  const d0 = bv[0]! - av[0]!;
+  if (d0 !== 0) return d0;
+  if (al === 1 && bl === 1) return b.date - a.date;
+  const len = al > bl ? al : bl;
+  for (let index = 1; index < len; index += 1) {
+    const difference = (bv[index] ?? -1) - (av[index] ?? -1);
     if (difference !== 0) return difference;
   }
   return b.date - a.date;
@@ -86,14 +111,27 @@ function isAlnumChar(text: string, index: number): boolean {
   return ALNUM_CHAR.test(text[index]!);
 }
 
+function maskOf(text: string): number {
+  let mask = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 97 && code <= 122) mask |= 1 << (code - 97);
+    else if (code >= 48 && code <= 57) mask |= 1 << (26 + ((code - 48) % 5));
+    else if (code > 127) mask |= 1 << 31;
+  }
+  return mask >>> 0;
+}
+
 /// How well a query's model words match a name, strongest 0: the whole name of a numbered model
 /// (letters and digits, "fable 5" is "Fable 5"), every word starting a word of the name, every word inside the name,
 /// else 3 (it matched the id or the harness name).
 export function matchStrength(name: string, queryWords: readonly string[]): number {
   const count = queryWords.length;
   if (count === 0) return 0;
-  const { text, wordOffsets, flatName, numbered } = nameParts(name);
-  const { flats, flatQuery } = compiled(queryWords);
+  const { text, wordOffsets, flatName, mask, numbered } = nameParts(name);
+  const { flats, flatQuery, queryMask } = compiled(queryWords);
+  // Fast bitmask reject: if the name lacks any letter/digit required by the query words, it can only be tier 3.
+  if ((mask & queryMask) >>> 0 !== queryMask) return 3;
   // A name with no version that the query spells names its line ("fable"), not one model: its
   // numbered models stay ahead of it.
   if (flatQuery !== "" && flatQuery === flatName && numbered) return 0;
@@ -127,8 +165,11 @@ export function matchStrength(name: string, queryWords: readonly string[]): numb
     }
     if (!started && (firstAt < 0 || word.length > 1)) {
       // "opus55" starts "Opus 5.5": the word's letters and digits start a run of the name's words.
+      const f0 = flat.charCodeAt(0);
+      const single = flat.length === 1;
       for (let w = 0; w < wordOffsets.length; w += 1) {
-        if (flatName.startsWith(flat, wordOffsets[w]!)) {
+        const off = wordOffsets[w]!;
+        if (flatName.charCodeAt(off) === f0 && (single || flatName.startsWith(flat, off))) {
           started = true;
           break;
         }
@@ -157,23 +198,25 @@ export function matchStrength(name: string, queryWords: readonly string[]): numb
 }
 
 /// A query's words with only their letters and digits, and those joined: once per query, not per name.
-let lastQuery: { ref?: readonly string[]; key: string; flats: string[]; flatQuery: string } | undefined;
-function compiled(queryWords: readonly string[]): { flats: string[]; flatQuery: string } {
+let lastQuery:
+  | { ref?: readonly string[]; key: string; flats: string[]; flatQuery: string; queryMask: number }
+  | undefined;
+function compiled(queryWords: readonly string[]): { flats: string[]; flatQuery: string; queryMask: number } {
   if (lastQuery?.ref === queryWords) return lastQuery;
   const key = queryWords.join("\u0000");
   if (lastQuery?.key !== key) {
     const flats = queryWords.map((word) => words(word).join(""));
-    lastQuery = { ref: queryWords, key, flats, flatQuery: flats.join("") };
+    const flatQuery = flats.join("");
+    lastQuery = { ref: queryWords, key, flats, flatQuery, queryMask: maskOf(flatQuery) };
   } else lastQuery.ref = queryWords;
   return lastQuery;
 }
 
-/// A name lowercased, its word offsets in `flatName`, `flatName`, and whether it states a version: once per name.
-type NameParts = { text: string; wordOffsets: Uint16Array; flatName: string; numbered: boolean };
-const partsKept = new Map<string, NameParts>();
+/// A name lowercased, its word offsets in `flatName`, `flatName`, letter/digit bitmask, and whether it states a version: once per name.
+type NameParts = { text: string; wordOffsets: Uint16Array; flatName: string; mask: number; numbered: boolean };
 function nameParts(name: string): NameParts {
-  let parts = partsKept.get(name);
-  if (parts) return parts;
+  const entry = nameEntry(name);
+  if (entry.parts) return entry.parts;
   const nameWords = words(name);
   const wordOffsets = new Uint16Array(nameWords.length);
   let offset = 0;
@@ -181,14 +224,15 @@ function nameParts(name: string): NameParts {
     wordOffsets[i] = offset;
     offset += nameWords[i]!.length;
   }
-  parts = {
+  const flatName = nameWords.join("");
+  const parts: NameParts = {
     text: name.toLowerCase(),
     wordOffsets,
-    flatName: nameWords.join(""),
-    numbered: versionKey(name).version.length > 0,
+    flatName,
+    mask: maskOf(flatName),
+    numbered: entry.key.version.length > 0,
   };
-  if (partsKept.size >= KEYS_KEPT) partsKept.clear();
-  partsKept.set(name, parts);
+  entry.parts = parts;
   return parts;
 }
 
@@ -205,6 +249,142 @@ function lineOf(key: VersionKey, numbered: ReadonlySet<string>): string {
   return key.line;
 }
 
+type RankedItem<T> = { row: T; index: number; name: string; key: VersionKey; strength: number };
+
+const RANK_POS = 2 ** 20;
+const RANK_MAX_V = 2 ** 31;
+
+/** Sorts `members` by descending `VersionKey` then ascending `index`; uses a native Float64Array
+ * sort when every entry has a single bounded non-negative integer version and no snapshot date. */
+function sortMembers<T>(members: RankedItem<T>[]): void {
+  const count = members.length;
+  if (count >= 16 && count < RANK_POS) {
+    let packable = true;
+    for (let i = 0; i < count; i += 1) {
+      const k = members[i]!.key;
+      const v = k.version;
+      if (k.date !== 0 || v.length !== 1 || v[0]! < 0 || v[0]! >= RANK_MAX_V || (v[0]! | 0) !== v[0]!) {
+        packable = false;
+        break;
+      }
+    }
+    if (packable) {
+      const keys = new Float64Array(count);
+      const copy = members.slice();
+      // `members` is in ascending `item.index` order within one strength run, so packing slot `i`
+      // breaks version ties identically to `a.index - b.index` with zero JS comparator callbacks.
+      for (let i = 0; i < count; i += 1) {
+        keys[i] = (RANK_MAX_V - copy[i]!.key.version[0]!) * RANK_POS + i;
+      }
+      keys.sort();
+      for (let i = 0; i < count; i += 1) members[i] = copy[keys[i]! % RANK_POS]!;
+      return;
+    }
+  }
+  members.sort((a, b) => compareVersions(a.key, b.key) || a.index - b.index);
+}
+
+function sortLinePlaces<T>(items: RankedItem<T>[], lines: Map<string, number[]>): void {
+  if (lines.size === 1) {
+    const places = lines.values().next().value!;
+    if (places.length === items.length && items.length >= 2) {
+      sortMembers(items);
+      return;
+    }
+  }
+  for (const places of lines.values()) {
+    const count = places.length;
+    if (count < 2) continue;
+    const members: RankedItem<T>[] = [];
+    for (let i = 0; i < count; i += 1) members.push(items[places[i]!]!);
+    sortMembers(members);
+    for (let slot = 0; slot < count; slot += 1) items[places[slot]!] = members[slot]!;
+  }
+}
+
+/** Core `newestFirst` operating on `rows[start..end)` without slicing when nothing moves. */
+function newestFirstRange<T>(
+  rows: readonly T[],
+  start: number,
+  end: number,
+  nameOf: (row: T) => string,
+  strength?: (row: T) => number,
+  fixed?: (row: T) => boolean,
+): RankedItem<T>[] | undefined {
+  const len = end - start;
+  if (len < 2) return undefined;
+  let items: RankedItem<T>[] = [];
+  let hasUnnumbered = false;
+  let minStrength = Infinity;
+  let maxStrength = -Infinity;
+  let smallIntStrength = true;
+  for (let index = 0; index < len; index += 1) {
+    const row = rows[start + index]!;
+    const name = nameOf(row);
+    const key = versionKey(name);
+    const s = strength ? strength(row) : 0;
+    if (s < minStrength) minStrength = s;
+    if (s > maxStrength) maxStrength = s;
+    if (smallIntStrength && (s < 0 || s > 8 || (s | 0) !== s)) smallIntStrength = false;
+    if (key.version.length === 0) hasUnnumbered = true;
+    items.push({ row, index, name, key, strength: s });
+  }
+  const mixedStrength = strength !== undefined && minStrength < maxStrength;
+  // Stronger matches first; stable so each strength keeps the list's order.
+  // Small integer strengths (0..8, covering matchStrength 0..3 and fuzzy 4) bucket in O(n).
+  if (mixedStrength) {
+    if (smallIntStrength) {
+      const buckets: RankedItem<T>[][] = [];
+      for (let b = 0; b <= maxStrength; b += 1) buckets.push([]);
+      for (let i = 0; i < len; i += 1) {
+        const item = items[i]!;
+        buckets[item.strength]!.push(item);
+      }
+      const grouped: RankedItem<T>[] = [];
+      for (let b = minStrength; b <= maxStrength; b += 1) {
+        const bucket = buckets[b]!;
+        for (let i = 0; i < bucket.length; i += 1) grouped.push(bucket[i]!);
+      }
+      items = grouped;
+    } else {
+      items.sort((a, b) => a.strength - b.strength);
+    }
+  }
+  let numbered: Set<string> | undefined;
+  if (hasUnnumbered) {
+    numbered = new Set();
+    for (let i = 0; i < len; i += 1) {
+      const key = items[i]!.key;
+      if (key.version.length > 0) numbered.add(key.line);
+    }
+  }
+  // Group lines per contiguous strength run so mixed-strength lists need no `${strength}\0${line}` keys.
+  const lines = new Map<string, number[]>();
+  let runStrength = items[0]!.strength;
+  for (let at = 0; at < len; at += 1) {
+    const item = items[at]!;
+    if (mixedStrength && item.strength !== runStrength) {
+      if (lines.size > 0) {
+        sortLinePlaces(items, lines);
+        lines.clear();
+      }
+      runStrength = item.strength;
+    }
+    // The agent's Default is no line's version, and a `fixed` row (one that can't be picked) never
+    // takes another's place: each stays in its own.
+    if (isDefaultChoiceName(item.name) || fixed?.(item.row)) continue;
+    const line = numbered ? lineOf(item.key, numbered) : item.key.line;
+    const places = lines.get(line);
+    if (places) places.push(at);
+    else lines.set(line, [at]);
+  }
+  if (lines.size > 0) sortLinePlaces(items, lines);
+  for (let at = 0; at < len; at += 1) {
+    if (items[at]!.index !== at) return items;
+  }
+  return undefined;
+}
+
 /// `rows` with each line's models newest first in the places that line's models had, and with a
 /// search's stronger matches (`strength`, 0 strongest) ahead of weaker ones. Rows of one line, one
 /// strength and one version keep their order. The same array when nothing moves.
@@ -214,53 +394,10 @@ export function newestFirst<T>(
   strength?: (row: T) => number,
   fixed?: (row: T) => boolean,
 ): readonly T[] {
-  const len = rows.length;
-  if (len < 2) return rows;
-  const items: { row: T; index: number; name: string; key: VersionKey; strength: number }[] = [];
-  const numbered = new Set<string>();
-  let minStrength = Infinity;
-  let maxStrength = -Infinity;
-  for (let index = 0; index < len; index += 1) {
-    const row = rows[index]!;
-    const name = nameOf(row);
-    const key = versionKey(name);
-    const s = strength ? strength(row) : 0;
-    if (s < minStrength) minStrength = s;
-    if (s > maxStrength) maxStrength = s;
-    if (key.version.length > 0) numbered.add(key.line);
-    items.push({ row, index, name, key, strength: s });
-  }
-  // Stronger matches first; the sort is stable, so each strength keeps the list's order.
-  if (strength && minStrength < maxStrength) items.sort((a, b) => a.strength - b.strength);
-  const lines = new Map<string, number[]>();
-  for (let at = 0; at < len; at += 1) {
-    const item = items[at]!;
-    // The agent's Default is no line's version, and a `fixed` row (one that can't be picked) never
-    // takes another's place: each stays in its own.
-    if (isDefaultChoiceName(item.name) || fixed?.(item.row)) continue;
-    const line = `${item.strength}\u0000${lineOf(item.key, numbered)}`;
-    const places = lines.get(line);
-    if (places) places.push(at);
-    else lines.set(line, [at]);
-  }
-  const ordered = items.slice();
-  for (const places of lines.values()) {
-    if (places.length < 2) continue;
-    const members: (typeof items)[number][] = [];
-    for (let i = 0; i < places.length; i += 1) members.push(items[places[i]!]!);
-    members.sort((a, b) => compareVersions(a.key, b.key) || a.index - b.index);
-    for (let slot = 0; slot < places.length; slot += 1) ordered[places[slot]!] = members[slot]!;
-  }
-  let moved = false;
-  for (let at = 0; at < len; at += 1) {
-    if (ordered[at]!.index !== at) {
-      moved = true;
-      break;
-    }
-  }
-  if (!moved) return rows;
+  const ordered = newestFirstRange(rows, 0, rows.length, nameOf, strength, fixed);
+  if (!ordered) return rows;
   const out: T[] = [];
-  for (let at = 0; at < len; at += 1) out.push(ordered[at]!.row);
+  for (let at = 0; at < ordered.length; at += 1) out.push(ordered[at]!.row);
   return out;
 }
 
@@ -272,21 +409,26 @@ export function newestFirstBySection<T>(
   nameOf: (row: T) => string,
   strength?: (row: T) => number,
 ): readonly T[] {
-  if (rows.length < 2) return rows;
-  const out: T[] = [];
-  let changed = false;
-  for (let start = 0; start < rows.length;) {
+  const len = rows.length;
+  if (len < 2) return rows;
+  let out: T[] | undefined;
+  for (let start = 0; start < len;) {
     const section = sectionOf(rows[start]!);
     let end = start + 1;
-    while (end < rows.length && sectionOf(rows[end]!) === section) end += 1;
-    if (start === 0 && end === rows.length) return newestFirst(rows, nameOf, strength);
-    const run = rows.slice(start, end);
-    const ranked = newestFirst(run, nameOf, strength);
-    if (ranked !== run) changed = true;
-    for (let i = 0; i < ranked.length; i += 1) out.push(ranked[i]!);
+    while (end < len && sectionOf(rows[end]!) === section) end += 1;
+    const ordered = end - start >= 2 ? newestFirstRange(rows, start, end, nameOf, strength) : undefined;
+    if (ordered) {
+      if (!out) {
+        out = [];
+        for (let i = 0; i < start; i += 1) out.push(rows[i]!);
+      }
+      for (let i = 0; i < ordered.length; i += 1) out.push(ordered[i]!.row);
+    } else if (out) {
+      for (let i = start; i < end; i += 1) out.push(rows[i]!);
+    }
     start = end;
   }
-  return changed ? out : rows;
+  return out ?? rows;
 }
 
 /// A harness's list (`shown`) and its folded rest (`more`, More models), each with its lines newest

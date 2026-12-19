@@ -621,8 +621,8 @@ export class SearchIndex<T> {
   private readonly masks: Uint32Array;
   /** The letters that start a word of the item: both fuzzy tiers start at a word's start. */
   private readonly startMasks: Uint32Array;
-  /** Rows containing each letter/digit bit, used to seed a first query without history. */
-  private readonly rowsByBit: readonly Uint32Array[];
+  /** Rows containing each letter/digit bit, built lazily on first query without history and reused across unchanged rebuilds. */
+  private rowsByBitCache: readonly Uint32Array[] | undefined;
   private readonly boosts: Float64Array | undefined;
   private readonly weights: Float64Array;
   private readonly typos: boolean;
@@ -634,17 +634,17 @@ export class SearchIndex<T> {
     const count = items.length;
     this.items = items;
     this.typos = config.typos ?? true;
-    this.byKey = new Map();
     // Filled in index order below, so the arrays stay packed.
     this.fields = [];
     this.masks = new Uint32Array(count);
     this.startMasks = new Uint32Array(count);
-    const rowsByBit = Array.from({ length: 32 }, () => [] as number[]);
     let widest = 0;
     const prevByKey = previous?.byKey;
     const prevFieldsAll = previous?.fields;
     const prevMasks = previous?.masks;
     const prevStartMasks = previous?.startMasks;
+    let allSameOrder = previous !== undefined && previous.items.length === count;
+    let byKey: Map<string, number> | undefined = allSameOrder ? undefined : new Map();
     for (let index = 0; index < count; index += 1) {
       const item = items[index]!;
       const key = config.key(item);
@@ -682,16 +682,16 @@ export class SearchIndex<T> {
         this.masks[index] = mask >>> 0;
         this.startMasks[index] = startMask >>> 0;
       }
-      this.byKey.set(key, index);
-      let bits = this.masks[index]!;
-      while (bits !== 0) {
-        const least = bits & -bits;
-        rowsByBit[31 - Math.clz32(least)]!.push(index);
-        bits = (bits & (bits - 1)) >>> 0;
+      if (allSameOrder && (!same || reused !== index)) {
+        allSameOrder = false;
+        byKey = new Map();
+        for (let prev = 0; prev < index; prev += 1) byKey.set(config.key(items[prev]!), prev);
       }
+      if (byKey) byKey.set(key, index);
       if (len > widest) widest = len;
     }
-    this.rowsByBit = rowsByBit.map((rows) => Uint32Array.from(rows));
+    this.byKey = allSameOrder ? previous!.byKey : byKey!;
+    if (allSameOrder && previous!.rowsByBitCache) this.rowsByBitCache = previous!.rowsByBitCache;
     const given = config.weights ?? [];
     this.weights = new Float64Array(widest);
     for (let at = 0; at < widest; at += 1) this.weights[at] = given[at] ?? given[given.length - 1] ?? 1;
@@ -703,6 +703,34 @@ export class SearchIndex<T> {
         this.boosts[index] = Number.isFinite(boost) ? boost : 0;
       }
     }
+  }
+
+  /** Builds the 32-bit posting lists lazily on first query that needs them. */
+  private rowsByBit(): readonly Uint32Array[] {
+    if (this.rowsByBitCache) return this.rowsByBitCache;
+    const masks = this.masks;
+    const count = masks.length;
+    const counts = new Uint32Array(32);
+    for (let index = 0; index < count; index += 1) {
+      let bits = masks[index]!;
+      while (bits !== 0) {
+        counts[31 - Math.clz32(bits & -bits)]! += 1;
+        bits = (bits & (bits - 1)) >>> 0;
+      }
+    }
+    const lists: Uint32Array[] = [];
+    for (let b = 0; b < 32; b += 1) lists.push(new Uint32Array(counts[b]!));
+    const offsets = new Uint32Array(32);
+    for (let index = 0; index < count; index += 1) {
+      let bits = masks[index]!;
+      while (bits !== 0) {
+        const bitIndex = 31 - Math.clz32(bits & -bits);
+        lists[bitIndex]![offsets[bitIndex]!++] = index;
+        bits = (bits & (bits - 1)) >>> 0;
+      }
+    }
+    this.rowsByBitCache = lists;
+    return lists;
   }
 
   /** The index of `items`. `previous`, an index of an earlier version of the list, lends the work of
@@ -822,9 +850,10 @@ export class SearchIndex<T> {
     let fromHeld: Uint8Array | undefined = fromAnswer?.held;
     let rarest: Uint32Array | undefined;
     if (queryMask !== 0) {
+      const byBit = this.rowsByBit();
       for (let bitIndex = 0; bitIndex < 32; bitIndex += 1) {
         if ((queryMask & (1 << bitIndex)) === 0) continue;
-        const candidates = this.rowsByBit[bitIndex]!;
+        const candidates = byBit[bitIndex]!;
         if (!rarest || candidates.length < rarest.length) rarest = candidates;
       }
     }

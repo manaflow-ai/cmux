@@ -1,10 +1,11 @@
 // Ultra-fast repeatable faster-than-real-time micro-suite covering the main-thread hot paths that
 // fire on every fleet update, search keystroke, and live coordinator record:
 //   1. hover.remove.n3000        SessionHoverStore.set removing a chat from 3,000 fleet chats
-//   2. model_picker.5k           ModelSearchIndex typing "opus 5.5 high" over 5,108 models (10 harnesses)
-//   3. search_engine.10k         SearchIndex build, filterWithHolds, and search over 10,000 items
-//   4. live_turn.2k              turnViewFrom + subagentRowsFrom + layoutConversation on a 2,000-row live turn
-//   5. visible_message.scan      isVisiblyEmptyText + isBareAgentText over 5,000 transcript replies
+//   2. subsessions_remove.n3000  SubsessionStore.set removing a chat from 3,000 fleet chats
+//   3. model_picker.5k           ModelSearchIndex typing "opus 5.5 high" over 5,108 models (10 harnesses)
+//   4. search_engine.10k         SearchIndex build, filterWithHolds, and search over 10,000 items
+//   5. live_turn.2k              turnViewFrom + subagentRowsFrom + layoutConversation on a 2,000-row live turn
+//   6. visible_message.scan      isVisiblyEmptyText + isBareAgentText over 5,000 transcript replies
 //
 // Pure Bun, zero browser/Playwright, deterministic fixtures, runs in ~1-3s and reports both wall
 // latency (p50/p95) and process CPU ms (`process.cpuUsage()`, immune to shared-host scheduling).
@@ -13,6 +14,7 @@
 import { fleetListedSession } from "../src/agent-session/acpmux/mockFixture";
 import { sessionEntry } from "../src/agent-session/acpmux/sessionList";
 import { SessionHoverStore } from "../src/agent-session/acpmux/started/sessionHover";
+import { SubsessionStore } from "../src/agent-session/acpmux/subagents/subsessions";
 import { ModelSearchIndex } from "../src/agent-session/acpmux/modelSearch";
 import { effortWords, parseQuery } from "../src/agent-session/acpmux/modelQuery";
 import { SearchIndex } from "../src/search/engine";
@@ -69,6 +71,27 @@ function benchHoverRemove() {
     times.push(performance.now() - t0);
   }
   return summarize("hover_remove.n3000", times, cpuMsSince(cpu0), 1);
+}
+
+// 2. SubsessionStore.set removal from 3,000 fleet chats
+function benchSubsessionsRemove() {
+  const SIZE = 3000;
+  const ROUNDS = 120;
+  const now = Date.UTC(2026, 10, 22, 8, 0);
+  const row = (index: number) => sessionEntry(fleetListedSession(index, now) as never);
+  const store = new SubsessionStore();
+  store.subscribe(() => {});
+  let list = Array.from({ length: SIZE }, (_, index) => row(index));
+  store.set(list);
+  const times: number[] = [];
+  const cpu0 = process.cpuUsage();
+  for (let round = 0; round < ROUNDS; round += 1) {
+    list = list.filter((_, at) => at !== (round * 7919) % list.length);
+    const t0 = performance.now();
+    store.set(list);
+    times.push(performance.now() - t0);
+  }
+  return summarize("subsessions_remove.n3000", times, cpuMsSince(cpu0), 1);
 }
 
 // 2. ModelSearchIndex typing "opus 5.5 high" over 5,108 models
@@ -246,6 +269,7 @@ function benchVisibleMessage() {
 
 const heapBefore = process.memoryUsage().heapUsed;
 benchHoverRemove();
+benchSubsessionsRemove();
 benchModelPicker();
 benchSearchEngine();
 benchLiveTurn();
