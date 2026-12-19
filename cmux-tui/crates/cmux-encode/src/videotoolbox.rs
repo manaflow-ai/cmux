@@ -492,15 +492,7 @@ fn number_f64(v: f64) -> CFNumberRef {
     unsafe { CFNumberCreate(null(), CF_NUMBER_FLOAT64, (&v as *const f64).cast()) }
 }
 
-/// The per-frame byte budget at `kbps` and `fps`: (bytes, seconds) for DataRateLimits, one
-/// frame interval's share of the rate. A frame within it leaves a paced sender in one frame
-/// interval, so the send stage holds at most one frame at any rate (the encoder spends a
-/// higher QP on a large change instead of a frame that queues for hundreds of ms).
-fn frame_budget(kbps: u32, fps: u32) -> (i32, f64) {
-    let fps = fps.max(1);
-    let bytes = u64::from(kbps.min(2_000_000)) * 1000 / 8 / u64::from(fps);
-    (i32::try_from(bytes.max(1)).unwrap_or(i32::MAX), 1.0 / f64::from(fps))
-}
+use fps::frame_budget;
 
 /// The resolution ladder's DataRateLimits: (bytes, seconds) of twice the average rate over
 /// one second, only a safety against a runaway frame. With the ladder the picture size and
@@ -1502,6 +1494,8 @@ impl Drop for VideoToolbox {
     }
 }
 
+#[path = "videotoolbox_fps.rs"]
+mod fps;
 #[cfg(test)]
 #[path = "videotoolbox_tests.rs"]
 mod tests;

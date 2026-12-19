@@ -46,7 +46,7 @@ final class CEFPageRendererGC {
     static let quietFloorBytes = 16 << 20
     /// Periodic check cadence while live cmux pages remain open (catches long-running streaming
     /// chats and triggers `checked` recycle checks even without recent page closes/hides).
-    static let maintenanceDelay: Duration = .seconds(300)
+    static let maintenanceDelay: Duration = .seconds(120)
 
     /// A live page, as the check picks its targets.
     struct Page: Equatable {
@@ -63,7 +63,8 @@ final class CEFPageRendererGC {
 
     private let timer = DemandTimer(owner: "CEFPageRendererGC")
     private let quietTimer = DemandTimer(owner: "CEFPageRendererGC.quiet")
-    private let maintenanceTimer = DemandTimer(owner: "CEFPageRendererGC.maintenance")
+    private let maintenanceTimer = DemandTimer(owner: "CEFPageRendererGC.maintenance", early: .seconds(15))
+    private let quietDelay: Duration
     private let maintenanceDelay: Duration
     private let pages: @MainActor () -> [Page]
     private let heapUsed: @MainActor (Int32) async -> Int?
@@ -71,6 +72,8 @@ final class CEFPageRendererGC {
     /// Each renderer's used heap right after its last collection.
     private var live: [Int32: Int] = [:]
     private var checking = false
+    /// Whether a quiet check is currently armed (tests).
+    var hasQuietScheduled: Bool { quietTimer.isScheduled }
     /// Whether a periodic maintenance check is currently armed (tests).
     var hasMaintenanceScheduled: Bool { maintenanceTimer.isScheduled }
     /// What the collector did, for `debug.cef_pages` (a bench reads why a renderer was or was not collected).
@@ -82,11 +85,21 @@ final class CEFPageRendererGC {
     init(pages: @escaping @MainActor () -> [Page],
          heapUsed: @escaping @MainActor (Int32) async -> Int?,
          collect: @escaping @MainActor (Int32) async -> Void,
+         quietDelay: Duration = CEFPageRendererGC.quietDelay,
          maintenanceDelay: Duration = CEFPageRendererGC.maintenanceDelay) {
         self.pages = pages
         self.heapUsed = heapUsed
         self.collect = collect
+        self.quietDelay = quietDelay
         self.maintenanceDelay = maintenanceDelay
+    }
+
+    /// A cmux page opened: arms one post-launch quiet check (``quietDelay``) if no check is already scheduled,
+    /// so startup garbage is collected and periodic maintenance begins even if no page closes or hides.
+    func pageOpened() {
+        count("opens")
+        guard !quietTimer.isScheduled, !maintenanceTimer.isScheduled, !timer.isScheduled else { return }
+        quietTimer.schedule(after: quietDelay) { @MainActor [weak self] in await self?.check(quiet: true) }
     }
 
     /// A cmux page closed: its renderer is checked within ``delay``, and once more ``quietDelay`` after the newest close.
@@ -104,14 +117,14 @@ final class CEFPageRendererGC {
 
     private func scheduleQuietCheck() {
         maintenanceTimer.cancel()
-        quietTimer.schedule(after: Self.quietDelay) { @MainActor [weak self] in await self?.check(quiet: true) }
+        quietTimer.schedule(after: quietDelay) { @MainActor [weak self] in await self?.check(quiet: true) }
     }
 
     private func scheduleMaintenance(hasTargets: Bool) {
         guard hasTargets else { return maintenanceTimer.cancel() }
         maintenanceTimer.schedule(after: maintenanceDelay) { @MainActor [weak self] in
             self?.count("maintenance_runs")
-            await self?.check(quiet: false)
+            await self?.check(quiet: true)
         }
     }
 
@@ -186,7 +199,6 @@ final class CEFPageRendererGC {
     /// `usedSize` of a `Runtime.getHeapUsage` result, decoded off the main actor.
     @concurrent nonisolated static func usedSize(_ json: String) async -> Int? {
         guard let data = json.data(using: .utf8),
-              // main-actor-ok: one DevTools Runtime.getHeapUsage reply, two numbers ({usedSize, totalSize}).
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let used = object["usedSize"] as? NSNumber else { return nil }
         return used.intValue

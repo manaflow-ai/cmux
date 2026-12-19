@@ -67,6 +67,7 @@ members = [
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
+    "crates/cmux-install-import",
     "crates/cmux-tui-core",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
@@ -78,6 +79,7 @@ members = [
     "crates/cmux-browser-grants",
     "crates/cmux-intent",
     "crates/cmux-local-url",
+    "crates/cmux-app-surface",
     "crates/cmux-journal",
     "crates/cmux-session-pack",
     "crates/cmux-cas",
@@ -290,6 +292,7 @@ default-members = [
     "crates/cmux-conductor-import",
     "crates/cmux-migrate",
     "crates/cmux-classic-import",
+    "crates/cmux-install-import",
     "crates/cmux-tui-core",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
@@ -301,6 +304,7 @@ default-members = [
     "crates/cmux-browser-grants",
     "crates/cmux-intent",
     "crates/cmux-local-url",
+    "crates/cmux-app-surface",
     "crates/cmux-journal",
     "crates/cmux-api-compat",
     "crates/cmux-tui-remote-access",
@@ -527,6 +531,7 @@ cmux-migrate = { path = "crates/cmux-migrate" }
 cmux-browser-import = { path = "crates/cmux-browser-import" }
 cmux-browser-sync = { path = "crates/cmux-browser-sync" }
 cmux-classic-import = { path = "crates/cmux-classic-import" }
+cmux-install-import = { path = "crates/cmux-install-import" }
 cmux-presence = { path = "crates/cmux-presence" }
 cmux-feed-core = { path = "crates/cmux-feed-core" }
 cmux-layout-reducer = { path = "crates/cmux-layout-reducer" }
@@ -1060,9 +1065,6 @@ opt-level = 0
 [profile.dev.package."find-msvc-tools"]
 opt-level = 0
 
-[profile.dev.package."fs_extra"]
-opt-level = 0
-
 [profile.dev.package."futures-macro"]
 opt-level = 0
 
@@ -1078,7 +1080,7 @@ opt-level = 0
 [profile.dev.package."iroh-metrics-derive"]
 opt-level = 0
 
-[profile.dev.package."itertools@0.13.0"]
+[profile.dev.package."itertools@0.13"]
 opt-level = 0
 
 [profile.dev.package."jobserver"]
@@ -1138,7 +1140,7 @@ opt-level = 0
 [profile.dev.package."rustversion"]
 opt-level = 0
 
-[profile.dev.package."schemars@0.8.22"]
+[profile.dev.package."schemars@0.8"]
 opt-level = 0
 
 [profile.dev.package."schemars_derive"]
@@ -1165,7 +1167,7 @@ opt-level = 0
 [profile.dev.package."strum_macros"]
 opt-level = 0
 
-[profile.dev.package."syn@3.0.6"]
+[profile.dev.package."syn@3.0"]
 opt-level = 0
 
 [profile.dev.package."synstructure"]
@@ -1180,10 +1182,10 @@ opt-level = 0
 [profile.dev.package."tokio-macros"]
 opt-level = 0
 
-[profile.dev.package."toml_datetime@1.1.1+spec-1.1.0"]
+[profile.dev.package."toml_datetime@1.1"]
 opt-level = 0
 
-[profile.dev.package."toml_edit@0.25.13+spec-1.1.0"]
+[profile.dev.package."toml_edit@0.25"]
 opt-level = 0
 
 [profile.dev.package."toml_parser"]
@@ -1220,9 +1222,6 @@ opt-level = 0
 opt-level = 0
 
 [profile.dev.package."wasm-bindgen-macro-support"]
-opt-level = 0
-
-[profile.dev.package."winnow@1.0.4"]
 opt-level = 0
 
 [profile.dev.package."yoke-derive"]
@@ -1262,7 +1261,7 @@ debug = false
 
 # Keep syn@2 and libsqlite3-sys lightly optimized so source-scan and 1.6M-row
 # SQLite compaction tests stay well within nextest timeouts. Version-qualify
-# syn@2 so it does not collide with the inherited [profile.dev.package."syn@3.0.6"].
+# syn@2 so it does not collide with the inherited [profile.dev.package."syn@3.0"].
 [profile.fast-test.package."syn@2"]
 opt-level = 1
 

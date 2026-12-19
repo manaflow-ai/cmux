@@ -462,28 +462,37 @@ export function installTooltips(
     hideTip(true);
     target = under;
   };
+  let lastScrollAt = 0;
+  const finishScrollQuiet = () => {
+    const remaining = SCROLL_QUIET - (Date.now() - lastScrollAt);
+    if (remaining > 0) {
+      quiet = setTimeout(finishScrollQuiet, remaining);
+      return;
+    }
+    quiet = undefined;
+    const element = pending;
+    pending = undefined;
+    if (!element?.isConnected || element === target || !textOf(element)) return;
+    hide();
+    target = element;
+    intent.hover(element);
+  };
   const onScroll = () => {
-    // The first scroll event puts the tooltip away; the rest only push back the end of the scroll.
+    lastScrollAt = Date.now();
+    // The first scroll event puts the tooltip away and arms one deadline timer; subsequent 120Hz
+    // scroll events only update the timestamp instead of clearing/re-arming timers every tick.
     if (quiet === undefined) {
       dismiss();
       pending = undefined;
-    } else clearTimeout(quiet);
-    quiet = setTimeout(() => {
-      quiet = undefined;
-      const element = pending;
-      pending = undefined;
-      if (!element?.isConnected || element === target || !textOf(element)) return;
-      hide();
-      target = element;
-      intent.hover(element);
-    }, SCROLL_QUIET);
+      quiet = setTimeout(finishScrollQuiet, SCROLL_QUIET);
+    }
   };
   doc.addEventListener("pointerover", onOver);
-  doc.addEventListener("pointermove", onMove, true);
+  doc.addEventListener("pointermove", onMove, { capture: true, passive: true });
   doc.addEventListener("pointerout", onOut);
   doc.addEventListener("pointerdown", dismiss, true);
   doc.addEventListener("keydown", dismiss, true);
-  doc.addEventListener("scroll", onScroll, true);
+  doc.addEventListener("scroll", onScroll, { capture: true, passive: true });
   win.addEventListener("blur", dismiss);
   // Find's bar opening (or anything new covering the page's top) takes away a tooltip under it.
   const unwatchInset = onPopupInsetChange(dismiss);

@@ -108,6 +108,7 @@ mod cold_segments;
 mod launch_read_bench_tests;
 mod live_rows;
 // A wake onto a cold, large chat: one batch on an interval, compacted first.
+mod claude_keep;
 pub(crate) mod cold_wake;
 mod complete;
 pub mod composers;
@@ -375,7 +376,7 @@ pub(crate) mod prefetch;
 pub mod presence;
 /// `presence.live` followed into the presence table (RFD 0141 Live opt-in, off by default).
 pub(crate) mod presence_setting;
-mod processes;
+pub(crate) mod processes;
 mod profile_respawn;
 #[cfg(test)]
 mod prompt_accept_tests;
@@ -678,6 +679,7 @@ pub(crate) use seen::{Look, reader_of};
 pub use session::{Session, live_tags};
 pub use session_lifecycle::LifecycleRequest;
 pub use subagent_transcript::FEATURE as SUBAGENT_TRANSCRIPT_FEATURE;
+pub use subagent_transcript::TOOL_USE_FEATURE as SUBAGENT_TRANSCRIPT_TOOL_USE_FEATURE;
 pub use tool_start::{ToolStart, tool_start};
 pub use transcript_offload::TranscriptOffloadRequest;
 pub(crate) use transfer_out::TOOL_IN_FLIGHT;
@@ -1082,6 +1084,8 @@ pub struct Hub {
     pub(super) mailbox: Mailbox,
     /// The forum log (`forum.rs`, `hub/forum.rs`).
     pub(super) forum: std::sync::OnceLock<crate::forum::Forum>,
+    /// Persistent session-scoped artifacts (`artifact_store.rs`).
+    pub(super) artifacts: std::sync::OnceLock<crate::artifact_store::ArtifactStore>,
     /// The team's hosted forum, set up from the env on first use (`hub/forum_hosted.rs`).
     pub(super) forum_hosted: std::sync::OnceLock<forum_hosted::Slot>,
     pub(super) sessions: StdMutex<HashMap<String, Arc<Session>>>,
@@ -1298,7 +1302,7 @@ pub struct Hub {
     /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
     pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
     /// What each ACP probe last ran and saw, for a harness it left with no list (`probe_stamps.rs`).
-    pub(super) probe_stamps: model_probe::probe_stamps::ProbeStamps,
+    pub(in crate::hub) probe_stamps: model_probe::probe_stamps::ProbeStamps,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,
@@ -1711,3 +1715,16 @@ pub(super) struct SummaryStamp {
 // Streaming changes only a live chat's own uncached row; closed rows keep their bytes.
 // Read after the metadata update: a later close's `status` record marks them stale.
 pub(crate) use crate::protocol::merge_mux_meta;
+
+impl Hub {
+    /// Persistent session-scoped artifact store (in-memory until [`Self::open_artifacts`] is called).
+    pub fn artifacts(&self) -> &crate::artifact_store::ArtifactStore {
+        self.artifacts.get_or_init(crate::artifact_store::ArtifactStore::memory)
+    }
+
+    /// Open the persistent artifact store under `root` (`<ACPMUX_HOME>/artifacts`). Call once before serving.
+    pub fn open_artifacts(&self, root: &std::path::Path) -> anyhow::Result<()> {
+        let store = crate::artifact_store::ArtifactStore::open(root)?;
+        self.artifacts.set(store).map_err(|_| anyhow::anyhow!("the artifact store is already open"))
+    }
+}

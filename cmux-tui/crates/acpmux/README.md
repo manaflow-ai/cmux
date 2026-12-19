@@ -1250,7 +1250,7 @@ A machine that is not yours to update now (reserved for someone else, or someone
 by peer name or ssh host). `machine update`, `--all` and the app's update queue then answer `held` for it
 without reaching it, so its daemon is never restarted; `--release` (or the `--until` time) ends the hold.
 A Linux host that runs `acpmux.service` also gets `acpmux-update.timer` from `machine setup`,
-`machine update` and `machine enroll` (its `update` step, which `machine doctor` reports): every 15 minutes it runs `acpmux machine self-update`, which downloads the newest
+`machine update` and `machine enroll` (its `update` step, which `machine doctor` reports): every 5 minutes it runs `acpmux machine self-update`, which downloads the newest
 daemon-tested feat-cmux-next build (`cmux-tui/channels/feat-cmux-next.json` on files.cmux.com)
 when the installed binary differs, checks its sha256 and updates the daemon the same way, rollback
 included. A build pushed by hand is replaced by the channel's at the next run, unless it is built
@@ -1769,10 +1769,11 @@ ACP agent: `initialize`, `session/new`, `session/load`, `session/list`, `session
 `session/set_config_option`, `session/close`, `session/delete`. Session ids are acpmux ids;
 a name works anywhere a `sessionId` is expected.
 
-`session/load` replays at most the chat's newest 100,000 records. When it leaves older ones out,
-its answer says so in `_meta.acpmux.replayTruncated: {skipped, total, limit}` (records are numbered
-from 1, so `skipped` older of `total`), and the daemon logs it; page further back with
-`_acpmux/events`.
+`session/load` replays at most the chat's newest 100,000 records and 24 MiB of serialized
+notifications (coalescing adjacent `agent_message_chunk` and `agent_thought_chunk` text updates).
+When it leaves older records out, its answer says so in
+`_meta.acpmux.replayTruncated: {skipped, total, limit, byteBudget?}` (records are numbered from 1,
+so `skipped` older of `total`), and the daemon logs it; page further back with `_acpmux/events`.
 
 `session/new` accepts `_meta.acpmux: {agent, name, policy}`. `session/prompt` accepts
 `_meta.acpmux: {steer: true, promptId}`. Its response still comes at the end of the turn and adds

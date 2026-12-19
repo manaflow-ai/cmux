@@ -21,14 +21,17 @@ import UniformTypeIdentifiers
 @MainActor
 public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
     /// The built-in backgrounds the step offers after None (cmux#49636): Shuffle Paintings, then
-    /// well-known, calm works that read well behind text. Each has a bundled thumbnail; a work whose full
-    /// image is not in the app downloads on its first pick. Settings > Appearance has the rest.
+    /// well-known, diverse works spanning museum icons, dark art, Doré engravings, East Asian
+    /// woodblocks, and calm landscapes. Each has a bundled thumbnail; a work whose full image is
+    /// not in the app downloads on its first pick. Settings > Appearance has the rest.
     nonisolated static let offered = [
         shuffleID,
-        "van-gogh-starry-night", "hokusai-great-wave", "friedrich-wanderer", "dahl-dresden-moonlight", "monet-water-lilies-setting-sun",
-        "hiroshige-kanbara-snow", "van-gogh-almond-blossom", "bruegel-hunters-snow", "roerich-himalayas", "vermeer-pearl-earring",
-        "friedrich-forest-moonlight", "el-greco-view-of-toledo",
+        "van-gogh-starry-night", "hokusai-great-wave", "martin-pandemonium", "dore-paradise-lost-book-vi", "van-gogh-almond-blossom",
+        "hokusai-red-fuji", "hiroshige-kanbara-snow", "friedrich-forest-moonlight", "friedrich-wanderer", "roerich-himalayas",
+        "monet-water-lilies-setting-sun", "el-greco-view-of-toledo",
     ]
+    /// Curated interactive Metal living wallpapers offered alongside paintings in the Setup Modal.
+    nonisolated static let liveOffered = ["shader:aurora", "shader:sakura", "shader:rain"]
     /// Shuffle Paintings' `appearance.background` value: a new painting each day.
     nonisolated static let shuffleID = "daily"
     /// The work Shuffle Paintings' tile shows.
@@ -152,6 +155,20 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
         }
         let previews = await Self.previews(rows.map(\.url))
         return zip(rows, previews).map { FirstRunBackground(id: $0.id, name: $0.name, preview: $1) }
+    }
+
+    /// Renders and returns curated living Metal shader wallpapers (Aurora, Sakura, Rain) with
+    /// dark-mode poster thumbnails, returning empty when Metal is unavailable.
+    public static func liveBackgrounds() async -> [FirstRunBackground] {
+        let rows: [(id: String, name: String, url: URL?)] = liveOffered.compactMap { id in
+            guard let selection = BackdropSelection(id: id) else { return nil }
+            return (id, selection.title, selection.thumbnailURL)
+        }
+        let previews = await Self.previews(rows.map(\.url))
+        return zip(rows, previews).compactMap { row, preview in
+            guard let preview else { return nil }
+            return FirstRunBackground(id: row.id, name: row.name, preview: preview)
+        }
     }
 
     /// Reads the file's values at every path a pick may write (absent ones too), before any pick.
@@ -300,9 +317,10 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
 
     /// A PNG at most 160 pixels wide of the image at `url`, as a `data:` URL.
     nonisolated static func preview(at url: URL) -> String? {
+        let prepared = BackdropShaderRenderer.prepared(url)
         let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                        kCGImageSourceThumbnailMaxPixelSize: 160] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        guard let source = CGImageSourceCreateWithURL(prepared as CFURL, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }

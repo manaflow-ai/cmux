@@ -484,7 +484,6 @@ src/agent-session/acpmux/conversation/useDisclosure.test.tsx
 src/agent-session/acpmux/header/headerBreadcrumb.test.tsx
 src/agent-session/acpmux/holdRefused.test.ts
 src/agent-session/acpmux/hybrid/CloudTriToggle.test.tsx
-src/agent-session/acpmux/hybrid/HybridChip.test.tsx
 src/agent-session/acpmux/hybrid/SessionInfoCloud.test.tsx
 src/agent-session/acpmux/newChatEntrance.test.tsx
 src/agent-session/acpmux/newtab/NewTabWidgets.test.tsx

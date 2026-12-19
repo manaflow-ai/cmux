@@ -115,6 +115,9 @@ impl Hub {
                 self.save_meta(session);
             }
         }
+        // What the turn added to Claude's transcript is the chat's too, past
+        // Claude's retention (claude_keep.rs), however the turn ended.
+        self.keep_claude_transcript(session);
         // Its to-do call ids still held go with it, however the turn ends or is handed off
         // (`todo_tools.rs`): a late result passes through as any other tool's.
         crate::todo_tools::forget(&session.id);
@@ -482,6 +485,7 @@ impl Hub {
                     // What the turn spent, where its harness says, for a goal's token budget:
                     // its input as reported (the cache's reads in it, for an ACP harness that
                     // counts them there) and its output (`turn_usage::as_reported`).
+                    self.emit_antigravity_turn_signals(session, v);
                     let (usage, spent) = super::turn_usage::turn_usage(session, v);
                     if let Some(o) = msg.as_object_mut() {
                         o.extend(self.turn_error_fields(session, None));
@@ -645,6 +649,7 @@ impl Hub {
         self.settle_view_at_turn_end(session);
         // Where the next daemon's adoption of its host reads the log from (`hosts/checkpoint.rs`).
         self.checkpoint_at_turn_end(session, child);
+        self.advance_restore_point_at_turn_end(session);
         self.send_offer_result(session);
         self.lane_turn_ended(session, true, turn);
         self.inbox_turn_ended(session, true);

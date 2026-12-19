@@ -1,9 +1,11 @@
 #if os(iOS)
+import CmuxAgentBrands
 import CmuxMobileDesign
 import CmuxMobileModel
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
+private let newWorkspaceTitle = String(localized: "mobile.workspaces.new", defaultValue: "New Workspace", bundle: .module)
 
 /// New Workspace: the compose button at the bottom trailing corner of Workspaces, above the tab bar,
 /// where Slack puts its compose button (Aziz, 2026-12-07: "make the + button at the bottom right the
@@ -127,6 +129,7 @@ struct WorkspaceComposeButton: View, Equatable {
             switch note.object as? WorkspaceComposeDemo {
             case .open: setOpen(true)
             case .close: setOpen(false)
+            case .toggleRecent: toggle(.recent)
             case .primary:
                 guard isOpen, let mac = target else { return }
                 let current = creator.tapStart(on: mac.id)
@@ -236,14 +239,16 @@ struct WorkspaceComposeButton: View, Equatable {
         // workspace row underneath it" while the list was dimmed). It takes the tap and says why.
         // Its touch area is the glass shape's (`morph`): on iOS 26.5 this dimmed pill lost its own.
         .opacity(target == nil ? 0.45 : 1)
-        .accessibilityLabel("New Workspace")
+        .accessibilityLabel(newWorkspaceTitle)
         .accessibilityHint(pillHint)
         .accessibilityIdentifier(open ? "workspaces.new.primary" : "workspaces.new")
     }
 
     private var pillHint: String {
         guard let mac = target else { return "No Mac can take a new workspace now" }
-        guard isOpen else { return "Shows the ways to start a workspace" }
+        guard isOpen else {
+            return String(localized: "mobile.workspaces.new.hint", defaultValue: "Shows the ways to start a workspace", bundle: .module)
+        }
         return tap?.opensAgentChat == true
             ? "Creates a workspace with an agent chat in \(Self.folderName(tap?.directory ?? "")) on \(displayName(mac))"
             : "Creates a workspace with a terminal on \(displayName(mac))"
@@ -252,30 +257,44 @@ struct WorkspaceComposeButton: View, Equatable {
     /// The options at their natural height, measured so the panel grows to it; past its tallest (a
     /// row opened in place, a short screen, Accessibility sizes) they scroll, with no indicator (Aziz,
     /// 2026-12-10: "ideally no scroll knob"), and a row that opens scrolls up to show its choices.
-    @ViewBuilder private func optionsList(scrolls: Bool, height: CGFloat) -> some View {
-        let options = optionsStack
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                // A row opening in place grows the panel with it; the first measure (closed) lands at once.
-                if isOpen {
-                    withAnimation(Self.openAnimation.unlessReduceMotion) { optionsHeight = height }
-                } else {
-                    optionsHeight = height
-                }
-            }
-        if scrolls {
-            ScrollViewReader { reader in
-                ScrollView { options }
-                    .scrollIndicators(.hidden)
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(height: height)
-                    .onChange(of: expanded) { _, section in
-                        guard let section else { return }
-                        withAnimation(Self.openAnimation.unlessReduceMotion) { reader.scrollTo(section, anchor: .top) }
+    ///
+    /// Always one scroll view, scrolling or not. It used to be the bare stack until the options passed
+    /// the panel's tallest and a scroll view after, two views: opening Open Recent crossed that line
+    /// mid-animation, so SwiftUI faded the bare stack (pinned to the panel's bottom) out and a new
+    /// copy in the scroll view (pinned to its top) in, then scrolled that copy up. For a moment the
+    /// panel showed two halves of its options, one sliding up (Aziz, 2026-12-17); closing the row
+    /// crossed back the same way.
+    private func optionsList(scrolls: Bool, height: CGFloat) -> some View {
+        #if DEBUG
+        WorkspaceComposeProbe.scrolled = WorkspaceComposeProbe.scrolled || scrolls
+        #endif
+        return ScrollViewReader { reader in
+            ScrollView {
+                optionsStack
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        // A row opening in place grows the panel with it; the first measure (closed) lands at once.
+                        if isOpen {
+                            withAnimation(Self.openAnimation.unlessReduceMotion) { optionsHeight = height }
+                        } else {
+                            optionsHeight = height
+                        }
                     }
+                    #if DEBUG
+                    .onAppear { WorkspaceComposeProbe.optionsAppeared += 1 }
+                    #endif
             }
-        } else {
-            options
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            // Until the options pass the panel's tallest there is nothing to scroll, the frame of a
+            // row opening in place before the panel has grown to it included.
+            .scrollDisabled(!scrolls)
+            .frame(height: height)
+            // A row that opened scrolls up to show its choices, once its height is known and only
+            // when the options scroll; otherwise the panel grows to show them.
+            .onChange(of: optionsHeight) {
+                guard scrolls, let section = expanded else { return }
+                withAnimation(Self.openAnimation.unlessReduceMotion) { reader.scrollTo(section, anchor: .top) }
+            }
         }
     }
 
@@ -378,11 +397,11 @@ struct WorkspaceComposeButton: View, Equatable {
     @ViewBuilder private func newAgentWorkspace(_ options: WorkspaceCreationOptions) -> some View {
         let harnesses = options.agents.filter { !$0.isEmpty }
         if harnesses.count == 1, let harness = harnesses.first {
-            ComposeOptionButton(symbol: "sparkle", title: "New \(Self.agentName(harness)) Workspace",
-                                detail: "\(Self.agentName(harness)) in a terminal") { run { create(.agent(harness), nil) } }
+            ComposeOptionButton(symbol: CmuxSymbol.agent, title: "New \(Self.agentName(harness)) Workspace",
+                                detail: "\(Self.agentName(harness)) in a terminal", agent: harness) { run { create(.agent(harness), nil) } }
                 .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
         } else if harnesses.count > 1 {
-            ComposeDisclosureRow(symbol: "sparkle", title: "New Agent Workspace",
+            ComposeDisclosureRow(symbol: CmuxSymbol.agent, title: "New Agent Workspace",
                                  detail: harnesses.map(Self.agentName).formatted(.list(type: .or)),
                                  isExpanded: expanded == .agentWorkspace) { toggle(.agentWorkspace) }
                 .accessibilityIdentifier("workspaces.newAgentWorkspace")
@@ -390,7 +409,7 @@ struct WorkspaceComposeButton: View, Equatable {
             if expanded == .agentWorkspace {
                 VStack(spacing: 0) {
                     ForEach(harnesses, id: \.self) { harness in
-                        ComposeChildButton(symbol: "sparkle", title: Self.agentName(harness), detail: "In a terminal") {
+                        ComposeChildButton(symbol: CmuxSymbol.agent, title: Self.agentName(harness), detail: "In a terminal", agent: harness) {
                             run { create(.agent(harness), nil) }
                         }
                         .accessibilityIdentifier("workspaces.newAgentWorkspace.\(harness)")
@@ -447,7 +466,12 @@ struct WorkspaceComposeButton: View, Equatable {
     }
 
     /// A row's choices come in under it: they fade and drop from the row as the panel grows to them.
-    private static let expandTransition = AnyTransition.opacity.combined(with: .offset(y: -8))
+    /// Closing, they fade out in about five frames: the rows under them slide up over the room they
+    /// leave, and a slower fade drew those rows over the choices' words.
+    private static let expandTransition = AnyTransition.asymmetric(
+        insertion: .opacity.combined(with: .offset(y: -8)),
+        removal: .opacity.animation(.easeOut(duration: 0.08))
+    )
 
     private func toggle(_ section: ComposeSection) {
         withAnimation(Self.openAnimation.unlessReduceMotion) { expanded = expanded == section ? nil : section }
@@ -540,7 +564,7 @@ struct ComposePillLabel: View {
                     .opacity(fades.swapped ? 1 : Self.hidden)
             }
             .accessibilityHidden(true)
-            Text("New Workspace")
+            Text(newWorkspaceTitle)
                 .font(.body.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
@@ -598,11 +622,13 @@ private struct ComposeOptionButton: View {
     let symbol: String
     let title: String
     let detail: String
+    /// A harness (`claude`, `codex`): the row draws its brand mark instead of `symbol`.
+    var agent: String? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: nil)
+            ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: nil, agent: agent)
         }
         .buttonStyle(ComposeOptionStyle())
     }
@@ -633,9 +659,20 @@ private struct ComposeOptionLabel: View {
     let detail: String
     /// Nil: a plain option. False or true: the row opens in place, and is open.
     let disclosure: Bool?
+    /// A harness whose brand mark the tile draws instead of `symbol`.
+    var agent: String? = nil
     /// Slack's rows measured at 1 pt per pixel: a 56 pt pitch, a 30 pt icon tile, a 16 pt semibold title.
     @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Developer > Switches > New Workspace Icons (`DevSwitch.composeIcons`).
+    @AppStorage("devswitch.compose.icons") private var iconSwitch = ""
+    /// Developer > Switches > New Workspace Glyphs (`DevSwitch.composeGlyphs`).
+    @AppStorage("devswitch.compose.glyphs") private var glyphSwitch = ""
+
+    /// A custom glyph family sits on the soft tile unless New Workspace Icons names a treatment.
+    private var style: ComposeIconStyle {
+        iconSwitch.isEmpty && ComposeGlyphFamily(glyphSwitch) != .symbols ? .soft : ComposeIconStyle(iconSwitch)
+    }
 
     var body: some View {
         Group {
@@ -649,6 +686,13 @@ private struct ComposeOptionLabel: View {
                         chevron
                     }
                     words.lineLimit(4)
+                }
+            } else if style == .baseline {
+                // The glyph sits on the title's line, not centered between title and subtitle.
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    tileView
+                    words.lineLimit(1)
+                    chevron
                 }
             } else {
                 HStack(spacing: 14) {
@@ -664,16 +708,7 @@ private struct ComposeOptionLabel: View {
     }
 
     private var tileView: some View {
-        Image(systemName: symbol)
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(theme.colors.label.color)
-            .frame(width: tile, height: tile)
-            .background(theme.colors.fill.color, in: .rect(cornerRadius: 9, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(theme.colors.separator.color.opacity(0.6), lineWidth: 0.5)
-            }
-            .accessibilityHidden(true)
+        ComposeOptionIcon(symbol: symbol, style: style, family: ComposeGlyphFamily(glyphSwitch), agent: agent, column: tile)
     }
 
     private var words: some View {
@@ -701,11 +736,105 @@ private struct ComposeOptionLabel: View {
     }
 }
 
+/// The New Workspace panel's row icon treatments (Developer > Switches > New Workspace Icons). Every one
+/// keeps the same column width, so titles, child rows and the Mac header stay aligned.
+enum ComposeIconStyle: String, CaseIterable {
+    /// A filled rounded square with a hairline border (today).
+    case tile
+    /// A: no tile, a regular-weight glyph in the secondary label color, centered in its column.
+    case bare
+    /// B: a borderless, quieter rounded square with a regular-weight glyph.
+    case soft
+    /// C: a borderless circular plate.
+    case circle
+    /// D: no tile, the glyph on the title's baseline, in the title's color.
+    case baseline
+    /// E: no tile, the symbol's fill variant, hierarchical.
+    case filled
+
+    init(_ raw: String) { self = Self(rawValue: raw) ?? .tile }
+}
+
+/// A row's icon in one `ComposeIconStyle`.
+struct ComposeOptionIcon: View {
+    let symbol: String
+    let style: ComposeIconStyle
+    var family: ComposeGlyphFamily = .symbols
+    /// A harness (`claude`, `codex`): its own brand mark, in its colors, instead of `symbol`.
+    var agent: String? = nil
+    let column: CGFloat
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        icon.accessibilityHidden(true)
+    }
+
+    /// The custom glyph family's mark for this row; empty for none. The agent rows keep buddy
+    /// (`CmuxSymbol.agent`) in every family: it is the agent's mark everywhere.
+    private var parts: [ComposeGlyphPart] {
+        guard let role = ComposeGlyphRole(symbol: symbol), role != .agent else { return [] }
+        return family.parts(role)
+    }
+
+    /// The row's mark: its custom glyph, or the SF Symbol in `font` when it has none.
+    @ViewBuilder private func mark(_ font: Font, large: Bool = false) -> some View {
+        if let agent, ComposeAgentMark.has(agent) {
+            AgentBrandMark(agent: agent, size: (column * (large ? 0.66 : 0.56)).rounded(), style: .brand)
+        } else if !parts.isEmpty {
+            // On a tile the glyph fills 60% of it, like the symbols; bare it takes more of the column.
+            ComposeGlyphView(parts: parts, size: column * (large ? 0.72 : 0.6))
+        } else {
+            Image(symbol: symbol).font(font).imageScale(large ? .large : .medium)
+        }
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch style {
+        case .tile:
+            mark(.subheadline.weight(.medium))
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+                .background(theme.colors.fill.color, in: .rect(cornerRadius: 9, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(theme.colors.separator.color.opacity(0.6), lineWidth: 0.5)
+                }
+        case .bare:
+            mark(.body, large: true)
+                .foregroundStyle(theme.colors.label2.color)
+                .frame(width: column, height: column)
+        case .soft:
+            mark(.subheadline)
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+                .background(theme.colors.fill.color.opacity(0.7), in: .rect(cornerRadius: 8, style: .continuous))
+        case .circle:
+            mark(.subheadline)
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+                .background(theme.colors.fill.color, in: .circle)
+        case .baseline:
+            mark(.callout, large: true)
+                .foregroundStyle(theme.colors.label.color)
+                // On its own line at Accessibility sizes, it takes the column's height like the others.
+                .frame(width: column, height: typeSize.isAccessibilitySize ? column : nil)
+        case .filled:
+            mark(.body)
+                .symbolVariant(.fill)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(theme.colors.label.color)
+                .frame(width: column, height: column)
+        }
+    }
+}
+
 /// A choice under an open row: indented to the titles above, no tile, a check on the chosen one.
 private struct ComposeChildButton: View {
     let symbol: String
     let title: String
     let detail: String
+    /// A harness (`claude`, `codex`): its own brand mark instead of `symbol`.
+    var agent: String? = nil
     var checked = false
     let action: () -> Void
     @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
@@ -716,11 +845,17 @@ private struct ComposeChildButton: View {
             HStack(spacing: 14) {
                 // The icon only decorates; at Accessibility sizes its column goes to the words.
                 if !typeSize.isAccessibilitySize {
-                    Image(systemName: symbol)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(theme.colors.label2.color)
-                        .frame(width: tile)
-                        .accessibilityHidden(true)
+                    Group {
+                        if let agent, ComposeAgentMark.has(agent) {
+                            AgentBrandMark(agent: agent, size: (tile * 0.53).rounded(), style: .brand)
+                        } else {
+                            Image(symbol: symbol)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(theme.colors.label2.color)
+                        }
+                    }
+                    .frame(width: tile)
+                    .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(title)
@@ -795,13 +930,23 @@ private struct ComposeOptionDivider: View {
 /// The `workspace-new` demo's hand on the compose button (DemoDriver): open its panel, close it,
 /// or tap the panel's New Workspace.
 public enum WorkspaceComposeDemo: Sendable {
-    case open, close, primary
+    /// `toggleRecent` opens or closes the Open Recent row in place, as a tap on it does.
+    case open, close, primary, toggleRecent
 
     static let name = Notification.Name("cmuxMobile.demo.workspaceCompose")
 
     @MainActor public static func post(_ request: WorkspaceComposeDemo) {
         NotificationCenter.default.post(name: name, object: request)
     }
+}
+
+/// How many times the panel's options were put on screen: once, when the button is first laid out
+/// (they sit unseen behind the closed button); opening the panel or a row in it adds none
+/// (`WorkspaceComposeOpenRecentTests`).
+@MainActor enum WorkspaceComposeProbe {
+    static var optionsAppeared = 0
+    /// The options went past the panel's tallest and scrolled.
+    static var scrolled = false
 }
 #endif
 
@@ -812,5 +957,11 @@ struct WorkspaceComposeHost: View {
     let host: WorkspacesList
 
     var body: some View { host.composeButton() }
+}
+
+/// The agent rows' brand marks (Aziz, 2026-12-15: "for claude and codex here we should use the Claude
+/// Code and Codex icons"): a harness with a mark draws it; any other keeps buddy.
+enum ComposeAgentMark {
+    static func has(_ harness: String) -> Bool { AgentBrandCatalog.spec(forAgent: harness, pointSize: 16) != nil }
 }
 #endif

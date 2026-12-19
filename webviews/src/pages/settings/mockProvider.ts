@@ -102,6 +102,7 @@ import {
   type ArchivedState,
   type ChecklistFact,
   type PreviousBuild,
+  type ClassicSwitch,
   type HistoryMutationResult,
   type DeveloperTokensRun,
   type DeveloperTokensState,
@@ -114,6 +115,7 @@ import {
   type CloudEnvironmentsState,
   type GitHubConnectionState,
   type GitHubIdentity,
+  type WebKitRuleSite,
 } from "./ops";
 import { mockLooks, previewLook, runLooks } from "./mockLooks";
 import { rowsByKey, schema, hostRowsByKey } from "./schema";
@@ -170,6 +172,10 @@ export type MockOptions = {
   previousBuild?: PreviousBuild | null;
   /** The host's refusal of that row's Go Back; default none (it runs). */
   previousBuildRefusal?: string;
+  /** Updates > App Update's Switch to cmux Classic (null: this app did not replace Classic); default none. */
+  classicSwitch?: ClassicSwitch | null;
+  /** The answer to that row's Switch: "cancelled" (the dialog's Cancel), a refusal's text, or default the quit. */
+  classicSwitchAnswer?: "cancelled" | string;
   /** Settings > Appearance > Looks (`cmux setup gallery`); default the catalog, nothing installed. */
   looks?: LooksGallery;
   /** The CLI refuses every Looks change with this message. */
@@ -527,6 +533,10 @@ export class MockSettingsProvider {
     this.tryOn = options.tryOn ?? null;
     this.previousBuild = options.previousBuild ?? null;
     this.previousBuildRefusal = options.previousBuildRefusal ?? null;
+    this.classicSwitch = options.classicSwitch ?? null;
+    this.classicSwitchAnswer = options.classicSwitchAnswer ?? null;
+    // The app reads these from the browser.siteEngines rules the router uses; the mock from the row's value or default.
+    this.host = { ...this.host, browser_webkit_sites: mockWebKitSites(this.values.get("browser.siteEngines")) };
     if (options.settingsFile !== undefined) this.host = { ...this.host, settings_file: options.settingsFile };
     if (options.themeOverrides) this.host = { ...this.host, theme_overrides: options.themeOverrides };
     if (options.devicesJoin) this.host = { ...this.host, devices_join: options.devicesJoin };
@@ -917,6 +927,12 @@ export class MockSettingsProvider {
       "cmux.settings.app_update.previous": () => this.previousBuild,
       "cmux.settings.app_update.rollback": () => {
         if (this.previousBuildRefusal) throw new ProtocolError("cmux.page.refused", this.previousBuildRefusal);
+        return {};
+      },
+      "cmux.settings.app_update.classic": () => this.classicSwitch,
+      "cmux.settings.app_update.switch_classic": () => {
+        if (this.classicSwitchAnswer === "cancelled") return { cancelled: true };
+        if (this.classicSwitchAnswer) throw new ProtocolError("cmux.page.refused", this.classicSwitchAnswer);
         return {};
       },
       "cmux.settings.web_updates.check": () => ({}),
@@ -1591,6 +1607,8 @@ export class MockSettingsProvider {
       "cmux.settings.app_update.run",
       "cmux.settings.app_update.previous",
       "cmux.settings.app_update.rollback",
+      "cmux.settings.app_update.classic",
+      "cmux.settings.app_update.switch_classic",
       "cmux.settings.web_updates.check",
       "cmux.settings.web_updates.rollback",
       "cmux.settings.language.relaunch",
@@ -2296,6 +2314,10 @@ export class MockSettingsProvider {
   previousBuild: PreviousBuild | null = null;
   /** Why the host refuses that row's Go Back; null: it runs. */
   previousBuildRefusal: string | null = null;
+  /** Updates > App Update's Switch to cmux Classic; null: this app did not replace Classic. */
+  classicSwitch: ClassicSwitch | null = null;
+  /** "cancelled", a refusal, or null: the switch runs (the app quits). */
+  classicSwitchAnswer: string | null = null;
 
   /** What `cmux setup gallery` lists (Settings > Appearance > Looks). */
   looks: LooksGallery = mockLooks();
@@ -3809,4 +3831,18 @@ export function mockArchived(): ArchivedState {
  * of the change it recorded, which `cmux.settings.restore` takes. Plain writes carry none. */
 function recorded(result: MutationResult): HistoryMutationResult {
   return { ...result, history_revision: result.revision };
+}
+
+/** The host's `browser_webkit_sites` for a browser.siteEngines value: its WebKit sites, the row's
+ * defaults (unset: all of them) labeled built-in, built-in first (BrowserSiteEngines.webKitSites). */
+export function mockWebKitSites(value: unknown): WebKitRuleSite[] {
+  const defaults = (rowsByKey.get("browser.siteEngines")?.default ?? {}) as Record<string, string>;
+  const rules = (value && typeof value === "object" && !Array.isArray(value) ? value : defaults) as Record<
+    string,
+    string
+  >;
+  return Object.keys(rules)
+    .filter((site) => rules[site] === "webkit")
+    .map((site) => ({ site, built_in: defaults[site] === "webkit" }))
+    .sort((a, b) => Number(b.built_in) - Number(a.built_in) || (a.site < b.site ? -1 : a.site > b.site ? 1 : 0));
 }

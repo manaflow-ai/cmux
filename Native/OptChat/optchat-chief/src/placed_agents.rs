@@ -210,6 +210,16 @@ impl AgentPort for PlacedPort {
         self.port(session)
             .start_prompt(session, blocks, prompt_id, signals)
     }
+    fn start_turn_prompt(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        signals: Sender<TurnSignal>,
+    ) -> Result<(), String> {
+        self.port(session)
+            .start_turn_prompt(session, blocks, prompt_id, signals)
+    }
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         self.port(session).events(session, after)
     }
@@ -268,6 +278,14 @@ impl AgentPort for PlacedPort {
     }
     fn harness_catalog(&self) -> Result<Value, String> {
         self.home.harness_catalog()
+    }
+    fn allows_opencode_compaction(
+        &self,
+        home: &Path,
+        config: &Path,
+        data: &Path,
+    ) -> Result<bool, String> {
+        self.home.allows_opencode_compaction(home, config, data)
     }
     fn harness_catalog_on(&self, peer: Option<&str>) -> Result<Value, String> {
         self.home.harness_catalog_on(peer)

@@ -44,30 +44,13 @@ const MAX_DEPTH: usize = 4;
 /// A skill's description in the first-turn index is cut to this many characters.
 const MAX_DESCRIPTION_CHARS: usize = 300;
 
-/// Claude Code's first-turn guidance: the cmux-specific rules themselves, with the
-/// `cmux:cmux-chat` skill for the rest. It carries the rules instead of pointing at the skill
-/// because the pointer did not work: with a person's own skills, Claude Code's listing budget
-/// cut `cmux:cmux-chat` to its bare name (5 tokens, Claude Code's own context report), and in
-/// 16 NEXT chats that had the pointer, none loaded the skill and one kept a TodoWrite list
-/// (2026-11-09 audit, cmuxterm-hq docs/agent-context-audit.md). Long work goes to the
-/// background so the person always gets an answer (Leo, 2026-11-06: "either there's some sort
-/// of prompt or a skill that tells you to do that, or we just do it for you"; acpmux also
-/// moves it, `hub/auto_background.rs`).
-pub const CLAUDE_GUIDANCE: &str = "cmux NEXT draws your work in this chat (defaults; the person's own instructions win):
-- Run research, reviews, waits and subagents in the background; keep answering meanwhile. Fork helpers by default (Agent subagent_type: fork); inside a fork, start a fresh helper (subagent_type lean or claude) with a self-contained brief.
-- Name another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a chip); never invent an id.
-- A turn that changed files or ran commands ends its answer with a 2-3 sentence recap (true now, verified, not done). A decision left for the person goes in acpmux_wrap_up when listed.
-- UI work: load cmux:cmux-ui-preview before the first UI edit (live mode, a preview tab, before/after pictures).
-- Sub-sessions, offered sessions, editing cmux: load cmux:cmux-chat with your first reads.";
+/// Built-in behavioral guidance for Claude Code was removed; kept empty for
+/// `cmux-next.json` settings compatibility (`agents.guidance.*`).
+pub const CLAUDE_GUIDANCE: &str = "";
 
-/// Every other harness's first-turn guidance.
-pub const AGENT_GUIDANCE: &str = "cmux chat guidance: cmux NEXT draws your work in this chat (defaults; the person's own instructions win):
-- Side sessions (only with the tools listed; skip this when they are not): start one (cmux.subsessions_start_session, worktree: true if it edits files yours may touch) only when the person asked for parallel or background work, with the assignment and expected result (and background, in a separate worktree). Work you noticed outside the task: offer it (cmux.sessions_offer_session mid-turn, cmux.sessions_suggest_tasks at turn end), not do it here. Never a session for a quick lookup or an answer you need now.
-- Run research, reviews, waits and subagents in the background; keep answering meanwhile. Fork helpers with inherited turns by default; a forked helper that needs more help starts a fresh one with a self-contained brief.
-- Name another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a link); never invent an id.
-- A turn that changed files or ran commands ends its answer with a 2-3 sentence recap (true now, verified, not done). The person's one decision goes in acpmux_wrap_up when listed.
-- UI work: read the cmux-ui-preview skill before the first UI edit (live mode, a preview tab, before/after pictures, trying it at turn end).
-- Editing cmux itself: the cmux-live and cmux-customization guides (`cmux docs search live`).";
+/// Built-in behavioral guidance for other harnesses was removed; kept empty for
+/// `cmux-next.json` settings compatibility (`agents.guidance.*`).
+pub const AGENT_GUIDANCE: &str = "";
 
 /// The harness families the switches name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,24 +84,27 @@ pub struct Switches {
 
 impl Default for Switches {
     fn default() -> Self {
-        Switches { claude: true, codex: true, other: true, user_skills: true }
+        Switches { claude: false, codex: false, other: false, user_skills: true }
     }
 }
 
 impl Switches {
-    /// From the settings file's text. A missing or unreadable file, or a key that is not a
-    /// boolean, keeps the default (on): these keys only add text an agent reads.
+    /// From the settings file's text. Built-in guidance switches default off unless explicitly
+    /// enabled; `userSkills` defaults on so the person's own skills reach new chats.
     pub fn from_settings_text(text: Option<&str>) -> Self {
         let doc = text.and_then(crate::user_settings::document);
-        let on = |key: &str| match doc.as_ref().and_then(|d| crate::user_settings::value(d, key)) {
+        let flag = |key: &str, default: bool| match doc
+            .as_ref()
+            .and_then(|d| crate::user_settings::value(d, key))
+        {
             Some(Value::Bool(b)) => b,
-            _ => true,
+            _ => default,
         };
         Switches {
-            claude: on("agents.guidance.claude"),
-            codex: on("agents.guidance.codex"),
-            other: on("agents.guidance.otherAgents"),
-            user_skills: on("agents.guidance.userSkills"),
+            claude: flag("agents.guidance.claude", false),
+            codex: flag("agents.guidance.codex", false),
+            other: flag("agents.guidance.otherAgents", false),
+            user_skills: flag("agents.guidance.userSkills", true),
         }
     }
 
@@ -255,6 +241,12 @@ pub fn for_session(
     harness: &str,
     remote_origin: bool,
 ) -> Option<String> {
+    // Antigravity (`agy`) discovers skills natively (`~/.agents/skills`, `.agents/skills`) and has
+    // its own subagent/workflow loop (`invoke_subagent`, `run_workflow`); cmux generic guidance
+    // steers it away from base behavior and duplicates its skill index.
+    if crate::context_inventory::family_for_folder(cfg, harness) == "antigravity" {
+        return None;
+    }
     let family = Family::of(&cfg.family(harness).unwrap_or_else(|| harness.to_owned()));
     let switches = Switches::current();
     let skills = if switches.user_skills {

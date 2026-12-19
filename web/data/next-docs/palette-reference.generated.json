@@ -1,7 +1,7 @@
 {
   "version": 1,
   "counts": {
-    "entries": 1529,
+    "entries": 1527,
     "shortcuts": 211
   },
   "sections": [
@@ -1498,16 +1498,16 @@
           "command": null
         },
         {
+          "id": "openFolder",
+          "title": "Open Folder in New Workspace…",
+          "shortcut": "⌘O",
+          "command": "cmux workspace open-folder"
+        },
+        {
           "id": "palette.openFolderInVSCodeInline",
           "title": "Open Folder in VS Code (Inline)…",
           "shortcut": null,
           "command": "cmux workspace open-folder-in-vs-code-inline"
-        },
-        {
-          "id": "openFolder",
-          "title": "Open Folder…",
-          "shortcut": "⌘O",
-          "command": "cmux workspace open-folder"
         },
         {
           "id": "space.openInNewWindow",
@@ -2190,7 +2190,7 @@
         {
           "id": "equalizeSplits",
           "title": "Equalize Splits",
-          "shortcut": "⌃⌘=",
+          "shortcut": "⌃⇧⌘=",
           "command": "cmux pane equalize-splits"
         },
         {
@@ -3674,6 +3674,12 @@
           "title": "Next Tab or Workspace",
           "shortcut": null,
           "command": null
+        },
+        {
+          "id": "appPane.open",
+          "title": "Open App in Pane…",
+          "shortcut": null,
+          "command": "cmux app-pane open"
         },
         {
           "id": "tab.pictureInPicture",
@@ -6634,12 +6640,6 @@
           "command": null
         },
         {
-          "id": "chief.openUsage",
-          "title": "Chief Usage",
-          "shortcut": null,
-          "command": null
-        },
-        {
           "id": "chief.openViews",
           "title": "Chief View Gallery",
           "shortcut": null,
@@ -6995,7 +6995,7 @@
         },
         {
           "id": "palette.newCloudChat",
-          "title": "New Cloud Chat",
+          "title": "New Cloud Chat Tab",
           "shortcut": null,
           "command": null
         },
@@ -8502,7 +8502,7 @@
         {
           "id": "appearance.uiScale.increase",
           "title": "Increase App Zoom",
-          "shortcut": "⌃⇧⌘=",
+          "shortcut": "⌃⌥⌘=",
           "command": null
         },
         {
@@ -9144,12 +9144,6 @@
         {
           "id": "palette.pro.upgrade",
           "title": "Upgrade to cmux Pro",
-          "shortcut": null,
-          "command": null
-        },
-        {
-          "id": "usage.open",
-          "title": "Usage & Billing",
           "shortcut": null,
           "command": null
         },

@@ -13,19 +13,15 @@ import {
   resolveAccountLabel,
   setAccountLabel,
   useAccountLabels,
+  stackAccountLabel,
 } from "../../shared/accountLabels";
 import { ACCOUNT_ACTIONS } from "../../shared/signIn/accountSignIn";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { userMessage } from "../../shared/userMessage";
-import { useSettingsState, useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import { planName } from "../harnesses";
 import { Icon } from "../icons";
-import {
-  SETTINGS_SENTENCES,
-  type HarnessesRun,
-  type ModelsState,
-  type ProviderAccount,
-} from "../ops";
+import { SETTINGS_SENTENCES, type HarnessesRun, type ModelsState, type ProviderAccount } from "../ops";
 import { MAC_GOOGLE_SIGN_IN_HARNESS, providerById } from "../providerCatalog";
 import { t } from "../strings";
 import { ChatGPTBrowserForm, ChatGPTDeviceForm } from "./ChatGPTDevicePanel";
@@ -247,7 +243,11 @@ export function ModelProviderStack({
           else anyNonDaemon = true;
           continue;
         }
-        if (member.harnessAccount && member.harnessAccount.id !== "claude-login") {
+        if (
+          member.harnessAccount &&
+          member.harnessAccount.id !== "claude-login" &&
+          member.harnessAccount.id !== "antigravity-login"
+        ) {
           anyDaemonAttempted = true;
           const reply = await store.runHarnesses({
             action: "accountRename",
@@ -263,7 +263,7 @@ export function ModelProviderStack({
         continue;
       }
 
-      if (member.account.id !== "claude-login") {
+      if (member.account.id !== "claude-login" && member.account.id !== "antigravity-login") {
         anyDaemonAttempted = true;
         const reply = await store.runHarnesses({
           action: "accountRename",
@@ -302,6 +302,30 @@ export function ModelProviderStack({
               <span className="row-title">{stack.name}</span>
             </div>
           </div>
+          {!adding && stack.methods.length > 0 && (
+            <button
+              ref={addTrigger}
+              type="button"
+              className="models-stack-add-link"
+              aria-label={`Add another ${stack.name} account`}
+              data-stack-add={stack.id}
+              disabled={rowBusy}
+              onClick={() => {
+                if (
+                  stack.methods.length === 1 &&
+                  stack.methods[0]?.id === "endpoint" &&
+                  stack.catalogId &&
+                  addTrigger.current
+                ) {
+                  onSetup({ id: stack.catalogId }, addTrigger.current);
+                  return;
+                }
+                onStartAdd();
+              }}
+            >
+              <Icon name="plus" />
+            </button>
+          )}
         </div>
       </div>
 
@@ -339,6 +363,7 @@ export function ModelProviderStack({
                 onToggleMerged={(on) => toggleMembers(item, on)}
                 onRenameMerged={(name) => renameMembers(item, name)}
                 usage={item.usage}
+                accountNumber={idx + 1}
               />
             );
           }
@@ -360,6 +385,7 @@ export function ModelProviderStack({
               onAction={onAction}
               usage={item.usage}
               now={now}
+              accountNumber={idx + 1}
             />
           );
         })}
@@ -382,32 +408,7 @@ export function ModelProviderStack({
             runHarness={runHarness}
             onClose={handleCloseAdd}
           />
-        ) : (
-          stack.methods.length > 0 && (
-            <button
-              ref={addTrigger}
-              type="button"
-              className="models-stack-add-link"
-              data-stack-add={stack.id}
-              disabled={rowBusy}
-              onClick={() => {
-                if (
-                  stack.methods.length === 1 &&
-                  stack.methods[0]?.id === "endpoint" &&
-                  stack.catalogId &&
-                  addTrigger.current
-                ) {
-                  onSetup({ id: stack.catalogId }, addTrigger.current);
-                  return;
-                }
-                onStartAdd();
-              }}
-            >
-              <Icon name="plus" />
-              <span>Add another {stack.name} account</span>
-            </button>
-          )
-        )}
+        ) : null}
       </div>
     </div>
   );
@@ -429,6 +430,7 @@ function HarnessStackChildRow({
   onAction,
   usage,
   now,
+  accountNumber,
 }: {
   account: ProviderAccount;
   members?: StackItem[];
@@ -444,6 +446,7 @@ function HarnessStackChildRow({
   onRename(name: string): Promise<string | null>;
   onAction(action: RowAction, trigger: HTMLElement): void;
   usage?: AcpmuxUsageLimits | null;
+  accountNumber?: number;
   now: number;
 }) {
   const store = useStore();
@@ -466,16 +469,22 @@ function HarnessStackChildRow({
   const plan = planName(account.family, mergedPlan ?? account.plan);
   // A plan Settings does not know names nothing, not "Subscription" (the model picker does the same).
   const tierTag = account.key ? "API key" : plan;
-  const cardFamily = account.family === "claude" || account.family === "codex" ? account.family : null;
+  const cardFamily =
+    account.family === "claude" || account.family === "codex" || account.family === "antigravity"
+      ? account.family
+      : null;
   const allowEmptyRename =
     account.id === "claude-login" ||
+    account.id === "antigravity-login" ||
     (members?.some((m) =>
       m.kind === "connection"
         ? m.connection.kind === "claude-login" || m.connection.kind === "native-login"
-        : m.account.id === "claude-login",
+        : m.account.id === "claude-login" || m.account.id === "antigravity-login",
     ) ??
       false);
-  const defaultLabel = defaultAccountLabel(account.id, account.name, account.email);
+  const defaultLabel = stackAccountLabel(account.id, account.name, account.email, accountNumber, (n) =>
+    t("settingsWindow.models.account.numbered", String(n)),
+  );
   const displayName = resolveAccountLabel(account.id, defaultLabel, accountLabels);
   const showEmailMeta = Boolean(account.email && account.email.toLowerCase() !== displayName.toLowerCase());
   const warning = effectiveEnabled && !effectiveSignedIn ? t("settingsWindow.models.status.signInNeeded") : undefined;
@@ -767,7 +776,7 @@ export function InlineAddAccountDrawer({
   const store = useStore();
   // acpmux's harness health says whether Claude Code is below the floor cmux runs (`updateNeeded`):
   // the drawer offers the update from that record only, never from a sign-in reply.
-  const harnessRows = useSettingsState().harnesses?.harnesses;
+  const harnessRows = useSettingsSelector((state) => state.harnesses?.harnesses);
   const claudeUpdateNeeded = harnessRows?.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
   const labelId = useId();
   const [methodId, setMethodId] = useState<StackLoginMethod["id"]>(
@@ -920,7 +929,8 @@ export function InlineAddAccountDrawer({
         if (ok) onClose();
       });
     };
-    if (googleInPlace) accountSignIn.begin("antigravity", null, terminal);
+    if (googleInPlace)
+      accountSignIn.begin("antigravity", null, () => setLocalError(userMessage(null, SETTINGS_SENTENCES)));
     else terminal();
   };
 

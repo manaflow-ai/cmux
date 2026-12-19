@@ -193,7 +193,15 @@ test("shows 'Your agents are ready', orders ready agents first, uses Connect ins
 test("Show more exposes Install for agents beyond the four suggested ones", async () => {
   const catalog = makeCatalog(new Set());
   for (const id of ["opencode", "kiro", "pi", "deepseek", "openclaw"]) {
-    catalog.harnesses.push({ id, name: id, brand: id, acpmuxHarness: null, installed: false, pickable: true, models: [] });
+    catalog.harnesses.push({
+      id,
+      name: id,
+      brand: id,
+      acpmuxHarness: null,
+      installed: false,
+      pickable: true,
+      models: [],
+    });
   }
   await act(async () => {
     root!.render(
