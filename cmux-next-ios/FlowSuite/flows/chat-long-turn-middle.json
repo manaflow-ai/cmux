@@ -4,7 +4,8 @@
   "source": ["report:aziz-2026-12-18"],
   "kit": [
     "CmuxMobileLiveTests/ChatLongTurnMiddleLiveTests",
-    "CmuxMobileLiveTests/ChatLongTurnOlderPageLiveTests"
+    "CmuxMobileLiveTests/ChatLongTurnOlderPageLiveTests",
+    "CmuxMobileAgentChatTests/ChatBatchToolIndexTests"
   ],
   "ui": [],
   "paths": [

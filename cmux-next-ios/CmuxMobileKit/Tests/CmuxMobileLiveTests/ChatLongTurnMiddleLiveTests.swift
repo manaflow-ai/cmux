@@ -12,7 +12,7 @@ import Testing
 /// loading row where they go, which reads them, the newest first; and a reader who scrolls up
 /// waits 1 to 3 s at most for the next screen ("user waits 1-3s at most to see new page above").
 @MainActor
-@Suite(.timeLimit(.minutes(3))) struct ChatLongTurnMiddleLiveTests {
+@Suite(.serialized, .timeLimit(.minutes(3))) struct ChatLongTurnMiddleLiveTests {
     typealias Ahead = ChatPagesAheadLiveTests
 
     /// What the fake was asked: each read of a long turn's middle (`afterSeq` and `beforeSeq`),

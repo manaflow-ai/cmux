@@ -1175,6 +1175,7 @@ public final class AgentChatStore {
         lastChangeWasReplay = false
         placeBottomStackInstantly = false
         if gapFiller != nil { noteNewer(event) }
+        if inBatch, !Self.keepsToolIDs(event) { batchToolIDs = nil }
         switch event {
         case .turnRetried(let previousTurnID, let turnID):
             // acpmux's next attempt continues the turn it names whatever the chat has of that
@@ -1518,7 +1519,13 @@ public final class AgentChatStore {
         case .subagent(let change):
             applySubagent(change)
         case .batch(let events):
+            let outer = !inBatch
+            inBatch = true
             for event in events { applyEvent(event) }
+            if outer {
+                inBatch = false
+                batchToolIDs = nil
+            }
             inSpilledTurn = false
             markReplayed()
             lastChangeWasReplay = true
@@ -2916,10 +2923,12 @@ public final class AgentChatStore {
         case .toolCall(var call):
             call.startedAt = call.startedAt ?? Date()
             if call.status == .completed || call.status == .failed { call.endedAt = Date() }
-            if !replaceTool(call.id, with: { _ in call }) {
+            if !(mayHoldTool(call.id) && replaceTool(call.id, with: { _ in call })) {
                 appendItem(.tool(call))
+                batchToolIDs?.insert(call.id)
             }
         case .toolCallUpdate(let update):
+            guard mayHoldTool(update.toolCallId) else { break }
             _ = replaceTool(update.toolCallId) { existing in
                 var call = existing
                 call.apply(update)
@@ -3027,6 +3036,41 @@ public final class AgentChatStore {
     private func mutateTurn(_ id: String, _ body: (inout AgentTurn) -> Void) {
         guard let index = turns.lastIndex(where: { $0.id == id }) else { return }
         body(&turns[index])
+    }
+
+    /// While a `.batch` applies (a page, a turn rebuilt from its records): the id of every tool call
+    /// in ``turns``, so a new call is appended without looking through every item for it. Looking
+    /// made a batch quadratic: a 3,000-call turn rebuilt in 4.7 s on the main actor (2026-12-19,
+    /// `ChatLongTurnMiddleLiveTests`). Nil when not known; read from ``turns`` again on the next call.
+    /// It may hold an id no longer there (an item removed), never miss one that is.
+    @ObservationIgnored private var batchToolIDs: Set<String>?
+    @ObservationIgnored private var inBatch = false
+
+    /// The events that bring a tool call into ``turns`` only as a `toolCall` update does
+    /// (``appendItem(_:)``, which keeps ``batchToolIDs``): any other keeps none of it.
+    private static func keepsToolIDs(_ event: AgentSessionEvent) -> Bool {
+        switch event {
+        case .update(let update):
+            switch update {
+            case .toolCall, .toolCallUpdate, .agentMessageChunk, .agentThoughtChunk: true
+            default: false
+            }
+        case .userMessage, .turnStarted, .turnResult: true
+        default: false
+        }
+    }
+
+    /// Whether ``turns`` may hold the tool call `id`: always outside a batch (no set kept).
+    private func mayHoldTool(_ id: String) -> Bool {
+        guard inBatch else { return true }
+        if batchToolIDs == nil {
+            var ids = Set<String>()
+            for turn in turns {
+                for item in turn.items { if case .tool(let call) = item { ids.insert(call.id) } }
+            }
+            batchToolIDs = ids
+        }
+        return batchToolIDs?.contains(id) ?? true
     }
 
     @discardableResult
