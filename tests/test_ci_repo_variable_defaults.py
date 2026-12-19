@@ -89,8 +89,10 @@ PAID_CAPABLE_RUNNER_VARS = {
 # remote-daemon) from the macOS 15 pool to the macOS 26 one, and #70115 put the switch in front of that read.
 MACOS_26_BEHIND_OFF_SWITCH = ("(vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || "
                               "fromJSON(vars.RUNNER_POOLS).macos_26)")
+# cmux#75070 (CI v2 R5) folded unset vars.CI_BLACKSMITH_MACOS != 'on' out of workflow expressions.
+MACOS_26_SIDE_OR_POOL = "vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26"
 PAID_CAPABLE_POOL_DEFAULTS = {
-    "MACOS_RUNNER_15": ("fromJSON(vars.RUNNER_POOLS).macos_15", MACOS_26_BEHIND_OFF_SWITCH),
+    "MACOS_RUNNER_15": ("fromJSON(vars.RUNNER_POOLS).macos_15", MACOS_26_BEHIND_OFF_SWITCH, MACOS_26_SIDE_OR_POOL),
     "MACOS_RUNNER_DISPLAY": ("fromJSON(vars.RUNNER_POOLS).macos_15",),
     "MACOS_RUNNER_DUAL_XCODE": ("fromJSON(vars.RUNNER_POOLS).macos_15",),
     "MACOS_RUNNER_26_LARGE": ("fromJSON(vars.RUNNER_POOLS).macos_26_large",),

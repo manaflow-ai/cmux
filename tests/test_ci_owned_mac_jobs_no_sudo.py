@@ -69,7 +69,6 @@ SCRIPTS: dict[str, tuple[int, str]] = {
     "scripts/ci/macos-tailnet-keep-dns.sh": (
         4, "safe: reached only when tailscale/github-action already set the tailnet resolver with its own sudo "
         "networksetup on this job, so the job has root there; with no 100.100.100.100 service it runs no sudo (#73868)"),
-    "scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh": (1, "safe: apt-get only when RUNNER_OS is Linux"),
     "scripts/ci/cmux_next_pair_e2e.py": (
         4, "safe: one `sudo -n pfctl` call (pf(), the rest name it in text) for the flaps rig; when it fails the rig "
         "is NOT RUN, never a prompt, a hang or a pass (#64112)"),
