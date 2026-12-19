@@ -3,6 +3,7 @@
 //! model can apply as written (RFD: cmuxterm-hq docs/rfd, "bad-design-proof UI primitives").
 //!
 //! The checks read the scene, not the source, so they hold for any way the view was built:
+//! - Native frames, positions and layer order (design_layout.rs).
 //! - `type-size`: a point size that is not one of the system's type roles.
 //! - `type-style`: a `font` name that is no type role: an Apple text style name off the roles
 //!   (`largeTitle`), named as the role at its size, or a name no renderer knows (it draws as body).
@@ -18,6 +19,9 @@
 //!
 //! The system is cmux's, or the folder's own `cmux-design.json` over it (`design_system.rs`).
 //! Findings warn; they never fail the load. `ext dev --once --json` lists them as `design`.
+
+#[path = "design_layout.rs"]
+mod layout;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -115,12 +119,16 @@ pub(super) fn check_in(batches: &[&Value], surface: Surface, system: &System) ->
     // until a hex background covers them (a translucent one is blended over what is behind).
     let surfaces: Behind =
         SURFACES.iter().map(|(name, rgb)| (format!("cmux's {name} background"), *rgb)).collect();
-    let mut stack: Vec<(String, Behind)> = vec![(root, surfaces)];
-    while let Some((id, behind)) = stack.pop() {
+    let mut layers = Vec::new();
+    let mut stack = vec![(root, surfaces, None)];
+    while let Some((id, behind, parent)) = stack.pop() {
         let Some(node) = nodes.get(&id) else { continue };
         if !seen.insert(id) {
             continue;
         }
+        // AppWidgetTileView supplies the bounds of its root, even with no natural size.
+        let fills_tile = surface == Surface::Widget && seen.len() == 1;
+        let layer = layout::visit(node, parent, fills_tile, &mut layers, &mut findings);
         let background = node.props.get("background").and_then(Value::as_str);
         let behind = match background.and_then(hex) {
             Some((rgb, alpha)) if alpha >= 1.0 => vec![("its background".to_string(), rgb)],
@@ -145,7 +153,11 @@ pub(super) fn check_in(batches: &[&Value], surface: Surface, system: &System) ->
         }
         spacing(node, system, &mut findings);
         colors(node, &mut findings, &mut accents);
-        stack.extend(node.children.iter().rev().map(|child| (child.clone(), behind.clone())));
+        stack
+            .extend(node.children.iter().rev().map(|child| (child.clone(), behind.clone(), layer)));
+    }
+    for stack in layers {
+        stack.check_size(&mut findings);
     }
     let max_roles = system.max_roles;
     if surface == Surface::Widget && styles.len() > max_roles {

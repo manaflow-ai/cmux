@@ -168,24 +168,32 @@ Rules:
 
 ### Pane sizing and layered layouts
 
-A pane can be narrow, tall, wide or resized while it is open. Let the root
-follow the available pane instead of choosing a fixed width or height. When a
-pane needs to fill its host, use frame({ maxWidth: "infinity", maxHeight:
-"infinity" }) on the root. Keep minimums below the smallest pane the person
-can reasonably open.
+A `ZStack` centers its children and paints them from back to front. Leave a
+child unpositioned so its measured width and height size the stack. This
+example uses the circle to give the stack a 96-point square. The label sits
+at its center and the dot sits three quarters of the way across.
 
-ZStack centers unpositioned children and draws them in declaration order. The
-first child is behind the next child. A child with position is placed by its
-center and does not give the stack a natural width or height. Give the stack
-an explicit frame or leave one child unpositioned to establish the stack's
-size. Fraction coordinates use 0 through 1. Point coordinates are useful for
-fixed overlays. Position belongs on a ZStack child only.
+```ts
+ZStack([
+  Circle({ size: 96, fill: "hover" }),
+  Text("12").font("headline"),
+  Circle({ size: 8, fill: "accent" }).position({ x: 0.75, unit: "fraction" }),
+])
+```
 
-For a background effect, put an unframed Particles node first. It fills the
-stack and draws behind the other children. Give it a frame when it should be
-a positioned layer. The host removes invalid frame and position props and
-logs a warning with the node id, so the app can be corrected without a
-visibly corrupted native pane.
+- `.position` places a layer's **center**. Leave out either axis to center it.
+  Points start at the top left. Fractions run from 0 to 1 and follow resizing.
+  Use `.offset` for a visual nudge that keeps the child's place in layout.
+- Positioned children and unframed `Particles` contribute no natural size.
+  If every layer is positioned, give the stack both dimensions with a frame
+  such as `.frame({ width: 240, height: 160 })`. A maximum alone only caps
+  the size. An unframed particle backdrop goes first.
+- Use nonnegative numeric dimensions. Keep fixed sizes within their minimum
+  and maximum. A shape needs a positive `size` or height. A `Line` takes
+  its height from its stroke.
+- Check the `design` array from `cmux ext dev --once --headless --json`.
+  A successful load can still report layout warnings. Check the actual pane
+  at narrow and wide widths in both themes, especially text near the edges.
 
 ### Template: a focus timer
 
