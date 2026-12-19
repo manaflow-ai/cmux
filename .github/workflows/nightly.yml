@@ -4241,19 +4241,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-          sparse-checkout: |
-            scripts/ci/nightly_next_canary_mode.py
-            scripts/ci/cmux_next_media_runner.py
-            scripts/ci/pr_runner_pool.py
-            scripts/ci/pr_runner_pool_legacy.py
-            scripts/ci/github_spend.py
-            scripts/ci/deadline_http.py
-            scripts/ci/nightly-steps/visual-gate-resolve-mode.sh
-            scripts/ci/nightly-steps/visual-gate-pick-runner.sh
-            scripts/ci/warm_distance.py
-            .gitmodules
-            /scripts/ci/
-          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/ci
       - name: Resolve the visual gate mode
         id: mode
         env:
