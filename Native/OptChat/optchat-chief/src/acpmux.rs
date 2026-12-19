@@ -356,6 +356,12 @@ pub trait AgentPort: Send + Sync {
     }
     /// Stops routing the session's signals and removes the session.
     fn end_session(&self, session: &str) -> Result<(), String>;
+    /// Retire a drained session only at the revision whose results
+    /// have reached the outbox. False means the session moved or is
+    /// still busy. Ports without this guard must not issue a blind kill.
+    fn end_moved_if_idle(&self, _session: &str, _after: u64) -> Result<bool, String> {
+        Err("conditional session close unavailable".into())
+    }
     /// A session's id by name.
     fn find(&self, name: &str) -> Result<Option<String>, String>;
     /// The names of every session this daemon holds (`_acpmux/sessions`).
@@ -633,7 +639,9 @@ impl Drop for Receipt {
 /// The real port: one connection at a time to the acpmux daemon.
 pub struct Acpmux {
     socket: PathBuf,
-    client: Mutex<Option<Arc<RpcClient>>>,
+    /// Stop support belongs to this particular link. A replacement
+    /// daemon may not understand the conditional close parameters.
+    client: Mutex<Option<(Arc<RpcClient>, bool)>>,
     turns: Arc<Mutex<HashMap<String, TurnRoute>>>,
     receipts: Arc<Receipts>,
     /// The turn sessions' preset, used when installed (else a turn runs with
@@ -822,7 +830,8 @@ impl Acpmux {
         self.client
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+            .as_ref()
+            .map(|(c, _)| c.clone())
             .filter(|c| !c.is_closed())
             .ok_or_else(|| "acpmux is not connected".to_owned())
     }
@@ -986,14 +995,18 @@ impl Acpmux {
                 Some(list) => list,
                 None => sessions(&client)?,
             };
-            Ok::<_, String>((list, builtin_presets(&init)))
+            Ok::<_, String>((
+                list,
+                builtin_presets(&init),
+                has_feature(&init, "stopIfIdle"),
+            ))
         })();
         match result {
-            Ok((list, builtins)) => {
+            Ok((list, builtins, stop_if_idle)) => {
                 self.builtins
                     .store(builtins, std::sync::atomic::Ordering::SeqCst);
                 self.install_presets(&client, log, builtins, None);
-                self.link_up(client);
+                self.link_up(client, stop_if_idle);
                 log(&format!("acpmux connected at {}", self.socket.display()));
                 sink(AgentEvent::Up(list));
                 Ok(closed_rx)
@@ -1848,6 +1861,37 @@ impl AgentPort for Acpmux {
             .request("_acpmux/kill", json!({"sessionId": session, "purge": true}))
             .map(|_| ())
             .map_err(|e| format!("kill: {e}"))
+    }
+
+    fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {
+        let (client, supported) = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .ok_or("acpmux is not connected")?;
+        // An older daemon silently ignores ifIdle. Do not send it
+        // a destructive request even after an apparently clean read.
+        if !supported {
+            return Err("conditional session close unavailable".into());
+        }
+        match client.request_within(
+            "_acpmux/kill",
+            json!({"sessionId":session,"purge":true,"ifIdle":true,"expectRevision":after}),
+            std::time::Duration::from_secs(5),
+        ) {
+            Ok(_) => {}
+            Err(RpcError::Remote {
+                code: Some(-32030), ..
+            }) => return Ok(false),
+            Err(RpcError::Remote { message, .. }) if message.contains("no session matches") => {}
+            Err(e) => return Err(format!("conditional close: {e}")),
+        }
+        self.turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session);
+        Ok(true)
     }
 
     fn find(&self, name: &str) -> Result<Option<String>, String> {

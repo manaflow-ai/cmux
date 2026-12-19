@@ -918,3 +918,211 @@ fn a_turn_in_a_kept_session_costs_only_its_own_rise() {
         "the second turn's own cost: {costs:?}"
     );
 }
+
+/// Freeze the handoff after the last foreground fetch, before the brain
+/// registers the session. No further live notification is guaranteed.
+fn move_before_registration(keep: bool, processes: &[&str]) -> (Harness, Input) {
+    let mut h = if keep {
+        harness(long_tool_script())
+    } else {
+        let dir = tempfile::tempdir().unwrap();
+        let s = settings(dir.path());
+        let owner = Arc::new(Mutex::new(Owner {
+            summary: Some(summary()),
+            ..Owner::default()
+        }));
+        Harness::configured(dir, long_tool_script(), owner, s, Arc::new(|_: &str| {}))
+    };
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.system_prompts = true;
+        a.steering = true;
+        a.steer_at_end = true;
+        a.backgrounds = true;
+    }
+    h.brain.set_steer_deadline(Some(Duration::from_millis(20)));
+    running(&mut h, "run the long build");
+    h.say("user_local", "while that runs: what is 5 plus 6?");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while h.agents.inner.lock().unwrap().background_answers == 0 {
+        assert!(std::time::Instant::now() < deadline, "no background move");
+        tick(&mut h);
+    }
+    for tool in processes {
+        moved_process(&h, tool, "running");
+    }
+    h.agents.hold(false);
+    h.agents.release();
+    loop {
+        let input = h.rx.recv_timeout(WAIT).unwrap();
+        if matches!(input, Input::TurnEnded { .. }) {
+            return (h, input);
+        }
+        h.brain.step(input);
+        assert!(std::time::Instant::now() < deadline);
+    }
+}
+fn moved_process(h: &Harness, tool: &str, state: &str) {
+    h.agents.append_events("s1", vec![serde_json::json!({"dir":"mux","kind":"process_update","msg":{"process":{"origin":"user_backgrounded","toolCallId":tool,"id":format!("s1/{tool}"),"state":state}}})]);
+}
+fn report(h: &Harness, trigger: &str, cause: Value, reply: &str) {
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":reply,"trigger":trigger,"cause":cause}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":reply}})),
+        serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":reply,"trigger":trigger,"quiet":false,"reason":"result"}})
+    ]);
+}
+fn reported(h: &mut Harness, reply: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while posted(h, reply) == 0 {
+        assert!(std::time::Instant::now() < deadline, "missed {reply:?}");
+        tick(h);
+    }
+    assert_eq!(posted(h, reply), 1);
+}
+fn report_ended(h: &mut Harness) {
+    h.brain.step(Input::from(
+        optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            session_id: "s1".into(),
+            state: "ended".into(),
+        },
+    ));
+}
+
+#[test]
+fn a_moved_report_after_the_last_fetch_is_caught_for_kept_and_draining_sessions() {
+    for keep in [true, false] {
+        let (mut h, input) = move_before_registration(keep, &[]);
+        report(
+            &h,
+            "task_notification",
+            Value::Null,
+            "Report from the handoff gap.",
+        );
+        h.agents.inner.lock().unwrap().events_error = Some("temporary link failure".into());
+        h.brain.step(input);
+        std::thread::sleep(Duration::from_millis(80));
+        h.agents.inner.lock().unwrap().events_error = None;
+        reported(&mut h, "Report from the handoff gap.");
+        report_ended(&mut h);
+        h.settle_posts();
+        assert_eq!(posted(&h, "Report from the handoff gap."), 1);
+    }
+}
+
+#[test]
+fn a_moved_report_is_not_superseded_by_a_scheduled_wake_or_an_unrelated_shell() {
+    let (mut h, input) = move_before_registration(false, &["one", "two"]);
+    h.brain.step(input);
+    report(&h, "scheduled", Value::Null, "Clock tick.");
+    report(
+        &h,
+        "task_notification",
+        serde_json::json!({"kind":"shell","weight":"result","status":"completed","origin":"other"}),
+        "An unrelated shell.",
+    );
+    report_ended(&mut h);
+    reported(&mut h, "Clock tick.");
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    reported(&mut h, "An unrelated shell.");
+    moved_process(&h, "one", "exited");
+    report(
+        &h,
+        "task_notification",
+        serde_json::json!({"kind":"shell","weight":"result","status":"completed","origin":"one"}),
+        "First shell finished.",
+    );
+    report_ended(&mut h);
+    reported(&mut h, "First shell finished.");
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    moved_process(&h, "two", "exited");
+    report(
+        &h,
+        "task_notification",
+        serde_json::json!({"kind":"shell","weight":"result","status":"completed","origin":"two"}),
+        "Second shell finished.",
+    );
+    report_ended(&mut h);
+    reported(&mut h, "Second shell finished.");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+    assert_eq!(posted(&h, "First shell finished."), 1);
+}
+
+#[test]
+fn a_moved_report_and_the_next_bracket_on_one_page_both_arrive_once() {
+    let (mut h, input) = move_before_registration(false, &["one", "two"]);
+    h.brain.step(input);
+    for tool in ["one", "two"] {
+        moved_process(&h, tool, "exited");
+        report(
+            &h,
+            "task_notification",
+            serde_json::json!({"kind":"shell","weight":"result","status":"completed","origin": tool}),
+            &format!("Completed {tool}."),
+        );
+    }
+    report_ended(&mut h);
+    report_ended(&mut h);
+    reported(&mut h, "Completed one.");
+    reported(&mut h, "Completed two.");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+    assert_eq!(posted(&h, "Completed one."), 1);
+}
+
+#[test]
+fn a_moved_report_handles_duplicate_exit_metadata_before_another_job_reports() {
+    let (mut h, input) = move_before_registration(false, &["one", "two"]);
+    h.brain.step(input);
+    for tool in ["one", "two"] {
+        moved_process(&h, tool, "exited");
+        report(
+            &h,
+            "task_notification",
+            serde_json::json!({"kind":"shell","status":"completed","weight":"result","origin":tool}),
+            &format!("Job {tool} succeeded."),
+        );
+        report_ended(&mut h);
+        reported(&mut h, &format!("Job {tool} succeeded."));
+        if tool == "one" {
+            // acpmux learned the output file from a later notification.
+            moved_process(&h, tool, "exited");
+        }
+    }
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+}
+
+#[test]
+fn a_moved_report_after_a_busy_close_is_still_delivered() {
+    let (mut h, input) = move_before_registration(false, &[]);
+    h.brain.step(input);
+    h.agents.inner.lock().unwrap().end_error = Some("busy".to_owned());
+    report(&h, "task_notification", Value::Null, "First report.");
+    report_ended(&mut h);
+    reported(&mut h, "First report.");
+    let end = std::time::Instant::now() + Duration::from_secs(4);
+    while !h
+        .agents
+        .inner
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .any(|c| c == "end failed s1")
+    {
+        assert!(
+            std::time::Instant::now() < end,
+            "no guarded close was tried"
+        );
+        tick(&mut h);
+    }
+    h.agents.inner.lock().unwrap().end_error = None;
+    report(&h, "task_notification", Value::Null, "Second report.");
+    // There may be no new notice after a revision mismatch.
+    reported(&mut h, "Second report.");
+    h.settle_posts();
+    assert_eq!(posted(&h, "First report."), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+}

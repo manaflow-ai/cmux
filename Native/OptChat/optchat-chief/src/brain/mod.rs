@@ -164,6 +164,12 @@ pub enum Input {
         session: String,
         after: u64,
         events: Vec<cmux_chief::acp::AcpmuxEvent>,
+        complete: bool,
+    },
+    DrainingClosed {
+        session: String,
+        after: u64,
+        result: Result<bool, String>,
     },
     TurnEnded {
         key: String,
@@ -1029,6 +1035,8 @@ pub struct Brain {
     /// Turn sessions that are not kept but still run moved work: followed
     /// until their background turn ends, then ended (`background.rs`).
     draining: Vec<background::Draining>,
+    /// One reader per session with moved work, including a kept one.
+    moved_reports: HashMap<String, background::Reports>,
     /// The followed session (kept or draining) that runs a turn Claude Code
     /// started on its own now (`background.rs`): `stop` ends that turn.
     background_live: Option<String>,
@@ -1410,6 +1418,7 @@ impl Brain {
             waiting_tool: None,
             moved: None,
             draining: Vec::new(),
+            moved_reports: HashMap::new(),
             background_live: None,
             background_stopped: None,
             steer_seq: 0,
@@ -1848,6 +1857,7 @@ impl Brain {
             && !self.queue.iter().any(Queued::wakes)
             && self.steering.is_empty()
             && !self.reaction_wake.busy()
+            && !self.moved_reports.values().any(|r| r.reading)
     }
 
     /// When the outbox timer fires, if armed.
@@ -1860,6 +1870,7 @@ impl Brain {
             self.handoff_at,
             self.steer_due.as_ref().map(|(at, _)| *at),
             self.reaction_wake.due(),
+            self.moved_reports.values().filter_map(|r| r.retry_at).min(),
         ]
         .into_iter()
         .flatten()
@@ -2022,7 +2033,13 @@ impl Brain {
                 session,
                 after,
                 events,
-            } => self.recovered_background(&session, after, &events),
+                complete,
+            } => self.recovered_background(&session, after, &events, complete),
+            Input::DrainingClosed {
+                session,
+                after,
+                result,
+            } => self.draining_closed(&session, after, result),
             Input::TurnEnded { key, outcome } => {
                 if self.steering.iter().any(|s| s.key == key) {
                     // The normal answer and the receipt use separate waiters on
@@ -2549,6 +2566,7 @@ impl Brain {
 
     pub fn on_timer(&mut self) {
         let now = Instant::now();
+        self.retry_reports(now);
         if self.handoff_at.is_some_and(|at| at <= now) && self.fatal.is_none() {
             (self.log)("the turn ran past the handoff deadline; stopping, the next host adopts it");
             self.fatal = Some(format!("{HANDOFF_WHEN_IDLE} (deadline)"));

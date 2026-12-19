@@ -746,7 +746,10 @@ impl Brain {
             .filter(|s| kept.as_ref().is_none_or(|k| &k.kept.session != s));
         let reuse = match (&kept, sig) {
             (Some(k), Some(sig))
-                if k.sig == sig && first_new >= k.seen_end && k.tokens < KEEP_MAX_TOKENS =>
+                if !k.moved
+                    && k.sig == sig
+                    && first_new >= k.seen_end
+                    && k.tokens < KEEP_MAX_TOKENS =>
             {
                 crate::prompt::delta_from(&input.delta, k.seen_end).map(|text| {
                     let mut blocks = vec![serde_json::json!({"type": "text", "text": text})];
@@ -3202,6 +3205,12 @@ impl Brain {
         // own note of it (`SteerBackgrounded`) may come after this.
         let moved =
             outcome.drain_only || self.moved.as_deref() == Some(key) || self.interrupt.moved_work();
+        if moved {
+            // A report can land after the foreground's final read but
+            // before registration, even on a healthy kept session.
+            self.moved_reports.entry(kept.session.clone()).or_default();
+            self.check_moved(&kept.session, kept.after);
+        }
         match pending.filter(|_| !outcome.drain_only) {
             Some((_, sig, view_identity))
                 if !uncached && !steer_left && tokens < KEEP_MAX_TOKENS =>
@@ -3230,11 +3239,6 @@ impl Brain {
                     after: kept.after,
                     conversation,
                 });
-                if outcome.drain_only {
-                    // The end notification may have been consumed by
-                    // the foreground route before this handoff.
-                    self.check_draining(kept.session, kept.after);
-                }
             }
             _ => {
                 if uncached {

@@ -1573,10 +1573,14 @@ pub fn run_with_drafts(
     // A clean first read on the replacement link can contain a command
     // that already acted and a retryable model error. Do not repeat it,
     // even when reconnection itself never failed a history RPC.
-    let no_replay = fold.saw_tool()
-        && (history_gap.get()
-            || handoff_until.is_some()
-            || (answered && (recorded.is_some() || answer_failed)));
+    // On an otherwise healthy link the idle watchdog can beat the
+    // prompt receipt. A finished call is still evidence of effects.
+    // An unanswered approval alone is not.
+    let no_replay = fold.tool_counts().0 > 0
+        || (fold.saw_tool()
+            && (history_gap.get()
+                || handoff_until.is_some()
+                || (answered && (recorded.is_some() || answer_failed))));
     // A transport failure leaves the result in doubt. Preserve
     // confirmed model errors and their recovery instructions, even
     // when a harness reports its quota only in the RPC response.
@@ -1618,11 +1622,19 @@ pub fn run_with_drafts(
     let link_unavailable = orphan.is_some();
     // Do not purge the only copy of a receipt when SQLite refused
     // its transaction. The next host can continue from the last commit.
-    if failed_write.get() && !interrupt.ends_session() {
+    if failed_write.get() {
+        let owner_stopped = interrupt.ends_session();
+        if owner_stopped && !acknowledged_cancel {
+            // Stop execution now. Purging the only copy of the log
+            // has to wait for a host with a working writer.
+            if let Err(e) = agents.cancel(&session) {
+                log(&format!("stopping a turn awaiting receipt recovery: {e}"));
+            }
+        }
         orphan = Some(Orphan {
             session: session.clone(),
             after: durable.get(),
-            owner_stopped: false,
+            owner_stopped,
         });
         unconfirmed = true;
     }

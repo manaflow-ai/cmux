@@ -1122,6 +1122,25 @@ impl AgentPort for FakeAgents {
             .collect())
     }
 
+    fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {
+        if self
+            .inner
+            .lock()
+            .unwrap()
+            .events
+            .get(session)
+            .and_then(|events| events.last())
+            .is_some_and(|e| e.seq != after)
+        {
+            return Ok(false);
+        }
+        match self.end_session(session) {
+            Ok(()) => Ok(true),
+            Err(e) if e == "busy" => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     fn end_session(&self, session: &str) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap();
         if let Some(e) = inner.end_error.clone() {

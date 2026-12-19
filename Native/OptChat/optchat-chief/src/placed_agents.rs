@@ -254,6 +254,9 @@ impl AgentPort for PlacedPort {
     fn end_session(&self, session: &str) -> Result<(), String> {
         self.port(session).end_session(session)
     }
+    fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {
+        self.port(session).end_moved_if_idle(session, after)
+    }
     fn find(&self, name: &str) -> Result<Option<String>, String> {
         self.home.find(name)
     }

@@ -368,6 +368,22 @@ impl TurnFold {
             self.last_seq = event.seq;
         }
         let mut out = Vec::new();
+        if !self.follow_background
+            && event.dir == "mux"
+            && event.kind == "process_update"
+            && event
+                .msg
+                .get("process")
+                .and_then(|p| p.get("origin"))
+                .and_then(Value::as_str)
+                == Some("user_backgrounded")
+        {
+            // The move can cover more than one shell. Start following
+            // before the first such process so we know whose reports
+            // are still outstanding when the foreground reader leaves.
+            self.background_after
+                .get_or_insert(event.seq.saturating_sub(1));
+        }
         if event.dir == "mux" && event.kind == "background_turn" {
             let started = event.msg.get("state").and_then(Value::as_str) == Some("started");
             if self.follow_background && self.in_background_turn && !started {

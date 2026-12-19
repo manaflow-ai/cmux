@@ -178,6 +178,16 @@ fn serve_with_history(
                     let reply =
                         |result: Value| json!({"jsonrpc": "2.0", "id": id, "result": result});
                     match req["method"].as_str().unwrap() {
+                        "initialize" if unknown.contains(&"guarded-close") => {
+                            send(reply(
+                                json!({"_meta":{"acpmux":{"features":["stopIfIdle"]}}}),
+                            ));
+                        }
+                        "_acpmux/kill" if req["params"]["sessionId"] == "busy-shell" => {
+                            send(
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32030,"message":"revision moved"}}),
+                            );
+                        }
                         "_acpmux/watch" => {
                             send(reply(json!({})));
                             send(
@@ -2384,4 +2394,83 @@ fn a_clean_handoff_after_a_carried_tool_cannot_replay_a_command() {
         panic!("unexpected replay")
     });
     assert_eq!(agents.inner.lock().unwrap().prompts.len(), 1);
+}
+
+#[test]
+fn a_healthy_idle_timeout_after_a_completed_tool_never_reissues_the_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = common::FakeAgents::new(Box::new(|_, _| {
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            common::update(
+                "tool_call",
+                json!({"toolCallId":"x","title":"Bash","rawInput":{"command":"apply"}}),
+            ),
+            common::update(
+                "tool_call_update",
+                json!({"toolCallId":"x","status":"completed","rawOutput":{"stdout":"done"}}),
+            ),
+        ]
+    }));
+    agents.hold(true);
+    let mut start = paged_start(dir.path(), "idle-after-build");
+    start.idle_limit = Some(Duration::from_millis(60));
+    let interrupt = Interrupt::new();
+    let trace = optchat_chief::trace::Trace::off();
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let outcome = turn::run(
+        &*agents,
+        &chat,
+        &start,
+        &interrupt,
+        &|_| {},
+        &|_, _| {},
+        &trace,
+    );
+    assert_eq!(outcome.stats.tools, 1);
+    assert!(outcome.no_replay, "{:?}", outcome.error);
+    turn::run_after_capacity_waits(outcome, &start, &interrupt, &|_| {}, &trace, |_| {
+        panic!("unexpected replay")
+    });
+    assert_eq!(agents.inner.lock().unwrap().prompts.len(), 1);
+}
+
+#[test]
+fn a_moved_report_can_retire_only_an_idle_session_at_the_revision_read() {
+    for guarded in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("guard.sock");
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        serve_with(
+            UnixListener::bind(&socket).unwrap(),
+            calls.clone(),
+            false,
+            if guarded { &["guarded-close"] } else { &[] },
+        );
+        let port = Acpmux::new(socket, None, Vec::new());
+        connect(&port);
+        if guarded {
+            assert!(!port.end_moved_if_idle("busy-shell", 91).unwrap());
+            assert!(port.end_moved_if_idle("finished-shell", 103).unwrap());
+        } else {
+            assert!(port.end_moved_if_idle("unaware", 91).is_err());
+        }
+        let calls = calls.lock().unwrap();
+        let kills: Vec<_> = calls
+            .iter()
+            .filter(|c| c["method"] == "_acpmux/kill")
+            .map(|c| c["params"].clone())
+            .collect();
+        if guarded {
+            assert_eq!(
+                kills,
+                [
+                    json!({"sessionId":"busy-shell","purge":true,"ifIdle":true,"expectRevision":91}),
+                    json!({"sessionId":"finished-shell","purge":true,"ifIdle":true,"expectRevision":103}),
+                ]
+            );
+        } else {
+            assert!(kills.is_empty());
+        }
+    }
 }

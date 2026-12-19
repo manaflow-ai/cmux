@@ -1207,3 +1207,33 @@ fn check_blind_correction(permission: bool, successor: bool) {
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
     assert!(prompt_text(&h, 1).contains("change the report"));
 }
+
+#[test]
+fn an_owner_stop_with_a_failed_receipt_write_keeps_the_log_for_recovery() {
+    let mut h = Harness::new(default_script());
+    h.agents.hold(true);
+    h.connect();
+    let db = rusqlite::Connection::open(h.chat.db_path()).unwrap();
+    db.execute_batch("CREATE TRIGGER fail_live_echo BEFORE INSERT ON messages WHEN NEW.kind='echo' BEGIN SELECT RAISE(FAIL,'temporary write failure'); END;").unwrap();
+    h.say("user_local", "do it once");
+    h.step_to_prompts(1);
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    let end = Instant::now() + WAIT;
+    while h.brain.state().turn.is_some() && h.brain.fatal().is_none() {
+        assert!(Instant::now() < end);
+        h.poll_step();
+    }
+    db.execute_batch("DROP TRIGGER fail_live_echo;").unwrap();
+    assert!(h.chat.status().fatal.is_some());
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    assert!(h.brain.state().orphans[0].owner_stopped);
+    let a = h.agents.inner.lock().unwrap();
+    assert!(!a.cancels.is_empty());
+    assert!(
+        a.ended.is_empty(),
+        "must retain the only copy of the receipt"
+    );
+    assert_eq!(a.prompts.len(), 1);
+}
