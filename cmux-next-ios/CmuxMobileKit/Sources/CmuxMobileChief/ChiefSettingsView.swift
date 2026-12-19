@@ -102,7 +102,7 @@ public struct ChiefSettingsView: View {
         }
         // The avatar sits in the bar's row at rest, as in Messages: no
         // edge blur over it until the cards scroll under the bar.
-        .scrollEdgeEffectHidden(scrolled < ChiefInfoGeometry.edgeEffectAfter, for: .top)
+        .cmuxMobileScrollEdgeEffectHidden(scrolled < ChiefInfoGeometry.edgeEffectAfter, for: .top)
         // The header names Chief: no title in the bar, as Messages. The
         // title still names the page for VoiceOver and the back menu.
         .navigationTitle(name)
@@ -716,7 +716,9 @@ struct WindowSafeTopReader: UIViewControllerRepresentable {
             while let current = ancestor, current !== top { ancestor = current.parent }
             guard ancestor != nil else { return }
             navigation.interactivePopGestureRecognizer?.isEnabled = true
-            navigation.interactiveContentPopGestureRecognizer?.isEnabled = true
+            if #available(iOS 26.0, *) {
+                navigation.interactiveContentPopGestureRecognizer?.isEnabled = true
+            }
         }
     }
 }

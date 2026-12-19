@@ -224,14 +224,34 @@ impl Brain {
         // asked for this same harness and model (Claude Code's own default for the account can be
         // Sonnet while acpmux's catalog guesses Opus). A pick since then names no served model
         // until a turn runs on it.
-        let served_model = served_model(&ends, &engine.harness, engine.model.as_deref(), &models);
+        let family = self.family_of(&engine.harness);
+        let codex_default = family == crate::acpmux::Family::Codex && engine.model.is_none();
+        let profile = s.codex_default_model.as_ref().filter(|_| codex_default);
+        // Each host installs a fresh private profile. A previous host's
+        // receipt or one before a model-less answer cannot name its default.
+        // Keep the full turn history in the recent list above.
+        let receipts = if codex_default {
+            ends.iter()
+                .rev()
+                .find(|end| {
+                    end["ts"].as_u64().is_some_and(|ts| ts >= self.born_ms)
+                        && end["harness"].as_str() == Some(&engine.harness)
+                        && end["model"].as_str().is_none()
+                })
+                .map(std::slice::from_ref)
+                .unwrap_or_default()
+        } else {
+            ends.as_slice()
+        };
+        let served_model =
+            served_model(receipts, &engine.harness, engine.model.as_deref(), &models);
+        let effective = served_model.as_ref().or(engine.model.as_ref()).or(profile);
         if choice.model.is_none()
-            && let Some(served) = served_model.as_deref()
+            && let Some(model) = effective
         {
-            follow_served_default(&mut models, served);
+            follow_served_default(&mut models, model);
         }
         // The speeds the turns' harness runs (Fast only on codex), as a set checks.
-        let family = self.family_of(&engine.harness);
         let speeds: Vec<&str> = crate::engine::SPEEDS
             .iter()
             .copied()
@@ -261,10 +281,10 @@ impl Brain {
                 "harness": engine.harness,
                 // What the turns run: the model that answered the last turn on this engine,
                 // else the one asked for (none: the harness's default, the `default` row's).
-                "model": served_model.clone().or(engine.model.clone()),
+                "model": effective,
                 "served_model": served_model,
                 // The phone's flag: `model` is what the default runs (no model chosen).
-                "model_is_default": choice.model.is_none() && served_model.is_some(),
+                "model_is_default": choice.model.is_none() && effective.is_some(),
                 "effort": engine.effort,
                 "compactor_harness": choice.compactor_harness,
                 "compactor_model": choice.compactor_model,
@@ -301,6 +321,12 @@ impl Brain {
     pub(super) fn owner_stop(&mut self) -> Value {
         let turn = self.phase == Phase::Running;
         if turn {
+            if let Some(active) = self.state.turn.as_mut() {
+                active.owner_stopped = true;
+                active.pending_steer.clear();
+                active.confirmed_steer.clear();
+            }
+            self.stop_turn_input();
             if self.turn_side().is_none() {
                 let answers = self
                     .state
@@ -318,11 +344,12 @@ impl Brain {
                         .collect(),
                     requires_approval: self.turn_ask,
                 });
-                self.save();
             }
+            self.save();
             self.owner_stopped = true;
             self.interrupt.request_hard();
             (self.log)("the owner stopped the running turn");
+            self.release_turn_end();
         }
         json!({"stopped": turn})
     }

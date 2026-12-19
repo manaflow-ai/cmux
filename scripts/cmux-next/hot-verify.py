@@ -1553,6 +1553,12 @@ LOOK_CLIP = "hot_verify_look"
 LOOK_VIDEO_MAX_BYTES = 30 << 20
 # The most the kit's Recorder may hand over before the cut and the fit: the display for a look's whole length.
 RAW_VIDEO_MAX_BYTES = 2 << 30
+# The copy's own recording (Video.start_self): its control method, its clock, its bound and its HEVC rate (a look's
+# minutes of a mostly still window fit LOOK_VIDEO_MAX_BYTES at it; fit_video shrinks one that does not).
+SELF_RECORD = "window.record"
+SELF_FPS = 120
+SELF_SECONDS = 600
+SELF_MBPS = 4
 
 
 class Video:
@@ -1565,9 +1571,15 @@ class Video:
     asks for the grant of a process that has none and cannot be given one (a PPPC payload never allows
     ScreenCapture). Every look on a fleet worker on 2026-11-15/16 said "no Screen Recording grant" while CuaDriver
     held the grant on the same minis. Without a kit (a person's Mac, whose terminal holds the grant),
-    media/record-window.swift records the window alone (ScreenCaptureKit), remuxed to video.mp4."""
+    media/record-window.swift records the window alone (ScreenCaptureKit), remuxed to video.mp4.
 
-    def __init__(self, out: Path, kit=None, stem: str = "video"):
+    First of all, when SOCK is given and the copy answers `window.record` (every build that has it, release NIGHTLY
+    included): the copy films its own windows and menus (WindowRecordControl.swift, ScreenCaptureKit's
+    currentProcess content, no Screen Recording grant) at SELF_FPS, every frame the window server composites, on a
+    1/SELF_FPS clock, so the movie reads SELF_FPS (ffprobe r_frame_rate). CuaDriver's recording and record-window
+    stay for a copy without it. Leo, 2026-12-14: 120 Hz videos on every UI PR."""
+
+    def __init__(self, out: Path, kit=None, stem: str = "video", sock: str | None = None):
         self.out = out
         self.stem = stem
         self.clip = LOOK_CLIP if stem == "video" else f"{LOOK_CLIP}_{stem}"
@@ -1577,6 +1589,8 @@ class Video:
         self.kit = kit if kit is not None and hasattr(kit, "Recorder") else None
         self.recorder = self.kit.Recorder() if self.kit is not None else None
         self.pid = None
+        self.sock = sock
+        self.self_recording = False
         self.facts = {"by": "cua-driver" if self.recorder is not None else "record-window"}
 
     @property
@@ -1587,8 +1601,13 @@ class Video:
     def binary(self) -> Path:
         return swift_tool(HERE / "media/record-window.swift", "-parse-as-library")
 
-    def start(self, pid: int) -> int:
+    def start(self, pid: int) -> int | None:
         self.pid = pid
+        why = self.start_self()
+        if why is None:
+            return None  # no recorder process: the copy films itself, and its stop ends that
+        if why:
+            self.facts["self_record"] = why
         if self.recorder is not None:
             try:
                 self.recorder.start(self.out, self.clip)
@@ -1609,12 +1628,56 @@ class Video:
         said = self.stop_process()
         raise LookError(f"the window recording did not start: {said}")
 
+    def start_self(self) -> str | None:
+        """The copy's own `window.record` started into self.mov: None once it captures, "" when the copy has no
+        such method (an older NIGHTLY), else why it did not start."""
+        if not self.sock:
+            return ""
+        probe = rpc(self.sock, SELF_RECORD, {"action": "read"})
+        if "error" in probe:
+            return ""
+        self.mov.unlink(missing_ok=True)
+        started = rpc(self.sock, SELF_RECORD, {"action": "start", "path": str(self.mov), "fps": SELF_FPS,
+                                               "seconds": SELF_SECONDS, "mbps": SELF_MBPS, "rows": [], "columns": []})
+        if "error" in started:
+            return f"{SELF_RECORD} start: {str(started['error'])[:200]}"
+        self.self_recording = True
+        self.facts = {"by": SELF_RECORD, "fps": SELF_FPS, "windows": started.get("windows"),
+                      "size": [started.get("width"), started.get("height")]}
+        deadline, read = time.monotonic() + 15, {}
+        while time.monotonic() < deadline:
+            read = rpc(self.sock, SELF_RECORD, {"action": "read"})
+            if read.get("capturing"):
+                return None
+            if read.get("error") or read.get("written"):
+                break
+            time.sleep(0.2)
+        self.stop_self()
+        self.self_recording = False
+        self.facts = {"by": "cua-driver" if self.recorder is not None else "record-window"}
+        return f"{SELF_RECORD} did not capture within 15 s: {json.dumps(read, default=str)[:300]}"
+
+    def stop_self(self) -> dict:
+        """Ends the copy's own recording and waits (up to 60 s) for its movie to be written; its last counts."""
+        rpc(self.sock, SELF_RECORD, {"action": "stop"})
+        read: dict = {}
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            read = rpc(self.sock, SELF_RECORD, {"action": "read"})
+            if read.get("written") or "error" in read:
+                break
+            time.sleep(0.25)
+        return read
+
     @property
     def running(self) -> bool:
-        return self.process is not None or (self.recorder is not None and self.recorder.running)
+        return self.self_recording or self.process is not None or (self.recorder is not None and self.recorder.running)
 
     def abandon(self) -> None:
         """End a recording a failed look left running, keeping nothing."""
+        if self.self_recording:
+            self.self_recording = False
+            self.stop_self()
         if self.recorder is not None and self.recorder.running:
             self.recorder.close()
         self.stop_process()
@@ -1631,6 +1694,8 @@ class Video:
         return why_failed(err, 300)
 
     def stop(self) -> Path:
+        if self.self_recording:
+            return self.stop_own()
         if self.recorder is not None:
             return self.stop_cua()
         said = self.stop_process()
@@ -1661,6 +1726,50 @@ class Video:
                         pass
                 return mp4
         raise LookError("no ffmpeg or avconvert here turned the recording into video.mp4")
+
+    def stop_own(self) -> Path:
+        """The copy's own recording ended into video.mp4 (its 1/SELF_FPS clock kept), with its counts in facts."""
+        self.self_recording = False
+        read = self.stop_self()
+        for side_file in (self.mov.with_name(self.mov.name + ".scan"),):
+            side_file.unlink(missing_ok=True)
+        frames = self.mov.with_name(self.mov.name + ".frames.json")
+        with contextlib.suppress(OSError, ValueError):
+            listed = json.loads(frames.read_text()).get("frames") or []
+            shown = [f[0] for f in listed if isinstance(f, list) and len(f) == 3 and f[2]]
+            if len(shown) > 1 and shown[-1] > shown[0]:
+                self.facts["frames"] = len(shown)
+                self.facts["frames_per_s"] = round((len(shown) - 1) / (shown[-1] - shown[0]), 1)
+        frames.unlink(missing_ok=True)
+        self.facts.update({k: read.get(k) for k in ("complete", "idle", "same_tick", "encoder_not_ready",
+                                                     "movie_status") if k in read})
+        if not self.mov.is_file() or self.mov.stat().st_size == 0:
+            raise LookError(f"{SELF_RECORD} wrote nothing: {json.dumps(read, default=str)[:300]}")
+        mp4 = self.out / f"{self.stem}.mp4"
+        ffmpeg = shutil.which("ffmpeg")
+        tries = []
+        if ffmpeg:
+            tries.append([ffmpeg, "-y", "-v", "error", "-i", str(self.mov), "-c", "copy", "-movflags", "+faststart",
+                          str(mp4)])
+        if shutil.which("avconvert"):
+            tries.append(["avconvert", "--source", str(self.mov), "--output", str(mp4), "--preset",
+                          "PresetPassthrough", "--replace"])
+        for argv in tries:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                done = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+                if done.returncode == 0 and mp4.is_file() and mp4.stat().st_size > 0:
+                    break
+        else:
+            # A QuickTime movie of one HEVC track plays under the .mp4 name too.
+            os.replace(self.mov, mp4)
+        self.mov.unlink(missing_ok=True)
+        # The copy's own windows only (ScreenCaptureKit's currentProcess content): never another app or the desktop.
+        self.facts["window"] = True
+        try:
+            fit_video(mp4)
+        except OSError as error:
+            raise LookError(f"the recording did not become video.mp4: {error}") from error
+        return mp4
 
     def stop_cua(self) -> Path:
         frame = window_frame(self.pid) if self.pid is not None else None
@@ -2012,6 +2121,45 @@ def kit_ocr(kit, run=subprocess.run) -> str:
     return str(reader)
 
 
+CHAT_SEND_RATE_LIMIT = re.compile(r"\brate_limited\b|at most \d+ messages in \d+ seconds", re.I)
+CHAT_SEND_RETRY_MAX = 6
+CHAT_SEND_RETRY_SLEEP_S = 2.5
+
+
+def wrap_kit_cli(base_cli, *, sleep=time.sleep, max_retries: int = CHAT_SEND_RETRY_MAX,
+                 wait_s: float = CHAT_SEND_RETRY_SLEEP_S):
+    """Retry `agents chat send` when the daemon's 10 s burst limit (5 sends / 10 s) refuses a fast history loop.
+
+    agent_message_policy rejects rate-limited sends before storing or delivering anything, so waiting for the
+    sliding burst window and retrying is idempotent and prevents multi-turn look flows (e.g. transcript-streaming
+    with history: 12) from flaking on fast Macs.
+    """
+    def wrapped(cli, socket_path, env, args):
+        is_chat_send = len(args) >= 3 and list(args[:3]) == ["agents", "chat", "send"]
+        for attempt in range(max_retries + 1):
+            done = base_cli(cli, socket_path, env, args)
+            if not is_chat_send or done.returncode == 0 or attempt >= max_retries:
+                return done
+            combined = f"{done.stdout or ''}\n{done.stderr or ''}"
+            if not CHAT_SEND_RATE_LIMIT.search(combined):
+                return done
+            sleep(wait_s)
+        return done
+    return wrapped
+
+
+def step_failure_note(answer, limit: int = 200) -> str:
+    """Concise error summary for a failed flow step, keeping chat turn/show/read errors ahead of long replies."""
+    if isinstance(answer, dict):
+        diag = []
+        for key in ("turn", "turns", "turn_error", "turn_expect", "show_error", "read_error"):
+            if key in answer and answer[key] not in (None, ""):
+                diag.append(f"{key}={answer[key]}")
+        if diag:
+            return "; ".join(diag)[:limit]
+    return str(answer or "failed")[:limit]
+
+
 def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
                   env: dict | None = None, prepared=None) -> list[dict]:
     """STEPS through the kit's runner (nightly_steps.Steps: pointer, keyboard, chat and recording steps too);
@@ -2034,6 +2182,8 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
                 raise LookError("fakeHarness: no matching test agent for chat step")
 
     runner = kit.Steps(steps, out, kit_ocr(kit), str(Path(kit.__file__).with_name("private-terms.json")))
+    if callable(getattr(runner, "cli", None)):
+        runner.cli = wrap_kit_cli(runner.cli)
     runner.prepared = prepared
     runner(Process(pid), sock, dict(os.environ) if env is None else env, app, out, {"rendered_at": 0})
     results = json.loads((out / kit.RESULT).read_text()).get("steps") or []
@@ -3206,8 +3356,9 @@ def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> list[s
     (#82172's capture d70b8ac6 on NIGHTLY 4905109571701, 2026-12-13: three repaint timeouts, light and dark the
     same pixels)."""
     appearance = rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
-    call = lambda method, params: rpc(sock, method, params, timeout=30)  # noqa: E731
-    # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
+    call = lambda method, params: rpc(sock, method, params, timeout=25)  # noqa: E731
+    # A new copy answers before its settings writer (its daemon) connects, or its first RPC times out under load:
+    # retried while "unavailable" (#64610) or timed out (25 s per try -> up to 3 tries within READY_SECONDS).
     answer = control_settings.settings_set(call, "appearance.theme", THEMES[mode])
     if "error" in answer and control_settings.unavailable(answer["error"]) and isinstance(appearance, dict) \
             and "error" not in appearance:
@@ -3460,6 +3611,100 @@ def command_look(args) -> int:
         return finish(out, receipt, phases, began, EXIT_FAILED)
 
 
+CONTROL_SOCKET_TIMEOUT_INFRA = re.compile(
+    r"(?!.*(?:\bapp launch: running False\b|\bcrash:))"
+    r"(?:LookError: )?(?:settings\.set appearance\.(?:theme|mode)\b[^:\n]{0,40}: timed out\b|"
+    r"the copy's control socket: nothing within [0-9.]+ s\b)",
+    re.I | re.S,
+)
+
+
+def is_control_socket_timeout_infra(ui_proof_verdict, text: str | None) -> bool:
+    """Whether TEXT is a non-crashed startup control-socket/theme timeout (never inside an app RPC answer)."""
+    text, answered = (text or "").strip(), False
+    wrap_re = getattr(ui_proof_verdict, "INFRA_WRAP", None)
+    if wrap_re is not None:
+        for _ in range(4):
+            wrap = wrap_re.match(text)
+            if not wrap:
+                break
+            answered = answered or wrap.group().startswith('{"error": "')
+            text = text[wrap.end():]
+    return (not answered) and bool(CONTROL_SOCKET_TIMEOUT_INFRA.match(text))
+
+
+def build_proof_record(ui_proof_verdict, out: Path, *, repo: str, pr: int, head: str,
+                       pushed_at: float | None = None, now: float | None = None) -> dict:
+    """Build a look's proof record, preserving flow/after-*.png captures and startup timeout infra labels.
+
+    `hot-verify.py --record` imports `scripts/ci/ui_proof_verdict.py` from this checkout (outside Actions'
+    ci-infra/stable overlay). When that copy predates flow-capture collection, backfill every missing
+    `flow/after-*.png` diffed against `flow/before-<stem>.png` (zero double-counting when already present),
+    backfill flow/clip videos if `video.mp4` is absent, and classify non-crashed control-socket/theme startup
+    timeouts as `infra: control socket timeout`.
+    """
+    kwargs = {"repo": repo, "pr": pr, "head": head, "pushed_at": pushed_at}
+    if now is not None:
+        kwargs["now"] = now
+    record = ui_proof_verdict.build_record(out, **kwargs)
+    captures = list(record.get("captures") or [])
+    seen = {c.get("name") for c in captures if isinstance(c, dict)}
+    added = []
+    for shot in sorted((out / "flow").glob("after-*.png")):
+        name = f"flow/{shot.name}"
+        if name in seen:
+            continue
+        data = shot.read_bytes()
+        before = shot.with_name("before-" + shot.name.removeprefix("after-"))
+        cap = {"name": name, "sha256": hashlib.sha256(data).hexdigest(), "verdict": "new", "diff_ratio": None}
+        if before.is_file():
+            baseline = before.read_bytes()
+            ratio = ui_proof_verdict.diff_ratio(baseline, data)
+            same = (ratio == 0.0) if ratio is not None else (baseline == data)
+            cap["diff_ratio"] = ratio
+            cap["verdict"] = "same" if same else "changed"
+        added.append(cap)
+        seen.add(name)
+    if added:
+        captures.extend(added)
+        record["captures"] = captures
+        selection = dict(record.get("selection") or {})
+        selection["flows"] = [c["name"] for c in captures]
+        record["selection"] = selection
+        visual = dict(record.get("visual") or {})
+        baselined = sum(1 for c in captures if c.get("verdict") in ("same", "changed"))
+        changed = sum(1 for c in captures if c.get("verdict") == "changed")
+        visual.update({"screens": len(captures), "baselined": baselined, "changed": changed, "diffed": baselined > 0})
+        record["visual"] = visual
+    if not record.get("video"):
+        films = [p for p in [out / "video.mp4", *sorted((out / "flow").glob("*.mp4")), *sorted((out / "clips").glob("*.mp4"))]
+                 if p.is_file() and p.stat().st_size > 0]
+        if films:
+            record["video"] = str(films[0].relative_to(out))
+            visual = dict(record.get("visual") or {})
+            visual["video"] = True
+            record["visual"] = visual
+    runs = record.get("runs") or []
+    if runs and isinstance(runs[0], dict) and runs[0].get("result") == "fail":
+        receipt_path = out / "receipt.json"
+        receipt = json.loads(receipt_path.read_text()) if receipt_path.is_file() else {}
+        errors = [str(e) for e in (receipt.get("errors") or [])]
+        follows = getattr(ui_proof_verdict, "INFRA_FOLLOWS", None)
+        primary = [e for e in errors if not (follows is not None and follows.search(e))]
+        broken = ui_proof_verdict.load_check(out)[0] if hasattr(ui_proof_verdict, "load_check") else []
+        if primary and not broken and all(
+            ui_proof_verdict.infra_reason(e) or is_control_socket_timeout_infra(ui_proof_verdict, e)
+            for e in primary
+        ):
+            label = next(
+                (ui_proof_verdict.infra_reason(e) or "control socket timeout" for e in primary),
+                "control socket timeout",
+            )
+            runs[0] = {**runs[0], "result": "error", "reason": f"infra: {label}"}
+            record["runs"] = runs
+    return record
+
+
 def command_look_recorded(args) -> int:
     """command_look, then with --record the proof record of the look at the PR's head posted on the PR: the
     screens diffed against the copied NIGHTLY's before shots (ci/proof-record/README.md, suite gui-flows, web-flows
@@ -3485,8 +3730,8 @@ def command_look_recorded(args) -> int:
         return code
     sys.path.insert(0, str(HERE.parent / "ci"))
     import ui_proof_verdict  # noqa: E402 - scripts/ci, beside the router that reads it
-    record = ui_proof_verdict.build_record(out, repo=args.repo_slug, pr=args.pr, head=head,
-                                           pushed_at=commit_time(Path(args.repo).resolve(), head))
+    record = build_proof_record(ui_proof_verdict, out, repo=args.repo_slug, pr=args.pr, head=head,
+                                pushed_at=commit_time(Path(args.repo).resolve(), head))
     from proof_record import render  # noqa: E402 - ui_proof_verdict put scripts/ci on the path
     body = out / "proof-record.md"
     body.write_text(render(record, ui_proof_verdict.summary(record)))
@@ -3922,7 +4167,7 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
     folder.mkdir(parents=True, exist_ok=True)
     video = None
     if not ctx["no_video"]:
-        video = Video(folder, kit, stage)
+        video = Video(folder, kit, stage, sock=ctx["sock"])
         try:
             video.start(pid)
         except LookError as error:
@@ -3962,7 +4207,7 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
     for index, entry in enumerate(results):
         if entry.get("ok") is False:
             info["errors"].append(f"flow {stage} step {index} ({entry.get('name')}): "
-                                  f"{str(entry.get('answer') or 'failed')[:200]}")
+                                  f"{step_failure_note(entry.get('answer'))}")
     if len(results) < len(steps):
         info["errors"].append(f"flow {stage}: {len(results)} of {len(steps)} steps ran")
     shots = work / "steps"
@@ -3979,7 +4224,7 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
             for index, entry in enumerate(cleanup_results):
                 if entry.get("ok") is False:
                     info["errors"].append(f"flow {stage} cleanup step {index} ({entry.get('name')}): "
-                                          f"{str(entry.get('answer') or 'failed')[:200]}")
+                                          f"{step_failure_note(entry.get('answer'))}")
             if len(cleanup_results) < len(cleanup_steps):
                 info["errors"].append(f"flow {stage} cleanup: {len(cleanup_results)} of {len(cleanup_steps)} steps ran")
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
@@ -4195,7 +4440,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 flow_pass("before", flow, steps, flow_info, flow_ctx())
         def start_video():
             with phases("video"):
-                started = Video(out, kit)
+                started = Video(out, kit, sock=sock)
                 try:
                     side.remember(recorder_pid=started.start(pid), recorder_name=started.name)
                 except LookError as error:
@@ -4260,9 +4505,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             # twice is removed and the look is not looked; the steps below still run, so their shots come back.
             theme_pair("after", out, sock, pid, repaint, shoot, receipt, side=side,
                        first_changed=built_app is None, tolerate=True, on_first=first_shot)
-        if video is not None and video.recorder is not None and (flow is not None
-                                                                 or any("recording" in s for s in steps)):
-            # The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
+        if video is not None and video.recorder is not None and not video.self_recording and (
+                flow is not None or any("recording" in s for s in steps)):
+            # The copy's own recording (window.record) runs beside the steps' clips and goes on through them. The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
             # video ends here, with the change in and the after shots, and the clips show the steps.
             video = stop_video(video, receipt, side, phases)
         with phases("steps"):

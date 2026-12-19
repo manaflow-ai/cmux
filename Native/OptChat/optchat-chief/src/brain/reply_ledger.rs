@@ -67,7 +67,7 @@ impl Brain {
 
     /// Whether message `id` still waits in the queue, unseen by any turn.
     fn reply_queued(&self, id: &str) -> bool {
-        self.queue.iter().any(|q| {
+        self.unread_inputs().any(|q| {
             q.conversation.is_none()
                 && !q.logged
                 && matches!(&q.source, Source::Message { id: m, .. } if m == id)
