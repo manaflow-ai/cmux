@@ -36,9 +36,13 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         want = copy.deepcopy(job_of(PIPELINE)["steps"])
         got = job_of(BATCH)["steps"]
         self.assertEqual(len(want), len(got))
+        batch_sha = "${{ inputs.sha || github.sha }}"
         for w, g in zip(want, got):
             if w.get("uses", "").startswith("actions/checkout"):
-                w["with"] = {"ref": "${{ inputs.sha || '' }}", **w["with"]}
+                w["with"] = {"ref": batch_sha, **w["with"]}
+            if w.get("name", "").startswith("Pool mirror: checkout"):
+                # Both checkout routes use the requested commit for a batch or bisect probe.
+                w["env"]["SHA"] = batch_sha
             if w.get("id") == "run":
                 # The router's nightly gate (pr-pipeline's inputs.only, a step list) is the pull request's alone: the
                 # batch's inputs.only names a job (a bisect probe's `linux`), so it runs every step instead.
