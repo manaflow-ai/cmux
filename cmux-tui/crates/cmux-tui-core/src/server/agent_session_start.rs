@@ -1479,7 +1479,8 @@ fn start_and_bind(
     };
     let family = if owner_cloud {
         // The standard level's table names the session's family too: no second read for it.
-        let standard = (picked.is_none() && permission_mode == Some("standard"))
+        let standard = (picked.is_none()
+            && uses_standard_mode_settlement(owner_cloud, params.require_person_key, permission_mode))
             .then(|| settle_standard_mode(link, &session))
             .flatten();
         // The Auto move goes out with the family read, on the family the catalog resolved before
@@ -1504,6 +1505,13 @@ fn start_and_bind(
             settle_cloud_default_mode(link, &session, mode);
         }
         family
+    } else if uses_standard_mode_settlement(false, params.require_person_key, permission_mode) {
+        // A keyed SSH caller may request standard too. Apply the same mode settlement as an owner
+        // Cloud start so a machine whose default is Full access does not silently widen the chat.
+        match settle_standard_mode(link, &session) {
+            Some(family) => family,
+            None => session_family(link, until, &session).map_err(end)?,
+        }
     } else if keeps_start_mode(owner_cloud, phone, params.require_person_key) {
         // The person's phone elsewhere: the session keeps the mode its start level gave it.
         // A verified keyed SSH start has the same guarantee: its person key gate proves the
@@ -1572,6 +1580,12 @@ fn start_policy(
 /// key gives an SSH start the same guarantee. Other remote starts must settle to asking mode.
 fn keeps_start_mode(owner_cloud: bool, phone: bool, keyed_ssh: bool) -> bool {
     owner_cloud || phone || keyed_ssh
+}
+
+/// `standard` asks the selected machine to settle away from its default mode for owner Cloud and
+/// verified keyed SSH starts. Unkeyed starts never receive the permission mode field.
+fn uses_standard_mode_settlement(owner_cloud: bool, keyed_ssh: bool, permission_mode: Option<&str>) -> bool {
+    permission_mode == Some("standard") && (owner_cloud || keyed_ssh)
 }
 
 /// `standard` on the caller's own Cloud VM: the harness's own start mode, which for a session that
