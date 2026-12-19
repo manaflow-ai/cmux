@@ -262,14 +262,19 @@ build_ws_lane() {
   rel_dir="$(release_dir_under "$ws_tdir" "$t")"
   [[ -n "$t" ]] && target_args=(--target "$t")
   [[ -z "$t" ]] || say "==> building cmux-tui ($t)"
+  # Give each lane its own Zig local cache so concurrent universal slices never
+  # race on ghostty-next/.zig-cache when vt_cache misses (ghostty-vt-sys/build.rs).
+  local zig_cache="$ws_tdir/zig-cache"
   (cd "$repo_root/cmux-tui" && cargo_build_healing "$ws_tdir" "$rel_dir" -- \
     env CMUX_TUI_BUILD_COMMIT="$commit" CMUX_TUI_GHOSTTY_COMMIT="$ghostty_commit" \
-    CARGO_TARGET_DIR="$ws_tdir" cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked \
+    CARGO_TARGET_DIR="$ws_tdir" ZIG_LOCAL_CACHE_DIR="$zig_cache" \
+    cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked \
     ${target_args[@]+"${target_args[@]}"} ${giant_units_config[@]+"${giant_units_config[@]}"} >&2)
   for cname in ${ws_companions[@]+"${ws_companions[@]}"}; do
     say "==> building $cname beside cmux-tui${t:+ ($t)}"
     (cd "$repo_root/cmux-tui" && cargo_build_healing "$ws_tdir" "$rel_dir" -- \
       env CMUX_TUI_BUILD_COMMIT="$commit" CARGO_TARGET_DIR="$ws_tdir" \
+      ZIG_LOCAL_CACHE_DIR="$zig_cache" \
       cargo build -p "$cname" --bin "$cname" --release --locked \
       ${target_args[@]+"${target_args[@]}"} >&2)
   done

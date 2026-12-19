@@ -87,7 +87,7 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 first="${names[0]}"
-printf '%s %s %s\n' "$first" "${target:-native}" "$CARGO_TARGET_DIR" >> "${CARGO_LOG:?}"
+printf '%s %s %s %s\n' "$first" "${target:-native}" "$CARGO_TARGET_DIR" "${ZIG_LOCAL_CACHE_DIR:-unset}" >> "${CARGO_LOG:?}"
 
 if [[ -n "${FAIL_COMP:-}" && "$first" == "$FAIL_COMP" ]]; then
   echo "stub cargo: forced failure for $first" >&2
@@ -137,20 +137,25 @@ out1="$(cd "$src" && env -i PATH="$bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" 
   || fail "single-arch parallel build failed" "$(cat "$TMP/err1")"
 [[ -x "$out1" && -x "$(dirname "$out1")/cmux-holder" && -x "$(dirname "$out1")/cmux-agent-screen-detection" ]] \
   || fail "single-arch missing outputs"
-grep -qx "cmux-tui native $TMP/shared1/cmux-tui-client-target" "$log1" \
-  || fail "cmux-tui did not keep primary target_dir" "$(cat "$log1")"
-grep -qx "cmux-agent-screen-detection native $TMP/shared1/cmux-tui-client-target/companions/cmux-agent-screen-detection" "$log1" \
+grep -qx "cmux-tui native $TMP/shared1/cmux-tui-client-target $TMP/shared1/cmux-tui-client-target/zig-cache" "$log1" \
+  || fail "cmux-tui did not keep primary target_dir / zig-cache" "$(cat "$log1")"
+grep -qx "cmux-agent-screen-detection native $TMP/shared1/cmux-tui-client-target/companions/cmux-agent-screen-detection unset" "$log1" \
   || fail "external companion did not use isolated target_dir" "$(cat "$log1")"
 
 # 2. Universal (--arch universal) runs all 4 lanes (2 arches x {cmux-tui, external companion}) concurrently.
 mkdir -p "$TMP/b2"
 log2="$TMP/log2"
 out2="$(cd "$src" && env -i PATH="$bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" \
+  ZIG_LOCAL_CACHE_DIR="$TMP/outer-shared-zig-cache" \
   NX_JOB_ID=test CI_SHARED_CACHE_DIR="$TMP/shared2" CARGO_LOG="$log2" \
   BARRIER_DIR="$TMP/b2" \
   BARRIER_EXPECT="cmux-tui__aarch64-apple-darwin cmux-tui__x86_64-apple-darwin cmux-agent-screen-detection__aarch64-apple-darwin cmux-agent-screen-detection__x86_64-apple-darwin" \
   bash scripts/cmux-next/build-cmux-tui-client.sh --arch universal --print-path 2>"$TMP/err2")" \
   || fail "universal 4-way parallel build failed" "$(cat "$TMP/err2")"
+grep -qx "cmux-tui aarch64-apple-darwin $TMP/shared2/cmux-tui-client-target $TMP/shared2/cmux-tui-client-target/zig-cache" "$log2" \
+  || fail "universal arm64 did not isolate ZIG_LOCAL_CACHE_DIR" "$(cat "$log2")"
+grep -qx "cmux-tui x86_64-apple-darwin $TMP/shared2/cmux-tui-client-target/slice-x86_64-apple-darwin $TMP/shared2/cmux-tui-client-target/slice-x86_64-apple-darwin/zig-cache" "$log2" \
+  || fail "universal x86_64 did not isolate ZIG_LOCAL_CACHE_DIR" "$(cat "$log2")"
 for b in cmux-tui cmux-tui-host cmux-holder cmux-agent-screen-detection; do
   f="$(dirname "$out2")/$b"
   [[ -x "$f" ]] || fail "universal missing $b"
