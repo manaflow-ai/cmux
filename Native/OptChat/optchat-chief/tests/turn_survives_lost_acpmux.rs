@@ -458,6 +458,76 @@ fn an_update_relaunch_mid_turn_shows_no_error_in_the_run() {
     );
 }
 
+#[test]
+fn terminal_output_before_link_loss_is_in_the_adopted_result_once() {
+    let fallback = default_script();
+    let mut h = Harness::new(Box::new(move |turn, blocks| {
+        if turn > 0 {
+            return fallback(turn, blocks);
+        }
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            update(
+                "tool_call",
+                json!({"toolCallId":"c","title":"Bash","rawInput":{"command":"receipt"}}),
+            ),
+        ]
+    }));
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "collect the receipt");
+    while h.agents.inner.lock().unwrap().prompts.is_empty() {
+        h.poll_step();
+    }
+    let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+    h.agents.push_events(
+        &session,
+        vec![update(
+            "tool_call_update",
+            json!({"toolCallId":"c","status":"in_progress",
+                "_meta":{"terminal_output":{"terminal_id":"c","data":"receipt-81-"}}}),
+        )],
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while optchat_chief::state::folded(&h.chat, &session) < 3 {
+        assert!(Instant::now() < deadline);
+        drain(&mut h, Duration::from_millis(10));
+    }
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.agents.inner.lock().unwrap().lose = true;
+    h.agents.hold(false);
+    h.agents.release();
+    drain(&mut h, Duration::from_millis(500));
+    h.agents.append_events(
+        &session,
+        vec![
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"c","status":"completed","rawOutput":{"exit_code":0},
+                    "_meta":{"terminal_output":{"terminal_id":"c","data":"tail"}}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{}}),
+        ],
+    );
+    h.connect();
+    h.settle_posts();
+    let log = h.log();
+    assert_eq!(
+        log.iter()
+            .filter(|(k, t)| k == "echo" && t == "receipt-81-tail")
+            .count(),
+        1,
+        "{log:?}"
+    );
+    assert_eq!(
+        log.iter()
+            .filter(|(k, t)| k == "tool" && t.contains("receipt"))
+            .count(),
+        1
+    );
+    assert!(h.chat.state_prefix("fold-terminal/").unwrap().is_empty());
+}
+
 /// The user, 2026-10-20: "updates must never cut Chief". An update hands the
 /// acpmux daemon off, but the turn's harness runs in an agent host the next
 /// daemon adopts: the turn goes on. The Chief must not end that adopted

@@ -664,13 +664,6 @@ pub fn run_with_drafts(
     // The limit covers the session's start too: a harness that never
     // initializes must not hold the turn (and every later message) forever.
     let deadline = start.limit.map(|limit| Instant::now() + limit);
-    // Set once the session exists: entries folded from it carry its fold
-    // position in their transaction.
-    let folding: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
-    let append_at = |entries: Vec<Entry>, seq: u64| {
-        let session = folding.borrow().clone();
-        append_folded(chat, session.as_deref(), &entries, seq, log);
-    };
     // Claude only through acpmux's own Claude Code adapter: the profile is
     // found by kind and command, never by the name alone.
     let admitted = match crate::harness_gate::admit_live(agents, &start.session.harness) {
@@ -855,7 +848,6 @@ pub fn run_with_drafts(
             start.key
         ));
     }
-    folding.replace(Some(session.clone()));
     let drafter = std::cell::RefCell::new(crate::draft::Drafter::new(
         &start.key,
         Some(admitted.profile.clone()),
@@ -921,7 +913,10 @@ pub fn run_with_drafts(
     // The session is on record before it can act: a host that stops from
     // here on folds what it did at the next start, even if the brain never
     // saved the id (it hears of it through `progress`, later).
-    append_folded(chat, Some(&session), &[], after, log);
+    let append_at = |entries: Vec<Entry>, seq: u64| {
+        append_folded(chat, &session, &entries, seq, None, log);
+    };
+    append_at(Vec::new(), after);
     progress(&session, after);
     let (tx, rx) = channel();
     interrupt.wake_with(Some(tx.clone()));
@@ -954,6 +949,7 @@ pub fn run_with_drafts(
     let over_budget: std::cell::Cell<Option<f64>> = std::cell::Cell::new(None);
     let fetch = |fold: &mut TurnFold| -> Result<(), String> {
         let before = fold.seq();
+        let pending = fold.terminal_after();
         let mut entries = Vec::new();
         for event in agents.events(&session, fold.seq())? {
             entries.extend(fold.apply(&event));
@@ -964,7 +960,15 @@ pub fn run_with_drafts(
         crate::trace::tools(trace, &scope, fold.take_tool_traces());
         if fold.seq() != before {
             // The entries and the position they reach, in one transaction.
-            append_at(entries, fold.seq());
+            // Persist only the start of an unfinished stream. Its increments
+            // are already durable in acpmux. A steady stream costs no extra writes.
+            let terminal = (pending != fold.terminal_after()).then(|| {
+                (
+                    crate::state::terminal_key(&session),
+                    fold.terminal_after().map(|n| n.to_string()),
+                )
+            });
+            append_folded(chat, &session, &entries, fold.seq(), terminal, log);
             optchat_host::fault("turn:after-fold");
             progress(&session, fold.seq());
             publish(fold);
@@ -1442,22 +1446,20 @@ pub fn usage_line(
 /// twice and none is skipped).
 fn append_folded(
     chat: &OptChat,
-    session: Option<&str>,
+    session: &str,
     entries: &[Entry],
     seq: u64,
+    terminal: Option<optchat_host::StateWrite>,
     log: &dyn Fn(&str),
 ) {
     let messages: Vec<NewMessage<'_>> = entries
         .iter()
         .map(|e| NewMessage::new(e.kind, &e.text))
         .collect();
-    if messages.is_empty() && session.is_none() {
-        return;
-    }
     let result = chat.append_with(&messages, |_| {
-        session
-            .map(|s| vec![crate::state::fold_write(s, seq)])
-            .unwrap_or_default()
+        let mut writes = vec![crate::state::fold_write(session, seq)];
+        writes.extend(terminal);
+        writes
     });
     if let Err(e) = result {
         let kinds: Vec<&str> = entries.iter().map(|e| e.kind.as_str()).collect();
@@ -1503,7 +1505,7 @@ fn fold_between_turns(
         "turn {key}: the kept session {session} ran outside a turn (events {}..={last}); logged, not posted",
         after + 1
     ));
-    append_folded(chat, Some(session), &entries, last, log);
+    append_folded(chat, session, &entries, last, None, log);
     last
 }
 
@@ -1571,7 +1573,13 @@ pub fn adopt_orphan(
     if orphan.owner_stopped {
         let _ = agents.cancel(&orphan.session);
     }
-    let events = match agents.events(&orphan.session, after) {
+    let start = chat
+        .state(&crate::state::terminal_key(&orphan.session))
+        .map_err(|e| format!("reading pending terminal cursor: {e}"))?
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(after)
+        .min(after);
+    let events = match agents.events(&orphan.session, start) {
         Ok(events) => events,
         Err(e) if orphan.owner_stopped => {
             log(&format!("reading stopped session {}: {e}", orphan.session));
@@ -1579,14 +1587,18 @@ pub fn adopt_orphan(
         }
         Err(e) => return Err(e),
     };
-    for event in events {
-        entries.extend(fold.apply(&event));
+    let split = events.partition_point(|event| event.seq <= after);
+    if split > 0 {
+        fold.restore_terminals(start, &events[..split]);
+    }
+    for event in &events[split..] {
+        entries.extend(fold.apply(event));
     }
     // Whatever it was still saying when it was removed.
     entries.extend(fold.finish(None));
-    append_folded(chat, Some(&orphan.session), &entries, fold.seq(), log);
+    append_folded(chat, &orphan.session, &entries, fold.seq(), None, log);
     agents.end_session(&orphan.session)?;
-    if let Err(e) = chat.put_state(&[(crate::state::fold_key(&orphan.session), None)]) {
+    if let Err(e) = chat.put_state(&crate::state::forget_fold(&orphan.session)) {
         log(&format!(
             "forgetting orphan {}'s fold position: {e}",
             orphan.session

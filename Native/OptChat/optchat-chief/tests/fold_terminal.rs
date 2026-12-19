@@ -79,10 +79,14 @@ fn pi_terminal_deltas_survive_the_exit_only_update_and_replay_once() {
     );
     assert_eq!(output.matches("PINE-START").count(), 1);
     assert!(send(&mut fold, 4, "bash", finish("bash", 0)).is_empty());
+    assert!(send(&mut fold, 5, "bash", finish("bash", 0)).is_empty());
     let steps = fold.take_run_steps(Instant::now(), true);
     let tool = &steps.iter().find(|s| s["kind"] == "tool").unwrap()["tool"];
     assert_eq!(tool["exit_code"], 0);
-    assert!(tool["output"].as_str().unwrap().contains("BF104D365EF0"));
+    assert_eq!(
+        tool["output"],
+        "PINE-START\n6E162ADA-761E-44CD-8C2A-BF104D365EF0\n"
+    );
     let traces = fold.take_tool_traces();
     assert_eq!(traces.len(), 1);
     assert_eq!(traces[0].result_bytes, output.len());
@@ -99,11 +103,15 @@ fn interleaved_terminals_keep_the_last_chunk_and_failure_separate() {
     end["_meta"]["terminal_output"] = json!({"terminal_id":"a","data":"result"});
     let a = send(&mut fold, 5, "a", end);
     let b = send(&mut fold, 6, "b", finish("b", 7));
-    assert!(echo(&a).starts_with("first result"));
+    assert_eq!(echo(&a), "first result");
     assert!(!echo(&a).contains("bad path"));
     assert!(echo(&b).starts_with("error: bad path"));
     assert!(echo(&b).contains('7'));
     assert!(!echo(&b).contains("first"));
+    let steps = fold.take_run_steps(Instant::now(), true);
+    let outputs: Vec<_> = steps.iter().map(|s| &s["tool"]["output"]).collect();
+    assert!(outputs.contains(&&json!("first result")), "{steps:?}");
+    assert!(outputs.contains(&&json!("bad path")), "{steps:?}");
 }
 
 #[test]
@@ -165,4 +173,27 @@ fn long_terminal_output_keeps_both_ends_within_the_memory_budget() {
     assert!(text.starts_with("start") && text.contains("end ✓"));
     assert!(text.chars().count() <= CAP);
     assert!(text.contains("..."));
+}
+
+#[test]
+fn failed_stream_fits_the_budget_with_a_single_marker_and_reports_truncation() {
+    let mut fold = TurnFold::new();
+    begin(&mut fold, 1, "a");
+    chunk(&mut fold, 2, "a", "start");
+    chunk(&mut fold, 3, "a", &"x".repeat(CAP * 2));
+    chunk(&mut fold, 4, "a", "end");
+    let result = send(&mut fold, 5, "a", finish("a", 9));
+    let text = echo(&result);
+    assert!(text.starts_with("error: start") && text.contains("end"));
+    assert!(text.contains('9'));
+    assert_eq!(
+        text.matches("[... terminal output truncated ...]").count(),
+        1
+    );
+    assert!(text.chars().count() <= CAP);
+    let steps = fold.take_run_steps(Instant::now(), true);
+    let tool = &steps.iter().find(|s| s["kind"] == "tool").unwrap()["tool"];
+    assert_eq!(tool["output_truncated"], true);
+    assert_eq!(tool["exit_code"], 9);
+    assert!(tool["output"].as_str().unwrap().ends_with("end"));
 }

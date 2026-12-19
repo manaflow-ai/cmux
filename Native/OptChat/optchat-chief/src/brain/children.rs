@@ -400,7 +400,7 @@ impl Brain {
                         "orphan turn session {} is gone from acpmux; dropped ({e})",
                         orphan.session
                     ));
-                    gone.push((crate::state::fold_key(&orphan.session), None));
+                    gone.extend(crate::state::forget_fold(&orphan.session));
                 }
                 Err(e) => {
                     (self.log)(&format!("orphan turn session {}: {e}", orphan.session));

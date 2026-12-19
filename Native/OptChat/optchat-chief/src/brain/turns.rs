@@ -2019,7 +2019,7 @@ impl Brain {
             .and_then(|t| t.session_id.clone());
         let orphaned = |s: &String| self.state.orphans.iter().any(|o| &o.session == s);
         let extra = match session {
-            Some(s) if !orphaned(&s) => vec![(crate::state::fold_key(&s), None)],
+            Some(s) if !orphaned(&s) => crate::state::forget_fold(&s).into(),
             _ => Vec::new(),
         };
         let main = self.turn_side().is_none();
@@ -2350,7 +2350,7 @@ impl Brain {
                 // next connect, and the turn's fold position goes.
                 self.stale_sessions.extend(cut_name);
                 if let Some(id) = cut_id {
-                    extra.push((crate::state::fold_key(&id), None));
+                    extra.extend(crate::state::forget_fold(&id));
                 }
             }
         }

@@ -37,6 +37,16 @@ pub fn fold_write(session: &str, after: u64) -> StateWrite {
     (fold_key(session), Some(after.to_string()))
 }
 
+/// Only a cursor, never shell output. Keep this outside FOLD_PREFIX so
+/// crash recovery cannot mistake it for another interrupted session.
+pub(crate) fn terminal_key(session: &str) -> String {
+    format!("fold-terminal/{session}")
+}
+
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 2] {
+    [(fold_key(session), None), (terminal_key(session), None)]
+}
+
 /// How far `session`'s events are in the log (0: none recorded).
 pub fn folded(chat: &OptChat, session: &str) -> u64 {
     chat.state(&fold_key(session))

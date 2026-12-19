@@ -13,12 +13,14 @@ pub(super) struct TerminalOutput {
     head: String,
     tail: VecDeque<char>,
     seen: usize,
+    /// Last event before this call began to stream to the terminal.
+    pub(super) after: Option<u64>,
 }
 
 impl TerminalOutput {
     /// Only the terminal-in-a-tool-call extension carries these increments.
     /// Codex's terminal_output_delta accompanies a cumulative content snapshot.
-    pub(super) fn observe(&mut self, id: &str, update: &Value) {
+    pub(super) fn observe(&mut self, id: &str, update: &Value, seq: u64) {
         let Some(output) = update.pointer("/_meta/terminal_output") else {
             return;
         };
@@ -28,6 +30,9 @@ impl TerminalOutput {
         let Some(data) = output.get("data").and_then(Value::as_str) else {
             return;
         };
+        if !data.is_empty() {
+            self.after.get_or_insert(seq.saturating_sub(1));
+        }
         for ch in data.chars() {
             if self.seen < CAP / 2 {
                 self.head.push(ch);
@@ -41,32 +46,68 @@ impl TerminalOutput {
         }
     }
 
-    /// A real final result supersedes the stream. Retain acpmux's normalized
-    /// exit code when that is the only payload in rawOutput.
-    pub(super) fn finish(mut self, raw: Option<&Value>) -> Option<String> {
-        if self.seen == 0 {
-            return None;
-        }
-        let suffix = match raw {
-            None | Some(Value::Null) => String::new(),
-            Some(Value::String(s)) if s.is_empty() => String::new(),
-            Some(Value::Object(obj)) if obj.is_empty() => String::new(),
-            Some(value @ Value::Object(obj))
-                if obj.len() == 1 && obj.get("exit_code").is_some_and(Value::is_i64) =>
-            {
-                format!("\n{value}")
-            }
-            _ => return None,
-        };
-        let extra = suffix.len(); // ASCII exit metadata
-        if self.seen + extra > CAP {
+    /// The run displays the actual output and the exit code in separate
+    /// fields. Only the plain-text memory entry needs a nonzero status.
+    pub(super) fn finish(mut self, update: &Value, failed: bool) -> Preview {
+        let status = update
+            .pointer("/rawOutput/exit_code")
+            .and_then(Value::as_i64)
+            .filter(|code| *code != 0)
+            .map(|code| format!("\n[exit code {code}]"))
+            .unwrap_or_default();
+        let extra = status.len() + if failed { "error: ".len() } else { 0 };
+        let truncated = self.seen + extra > CAP;
+        if truncated {
             let marker = "\n[... terminal output truncated ...]\n";
             self.head.push_str(marker);
             let keep = CAP - CAP / 2 - marker.len() - extra;
             self.tail.drain(..self.tail.len() - keep);
         }
         self.head.extend(self.tail);
-        self.head.push_str(&suffix);
-        Some(self.head)
+        Preview {
+            text: self.head,
+            status,
+            truncated,
+        }
+    }
+
+    pub(super) fn has_output(&self) -> bool {
+        self.seen != 0
+    }
+}
+
+pub(super) struct Preview {
+    pub text: String,
+    pub status: String,
+    pub truncated: bool,
+}
+
+/// Prefer a complete result. A terminal reference, empty content or
+/// acpmux's normalized exit code alone does not describe the output.
+pub(super) fn exit_only(update: &Value) -> bool {
+    if update
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|item| {
+            item.get("type").and_then(Value::as_str) == Some("diff")
+                || item
+                    .get("content")
+                    .unwrap_or(item)
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+        })
+    {
+        return false;
+    }
+    match update.get("rawOutput") {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) => s.is_empty(),
+        Some(Value::Object(obj)) => {
+            obj.is_empty() || (obj.len() == 1 && obj.get("exit_code").is_some_and(Value::is_i64))
+        }
+        _ => false,
     }
 }

@@ -32,6 +32,8 @@ struct Tool {
     name: String,
     input: Value,
     terminal: TerminalOutput,
+    /// An exit-only completion has already consumed this call's stream.
+    used_terminal: bool,
     /// When acpmux recorded the call (ms), for the trace's duration.
     started: Option<u64>,
     /// The `tool` entry is in the log.
@@ -128,6 +130,8 @@ pub struct TurnFold {
     /// Reply text since the last tool call.
     talk: String,
     tools: HashMap<String, Tool>,
+    /// Earliest pending terminal cursor, if any. Ordinary tools never set it.
+    terminal_after: Option<u64>,
     /// Permission requests of the turn's session that wait for an answer
     /// (acpmux `permission_request` with no `permission_decision` yet).
     asking: std::collections::BTreeSet<String>,
@@ -209,6 +213,26 @@ impl TurnFold {
             last_seq: seq,
             ..TurnFold::default()
         }
+    }
+
+    pub(crate) fn terminal_after(&self) -> Option<u64> {
+        self.terminal_after
+    }
+
+    /// Recover only the unfinished terminal buffers. The prefix's log entries
+    /// and reply fragments belong to the previous host. Using the same fold
+    /// preserves sequence deduplication and subagent/background filtering.
+    pub(crate) fn restore_terminals(&mut self, start: u64, prefix: &[AcpmuxEvent]) {
+        let mut prior = Self::after(start);
+        for event in prefix {
+            prior.apply(event);
+        }
+        self.tools = prior
+            .tools
+            .into_iter()
+            .filter(|(_, tool)| !tool.done && tool.terminal.has_output())
+            .collect();
+        self.terminal_after = self.tools.values().filter_map(|t| t.terminal.after).min();
     }
 
     pub fn first_usage(&self) -> Option<Usage> {
@@ -648,7 +672,8 @@ impl TurnFold {
         let tool = self.tools.entry(id.clone()).or_default();
         tool.started = tool.started.or(at);
         if !tool.done {
-            tool.terminal.observe(&id, update);
+            tool.terminal.observe(&id, update, self.last_seq);
+            self.terminal_after = self.terminal_after.or(tool.terminal.after);
         }
         tool.name = tool_name(update).unwrap_or_else(|| tool.name.clone());
         if let Some(input) = update.get("rawInput").filter(|v| has_input(v)) {
@@ -684,15 +709,35 @@ impl TurnFold {
             log_tool(tool, out);
         }
         let status = update.get("status").and_then(Value::as_str).unwrap_or("");
-        let ended = !tool.done && matches!(status, "completed" | "failed");
-        if !tool.done {
-            tool.terminal.observe(&id, update);
+        let completion = matches!(status, "completed" | "failed");
+        if tool.used_terminal && completion && terminal::exit_only(update) {
+            // A repeated exit at a new event sequence must not overwrite
+            // the run's output with raw exit metadata.
+            return;
         }
-        let terminal = ended.then(|| std::mem::take(&mut tool.terminal));
-        let text = result_text(update, terminal);
+        let ended = !tool.done && completion;
+        if !tool.done {
+            tool.terminal.observe(&id, update, self.last_seq);
+            self.terminal_after = self.terminal_after.or(tool.terminal.after);
+        }
+        let failed = status == "failed";
+        let preview = ended
+            .then(|| std::mem::take(&mut tool.terminal))
+            .filter(|stream| stream.has_output() && terminal::exit_only(update))
+            .map(|stream| stream.finish(update, failed));
+        let (mut text, suffix, truncated) = match preview {
+            Some(preview) => {
+                tool.used_terminal = true;
+                (preview.text, preview.status, preview.truncated)
+            }
+            None => (result_text(update), String::new(), false),
+        };
         self.run.tool_update(&id, &tool.name, update, &text, at);
+        if truncated {
+            self.run.mark_output_truncated(&id);
+        }
         if ended {
-            let failed = status == "failed";
+            text.push_str(&suffix);
             if !failed || self.denied_call.as_ref() != Some(&id) {
                 self.denied_call = None;
             }
@@ -732,6 +777,9 @@ impl TurnFold {
                     kind: Kind::Echo,
                     text,
                 });
+            }
+            if self.terminal_after.is_some() {
+                self.terminal_after = self.tools.values().filter_map(|t| t.terminal.after).min();
             }
         }
     }
@@ -809,8 +857,8 @@ fn has_input(value: &Value) -> bool {
     }
 }
 
-/// Prefer the final content or a complete raw result over terminal increments.
-fn result_text(update: &Value, terminal: Option<TerminalOutput>) -> String {
+/// A tool result's text: its text content blocks, else its raw output.
+fn result_text(update: &Value) -> String {
     let mut parts: Vec<String> = Vec::new();
     for item in update
         .get("content")
@@ -827,9 +875,6 @@ fn result_text(update: &Value, terminal: Option<TerminalOutput>) -> String {
         }
     }
     if parts.is_empty() {
-        if let Some(output) = terminal.and_then(|stream| stream.finish(update.get("rawOutput"))) {
-            return output;
-        }
         match update.get("rawOutput") {
             Some(Value::String(text)) => return text.clone(),
             Some(Value::Null) | None => return String::new(),

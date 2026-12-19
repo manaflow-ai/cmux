@@ -321,6 +321,47 @@ fn mid_turn_a_turn_that_cannot_be_steered_stops_once_its_running_tool_ends() {
     assert!(host_posts(&h).is_empty(), "{:?}", host_posts(&h));
 }
 
+#[test]
+fn refused_steer_carries_the_finished_terminal_output_to_the_next_prompt_once() {
+    let mut h = Harness::new(long_tool_script());
+    h.agents.inner.lock().unwrap().steering = false;
+    running(&mut h, "collect the receipt once");
+    h.say("user_local", "report the result without rerunning it");
+    for _ in 0..15 {
+        tick(&mut h);
+    }
+    assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+    h.agents.push_events(
+        "s1",
+        vec![
+            update(
+                "tool_call_update",
+                serde_json::json!({"toolCallId":"t0","status":"in_progress",
+                    "_meta":{"terminal_output":{"terminal_id":"t0","data":"PINE-7628"}}}),
+            ),
+            update(
+                "tool_call_update",
+                serde_json::json!({"toolCallId":"t0","status":"completed",
+                    "rawOutput":{"exit_code":0},"_meta":{"terminal_exit":{"terminal_id":"t0","exit_code":0}}}),
+            ),
+        ],
+    );
+    until_cancels(&mut h, 1);
+    h.agents.hold(false);
+    until_prompts(&mut h, 2);
+    let prompt = prompt_text(&h, 1);
+    assert!(prompt.contains("report the result without rerunning it"));
+    assert_eq!(prompt.matches("PINE-7628").count(), 1, "{prompt}");
+    assert_eq!(
+        h.log()
+            .iter()
+            .filter(|(k, t)| k == "echo" && t == "PINE-7628")
+            .count(),
+        1
+    );
+    h.settle_posts();
+}
+
 fn family_harness(name: &str, family: &str) -> Harness {
     use optchat_chief::acpmux::Family;
     use std::sync::{Arc, Mutex};
