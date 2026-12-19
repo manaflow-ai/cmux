@@ -131,6 +131,12 @@ public final class SidebarModel {
     @ObservationIgnored var userIntentAt: ContinuousClock.Instant?
     /// The clock `noteUserIntent` reads; tests inject a fixed instant.
     @ObservationIgnored public var userIntentClock: @MainActor () -> ContinuousClock.Instant = { .now }
+    /// The list that holds a drag now, from its lift to its end: the app's rows pass asks it whether to wait
+    /// (`SidebarListView.holdsRowsPass`).
+    @ObservationIgnored weak var draggingList: SidebarListView?
+    /// The app's rows pass, for a list that held it under its drag (set by `SidebarSameTurn`): `runNow` runs a pass
+    /// that waits and draws it in the caller's turn; `wake` lets the pass's own hop decide again.
+    @ObservationIgnored var heldRowsPass: (runNow: @MainActor () -> Void, wake: @MainActor () -> Void)?
     /// True once: at the first structural set after the user's move.
     public func takeUserMove() -> Bool {
         guard let mark = userMoveRevision, mark != sectionsRevision else { return false }
