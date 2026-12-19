@@ -342,6 +342,7 @@ impl Hub {
             None => (None, None, None),
         };
         let parent_meta = session.meta();
+        super::fork_start::require_complete(&parent_meta)?;
         // Tests only: the parent's turn records its rules while the fork is being made.
         #[cfg(test)]
         {
