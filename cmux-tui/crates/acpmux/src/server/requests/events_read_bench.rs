@@ -156,7 +156,7 @@ fn read_back(hub: &std::sync::Arc<crate::hub::Hub>, lean: bool) -> Read {
             "toolOutputMaxBytes": 65536, "joinChunks": true, "kinds": KINDS,
             "beforeSeq": before, "lean": lean});
         let t = Instant::now();
-        let page = super::requests::events::handle(hub, method::MUX_EVENTS, &params, None).unwrap();
+        let page = super::handle(hub, method::MUX_EVENTS, &params, None).unwrap();
         read.page_ms += t.elapsed().as_secs_f64() * 1000.0;
         let t = Instant::now();
         let line = crate::rpc::Message::ok(1u64.into(), page.clone()).to_line();

@@ -1,6 +1,8 @@
 //! Part of `Hub`; see `hub/mod.rs`. Cursor paging and kind filters over a
 //! session's event log, shared by `_acpmux/events` and `_acpmux/attach`.
 
+use super::page_bytes::ByteCounter;
+pub(super) use super::page_bytes::record_bytes;
 use super::*;
 
 /// `session/update` kinds that carry no renderable transcript content.
@@ -413,76 +415,6 @@ fn transcript_may_match(dir: &[u8], kind: &[u8]) -> bool {
 fn is_wire(rec: &EventRecord) -> bool {
     let live_update = is_agent_update(rec) && !rec.kind.ends_with(".replay");
     (rec.dir == "in" || rec.dir == "out") && !live_update
-}
-
-struct ByteCounter(usize);
-
-impl std::io::Write for ByteCounter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0 = self.0.saturating_add(buf.len());
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// About what a record adds to a page's JSON: the record as written, escapes and all, plus the
-/// `sessionId` the page adds. Its envelope goes through a zero-allocation counting writer, its
-/// `msg` through [`json_bytes`]: written out only to be counted, a page's records were most of
-/// its read after the log's own parse (2026-12-18: a long Codex chat read back whole, 578 of
-/// 3,206 samples in this count's escaping).
-pub(super) fn record_bytes(rec: &EventRecord) -> usize {
-    let envelope = EventRecord {
-        seq: rec.seq,
-        at: rec.at,
-        dir: rec.dir.clone(),
-        kind: rec.kind.clone(),
-        msg: Value::Null,
-        host_seq: rec.host_seq,
-    };
-    let mut counter = ByteCounter(0);
-    let len = if serde_json::to_writer(&mut counter, &envelope).is_ok() { counter.0 } else { 0 };
-    // `null` stands where the `msg` goes.
-    len.saturating_sub(4).saturating_add(json_bytes(&rec.msg)).saturating_add(120)
-}
-
-/// The bytes of `value` as `serde_json` writes it compactly, counted without writing it.
-pub(super) fn json_bytes(value: &Value) -> usize {
-    match value {
-        Value::Null => 4,
-        Value::Bool(true) => 4,
-        Value::Bool(false) => 5,
-        Value::Number(n) => {
-            let mut counter = ByteCounter(0);
-            if serde_json::to_writer(&mut counter, n).is_ok() { counter.0 } else { 0 }
-        }
-        Value::String(s) => string_bytes(s),
-        Value::Array(items) => {
-            let inner = items.iter().fold(0usize, |sum, item| sum.saturating_add(json_bytes(item)));
-            items.len().saturating_sub(1).saturating_add(2).saturating_add(inner)
-        }
-        Value::Object(map) => {
-            let inner = map.iter().fold(0usize, |sum, (k, v)| {
-                sum.saturating_add(string_bytes(k)).saturating_add(1).saturating_add(json_bytes(v))
-            });
-            map.len().saturating_sub(1).saturating_add(2).saturating_add(inner)
-        }
-    }
-}
-
-/// A JSON string's bytes as `serde_json` escapes it: `"` and `\` and the short control escapes
-/// (`\b \f \n \r \t`) take two bytes, every other control byte six (`\u00XX`), the rest one.
-fn string_bytes(s: &str) -> usize {
-    let extra = s.as_bytes().iter().fold(0usize, |sum, &b| {
-        sum.saturating_add(match b {
-            b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 1,
-            0..=0x1f => 5,
-            _ => 0,
-        })
-    });
-    s.len().saturating_add(2).saturating_add(extra)
 }
 
 /// The most JSON one page holds when the caller names no `maxBytes`, and the most it may

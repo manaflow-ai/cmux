@@ -350,3 +350,7 @@ mod tests;
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "events_lean_tests.rs"]
 mod lean_tests;
+
+#[cfg(test)]
+#[path = "events_read_bench.rs"]
+mod read_bench;
