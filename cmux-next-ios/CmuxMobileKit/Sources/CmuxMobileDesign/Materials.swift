@@ -23,13 +23,13 @@ public struct CmuxMobileGlassStyle: Sendable {
     }
 }
 
-extension ToolbarContent {
-    public func cmuxMobileSharedBackgroundVisibility(hidden: Bool) -> Self {
-        // The shared toolbar background API is unavailable before iOS 26. Keep the
-        // toolbar item itself intact on iOS 18. Newer systems retain SwiftUI's
-        // default shared-background treatment without introducing an unavailable
-        // opaque ToolbarContentBuilder symbol into the iOS 18 binary.
-        self
+@ToolbarContentBuilder
+func cmuxMobileToolbarItem<Content: View>(placement: ToolbarItemPlacement, hidden: Bool, @ViewBuilder content: () -> Content) -> some ToolbarContent {
+    let item = ToolbarItem(placement: placement) { content() }
+    if #available(iOS 26, *) {
+        item.sharedBackgroundVisibility(hidden ? .hidden : .automatic)
+    } else {
+        item
     }
 }
 

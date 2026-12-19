@@ -527,10 +527,9 @@ struct WorkspaceHostBar: ViewModifier {
                         }
                     }
                     if showTitle {
-                        ToolbarItem(placement: .principal) {
+                        cmuxMobileToolbarItem(placement: .principal, hidden: true) {
                             WorkspaceGridTitle(source: source, shown: true)
                         }
-                        .cmuxMobileSharedBackgroundVisibility(hidden: true)
                     }
                     if showsGrid && !source.isSelectingTabs {
                         // The grid's More is the bar's own item, so a pop from the grid morphs it into
