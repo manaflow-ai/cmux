@@ -203,14 +203,14 @@ public final class BrowserChromeView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    public func showFindBar() {
-        let findBar = self.findBar, wasHidden = findBar.isHidden
-        let needsFade = wasHidden || findBarFadingOut || findBar.alphaValue < 1
+    public func showFindBar(text: String? = nil, takeFocus: Bool = true) {
+        let findBar = self.findBar, reopening = shownFindBar == nil
+        let needsFade = reopening || findBar.alphaValue < 1
         findBarGeneration += 1; findBarPresented = true; findBarFadingOut = false
-        if wasHidden { findBar.isHidden = false; findBar.alphaValue = 0 }
+        if findBar.isHidden { findBar.isHidden = false; findBar.alphaValue = 0 }
         if needsFade { Motion.overlays.animate(.fadeIn, in: findBar) { findBar.animator().alphaValue = 1 } }
-        if wasHidden { updateOcclusion() }
-        findBar.focus()
+        if reopening { updateOcclusion() }
+        findBar.open(text: text, takeFocus: takeFocus, reopening: reopening)
     }
 
     public func hideFindBar() {
