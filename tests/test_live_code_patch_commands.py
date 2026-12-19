@@ -73,5 +73,44 @@ class CommandLookupTests(unittest.TestCase):
         self.assertEqual(patch.module_commands(self.log + ".gone", "CmuxNextApp"), (None, None))
 
 
+
+    def test_single_pass_caches_every_module_in_the_log_at_once(self):
+        first = patch.module_commands(self.log, "CmuxNextApp")
+        self.assertIn("LAST", first[0])
+        with open(patch.commands_cache(self.log)) as f:
+            cached = json.load(f)
+        self.assertTrue(cached.get("all_scanned"))
+        self.assertIn("CmuxNextApp", cached["modules"])
+        self.assertIn("CmuxNextCore", cached["modules"])
+        # Asking for a second module does not rescan the log.
+        original_all, original_one = patch.scan_all_commands, patch.scan_commands
+        patch.scan_all_commands = lambda *a: self.fail("rescanned log for second module")
+        patch.scan_commands = lambda *a: self.fail("rescanned log for second module")
+        try:
+            core = patch.module_commands(self.log, "CmuxNextCore")
+            self.assertIn("CORE", core[0])
+            self.assertEqual(patch.module_commands(self.log, "NoSuchModule"), (None, None))
+        finally:
+            patch.scan_all_commands, patch.scan_commands = original_all, original_one
+
+    def test_merge_new_files_adds_new_and_sibling_swift_files_in_module(self):
+        with tempfile.TemporaryDirectory() as d:
+            mod = os.path.join(d, "Packages", "macOS", "CmuxNext", "Sources", "CmuxNextSidebar")
+            os.makedirs(mod)
+            existing = os.path.join(mod, "Row.swift")
+            added = os.path.join(mod, "NewHelper.swift")
+            sibling = os.path.join(mod, "EarlierNew.swift")
+            for f in (existing, added, sibling):
+                with open(f, "w") as fh:
+                    fh.write("// swift\n")
+            files, real, missing = patch.merge_new_files([existing], [existing, added], "CmuxNextSidebar")
+            self.assertEqual(missing, [])
+            self.assertIn(os.path.realpath(added), [os.path.realpath(x) for x in files])
+            self.assertIn(os.path.realpath(sibling), [os.path.realpath(x) for x in files])
+            self.assertIn(added, real)
+            # A genuinely nonexistent path is still reported as missing.
+            _, _, missing2 = patch.merge_new_files([existing], [os.path.join(mod, "DoesNotExist.swift")], "CmuxNextSidebar")
+            self.assertEqual(len(missing2), 1)
+
 if __name__ == "__main__":
     unittest.main()
