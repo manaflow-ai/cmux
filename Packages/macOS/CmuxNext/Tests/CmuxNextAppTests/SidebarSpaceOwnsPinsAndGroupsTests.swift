@@ -571,8 +571,10 @@ import Testing
                 "the move and its update go in one change: applied \(remote.applied), moved \(remote.moved)")
     }
 
-    /// Pinning a mixed selection stamps only the top-level item entering Pinned. A member pinned inside
-    /// its group and an item already in Pinned both retain their owner.
+    /// Pinning a mixed selection stamps every link that Pin takes to the top level of Pinned: one from a list's top
+    /// level and one that is a group's member (Pin takes a link out of its group; only a workspace is pinned inside
+    /// its group). An item already at the top level of Pinned retains its owner. Before, the member took no space
+    /// (row O19 of the drag and pin matrix): the store read "has a parent" as "stays in its group".
     @Test func aPinActionIntoPinnedTakesTheActingSpace() async throws {
         let document = Data("""
         {"revision":"1","sections":[
@@ -594,8 +596,42 @@ import Testing
         let ops = try #require(remote.applied.first)
         #expect(ops.first?["op"] as? String == "pin")
         #expect(ops.first?["items"] as? [String] == ids)
-        #expect(ops.count == 2 && Self.roomUpdate(ops, item: "itm_l") == Self.work)
-        #expect(store.shownRecords.items["itm_member"]?.parent == "itm_g")
+        #expect(ops.count == 3, "\(ops)")
+        #expect(Self.roomUpdate(ops, item: "itm_l") == Self.work, "\(ops)")
+        #expect(Self.roomUpdate(ops, item: "itm_member") == Self.work, "the link taken out of its group took no space: \(ops)")
+        #expect(Self.roomUpdate(ops, item: "itm_prev") == nil, "an item already in Pinned changed its owner: \(ops)")
+    }
+
+    /// Row O19 of the drag and pin matrix: a link that is a group's member, pinned from the Work window, lists in
+    /// Work's Pinned before the daemon echoes the change. It stored no space, so without the pin's `item.update
+    /// {room}` it read as the default space's: it left the window that pinned it and showed in Default's.
+    @Test func aGroupsLinkPinnedFromAWindowStaysInThatWindowsPinned() async throws {
+        let document = Data("""
+        {"revision": "3",
+         "sections": [
+           {"id": "sec_pinned", "kind": {"type": "pinned"}, "region": "top", "order": "a"},
+           {"id": "sec_custom", "kind": {"type": "custom"}, "region": "top", "order": "b", "title": "Links"},
+           {"id": "sec_m_s-local", "kind": {"type": "machine", "session_id": "s-local"}, "order": "c"}
+         ],
+         "items": [
+           {"id": "itm_g", "section": "sec_custom", "order": "a", "body": {"type": "group", "name": "G"}},
+           {"id": "itm_member", "section": "sec_custom", "parent": "itm_g", "order": "a",
+            "body": {"type": "url", "url": "https://member.example"}},
+           {"id": "itm_1", "section": "sec_m_s-local", "order": "a",
+            "body": {"type": "workspace", "ref": {"session_id": "s-local", "workspace_id": "ws-1"}}}
+         ]}
+        """.utf8)
+        let store = try await Self.loadedStore(RecordingRemote(document: document))
+        store.newItemRoom = { Self.work }
+        store.pin(["itm_member"], title: "Pin")
+        #expect(store.shownRecords.items["itm_member"]?.room == Self.work, "\(String(describing: store.shownRecords.items["itm_member"]))")
+        let projection = try #require(store.projection(live: [Self.ref("ws-1")]))
+        func pinned(_ room: String) -> [String] {
+            projection.layout.scopedToWindow(ownedElsewhere: { _ in false }, room: room)
+                .section(SidebarLayoutDocument.pinnedSectionID)?.items.map(\.id.rawValue) ?? []
+        }
+        #expect(pinned(Self.work) == ["itm_member"], "the window that pinned the link lost it: \(pinned(Self.work))")
+        #expect(pinned(Self.home).isEmpty, "\(pinned(Self.home))")
     }
 
     /// Groups do not carry `extra.room`: pinning one outside Pinned and pinning one already in Pinned both use the
