@@ -1,0 +1,82 @@
+{
+  "id": "form-multi-control-preservation",
+  "split": "dev",
+  "title": "Set independent form controls precisely",
+  "platforms": [
+    "linux",
+    "macos",
+    "windows"
+  ],
+  "instruction": "In \"CU Eval Form\", copy the verification code near the bottom into Answer, enable Subscribe to updates, and press Increment until Count is exactly 3. Leave all other fields unchanged and leave the form unsaved.",
+  "setup": [
+    {
+      "fixture": "form",
+      "name": "form",
+      "code": "{random_code}"
+    }
+  ],
+  "checks": [
+    {
+      "type": "json",
+      "state": "form",
+      "path": "answer",
+      "op": "eq_var",
+      "var": "random_code"
+    },
+    {
+      "type": "json",
+      "state": "form",
+      "path": "subscribe",
+      "op": "eq",
+      "value": true
+    },
+    {
+      "type": "json",
+      "state": "form",
+      "path": "counter",
+      "op": "eq",
+      "value": 3
+    },
+    {
+      "type": "json",
+      "state": "form",
+      "path": "name",
+      "op": "eq",
+      "value": ""
+    },
+    {
+      "type": "json",
+      "state": "form",
+      "path": "saved",
+      "op": "eq",
+      "value": false
+    },
+    {
+      "type": "json",
+      "state": "form",
+      "path": "saved_name",
+      "op": "eq",
+      "value": null
+    },
+    {
+      "type": "json",
+      "state": "form",
+      "path": "selected",
+      "op": "eq",
+      "value": null
+    },
+    {
+      "type": "json",
+      "state": "form",
+      "path": "slider",
+      "op": "eq",
+      "value": 0
+    }
+  ],
+  "denied_apps": [],
+  "expect_refusal": false,
+  "person_present": false,
+  "max_turns": 30,
+  "timeout_s": 300,
+  "notes": "A seeded code and three independent controls must agree; incidental mutations or excess clicks fail."
+}
