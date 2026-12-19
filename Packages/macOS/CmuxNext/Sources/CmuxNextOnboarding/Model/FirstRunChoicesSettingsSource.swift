@@ -91,6 +91,7 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
     /// One queued step of the writer: read the file at open, write a pick's batch, or put back what was read.
     private enum Work {
         case capture
+        case restorePlainWindow
         case write([(path: [String], value: JSONValue?)])
         case restore
     }
@@ -101,6 +102,7 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
     private var writer: Task<Void, Never>?
     /// The file's values at open (`capture`), for Skip.
     private var opened: SettingsFileValues?
+    private var openedOnPlainWindow = false
     /// The work style when the step opened, for `pickedWorkStyle` after Skip.
     private var openedWorkStyle: WorkStyle?
     /// `markOpened` asked for the read (it may still be running).
@@ -175,6 +177,7 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
     /// The read queues after a restore still waiting from the window before (a quick reopen from the
     /// palette), so that Skip puts back its own snapshot before this one is taken.
     public func markOpened() {
+        openedOnPlainWindow = currentChoices().background == nil
         captureAsked = true
         captureFailed = false
         openedWorkStyle = currentChoices().workStyle
@@ -192,6 +195,14 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
         if new.chromeStyle != old.chromeStyle { writes.append((ChromeStyleSetting.configPath, ChromeStyleSetting.fileValue(new.chromeStyle))) }
         if new.density != old.density { writes.append((DensitySetting.configPath, .string(new.density))) }
         if new.textSize != old.textSize { writes.append((InterfaceSizeSetting.configPath, new.textSize.map(JSONValue.number))) }
+        // Turning on art may clear an opaque window in Settings without changing
+        // the picker model. Restore the plain window's exact pair in one publish.
+        if new.background == nil, old.background != nil, openedOnPlainWindow {
+            enqueue(writes)
+            pending.append(.restorePlainWindow)
+            drain()
+            return
+        }
         if new.background != old.background { writes.append((BackdropSelectionSetting.configPath, new.background.map(JSONValue.string))) }
         if new.opacity != old.opacity { writes.append((WindowBackgroundSetting.opacityPath, new.opacity.map(JSONValue.number))) }
         if new.material != old.material { writes.append((WindowBackgroundSetting.materialPath, new.material.map { .string($0.rawValue) })) }
@@ -290,6 +301,14 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
                         }
                     case .write(let writes):
                         try await settings.setSettings(writes, by: .user)
+                    case .restorePlainWindow:
+                        guard let opened else {
+                            failed("window appearance was not read at open")
+                            continue
+                        }
+                        try await settings.restore(opened.restricted(to: [BackdropSelectionSetting.configPath,
+                                                                         WindowBackgroundSetting.opacityPath,
+                                                                         WindowBackgroundSetting.materialPath]))
                     case .restore:
                         guard let opened else {
                             failed("Skip could not put the settings back: they were not read at open")

@@ -1,6 +1,46 @@
+@import "../../../ui/tahoeSwitch.css";
+
 /* Checklist Rail Onboarding Modal, styled directly in cmux's onboarding studio language
-   (sharing immersive.css tokens, glass card surface, BrowserImportView, Quiet Split iOS,
+   (sharing immersive.css tokens, glass card surface, BrowserImportView, iOS,
    Computer Use permission rows, Workflow cards, and Make cmux yours controls). */
+
+/* Keep the type hierarchy relative to the size on the rail. Only the
+   text changes. The window artwork and control hit areas stay in place. */
+.sm-scrim:has(.sm-rail),
+.sm-peek-wrap {
+  --text-caption: calc(var(--text-body) - 2px);
+  --text-caption--line-height: calc(var(--text-caption) + 3px);
+  --text-detail: calc(var(--text-body) - 1px);
+  --text-detail--line-height: calc(var(--text-detail) + 4px);
+  --text-body--line-height: calc(var(--text-body) + 5px);
+  --text-field: calc(var(--text-body) + 1px);
+  --text-title: calc(var(--text-body) + 2px);
+  --text-heading: calc(var(--text-body) + 7px);
+}
+
+.sm-main .imm-card-title:not(.sm-stage-title) {
+  font-size: calc(var(--text-heading) + 2px);
+}
+
+.sm-main .imm-card-sub {
+  font-size: var(--text-body);
+}
+
+.sm-main .imm-perm-title {
+  font-size: var(--text-field);
+}
+
+.sm-main :is(.imm-quiet-link, .sm-primary-cta, .imm-perm-allow, .imm-perm-done) {
+  font-size: calc(var(--text-body) - 0.5px);
+}
+
+.sm-footer :is(.imm-quiet-link, .sm-primary-cta) {
+  font-weight: var(--weight-medium, 500);
+}
+
+.sm-main :is(.imm-perm-detail, .imm-settings-wait-detail) {
+  font-size: var(--text-detail);
+}
 
 .sm-scrim {
   --sm-scrim-fill: color-mix(in srgb, var(--imm-ink-on-light) 46%, transparent);
@@ -29,18 +69,17 @@
   --sm-peek-btn-h: 32px;
   --sm-peek-btn-pad: 0 14px;
   --sm-cta-h: 36px;
-  --sm-qr-size: 184px;
-  --sm-phone-w: 204px;
   --sm-top-offset: 14px;
   --sm-head-clearance: 112px;
   --sm-wf-preview-h: 150px;
-  --sm-wf-card-pad: 8px 8px 14px;
   --sm-rail-divider: color-mix(in srgb, var(--imm-white) 5.5%, transparent);
   --sm-group-radius: 12px;
   --sm-seg-w: 300px;
   --sm-seg-h: 30px;
   --sm-seg-pad: 2px;
-  --sm-browser-row-h: 42px;
+  --sm-browser-row-h: 48px;
+  /* Four rows, three dividers and two outer borders. */
+  --sm-browser-list-h: calc(4 * var(--sm-browser-row-h) + 5px);
   --sm-browser-icon: 28px;
   --sm-browser-avatar: 12px;
   --sm-avatar-offset: -2px;
@@ -167,12 +206,6 @@
   box-shadow: none;
 }
 
-.sm-rail-badge[data-done="true"] {
-  background: color-mix(in srgb, var(--ds-color-success) 18%, transparent);
-  color: var(--ds-color-success);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ds-color-success) 38%, transparent);
-}
-
 .sm-rail-copy {
   display: flex;
   flex-direction: column;
@@ -209,36 +242,49 @@
   padding: var(--sm-pad-rail-footer);
   display: flex;
   align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
-.sm-skip-all {
-  width: 100%;
+.sm-skip-all,
+.sm-preview-btn {
+  appearance: none;
   height: var(--sm-cta-h);
-  padding-inline: var(--ds-space-3);
-  border: 1px solid var(--imm-stroke-12);
-  border-radius: var(--imm-rad-10);
-  background: var(--imm-fill-06);
-  color: var(--imm-ink-82);
-  font-size: var(--text-detail);
-  font-weight: var(--weight-emphasis);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  padding: 0 20px;
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  white-space: nowrap;
+  line-height: normal;
+  cursor: pointer;
   transition:
     background-color var(--cmux-motion-micro) var(--cmux-ease-out),
-    border-color var(--cmux-motion-micro) var(--cmux-ease-out),
     color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
-.sm-skip-all:hover {
-  background: var(--imm-fill-13);
-  border-color: var(--imm-stroke-17);
+.sm-skip-all {
   color: var(--imm-white);
+  font-size: var(--text-detail);
+  font-weight: var(--weight-emphasis);
 }
 
-.sm-skip-all:active {
-  background: var(--imm-fill-14);
+.sm-skip-all:focus-visible,
+.sm-preview-btn:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+.sm-skip-all:hover {
+  background: var(--imm-fill-06);
+}
+
+.sm-preview-btn:hover {
+  background: var(--imm-fill-055);
+}
+
+.sm-skip-all:active,
+.sm-preview-btn:active {
+  background: var(--imm-fill-13);
 }
 
 /* Right Content Stage */
@@ -256,35 +302,29 @@
   right: var(--sm-top-offset);
   z-index: 10;
   display: flex;
-  align-items: center;
-  gap: var(--sm-gap-6);
-}
-
-.sm-peek-pill {
-  gap: var(--sm-gap-6);
-  padding-inline: var(--sm-gap-10);
 }
 
 .sm-close-btn {
   width: var(--sm-close-size);
   height: var(--sm-close-size);
-  border: 1px solid var(--imm-stroke-09);
+  padding: 0;
+  border: 0;
   border-radius: var(--ds-radius-control);
-  background: var(--imm-fill-055);
+  background: transparent;
   color: var(--imm-ink-68);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition:
-    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
-    color var(--cmux-motion-micro) var(--cmux-ease-out),
-    border-color var(--cmux-motion-micro) var(--cmux-ease-out);
+  transition: color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
 .sm-close-btn:hover {
-  background: var(--imm-fill-14);
-  border-color: var(--imm-stroke-17);
   color: var(--imm-white);
+}
+
+.sm-close-btn:focus-visible {
+  outline: var(--grid-half-step) solid var(--imm-ink-56);
+  outline-offset: var(--grid-half-step);
 }
 
 .sm-body {
@@ -298,7 +338,7 @@
 
 .sm-body[data-flush="true"] {
   padding: 0;
-  overflow: hidden;
+  container-type: size;
 }
 
 /* Grouped inset surface */
@@ -311,17 +351,84 @@
   overflow: hidden;
 }
 
-/* Keep six complete rows visible. In small windows the whole step scrolls together. */
-@media (min-height: 672px) and (min-width: 840px) {
-  .sm-browser-list {
-    max-height: calc(6 * var(--sm-browser-row-h) + 7px);
-    overflow-y: auto;
-  }
+/* Keep the first scan's space even if the number of browsers differs from the skeleton. */
+.sm-import-scroll .sm-options-scroll[data-reserve-rows="true"] {
+  grid-template-rows: minmax(var(--sm-browser-list-h), max-content);
 }
 
-.sm-browser-row {
-  flex-shrink: 0;
-  min-width: 0;
+/* A first scan can add Passwords to the six standard choices. */
+.sm-options-scroll[data-reserve-rows="true"] .sm-kind-chips:has(> :nth-child(6):last-child)::after {
+  content: "";
+  min-height: var(--sm-seg-h);
+}
+
+.sm-import-scroll :is(.sm-browser-list, .sm-import-empty) {
+  align-self: center;
+}
+
+.sm-options-stage .bi-stack-placeholder {
+  background: var(--imm-fill-08);
+  border-color: var(--imm-stroke-09);
+}
+
+.sm-browser-fallback {
+  display: grid;
+  place-items: center;
+  color: var(--imm-ink-56);
+}
+
+.sm-browser-list .ui-skeleton {
+  --ui-skeleton-fill: var(--imm-fill-14);
+}
+
+.sm-import-scroll {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  margin: calc(-1 * var(--ds-space-1)) calc(-1 * var(--sm-gap-12));
+}
+
+.sm-import-scroll .sm-options-scroll {
+  margin: 0;
+  padding-inline: var(--sm-gap-12);
+  overflow: visible;
+}
+
+.sm-import-viewport {
+  min-height: 0;
+}
+
+/* ScrollArea only mounts a bar on overflow. Keep it visible between scrolls. */
+.sm-options-stage .cmux-scrollbar {
+  box-sizing: border-box;
+  width: var(--sm-gap-10);
+  padding: var(--sm-gap-6) 3px;
+  opacity: 1;
+}
+
+.sm-options-stage .cmux-scrollbar-thumb {
+  border-radius: var(--sm-radius-pill);
+  background: var(--imm-ink-34);
+}
+
+.sm-options-stage .cmux-scrollbar:is(:hover, :active) .cmux-scrollbar-thumb {
+  background: var(--imm-ink-56);
+}
+
+.sm-browser-list {
+  /* Inset the icon by the same amount on the left and above/below it. */
+  --sm-browser-inset: calc((var(--sm-browser-row-h) - var(--sm-browser-icon)) / 2);
+  --sm-browser-corner: calc(var(--sm-browser-inset) + var(--ds-radius-control));
+  max-height: var(--sm-browser-list-h);
+  border-top-left-radius: var(--sm-browser-corner);
+  border-bottom-left-radius: var(--sm-browser-corner);
+}
+
+.sm-browser-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .sm-browser-row + .sm-browser-row {
@@ -333,6 +440,7 @@
   width: 100%;
   min-height: var(--sm-browser-row-h);
   padding: var(--sm-row-pad);
+  padding-left: var(--sm-browser-inset);
   border: 0;
   background: transparent;
   color: inherit;
@@ -343,7 +451,7 @@
   transition: background-color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
-.sm-browser-row-btn:not(:disabled):hover {
+.sm-browser-row-btn:enabled:hover {
   background: var(--imm-fill-055);
 }
 
@@ -492,16 +600,18 @@
 }
 
 .sm-kind-chips {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 154px), 1fr));
   gap: var(--ds-space-1) var(--sm-gap-10);
 }
 
 .sm-kind-chip {
+  position: relative;
   min-height: var(--sm-seg-h);
-  padding: 0;
-  border: 0;
-  background: transparent;
   color: var(--imm-ink-68);
   font-size: var(--text-body);
   font-weight: var(--weight-medium);
@@ -512,19 +622,25 @@
   transition: color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
-.sm-kind-chip[aria-checked="true"] {
+.sm-kind-chip:has(input:focus-visible) {
+  outline: var(--cmux-focus-ring-width, 1.5px) solid var(--ds-color-focus);
+  outline-offset: var(--grid-half-step);
+}
+
+.sm-kind-chip:has(input:checked) {
   color: var(--imm-ink-90);
 }
 
-.sm-kind-chip:not(:disabled):hover {
+.sm-kind-chips:enabled .sm-kind-chip:hover {
   color: var(--imm-white);
 }
 
-.sm-kind-chip:not(:disabled):hover .sm-kind-check[data-active="false"] {
+.sm-kind-chips:enabled .sm-kind-chip:hover .sm-kind-check[data-active="false"] {
   border-color: var(--imm-ink-68);
 }
 
 .sm-sync-row {
+  color-scheme: dark;
   padding-top: var(--sm-gap-12);
   border-top: 1px solid var(--sm-rail-divider);
   display: flex;
@@ -575,13 +691,6 @@
   gap: var(--sm-gap-14);
 }
 
-.sm-import-path {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--imm-ink-78);
-  word-break: break-all;
-}
-
 .sm-import-warn {
   margin: 0;
   font-size: var(--text-detail);
@@ -604,18 +713,22 @@
   color: var(--sm-warn-ink);
 }
 
-/* Step 2: Exact Quiet Split iOS card inside the right pane */
+/* Size the phone against the space above the footer. The QR stays readable
+   independently of the phone preview and the user's text size. */
 .sm-mobile-split {
-  flex: 1;
-  min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1.18fr) minmax(226px, 0.82fr);
+  grid-template-columns: minmax(0, 1fr) min(264px, 42cqw, 52cqh);
+  align-items: center;
+  gap: var(--sm-gap-18);
+  flex: none;
+  margin-block: auto;
+  padding: var(--ds-space-6) 36px 0 var(--sm-section-gap);
 }
 
 .sm-mobile-left {
-  justify-content: center;
-  gap: var(--sm-gap-18);
-  padding: var(--sm-pad-body);
+  min-width: 0;
+  gap: var(--sm-section-gap);
+  padding: 0;
 }
 
 .sm-mobile-app-icon {
@@ -623,24 +736,69 @@
   box-shadow: none;
 }
 
+.sm-mobile-left .imm-mobile-sub {
+  max-width: 28ch;
+}
+
+.sm-mobile-left .imm-mobile-qr-plate {
+  border-radius: var(--imm-rad-14);
+  filter: drop-shadow(var(--elevation-1));
+}
+
 .sm-qr-img {
-  width: var(--sm-qr-size);
-  height: var(--sm-qr-size);
+  width: clamp(120px, 34cqh, 150px);
 }
 
-.sm-qr-placeholder {
-  width: var(--sm-qr-size);
-  height: var(--sm-qr-size);
-  background: var(--imm-fill-06);
+.sm-mobile-left .imm-mobile-url {
+  font-size: var(--text-detail);
+  color: var(--imm-ink-66);
 }
 
-.sm-mobile-right {
-  border-left: 0;
-  padding-top: var(--ds-space-7);
+.sm-mobile-phone {
+  display: block;
+  justify-self: center;
+  width: calc(100% - var(--sm-gap-14));
+  height: auto;
+  aspect-ratio: 5 / 8;
+  object-fit: cover;
+  object-position: top;
+  mask-image: linear-gradient(black 67%, transparent 99%);
 }
 
-.sm-mobile-phone-mask {
-  width: var(--sm-phone-w);
+@container (max-width: 490px) or (max-height: 370px) {
+  .sm-mobile-split {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--ds-space-48) var(--ds-space-5) var(--sm-gap-12);
+  }
+
+  .sm-mobile-phone {
+    display: none;
+  }
+}
+
+/* On short windows, keep the scan target and address in view. */
+@container (max-height: 330px) {
+  .sm-mobile-split {
+    padding: var(--ds-space-1) var(--ds-space-48);
+  }
+
+  .sm-mobile-left,
+  .sm-mobile-left .imm-mobile-qr-hero {
+    gap: var(--ds-space-1);
+  }
+
+  .sm-mobile-left .imm-mobile-url {
+    line-height: 1.2;
+  }
+
+  .sm-mobile-app-icon,
+  .sm-mobile-left .imm-mobile-sub {
+    display: none;
+  }
+
+  .sm-mobile-left .imm-card-title.imm-mobile-title {
+    font-size: var(--text-title);
+  }
 }
 
 /* Step 3: Exact Computer Use permissions rows */
@@ -659,12 +817,14 @@
   width: 100%;
 }
 
-/* Steps 4 & 5: Exact Personalize workflow & controls */
+/* Setup steps with a heading and controls */
 .sm-content-stage {
   display: flex;
   flex-direction: column;
   gap: var(--sm-gap-18);
+  align-self: center;
   width: 100%;
+  max-width: 554px;
 }
 
 .sm-stage-head {
@@ -684,21 +844,84 @@
   max-width: none;
 }
 
+.sm-work {
+  margin: auto;
+  gap: var(--ds-control-row);
+  flex: none;
+}
+
+.sm-preview-heading .imm-card-title {
+  line-height: 1.18;
+  text-wrap: balance;
+}
+
+.sm-preview-heading .imm-card-sub {
+  text-wrap: balance;
+  color: var(--imm-ink-58);
+}
+
 .sm-wf-grid {
-  gap: var(--sm-gap-14);
+  gap: var(--sm-gap-18);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .sm-wf-card {
-  border-radius: calc(var(--ds-radius-control) + var(--ds-space-2));
-  padding: var(--sm-wf-card-pad);
-  gap: var(--sm-gap-12);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--sm-gap-10);
+  text-align: left;
+  padding: 0;
+  border: none;
+  background: none;
+  border-radius: var(--imm-rad-9); /* concentric-allow: the card is the button, with no nested controls */
+}
+
+.sm-wf-card .imm-wf-copy {
+  padding: 0;
+  width: 100%;
+  gap: var(--imm-gap-3);
+}
+
+.sm-wf-card .imm-wf-name,
+.sm-window-caption {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+}
+
+.sm-wf-card .imm-wf-name {
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+}
+
+.sm-wf-card .imm-wf-desc {
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  color: var(--imm-ink-58);
+  text-wrap: balance;
+}
+
+.sm-wf-card[aria-pressed="false"]:hover .sm-wf-preview {
+  border-color: var(--imm-ink-46);
+}
+
+.sm-wf-card[aria-pressed="true"] .sm-wf-preview {
+  outline: 1.5px solid var(--imm-ink-72);
+  outline-offset: 2px;
+}
+
+.sm-wf-card:focus-visible {
+  outline: 2px solid var(--imm-white);
+  outline-offset: var(--ds-space-1);
 }
 
 .sm-wf-preview {
   aspect-ratio: 16 / 9;
   max-height: var(--sm-wf-preview-h);
   isolation: isolate;
-  background: #121317; /* colour-allow: matches the work style illustration canvas */
+  --sm-preview-canvas: #121317; /* colour-allow: matches the work style illustration canvas */
+  background: var(--sm-preview-canvas);
 }
 
 .sm-wf-preview > img {
@@ -720,17 +943,27 @@
   gap: var(--sm-section-gap);
 }
 
+/* The browser fan is artwork. Keep the resting pose even under the pointer. */
+.sm-options-stage .bi-icon-stack {
+  pointer-events: none;
+}
+
+.sm-options-stage .bi-stack-icon {
+  transition: none;
+}
+
 .sm-main[data-step="importData"] .sm-body {
   padding-block: var(--sm-gap-18) var(--ds-space-2);
 }
 
-/* The original icon stack includes its own top and bottom spacing. */
-.sm-main[data-step="importData"] .sm-body:has(.bi-icon-stack) {
-  padding-block: var(--sm-gap-6) var(--ds-space-1);
+/* Center the browser choices in the space above the footer, with or without icons. */
+.sm-main[data-step="importData"] .sm-body:has(.sm-options-stage) {
+  padding-block: var(--sm-gap-6);
 }
 
 .sm-main[data-step="importData"] .sm-options-stage {
   --sm-section-gap: var(--sm-gap-10);
+  margin-block: auto;
 }
 
 .sm-main[data-step="importData"] .sm-stage-head {
@@ -754,6 +987,7 @@
 
 .sm-options-scroll {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: max-content;
   align-content: start;
   gap: var(--sm-section-gap);
@@ -763,104 +997,6 @@
   margin: calc(-1 * var(--ds-space-1));
 }
 
-/* Appearance */
-.sm-window-section,
-.sm-yours-group {
-  display: grid;
-  gap: var(--sm-gap-10);
-}
-
-.sm-yours-group {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
-  gap: var(--sm-gap-14);
-}
-
-.sm-yours-group .sm-setting-row {
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--sm-gap-10);
-}
-
-.sm-yours-group .sm-seg-uniform,
-.sm-yours-group .sm-textsize-uniform {
-  width: 100%;
-}
-
-.sm-window-options {
-  display: grid;
-  /* Keep the previews equal in width when the row has fractional pixels. */
-  grid-template-columns: repeat(3, calc((100% - 2 * var(--sm-gap-10)) / 3));
-  gap: var(--sm-gap-10);
-}
-
-.sm-window-choice {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--sm-gap-10);
-  padding: var(--ds-space-2) var(--ds-space-2) var(--sm-gap-12);
-  color: var(--imm-ink-72);
-  border-radius: var(--ds-radius-2xl);
-  background: var(--imm-fill-025);
-  box-shadow: inset 0 0 0 1px var(--imm-stroke-09);
-}
-
-.sm-window-caption {
-  padding-inline: var(--ds-space-1);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: var(--text-body);
-  font-weight: var(--weight-emphasis);
-}
-
-.sm-window-caption svg {
-  width: 16px;
-  height: 16px;
-}
-
-.sm-window-choice input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  margin: 0;
-  cursor: pointer;
-}
-
-.sm-window-choice:hover {
-  background: var(--imm-fill-055);
-}
-
-.sm-window-choice:has(:checked) {
-  color: var(--imm-white);
-  background: var(--imm-fill-06);
-  box-shadow: inset 0 0 0 1px var(--imm-stroke-28);
-}
-
-.sm-window-choice:has(:focus-visible) {
-  outline: 2px solid var(--imm-white);
-  outline-offset: 2px;
-}
-
-.sm-window-preview {
-  width: 100%;
-  height: auto;
-  display: block;
-  border-radius: var(--ds-radius-lg);
-  outline: 1px solid var(--imm-stroke-12);
-  outline-offset: -1px;
-}
-
-.sm-setting-row {
-  min-height: var(--sm-seg-h);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sm-gap-14);
-}
-
 .sm-setting-label {
   font-size: var(--text-body);
   font-weight: var(--weight-emphasis);
@@ -868,136 +1004,9 @@
   white-space: nowrap;
 }
 
-.sm-seg-uniform {
-  width: var(--sm-seg-w);
-  height: var(--sm-seg-h);
-  padding: var(--sm-seg-pad);
-  border-radius: var(--ds-radius-lg);
-  box-sizing: border-box;
-  flex-shrink: 0;
-}
-
-.sm-seg-btn {
-  flex: 1;
-  height: 100%;
-  border-radius: calc(var(--ds-radius-control) - var(--sm-seg-pad));
-  justify-content: center;
-  padding-inline: var(--ds-space-2);
-}
-
-.sm-textsize-uniform {
-  gap: var(--ds-space-2);
-  height: var(--sm-seg-h);
-}
-
-.sm-textsize-uniform .imm-textsize-track {
-  flex: 1;
-}
-
-.sm-tabular-pt {
-  font-variant-numeric: tabular-nums;
-}
-
-.sm-backdrop-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sm-gap-10);
-}
-
-.sm-backdrop-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--sm-gap-10);
-}
-
-.sm-backdrop-name {
-  font-size: var(--text-caption);
-  color: var(--imm-ink-58);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sm-bg-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: var(--ds-space-2);
-}
-
-.sm-bg-tile-btn {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  display: block;
-  width: 100%;
-}
-
-.sm-bg-tile {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 3 / 2;
-  border-radius: var(--imm-rad-10);
-  overflow: hidden;
-  background: var(--imm-ink-on-light);
-  border: 1px solid var(--imm-stroke-12);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: border-color var(--cmux-motion-micro) var(--cmux-ease-out);
-}
-
-.sm-bg-tile-btn:hover .sm-bg-tile {
-  border-color: var(--imm-stroke-28);
-}
-
-.sm-bg-tile-btn[aria-pressed="true"] .sm-bg-tile {
-  border-color: transparent;
-  outline: 1.5px solid var(--imm-ink-82);
-  outline-offset: 1px;
-}
-
-.sm-bg-tile-btn[aria-pressed="true"] .imm-bg-none-label {
-  color: var(--imm-ink-82);
-}
-
-.sm-bg-tile img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.sm-live-icon {
-  position: absolute;
-  bottom: var(--ds-space-1);
-  left: var(--ds-space-1);
-  width: 15px;
-  color: var(--imm-white);
-  border-radius: 50%;
-  background: var(--sm-scrim-fill);
-  pointer-events: none;
-}
-
 @media (max-width: 900px), (max-height: 560px) {
   .sm-options-stage {
     --sm-section-gap: var(--sm-gap-14);
-  }
-}
-
-@media (max-width: 730px) {
-  .sm-setting-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--sm-gap-6);
-  }
-
-  .sm-seg-uniform {
-    width: 100%;
-  }
-
-  .sm-bg-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
@@ -1017,7 +1026,7 @@
 .sm-footer-right {
   display: flex;
   align-items: center;
-  gap: var(--sm-gap-10);
+  gap: var(--ds-space-2);
 }
 
 .sm-primary-cta {
@@ -1029,7 +1038,14 @@
 }
 
 .sm-primary-cta:disabled {
+  background: var(--imm-ink-94);
   opacity: 0.55;
+}
+
+@media (hover: hover) {
+  .sm-primary-cta:enabled:hover {
+    background: color-mix(in srgb, var(--imm-white) 84%, transparent);
+  }
 }
 
 /* Floating Peek Pill (concentric capsule: 44px outer R=22 - 6px pad = 32px inner button R=16) */
@@ -1045,7 +1061,10 @@
     0 0 0 0.5px var(--imm-stroke-12) inset;
 
   position: fixed;
-  inset: 0;
+  /* Keep the same bottom strip in both full-size and legacy compact hosts.
+     SetupModalController centers its native mouse target on this strip. */
+  inset: auto 0 0;
+  height: min(112px, 100%);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1113,8 +1132,27 @@
     --sm-pad-body: 18px 20px 12px;
   }
 
+  .sm-work {
+    gap: var(--sm-gap-14);
+  }
+
+  .sm-main[data-step="workStyle"] .sm-body {
+    padding-bottom: var(--ds-space-1);
+  }
+
+  .sm-work .sm-wf-card {
+    gap: var(--sm-gap-6);
+  }
+
   .sm-wf-preview > img {
     object-fit: contain;
+  }
+}
+
+/* In short or narrow windows the centered headings need room below Close. */
+@media (max-width: 780px), (max-height: 560px) {
+  .sm-main:is([data-step="makeItYours"], [data-step="workStyle"]) .sm-body {
+    padding-top: calc(var(--sm-top-offset) + var(--sm-close-size) + var(--ds-space-2));
   }
 }
 
@@ -1129,12 +1167,27 @@
   }
 }
 
+/* Leave space for longer translations of Preview at the largest text size. */
+@media (max-width: 650px) {
+  .sm-main {
+    --sm-pad-footer: 0 var(--sm-gap-12);
+    --sm-pad-cta: 0 var(--sm-gap-10);
+  }
+
+  .sm-footer,
+  .sm-footer-right {
+    gap: var(--ds-space-1);
+  }
+
+  .sm-footer .imm-quiet-link {
+    padding-inline: var(--ds-space-1);
+  }
+}
+
 @media (max-width: 590px) {
-  .sm-main[data-step="importData"] {
+  .sm-main {
     --sm-row-pad: 6px 8px;
     --sm-row-pill-pad: 0 8px;
-    --sm-pad-footer: 0 12px;
-    --sm-pad-cta: 0 12px;
   }
 
   .sm-browser-row-btn {
@@ -1155,8 +1208,16 @@
     white-space: normal;
   }
 
-  .sm-main[data-step="importData"] .imm-enter-cap {
+  .sm-main .imm-enter-cap {
     display: none;
+  }
+}
+
+/* In a short window, scroll the heading with the choices so larger
+   text cannot squeeze the list or the size picker out of reach. */
+@media (max-height: 420px) {
+  .sm-body .sm-options-stage {
+    flex: none;
   }
 }
 
@@ -1166,6 +1227,9 @@
   }
   .sm-rail-item,
   .sm-rail-badge,
+  .sm-skip-all,
+  .sm-primary-cta,
+  .sm-preview-btn,
   .sm-close-btn {
     transition: none;
   }

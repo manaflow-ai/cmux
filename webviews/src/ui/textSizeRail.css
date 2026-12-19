@@ -1,0 +1,123 @@
+.ui-size-rail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--ds-space-2);
+  width: 260px;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--size-ink, inherit);
+}
+.ui-size-rail[data-stacked] {
+  width: 100%;
+  row-gap: var(--ds-space-2);
+}
+.ui-size-rail[data-stacked] .ui-size-rail-controls {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.ui-size-rail-label {
+  font-weight: var(--weight-emphasis);
+}
+.ui-size-rail-controls,
+.ui-size-rail-track {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: var(--ds-control-primary);
+  user-select: none;
+}
+.ui-size-rail-end {
+  flex: 0 0 var(--ds-space-5);
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: var(--ds-radius-sm);
+  color: inherit;
+  font: var(--weight-emphasis) var(--text-caption)/1 var(--font-ui);
+  cursor: pointer;
+}
+.ui-size-rail-end:last-child {
+  font-size: var(--text-title);
+}
+.ui-size-rail-end:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+.ui-size-rail-end:enabled:hover {
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+.ui-size-rail-track {
+  position: relative;
+  flex: 1;
+  touch-action: none;
+}
+.ui-size-rail-track::before {
+  content: "";
+  position: absolute;
+  inset-inline: calc(50% / 11);
+  height: var(--grid-half-step);
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+.ui-size-rail-stop {
+  position: relative;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  height: 100%;
+}
+.ui-size-rail-stop input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.ui-size-rail-stop span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 40%, var(--size-surface, transparent));
+  pointer-events: none;
+}
+.ui-size-rail-stop:nth-child(even):not(:hover, :focus-within) span {
+  visibility: hidden;
+}
+.ui-size-rail-stop:has(:enabled:not(:checked)):hover span {
+  background: currentColor;
+}
+.ui-size-rail-thumb {
+  position: absolute;
+  transform: translateX(-50%);
+  width: var(--ds-space-3);
+  height: var(--ds-space-3);
+  border-radius: 50%;
+  pointer-events: none;
+  background: currentColor;
+  box-shadow: 0 0 0 1px var(--size-surface);
+}
+.ui-size-rail-end:focus-visible,
+.ui-size-rail-track:has(:focus-visible:checked) .ui-size-rail-thumb,
+.ui-size-rail-stop:has(:focus-visible:not(:checked)) span {
+  outline: 2px solid var(--size-focus, currentColor);
+  outline-offset: 2px;
+}
+.ui-size-rail-track[aria-disabled="true"] {
+  opacity: 0.5;
+}
+.ui-size-rail-stop input:disabled {
+  cursor: default;
+}
+.ui-size-rail-value {
+  min-width: 44px;
+  text-align: right;
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  color: var(--size-muted);
+  font-weight: var(--weight-regular);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

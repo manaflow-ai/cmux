@@ -378,13 +378,6 @@
   stroke-width: 1.5;
 }
 
-/* Switches at Aside's size (Lucas 2026-11-12: "a bit bigger/fatter"): 20 px tall, 36 wide, so the
-   knob is 16 px, the slider knob's size, instead of the small switch's 12. */
-:root[data-settings-look="refined"] .settings .ui-switch {
-  --ui-switch-h: var(--ds-control-icon);
-  --ui-switch-w: calc(var(--ds-control-icon) * 1.8);
-}
-
 /* The glass cards (Chief) are their group's container already: match the standard card fill, border,
    and radius so they inherit the same surface as every other Settings card while keeping opaque
    fallbacks under Reduce Transparency. */
@@ -564,7 +557,6 @@
   /* Motion easings (durations use shared --cmux-motion-* tokens) */
   --look-ease: ease;
   --look-ease-out: ease-out;
-  --look-ease-switch: cubic-bezier(0.2, 0.85, 0.25, 1);
   --look-ease-thumb: cubic-bezier(0.2, 0.8, 0.2, 1);
   --look-ease-spring: cubic-bezier(0.23, 1, 0.32, 1);
   --look-ease-radio: cubic-bezier(0.2, 0.9, 0.3, 1.15);
@@ -625,12 +617,7 @@
   --look-radius-10: 10px;
   --look-radius-14: 14px;
   /* Measured colors, borders, and shadows */
-  --look-bg-1: light-dark(#d7d8df, color-mix(in srgb, var(--polish-ink) 14%, var(--polish-base))); /* colour-allow: refined settings look palette */
-  --look-shadow-2: inset 0 0 0 1px light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1)); /* colour-allow: refined settings look palette */
   --look-bg-3: light-dark(#ffffff, #d6d7dd); /* colour-allow: refined settings look palette */
-  --look-bg-4: hsl(212.3 96.7% 52.2%); /* colour-allow: refined settings look palette */
-  --look-shadow-5: inset 0 1px 0 rgba(255, 255, 255, 0.16); /* colour-allow: refined settings look palette */
-  --look-bg-6: #dfebff; /* colour-allow: refined settings look palette */
   --look-shadow-7: 0 1px 4px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.22)), inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.06)); /* colour-allow: refined settings look palette */
   --look-filter-8: drop-shadow(0 2px 6px light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.36))); /* colour-allow: refined settings look palette */
   --look-shadow-9: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 3px rgba(0, 0, 0, 0.3); /* colour-allow: refined settings look palette */
@@ -651,7 +638,6 @@
   --look-shadow-24: inset 0 1px 0 rgba(255, 255, 255, 0.28); /* colour-allow: refined settings look palette */
   --look-shadow-25: 0 0 0 2px var(--accent-soft), 0 2px 6px rgba(0, 0, 0, 0.3); /* colour-allow: refined settings look palette */
   --look-bg-26: #ffffff; /* colour-allow: refined settings look palette */
-  --look-shadow-27: 0 0 0 2px var(--accent), 0 2px 5px rgba(0, 0, 0, 0.35); /* colour-allow: refined settings look palette */
   --look-shadow-28: 0 0 0 1px light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.09)), 0 1px 2px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.24)); /* colour-allow: refined settings look palette */
   --look-outline-29: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1)); /* colour-allow: refined settings look palette */
   --look-outline-30: light-dark(rgba(0, 0, 0, 0.28), rgba(255, 255, 255, 0.34)); /* colour-allow: refined settings look palette */
@@ -758,10 +744,6 @@
     inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0.045)),
     0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.32));
   --look-control-shadow-hover: var(--look-control-shadow);
-  --look-thumb-shadow:
-    0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.25)),
-    0 1px 3px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.45)),
-    0 2px 6px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.22));
 }
 
 :root[data-settings-look="refined"]:is([data-borders="none"], [data-cmux-borders="none"]) {
@@ -1243,76 +1225,6 @@
 
 :root[data-settings-look="refined"] .ui-popup.ui-select-popup[data-item-aligned][data-pointer-left] .ui-menu-item[data-highlighted] {
   background: transparent;
-}
-
-/* macOS Tahoe pill toggle switch (measured: 44x20 track, 26x16 pill thumb, 2px inset, hsl(212.3 96.7% 52.2%) / #dfebff).
-   The on track and knob are the shared switch's fade-in layers (ui/controls.css: ::before, ::after), so
-   the toggle stays one composited motion; only their colours are the look's. */
-:root[data-settings-look="refined"] .settings .ui-switch {
-  --ui-switch-w: 44px;
-  --ui-switch-h: 20px;
-  --ui-switch-inset: 2px;
-  --ui-switch-duration: var(--cmux-motion-standard);
-  --ui-switch-ease: var(--look-ease-switch);
-  border-radius: var(--ds-radius-full, 999px);
-  background: var(--look-bg-1);
-  box-shadow: var(--look-shadow-2);
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch::before {
-  background: var(--look-bg-4);
-  box-shadow: var(--look-shadow-5);
-}
-
-/* An off switch shows a light knob on a grey track, as the system switch and Aside's do; the dark
-   surface knob sank into the track. The on knob is the look's pale blue (its ::after). */
-:root[data-settings-look="refined"] .settings .ui-switch .ui-switch-thumb {
-  width: 26px;
-  height: var(--look-px-16);
-  border-radius: var(--ds-radius-full, 999px);
-  background: light-dark(var(--polish-base), color-mix(in srgb, var(--polish-ink) 90%, var(--polish-base)));
-  box-shadow: var(--look-thumb-shadow);
-  transition:
-    translate var(--ui-switch-duration) var(--ui-switch-ease),
-    scale var(--ui-switch-duration) var(--ui-switch-ease);
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch .ui-switch-thumb::after {
-  background: var(--look-bg-6);
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch[data-checked] .ui-switch-thumb {
-  translate: 14px 0;
-}
-
-/* The Tahoe thumb elongates while pressed, from 26 to 28 px strictly inward, its outer edge pinned
-   (the left one off, the right one on; Lucas, #74274): a scale with a 1 px shift toward the middle,
-   not a width or an inset, so the press stays on the compositor too. */
-:root[data-settings-look="refined"] .settings .ui-switch:active .ui-switch-thumb {
-  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
-  translate: 1px 0;
-  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
-  scale: calc(28 / 26) 1;
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch[data-checked]:active .ui-switch-thumb {
-  /* pressed-state: allow Tahoe switch thumb shifts to stay inset while elongated */
-  translate: 13px 0;
-}
-
-/* Right to left the thumb starts at the right, so it slides and shifts the other way. */
-:root[data-settings-look="refined"] .settings .ui-switch:dir(rtl)[data-checked] .ui-switch-thumb {
-  translate: -14px 0;
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch:dir(rtl):active .ui-switch-thumb {
-  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
-  translate: -1px 0;
-}
-
-:root[data-settings-look="refined"] .settings .ui-switch:dir(rtl)[data-checked]:active .ui-switch-thumb {
-  /* pressed-state: allow Tahoe switch thumb shifts to stay inset while elongated */
-  translate: -13px 0;
 }
 
 /* Refined sliders closer to the Lab (4px track, 15px crisp elevated thumb) */
@@ -1864,97 +1776,11 @@
   pointer-events: none;
 }
 
-:root[data-settings-look="refined"] .settings .crafted-step-rail {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--look-px-10);
-}
-
-:root[data-settings-look="refined"] .settings .crafted-step-anchor {
-  font-weight: var(--look-weight-medium);
-  line-height: 1;
-  user-select: none;
-}
-
-:root[data-settings-look="refined"] .settings .crafted-step-anchor-sm {
-  font-size: var(--text-caption);
-  color: var(--polish-muted);
-}
-
-:root[data-settings-look="refined"] .settings .crafted-step-anchor-lg {
-  font-size: var(--text-title);
-  color: var(--polish-ink);
-}
-
-:root[data-settings-look="refined"] .settings .crafted-step-track {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 172px;
-  height: 28px;
-}
-
-:root[data-settings-look="refined"] .settings .crafted-step-track::before {
-  content: "";
-  position: absolute;
-  left: var(--look-px-6);
-  right: var(--look-px-6);
-  top: 50%;
-  height: var(--grid-half-step);
-  transform: translateY(-50%);
-  border-radius: var(--ds-radius-full, 999px);
-  background: color-mix(in srgb, var(--polish-ink) 18%, transparent);
-}
-
-:root[data-settings-look="refined"] .settings .crafted-step-stop {
-  position: relative;
-  z-index: var(--layer-raised);
-  width: 16px;
-  height: var(--look-px-16);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-:root[data-settings-look="refined"] .settings .crafted-step-stop::before {
-  content: "";
-  position: absolute;
-  inset: -8px var(--look-neg-6);
-}
-
-:root[data-settings-look="refined"] .settings .crafted-step-dot {
-  width: 6px;
-  height: var(--look-px-6);
-  border-radius: var(--ds-radius-full, 999px);
-  background: color-mix(in srgb, var(--polish-ink) 36%, var(--look-card-fill));
-  transition:
-    transform var(--cmux-motion-micro) var(--look-ease-out),
-    width var(--cmux-motion-micro) var(--look-ease-out),
-    height var(--cmux-motion-micro) var(--look-ease-out),
-    background-color var(--cmux-motion-micro) var(--look-ease-out),
-    box-shadow var(--cmux-motion-micro) var(--look-ease-out);
-}
-
-:root[data-settings-look="refined"] .settings .crafted-step-stop[data-on] .crafted-step-dot {
-  width: 14px;
-  height: var(--look-px-14);
-  background: var(--look-bg-26);
-  box-shadow:
-    var(--look-shadow-27);
-}
-
-:root[data-settings-look="refined"] .settings .crafted-step-stop:has(.crafted-sr-radio:focus-visible) .crafted-step-dot {
-  outline: 2px solid var(--polish-focus);
-  outline-offset: 2px;
-}
-
-:root[data-settings-look="refined"] .settings .crafted-step-readout {
-  min-width: 44px;
-  text-align: right;
-  font-size: var(--text-detail);
-  color: var(--polish-muted);
-  font-variant-numeric: tabular-nums;
+:root[data-settings-look="refined"] .settings .ui-size-rail {
+  --size-ink: var(--polish-ink);
+  --size-muted: var(--polish-muted);
+  --size-focus: var(--polish-focus);
+  --size-surface: var(--look-card-fill);
 }
 
 :root[data-settings-look="refined"] .settings .crafted-seg {
@@ -2856,7 +2682,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   :root[data-settings-look="refined"] :is(
-    .crafted-step-dot,
     .crafted-seg-item,
     .bg-shelf-frame,
     .bg-pop-thumb,
