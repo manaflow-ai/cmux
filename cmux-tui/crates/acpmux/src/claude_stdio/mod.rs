@@ -387,7 +387,7 @@ mod unchosen;
 pub use unchosen::{unchosen_mode, unchosen_mode_given};
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests;
-pub(crate) mod usage_limits;
+mod usage_limits;
 #[cfg(all(test, acpmux_tests_rest))]
 mod usage_limits_tests;
 #[cfg(all(test, acpmux_tests_rest))]

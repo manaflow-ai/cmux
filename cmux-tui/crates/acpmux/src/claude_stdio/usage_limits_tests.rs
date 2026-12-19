@@ -177,23 +177,6 @@ fn only_a_used_up_window_is_a_limit_reached() {
     assert!(!usage_limit_reached(Some(&resets), 2_000));
 }
 
-#[test]
-fn model_windows_do_not_block_workflow_recovery() {
-    for id in ["weekly_fable", "weekly_opus", "weekly_sonnet"] {
-        let full = json!({"windows": [{"id": id, "usedPercent": 100.0, "resetsAt": 2_000}]});
-        assert!(!usage_limit_reached(Some(&full), 1_999), "{id}");
-    }
-    for id in ["primary", "secondary", "60m"] {
-        let full = json!({"windows": [{"id": id, "usedPercent": 100.0}]});
-        assert!(usage_limit_reached(Some(&full), 1_999), "{id}");
-    }
-    let account_and_model = json!({"windows": [
-        {"id": "weekly_fable", "usedPercent": 100.0, "resetsAt": 2_000},
-        {"id": "weekly", "usedPercent": 100.0, "resetsAt": 2_000},
-    ]});
-    assert!(usage_limit_reached(Some(&account_and_model), 1_999));
-}
-
 /// Claude Code retrying a refused model call (`api_retry`, 2.1.332) says so as `modelRetry`, so
 /// the turn's activity names it (`hub/activity.rs`) instead of a silent running turn.
 #[tokio::test]

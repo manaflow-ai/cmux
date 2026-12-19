@@ -101,17 +101,12 @@ pub fn merge_usage_limits(saved: Option<&Value>, newer: &Value) -> Value {
     merged
 }
 
-/// A model's own weekly allowance cannot put a different model on hold.
-/// Keep all account-wide windows, including Codex's duration and slot ids.
-pub(crate) fn account_window_exhausted(window: &Value) -> bool {
-    !window.get("id").and_then(Value::as_str).is_some_and(|id| id.starts_with("weekly_"))
-        && window.get("usedPercent").and_then(Value::as_f64).is_some_and(|u| u >= 100.0)
-}
-
-/// Whether an exhausted account window has yet to reset.
+/// Whether saved `usageLimits` (Claude's or Codex's) say a window is used up at `now_secs`: one
+/// at 100% whose reset time, if reported, has not passed. Reported limits alone are not a limit
+/// reached; every Claude Code chat reports them.
 pub fn usage_limit_reached(limits: Option<&Value>, now_secs: i64) -> bool {
     limits.and_then(|l| l.get("windows")).and_then(Value::as_array).into_iter().flatten().any(|w| {
-        account_window_exhausted(w)
+        w.get("usedPercent").and_then(Value::as_f64).is_some_and(|u| u >= 100.0)
             && w.get("resetsAt").and_then(Value::as_i64).is_none_or(|at| at > now_secs)
     })
 }
