@@ -99,6 +99,12 @@ fn bounded_shot(binary: &std::ffi::OsStr, args: &[&str], out: &Path, app: Option
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return false };
     let mut command = tokio::process::Command::new(binary);
     if let Some(app) = app {
+        for &key in crate::config::chief_builtins::cloud::LAUNCHER_KEYS
+            .iter()
+            .chain(crate::config::chief_builtins::ROUTE_KEYS)
+        {
+            command.env_remove(key);
+        }
         command.arg("--app-socket").arg(app).env("CMUX_SOCKET_PATH", app);
     } else if let Some(socket) = std::env::var_os("HOME")
         .filter(|h| !h.is_empty())

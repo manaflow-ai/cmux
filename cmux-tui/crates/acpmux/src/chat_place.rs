@@ -123,8 +123,8 @@ pub async fn move_now(session: &str, to: Place) -> Value {
     let words = move_words(session, to);
     let cli = crate::login_env::cmux_cli_or(crate::tool_env::var("CMUX_BIN"));
     let mut command = tokio::process::Command::new(cli);
+    crate::tool_env::child(&mut command);
     command
-        .envs(crate::tool_env::scoped())
         .args(crate::tool_env::chief_move_args(&words))
         .kill_on_drop(true)
         .stdin(std::process::Stdio::null());

@@ -276,7 +276,8 @@ async fn machine_start(args: &Value) -> Value {
     };
     let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var("CMUX_BIN"));
     let mut command = cmux_process::Command::new(cmux);
-    command.args(crate::tool_env::chief_app_args()).args(&argv).envs(crate::tool_env::scoped());
+    command.args(crate::tool_env::chief_app_args()).args(&argv);
+    crate::tool_env::bounded_child(&mut command);
     match run_bounded(command, "cmux", &argv, None, CLI_WAIT).await {
         Ok(out) => {
             let record = serde_json::from_str::<Value>(out.trim()).unwrap_or(json!({}));
@@ -327,7 +328,7 @@ async fn run_cli(
     // The chat's env, caller token included, as its own shell's `acpmux` would have: in the
     // daemon's gateway it is the request's scope, which a child does not inherit.
     let mut command = me.process_command(argv);
-    command.envs(crate::tool_env::scoped());
+    crate::tool_env::bounded_child(&mut command);
     // In the chat's folder, as its own shell's `acpmux` runs: in the daemon's gateway the
     // process folder is the daemon's state directory, which a `new` with no folder took as its
     // own (sessions in `~/.acpmux`, a trust card for it).

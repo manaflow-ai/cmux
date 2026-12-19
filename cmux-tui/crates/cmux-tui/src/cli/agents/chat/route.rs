@@ -148,7 +148,7 @@ impl ChatRoute {
 }
 
 /// One socket can be named two ways (`/tmp` and `/private/tmp`, a relative path).
-fn same_socket(left: &Path, right: &Path) -> bool {
+pub(in crate::cli) fn same_socket(left: &Path, right: &Path) -> bool {
     left == right
         || matches!(
             (std::fs::canonicalize(left), std::fs::canonicalize(right)),

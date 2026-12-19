@@ -87,6 +87,8 @@ async fn a_chief_route_survives_a_standalone_hosted_gateway() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let cmux = root.join("cmux");
+    std::fs::create_dir_all(root.join("tui")).unwrap();
+    std::fs::write(root.join("tui/build-space"), "dev:owned").unwrap();
     crate::test_exec::write_executable(
         &cmux,
         r#"#!/bin/sh
@@ -94,7 +96,9 @@ async fn a_chief_route_survives_a_standalone_hosted_gateway() {
 [ "$CMUX_SOCKET_PATH" = "/owned/state/app.sock" ] || exit 9
 [ "$CMUX_TUI_SOCKET" = "/owned/daemon.sock" ] || exit 10
 [ "$CMUX_CHIEF_OWNER_SOCKET" = "/owned/optchat/owner.sock" ] || exit 12
-[ "$CMUX_CHIEF_HOME" = "/owned" ] || exit 13
+[ "$CMUX_CHIEF_HOME" = "$(dirname "$0")" ] || exit 13
+[ "$CMUX_BUILD_SPACE" = "dev:owned" ] || exit 14
+[ -z "$CMUX_CLOUD_ACCESS_TOKEN$CMUX_VM_API_KEY$CMUX_CLOUD_V2_TOKEN$CMUX_TOKEN" ] || exit 15
 [ "$CMUX_TAG" = "" ] && [ "$CMUX_BUNDLE_ID" = "" ] || exit 11
 printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","expires_in":540,"api_origin":"https://cmux-api-development.debussy.workers.dev"}'
 "#,
@@ -116,7 +120,7 @@ printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","
     let route = std::collections::BTreeMap::from([
         (crate::config::chief_builtins::APP_ROUTE.to_owned(), "1".to_owned()),
         ("CMUX_BIN".into(), "/wrong/cli".into()),
-        ("CMUX_CHIEF_HOME".into(), "/owned".into()),
+        ("CMUX_CHIEF_HOME".into(), root.display().to_string()),
         ("CMUX_CHIEF_OWNER_SOCKET".into(), "/owned/optchat/owner.sock".into()),
         ("CMUX_SOCKET_PATH".into(), "/owned/state/app.sock".into()),
         ("CMUX_TUI_SOCKET".into(), "/owned/daemon.sock".into()),

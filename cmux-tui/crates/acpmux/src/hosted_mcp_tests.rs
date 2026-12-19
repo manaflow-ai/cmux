@@ -449,3 +449,29 @@ fn a_chief_route_without_a_record_must_be_a_known_shared_home() {
         assert_eq!(app.space().unwrap().unwrap().as_str(), "dev:verified");
     }
 }
+
+#[tokio::test]
+async fn a_chief_gateway_rechecks_its_owner_before_returning_a_cached_token() {
+    let root = tempfile::tempdir().unwrap();
+    let record = root.path().join("tui/build-space");
+    std::fs::create_dir(root.path().join("tui")).unwrap();
+    std::fs::write(&record, "dev:desk").unwrap();
+    let cli = script(
+        root.path(),
+        r#"printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","expires_in":540,"api_origin":"https://cmux-api-development.debussy.workers.dev"}'"#,
+    );
+    let env = std::collections::HashMap::from([
+        ("CMUX_BIN".into(), cli.to_string_lossy().into_owned()),
+        ("CMUX_CHIEF_HOME".into(), root.path().display().to_string()),
+        ("CMUX_SOCKET_PATH".into(), "/owned/control.sock".into()),
+        ("CMUX_CHIEF_OWNER_SOCKET".into(), "/owned/optchat/owner.sock".into()),
+    ]);
+    crate::tool_env::scope(env, async {
+        let mut bridge = Bridge::from_env().unwrap();
+        bridge.token(false).await.unwrap();
+        std::fs::write(&record, "dev:other").unwrap();
+        assert!(bridge.token(false).await.is_err(), "old token across a handoff");
+        assert!(bridge.token(true).await.is_err(), "mint crossed spaces");
+    })
+    .await;
+}

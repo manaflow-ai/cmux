@@ -6,6 +6,21 @@ use std::path::{Path, PathBuf};
 pub(crate) const LAUNCHER_KEYS: &[&str] = &[
     cmux_build_space::ENV,
     cmux_build_space::MOBILE_ENV,
+    // The CLI's direct Cloud and VM routes predate the v2 bridge.
+    // A socket pin alone cannot override those environment credentials.
+    "CMUX_CLOUD_ACCESS_TOKEN",
+    "CMUX_ACCESS_TOKEN",
+    "CMUX_API_TOKEN",
+    "CMUX_TOKEN",
+    "CMUX_VM_API_KEY",
+    "CMUX_CLOUD_API_URL",
+    "CMUX_CLOUD_TEAM",
+    "CMUX_PLATFORM_URL",
+    "CMUX_SOCKET_PASSWORD",
+    "CMUX_AUTH_CREDENTIALS_FILE",
+    "CMUX_MACHINE_PROVIDER_TOKEN",
+    "CMUX_PROVIDER_WORKSPACE_AUTHORITY",
+    "CMUX_MACHINE_CREDENTIAL",
     "CMUX_CLOUD_V2_TEAM",
     "CMUX_CLOUD_V2_URL",
     "CMUX_CLOUD_V2_TOKEN",
@@ -16,6 +31,7 @@ pub(crate) const LAUNCHER_KEYS: &[&str] = &[
 
 /// A Chief app control link and the home that publishes it. The owner
 /// socket can be the private link of a secondary Chief under this root.
+#[derive(PartialEq, Eq)]
 pub struct App {
     pub control: PathBuf,
     home: PathBuf,

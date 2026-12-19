@@ -422,6 +422,7 @@ fn http() -> Result<&'static reqwest::Client, String> {
 
 /// The bridge: the held token and the hosted server's session.
 pub struct Bridge {
+    owner: Option<crate::config::chief_builtins::cloud::App>,
     space: Option<cmux_build_space::BuildSpace>,
     cmux: std::ffi::OsString,
     origin: Option<String>,
@@ -452,6 +453,7 @@ impl Bridge {
         space: Option<cmux_build_space::BuildSpace>,
     ) -> Self {
         Self {
+            owner: None,
             space,
             cmux,
             origin,
@@ -494,7 +496,9 @@ impl Bridge {
             // Neither a launcher's Cloud relay nor its loopback
             // override may receive this app's minted credential.
             let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var(CMUX_BIN_ENV));
-            Self::for_space(cmux, None, app.space()?)
+            let mut bridge = Self::for_space(cmux, None, app.space()?);
+            bridge.owner = Some(app);
+            bridge
         } else if let Some(socket) = cloud_socket() {
             Self::cloud(socket)?
         } else {
@@ -528,7 +532,21 @@ impl Bridge {
         Ok(reply)
     }
 
+    /// Never pair a cached partition with another owner's token, even
+    /// if a gateway stayed alive across a transfer of the Chief home.
+    fn check_owner(&self) -> Result<(), String> {
+        if let Some(owner) = &self.owner
+            && (crate::config::chief_builtins::cloud::App::from_env(crate::tool_env::var).as_ref()
+                != Some(owner)
+                || owner.space()? != self.space)
+        {
+            return Err("Chief changed apps or build spaces. Reconnect the hosted tools.".into());
+        }
+        Ok(())
+    }
+
     async fn token(&mut self, fresh: bool) -> Result<(Arc<Zeroizing<String>>, String), String> {
+        self.check_owner()?;
         if fresh || self.held.as_ref().is_none_or(|h| Instant::now() >= h.refresh_at) {
             self.held = None;
             self.ready = false;
@@ -540,6 +558,7 @@ impl Bridge {
             }
             match mint(&self.cmux, self.origin.as_deref()).await {
                 Ok(minted) => {
+                    self.check_owner()?;
                     self.refused = None;
                     self.held = Some(minted);
                 }

@@ -149,7 +149,16 @@ fn check_move(in_chief: bool, pin: bool) {
     check_move_with(in_chief, pin, false, &["move", "adopted-123", "--to", "cloud"]);
 }
 
+#[test]
+fn a_pinned_move_in_a_tagged_terminal_keeps_its_own_space_for_an_explicit_socket() {
+    check_target(false, true, false, &["move", "adopted-123", "--to", "cloud"], true);
+}
+
 fn check_move_with(in_chief: bool, pin: bool, socket: bool, args: &[&str]) {
+    check_target(in_chief, pin, socket, args, false);
+}
+
+fn check_target(in_chief: bool, pin: bool, socket: bool, args: &[&str], same: bool) {
     let root = tempfile::tempdir().unwrap();
     let p = root.path();
     fs::create_dir_all(p.join("state")).unwrap();
@@ -180,6 +189,8 @@ if env.get("CMUX_CHIEF_HOME"):
     assert not env.get("CMUX_CLOUD_V2_TEAM"), "other team"
     assert env.get("CMUX_BUILD_SPACE")=="dev:owner", "other space"
     assert env.get("CMUX_MOBILE_BUILD_SPACE","dev:owner")=="dev:owner", "other mobile space"
+elif env.get("EXPECT_OWN_SPACE"):
+    assert env["CMUX_BUILD_SPACE"]=="dev:terminal","lost terminal space"
 else:
     assert not env.get("CMUX_BUILD_SPACE"), "unrelated terminal space"
     assert not env.get("CMUX_MOBILE_BUILD_SPACE"), "unrelated mobile space"
@@ -210,6 +221,13 @@ print('{"status":"moved","place":"cloud"}')
         if !in_chief {
             cmd.env("CMUX_BUILD_SPACE", "dev:terminal")
                 .env("CMUX_MOBILE_BUILD_SPACE", "dev:terminal");
+        }
+        if same {
+            let alias = p.join("owner-alias");
+            if !alias.exists() && !alias.is_symlink() {
+                std::os::unix::fs::symlink(&owner, &alias).unwrap();
+            }
+            cmd.env("CMUX_SOCKET_PATH", alias).env("EXPECT_OWN_SPACE", "1");
         }
         if !in_chief || pin {
             cmd.arg(if socket { "--socket" } else { "--app-socket" }).arg(control);

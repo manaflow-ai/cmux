@@ -320,9 +320,16 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
     let global = &pinned;
     let app = acpmux::config::chief_builtins::cloud::App::from_env(|k| std::env::var(k).ok())
         .filter(|app| {
-            global.app_socket.as_ref().is_some_and(|socket| {
-                socket == &app.control
-                    || std::fs::canonicalize(&app.control).is_ok_and(|owner| owner == *socket)
+            global
+                .app_socket
+                .as_ref()
+                .is_some_and(|socket| super::agents::chat::same_socket(socket, &app.control))
+        });
+    let own_terminal = app.is_none()
+        && std::env::var_os("CMUX_CHIEF_OWNER_SOCKET").is_none()
+        && global.app_socket.as_deref().is_some_and(|socket| {
+            std::env::var_os("CMUX_SOCKET_PATH").is_some_and(|ambient| {
+                super::agents::chat::same_socket(socket, Path::new(&ambient))
             })
         });
     let env = match bridge_env(global, &exe, app.as_ref()) {
@@ -343,10 +350,12 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
             // The minted token selects the team. No overrides from the
             // launching terminal may outlive an explicit app selection.
             command.env_remove("CMUX_CLOUD_V2_TEAM");
-            // Only a matching Chief supplies an owner space below.
-            // An explicit different app cannot use the caller's space.
-            command.env_remove(cmux_build_space::ENV);
-            command.env_remove(cmux_build_space::MOBILE_ENV);
+            // A normal terminal selecting its own app retains that
+            // app's space. A Chief derives space from the owner record.
+            if !own_terminal {
+                command.env_remove(cmux_build_space::ENV);
+                command.env_remove(cmux_build_space::MOBILE_ENV);
+            }
         }
         for (key, value) in &env {
             command.env(key, value);

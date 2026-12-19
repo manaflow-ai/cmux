@@ -254,6 +254,11 @@ pub(super) async fn private_compactor(chief: &mut Rpc, user: &Path, id: &str) {
         "CMUX_CLOUD_V2_CREDENTIALS_COMMAND",
         "CMUX_CLOUD_V2_URL",
         "CMUX_CLOUD_V2_TEAM",
+        "CMUX_CLOUD_ACCESS_TOKEN",
+        "CMUX_TOKEN",
+        "CMUX_VM_API_KEY",
+        "CMUX_CLOUD_API_URL",
+        "CMUX_CLOUD_TEAM",
         "CMUX_BUILD_SPACE",
         "CMUX_MOBILE_BUILD_SPACE",
     ] {

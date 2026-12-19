@@ -499,6 +499,11 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
         if bundled {
             cmd.env("CMUX_CLOUD_V2_TOKEN_COMMAND", r#"["wrong-account"]"#)
                 .env("CMUX_CLOUD_V2_TEAM", "wrong-team")
+                .env("CMUX_CLOUD_ACCESS_TOKEN", "wrong-secret")
+                .env("CMUX_TOKEN", "wrong-secret")
+                .env("CMUX_VM_API_KEY", "wrong-secret")
+                .env("CMUX_CLOUD_API_URL", "https://wrong.invalid")
+                .env("CMUX_CLOUD_TEAM", "wrong-team")
                 .env("CMUX_CLOUD_V2_URL", "https://other.invalid")
                 .env("CMUX_BUILD_SPACE", "dev:other");
             if !explicit {
@@ -700,8 +705,16 @@ printf '%s\n' '{{"access_token":"short-lived-fixture","api_origin":"https://owne
                     chief.prompt_text(session, "env: CMUX_CLOUD_V2_URL").await,
                     "CMUX_CLOUD_V2_URL=https://owner.invalid/v1/cloud/v2"
                 );
-                for key in ["CMUX_CLOUD_V2_TOKEN", "CMUX_CLOUD_V2_TEAM", "CMUX_CLOUD_V2_TOKEN_SEED"]
-                {
+                for key in [
+                    "CMUX_CLOUD_V2_TOKEN",
+                    "CMUX_CLOUD_V2_TEAM",
+                    "CMUX_CLOUD_V2_TOKEN_SEED",
+                    "CMUX_CLOUD_ACCESS_TOKEN",
+                    "CMUX_TOKEN",
+                    "CMUX_VM_API_KEY",
+                    "CMUX_CLOUD_API_URL",
+                    "CMUX_CLOUD_TEAM",
+                ] {
                     assert_eq!(
                         chief.prompt_text(session, &format!("env: {key}")).await,
                         format!("{key}=")
