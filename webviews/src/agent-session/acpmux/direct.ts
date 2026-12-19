@@ -412,7 +412,6 @@ import {
   deliveryHop,
   mergeQueue,
   sentPromptShape,
-  sentRowContent,
   settleOptimisticPrompt,
   promptImages,
 } from "./direct/queue";
@@ -916,9 +915,39 @@ export function settledAppend(
 ): EventRecord[] | undefined {
   if (!view || drawnThrough <= 0 || heldThrough <= 0 || heldThrough > drawnThrough || page.length === 0)
     return undefined;
-  const oldest = Math.min(...page.map((event) => event.seq));
+  let oldest = Infinity;
+  for (const event of page) if (event.seq < oldest) oldest = event.seq;
   if (oldest > drawnThrough + 1) return undefined;
   return page.filter((event) => event.seq > drawnThrough).sort((a, b) => a.seq - b.seq);
+}
+
+/// True when any record in `page` whose `seq` lies inside `[held[0].seq, drawnThrough]` is absent from
+/// `held` (sorted by `seq`). Guards unsettled incremental attach appends so a sparse/incomplete tail
+/// always falls back to a full rebuild while a contiguous tail skips O(N) refolding.
+function hasMissingOverlap(page: readonly EventRecord[], held: readonly EventRecord[], drawnThrough: number): boolean {
+  const heldFirst = held[0]?.seq;
+  if (heldFirst === undefined) return true;
+  let hi = 0;
+  for (const event of page) {
+    if (event.seq < heldFirst || event.seq > drawnThrough) continue;
+    while (hi < held.length && held[hi]!.seq < event.seq) hi += 1;
+    if (hi < held.length && held[hi]!.seq === event.seq) continue;
+    let lo = 0;
+    let right = held.length - 1;
+    let found = false;
+    while (lo <= right) {
+      const mid = (lo + right) >>> 1;
+      const seq = held[mid]!.seq;
+      if (seq === event.seq) {
+        found = true;
+        break;
+      }
+      if (seq < event.seq) lo = mid + 1;
+      else right = mid - 1;
+    }
+    if (!found) return true;
+  }
+  return false;
 }
 
 /// First page from its first turn opener on when older records exist; `backfillOpen` reads the
@@ -2557,6 +2586,25 @@ export class AcpmuxDirectClient {
     if (this.disposed) return;
     if (mode !== "live") {
       const first = this.firstSeq ?? Number.POSITIVE_INFINITY;
+      if (mode === "older" && this.events.length > 0) {
+        const older = own.filter((event) => event.seq < first);
+        if (older.length === 0) return;
+        const completesCutTurn = !startsTurn(this.events[0]!) && older.some((event) => startsTurn(event));
+        const touchesFence = this.touchesCompactionFence(older, this.events);
+        const crossesStop = older.some(
+          (event) =>
+            event.dir === "mux" &&
+            event.kind === "turn_result" &&
+            event.msg?.cancelForced === true &&
+            typeof event.msg?.turnId === "string",
+        );
+        this.events = prependOlderEventRecords(older, this.events);
+        this.sawPrompts(older);
+        if (!completesCutTurn && !crossesStop && !touchesFence) this.foldOlder(older);
+        else this.rebuildKeepingLiveState();
+        this.emit();
+        return;
+      }
       this.events = mode === "snapshot" ? own : [...own.filter((event) => event.seq < first), ...this.events];
       this.rebuild();
       this.emit();
@@ -7230,8 +7278,18 @@ export class AcpmuxDirectClient {
       if (!current()) return [];
     }
     const openRecords = records(result?.events);
-    const page = forward ? openRecords : firstTurnOnward(openRecords, result?.hasMore === true);
-    const oldest = page.length > 0 ? Math.min(...page.map((event) => event.seq)) : 0;
+    let openOldest = Infinity;
+    for (const event of openRecords) if (event.seq < openOldest) openOldest = event.seq;
+    // When cached rows are already drawn through `keptThrough` and the raw attach page meets or
+    // overlaps them, keep `openRecords` whole: trimming with `firstTurnOnward` to a later turn opener
+    // would fabricate `oldest > keptThrough + 1`, wipe every cached row on screen, and force a full
+    // rebuild + backfill of history already rendered.
+    const meetsKeptTail =
+      !forward && keptThrough > 0 && Number.isFinite(openOldest) && openOldest > 0 && openOldest <= keptThrough + 1;
+    const page = forward || meetsKeptTail ? openRecords : firstTurnOnward(openRecords, result?.hasMore === true);
+    let oldest = Infinity;
+    for (const event of page) if (event.seq < oldest) oldest = event.seq;
+    if (!Number.isFinite(oldest)) oldest = 0;
     // A forward page continues held rows only if read as one, same session, log still past them.
     // Recreated (`createdAt` differs) or truncated (`lastSeq` below cursor): attach newest again.
     // A host ignoring `afterSeq` returns its newest page (a record at/before the cursor, or
@@ -7328,244 +7386,288 @@ export class AcpmuxDirectClient {
         if (gap.sessionId === sessionId && gap.seq > rewoundTo) this.gapReads.delete(key);
       rewoundHeld = heldMapBySeq(this.events);
     }
-    if (replaced || (keptThrough > 0 && oldest > keptThrough + 1)) {
-      if (!replaced) this.events = this.events.filter((event) => event.seq >= oldest);
-      this.turnOpener = undefined;
-      this.splits.clear();
-      this.historyExhausted = false;
-      // Index was for dropped history.
-      this.promptIndex?.cancel?.();
-      this.promptIndex = undefined;
-      this.usageFromSeq = Infinity;
-      this.forkedAtSeq = undefined;
-      this.usage = undefined;
-      // Invalidate in-flight older pages.
-      this.historyEpoch += 1;
-      // And rail placeholders and gap fills.
-      this.clearIndexedHistory();
-    } else if (this.promptIndex?.failed) {
-      // Clear a prompt-index failure (e.g. pre-connect tail draw) now that attach succeeded.
-      this.promptIndex.cancel?.();
-      this.promptIndex = undefined;
-    }
-    // Kept events keep gaps: resume fills that gave up offline (past LAG_RETRY_MS).
-    if (this.indexedGaps.length > 0) this.startIndexedGapFill();
-    // Reconnect, same session: events stay, open() fills the gap (all kinds, usage). Fresh attach
-    // (Infinity): page only. Forward page: usage origin stands; open() reads any later hole.
-    if (!forward) {
-      const usageFrom = result?.hasMore === true && page.length > 0 ? oldest : 0;
-      this.usageFromSeq = Math.min(this.usageFromSeq, usageFrom);
-    }
-    const detail = attachedDetail(result);
-    // An agent lists its commands once, at start, older than the page. acpmux names the newest list
-    // (`availableCommands`); only an older acpmux, or a session last run before it kept the list,
-    // needs the log read back.
-    const keptCommands = page.some((event) => event.kind === COMMANDS_KIND)
-      ? undefined
-      : commandsFromUpdate(detail.availableCommands);
-    if (keptCommands && !this.commandsApplied) {
-      this.commands = keptCommands;
-      rememberCommands(sessionId, keptCommands);
-      this.emit("commands");
-    }
-    // Read back once this attach is kept: an abandoned attempt is retried under the same
-    // generation, so its read could answer for the retry's session.
-    const readCommandsThrough =
-      !keptCommands &&
-      !page.some((event) => event.kind === COMMANDS_KIND) &&
-      typeof result?.lastSeq === "number" &&
-      result.lastSeq > 0
-        ? result.lastSeq
-        : undefined;
-    this.summary = detail;
-    if (this.startupAdmission?.sessionId === sessionId) this.startupAdmission = undefined;
-    this.configSeq = Array.isArray(detail.configOptions) && typeof result?.lastSeq === "number" ? result.lastSeq : 0;
-    this.limitsSeq = typeof result?.lastSeq === "number" ? result.lastSeq : 0;
-    this.usageLimitsSeq = this.limitsSeq;
-    this.limitsVersion += 1;
-    this.goalSeq = typeof result?.lastSeq === "number" ? result.lastSeq : 0;
-    this.queue = [];
-    // Permission groups and handoff (`startAttachReads`): asked with the attach, or now for a chat on
-    // another machine. Rows don't wait: each client draws when its answer lands (`changed`); a chat
-    // read before shows its last groups (`PermissionGroupClient.select`). Waiting cost every cold open the slowest read.
-    if (!sent.reads) this.startAttachReads(sessionId);
-    // acpmux names the turn's opener with its page; only an older one (or a kept tail drawn first)
-    // needs its own read, awaited: the opener is the open's first row, and `fetchOlder` reads from it.
-    // A forward page keeps the oldest held turn's opener, not the one acpmux names.
-    const served = forward
-      ? (this.turnOpener ?? null)
-      : servedTurnOpener(result, page, mergeEventRecords(page, this.events), sessionId);
-    if (served === undefined) {
-      const opener = await this.fetchTurnOpener(
-        sessionId,
-        mergeEventRecords(page, this.events),
-        result?.hasMore === true,
-      );
-      if (!current()) return [];
-      // The row moved on while the read was out: what this attach staged is not the chat's.
-      if (strayed() || this.sessions.find((session) => session.sessionId === sessionId)?.peer !== askedOf)
-        return again();
-      this.turnOpener = opener;
-    } else this.turnOpener = served ?? undefined;
-    if (readCommandsThrough !== undefined)
-      void this.fetchCommands(sessionId, generation, readCommandsThrough).catch(() => {});
-    // A rewind that came while the attach was out (a `_acpmux/rewound` held for it, or one a read
-    // found): the page may have been read from the journal before it went back, so it proves
-    // nothing of the records at or below that end, and holds the lost ones past it. The pane
-    // repairs from there once attached (below), comparing to what it held before the page.
-    const owedTo = this.takeRewindOwed(sessionId, generation, askedEpoch);
-    const repairTo = owedTo === undefined ? rewoundTo : Math.min(owedTo, rewoundTo ?? owedTo);
-    const repairHeld =
-      repairTo === undefined
-        ? undefined
-        : (rewoundHeld ?? heldMapBySeq(this.events.filter((event) => event.seq <= repairTo)));
-    const view = settledView(result);
-    this.settled = view ? { ...view, sessionId, generation } : undefined;
-    // A settled view continuing the drawn rows (kept tail, reconnect records) is laid on them like live
-    // records: no replay, nothing swapped (cmuxterm-hq#9655 stage 1). Its older records go to older pages.
-    // Measured against rows drawn before the attach: a live record landed meanwhile is past them, so the page merges under it and all folds again.
-    // Never over a rewound journal or a chat with an unfilled hole: the drawn rows are not contiguous through `lastSeq`.
-    const hasHole = this.wholeSeq(sessionId) < this.lastSeq;
-    const append =
-      replaced || repairTo !== undefined || hasHole
-        ? undefined
-        : settledAppend(page, drawnThrough, this.events.length > 0 ? this.lastSeq : 0, view);
-    if (append) {
-      this.events = mergeEventRecords(append, this.events);
-      this.sawPrompts(append);
-      for (const event of append) {
-        this.lastSeq = Math.max(this.lastSeq, event.seq);
-        this.reduce(event);
+    const replacingCached = replaced || (keptThrough > 0 && oldest > keptThrough + 1);
+    // Keep the previously rendered cached transcript frozen on screen while staging a replacement
+    // or completing a mid-turn cut page so intermediate emits never tear down the view before one
+    // atomic swap. Only take a hold if the caller (`open` / `selectOnce`) does not already hold one.
+    const stageHold = replacingCached && !this.snapshotHold ? this.holdSnapshots(SWITCH_HOLD_MS) : 0;
+    try {
+      if (replacingCached) {
+        if (!replaced) this.events = this.events.filter((event) => event.seq >= oldest);
+        this.turnOpener = undefined;
+        this.splits.clear();
+        this.historyExhausted = false;
+        // Index was for dropped history.
+        this.promptIndex?.cancel?.();
+        this.promptIndex = undefined;
+        this.usageFromSeq = Infinity;
+        this.forkedAtSeq = undefined;
+        this.usage = undefined;
+        // Invalidate in-flight older pages.
+        this.historyEpoch += 1;
+        // And rail placeholders and gap fills.
+        this.clearIndexedHistory();
+      } else if (this.promptIndex?.failed) {
+        // Clear a prompt-index failure (e.g. pre-connect tail draw) now that attach succeeded.
+        this.promptIndex.cancel?.();
+        this.promptIndex = undefined;
       }
-    } else {
-      // Merged after the opener's read: live events that landed meanwhile are kept. Over a journal
-      // that went back, the page's records are the machine's and win over those held of their seqs.
-      this.events =
-        repairTo === undefined ? mergeEventRecords(page, this.events) : mergeEventRecords(this.events, page);
-      this.sawPrompts(page);
-      // A settled page meeting the drawn rows, under live records past them (a switch to a streaming chat):
-      // rows through `drawnThrough` are the page's (`settledAppend`), so only the records' turn refolds. A whole
-      // refold cost every switch to a working chat (settled-page bench, chat_switch stream).
-      const meets =
-        !replaced &&
-        !hasHole &&
-        view !== undefined &&
-        drawnThrough > 0 &&
-        this.lastSeq > drawnThrough &&
-        page.length > 0 &&
-        page.reduce((low, event) => Math.min(low, event.seq), Infinity) <= drawnThrough + 1;
-      if (meets) this.rebuild(drawnThrough + 1, 0);
-      else this.rebuild();
-    }
-    // acpmux's list is the order; replayed `queued` records give each prompt its whole text.
-    const latest = watch.latestSummary;
-    const latestIsNew =
-      latest !== undefined &&
-      (latest.seq === undefined || typeof detail.lastSeq !== "number" || latest.seq >= detail.lastSeq);
-    if (latestIsNew) this.summary = { ...this.summary, ...latest.session };
-    // An attach whose `settledAppend` was empty left any provisional kept-tail end in place: reopen
-    // it if the host now says the turn still runs, else finalize so later records do not drop it.
-    if (this.keptTurnEnd) {
-      if (hostTurnState(this.summary) === "runs") this.reopenKeptTurn();
-      else this.keptTurnEnd = undefined;
-    }
-    // The page may open a turn whose end it lacks, or miss a running turn's start: the summary
-    // says (hostTurnState.ts).
-    this.settleTurnWithHost();
-    this.queue = mergeQueue(
-      this.queue,
-      (latestIsNew ? latest?.session.queue : detail.queue) ?? [],
-      this.queueAuthors,
-      this.queueEdited,
-    );
-    // A queued prompt older than the page shows its list preview: read its record.
-    this.fetchQueueText();
-    // acpmux holds nothing older: no more history. A settled page laid on drawn rows left older
-    // records to history reads. A forward page's `hasMore` is about records past it.
-    const appendSkippedOlder = Boolean(append && page.some((event) => event.seq < (this.firstSeq ?? 0)));
-    if (!forward && result?.hasMore === false && !appendSkippedOlder) this.historyExhausted = true;
-    this.attachedGeneration = generation;
-    this.attachLandings += 1;
-    if (repairTo !== undefined) this.applyRewind(sessionId, generation, repairTo, repairHeld);
-    this.takeCursor(sessionId, result);
-    const pageEnd = page.length > 0 ? Math.max(...page.map((event) => event.seq)) : undefined;
-    // Attached while the host hides the stream (`hiddenHole`): the chat is whole through this page.
-    if (this.hostHidden && this.hiddenHole?.generation !== generation)
-      this.hiddenHole = { sessionId, generation, afterSeq: hostLast ?? pageEnd ?? this.lastSeq };
-    // Attached while hidden (`quietHidden`): acpmux omits `session/update` past this page until shown.
-    // Prefer `pageThrough` or `pageEnd` over `result.lastSeq` (which may already be past omitted records).
-    if (
-      this.shownToAcpmux?.sessionId === sessionId &&
-      !this.shownToAcpmux.visible &&
-      this.quietHiddenHole?.generation !== generation
-    )
-      this.quietHiddenHole = {
-        sessionId,
-        generation,
-        afterSeq: typeof result?.pageThrough === "number" ? result.pageThrough : (pageEnd ?? this.lastSeq),
-      };
-    // A lag marker before this reply (`resyncAfterLag`): read from where the page was read, so
-    // events dropped after it come back.
-    const lagOwed = this.lagOwed;
-    if (lagOwed?.sessionId === sessionId && lagOwed.generation === generation) {
-      this.lagOwed = undefined;
-      void this.permissions.refresh().catch(() => {});
-      this.readMissedAfterLag(sessionId, generation, hostLast ?? pageEnd ?? this.lastSeq, 0);
-    }
-    // The chat's records reached the page: its quiet is watched from here while it works.
-    this.chatEventAt = Date.now();
-    this.quietChecks = 0;
-    this.stopQuietWatch();
-    this.armQuietWatch();
-    // The machine answered: these rows are its chat, not the Mac's copy.
-    this.peerCopy = undefined;
-    if (this.copyBack === sessionId) this.copyBack = undefined;
-    if (Array.isArray(detail.pending)) {
-      // Grouped asks go to the group card only once groups are read; until then they draw as single
-      // cards and `dropGroupedAsks` hands them over. An ask the groups on screen already list is the
-      // panel's: it never heads the single card's queue, hiding an ungrouped ask.
-      const groupsRead = this.permissions.read;
-      const groupedIds = new Set(
-        this.permissions.state.supported
-          ? this.permissions.state.groups.flatMap((group) => group.items.map((item) => item.permissionId))
-          : [],
-      );
-      const asks: AcpmuxPermission[] = detail.pending
-        .map((item: any) => permissionFromMessage({ ...item, sessionId }, sessionId))
-        .filter(
-          (item: AcpmuxPermission | undefined): item is AcpmuxPermission =>
-            !!item && !groupedIds.has(item.permissionId) && (!groupsRead || !item.groupId),
+      // Kept events keep gaps: resume fills that gave up offline (past LAG_RETRY_MS).
+      if (this.indexedGaps.length > 0) this.startIndexedGapFill();
+      // Reconnect, same session: events stay, open() fills the gap (all kinds, usage). Fresh attach
+      // (Infinity): page only. Forward page: usage origin stands; open() reads any later hole.
+      if (!forward) {
+        const usageFrom = result?.hasMore === true && page.length > 0 ? oldest : 0;
+        this.usageFromSeq = Math.min(this.usageFromSeq, usageFrom);
+      }
+      const detail = attachedDetail(result);
+      // An agent lists its commands once, at start, older than the page. acpmux names the newest list
+      // (`availableCommands`); only an older acpmux, or a session last run before it kept the list,
+      // needs the log read back.
+      const keptCommands = page.some((event) => event.kind === COMMANDS_KIND)
+        ? undefined
+        : commandsFromUpdate(detail.availableCommands);
+      if (keptCommands && !this.commandsApplied) {
+        this.commands = keptCommands;
+        rememberCommands(sessionId, keptCommands);
+        this.emit("commands");
+      }
+      // Read back once this attach is kept: an abandoned attempt is retried under the same
+      // generation, so its read could answer for the retry's session.
+      const readCommandsThrough =
+        !keptCommands &&
+        !page.some((event) => event.kind === COMMANDS_KIND) &&
+        typeof result?.lastSeq === "number" &&
+        result.lastSeq > 0
+          ? result.lastSeq
+          : undefined;
+      this.summary = detail;
+      if (this.startupAdmission?.sessionId === sessionId) this.startupAdmission = undefined;
+      this.configSeq = Array.isArray(detail.configOptions) && typeof result?.lastSeq === "number" ? result.lastSeq : 0;
+      this.limitsSeq = typeof result?.lastSeq === "number" ? result.lastSeq : 0;
+      this.usageLimitsSeq = this.limitsSeq;
+      this.limitsVersion += 1;
+      this.goalSeq = typeof result?.lastSeq === "number" ? result.lastSeq : 0;
+      this.queue = [];
+      // Permission groups and handoff (`startAttachReads`): asked with the attach, or now for a chat on
+      // another machine. Rows don't wait: each client draws when its answer lands (`changed`); a chat
+      // read before shows its last groups (`PermissionGroupClient.select`). Waiting cost every cold open the slowest read.
+      if (!sent.reads) this.startAttachReads(sessionId);
+      // acpmux names the turn's opener with its page; only an older one (or a kept tail drawn first)
+      // needs its own read, awaited: the opener is the open's first row, and `fetchOlder` reads from it.
+      // A forward page keeps the oldest held turn's opener, not the one acpmux names.
+      const served = forward
+        ? (this.turnOpener ?? null)
+        : servedTurnOpener(result, page, mergeEventRecords(page, this.events), sessionId);
+      if (served === undefined) {
+        const opener = await this.fetchTurnOpener(
+          sessionId,
+          mergeEventRecords(page, this.events),
+          result?.hasMore === true,
         );
-      // acpmux lists them unordered: oldest first by asking record (else id, a time-ordered UUIDv7),
-      // so the card keeps the ask the replay showed.
-      const asked = new Map<string, number>();
-      for (const event of this.events)
-        if (event.kind === "permission_request" && event.msg?.permissionId)
-          asked.set(String(event.msg.permissionId), event.seq);
-      const at = (ask: AcpmuxPermission) => asked.get(ask.permissionId) ?? Number.POSITIVE_INFINITY;
-      asks.sort((a, b) => at(a) - at(b) || (a.permissionId < b.permissionId ? -1 : 1));
-      this.pendingPermission = asks[0];
-      this.waitingPermissions = new Map(asks.slice(1).map((item) => [item.permissionId, item]));
+        if (!current()) return [];
+        // The row moved on while the read was out: what this attach staged is not the chat's.
+        if (strayed() || this.sessions.find((session) => session.sessionId === sessionId)?.peer !== askedOf)
+          return again();
+        this.turnOpener = opener;
+      } else this.turnOpener = served ?? undefined;
+      if (readCommandsThrough !== undefined)
+        void this.fetchCommands(sessionId, generation, readCommandsThrough).catch(() => {});
+      // A rewind that came while the attach was out (a `_acpmux/rewound` held for it, or one a read
+      // found): the page may have been read from the journal before it went back, so it proves
+      // nothing of the records at or below that end, and holds the lost ones past it. The pane
+      // repairs from there once attached (below), comparing to what it held before the page.
+      const owedTo = this.takeRewindOwed(sessionId, generation, askedEpoch);
+      const repairTo = owedTo === undefined ? rewoundTo : Math.min(owedTo, rewoundTo ?? owedTo);
+      const repairHeld =
+        repairTo === undefined
+          ? undefined
+          : (rewoundHeld ?? heldMapBySeq(this.events.filter((event) => event.seq <= repairTo)));
+      const view = settledView(result);
+      this.settled = view ? { ...view, sessionId, generation } : undefined;
+      // A settled view continuing the drawn rows (kept tail, reconnect records) is laid on them like live
+      // records: no replay, nothing swapped (cmuxterm-hq#9655 stage 1). Its older records go to older pages.
+      // Measured against rows drawn before the attach: a live record landed meanwhile is past them, so the page merges under it and all folds again.
+      // Never over a rewound journal or a chat with an unfilled hole: the drawn rows are not contiguous through `lastSeq`.
+      const hasHole = this.wholeSeq(sessionId) < this.lastSeq;
+      const heldThrough = this.events.length > 0 ? this.lastSeq : 0;
+      let pageOldest = Infinity;
+      for (const event of page) if (event.seq < pageOldest) pageOldest = event.seq;
+      // After a restart-to-update on an active chat, `settled` is often null while the attach page still
+      // contiguously continues our rendered cached tail. When every overlapping seq is already present
+      // in `this.events`, apply only the delta (or refold from `drawnThrough + 1`) instead of wiping and
+      // rebuilding all held rows from scratch.
+      const contiguousUnsettled =
+        view === undefined &&
+        !replaced &&
+        repairTo === undefined &&
+        !hasHole &&
+        !copy &&
+        drawnThrough > 0 &&
+        heldThrough > 0 &&
+        this.events.at(-1)?.seq === heldThrough &&
+        page.length > 0 &&
+        pageOldest <= drawnThrough + 1 &&
+        !hasMissingOverlap(page, this.events, drawnThrough);
+      const unsettledDelta =
+        contiguousUnsettled && heldThrough <= drawnThrough
+          ? page.filter((event) => event.seq > drawnThrough).sort((a, b) => a.seq - b.seq)
+          : undefined;
+      const canAppendUnsettled =
+        unsettledDelta !== undefined &&
+        !((this.keptTurnEnd !== undefined || this.tailMidTurn !== undefined) && unsettledDelta.length > 0);
+      const append =
+        replaced || repairTo !== undefined || hasHole
+          ? undefined
+          : (settledAppend(page, drawnThrough, heldThrough, view) ?? (canAppendUnsettled ? unsettledDelta : undefined));
+      if (append) {
+        this.events = mergeEventRecords(append, this.events);
+        this.sawPrompts(append);
+        for (const event of append) {
+          this.lastSeq = Math.max(this.lastSeq, event.seq);
+          this.reduce(event);
+        }
+      } else {
+        // Merged after the opener's read: live events that landed meanwhile are kept. Over a journal
+        // that went back, the page's records are the machine's and win over those held of their seqs.
+        this.events =
+          repairTo === undefined ? mergeEventRecords(page, this.events) : mergeEventRecords(this.events, page);
+        this.sawPrompts(page);
+        // A contiguous page meeting the drawn rows, under live records past them (or a provisional kept
+        // turn end being settled by new records): rows through `drawnThrough` stay frozen, and only the
+        // active tail refolds.
+        const meets =
+          !replaced &&
+          !hasHole &&
+          (view !== undefined || contiguousUnsettled) &&
+          drawnThrough > 0 &&
+          (this.lastSeq > drawnThrough || (contiguousUnsettled && unsettledDelta !== undefined)) &&
+          page.length > 0 &&
+          pageOldest <= drawnThrough + 1;
+        if (meets) this.rebuild(drawnThrough + 1, 0);
+        else this.rebuild();
+      }
+      // acpmux's list is the order; replayed `queued` records give each prompt its whole text.
+      const latest = watch.latestSummary;
+      const latestIsNew =
+        latest !== undefined &&
+        (latest.seq === undefined || typeof detail.lastSeq !== "number" || latest.seq >= detail.lastSeq);
+      if (latestIsNew) this.summary = { ...this.summary, ...latest.session };
+      // An attach whose `settledAppend` was empty left any provisional kept-tail end in place: reopen
+      // it if the host now says the turn still runs, else finalize so later records do not drop it.
+      if (this.keptTurnEnd) {
+        if (hostTurnState(this.summary) === "runs") this.reopenKeptTurn();
+        else this.keptTurnEnd = undefined;
+      }
+      // The page may open a turn whose end it lacks, or miss a running turn's start: the summary
+      // says (hostTurnState.ts).
+      this.settleTurnWithHost();
+      this.queue = mergeQueue(
+        this.queue,
+        (latestIsNew ? latest?.session.queue : detail.queue) ?? [],
+        this.queueAuthors,
+        this.queueEdited,
+      );
+      // A queued prompt older than the page shows its list preview: read its record.
+      this.fetchQueueText();
+      // acpmux holds nothing older: no more history. A settled page laid on drawn rows left older
+      // records to history reads. A forward page's `hasMore` is about records past it.
+      const appendSkippedOlder = Boolean(append && page.some((event) => event.seq < (this.firstSeq ?? 0)));
+      if (!forward && result?.hasMore === false && !appendSkippedOlder) this.historyExhausted = true;
+      this.attachedGeneration = generation;
+      this.attachLandings += 1;
+      if (repairTo !== undefined) this.applyRewind(sessionId, generation, repairTo, repairHeld);
+      this.takeCursor(sessionId, result);
+      const pageEnd = page.length > 0 ? Math.max(...page.map((event) => event.seq)) : undefined;
+      // Attached while the host hides the stream (`hiddenHole`): the chat is whole through this page.
+      if (this.hostHidden && this.hiddenHole?.generation !== generation)
+        this.hiddenHole = { sessionId, generation, afterSeq: hostLast ?? pageEnd ?? this.lastSeq };
+      // Attached while hidden (`quietHidden`): acpmux omits `session/update` past this page until shown.
+      // Prefer `pageThrough` or `pageEnd` over `result.lastSeq` (which may already be past omitted records).
+      if (
+        this.shownToAcpmux?.sessionId === sessionId &&
+        !this.shownToAcpmux.visible &&
+        this.quietHiddenHole?.generation !== generation
+      )
+        this.quietHiddenHole = {
+          sessionId,
+          generation,
+          afterSeq: typeof result?.pageThrough === "number" ? result.pageThrough : (pageEnd ?? this.lastSeq),
+        };
+      // A lag marker before this reply (`resyncAfterLag`): read from where the page was read, so
+      // events dropped after it come back.
+      const lagOwed = this.lagOwed;
+      if (lagOwed?.sessionId === sessionId && lagOwed.generation === generation) {
+        this.lagOwed = undefined;
+        void this.permissions.refresh().catch(() => {});
+        this.readMissedAfterLag(sessionId, generation, hostLast ?? pageEnd ?? this.lastSeq, 0);
+      }
+      // The chat's records reached the page: its quiet is watched from here while it works.
+      this.chatEventAt = Date.now();
+      this.quietChecks = 0;
+      this.stopQuietWatch();
+      this.armQuietWatch();
+      // The machine answered: these rows are its chat, not the Mac's copy.
+      this.peerCopy = undefined;
+      if (this.copyBack === sessionId) this.copyBack = undefined;
+      if (Array.isArray(detail.pending)) {
+        // Grouped asks go to the group card only once groups are read; until then they draw as single
+        // cards and `dropGroupedAsks` hands them over. An ask the groups on screen already list is the
+        // panel's: it never heads the single card's queue, hiding an ungrouped ask.
+        const groupsRead = this.permissions.read;
+        const groupedIds = new Set(
+          this.permissions.state.supported
+            ? this.permissions.state.groups.flatMap((group) => group.items.map((item) => item.permissionId))
+            : [],
+        );
+        const asks: AcpmuxPermission[] = detail.pending
+          .map((item: any) => permissionFromMessage({ ...item, sessionId }, sessionId))
+          .filter(
+            (item: AcpmuxPermission | undefined): item is AcpmuxPermission =>
+              !!item && !groupedIds.has(item.permissionId) && (!groupsRead || !item.groupId),
+          );
+        // acpmux lists them unordered: oldest first by asking record (else id, a time-ordered UUIDv7),
+        // so the card keeps the ask the replay showed.
+        const asked = new Map<string, number>();
+        for (const event of this.events)
+          if (event.kind === "permission_request" && event.msg?.permissionId)
+            asked.set(String(event.msg.permissionId), event.seq);
+        const at = (ask: AcpmuxPermission) => asked.get(ask.permissionId) ?? Number.POSITIVE_INFINITY;
+        asks.sort((a, b) => at(a) - at(b) || (a.permissionId < b.permissionId ? -1 : 1));
+        this.pendingPermission = asks[0];
+        this.waitingPermissions = new Map(asks.slice(1).map((item) => [item.permissionId, item]));
+      }
+      // Command catalogs can fill the attach page, or a long turn (e.g. a multi-minute running turn or
+      // a turn of big edits) can be cut mid-turn by FIRST_PAGE_BYTES so only its opener + a collapsed or
+      // partial fragment renders. Stage the cut turn + preceding fill page while the cached view / hold
+      // stays intact, then swap atomically in one emit.
+      const sparseCutTurn = this.cutTurnOpener() !== undefined && this.rows.size <= 4;
+      if ((!this.hasTranscriptTail() || sparseCutTurn) && this.seqHistoryLeft()) {
+        const cutHold = stageHold === 0 && !this.snapshotHold ? this.holdSnapshots(SWITCH_HOLD_MS) : 0;
+        try {
+          await this.loadOlder(undefined, replacingCached, false);
+        } finally {
+          if (cutHold > 0) this.releaseSnapshots(cutHold);
+        }
+        if (!current()) return [];
+      }
+      if (stageHold > 0) this.releaseSnapshots(stageHold);
+      this.emit("attached");
+      // A reconnect's laid forward page adds to held rows: no first page to backfill. Nor does a page laid
+      // over rows the pane already holds under it (a revive's carried chat, a kept tail): those are the
+      // history the reader saw, and reading under them drew a page of older turns nobody scrolled to
+      // (chat-revive-latest-only: Leo, 2026-11-24, "juts show the latest bit").
+      const heldUnder = page.length > 0 && (this.events[0]?.seq ?? oldest) < oldest;
+      // A page `firstTurnOnward` trimmed left the records before its first turn start to this backfill,
+      // however few rows it kept: judged by the kept rows alone, a prompt near the page's end read nothing
+      // under it, and a background reply that prompt cut lost its first paragraphs (replyIdempotent).
+      const trimmed = page.length < openRecords.length;
+      if (!forward?.laid && !heldUnder && (trimmed || appendSkippedOlder || firstPageCut(page)))
+        this.backfillOpen(sessionId, generation);
+      return page;
+    } finally {
+      if (stageHold > 0) this.releaseSnapshots(stageHold);
     }
-    // Command catalogs can fill the attach page. Read bounded history while the prior frame holds,
-    // rather than show only the turn opener.
-    if (!this.hasTranscriptTail() && this.seqHistoryLeft()) {
-      await this.loadOlder();
-      if (!current()) return [];
-    }
-    this.emit("attached");
-    // A reconnect's laid forward page adds to held rows: no first page to backfill. Nor does a page laid
-    // over rows the pane already holds under it (a revive's carried chat, a kept tail): those are the
-    // history the reader saw, and reading under them drew a page of older turns nobody scrolled to
-    // (chat-revive-latest-only: Leo, 2026-11-24, "juts show the latest bit").
-    const heldUnder = page.length > 0 && (this.events[0]?.seq ?? oldest) < oldest;
-    // A page `firstTurnOnward` trimmed left the records before its first turn start to this backfill,
-    // however few rows it kept: judged by the kept rows alone, a prompt near the page's end read nothing
-    // under it, and a background reply that prompt cut lost its first paragraphs (replyIdempotent).
-    const trimmed = page.length < openRecords.length;
-    if (!forward?.laid && !heldUnder && (trimmed || appendSkippedOlder || firstPageCut(page)))
-      this.backfillOpen(sessionId, generation);
-    return page;
   }
 
   /// An open's first page that lies after an ended turn (`pageAfterEndedTurn`) with that turn's end, and
@@ -18965,7 +19067,7 @@ export class AcpmuxDirectClient {
   private async fetchOlder(
     pagingEpoch = this.olderPagingEpoch,
     through?: number,
-    _fill = false,
+    fill = false,
     rising = false,
   ): Promise<void> {
     if (!this.canPageOlder(pagingEpoch)) return;
@@ -19057,6 +19159,7 @@ export class AcpmuxDirectClient {
     // reader: five cards that counted up to the whole one over 1.6 s (a 3 MB turn of 300 KB edit records).
     // Only under drawn rows: the open's read before its first paint (no transcript tail yet) waits on
     // this ask, and must not wait on a whole turn.
+    let stagedCut: EventRecord[] | undefined;
     const cutAt = through === undefined && !carried && this.hasTranscriptTail() ? this.cutTurnOpener() : undefined;
     if (cutAt !== undefined && before > cutAt) {
       const read: EventRecord[][] = [];
@@ -19081,13 +19184,20 @@ export class AcpmuxDirectClient {
         more = before > cutAt || cutAt > 1;
       }
       if (read.length > 0) {
-        publish(read.reverse().flat(), more);
-        windowed = true;
-        foundThrough = before <= cutAt;
+        const cutEvents = read.reverse().flat();
+        // When filling a sparse viewport (`fill`) and older history remains above `cutAt`, stage the
+        // cut turn and combine it with the preceding older page into one atomic fold & emit.
+        if (fill && before <= cutAt && more && before > 1) {
+          stagedCut = cutEvents;
+        } else {
+          publish(cutEvents, more);
+          windowed = true;
+          foundThrough = before <= cutAt;
+        }
       }
     }
-    // Reader asked: big page and read-ahead.
-    const reading = rising || through !== undefined;
+    // Reader asked (scroll-up, viewport fill, or far jump): full 2 MiB page instead of throttled rest page.
+    const reading = rising || fill || through !== undefined;
     // Pages may draw nothing (big pastes, long turns): read OLDER_PAGES_PER_ASK; moving
     // `historyFrom` makes the transcript ask again.
     for (let pages = 0; more && pages < OLDER_PAGES_PER_ASK && (!windowed || !foundThrough); pages++) {
@@ -19097,9 +19207,15 @@ export class AcpmuxDirectClient {
       if (stale()) return;
       const page = records(result?.events);
       const pageMore = result?.hasMore === true && page.length > 0 && page[0]!.seq < before;
-      publish(page, pageMore);
+      const combined = stagedCut ? [...page, ...stagedCut] : page;
+      stagedCut = undefined;
+      publish(combined, pageMore);
       more = pageMore;
       if (page.length > 0) before = Math.min(before, page[0]!.seq);
+    }
+    if (stagedCut) {
+      publish(stagedCut, more);
+      stagedCut = undefined;
     }
     this.historyExhausted = !more || (this.firstSeq ?? 1) <= 1;
     if (this.historyExhausted) this.emit("history");
