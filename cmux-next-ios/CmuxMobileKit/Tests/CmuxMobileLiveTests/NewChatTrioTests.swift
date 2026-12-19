@@ -76,6 +76,7 @@ import Testing
         #expect(trios.agents(mac: "m1") == AgentTrio.placeholder)
     }
 
+    #if os(iOS) // LiveCoordinator is iOS only.
     /// acpmux's `_acpmux/harnesses_changed {newChatTrio}`: the trio updates live and is kept with the
     /// Mac's catalog for the next launch; a note without `harnesses` never empties the catalog.
     @Test func harnessesChangedNoteUpdatesTheTrioLive() throws {
@@ -112,4 +113,5 @@ import Testing
         live.harnessesChanged(try json(#"{"harness": "claude"}"#), macID: "m1", account: "user-trio")
         #expect(trios.agents(mac: "m1") == ["codex", "gemini"])
     }
+    #endif
 }
