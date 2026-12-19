@@ -44,7 +44,10 @@ public protocol VideoStream : CoreDeviceMediaStreamSupport.MediaStreamProtocol w
 
 public actor MediaStreamSession {
   public init(clientSessionID: Foundation.UUID)
-  public func makeVideoStream(withConfiguration: CoreDeviceMediaStreamSupport.VideoStreamConfiguration, fromRemoteDevice: CoreDevice.RemoteDevice) async throws -> any CoreDeviceMediaStreamSupport.VideoStream
   @objc deinit
   nonisolated public var unownedExecutor: _Concurrency.UnownedSerialExecutor { get }
+}
+// In an extension: the real method is statically dispatched (no dispatch thunk is exported for it).
+extension CoreDeviceMediaStreamSupport.MediaStreamSession {
+  public func makeVideoStream(withConfiguration: CoreDeviceMediaStreamSupport.VideoStreamConfiguration, fromRemoteDevice: CoreDevice.RemoteDevice) async throws -> any CoreDeviceMediaStreamSupport.VideoStream
 }

@@ -20,7 +20,11 @@ private let shimABIVersion: Int32 = 1
 
 private let startNanos = DispatchTime.now().uptimeNanoseconds
 
-private func nowMs() -> Double { Double(DispatchTime.now().uptimeNanoseconds - startNanos) / 1_000_000 }
+private func nowMs() -> Double {
+    // Read the lazily set start first: reading the clock first made the very first call negative (a trap).
+    let start = startNanos
+    return Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+}
 
 private func json(_ object: [String: Any]) -> UnsafeMutablePointer<CChar> {
     let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
@@ -316,7 +320,7 @@ public func iu_cd_touch(_ handle: Int32, _ x: Double, _ y: Double, _ phase: Int3
         let session = try session(handle)
         session.lock.lock(); var digitizer = session.digitizer; session.lock.unlock()
         if digitizer == nil {
-            switch blocking({ try await session.device.getImplementation(for: .digitizer) }) {
+            switch blocking({ try await session.device.getImplementation(for: CapabilityStaticMember<HIDDeviceCapability>.digitizer) }) {
             case .success(let value): digitizer = value
             case .failure(let error): return failure(error, ["ms": nowMs() - start, "stage": "getImplementation(digitizer)"])
             }
@@ -341,7 +345,7 @@ public func iu_cd_button(_ handle: Int32, _ page: Int32, _ usage: Int32, _ down:
         let session = try session(handle)
         session.lock.lock(); var button = session.button; session.lock.unlock()
         if button == nil {
-            switch blocking({ try await session.device.getImplementation(for: .button) }) {
+            switch blocking({ try await session.device.getImplementation(for: CapabilityStaticMember<HIDDeviceCapability>.button) }) {
             case .success(let value): button = value
             case .failure(let error): return failure(error, ["ms": nowMs() - start, "stage": "getImplementation(button)"])
             }
@@ -363,7 +367,7 @@ public func iu_cd_key(_ handle: Int32, _ usage: Int32, _ down: Int32) -> UnsafeM
         let session = try session(handle)
         session.lock.lock(); var keyboard = session.keyboard; session.lock.unlock()
         if keyboard == nil {
-            switch blocking({ try await session.device.getImplementation(for: .keyboard) }) {
+            switch blocking({ try await session.device.getImplementation(for: CapabilityStaticMember<HIDDeviceCapability>.keyboard) }) {
             case .success(let value): keyboard = value
             case .failure(let error): return failure(error, ["ms": nowMs() - start, "stage": "getImplementation(keyboard)"])
             }
