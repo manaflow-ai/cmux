@@ -168,3 +168,76 @@ fn workspace_create_runs_its_first_terminal_in_the_given_folder_and_command() {
     assert!(!refused.status.success(), "an empty workspace took a cwd");
     assert_eq!(json_error(&refused)["code"], "validation.invalid", "{refused:?}");
 }
+
+/// Keep the workspace, its output and the actual exit code even when the
+/// command finishes before a client can attach to its terminal.
+fn check_workspace_exit(
+    server: &HeadlessServer,
+    command: &[&str],
+    code: u32,
+    marker: &str,
+) -> String {
+    let created = json_cli(server, &[&["workspace", "create"][..], command].concat());
+    assert_success(&created);
+    let result = json_output(&created);
+    let value = &result["value"];
+    let terminal = value["terminal_id"].as_str().unwrap();
+    let waited =
+        json_cli(server, &["terminal", terminal, "process", "wait", "--timeout-ms", "10000"]);
+    assert_success(&waited);
+    let shown = json_output(&json_cli(server, &["terminal", terminal, "show"]));
+    assert_eq!(shown["lifecycle"], "exited", "{shown}");
+    assert_eq!(shown["exit"]["outcome"], serde_json::json!({"kind":"exit","code":code}), "{shown}");
+    let listed = json_output(&json_cli(server, &["workspace", "list"]));
+    assert!(
+        listed.as_array().unwrap().iter().any(|workspace| workspace["id"] == value["workspace_id"]),
+        "{listed}"
+    );
+    let text = wait_for_screen(server, terminal, marker);
+    assert!(text.contains(marker), "{text}");
+    text
+}
+
+#[test]
+fn workspace_create_keeps_command_exit_and_diagnoses_shell_path() {
+    let server =
+        HeadlessServer::start_with_options("workspace-exit", None, None, &[("SHELL", "/bin/sh")]);
+    let output = check_workspace_exit(
+        &server,
+        &["--", "/bin/sh", "-c", "echo finished; exit 7"],
+        7,
+        "finished",
+    );
+    assert!(!output.contains("cmux: Shell exited"), "{output}");
+    check_workspace_exit(&server, &["--shell", "echo success"], 0, "success");
+    let text = check_workspace_exit(
+        &server,
+        &["--shell", "PATH=/usr/local/bin:/private/fixture; cmux_missing_path_fixture_command"],
+        127,
+        "Missing from search path: /opt/homebrew/bin",
+    );
+    assert!(text.contains("cmux: Shell exited 127"), "{text}");
+    assert!(!text.contains("Missing from search path: /usr/local/bin"), "{text}");
+    assert!(!text.contains("/private/fixture"), "{text}");
+}
+
+#[test]
+fn workspace_create_respects_fish_syntax_and_path() {
+    let Ok(found) = Command::new("/bin/sh").args(["-c", "command -v fish"]).output() else {
+        return;
+    };
+    if !found.status.success() {
+        return;
+    }
+    let fish = std::str::from_utf8(&found.stdout).unwrap().trim();
+    let server =
+        HeadlessServer::start_with_options("workspace-fish", None, None, &[("SHELL", fish)]);
+    check_workspace_exit(&server, &["--shell", "set v success; echo $v"], 0, "success");
+    let text = check_workspace_exit(
+        &server,
+        &["--shell", "set -gx PATH /opt/homebrew/bin; cmux_missing_path_fixture_command"],
+        127,
+        "Missing from search path: /usr/local/bin",
+    );
+    assert!(!text.contains("Missing from search path: /opt/homebrew/bin"), "{text}");
+}
