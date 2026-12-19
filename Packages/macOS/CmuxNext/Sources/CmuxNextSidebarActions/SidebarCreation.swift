@@ -7,7 +7,7 @@ extension ActionRegistry {
     public func sidebarCreateMenu() -> NSMenu {
         let menu = NSMenu()
         for id: ActionID in ["newTab", "newWindow", "space.new", "newWorkspaceGroup", "remote.newGroup"] {
-            guard let item = makeMenuItem(for: id) else { continue }
+            guard let item = id == "space.new" ? makeSpaceCreationItem() : makeMenuItem(for: id) else { continue }
             if id == "newWorkspaceGroup" {
                 menu.addItem(.separator())
                 item.title = SidebarGroup.named("")

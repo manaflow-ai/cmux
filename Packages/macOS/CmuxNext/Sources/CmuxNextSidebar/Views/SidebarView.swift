@@ -380,6 +380,7 @@ public final class SidebarView: NSView {
             guard let self, let menu = createMenuProvider?() else { return }
             chromeMenuOpenChanged(true)
             defer { chromeMenuOpenChanged(false) }
+            menu.update()
             let point = CmuxPopoverAnchor.menuPoint(in: createButton, gap: PopupPlacement.defaultGap + menu.size.height, edge: .minY)
             menu.popUp(positioning: nil, at: point, in: createButton)
         }
