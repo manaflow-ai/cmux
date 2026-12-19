@@ -26,7 +26,16 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
         var phones: [String: LockdownValues] = [:]
         /// Measured pointer mappings per phone, as the JSON `bluetooth_hid_fit` answered.
         var pointer: [String: Data] = [:]
+        /// The lit display last read per phone, and when: every input and screenshot needs it, and devicectl takes
+        /// about 1.7 s to answer, which made each gesture from the phone pane land late (2026-12-18).
+        var displays: [String: (size: ScreenSize, read: ContinuousClock.Instant)] = [:]
+        /// Phones whose display is being read again in the background.
+        var refreshing: Set<String> = []
     }
+
+    /// How long a display read is used as it is; an older one is still used at once and read again behind it, so a
+    /// rotation shows from the next input on.
+    static let displayFresh: Duration = .seconds(2)
 
     private let state = Mutex(State())
 
@@ -96,13 +105,27 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
     }
 
     private func litDisplay(_ udid: String) async throws -> ScreenSize {
+        guard let known = state.withLock({ $0.displays[udid] }) else { return try await readDisplay(udid) }
+        if ContinuousClock.now - known.read > Self.displayFresh, state.withLock({ $0.refreshing.insert(udid).inserted }) {
+            // task-owner: one background read per phone at a time; it ends with devicectl's answer (20 s at most).
+            Task { [self] in
+                defer { _ = state.withLock { $0.refreshing.remove(udid) } }
+                _ = try? await readDisplay(udid)
+            }
+        }
+        return known.size
+    }
+
+    private func readDisplay(_ udid: String) async throws -> ScreenSize {
         let result = try await runner.run(["devicectl", "device", "info", "displays", "--device", udid, "--json-output", "-",
                                            "--quiet"], stdin: nil, deadline: .seconds(20))
         guard result.status == 0 else {
             throw PhoneError.commandFailed(command: "devicectl displays", status: result.status, stderr: result.stderr)
         }
-        return try PhoneRules.reply(ScreenSize.self, "bluetooth_display_points", ["output": PhoneRules.text(result.stdout)],
-                                    what: "the iPhone's screen size")
+        let size = try PhoneRules.reply(ScreenSize.self, "bluetooth_display_points", ["output": PhoneRules.text(result.stdout)],
+                                        what: "the iPhone's screen size")
+        state.withLock { $0.displays[udid] = (size, .now) }
+        return size
     }
 
     public func send(_ input: PhoneInput, to udid: String) async throws {
@@ -198,7 +221,7 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
         return object
     }
 
-    private struct ScreenSize: Decodable {
+    private struct ScreenSize: Decodable, Sendable {
         let width: Double
         let height: Double
         /// The lit display's id, when devicectl names one.

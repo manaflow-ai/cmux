@@ -118,6 +118,19 @@ import Testing
         }
     }
 
+    /// Each gesture from the phone pane read the screen size over the cable first (devicectl, about 1.7 s), so taps and
+    /// swipes landed late (2026-12-18): a fresh read is reused.
+    @Test func gesturesReuseAFreshScreenSize() async throws {
+        let runner = FakePhoneRunner()
+        runner.answer(["devicectl", "device", "info", "displays"],
+                      PhoneCommandResult(status: 0, stdout: Data(BluetoothIPhoneDriverOpenTests.displays.utf8)))
+        let driver = Self.driver(FakeBluetoothHost(connected: true), runner: runner)
+        try await driver.send(.tap(PhonePoint(x: 10, y: 10)), to: "UDID")
+        try await driver.send(.tap(PhonePoint(x: 20, y: 20)), to: "UDID")
+        #expect(try await driver.screenPoints("UDID") == PhonePoint(x: 430, y: 932))
+        #expect(runner.runs.filter { $0.starts(with: ["devicectl", "device", "info", "displays"]) }.count == 1)
+    }
+
     @Test func aFailedDisplayReadIsACommandFailure() async {
         let runner = FakePhoneRunner()
         runner.answer(["devicectl", "device", "info", "displays"], PhoneCommandResult(status: 1, stderr: "locked"))
