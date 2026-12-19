@@ -246,7 +246,7 @@ public struct TerminalTabPage: View {
             // and toolbar), so the terminal was laid out again mid-zoom at another width and
             // place: its rows cut or gone from the card, rewrapped, or a row lower for a frame.
             .background(Color.black)
-            // Not attached, the page as last seen on this phone (or a skeleton for a terminal
+            // Not attached, the page as last seen on this phone (or the loading mark for a terminal
             // never opened here) is drawn by the controller under the key row and the composer
             // (`TerminalPageCover`): an overlay here covered them until the attach. No status
             // over the content: the connection's line is the workspace's top toast after the
@@ -333,11 +333,12 @@ public struct TerminalTabCard: View {
     /// its card showed over its rows (`TerminalCardTextHold`: the Mac's screen as text, or a kept
     /// frame) the card is that too: the card that stood in for the page dissolves into it as the
     /// zoom lands, and a card that turned to "connecting" in those frames (its page's session had
-    /// just started) showed the skeleton or the frame from the page's top instead.
+    /// just started) showed the loading mark or the frame from the page's top instead.
     @MainActor
     private static func chosen(_ model: TerminalModel, pageWidth: CGFloat) -> TerminalCardContent {
         if model.heldCardText != nil { return .screenText }
         if model.heldCardFrame != nil { return .savedFrame }
+        if model.heldCardMark { return .placeholder }
         let started = model.controller?.started == true
         return TerminalCardContent.choose(sessionStarted: started,
                                           connecting: model.connectionState.cardShowsConnecting(sessionStarted: started),
@@ -358,7 +359,8 @@ public struct TerminalTabCard: View {
                 switch content {
                 case .connecting:
                     TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot,
-                                           leading: insets.leading, trailing: insets.trailing)
+                                           leading: insets.leading, trailing: insets.trailing, cardAspect: cardAspect,
+                                           color: model.pageForeground)
                 case .screenText:
                     TerminalCardScreenText(text: held ?? model.cardScreenText ?? "", topInset: insets.top, width: geo.size.width,
                                            pageFont: prefersFrame, pageHeight: prefersFrame ? geo.size.height - insets.bottom : nil,
@@ -381,23 +383,10 @@ public struct TerminalTabCard: View {
                         // phone drew it, and the card shows it as the page would open.
                     }
                 case .placeholder:
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(model.programName) — \(model.title)")
-                            .foregroundStyle(Color.white.opacity(0.45))
-                        HStack(spacing: 0) {
-                            Text("$ ")
-                            Rectangle().fill(Color.white.opacity(0.85)).frame(width: 8, height: 15)
-                        }
-                    }
-                    .font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.9))
-                    // Where the page's rows start: between the side insets (iPhone Duo's Workspaces list
-                    // and side strip), which is the part of the page a card of its band shows. At 12 pt
-                    // from the page's edge the prompt sat under the list and the dock's card was black.
-                    .padding(.leading, 12 + insets.leading)
-                    .padding(.trailing, 12 + insets.trailing)
-                    .padding(.top, insets.top + 8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    // Nothing of the terminal to show (no frame kept, the Mac's screen not read): its
+                    // loading mark at rest, where the page shows it as it waits, never a made-up prompt.
+                    TerminalLoadingMarkPlaced(color: model.pageForeground, topInset: insets.top, leading: insets.leading,
+                                              trailing: insets.trailing, cardAspect: cardAspect)
                 }
             }
         }
