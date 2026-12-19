@@ -406,12 +406,48 @@ function generateVirtualEntry(input: {
     .join("\n");
 }
 
+export type LazyDepKind =
+  | "katex"
+  | "shiki"
+  | "chat-fonts"
+  | "emoji"
+  | "model-catalog"
+  | "github-refs"
+  | "tool-tiles"
+  | "agent-brands"
+  | "diagrams";
+
+const OMIT_LAZY_KINDS: ReadonlySet<string> = new Set<LazyDepKind>([
+  "katex",
+  "shiki",
+  "chat-fonts",
+  "emoji",
+  "model-catalog",
+  "github-refs",
+  "tool-tiles",
+  "agent-brands",
+  "diagrams",
+]);
+
+/** Reads opt-in `// gallery-card-omit: ...` directives from a gallery entry file. */
+export function parseOmitLazyDeps(source: string): ReadonlySet<LazyDepKind> {
+  const match = /^\s*\/\/\s*gallery-card-omit:\s*([^\n]+)$/m.exec(source);
+  if (!match) return new Set();
+  const out = new Set<LazyDepKind>();
+  for (const token of match[1]!.split(/[,\s]+/)) {
+    const clean = token.trim().toLowerCase();
+    if (OMIT_LAZY_KINDS.has(clean)) out.add(clean as LazyDepKind);
+  }
+  return out;
+}
+
 function galleryCardPlugin(input: {
   entryId: string;
   entryRelPath: string;
   entryAbsPath: string;
   host: Exclude<GalleryHostKind, "native">;
   needsPaneCss: boolean;
+  omitLazy: ReadonlySet<LazyDepKind>;
   darkTheme: GhosttyTheme;
   lightTheme: GhosttyTheme;
   options: RenderCardOptions;
@@ -429,13 +465,82 @@ function galleryCardPlugin(input: {
     // Gallery cards stay self-contained under RenderCard's 1 MiB cap without embedding the JSX artifact runtime.
     "virtual:cmux-artifact-runtime": () => "",
   };
+  const omitKatex = input.omitLazy.has("katex");
+  const omitShiki = input.omitLazy.has("shiki");
+  const omitChatFonts = input.omitLazy.has("chat-fonts");
+  const omitEmoji = input.omitLazy.has("emoji");
+  const omitModelCatalog = input.omitLazy.has("model-catalog");
+  const omitGithubRefs = input.omitLazy.has("github-refs");
+  const omitToolTiles = input.omitLazy.has("tool-tiles");
+  const omitAgentBrands = input.omitLazy.has("agent-brands");
+  const omitDiagrams = input.omitLazy.has("diagrams");
+  const streamingCodePath = path.join(webviewsRoot, "src/agent-session/acpmux/conversation/StreamingCode.tsx");
+  const STUB_EMPTY_CSS = "\0cmux-gallery-card/empty-css";
+  const STUB_KATEX = "\0cmux-gallery-card/katex-stub";
+  const STUB_SHIKI_ENGINE = "\0cmux-gallery-card/shiki-engine-stub";
+  const STUB_HIGHLIGHTED_CODE = "\0cmux-gallery-card/highlighted-code-stub";
+  const STUB_HIGHLIGHTED_LINES = "\0cmux-gallery-card/highlighted-lines-stub";
+  const STUB_EDIT_DIFF_HUNKS = "\0cmux-gallery-card/edit-diff-hunks-stub";
+  const STUB_EDIT_DIFF = "\0cmux-gallery-card/edit-diff-stub";
+  const STUB_DIAGRAM_BLOCK = "\0cmux-gallery-card/diagram-block-stub";
+  const STUB_RENDER_CARD = "\0cmux-gallery-card/render-card-stub";
+  const STUB_TOOL_VISUAL = "\0cmux-gallery-card/tool-visual-stub";
+  const STUB_TOOL_WIDGET = "\0cmux-gallery-card/tool-widget-stub";
+  const STUB_FILE_RESULT = "\0cmux-gallery-card/file-result-stub";
+  const STUB_EMPTY_ARRAY = "\0cmux-gallery-card/empty-array";
+  const STUB_EMPTY_STRING = "\0cmux-gallery-card/empty-string";
+  const STUB_CHAT_FONTS = "\0cmux-gallery-card/chat-fonts-stub";
+  const STUB_GITHUB_REFS = "\0cmux-gallery-card/github-refs-stub";
+  const STUB_AGENT_BRANDS = "\0cmux-gallery-card/agent-brands-stub";
   return {
     name: "cmux-gallery-card",
     enforce: "pre",
-    resolveId(source) {
+    resolveId(source, importer) {
       if (source === CARD_ENTRY_ID) return CARD_ENTRY_ID;
       if (Object.hasOwn(virtualData, source)) return `\0${source}`;
       if (source === "virtual:cmux-gallery/agent-pane.css") return PANE_CSS_PATH;
+      if (omitKatex) {
+        if (source === "katex") return STUB_KATEX;
+        if (source === "katex/dist/katex.min.css") return STUB_EMPTY_CSS;
+      }
+      if (omitShiki) {
+        if (source.startsWith("@shikijs/langs/") || source.startsWith("@shikijs/themes/")) return STUB_EMPTY_ARRAY;
+        if (source.startsWith("@shikijs/engine-oniguruma")) return STUB_SHIKI_ENGINE;
+        if (importer?.includes("/agent-session/acpmux/conversation/")) {
+          if (source === "./HighlightedCode") return STUB_HIGHLIGHTED_CODE;
+          if (source === "./HighlightedLines") return STUB_HIGHLIGHTED_LINES;
+          if (source === "./EditDiffHunks") return STUB_EDIT_DIFF_HUNKS;
+          if (source === "./EditDiff") return STUB_EDIT_DIFF;
+        }
+      }
+      if (omitDiagrams && importer?.includes("/agent-session/acpmux/conversation/")) {
+        if (source === "./DiagramBlock") return STUB_DIAGRAM_BLOCK;
+        if (source === "./RenderCard") return STUB_RENDER_CARD;
+        if (source === "./ToolVisualPreview") return STUB_TOOL_VISUAL;
+        if (source === "./ToolWidget") return STUB_TOOL_WIDGET;
+        if (source === "./FileResultCard") return STUB_FILE_RESULT;
+      }
+      if (omitEmoji && source.endsWith("/icon-picker/generated/emoji-data.json")) return STUB_EMPTY_ARRAY;
+      if (
+        omitChatFonts &&
+        (source === "./chatFonts/faces" ||
+          source.endsWith("/chatFonts/faces") ||
+          source.endsWith("/chatFonts/faces.ts"))
+      ) {
+        return STUB_CHAT_FONTS;
+      }
+      if (omitGithubRefs && (source.endsWith("/githubRefsStore") || source.endsWith("/githubRefsStore.ts"))) {
+        return STUB_GITHUB_REFS;
+      }
+      if (omitToolTiles && (source.endsWith("/computerUseTile.png") || source.endsWith("/browserUseTile.png"))) {
+        return STUB_EMPTY_STRING;
+      }
+      if (
+        omitAgentBrands &&
+        (source.endsWith("/agentBrands.generated") || source.endsWith("/agentBrands.generated.ts"))
+      ) {
+        return STUB_AGENT_BRANDS;
+      }
       return null;
     },
     load(id) {
@@ -447,6 +552,30 @@ function galleryCardPlugin(input: {
           options: input.options,
         });
       }
+      if (id === STUB_EMPTY_ARRAY) return "export default [];";
+      if (id === STUB_EMPTY_STRING) return 'export default "";';
+      if (id === STUB_EMPTY_CSS) return "";
+      if (id === STUB_KATEX) return "export default { renderToString: (s) => String(s) };";
+      if (id === STUB_SHIKI_ENGINE)
+        return "export const createOnigurumaEngine = async () => ({}); export const loadWasm = async () => {}; export default {};";
+      if (id === STUB_HIGHLIGHTED_CODE)
+        return `export { PlainCode as HighlightedCode } from ${JSON.stringify(streamingCodePath)};`;
+      if (id === STUB_HIGHLIGHTED_LINES)
+        return `export { PlainCodeLines as HighlightedLines } from ${JSON.stringify(streamingCodePath)};`;
+      if (id === STUB_EDIT_DIFF_HUNKS) return "export function EditDiffHunks() { return null; }";
+      if (id === STUB_EDIT_DIFF)
+        return "export function EditDiff() { return null; } export function EditDiffFrame() { return null; }";
+      if (id === STUB_DIAGRAM_BLOCK) return "export function DiagramBlock() { return null; }";
+      if (id === STUB_RENDER_CARD)
+        return "export function RenderCard() { return null; } export function RenderToolCard() { return null; }";
+      if (id === STUB_TOOL_VISUAL) return "export function ToolVisualRow() { return null; }";
+      if (id === STUB_TOOL_WIDGET) return "export function ToolWidget() { return null; }";
+      if (id === STUB_FILE_RESULT) return "export function FileResultCard() { return null; }";
+      if (id === STUB_CHAT_FONTS) return "export async function loadBundledChatFont() { return undefined; }";
+      if (id === STUB_GITHUB_REFS)
+        return "export const mayName = () => false; export function setChatFolder() {} export function rememberRepository() {} export function observeTexts() { return 0; } export function observeText() {} export function chatVersion() { return 0; } export function forgetChat() {} export function scanReferences() { return []; } export function resolveBare() { return undefined; } export function resetGithubRefs() {} export function forgetScans() {}";
+      if (id === STUB_AGENT_BRANDS)
+        return "export const AGENT_BRANDS = {}; export const AGENT_BRAND_SMALL_POINT_SIZE = 16; export const AGENT_BRAND_LOOKUP = {}; export const SUPPORTED_AGENTS = []; export const AGENT_BRAND_RESOLUTION_CASES = []; export function agentBrand() { return undefined; } export function agentBrandSpec() { return undefined; }";
       if (id.startsWith("\0") && Object.hasOwn(virtualData, id.slice(1))) {
         return `export default ${JSON.stringify(virtualData[id.slice(1)]!())};`;
       }
@@ -463,6 +592,12 @@ function galleryCardPlugin(input: {
           kept[input.options.locale] = raw[input.options.locale];
         }
         return JSON.stringify(kept);
+      }
+      if (omitEmoji && id.split("?")[0]?.endsWith("/icon-picker/generated/emoji-data.json")) {
+        return "[]";
+      }
+      if (omitModelCatalog && id.split("?")[0]?.endsWith("/model-catalog/snapshot.json")) {
+        return '{"schemaVersion":1,"generatedAt":"","source":"","harnesses":[],"models":{},"providers":{},"searchWords":{}}';
       }
       return null;
     },
@@ -511,6 +646,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
   }
   const sourceText = fs.readFileSync(resolved.absPath, "utf8");
   const needsPaneCss = resolved.host === "agent-pane" || /\bpane\s*:\s*true\b/.test(sourceText);
+  const omitLazy = parseOmitLazyDeps(sourceText);
   const { dark, light } = selectThemes(options.darkTheme, options.lightTheme);
 
   const exportedAt = sourceText.indexOf("export default");
@@ -537,6 +673,7 @@ export async function buildGalleryCard(options: RenderCardOptions): Promise<Rend
         entryAbsPath: resolved.absPath,
         host: resolved.host,
         needsPaneCss,
+        omitLazy,
         darkTheme: dark,
         lightTheme: light,
         options,
