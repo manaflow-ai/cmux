@@ -1,0 +1,4 @@
+{
+  "agent": "network",
+  "why": "The collaboration server address chooses the network endpoint for /v1/collab traffic."
+}

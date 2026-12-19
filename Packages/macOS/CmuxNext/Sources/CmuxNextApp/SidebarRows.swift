@@ -37,6 +37,8 @@ final class SidebarRows {
         didSet { if chatMoves != oldValue { show() } }
     }
 
+    /// Optional transform prepending opt-in sections (identity when off).
+    var prependSections: @MainActor ([SidebarRowSection]) -> [SidebarRowSection] = { $0 }
     #if DEBUG
     /// The rows `debug.sidebar_nested_fixture` shows instead of the live ones (nested-groups prototype captures).
     var fixture: [CmuxNextSidebar.SidebarSection]? { didSet { show() } }
@@ -102,7 +104,7 @@ final class SidebarRows {
                                                    catchingUp: layoutCatchingUp)
         edits.applyFolds(to: &sections)
         // Manual order only (Leo 2026-10-20): a row state shows as a badge; attention order is the Priority view's.
-        model.setSections(sections)
+        model.setSections(prependSections(sections))
     }
 
     /// The live rows are a projection behind the sidebar document (`NewWorkspaceDefaultSlot.layoutCatchingUp`).

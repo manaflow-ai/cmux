@@ -30,7 +30,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// Draws ``name`` as a workspace row draws its title: a clipped end fades, a hover scrolls it (`SidebarMarqueeTitle`).
     let nameMarquee = SidebarMarqueeTitle()
     /// A collapsed group's member count, after the name.
-    private let count = SidebarRowView.label(font: SidebarStyle.headerFont)
+    let count = SidebarRowView.label(font: SidebarStyle.headerFont)
     /// The disclosure chevron: one glyph that turns as the group opens and closes (Lawrence msg 15763).
     private let chevron = DisclosureChevronView()
     /// The members' roll-up, in the sidebar's status colors (Lawrence msg 11983).
@@ -73,7 +73,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// its menu and editor.
     let pinButton = SidebarIconButton.rowControl(icon: .browserToolbarUnpin, label: GroupEditorStrings.unpin)
     private var pinned = false
-    var pinToggle: SidebarPinToggle? // the bar's pin as its own Unpin (`GroupHeaderRowView+PinToggle`)
+    var pinToggle: SidebarPinToggle?; lazy var channelLook = GroupHeaderChannelLook(host: self)
     /// A remote group's machine mark (``SidebarGroup/machine``, ``SidebarHostGroupLook``).
     let machineMark = DecorativeImageView()
     /// A remote group's status dot, in the machine header's colors (`SectionHeaderRowView.tone`).
@@ -170,7 +170,7 @@ final class GroupHeaderRowView: SidebarRowView {
         onMore = nil
         onEdit = nil
         onAdd = nil
-        onUnpin = nil
+        onUnpin = nil; channelLook.reset()
     }
 
     /// Shows `group`. A collapsed header shows its loading spinner on the right; `details` turns
@@ -184,12 +184,11 @@ final class GroupHeaderRowView: SidebarRowView {
         guard needsConfigure(content) else { return }
         tint = group.tint
         backgroundStyle = details.background
+        channelLook.configure(isSelectableRow: group.isSelectableRow, presence: group.presence)
         name.stringValue = group.name
         pinned = group.isPinned
         archived = group.isArchived
-        // A plain folder (`sidebar.groupHeader.background` Folders) leads with the folder glyph where the group has no
-        // icon of its own and runs on no other machine (a remote group leads with that machine's mark).
-        let showsFolder = details.background.leadsWithFolder && group.icon == nil && group.machine == nil
+        let showsFolder = !group.isSelectableRow && details.background.leadsWithFolder && group.icon == nil && group.machine == nil
         hasIcon = group.icon != nil || showsFolder
         glyph.configure(icon: showsFolder ? Self.folderIcon : group.icon)
         hostLook = group.hostLook
@@ -326,9 +325,10 @@ final class GroupHeaderRowView: SidebarRowView {
             // and a drop take tonal steps over it (the open editor lights its more button only).
             let tokens = themeTokens
             let look = look
-            // Every group draws a visible bar (Lawrence 2026-11-05), a group nobody colored too. Glass (Leo 2026-11-05,
-            // `sidebar.groupGlass`) where `sidebar.groupHeader.background` asks for it, else the solid band. Sections, the
-            // one opt-out (Leo 2026-11-05), draws a plain heading.
+            if channelLook.isSelectableRow {
+                chevron.contentTintColor = tokens.textSecondary.nsColor.withAlphaComponent(archived ? SidebarStyle.archivedAlpha : 1)
+                return channelLook.paint(in: self, tokens: tokens, archived: archived)
+            }
             if !backgroundStyle.drawsBackground {
                 rim.isHidden = true
                 if backgroundStyle == .chip { return paintChip(tokens, look) }
@@ -582,7 +582,7 @@ final class GroupHeaderRowView: SidebarRowView {
         // uses the header's custom actions) and shows no tooltip. Lawrence
         // 2026-10-20: no empty slots; the trailing items close up, so the
         // spinner sits by the chevron at rest and moves aside for the buttons.
-        let showsActions = (isHovered || isKeyboardFocused || isEditing) && !renaming
+        let showsActions = !channelLook.isSelectableRow && (isHovered || isKeyboardFocused || isEditing) && !renaming
         // A loading spinner takes the column back when the hover ends: the controls clear at once, so it never draws
         // beside them as they fade (Leo 2026-10-28: "just don't show the spinner" while hovering).
         let loading = activity.showsGlyph && !activityEnding && !renaming
@@ -669,8 +669,8 @@ final class GroupHeaderRowView: SidebarRowView {
         if leadsWithMachineMark {
             machineMark.frame = glyph.frame
         }
-        // The label's frame sits its text inset left of the column, as a workspace title's does.
         let nx = inner.text(hasLeadingMark: hasIcon || leadsWithMachineMark) - SidebarStyle.labelCellPadding
+        trailing = channelLook.layoutPresence(trailing: trailing, nameStartX: nx, height: b.height)
         var countWidth = count.stringValue.isEmpty || renaming ? 0 : Self.drawnWidth(count)
         // A sidebar too narrow for the count drops it rather than drawing it over the trailing controls.
         if nx + countWidth + Metrics.space2 > trailing { countWidth = 0 }

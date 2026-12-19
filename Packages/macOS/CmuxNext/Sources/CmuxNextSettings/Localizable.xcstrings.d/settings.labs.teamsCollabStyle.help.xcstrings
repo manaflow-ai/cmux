@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.labs.teamsCollabStyle.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اعرض قنوات الفريق والسلاسل ومساحات العمل البعيدة المشاركة صراحةً في الشريط الجانبي الرئيسي. معطّل افتراضيًا دون حركة شبكة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prikaži timske kanale, niti i izričito podijeljene udaljene prostore u glavnoj bočnoj traci. Isključeno zadano bez mrežnog saobraćaja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis teamkanaler, tråde og eksplicit delte fjernarbejdsområder i hovedsidepanelet. Fra som standard uden netværkstrafik."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeigt Teamkanäle, Threads und explizit geteilte Remote-Workspaces in der primären Seitenleiste. Standardmäßig aus ohne Netzwerkverkehr."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show team channels, threads, and explicitly shared remote workspaces in the primary sidebar. Off by default with zero network traffic."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra canales de equipo, hilos y espacios remotos compartidos explícitamente en la barra lateral principal. Desactivado por defecto sin tráfico de red."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche les canaux d'équipe, fils et espaces distants explicitement partagés dans la barre latérale principale. Désactivé par défaut sans trafic réseau."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra canali del team, discussioni e spazi remoti condivisi esplicitamente nella barra laterale principale. Disattivo per impostazione predefinita senza traffico di rete."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チームチャンネル、スレッド、明示的に共有されたリモートワークスペースをメインサイドバーに表示します。デフォルトはオフで通信しません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បង្ហាញឆានែលក្រុម ខ្សែសន្ទនា និងកន្លែងធ្វើការពីចម្ងាយដែលបានចែករំលែកដោយច្បាស់លាស់ក្នុងរបារចំហៀងមេ។ បិទជាលំនាំដើមដោយគ្មានចរាចរណ៍បណ្តាញ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "팀 채널, 스레드 및 명시적으로 공유된 원격 워크스페이스를 기본 사이드바에 표시합니다. 기본값은 끔이며 네트워크 트래픽이 없습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vis teamkanaler, tråder og eksplisitt delte eksterne arbeidsområder i hovedsidepanelet. Av som standard uten nettverkstrafikk."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokazuje kanały zespołu, wątki i jawnie udostępnione zdalne obszary w głównym pasku bocznym. Domyślnie wyłączone bez ruchu sieciowego."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra canais da equipe, tópicos e espaços remotos compartilhados explicitamente na barra lateral principal. Desativado por padrão sem tráfego de rede."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показывает каналы команды, треды и явно открытые удалённые пространства в основной боковой панели. Выключено по умолчанию без сетевого трафика."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงแชนเนลทีม เธรด และพื้นที่ทำงานระยะไกลที่แชร์อย่างชัดแจ้งในแถบด้านข้างหลัก ปิดไว้โดยค่าเริ่มต้นโดยไม่มีการรับส่งข้อมูลเครือข่าย"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekip kanallarını, konuları ve açıkça paylaşılan uzak çalışma alanlarını ana kenar çubuğunda gösterir. Varsayılan olarak kapalıdır ve ağ trafiği oluşturmaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показує командні канали, гілки та явно спільні віддалені простори в основній бічній панелі. Вимкнено за замовчуванням без мережевого трафіку."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiển thị kênh nhóm, chủ đề và không gian từ xa được chia sẻ rõ ràng trong thanh bên chính. Mặc định tắt và không phát sinh lưu lượng mạng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在主侧边栏中显示团队频道、话题和显式共享的远程工作区。默认关闭且零网络流量。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在主側邊欄中顯示團隊頻道、討論串和明確共享的遠端工作區。預設關閉且零網路流量。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -83,6 +83,13 @@ extension SidebarListViewComponents {
             view.onAdd = { [weak self] in self?.model.send(.newWorkspace(machine: machine, group: nil)) }
             view.isEditing = false
             view.isKeyboardFocused = showsFocusRing && focusedGroup == id
+        case let (.group(id), view as GroupHeaderRowView) where groups[id]?.isSelectableRow == true:
+            view.onMore = nil
+            view.onEdit = nil
+            view.onAdd = nil
+            view.onUnpin = nil
+            view.isEditing = false
+            view.isKeyboardFocused = showsFocusRing && focusedGroup == id
         case let (.group(id), view as GroupHeaderRowView):
             view.onMore = { [weak self] in self?.groupEditing.showMenu(id) } // VoiceOver's full menu; the chip and more button edit
             view.onEdit = { [weak self] in self?.groupEditing.open(id, from: .moreButton) }
