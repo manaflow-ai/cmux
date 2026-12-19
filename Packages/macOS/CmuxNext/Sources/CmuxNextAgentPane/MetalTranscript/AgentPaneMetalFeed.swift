@@ -1,4 +1,5 @@
 import CmuxMetalTranscriptCore
+import CmuxNextCompat
 import Foundation
 
 /// Reads the frames the transport hands the React page (DEBUG prototype, `CMUX_METAL_TRANSCRIPT=1`) for one chat's
@@ -25,6 +26,9 @@ nonisolated final class AgentPaneMetalFeed: @unchecked Sendable {
     private var templates: [Int: [String: Any]] = [:]
 
     init(apply: @escaping @Sendable (Change) -> Void) { self.apply = apply }
+
+    /// The newest seq taken (an injected record goes after it, ``AgentPaneMetalInject``).
+    var newestSeq: Int { queue.blockingSync { newest } }
 
     func take(_ frames: [String], session: String?) {
         queue.async { [self] in

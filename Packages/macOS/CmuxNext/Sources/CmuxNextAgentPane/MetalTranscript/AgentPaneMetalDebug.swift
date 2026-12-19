@@ -11,7 +11,8 @@ public import CmuxNextSettings
 /// `action`: `open` (`fixture`, default `mixed-10k`; `size` for the huge sets; `appearance` `light`|`dark`; `screen`, a
 /// screen's name; `width`, `height`; `stream`: append the `stream` fixture to the newest item at 30 chunks a second),
 /// `bench` (`fixtures`, comma separated; `out`, the JSON path), `close`, `live` (`enabled`: the Metal transcript beside
-/// every agent chat pane), `state`.
+/// every agent chat pane), `inject` (`fixture`, default `mixed-40`; `session`: a fixture's items as acpmux records into
+/// a live pane's chat, so the page and the Metal side draw the same records), `state`.
 @MainActor
 public struct AgentPaneMetalDebug {
     private static var stream: (bytes: [UInt8], at: Int)?
@@ -48,6 +49,13 @@ public struct AgentPaneMetalDebug {
         case "close":
             MetalTranscriptDebugWindow.shared?.window.close()
             return state()
+        case "inject":
+            let fixture = params["fixture"]?.stringValue ?? "mixed-40"
+            let items = TranscriptFixtures.Set(name: fixture, size: params["size"]?.intValue).map { TranscriptFixtures.items($0) } ?? []
+            guard let (session, frames) = AgentPaneMetalSide.inject(items, session: params["session"]?.stringValue) else {
+                return .object(["error": .string("no agent chat pane with the Metal side (turn on `live` and open a chat)")])
+            }
+            return .object(["session": .string(session), "frames": .number(Double(frames)), "items": .number(Double(items.count))])
         case "live":
             AgentPaneMetalSide.setEnabled(params["enabled"]?.boolValue ?? !AgentPaneMetalSide.enabled)
             return state()
