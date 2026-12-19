@@ -130,6 +130,7 @@ import {
   type FieldGrowthEvent,
   growthPendingIn,
 } from "./composer/fieldGrowthEvent";
+import { deferFieldGrowth } from "./composer/fieldGrowthFrame";
 import { ScrollPacing } from "./pacing";
 import { AdaptiveRenderRate, reportScrollPacing } from "./renderPacing";
 import { holdOlderScrollTarget, noteOlderScrollTarget } from "./conversation/olderScrollTarget";
@@ -2054,9 +2055,16 @@ function TranscriptView({
     /// Growth events heard, so a wait for one knows whether it came.
     let growths = 0;
     const resized = () => {
+      const rows = thread.current;
+      const ownClock = ownClockMoved();
+      const asks = asksFolding();
+      const transaction = rows && transactionOn(rows) ? threadTransaction(rows) : undefined;
+      const sendMotion = performance.now() < sendRiseUntil.current || transaction?.active() || transaction?.expecting();
+      const fieldOnly = !ownClock && !asks && !sendMotion;
+      if (fieldOnly && growthFrames.holdResize()) return;
       // A growth that already landed (its room still deferred, waiting for the idle lane) claims no new edit: taken here, the room read the field at the new line's height, the rows glided there, and the edit's growth then rode them up by the same line again, a line over the composer until a later glide brought them back (list/listDockMotion.ts; Leo, 2026-12-12: "the transcript keeps bouncing... esp at high load").
       const growthMoving = !!growth && growth.field.isConnected && growth.field.getAnimations().length > 0;
-      if (growthPendingIn(dock) && !growthMoving) {
+      if (fieldOnly && growthPendingIn(dock) && !growthMoving) {
         if (!waitedForGrowth) {
           const heard = growths;
           waitedForGrowth = requestAnimationFrame(() => {
@@ -2066,10 +2074,8 @@ function TranscriptView({
         }
         return;
       }
-      const rows = thread.current;
-      const ownClock = ownClockMoved();
       // The field's own frames while its room waits for it to land (`deferred`): the rows ride it, and nothing renders. Anything else that moved, or a resize once the field landed, takes the room now.
-      if (deferred && growth && !ownClock && !asksFolding()) {
+      if (deferred && growth && fieldOnly) {
         if (growth.field.getAnimations().length > 0) return;
         // perf-hot: no render in the growth's last frame composer-field-growth. The field landed where its growth went and the rise (fill forwards) draws the rows where the room puts them: the room waits for the idle lane, as the rise's finish does (chat-render-pipeline.md R11), or for whatever measures first.
         if (growth.field.isConnected && Math.abs(growth.field.getBoundingClientRect().height - growth.to) < 0.5) {
@@ -2086,7 +2092,7 @@ function TranscriptView({
           ? Math.abs(growth.to - growth.field.getBoundingClientRect().height)
           : 0;
       takeRoom(snapped);
-      if (!rows || growth || asksFolding() || ownClock) {
+      if (!rows || growth || asks || ownClock) {
         take();
         return;
       }
@@ -2195,15 +2201,87 @@ function TranscriptView({
       const view = ref.current;
       if (!view || !followingRef.current || jumpTarget.current !== undefined || Math.abs(rise) < 0.5) return false;
       if (view.scrollHeight - view.clientHeight - view.scrollTop > 1) return false;
-      if (view.scrollHeight - view.clientHeight < Math.abs(rise) + 1) return false;
       const stack = dock.getBoundingClientRect();
       const box = view.getBoundingClientRect();
       return stack.height > 0 && stack.top - rise >= box.top && stack.top < box.bottom;
     };
-    // perf-hot: one render and two layout reads per growth (not per frame) composer-field-growth
+    /// The rise renders nothing (a compositor animation on `translate`), so it starts from the key's own task and the rows move in the frame the field grows; only the fallback that takes the room now (a render) waits past paint in `growthFrames`.
+    const riseNow = (rows: HTMLElement, detail: FieldGrowthDetail) => {
+      const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
+      // No render in the key's frame: the rows ride the field up on `translate`, and the room waits for it to land (`deferred` above). A retarget of a growth whose room is still to take rides on from where the rows are drawn.
+      const start = deferred?.from ?? detail.from;
+      const whole = detail.to - start;
+      if (detail.outside || tx?.active() || stackMoves.size > 0 || (rowsMove && !deferred) || !riseFirst(whole))
+        return false;
+      const top = rows.getBoundingClientRect().top;
+      let drawn = 0;
+      if (rowsMove) {
+        rowsMove.cancel();
+        drawn = top - rows.getBoundingClientRect().top;
+      }
+      rowsMove = undefined;
+      deferred = { detail, from: start };
+      playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
+      return true;
+    };
+    let fallbackToken = 0;
+    const growthFrames = deferFieldGrowth(({ target, detail }) => {
+      const token = fallbackToken;
+      const renderFallback = () => {
+        if (token !== fallbackToken) return;
+        const rows = thread.current;
+        if (!rows || growth?.field !== target) return;
+        const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
+        // Else as it always played: the room takes the end height now and the rows go home from where they are drawn. Read as drawn first: a room still waiting goes in under the rows in the same render, with no rise replayed between (list/listDockMotion.ts).
+        const before = rows.getBoundingClientRect().top;
+        const start = deferred?.from ?? detail.from;
+        deferred = undefined;
+        rowsMove?.cancel();
+        rowsMove = undefined;
+        take();
+        // Where the rows lie against where they were drawn: they start there and go home.
+        const delta = before - rows.getBoundingClientRect().top;
+        if (Math.abs(delta) < 0.5) return;
+        // A move already in flight (a send's, the stack's): the growth joins its plan, one curve.
+        if (tx?.active()) {
+          tx.move(delta, "field");
+          return;
+        }
+        // The field's animation has already advanced while this waited past paint: scale the rows' remaining move so it keeps the field's clock instead of replaying from its start (as list/listDockMotion.ts does).
+        const span = detail.to - start;
+        const now = target.getBoundingClientRect().height;
+        const done = Math.abs(span) < 0.5 ? 0 : Math.min(1, Math.max(0, (now - start) / span));
+        if (done >= 1) return;
+        playRise(rows, detail, growthTranslate(detail, delta / (1 - done)), "none");
+      };
+      // A fallback still needs its room, but its flush must not compete with the field's active
+      // frames. Waiting on this exact animation also coalesces a retarget: a later growth advances
+      // the token, so a cancelled/finished earlier animation cannot render stale room state.
+      const animation = detail.animation;
+      const scheduleFallback = () => {
+        if (token !== fallbackToken) return;
+        // Keep the room-taking render on the shared idle lane, as the anchored and TanStack
+        // transcript paths do. A WebKit animation can settle between its final paint and the
+        // next task, so running `take()` directly here still blocks the landing frame.
+        pageLanes().idle(`transcript:growth-fallback:${token}`, renderFallback);
+      };
+      const afterMotion = () => {
+        if (token !== fallbackToken) return;
+        // `finished` settles before the animation's final paint in WebKit. Cross one more frame
+        // and then let the idle lane choose a task after that paint and the input quiet window.
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(scheduleFallback);
+        else scheduleFallback();
+      };
+      if (animation.playState === "running" || animation.playState === "pending") {
+        void animation.finished.then(afterMotion, afterMotion);
+      } else {
+        scheduleFallback();
+      }
+    }, resized);
     const grew = (event: Event) => {
       const { detail, target } = event as FieldGrowthEvent;
       if (!(target instanceof HTMLElement)) return;
+      fallbackToken += 1;
       if (detail.outside) {
         // A send cleared a tall prompt. Under the transaction, from the latest row, its collapse is part of the send's one motion: the hold opens now (rows come later, `sendMoves` renews it), the field stays drawn tall while held, then shrinks on the rows' clock, landing with them. Leo, 2026-11-22: "when i send it collapses the compser then sends it to you... but i think we should be able to calculate it out to be like one smooth motion." Otherwise the field lands at once.
         const rows = thread.current;
@@ -2225,41 +2303,17 @@ function TranscriptView({
       }
       growths++;
       growth = { field: target, to: detail.to, interactive: !detail.outside };
-      // After the edit's own task (ProseMirror update, composer render), before the frame.
+      // After the edit's own task (ProseMirror update, composer render), before the frame: a rise starts now; a growth that must take its room now waits past paint.
+      // Scheduled in the event, so a resize heard before the microtask waits for this growth.
+      const joined = growthFrames.busy();
+      growthFrames.schedule({ target, detail });
+      if (joined) return;
       queueMicrotask(() => {
         const rows = thread.current;
-        if (!rows || growth?.field !== target) return;
-        const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
-        // No render in the key's frame: the rows ride the field up on `translate`, and the room waits for it to land (`deferred` above). A retarget of a growth whose room is still to take rides on from where the rows are drawn.
-        const start = deferred?.from ?? target.getBoundingClientRect().height;
-        const whole = detail.to - start;
-        if (!detail.outside && !tx?.active() && stackMoves.size === 0 && (!rowsMove || deferred) && riseFirst(whole)) {
-          const top = rows.getBoundingClientRect().top;
-          let drawn = 0;
-          if (rowsMove) {
-            rowsMove.cancel();
-            drawn = top - rows.getBoundingClientRect().top;
-          }
-          rowsMove = undefined;
-          deferred = { detail, from: start };
-          playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
-          return;
-        }
-        // Else as it always played: the room takes the end height now and the rows go home from where they are drawn. Read as drawn first: a room still waiting goes in under the rows in the same render, with no rise replayed between (list/listDockMotion.ts).
-        const before = rows.getBoundingClientRect().top;
-        deferred = undefined;
-        rowsMove?.cancel();
-        rowsMove = undefined;
-        take();
-        // Where the rows lie against where they were drawn: they start there and go home.
-        const delta = before - rows.getBoundingClientRect().top;
-        if (Math.abs(delta) < 0.5) return;
-        // A move already in flight (a send's, the stack's): the growth joins its plan, one curve.
-        if (tx?.active()) {
-          tx.move(delta, "field");
-          return;
-        }
-        playRise(rows, detail, growthTranslate(detail, delta), "none");
+        // Growths heard in the same task as this one joined it: the latest target rises, once.
+        const latest = growthFrames.waiting();
+        if (!rows || !latest || growth?.field !== latest.target) return;
+        if (riseNow(rows, latest.detail)) growthFrames.drop(latest);
       });
     };
     dock.addEventListener(FIELD_GROWTH_EVENT, grew);
@@ -2278,6 +2332,7 @@ function TranscriptView({
       observer.disconnect();
       dock.removeEventListener("click", toggled, { capture: true });
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
+      growthFrames.stop();
       deferred = undefined;
       if (waitedForGrowth) cancelAnimationFrame(waitedForGrowth);
       rowsMove?.cancel();
