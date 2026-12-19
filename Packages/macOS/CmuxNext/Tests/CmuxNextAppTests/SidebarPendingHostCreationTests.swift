@@ -4,6 +4,9 @@ import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
+import CmuxNextDesignTokens
+import CmuxNextRemote
+import CmuxNextServer
 @testable import CmuxNextSidebar
 import Foundation
 import Testing
@@ -65,6 +68,9 @@ struct SidebarPendingHostCreationTests {
         #expect(WorkspaceCreationAction.destination(services, user, window) == nil)
         design.sidebarSections.plus = .full
         try #require(WorkspaceCreationAction.destination(services, user, window) == host.machineID)
+        try checkTransportLoss(services, host, selected: selected)
+        #expect(Set(remote.workspaces.map(\.id)) == remoteIDs)
+        #expect(Set(local.workspaces.map(\.id)) == localIDs)
         let run = services.registry.capturingRun { _ = services.registry.perform("newTab", invocation: user) }
         try #require(!run.work.isEmpty)
         for task in run.work {
@@ -74,5 +80,36 @@ struct SidebarPendingHostCreationTests {
         #expect(Set(remote.workspaces.map(\.id)).subtracting(remoteIDs).count == 1)
         #expect(Set(local.workspaces.map(\.id)) == localIDs)
         #expect(host.isMarkingHostGroup)
+    }
+
+    /// Automatic SSH redial leaves a working local socket. Both shortcuts must
+    /// refuse synchronously, before a mutation can be queued on that socket.
+    private static func checkTransportLoss(_ services: AppServices, _ host: SSHMachineSession, selected: String) throws {
+        let window = try #require(services.windows.active)
+        let design = window.sidebar.container.sidebarView.design
+        let saved = design.sidebarSections
+        defer { design.sidebarSections = saved }
+        try #require(host.daemon.isLive)
+        host.linkStatus = .reconnecting
+        let row = try #require(MachineSectionRow.rows(services.machines, health: services.machineHealth).first { $0.id == host.machineID })
+        #expect(!row.isConnected)
+        #expect(row.isConnecting)
+        for style in [SidebarPlusStyle.compact, .full] {
+            design.sidebarSections.plus = style
+            for action: ActionID in ["newTab", "newTab.default"] {
+                let work = services.registry.capturingWork {
+                    let reason = services.registry.capturingRefusal {
+                        _ = services.registry.perform(action, invocation: ActionInvocation(origin: .user))
+                    }
+                    #expect(reason == WorkspaceVerbStrings.machineNotConnected)
+                }
+                #expect(work.isEmpty)
+                #expect(window.state.workspaceID == selected)
+            }
+        }
+        host.linkStatus = .connected
+        let recovered = try #require(MachineSectionRow.rows(services.machines, health: services.machineHealth).first { $0.id == host.machineID })
+        #expect(recovered.isConnected)
+        #expect(!recovered.isConnecting)
     }
 }

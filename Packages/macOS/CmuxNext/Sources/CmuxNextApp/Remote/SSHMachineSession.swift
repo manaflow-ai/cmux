@@ -36,6 +36,7 @@ final class SSHMachineSession {
     @ObservationIgnored let emptyWorkspaces: EmptyWorkspaceRepair
     /// The link's gate status (`SSHConnectionMachine`), mirrored from the actor.
     var linkStatus: SSHConnectionMachine.Status = .offline
+    var isRedialing: Bool { linkStatus == .reconnecting }
     /// The install step in progress, for the header's detail.
     var installPhase: RemoteInstaller.Phase?
     /// The last install or connect failure worth showing.

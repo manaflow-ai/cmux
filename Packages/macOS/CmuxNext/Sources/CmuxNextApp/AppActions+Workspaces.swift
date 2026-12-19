@@ -248,19 +248,6 @@ extension AppActions {
 }
 
 @MainActor enum WorkspaceCreationAction {
-    /// Keep the requested host separate from its connection so missing hosts fail closed.
-    static func destination(_ services: AppServices, _ invocation: ActionInvocation, _ sourceWindow: WindowController?) -> String? {
-        let source = sourceWindow.flatMap { $0.sidebar.container.sidebarView.plusStyle == .off ? nil : $0 }
-        return invocation.sidebarCreationMachine(workspace: source?.state.workspaceID, sidebar: source?.sidebar.model) { id in
-            // Existing SSH rows can arrive before the sidebar has projected the group header.
-            guard let owner = services.machines.daemon(forWorkspace: id), !owner.isLocal,
-                  let host = services.machines.sshSession(owner.machineID) else { return nil }
-            if host.isMarkingHostGroup { return owner.machineID }
-            guard let session = owner.store.registryID, let store = services.sidebarDoc.activeStore else { return nil }
-            return !store.hostGroupRemovalOps(session: session).isEmpty ? owner.machineID : nil
-        }
-    }
-
     static func run(_ services: AppServices, _ invocation: ActionInvocation) {
         SidebarNewRowTimer.shared.pressed() // debug.new_workspace times the row from here
         var spawn = WorkspaceSpawn(invocation)
@@ -268,6 +255,7 @@ extension AppActions {
         let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
         let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
         let machine = destination(services, invocation, sourceWindow)
+        if refuseDuringRedial(services, machine: machine) { return }
         let daemon = machine.flatMap(services.machines.daemon(machine:))
         let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
         let terminalFirst = spawn.workStyle(terminals: services.settings?.snapshot.newTabTemplate == .terminal) // Settings > General
