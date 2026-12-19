@@ -41,6 +41,7 @@ final class GroupHeaderChannelLook {
         header.rim.isHidden = true
         header.dot.isHidden = true
         header.name.textColor = SidebarStyle.nameInk(.title, archived: archived)
+        header.count.textColor = SidebarStyle.TextInk.tertiary.color
         header.glyph.symbolInk = header.isSelected ? selectedInk : quiet
         header.pin.contentTintColor = quiet
         header.moreButton.tintOverride = quiet

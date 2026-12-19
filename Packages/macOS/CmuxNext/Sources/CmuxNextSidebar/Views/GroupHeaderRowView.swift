@@ -30,7 +30,7 @@ final class GroupHeaderRowView: SidebarRowView {
     /// Draws ``name`` as a workspace row draws its title: a clipped end fades, a hover scrolls it (`SidebarMarqueeTitle`).
     let nameMarquee = SidebarMarqueeTitle()
     /// A collapsed group's member count, after the name.
-    private let count = SidebarRowView.label(font: SidebarStyle.headerFont)
+    let count = SidebarRowView.label(font: SidebarStyle.headerFont)
     /// The disclosure chevron: one glyph that turns as the group opens and closes (Lawrence msg 15763).
     private let chevron = DisclosureChevronView()
     /// The members' roll-up, in the sidebar's status colors (Lawrence msg 11983).
@@ -327,7 +327,6 @@ final class GroupHeaderRowView: SidebarRowView {
             let look = look
             if channelLook.isSelectableRow {
                 chevron.contentTintColor = tokens.textSecondary.nsColor.withAlphaComponent(archived ? SidebarStyle.archivedAlpha : 1)
-                count.textColor = SidebarStyle.TextInk.tertiary.color
                 return channelLook.paint(in: self, tokens: tokens, archived: archived)
             }
             if !backgroundStyle.drawsBackground {
