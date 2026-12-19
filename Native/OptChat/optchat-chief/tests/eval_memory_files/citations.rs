@@ -714,6 +714,29 @@ fn confirming_an_earlier_fragment_cannot_restore_a_rule_the_owner_later_withdrew
     reconcile("older_withdrawal");
 }
 
+#[test]
+fn a_live_whole_message_repair_checks_later_owner_evidence() {
+    reconcile("whole");
+}
+
+#[test]
+fn a_valid_withdrawal_survives_a_change_of_bullet() {
+    reconcile("bullet");
+}
+
+#[test]
+fn a_legacy_rule_without_a_date_can_still_be_withdrawn() {
+    reconcile("legacy");
+}
+
+fn live_rule(case: &str, source: i32, day: &str) -> String {
+    match case {
+        "bullet" => format!("* \"Use UTC.\" (msg {source}, {day})"),
+        "legacy" => format!("+ \"Use UTC.\" (msg {source})"),
+        _ => format!("- \"Use UTC.\" (msg {source}, {day})"),
+    }
+}
+
 fn reconcile(case: &str) {
     use optchat_chief::dream::{self, DreamModel};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -736,12 +759,12 @@ fn reconcile(case: &str) {
                     "superseded":[{"prior":"- \"Always CC Leo.\" (msg 1, 2026-12-16)","by":replacement},
                         {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)", "by":"invented text"}]});
                 let raw = match self.2 {
-                    "overlap"|"older_withdrawal" => {
-                        let (source,withdrawal)=if self.2=="overlap"{(3,4)}else{(4,3)};
+                    "whole"|"bullet"|"legacy"|"overlap"|"older_withdrawal" => {
+                        let (source,withdrawal)=if self.2=="older_withdrawal"{(4,3)}else{(3,4)};
                         let line=format!("- \"Use UTC.\" (msg {source}, {day})");
                         assert!(prompt.contains("Revoke my UTC rule."));
                         json!({"confirmed":[line],"superseded":[],"revoked":[
-                            {"prior":line,"msg":withdrawal,"evidence":"Revoke my UTC rule."}
+                            {"prior":live_rule(self.2,source,day),"msg":withdrawal,"evidence":"Revoke my UTC rule."}
                         ]}).to_string()
                     }
                     "revoked_group" => {
@@ -780,7 +803,7 @@ fn reconcile(case: &str) {
                 "confirmed" => {
                     format!("# Standing rules\n{replacement}\n- \"Use UTC.\" (4, {day})")
                 }
-                "overlap"=>format!("# Standing rules\n- \"Use UTC.\" (3, {day})"),
+                "whole"|"bullet"|"legacy"|"overlap"=>format!("# Standing rules\n- \"Use UTC.\" (3, {day})"),
                 "older_withdrawal"|"last"=>format!("# Standing rules\n- \"Use UTC.\" (4, {day})"),
                 "bad_date"=>"# Standing rules\n- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use UTC.\" (4, 2020-05-05)".into(),
                 "no_replacements" | "copied_full" | "revoked" | "revoked_group" | "forged" => {
@@ -855,20 +878,31 @@ fn reconcile(case: &str) {
         .with_timezone(&chrono::Local)
         .format("%Y-%m-%d")
         .to_string();
-    if matches!(case, "overlap" | "older_withdrawal") {
-        let (source, withdrawal) = if case == "overlap" { (3, 4) } else { (4, 3) };
+    if matches!(
+        case,
+        "whole" | "bullet" | "legacy" | "overlap" | "older_withdrawal"
+    ) {
+        let (source, withdrawal) = if case == "older_withdrawal" {
+            (4, 3)
+        } else {
+            (3, 4)
+        };
         files
             .write(
                 path,
                 "preferences",
-                &format!("- \"Use UTC.\" (msg {source}, {day})"),
+                &live_rule(case, source, &day),
                 Trust::Person,
                 "live",
             )
             .unwrap();
         let conn = rusqlite::Connection::open(&db).unwrap();
         conn.execute(
-            "UPDATE messages SET text='One preference. Use UTC.' WHERE id=?1",
+            if case == "whole" {
+                "UPDATE messages SET text='Use UTC.' WHERE id=?1"
+            } else {
+                "UPDATE messages SET text='One preference. Use UTC.' WHERE id=?1"
+            },
             [source],
         )
         .unwrap();
@@ -899,7 +933,9 @@ fn reconcile(case: &str) {
         "forget" => assert!(rules.is_none()),
         "fenced" => assert!(rules.unwrap().body.contains("Use UTC.")),
         "older_withdrawal" => assert!(rules.unwrap().body.contains("Use UTC.")),
-        "overlap" | "last" => assert_eq!(rules.unwrap().body.trim(), "# Standing rules"),
+        "whole" | "bullet" | "legacy" | "overlap" | "last" => {
+            assert_eq!(rules.unwrap().body.trim(), "# Standing rules")
+        }
         "bad_date" => {
             let body = rules.unwrap().body;
             assert!(

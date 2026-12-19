@@ -462,12 +462,7 @@ fn apply_part(
                         let mut merged = old
                             .trim_end()
                             .lines()
-                            .filter(|line| {
-                                !repairs.revoked.contains(line.trim())
-                                    && !repairs.replacements.iter().any(|(from, to)| {
-                                        from == line.trim() && rules(&kept).any(|l| l == to)
-                                    })
-                            })
+                            .filter(|line| !repairs.removed(line.trim(), &kept))
                             .collect::<Vec<_>>()
                             .join("\n");
                         for line in kept.lines().map(str::trim) {
@@ -475,13 +470,9 @@ fn apply_part(
                             // same review window. Confirming its original wording
                             // cannot override a later, verified withdrawal.
                             if !line.is_empty()
-                                && !repairs.revoked.contains(line)
-                                && !repairs
-                                    .replacements
-                                    .iter()
-                                    .any(|(from, to)| from == line && rules(&kept).any(|l| l == to))
+                                && !repairs.removed(line, &kept)
                                 && line != "# Standing rules"
-                                && !merged.lines().any(|l| l.trim() == line)
+                                && !merged.lines().any(|l| citations::same_rule(l.trim(), line))
                             {
                                 if !merged.is_empty() {
                                     merged.push('\n');

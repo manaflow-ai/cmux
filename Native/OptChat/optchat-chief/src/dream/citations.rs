@@ -102,9 +102,30 @@ pub(super) struct Repairs {
     pub(super) replacements: Vec<(String, String)>,
 }
 
+// Live memory writes can use any Markdown bullet and older ones
+// predate the date suffix. Match a verified rule by source and exact
+// wording. This comparison never admits a new citation.
+fn identity(line: &str) -> Option<(u64, &str)> {
+    let (body, suffix) = line.trim().strip_suffix(')')?.rsplit_once(" (msg ")?;
+    let id = suffix
+        .split_once(", ")
+        .map_or(suffix, |(n, _)| n)
+        .parse()
+        .ok()?;
+    let text = bullet(body)?.trim();
+    let words = text
+        .strip_prefix('"')
+        .and_then(|t| t.strip_suffix('"'))
+        .unwrap_or(text);
+    Some((id, words))
+}
+
 fn message_id(line: &str) -> Option<u64> {
-    let (_, suffix) = line.strip_suffix(')')?.rsplit_once(" (msg ")?;
-    suffix.split_once(", ")?.0.parse().ok()
+    identity(line).map(|(id, _)| id)
+}
+
+pub(super) fn same_rule(a: &str, b: &str) -> bool {
+    a == b || identity(a).zip(identity(b)).is_some_and(|(x, y)| x == y)
 }
 
 pub(super) fn rules(body: &str) -> impl Iterator<Item = &str> {
@@ -114,6 +135,14 @@ pub(super) fn rules(body: &str) -> impl Iterator<Item = &str> {
 }
 
 impl Repairs {
+    pub(super) fn removed(&self, line: &str, kept: &str) -> bool {
+        self.revoked.iter().any(|old| same_rule(old, line))
+            || self
+                .replacements
+                .iter()
+                .any(|(from, to)| same_rule(from, line) && rules(kept).any(|l| same_rule(l, to)))
+    }
+
     pub(super) fn partial(&self, rejected: bool) -> bool {
         // Any repaired or rejected line makes an omission ambiguous,
         // including when a canonical line was added in the same write.
@@ -269,12 +298,27 @@ pub(super) fn citation_repairs(
         .collect::<Vec<_>>()
         .join("\n");
     let (kept, rejected) = cited_rules(&labeled, old, person_ids);
+    // The owner can withdraw even a rule that was written live in
+    // this window. A whole-message repair may already have normalized
+    // it before comparison. Include retained rules only when a later
+    // eligible message might replace or withdraw them.
+    let latest = part
+        .iter()
+        .filter(|line| rule_source(line) && line.plain)
+        .map(|line| line.id)
+        .max();
     let prior: Vec<_> = rules(old)
-        .filter(|line| !rules(&kept).any(|l| l == *line))
+        .filter(|line| {
+            !rules(&kept).any(|l| same_rule(l, line))
+                || message_id(line)
+                    .zip(latest)
+                    .is_some_and(|(original, n)| n > original)
+        })
         .collect();
     let proposed: Vec<_> = rules(&kept)
         .filter(|line| {
-            !rules(old).any(|l| l == *line) && !crate::agent_memory::notes::looks_secret(line)
+            !rules(old).any(|l| same_rule(l, line))
+                && !crate::agent_memory::notes::looks_secret(line)
         })
         .collect();
     // At least one proposed rule must be plausible. A body made up
