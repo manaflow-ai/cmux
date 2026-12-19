@@ -86,15 +86,13 @@ def named_claims(text: str, names: set[str]) -> list[tuple[str, str, int]]:
         return []
     out = []
     for i, line in enumerate(text.split("\n")):
-        has_zero = "=0" in line
-        has_one = "=1" in line
-        if not has_zero and not has_one:
+        if "=0" not in line and "=1" not in line:
             continue
         for name in set(NAME_RE.findall(line)) & names:
             n = re.escape(name)
-            if has_zero and re.search(rf"(?:on|enabled|runs) unless `?{n}=0|{n}=0`? (?:turns|switches|keeps) (?:it |\w+ )?off", line, re.I):
+            if re.search(rf"(?:on|enabled|runs) unless `?{n}=0|{n}=0`? (?:turns|switches|keeps) (?:it |\w+ )?off", line, re.I):
                 out.append((name, "on", i))
-            if has_one and re.search(rf"(?:off|disabled) unless `?{n}=1|{n}=1`? (?:turns|switches) (?:it |\w+ )?on|opt in with `?{n}=1",
+            if re.search(rf"(?:off|disabled) unless `?{n}=1|{n}=1`? (?:turns|switches) (?:it |\w+ )?on|opt in with `?{n}=1",
                          line, re.I):
                 out.append((name, "off", i))
     return out
