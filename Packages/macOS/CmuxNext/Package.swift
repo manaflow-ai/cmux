@@ -1364,7 +1364,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextPages",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextBrowserCore",
-                "CmuxNextChiefMemory",
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextErrorJournal",
