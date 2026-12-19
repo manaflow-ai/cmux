@@ -234,7 +234,7 @@ final class ScreenContentView: NSView {
         // Only a floating pane moved or changed its place in the order: it shows at once and stops no spring of a tiled pane.
         let floatsOnly = floatChange == .frames && self.layout == layout && self.zoomed == zoomed
         let unzooming = self.zoomed && !zoomed
-        let zooming = !self.zoomed && zoomed
+        let zooming = !self.zoomed && zoomed, closing = tiledChange && self.zoomed == zoomed && self.layout.losesPanes(to: layout)
         // A newer change, or a second zoom key, ends a dim that still shows; a zoom whose pane moves gets one with the move.
         // The dim hears the tiled layout's change only: a floating pane that comes or goes brings no dim and ends none.
         // A plain right split is timed (`right_split_open`) from the key press or click in this turn to its first commit.
@@ -263,7 +263,7 @@ final class ScreenContentView: NSView {
         // The release's intent is in this layout (or was refused).
         if activeDrag == nil { rowDragPreview = nil }
         let moving = reconcile(animated: animated, structural: structural, zooming: zooming, floatsOnly: floatsOnly, presents: false,
-                               snapWaitsForFrame: snapWaitsForFrame)
+                               snapWaitsForFrame: snapWaitsForFrame, closing: closing)
         // A structural change took the screen over from a key resize's spring: its pane views post again.
         if structural { releasePaneFrameNoticesIfSettled() }; showTrailingEdge() // and each pane hears whether it touches the right edge
         #if DEBUG
@@ -282,7 +282,7 @@ final class ScreenContentView: NSView {
     /// `floatsOnly`: the pass is for the floating panes only (the model's list or a pointer's drag): a tiled pane or a
     /// divider that keeps its target keeps its spring.
     func reconcile(animated: Bool, rebasing: Bool = false, structural: Bool = false, zooming: Bool = false,
-                   floatsOnly: Bool = false, presents: Bool = true, snapWaitsForFrame: Bool = false) -> Bool {
+                   floatsOnly: Bool = false, presents: Bool = true, snapWaitsForFrame: Bool = false, closing: Bool = false) -> Bool {
         let shown = rowDragPreview.map { layout.settingRowHeights($0.heights, for: $0.column) } ?? layout
         let before = geometry
         // One style read per pass: it is resolved from the settings.
@@ -451,7 +451,7 @@ final class ScreenContentView: NSView {
         // A change that snaps shows at the next frame tick when it resizes a pane. Else it shows in this turn, or, when
         // the turn holds its presentations (a key's sync, a frame tick's input), in the pass that turn asked for. What
         // the change took out goes in the pass that places the panes, never a turn before it.
-        if holdsSnap { zoomDim.sizesWillChange(on: self); _ = holdsSnapForContent(keyPress: keySnap) } // a zoom's sizes too: no dim comes before them
+        if holdsSnap { zoomDim.sizesWillChange(on: self); _ = holdsSnapForContent(keyPress: keySnap, closing: closing) } // a zoom's sizes too: no dim comes before them
         if !frameInput.snapWaitsForContent, !context.holdsPresentations { beginShowingChange() }
         if presents { applyPresentation() }
         return (animate || floatsOnly) && hasMotion
