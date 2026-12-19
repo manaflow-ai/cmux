@@ -76,6 +76,9 @@ let package = Package(
         // The Mac chrome's colors from a terminal theme (ThemeTokens.derive): the phone derives the
         // same palette from the theme its Mac sends, or from its cached copy offline (ask-87d30da8e5).
         .package(path: "../../Packages/Shared/CmuxTheme"),
+        // The Metal agent-chat transcript, shared with the Mac: a DEBUG prototype behind `CMUX_METAL_TRANSCRIPT=1`
+        // or the `chat.metal` switch, beside the UIKit list (MetalChatTranscript.swift).
+        .package(path: "../../Packages/Shared/CmuxMetalTranscript"),
     ],
     targets: [
         // The small shared list kit (cmux-next-ios/docs/infinite-lists.md): window math, the anchor ledger
@@ -126,6 +129,7 @@ let package = Package(
             .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
             .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
             .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+            .product(name: "CmuxMetalTranscript", package: "CmuxMetalTranscript", condition: .when(platforms: [.iOS])),
         ], resources: [.process("Resources")]),
         .target(name: "CmuxMobileFeed", dependencies: [
             .product(name: "CmuxSpinner", package: "CmuxSpinner"),

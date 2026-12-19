@@ -1,0 +1,7 @@
+# Metal agent-chat transcript, a debug prototype beside the current view (`CMUX_METAL_TRANSCRIPT=1`, fixture screen and bench)
+
+- Section: Agent chat
+- Mac sends: nothing new: the phone draws the rows it already builds from the chat (`ChatTranscriptBuilder`); the renderer is the shared `Packages/Shared/CmuxMetalTranscript` package the Mac's prototype uses
+- Phone: DEBUG and Demo builds only. `CMUX_METAL_TRANSCRIPT=1` at launch, or Settings > Developer > Switches > Chat Metal Transcript (`chat.metal`, read when a chat opens), draws an agent chat's transcript with Metal in place of the UIKit list; the header, composer and keyboard stay native. `CMUX_METAL_TRANSCRIPT_FIXTURE=<set>` opens the Metal transcript on a fixture, `CMUX_METAL_TRANSCRIPT_BENCH=<set>,...` runs its bench (`METALBENCH` log lines, `Documents/metal-bench.json`); launch arguments of the same names work too
+- State: partial
+- Notes: The phone keeps its own look (the UIKit chat's sizes, ChatGPT-like); only the renderer is shared with the Mac. Rows map one to one, except an answer's block rows, which are one item (a streamed token appends to it). Not drawn yet: the answer action row (copy, share, retry), disclosure taps (thoughts, tool rows and "Worked for" folds stay as the store has them), tool output, cards' buttons (permission, question, next step draw as text or a line). Code: `CmuxMobileAgentChat/MetalChat*.swift`, `MetalTranscriptLaunch.swift`.

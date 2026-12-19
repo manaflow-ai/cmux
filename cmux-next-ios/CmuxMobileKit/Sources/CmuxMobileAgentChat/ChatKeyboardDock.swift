@@ -146,6 +146,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     }
     private var positionedInitially = false
     private var shownIdentity: ObjectIdentifier?
+    #if DEBUG
+    private var metalTranscript: MetalChatTranscript?
+    #endif
     private var keyboardPin: NSLayoutConstraint?
     private var fallbackPin: NSLayoutConstraint?
     private let notifiedKeyboard = UILayoutGuide()
@@ -351,6 +354,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if let shown = shownIdentity, shown != identity {
             endFoldHold(force: true)
             list.show(store: store)
+            #if DEBUG
+            metalTranscript?.show(store: store)
+            #endif
             emptyHost.rootView = empty
             if let dock {
                 dockHost?.rootView = Self.measuring(dock, alignment: .bottom) { _ in }
@@ -446,6 +452,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         scrollView.addGestureRecognizer(transcriptTap)
         view.addSubview(scrollView)
         setContentScrollView(scrollView, for: .top)
+        #if DEBUG
+        // `chat.metal` / `CMUX_METAL_TRANSCRIPT=1`: the Metal transcript prototype in the list's place.
+        metalTranscript = MetalChatTranscript.attachIfEnabled(store: list.store, surface: surface, container: view, list: scrollView, area: openArea)
+        #endif
 
         if placement == .external {
             topShelf.scrollView = scrollView
