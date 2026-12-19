@@ -636,15 +636,22 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     const role = url.searchParams.get("role") ?? ""
     if (!UUID.test(sessionId) || !UUID.test(deviceId)) throw new HttpError(400, "bad_request", "sessionId and deviceId must be UUIDs")
     if (role !== "mac" && role !== "vm" && role !== "viewer") throw new HttpError(400, "bad_request", "role must be mac, vm or viewer")
-    let kind = await t.span("hub", userHub(env, caller).hubDevice(who, deviceId))
+    const hub = userHub(env, caller)
+    let kind = await t.span("hub", hub.hubDevice(who, deviceId))
+    let storeEpoch: number | undefined
     if (!kind) {
+      storeEpoch = await hub.hubAdmissionEpoch(who)
       const device = await withStore(env, ctx, (s) => s.getDevice(space, deviceId))
       if (device && device.ownerUserId === me) kind = device.kind === "mac" ? "mac" : "phone"
     }
     if (!kind) throw new HttpError(403, "not_owner", "register this device first")
     if (role !== "viewer" && kind !== "mac") throw new HttpError(403, "not_a_source", "only a Mac or VM device can be a hub source")
-    const room = env.HUB_RELAY.get(env.HUB_RELAY.idFromName(hubRoomName(me, space, sessionId)), caller.hint ? { locationHint: caller.hint } : undefined)
-    const headers = new Headers({ upgrade: "websocket", "x-cmux-hub-device": deviceId, "x-cmux-hub-role": role, "x-cmux-hub-session": sessionId })
+    const roomName = hubRoomName(me, space, sessionId)
+    const epoch = await hub.hubJoin(who, roomName, deviceId, storeEpoch)
+    if (epoch === null)
+      throw new HttpError(403, "not_owner", "register this device first")
+    const room = env.HUB_RELAY.get(env.HUB_RELAY.idFromName(roomName), caller.hint ? { locationHint: caller.hint } : undefined)
+    const headers = new Headers({ upgrade: "websocket", "x-cmux-hub-device": deviceId, "x-cmux-hub-role": role, "x-cmux-hub-session": sessionId, "x-cmux-hub-epoch": String(epoch) })
     // The capability handshake: a hub client offers cmux-hub.v1 and this relay echoes it (never the bearer entry).
     if ((req.headers.get("sec-websocket-protocol") ?? "").split(",").some((p) => p.trim() === HUB_SUBPROTOCOL)) headers.set("x-cmux-hub-subprotocol", "1")
     return t.span("relay", room.fetch("https://hub-relay/join", { headers }))
