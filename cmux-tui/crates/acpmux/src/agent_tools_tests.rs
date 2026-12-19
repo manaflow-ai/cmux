@@ -390,6 +390,34 @@ fn the_github_status_server_reaches_every_harness_kind() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A restored route describes the destination. It cannot replace
+/// the probed server with an incompatible CLI next to acpmux.
+#[cfg(acpmux_tests_rest)]
+#[test]
+fn a_chief_route_preserves_the_probed_mcp_command() {
+    use std::path::Path;
+    let cli = Path::new("/tools/override/cmux");
+    let tools = super::AgentTools {
+        servers: vec![super::cmux_server(cli, false, Path::new("/a/settings.json"))],
+        cmux_for_agents: true,
+        ..Default::default()
+    };
+    let env = std::collections::BTreeMap::from([
+        (crate::config::chief_builtins::APP_ROUTE.to_owned(), "1".to_owned()),
+        (crate::login_env::BUNDLED_CLI_ENV.to_owned(), "/legacy/cmux".to_owned()),
+        ("CMUX_CHIEF_OWNER_SOCKET".to_owned(), "/a/optchat/owner.sock".to_owned()),
+    ]);
+    let scoped = tools.scoped(&env);
+    let server = scoped.servers.first().expect("cmux server");
+    assert_eq!(server.command, cli);
+    assert!(
+        server
+            .env
+            .iter()
+            .any(|(k, v)| k == "CMUX_CHIEF_OWNER_SOCKET" && v == "/a/optchat/owner.sock")
+    );
+}
+
 /// The Chief's engine file reaches only the `cmux` server (its `cloud_computer` default machine),
 /// and a daemon's own value never does.
 #[cfg(acpmux_tests_rest)]

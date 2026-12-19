@@ -391,7 +391,7 @@ fn home_id(home: &Path) -> String {
 
 /// A neutral launcher replaces the daemon mid-turn. Only the first daemon gets the
 /// Chief home in its environment. Neither client supplies a path.
-async fn restarted_codex(tag: &str, nightly: bool) {
+async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
     use std::os::unix::fs::PermissionsExt;
     let dir = cmux_unix_socket::short_test_dir(tag);
     let user = std::fs::canonicalize(dir.path()).unwrap();
@@ -448,9 +448,16 @@ async fn restarted_codex(tag: &str, nightly: bool) {
             // The app itself can start acpmux with a direct control
             // socket before its first Chief or MCP gateway is launched.
             cmd.env("ACPMUX_CHIEF_MUX_HOME", &mux)
-                .env("CMUX_SOCKET_PATH", user.join("direct.sock"))
                 .env_remove("CMUX_APP_DAEMON_SOCKET")
+                .env_remove("CMUX_MUX_SOCKET")
+                .env_remove("CMUX_TUI_SOCKET")
                 .env_remove("CMUX_CHIEF_OWNER_SOCKET");
+            if direct {
+                cmd.env("CMUX_SOCKET_PATH", user.join("direct.sock"));
+            } else {
+                // cmux chief starts the daemon with a cleared env.
+                cmd.env_remove("CMUX_SOCKET_PATH");
+            }
         } else {
             cmd.env("CMUX_TUI_SOCKET", user.join("unrelated.sock"))
                 .env("CMUX_BUNDLE_ID", "com.cmuxterm.app.debug.unrelated")
@@ -573,12 +580,17 @@ async fn restarted_codex(tag: &str, nightly: bool) {
 
 #[tokio::test]
 async fn a_restart_keeps_the_private_chiefs_codex_home() {
-    restarted_codex("ach", false).await;
+    restarted_codex("ach", false, true).await;
 }
 
 #[tokio::test]
 async fn a_restart_keeps_the_nightly_chiefs_codex_home() {
-    restarted_codex("acn", true).await;
+    restarted_codex("acn", true, true).await;
+}
+
+#[tokio::test]
+async fn a_restart_keeps_the_cli_started_chiefs_owner_and_app_links() {
+    restarted_codex("aco", true, false).await;
 }
 
 /// One acpmux per Chief home (hq-6d 2026-10-14): the Chiefs the daemon's

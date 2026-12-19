@@ -278,9 +278,13 @@ pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) 
     }
     let links = cmux_home_rules::chief_home::acpmux::links(&root.to_string_lossy());
     let restored = handoff::restored().is_some();
-    // NIGHTLY can start the shared daemon before the host. It names
-    // the control socket directly and has no Chief owner of its own.
-    let app_launch = ctx.pinned.contains_key("CMUX_SOCKET_PATH")
+    // The shared daemon can predate the host. The app may name a
+    // direct control socket. The CLI starts with all sockets cleared.
+    // Require the exact matching home in both cases and preserve a
+    // standalone launch that explicitly pinned another daemon.
+    let app_launch = (ctx.pinned.contains_key("CMUX_SOCKET_PATH")
+        || (!ctx.pinned.contains_key("CMUX_TUI_SOCKET")
+            && !ctx.pinned.contains_key("CMUX_MUX_SOCKET")))
         && !ctx.pinned.contains_key("CMUX_APP_DAEMON_SOCKET")
         && !ctx.pinned.contains_key("CMUX_CHIEF_OWNER_SOCKET")
         && dirs::home_dir()
@@ -312,12 +316,10 @@ pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) 
     for key in ["CMUX_BUNDLE_ID", "CMUX_TAG"] {
         env.insert(key.to_owned(), String::new());
     }
-    let cli = ctx
-        .bundle
-        .as_ref()
-        .map(|bin| bin.join("cmux"))
-        .filter(|cli| cli.is_absolute() && crate::agent_tools::is_executable(cli))
-        .or_else(|| crate::agent_tools::cmux_cli().filter(|cli| cli.is_absolute()))
+    // Use the daemon's configured tools directory, which may
+    // override a sibling cmux that lacks MCP support.
+    let cli = crate::agent_tools::cmux_cli()
+        .filter(|cli| cli.is_absolute())
         .map(|cli| cli.display().to_string())
         .unwrap_or_default();
     for key in ["CMUX_TUI_CLI", "CMUX_BUNDLED_CLI_PATH", "CMUX_BIN"] {

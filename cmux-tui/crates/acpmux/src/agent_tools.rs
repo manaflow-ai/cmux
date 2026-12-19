@@ -1521,13 +1521,8 @@ impl AgentTools {
             if server.name == CMUX_SERVER
                 && session_env.contains_key(crate::config::chief_builtins::APP_ROUTE)
             {
-                if let Some(cli) = session_env
-                    .get(crate::login_env::BUNDLED_CLI_ENV)
-                    .map(Path::new)
-                    .filter(|path| path.is_absolute())
-                {
-                    server.command = cli.to_path_buf();
-                }
+                // resolve already verified this server supports MCP.
+                // Carry the destination without replacing its command.
                 let keys = crate::config::chief_builtins::ROUTE_KEYS;
                 server.env.retain(|(key, _)| !keys.contains(&key.as_str()));
                 server.env.extend(
@@ -1897,7 +1892,7 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 }
 
 #[cfg(unix)]
-pub(crate) fn is_executable(path: &Path) -> bool {
+fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
