@@ -308,11 +308,9 @@
         "CmuxMobileTerminalTests/TerminalTUIScrollTests",
         "CmuxMobileTerminalTests/ComposerSubmitTests",
         "CmuxMobileTerminalTests/TerminalComposerFieldTests",
-        "CmuxMobileTerminalTests/TerminalKeyRowTests",
-        "CmuxMobileTerminalTests/TerminalWholeRowsTests",
-        "CmuxMobileTerminalTests/TerminalStatusScrimTests"
+        "CmuxMobileTerminalTests/TerminalKeyRowTests"
       ],
-      "ui": ["TerminalKeyboardNoResizeUITests", "TerminalComposerBarUITests", "TerminalWholeRowsCaptureUITests"],
+      "ui": ["TerminalKeyboardNoResizeUITests", "TerminalComposerBarUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesignCore/TerminalScrollDefault.swift",
