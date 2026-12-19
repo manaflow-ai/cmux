@@ -152,6 +152,15 @@ finds every slot held prints one line (`ios-live: waiting for a build slot: HOST
 aws-m4pro-1 (14 cores, 6 slots), 2026-12-04: six cold builds at once held its load average at 600-1000. Set
 `IOS_LIVE_BUILD_SLOTS` in your environment to send another count with your commands.
 
+A build under a slot is supervised: one whose logs are all quiet for 20 minutes is stopped with a named line
+(`ios-live: STOPPED the Mac app build: LOG quiet for 1201 s (silence watchdog, IOS_LIVE_SILENCE_S=1200)`, exit 124),
+after an xcodebuild sat 18.7 h (2026-12-12). A build is alive while any of its logs grows: the leg's own log, and
+every log that one names (`reload.sh` sends its xcodebuild to its own log and tells its caller `log: PATH`). Watching
+the caller's log alone stopped a pair's Mac app build 2 s before it ended, and the retry cleared `mac-dd` and built
+from nothing (aws-m4pro-8 pair 1, 2026-12-13: three pair builds lost). A Mac app build stopped after its
+`Build complete` line, with its app on disk, is kept. `IOS_LIVE_SILENCE_S` is read on the host only: `ios-live` does
+not send it, since a longer limit is not the answer to a stop; read which log went quiet instead.
+
 Every FFI restore and build (`up`, `swap`, `pair up`, a test run) uses a `CMUX_CI_CACHE_DIR` (scripts/ci/ios_ffi_cache.py)
 when the caller names none: the host's fleet worker's cmux-ci cache when it exists and the slot's user may write it
 (`IOS_LIVE_FLEET_CACHE_DIRS`, default `/Volumes/ephemeral0/cmux-ci/fleet-worker/cache/cmux-ci` on an AWS host and

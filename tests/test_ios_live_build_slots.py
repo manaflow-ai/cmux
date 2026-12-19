@@ -366,6 +366,71 @@ class IosLiveBuildSlots(unittest.TestCase):
         r = subprocess.run(["cargo", "build"], env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def quiet_build(self, watch: str) -> subprocess.Popen:
+        """A fake xcodebuild that writes nothing and waits for ever, watched through WATCH, silence limit 1 s."""
+        (self.out / "release").touch()
+        tdir = self.start(1)
+        self.done(tdir)
+        (self.out / "release").unlink()
+        env = dict(self.env, PATH=f"{tdir / 'bin'}{os.pathsep}{self.env['PATH']}", FAKE_KEY="quiet",
+                   IOS_LIVE_SILENCE_S="1", IOS_LIVE_SILENCE_FILE=watch)
+        p = subprocess.Popen(["xcodebuild", "-scheme", "X", "build"], env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        return p
+
+    def grows_then_stops(self, p: subprocess.Popen, log: Path) -> str:
+        """LOG is written for 3 s (three silence limits) while the build runs on; then nothing writes and the build
+        is stopped. Returns the stop's stderr."""
+        until = time.time() + 3
+        while time.time() < until:
+            with log.open("a") as f:
+                f.write("CompileSwift\n")
+            time.sleep(0.1)
+            self.assertIsNone(p.poll(), "stopped while one of its logs was still growing: " + (p.stderr.read() if p.poll() is not None else ""))
+        _, err = p.communicate(timeout=30)
+        self.assertEqual(p.returncode, 124, err)
+        self.assertIn("silence watchdog", err)
+        return err
+
+    def test_a_build_quiet_in_one_log_and_writing_another_is_not_stopped(self) -> None:
+        """2026-12-13, aws-m4pro-8 pair 1: reload.sh sends its xcodebuild to its own log and one line to the caller's,
+        so the watchdog on logs/mac-build.log alone stopped a Mac app build at 1201 s that ended at 1203 s. Every
+        log listed in IOS_LIVE_SILENCE_FILE counts; the build is stopped only when all of them are quiet."""
+        quiet, busy = self.tmp / "mac-build.log", self.tmp / "reload.log"
+        quiet.write_text("")
+        err = self.grows_then_stops(self.quiet_build(f"{quiet}{os.pathsep}{busy}"), busy)
+        self.assertIn(str(busy), err)  # the stop names the log that was written last
+
+    def test_a_log_the_watched_log_names_is_watched_too(self) -> None:
+        """reload.sh's one line to its caller names its log ("==> reload starting (tag: T, log: /PATH)"); when its
+        usual folder is not its own it logs elsewhere and only that line says where."""
+        quiet, busy = self.tmp / "mac-build.log", self.tmp / "elsewhere.log"
+        quiet.write_text(f"==> reload starting (tag: livepair-x-1, log: {busy})\n")
+        self.grows_then_stops(self.quiet_build(str(quiet)), busy)
+
+    def test_a_mac_build_stopped_as_it_ended_is_kept(self) -> None:
+        """The same build: stopped (exit 124) with its app built and reload.sh's last line in its log. pair-up
+        cleared mac-dd and built from nothing. mac_build_ended says such a build ended; it needs both the line and
+        the app."""
+        root = self.tmp / "pair"
+        app = root / "mac-dd" / "Build" / "Products" / "Debug" / "cmux DEV livepair-x-1.app"
+        (root / "logs").mkdir(parents=True)
+        log = root / "logs" / "mac-build.log"
+        def ended() -> bool:
+            r = subprocess.run(["bash", "-c", 'root="$1"; eval "$(sed -n "/^mac_build_ended()/,/^[}]/p" "$2")"; '
+                                'declare -F mac_build_ended >/dev/null || exit 9; mac_build_ended "$3"',
+                                "-", str(root), str(HOST_SH), "livepair-x-1"], capture_output=True, text=True)
+            self.assertIn(r.returncode, (0, 1), r.stderr)
+            return r.returncode == 0
+        log.write_text("==> reload starting (tag: livepair-x-1, log: /x.log)\n==> reload succeeded in 1203s\n\n"
+                       "Build complete. Pass --launch to open the app, or cmd-click the path above.\n")
+        self.assertFalse(ended())  # the line with no app
+        app.mkdir(parents=True)
+        self.assertTrue(ended())
+        log.write_text("==> reload starting (tag: livepair-x-1, log: /x.log)\n")
+        self.assertFalse(ended())  # an app from an earlier build, this build did not end
+
     def phone_slot(self) -> tuple[Path, dict]:
         """Slot 1 taken by agent-1 and up at the scratch commit, with the pinned xcodegen in place (phone-build needs
         both); the env to run phone-build in."""

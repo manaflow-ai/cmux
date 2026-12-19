@@ -1004,14 +1004,34 @@ except OSError: pass
 os.set_inheritable(held[0], True)
 os.environ["IOS_LIVE_BUILD_SLOT"] = held[1]
 redirect()
-# SILENCE WATCHDOG: the build is a supervised child, not an exec. A build whose log goes quiet for
+# SILENCE WATCHDOG: the build is a supervised child, not an exec. A build whose logs ALL go quiet for
 # IOS_LIVE_SILENCE_S (default 1200 s) is killed and this leg fails with a named stop (exit 124); a bigger
 # timeout is not the fix (an xcodebuild sat 18.7 h, 2026-12-12). A leg with no watched log runs unwatched.
-import subprocess
+# The watched logs are IOS_LIVE_SILENCE_FILE (several paths, os.pathsep between them) and every log one of
+# them names ("log: /PATH", reload.sh: "==> reload starting (tag: T, log: /PATH)"). The build is alive while
+# any of them grows: reload.sh sends its whole xcodebuild to its own log and one line to the caller, so
+# watching the caller log alone stopped a Mac app build 2 s before it ended ("reload succeeded in 1203s",
+# aws-m4pro-8 pair 1, 2026-12-13 18:18Z, three pair builds lost that day).
+import re, subprocess
 watch = log if log != "-" else os.environ.get("IOS_LIVE_SILENCE_FILE", "")
+watched = [w for w in watch.split(os.pathsep) if w]
 silence = float(os.environ.get("IOS_LIVE_SILENCE_S") or 1200)
-if not watch or silence <= 0:
+if not watched or silence <= 0:
     os.execvp(argv[0], argv)
+named_log = re.compile(rb"\blog: (/[^\s)]+)")
+def newest():
+    # (mtime, path) of the watched log written last; named logs are read from each log head (64 KiB).
+    best, seen = (0.0, watched[0]), list(watched)
+    for w in seen:
+        try:
+            best = max(best, (os.stat(w).st_mtime, w))
+            if w in watched:
+                with open(w, "rb") as f:
+                    for m in named_log.findall(f.read(65536)):
+                        n = m.decode("utf-8", "replace")
+                        if n not in seen: seen.append(n)
+        except OSError: pass
+    return best
 start = time.time()
 child = subprocess.Popen(argv, preexec_fn=os.setpgrp, pass_fds=(held[0],))
 def stop_group(sig):
@@ -1021,10 +1041,10 @@ for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
     signal.signal(s, lambda n, f: stop_group(n))
 while child.poll() is None:
     time.sleep(min(10, max(0.05, silence / 4)))
-    try: last = max(os.stat(watch).st_mtime, start)
-    except OSError: last = start
+    last, wrote = newest()
+    last = max(last, start)
     if child.poll() is None and time.time() - last > silence:
-        sys.stderr.write("ios-live: STOPPED %s: %s quiet for %d s (silence watchdog, IOS_LIVE_SILENCE_S=%d)\n" % (label or "build", watch, time.time() - last, silence))
+        sys.stderr.write("ios-live: STOPPED %s: %s quiet for %d s (silence watchdog, IOS_LIVE_SILENCE_S=%d)\n" % (label or "build", wrote, time.time() - last, silence))
         stop_group(signal.SIGTERM)
         for _ in range(100):
             if child.poll() is not None: break
@@ -1039,6 +1059,12 @@ build_wait_file="$root/logs/build-wait.ms"
 build_slot_run() {
   local n; n="$(build_slot_count)" || exit 1
   python3 -I -c "$build_slot_py" run "$base_root/logs" "$n" "$build_wait_file" "$@"
+}
+# mac_build_ended TAG: the pair Mac app build of this pair-up ran to its end: logs/mac-build.log (emptied as each
+# build starts) has the line reload.sh prints last, and the app it names is on disk.
+mac_build_ended() {
+  [[ -d "$root/mac-dd/Build/Products/Debug/cmux DEV $1.app" ]] || return 1
+  LC_ALL=C grep -q '^Build complete\.' "$root/logs/mac-build.log" 2>/dev/null
 }
 # build_wait_ms FILE: how long the waits in FILE took, overlapping waits counted once (a test run builds two at once).
 build_wait_ms() {
@@ -2966,7 +2992,16 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
     # A tip that does not compile (2026-12-01: three base compile reds in four hours, each fixed forward within the
     # hour) is built once more at the newer tip when there is one, phone app included; the base that failed is kept
     # (failed_base) so the hold's keeper builds again only once the tip moves past it.
-    if ! IOS_LIVE_SILENCE_FILE="$root/logs/mac-build.log" build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag"; then
+    # A build the silence watchdog stopped (exit 124) as it ended is kept, not built again: its log ends in
+    # reload.sh's "Build complete" and the app is there (mac_build_ended). The retry below clears mac-dd, so
+    # counting that build as failed threw a finished app away and built from nothing (aws-m4pro-8, 2026-12-13).
+    mac_rc=0
+    IOS_LIVE_SILENCE_FILE="$root/logs/mac-build.log" build_slot_run "the Mac app build" - bash "$self" _pair-mac-build "$tag" || mac_rc=$?
+    if [[ "$mac_rc" == 124 ]] && mac_build_ended "$tag"; then
+      echo "ios-live: the Mac app build had ended when the silence watchdog stopped it; keeping its app" >&2
+      mac_rc=0
+    fi
+    if [[ "$mac_rc" != 0 ]]; then
       mv "$root/logs/mac-build.log" "$root/logs/mac-build.first.log"
       if [[ "$ref" == "origin/$branch" && -z "$patch" && -z "${IOS_LIVE_PAIR_UP_AGAIN:-}" ]]; then
         git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
