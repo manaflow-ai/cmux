@@ -157,6 +157,58 @@ fn fold_crash_child() {
 }
 
 #[test]
+fn open_reply_crash_child() {
+    // Only the first page has arrived when the host dies.
+    let first: Script = Box::new(|_, _| turn_events().into_iter().take(2).collect());
+    child(first, |h| {
+        h.connect();
+        h.say("user_local", "hello");
+        h.settle();
+    });
+}
+
+#[test]
+fn a_crash_on_a_page_boundary_preserves_the_uncommitted_reply_once() {
+    if std::env::var_os(CRASH_DIR).is_some() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("open_reply_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    let mut h = restart(&home, default_script(), &["hello"]);
+    // FakeAgents allocates by specs.len(). Reserve the pre-crash
+    // session so a distinct resume turn cannot read its old history.
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.push(Default::default());
+        old.session_status.insert("s1".into(), "idle".into());
+    }
+    let mut events = turn_events();
+    events.insert(
+        2,
+        update(
+            "agent_message_chunk",
+            json!({"content":{"type":"text","text":" And continuing."}}),
+        ),
+    );
+    h.agents.set_events("s1", events);
+    h.connect();
+    h.settle();
+    let log = h.log();
+    assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, ["s2"]);
+    assert_eq!(log[1], ("talk".into(), "Checking. And continuing.".into()));
+    assert_eq!(
+        count(&log, "talk", "Checking. And continuing."),
+        1,
+        "{log:?}"
+    );
+    // Once more from the separate resume turn, never from replay.
+    assert_eq!(count(&log, "talk", "Checking."), 1, "{log:?}");
+    assert_eq!(count(&log, "echo", "a.txt"), 2);
+    assert!(h.chat.state_prefix("fold-reply/").unwrap().is_empty());
+}
+
+#[test]
 fn a_crash_while_a_turn_is_folded_logs_each_step_once() {
     if std::env::var_os(CRASH_DIR).is_some() {
         return;

@@ -56,7 +56,7 @@ impl TerminalOutput {
 
     /// The run displays the actual output and the exit code in separate
     /// fields. Only the plain-text memory entry needs a nonzero status.
-    pub(super) fn finish(mut self, update: &Value, failed: bool) -> Preview {
+    pub(super) fn finish(self, update: &Value, failed: bool) -> Preview {
         let status = update
             .pointer("/rawOutput/exit_code")
             .and_then(Value::as_i64)
@@ -64,6 +64,16 @@ impl TerminalOutput {
             .map(|code| format!("\n[exit code {code}]"))
             .unwrap_or_default();
         let extra = status.len() + if failed { "error: ".len() } else { 0 };
+        self.preview(extra, status)
+    }
+
+    pub(super) fn incomplete(self) -> String {
+        let status = "\n[incomplete terminal output, exit unknown]".to_owned();
+        let preview = self.preview(status.len(), status);
+        preview.text + &preview.status
+    }
+
+    fn preview(mut self, extra: usize, status: String) -> Preview {
         let truncated = self.seen + extra > CAP;
         if truncated {
             let marker = "\n[...]\n";

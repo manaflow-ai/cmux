@@ -43,8 +43,21 @@ pub(crate) fn terminal_key(session: &str) -> String {
     format!("fold-terminal/{session}")
 }
 
-pub(crate) fn forget_fold(session: &str) -> [StateWrite; 2] {
-    [(fold_key(session), None), (terminal_key(session), None)]
+pub(crate) fn reply_key(session: &str) -> String {
+    format!("fold-reply/{session}")
+}
+
+pub(crate) fn partial_key(session: &str) -> String {
+    format!("fold-partial/{session}")
+}
+
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 4] {
+    [
+        (fold_key(session), None),
+        (terminal_key(session), None),
+        (reply_key(session), None),
+        (partial_key(session), None),
+    ]
 }
 
 /// How far `session`'s events are in the log (0: none recorded).

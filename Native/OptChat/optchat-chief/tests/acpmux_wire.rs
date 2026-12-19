@@ -70,7 +70,7 @@ fn turn_events(prompt_id: &str) -> Vec<Value> {
 // A page ends after the first tool finishes or after it asks permission.
 // Its successor includes the work that is already happening unseen.
 fn add_gap_events(events: &mut Vec<Value>, prompt: &str) {
-    if prompt == "permission-gap" {
+    if prompt.ends_with("permission-gap") {
         let permission =
             |kind: &str, msg: Value| json!({"seq":0, "at":1, "dir":"mux", "kind":kind, "msg":msg});
         let request = permission(
@@ -88,6 +88,9 @@ fn add_gap_events(events: &mut Vec<Value>, prompt: &str) {
             e["msg"]["params"]["update"]["toolCallId"] = json!("tc2");
         }
         events.splice(6..6, next);
+    }
+    if prompt == "progress-gap" {
+        events[2]["kind"] = json!("agent_thought_chunk");
     }
     for (i, e) in events.iter_mut().enumerate() {
         e["seq"] = json!(i + 1);
@@ -142,8 +145,10 @@ fn serve_with(
                 let mut deferred_answer = None;
                 let mut hidden_tool = 0;
                 let mut final_failures = 0;
+                let mut page_ready_at = None;
+                let mut carried_page_lost = false;
                 let mut send = |v: Value| writeln!(out, "{v}").unwrap();
-                for line in BufReader::new(conn).lines() {
+                for line in BufReader::new(&conn).lines() {
                     let Ok(line) = line else { return };
                     let req: Value = serde_json::from_str(&line).unwrap();
                     requests.lock().unwrap().push(req.clone());
@@ -242,6 +247,28 @@ fn serve_with(
                                 } else {
                                     &events[..0]
                                 }
+                            } else if prompt_id == "carry-last" {
+                                let mux = |kind: &str, msg: Value| json!({"at":1, "dir":"mux", "kind":kind, "msg":msg});
+                                let mut tool = events[4..6].to_vec();
+                                for event in &mut tool {
+                                    event["msg"]["params"]["update"]["toolCallId"] =
+                                        json!("carried-read");
+                                }
+                                events.push(mux(
+                                    "turn_result",
+                                    json!({"status":"completed","carriedTo":{"turnId":"t2"}}),
+                                ));
+                                events.push(mux(
+                                    "turn_started",
+                                    json!({"carried":["optchat-steer:x:1"]}),
+                                ));
+                                events.extend(tool);
+                                events.push(mux("turn_end", json!({})));
+                                events.push(mux("turn_result", json!({"status":"completed"})));
+                                for (i, e) in events.iter_mut().enumerate() {
+                                    e["seq"] = json!(i + 1);
+                                }
+                                &events[..0]
                             } else if prompt_id.ends_with("-gap") {
                                 add_gap_events(&mut events, &prompt_id);
                                 hidden_tool = 5;
@@ -282,6 +309,39 @@ fn serve_with(
                         }
                         "_acpmux/events" => {
                             let after = req["params"]["afterSeq"].as_u64().unwrap();
+                            let prompt = events.first().map(|e| &e["msg"]["promptId"]);
+                            if prompt.is_some_and(|p| p == "carry-last") {
+                                match after {
+                                    0 => send(reply(json!({"events":&events[..10]}))),
+                                    10 => send(reply(json!({"events":&events[10..11]}))),
+                                    11 => send(reply(
+                                        json!({"events":&events[11..12],"hasMore":true}),
+                                    )),
+                                    12 if !carried_page_lost => {
+                                        carried_page_lost = true;
+                                        send(
+                                            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"missing carry end"}}),
+                                        );
+                                    }
+                                    _ => send(reply(json!({"events":&events[after as usize..]}))),
+                                }
+                                continue;
+                            }
+                            if after == 6 && prompt.is_some_and(|p| p == "exit-late") {
+                                let mut late = conn.try_clone().unwrap();
+                                let result = reply(json!({"events": &events[6..]}));
+                                std::thread::spawn(move || {
+                                    std::thread::sleep(std::time::Duration::from_millis(3200));
+                                    let _ = writeln!(late, "{result}");
+                                });
+                                continue;
+                            }
+                            if after == 6 && prompt.is_some_and(|p| p == "exit-steer") {
+                                let now = std::time::Instant::now();
+                                let ready = page_ready_at
+                                    .get_or_insert(now + std::time::Duration::from_millis(100));
+                                final_failures = usize::from(now < *ready);
+                            }
                             if final_failures > 0 {
                                 if after == 0 {
                                     send(reply(json!({"events": &events[..6], "hasMore":true})));
@@ -304,9 +364,13 @@ fn serve_with(
                                             json!({"events": &events[..5], "hasMore":more}),
                                         ));
                                     }
-                                    5 => send(reply(
-                                        json!({"events": &events[5..6], "hasMore":true}),
-                                    )),
+                                    5 => {
+                                        let more =
+                                            !prompt.is_some_and(|p| p == "quiet-permission-gap");
+                                        send(reply(
+                                            json!({"events": &events[5..6], "hasMore":more}),
+                                        ));
+                                    }
                                     6 if hidden_tool > 1 => {
                                         hidden_tool -= 1;
                                         send(
@@ -315,7 +379,12 @@ fn serve_with(
                                     }
                                     6 => {
                                         hidden_tool = 0;
-                                        send(reply(json!({"events":&events[6..]})));
+                                        if prompt.is_some_and(|p| p == "progress-gap") {
+                                            send(reply(json!({"events":&events[6..8]})));
+                                            std::thread::sleep(Duration::from_millis(40));
+                                        } else {
+                                            send(reply(json!({"events":&events[6..]})));
+                                        }
                                         send(deferred_answer.take().unwrap());
                                     }
                                     _ => unreachable!(),
@@ -433,8 +502,62 @@ fn explicit_stop_overrides_an_incomplete_safety_read() {
     interrupt_during_a_gap(GapAction::Escalate, None);
 }
 
+#[test]
+fn a_first_read_error_does_not_expose_a_stale_approval_to_idle_cancel() {
+    interrupt_during_a_gap(GapAction::Approved, Some(Duration::from_millis(150)));
+}
+
+#[test]
+fn recovered_tool_progress_restarts_the_watchdog_before_the_answer() {
+    interrupt_during_a_gap(GapAction::Progress, Some(Duration::from_millis(150)));
+}
+
+#[test]
+fn a_safety_read_can_deliver_the_last_carried_result_without_another_signal() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let interrupt = Interrupt::new();
+    let mut start = paged_start(dir.path(), "carry-last");
+    start.limit = Some(Duration::from_secs(3));
+    let before = std::time::Instant::now();
+    let outcome = turn::run(
+        &*port,
+        &chat,
+        &start,
+        &interrupt,
+        &|_| {},
+        &|_, seq| {
+            if seq == 10 {
+                interrupt.request_resumable();
+            }
+        },
+        &optchat_chief::trace::Trace::off(),
+    );
+    assert!(before.elapsed() < Duration::from_secs(2));
+    assert_eq!(outcome.error, None);
+    let requests = requests.lock().unwrap();
+    let reads: Vec<_> = requests
+        .iter()
+        .filter(|r| r["method"] == "_acpmux/events")
+        .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
+        .collect();
+    assert_eq!(reads, [0, 10, 11, 12, 12]);
+    assert!(!requests.iter().any(|r| r["method"] == "session/cancel"));
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum GapAction {
+    Approved,
+    Progress,
     Watch,
     Approval,
     Correct,
@@ -456,6 +579,8 @@ fn interrupt_during_a_gap(action: GapAction, idle_limit: Option<Duration>) {
     let chat = common::open_chat(&dir.path().join("chat"));
     let interrupt = Interrupt::new();
     let prompt = match action {
+        GapAction::Approved => "quiet-permission-gap",
+        GapAction::Progress => "progress-gap",
         GapAction::Watch => "watch-gap",
         GapAction::Approval => "permission-gap",
         _ => "cancel-gap",
@@ -473,9 +598,15 @@ fn interrupt_during_a_gap(action: GapAction, idle_limit: Option<Duration>) {
             }
         },
         &|_, seq| {
+            if seq == 6 && action == GapAction::Approved {
+                interrupt.request_resumable();
+            }
             if seq == 5 {
                 match action {
-                    GapAction::Watch | GapAction::Approval => {}
+                    GapAction::Watch
+                    | GapAction::Approval
+                    | GapAction::Progress
+                    | GapAction::Approved => {}
                     GapAction::Stop => interrupt.request_hard(),
                     GapAction::Correct | GapAction::Escalate => interrupt.request_resumable(),
                 }
@@ -483,7 +614,22 @@ fn interrupt_during_a_gap(action: GapAction, idle_limit: Option<Duration>) {
         },
         &optchat_chief::trace::Trace::off(),
     );
+    let outcome = turn::run_after_capacity_waits(
+        outcome,
+        &start,
+        &interrupt,
+        &|_| {},
+        &optchat_chief::trace::Trace::off(),
+        |_| panic!("unexpected replay of the original command"),
+    );
     let requests = requests.lock().unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r["method"] == "session/prompt")
+            .count(),
+        1
+    );
     let cancel = requests
         .iter()
         .position(|r| r["method"] == "session/cancel");
@@ -503,7 +649,11 @@ fn interrupt_during_a_gap(action: GapAction, idle_limit: Option<Duration>) {
         assert_eq!(cancel, None, "a partial read does not prove tool safety");
         assert_eq!(outcome.error, None);
         assert_eq!(reads.len(), 5, "recover even without new notifications");
-        let expected = if action == GapAction::Approval { 4 } else { 6 };
+        let expected = match action {
+            GapAction::Approval | GapAction::Approved => 4,
+            GapAction::Progress => 5,
+            _ => 6,
+        };
         assert_eq!(chat.status().messages, expected);
     }
 }
@@ -568,6 +718,16 @@ fn a_permanently_missing_exit_page_cannot_replay_the_command() {
     check_exit_page("exit-never");
 }
 
+#[test]
+fn a_soft_correction_does_not_consume_the_exit_page_backoff() {
+    check_exit_page("exit-steer");
+}
+
+#[test]
+fn the_exit_page_in_the_first_final_read_respects_the_turn_deadline() {
+    check_exit_page("exit-late");
+}
+
 fn check_exit_page(prompt: &str) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
@@ -580,13 +740,23 @@ fn check_exit_page(prompt: &str) {
     let port = Acpmux::new(socket, None, Vec::new());
     connect(&port);
     let chat = common::open_chat(&dir.path().join("chat"));
+    let interrupt = Interrupt::new();
+    let mut start = paged_start(dir.path(), prompt);
+    if prompt == "exit-late" {
+        start.limit = Some(std::time::Duration::from_secs(1));
+    }
+    let before = std::time::Instant::now();
     let outcome = turn::run(
         &*port,
         &chat,
-        &paged_start(dir.path(), prompt),
-        &Interrupt::new(),
+        &start,
+        &interrupt,
         &|_| {},
-        &|_, _| {},
+        &|_, seq| {
+            if prompt == "exit-steer" && seq == 6 {
+                interrupt.request_resumable();
+            }
+        },
         &optchat_chief::trace::Trace::off(),
     );
     let requests = requests.lock().unwrap();
@@ -602,7 +772,15 @@ fn check_exit_page(prompt: &str) {
         .filter(|r| r["method"] == "_acpmux/events")
         .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
         .collect();
-    if prompt == "exit-never" {
+    if prompt == "exit-late" {
+        assert!(before.elapsed() < std::time::Duration::from_millis(2500));
+        assert_eq!(
+            outcome.error.as_deref(),
+            Some(optchat_chief::acpmux::UNCONFIRMED)
+        );
+        assert_eq!(reads, [0, 6]);
+        assert_eq!(chat.status().messages, 2);
+    } else if prompt == "exit-never" {
         assert_eq!(
             outcome.error.as_deref(),
             Some(optchat_chief::acpmux::UNCONFIRMED)
@@ -614,7 +792,11 @@ fn check_exit_page(prompt: &str) {
         assert_eq!(outcome.reply.as_deref(), Some("x is 1."));
         assert_eq!(chat.status().messages, 4);
         assert_eq!(chat.message(2).unwrap().1, "receipt QZ-318");
-        assert_eq!(reads.len(), if prompt == "exit-twice" { 4 } else { 3 });
+        if prompt == "exit-steer" {
+            assert!((3..=5).contains(&reads.len()), "{reads:?}");
+        } else {
+            assert_eq!(reads.len(), if prompt == "exit-twice" { 4 } else { 3 });
+        }
     }
     assert_eq!(reads[0], 0);
     assert!(reads[1..].iter().all(|&after| after == 6), "{reads:?}");

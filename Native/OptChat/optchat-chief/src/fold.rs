@@ -129,6 +129,9 @@ pub struct TurnFold {
     first_usage: Option<Usage>,
     /// Reply text since the last tool call.
     talk: String,
+    /// Replay floor for an open reply. It has no log entry until the
+    /// segment closes, even if a page boundary commits its sequence.
+    talk_after: Option<u64>,
     tools: HashMap<String, Tool>,
     /// One cursor per active terminal. Distinct first output events have
     /// distinct sequence numbers. Completed calls are never scanned.
@@ -220,10 +223,18 @@ impl TurnFold {
         self.terminal_cursors.first().copied()
     }
 
-    /// Recover only the unfinished terminal buffers. The prefix's log entries
-    /// and reply fragments belong to the previous host. Using the same fold
-    /// preserves sequence deduplication and subagent/background filtering.
-    pub(crate) fn restore_terminals(&mut self, prior: Self) {
+    pub(crate) fn reply_after(&self) -> Option<u64> {
+        self.talk_after
+    }
+
+    /// Restore unfinished buffers only. The prefix's completed entries
+    /// already belong to the previous host. A lost link can have flushed
+    /// the reply even when a terminal still needs its earlier output.
+    pub(crate) fn restore_pending(&mut self, prior: Self, reply: bool) {
+        if reply {
+            self.talk = prior.talk;
+            self.talk_after = prior.talk_after;
+        }
         self.tools = prior
             .tools
             .into_iter()
@@ -234,6 +245,24 @@ impl TurnFold {
             .values()
             .filter_map(|t| t.terminal.after)
             .collect();
+    }
+
+    /// An orphan must sometimes end before the adapter reports an exit.
+    /// Preserve receipts already printed without claiming the call succeeded.
+    pub(crate) fn incomplete_terminals(self) -> Vec<Entry> {
+        let mut pending: Vec<_> = self
+            .tools
+            .into_values()
+            .filter(|tool| !tool.done && tool.terminal.has_output())
+            .collect();
+        pending.sort_by_key(|t| t.terminal.after);
+        pending
+            .into_iter()
+            .map(|tool| Entry {
+                kind: Kind::Echo,
+                text: tool.terminal.incomplete(),
+            })
+            .collect()
     }
 
     pub fn first_usage(&self) -> Option<Usage> {
@@ -438,6 +467,9 @@ impl TurnFold {
                 {
                     if !text.trim().is_empty() {
                         self.denied_call = None;
+                    }
+                    if !text.is_empty() {
+                        self.talk_after.get_or_insert(event.seq.saturating_sub(1));
                     }
                     self.talk.push_str(text);
                     self.run.close_thought();
@@ -653,6 +685,7 @@ impl TurnFold {
     }
 
     fn finish_talk(&mut self, out: &mut Vec<Entry>) {
+        self.talk_after = None;
         let raw = std::mem::take(&mut self.talk);
         let text = raw.trim();
         if !text.is_empty() {

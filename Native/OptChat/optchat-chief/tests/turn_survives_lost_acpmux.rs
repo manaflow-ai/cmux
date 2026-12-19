@@ -919,3 +919,83 @@ fn an_unreadable_terminal_cursor_does_not_defeat_stop_or_purge_a_live_orphan() {
     assert_eq!(h.chat.state(key).unwrap(), None);
     assert!(h.log().is_empty());
 }
+
+#[test]
+fn an_orphan_keeps_its_session_and_cursor_on_a_failed_receipt_write() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    let h = Harness::new(default_script());
+    let orphan = Orphan {
+        session: "pi-rollback".into(),
+        after: 2,
+        owner_stopped: false,
+    };
+    h.agents.append_events(
+        &orphan.session,
+        vec![
+            update(
+                "tool_call",
+                json!({"toolCallId":"x","title":"Bash","rawInput":{"command":"receipt"}}),
+            ),
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"x","status":"in_progress",
+                    "_meta":{"terminal_output":{"terminal_id":"x","data":"retained"}}}),
+            ),
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"x","status":"completed","rawOutput":{"exit_code":0}}),
+            ),
+        ],
+    );
+    let key = "fold-terminal/pi-rollback";
+    h.chat.put_state(&[(key.into(), Some("0".into()))]).unwrap();
+    let db = rusqlite::Connection::open(h.chat.db_path()).unwrap();
+    db.execute_batch("CREATE TRIGGER fail_echo BEFORE INSERT ON messages BEGIN SELECT RAISE(FAIL, 'simulated write error'); END;").unwrap();
+    let result = adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {});
+    assert!(result.is_err(), "session removed after rollback");
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    assert_eq!(h.chat.state(key).unwrap().as_deref(), Some("0"));
+    assert!(h.log().is_empty());
+}
+
+#[test]
+fn forced_adoption_preserves_partial_output_without_claiming_success() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+
+    let h = Harness::new(default_script());
+    let orphan = Orphan {
+        session: "pi-incomplete".into(),
+        after: 0,
+        owner_stopped: false,
+    };
+    h.agents.append_events(
+        &orphan.session,
+        vec![
+            update(
+                "tool_call",
+                json!({"toolCallId":"x","title":"Bash","rawInput":{"command":"receipt"}}),
+            ),
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"x","status":"in_progress",
+                    "_meta":{"terminal_output":{"terminal_id":"x","data":"already-created-23"}}}),
+            ),
+        ],
+    );
+    let adopt = || adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {});
+    h.agents.inner.lock().unwrap().end_error = Some("temporary failure".into());
+    assert!(adopt().is_err());
+    assert!(adopt().is_err());
+    h.agents.inner.lock().unwrap().end_error = None;
+    adopt().unwrap();
+    let log = h.log();
+    let matching: Vec<_> = log
+        .iter()
+        .filter(|(_, t)| t.contains("already-created-23"))
+        .collect();
+    assert_eq!(matching.len(), 1, "{log:?}");
+    let (k, text) = matching[0];
+    assert_eq!(k, "echo");
+    assert!(text.contains("incomplete"), "{text}");
+    assert!(h.chat.state_prefix("fold-terminal/").unwrap().is_empty());
+}
