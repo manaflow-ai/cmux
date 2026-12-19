@@ -40,10 +40,13 @@ public struct TabHistoryDemoRoot: View {
             let style = TabsKitHistoryStyle.named(value("-cmux-mobile-tab-history"))
             UserDefaults.standard.set(style.rawValue, forKey: TabsKitHistoryStyle.defaultsKey)
         }
-        _fixture = State(initialValue: TabHistoryDemoFixture(
-            steps: Int(value("-cmux-mobile-tab-history-steps") ?? "") ?? 0,
-            back: Int(value("-cmux-mobile-tab-history-back") ?? "") ?? 0,
-            then: value("-cmux-mobile-tab-history-then") ?? ""))
+        // Once per launch (`DemoFixtures`): a fixture per build was a web view per build.
+        _fixture = State(initialValue: DemoFixtures.once {
+            TabHistoryDemoFixture(
+                steps: Int(value("-cmux-mobile-tab-history-steps") ?? "") ?? 0,
+                back: Int(value("-cmux-mobile-tab-history-back") ?? "") ?? 0,
+                then: value("-cmux-mobile-tab-history-then") ?? "")
+        })
     }
 
     private var theme: TabsKitTheme {
