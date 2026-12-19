@@ -100,7 +100,7 @@ public final class TranscriptDocument {
         if delta != 0 { for later in (index + 1)..<itemStarts.count { itemStarts[later] += delta } }
         // Heights after `start` shift: rebuild (O(n), only for edits that are not the newest item's).
         var newHeights = heights.heights
-        newHeights.replaceSubrange(start..<end, with: scanned.indices.map { _ in 0 })
+        newHeights.replaceSubrange(start..<end, with: scanned.indices.map { _ in 0.0 })
         exact.replaceSubrange(start..<end, with: scanned.map { _ in false })
         heights.rebuild(newHeights)
         for i in start..<(start + scanned.count) { heights.set(i, estimate(i)) }
@@ -356,7 +356,7 @@ public final class TranscriptDocument {
     // MARK: Queries
 
     /// The blocks that intersect `offset ..< offset + height`.
-    public func blocks(in offset: Double, height: Double) -> Range<Int> {
+    public func blockRange(in offset: Double, height: Double) -> Range<Int> {
         guard !blocks.isEmpty else { return 0..<0 }
         let first = heights.block(at: max(0, offset)).index
         let last = heights.block(at: offset + height).index

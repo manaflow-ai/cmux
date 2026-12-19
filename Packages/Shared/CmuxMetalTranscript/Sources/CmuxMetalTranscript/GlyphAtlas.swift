@@ -95,7 +95,8 @@ final class GlyphAtlas {
             reset()
             slot = isColor ? colorPacker.place(width, height) : monoPacker.place(width, height)
         }
-        guard let (ax, ay) = slot else { return nil }
+        guard let slot else { return nil }
+        let (ax, ay) = slot
 
         let bytesPerPixel = isColor ? 4 : 1
         let rowBytes = width * bytesPerPixel
