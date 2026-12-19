@@ -10,7 +10,9 @@ private let dragLog = Logger(subsystem: "dev.cmux.mobile", category: "workspaces
 /// A long press shows the row's menu; moving the finger lifts the row (UIKit's menu-to-drag
 /// hand-off). The rows part where it may land: its own Mac's rows, in its own tier (Pinned or the
 /// list), never Needs You, a search or Group by Folder (the owner's `canDrag`). From the lift to
-/// the drop the list holds every model it is handed, so no row moves under the finger; it shows
+/// the drop the list holds every model it is handed, so no row moves under the finger (the rows
+/// stay still and a line marks the gap the finger is over; UIKit's moving placeholder is not
+/// used, its destination flipped back to the row's own place); it shows
 /// every page of the list once at the lift, so any place can be reached.
 ///
 /// The drop moves the row into the gap in the same frame, then hands the gap to the owner. Until a
@@ -241,7 +243,11 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
         // A lift that never began (the menu stayed and closed) leaves no drag behind.
         guard rowDrag.map({ $0.began || $0.dropped }) != true, let dataSource, let id = dataSource.itemIdentifier(for: indexPath),
               let section = dataSource.sectionIdentifier(for: indexPath.section), let item = items[id], case .row = item,
-              actions?.canDrag?(section, item) == true else { return [] }
+              actions?.canDrag?(section, item) == true else {
+            dragLog.debug("lift refused at \(indexPath, privacy: .public) held=\(self.rowDrag != nil)")
+            return []
+        }
+        dragLog.debug("lift \(id, privacy: .public) in \(section, privacy: .public)")
         let provider = NSItemProvider()
         let dragItem = UIDragItem(itemProvider: provider)
         dragItem.localObject = id
@@ -270,6 +276,7 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
     func collectionView(_ collectionView: UICollectionView, dragSessionAllowsMoveOperation session: UIDragSession) -> Bool { true }
 
     func collectionView(_ collectionView: UICollectionView, dragSessionWillBegin session: UIDragSession) {
+        dragLog.debug("drag began held=\(self.rowDrag != nil)")
         guard var drag = rowDrag else { return }
         drag.began = true
         rowDrag = drag
@@ -278,6 +285,7 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
     }
 
     func collectionView(_ collectionView: UICollectionView, dragSessionDidEnd session: UIDragSession) {
+        dragLog.debug("drag ended dropped=\(self.rowDrag?.dropped == true)")
         rowDrag = nil
         clearIntoHighlight()
         // What was held shows now, unless a drop waits for a model that shows it (`dropSettle`).
@@ -305,9 +313,12 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
 
     func collectionView(_ collectionView: UICollectionView, dropSessionDidUpdate session: UIDropSession,
                         withDestinationIndexPath destinationIndexPath: IndexPath?) -> UICollectionViewDropProposal {
-        guard var drag = rowDrag, session.localDragSession != nil else { return UICollectionViewDropProposal(operation: .forbidden) }
+        guard var drag = rowDrag, session.localDragSession != nil else {
+            return UICollectionViewDropProposal(operation: .forbidden)
+        }
         let location = session.location(in: collectionView)
         if let into = header(at: location, for: drag, in: collectionView), case let .group(header)? = items[into] {
+            clearDropLine()
             drag.intoHeader = into
             drag.gap = WorkspaceDropGap(into: header.group.id)
             drag.destination = dataSource?.indexPath(for: into)
@@ -317,31 +328,62 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
         }
         clearIntoHighlight()
         drag.intoHeader = nil
-        guard let destinationIndexPath, let gap = gap(for: drag, at: destinationIndexPath, location: location, in: collectionView) else {
+        // The list never opens a gap under the finger: UIKit's moving placeholder put the dragged
+        // row's own cell back under the finger, and its destination flipped between the gap and the
+        // row's own place (pair dogfood, 2026-12-19). The rows stay still; the gap is the finger's
+        // place among them, shown by a line, as on the Mac.
+        let destination = self.destination(at: location, for: drag, in: collectionView)
+        if destination != drag.destination {
+            dragLog.debug("gap y=\(Int(location.y)) at=\(destination.map { "\($0)" } ?? "-", privacy: .public)")
+        }
+        guard let destination, let gap = gap(for: drag, at: destination, location: location, in: collectionView) else {
+            clearDropLine()
             drag.gap = nil
             drag.destination = nil
             rowDrag = drag
             return UICollectionViewDropProposal(operation: .forbidden)
         }
         drag.gap = gap
-        drag.destination = destinationIndexPath
+        drag.destination = destination
         rowDrag = drag
+        showDropLine(for: drag, at: destination.item, inner: gap.inner, in: collectionView)
         if gap.inner, case let .workspace(above)? = gap.above { highlightGroup(ofWorkspace: above) }
-        return UICollectionViewDropProposal(operation: .move, intent: .insertAtDestinationIndexPath)
+        return UICollectionViewDropProposal(operation: .move, intent: .unspecified)
+    }
+
+    /// The finger's place in the dragged row's section, counted in the section without the row:
+    /// the rows whose middle is above the finger. Nil when the section is not shown.
+    func destination(at location: CGPoint, for drag: RowDrag, in view: UICollectionView) -> IndexPath? {
+        guard let section = shownSections.firstIndex(where: { $0.id == drag.section }),
+              let list = itemsWithout(drag, in: drag.section) else { return nil }
+        // Rows sit in order down the list: the first whose middle is under the finger.
+        var low = 0, high = list.count
+        while low < high {
+            let mid = (low + high) / 2
+            if let frame = frame(of: list[mid], in: view), frame.midY < location.y { low = mid + 1 } else { high = mid }
+        }
+        return IndexPath(item: low, section: section)
     }
 
     func collectionView(_ collectionView: UICollectionView, dropSessionDidExit session: UIDropSession) {
         clearIntoHighlight()
+        clearDropLine()
     }
 
     func collectionView(_ collectionView: UICollectionView, dropSessionDidEnd session: UIDropSession) {
         clearIntoHighlight()
+        clearDropLine()
     }
 
     func collectionView(_ collectionView: UICollectionView, performDropWith coordinator: UICollectionViewDropCoordinator) {
         clearIntoHighlight()
+        clearDropLine()
+        dragLog.debug("perform drop gap=\(self.rowDrag?.gap != nil) destination=\(self.rowDrag?.destination.map { "\($0)" } ?? "-", privacy: .public)")
         guard var drag = rowDrag, let gap = drag.gap, let dataSource, let dragItem = coordinator.items.first?.dragItem,
-              let section = shownSections.firstIndex(where: { $0.id == drag.section }) else { return }
+              let section = shownSections.firstIndex(where: { $0.id == drag.section }) else {
+            dragLog.debug("drop dropped: items=\(coordinator.items.count) section=\(self.rowDrag?.section ?? "-", privacy: .public) shown=\(self.shownSections.map(\.id), privacy: .public)")
+            return
+        }
         drag.dropped = true
         rowDrag = drag
         var sections = shownSections
@@ -381,7 +423,10 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
         } else if let path = dataSource.indexPath(for: drag.id) {
             coordinator.drop(dragItem, toItemAt: path)
         }
-        guard moved, !gap.isOwnPlace(of: workspaceID(drag)) else { return }
+        guard moved, !gap.isOwnPlace(of: workspaceID(drag)) else {
+            dragLog.debug("drop not sent: moved=\(moved) own=\(gap.isOwnPlace(of: self.workspaceID(drag))) above=\(String(describing: gap.above), privacy: .public) below=\(String(describing: gap.below), privacy: .public)")
+            return
+        }
         dropSettle = settle
         rowDropCount += 1
         dragLog.debug("drop \(drag.id, privacy: .public) inner=\(gap.inner) into=\(gap.into ?? "-", privacy: .public)")
@@ -441,6 +486,47 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
         view.accessibilityIdentifier = "workspaces.drop.into"
         cell.contentView.addSubview(view)
         intoHighlight = view
+    }
+
+    // MARK: Between rows: a line says where
+
+    /// A line in the gap before item `at` of the dragged row's section (counted without the row).
+    private func showDropLine(for drag: RowDrag, at: Int, inner: Bool, in view: UICollectionView) {
+        guard let list = itemsWithout(drag, in: drag.section) else { return }
+        let above = at > 0 ? frame(of: list[at - 1], in: view) : nil
+        let below = at < list.count ? frame(of: list[at], in: view) : nil
+        guard let y = Self.dropLineY(above: above, below: below) else {
+            clearDropLine()
+            return
+        }
+        let leading: CGFloat = inner ? 44 : 20
+        let line = dropLine ?? {
+            let line = UIView()
+            line.isUserInteractionEnabled = false
+            line.backgroundColor = .tintColor
+            line.layer.cornerRadius = 1.5
+            line.layer.zPosition = 1000
+            line.accessibilityIdentifier = "workspaces.drop.line"
+            view.addSubview(line)
+            dropLine = line
+            return line
+        }()
+        line.frame = CGRect(x: leading, y: y - 1.5, width: max(view.bounds.width - leading - 20, 0), height: 3)
+    }
+
+    /// The line's middle: between the rows around the gap, or at the edge of the one there is.
+    static func dropLineY(above: CGRect?, below: CGRect?) -> CGFloat? {
+        switch (above, below) {
+        case let (above?, below?): (above.maxY + below.minY) / 2
+        case let (above?, nil): above.maxY
+        case let (nil, below?): below.minY
+        case (nil, nil): nil
+        }
+    }
+
+    func clearDropLine() {
+        dropLine?.removeFromSuperview()
+        dropLine = nil
     }
 
     func clearIntoHighlight() {

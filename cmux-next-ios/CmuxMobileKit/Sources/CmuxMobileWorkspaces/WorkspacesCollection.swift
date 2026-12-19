@@ -565,6 +565,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// The last model applied, shown again when a drop the list made itself is refused.
     var lastModel: WorkspacesListModel?
     var intoHighlight: UIView?
+    /// The line between rows where a dragged row would land.
+    var dropLine: UIView?
     /// Drags begun and drops made (tests).
     var rowDragBegan = 0
     var rowDropCount = 0

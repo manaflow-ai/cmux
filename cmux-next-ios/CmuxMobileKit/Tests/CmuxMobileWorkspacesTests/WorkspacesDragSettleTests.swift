@@ -189,5 +189,33 @@ import UIKit
         #expect(WorkspacesListController.shows(settle, in: [ListSectionIDs(id: "recent", items: ["ws.w1"])]))
         #expect(!WorkspacesListController.shows(settle, in: [ListSectionIDs(id: "recent", items: ["ws.w0", "ws.w1"])]))
     }
+
+    /// The gap is the finger's place among rows that stay still: over the row below a gap's middle
+    /// it is that gap, and the dragged row's own cell under the finger is its own place, not a
+    /// flip back (UIKit's moving placeholder flipped between the two, 2026-12-19).
+    @Test func theGapFollowsTheFingerNotThePlaceholder() throws {
+        let host = host()
+        defer { host.window.isHidden = true }
+        host.list.update(model: Self.model([0, 1, 2, 3, 4]), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        let drag = RowDrag(id: "ws.w4", item: WorkspacesApplyPerFrameTests.row(4), section: "recent")
+        func frame(_ item: Int) throws -> CGRect {
+            try #require(host.view.layoutAttributesForItem(at: IndexPath(item: item, section: 0))?.frame)
+        }
+        // Between w1 and w2: w4 lands before w2 (item 2 of the list without w4).
+        let between = try (frame(1).maxY + frame(2).minY) / 2
+        #expect(host.list.destination(at: CGPoint(x: 100, y: between), for: drag, in: host.view)?.item == 2)
+        // Over w2's upper half and lower half.
+        #expect(try host.list.destination(at: CGPoint(x: 100, y: frame(2).midY - 4), for: drag, in: host.view)?.item == 2)
+        #expect(try host.list.destination(at: CGPoint(x: 100, y: frame(2).midY + 4), for: drag, in: host.view)?.item == 3)
+        // Over w4's own cell: after w3, its own place.
+        #expect(try host.list.destination(at: CGPoint(x: 100, y: frame(4).midY), for: drag, in: host.view)?.item == 4)
+        // Above the first row: the top.
+        #expect(host.list.destination(at: CGPoint(x: 100, y: -40), for: drag, in: host.view)?.item == 0)
+        #expect(WorkspacesListController.dropLineY(above: CGRect(x: 0, y: 0, width: 10, height: 40),
+                                                   below: CGRect(x: 0, y: 44, width: 10, height: 40)) == 42)
+        #expect(WorkspacesListController.dropLineY(above: nil, below: nil) == nil)
+    }
 }
 #endif

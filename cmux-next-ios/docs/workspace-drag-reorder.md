@@ -15,8 +15,14 @@ the one change the Mac sends for a drag: `sidebar.apply {ops}`.
    menu-to-drag hand-off, as in Files and Reminders). The list loads every page of that Mac's rows
    first, so any place can be reached, and from then on holds every structure change from the Macs
    until the drop: no row jumps under the finger.
-2. **Aim.** The rows part to show the gap (UIKit's insert intent) and the list scrolls at its edges.
-   The gap only opens where the row may land (the same Mac, the same tier: below).
+2. **Aim.** The rows stay still and a line marks the gap under the finger, as on the Mac; the list
+   scrolls at its edges. The gap is the finger's place among the rows (the first row whose middle is
+   below it), not UIKit's insert placeholder: on a device that placeholder slid the dragged row's own
+   cell back under the finger, and its destination flipped between the gap and the row's own place,
+   so drops landed nowhere or a few rows off. A line only shows where the row may land (the same
+   Mac, the same tier: below). Inside a group its header is highlighted, and on a header's middle the
+   header itself is (into the group). Moving the finger up into the open menu picks a menu item, as
+   everywhere in iOS: move the row while it lifts, or down or sideways once the menu shows.
 3. **Drop.** The phone turns the gap into its neighbours (the row above, the row below, and whether
    the drop is inside a group) and asks Rust for the plan. Rust loads the document held, replays the
    phone's drops still in flight, resolves the target, plans the ops with the reducer (`plan` `Drop`,
