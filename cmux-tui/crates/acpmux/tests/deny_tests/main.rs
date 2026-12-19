@@ -6,7 +6,8 @@
 
 #[path = "../support/daemon_env.rs"]
 mod daemon_env;
-const HERMETIC: daemon_env::Process = daemon_env::Process::deny();
+const HERMETIC: daemon_env::Process =
+    daemon_env::Process::deny().keep(&["DST_SEED", "DST_HISTORIES"]);
 
 mod app_orphan_exit;
 mod binary_build_stamp;
@@ -36,6 +37,7 @@ mod daemon_start_race;
 mod daemon_superseded_exit;
 mod daemon_take_over;
 mod desktop_sessions;
+mod dst_store_chaos;
 mod hand_json_cli;
 mod harness_enable;
 mod harness_list_folder;
