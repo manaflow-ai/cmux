@@ -256,18 +256,21 @@ fn serve_with(
                                 };
                                 final_failures = match prompt_id.as_str() {
                                     "exit-first" | "exit-stalled" | "exit-unknown"
-                                    | "exit-reset" | "exit-error" | "exit-busy"
+                                    | "exit-reset" | "exit-error" | "exit-busy" | "exit-edge"
                                     | "exit-deadline" => 0,
                                     "exit-twice" => 2,
                                     "exit-never" | "exit-cancelled" => usize::MAX,
                                     _ => 1,
                                 };
-                                if matches!(prompt_id.as_str(), "exit-twice" | "exit-busy") {
+                                if matches!(
+                                    prompt_id.as_str(),
+                                    "exit-twice" | "exit-busy" | "exit-edge"
+                                ) {
                                     &events[4..5]
                                 } else {
                                     &events[..0]
                                 }
-                            } else if prompt_id == "carry-last" {
+                            } else if matches!(prompt_id.as_str(), "carry-last" | "carry-error") {
                                 let mux = |kind: &str, msg: Value| json!({"at":1, "dir":"mux", "kind":kind, "msg":msg});
                                 let mut tool = events[4..6].to_vec();
                                 for event in &mut tool {
@@ -283,8 +286,24 @@ fn serve_with(
                                     json!({"carried":["optchat-steer:x:1"]}),
                                 ));
                                 events.extend(tool);
-                                events.push(mux("turn_end", json!({})));
-                                events.push(mux("turn_result", json!({"status":"completed"})));
+                                if prompt_id == "carry-error" {
+                                    for e in &mut events {
+                                        if e["kind"] == "agent_message_chunk" {
+                                            e["kind"] = json!("agent_thought_chunk");
+                                        }
+                                    }
+                                    events.push(mux(
+                                        "turn_error",
+                                        json!({"error":"connection error"}),
+                                    ));
+                                    events.push(mux(
+                                        "turn_result",
+                                        json!({"status":"failed","error":"connection error"}),
+                                    ));
+                                } else {
+                                    events.push(mux("turn_end", json!({})));
+                                    events.push(mux("turn_result", json!({"status":"completed"})));
+                                }
                                 for (i, e) in events.iter_mut().enumerate() {
                                     e["seq"] = json!(i + 1);
                                 }
@@ -339,6 +358,7 @@ fn serve_with(
                                 "paged-live"
                                     | "exit-twice"
                                     | "exit-busy"
+                                    | "exit-edge"
                                     | "live-slow"
                                     | "live-outage"
                             ) || hidden_tool > 0
@@ -376,8 +396,21 @@ fn serve_with(
                                 });
                                 continue;
                             }
-                            if prompt.is_some_and(|p| p == "carry-last") {
+                            if prompt.is_some_and(|p| p == "carry-last" || p == "carry-error") {
                                 match after {
+                                    0 if prompt.is_some_and(|p| p == "carry-error") => {
+                                        send(reply(json!({"events":&events[..10]})));
+                                        let mut params = events[10]["msg"]["params"].clone();
+                                        params["sessionId"] = json!("s-1");
+                                        send(
+                                            json!({"jsonrpc":"2.0","method":"session/update","params":params}),
+                                        );
+                                    }
+                                    10 if prompt.is_some_and(|p| p == "carry-error") => {
+                                        send(reply(
+                                            json!({"events":&events[10..12],"hasMore":true}),
+                                        ));
+                                    }
                                     0 => send(reply(json!({"events":&events[..10]}))),
                                     10 => send(reply(json!({"events":&events[10..11]}))),
                                     11 => send(reply(
@@ -393,7 +426,7 @@ fn serve_with(
                                 }
                                 continue;
                             }
-                            if prompt.is_some_and(|p| p == "exit-busy")
+                            if prompt.is_some_and(|p| p == "exit-busy" || p == "exit-edge")
                                 && let Some(answer) = deferred_answer.take()
                             {
                                 // A live history reply is missing. The socket
@@ -607,6 +640,15 @@ fn recovered_tool_progress_restarts_the_watchdog_before_the_answer() {
 
 #[test]
 fn a_safety_read_can_deliver_the_last_carried_result_without_another_signal() {
+    check_carry("carry-last");
+}
+
+#[test]
+fn a_carried_tool_error_on_a_recovered_page_cannot_repeat_work() {
+    check_carry("carry-error");
+}
+
+fn check_carry(prompt: &str) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -619,7 +661,7 @@ fn a_safety_read_can_deliver_the_last_carried_result_without_another_signal() {
     connect(&port);
     let chat = common::open_chat(&dir.path().join("chat"));
     let interrupt = Interrupt::new();
-    let mut start = paged_start(dir.path(), "carry-last");
+    let mut start = paged_start(dir.path(), prompt);
     start.limit = Some(Duration::from_secs(3));
     let before = std::time::Instant::now();
     let outcome = turn::run(
@@ -629,21 +671,33 @@ fn a_safety_read_can_deliver_the_last_carried_result_without_another_signal() {
         &interrupt,
         &|_| {},
         &|_, seq| {
-            if seq == 10 {
+            if prompt == "carry-last" && seq == 10 {
                 interrupt.request_resumable();
             }
         },
         &optchat_chief::trace::Trace::off(),
     );
     assert!(before.elapsed() < Duration::from_secs(2));
-    assert_eq!(outcome.error, None);
+    if prompt == "carry-error" {
+        assert_eq!(outcome.stats.tools, 2);
+        assert_eq!(
+            outcome.error.as_deref(),
+            Some(optchat_chief::acpmux::UNCONFIRMED)
+        );
+    } else {
+        assert_eq!(outcome.error, None);
+    }
     let requests = requests.lock().unwrap();
     let reads: Vec<_> = requests
         .iter()
         .filter(|r| r["method"] == "_acpmux/events")
         .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
         .collect();
-    assert_eq!(reads, [0, 10, 11, 12, 12]);
+    if prompt == "carry-error" {
+        assert_eq!(reads, [0, 10, 12, 12]);
+    } else {
+        assert_eq!(reads, [0, 10, 11, 12, 12]);
+    }
     assert!(!requests.iter().any(|r| r["method"] == "session/cancel"));
 }
 
@@ -881,6 +935,11 @@ fn a_stalled_live_read_cannot_hide_an_exit_page_until_the_turn_limit() {
 }
 
 #[test]
+fn a_queued_receipt_at_expiry_still_collects_the_exit_page() {
+    check_exit_page("exit-edge");
+}
+
+#[test]
 fn expiry_still_collects_the_exit_page_with_a_separate_cleanup_budget() {
     check_exit_page("exit-deadline");
 }
@@ -937,7 +996,16 @@ fn start_failure(checkpoint: bool) {
     assert!(inner.prompts.is_empty());
     assert_eq!(inner.ended.len(), 1);
     if checkpoint {
-        assert!(failure.contains("cursor write failed"), "{failure}");
+        assert!(
+            chat.status()
+                .fatal
+                .as_deref()
+                .is_some_and(|e| e.contains("cursor write failed"))
+        );
+        assert!(
+            !failure.contains("cursor write failed") && failure.contains("save"),
+            "{failure}"
+        );
         assert!(statuses.borrow().is_empty());
     } else {
         assert_eq!(failure, "prompt transport failed");
@@ -1019,6 +1087,8 @@ fn check_exit_page(prompt: &str) {
         start.limit = Some(std::time::Duration::from_secs(1));
     } else if prompt == "exit-deadline" {
         start.limit = Some(Duration::from_millis(350));
+    } else if prompt == "exit-edge" {
+        start.limit = Some(Duration::from_secs(1));
     } else if prompt == "exit-busy" {
         start.limit = Some(Duration::from_secs(6));
     }
@@ -1085,7 +1155,7 @@ fn check_exit_page(prompt: &str) {
         );
         return;
     }
-    if prompt == "exit-busy" {
+    if matches!(prompt, "exit-busy" | "exit-edge") {
         assert!(before.elapsed() < Duration::from_millis(4500));
         assert_eq!(reads, [0, 0]);
         assert_eq!(outcome.error, None);
@@ -1739,4 +1809,54 @@ fn codex_fast_uses_the_value_the_session_offers() {
         .map(|r| r["params"]["value"].as_str().unwrap())
         .collect();
     assert_eq!(speeds, ["priority", "fast", "on", "on"]);
+}
+
+#[test]
+fn completed_exit_replay_cannot_republish_a_flushed_partial() {
+    let dir = tempfile::tempdir().unwrap();
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let agents = common::FakeAgents::new(Box::new(|_, _| {
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            common::update(
+                "tool_call",
+                json!({"toolCallId":"a","title":"Bash","rawInput":{"command":"first"}}),
+            ),
+            common::update(
+                "tool_call_update",
+                json!({"toolCallId":"a","status":"completed","rawOutput":{"exit_code":0},
+            "_meta":{"terminal_output":{"terminal_id":"a","data":"alpha-81"}}}),
+            ),
+            common::update(
+                "tool_call",
+                json!({"toolCallId":"b","title":"Bash","rawInput":{"command":"second"}}),
+            ),
+            common::update(
+                "tool_call_update",
+                json!({"toolCallId":"b","status":"in_progress",
+            "_meta":{"terminal_output":{"terminal_id":"b","data":"beta-82"}}}),
+            ),
+        ]
+    }));
+    agents.inner.lock().unwrap().end_error = Some("simulated failed close".into());
+    let _ = turn::run(
+        &*agents,
+        &chat,
+        &paged_start(dir.path(), "mixed"),
+        &Interrupt::new(),
+        &|_| {},
+        &|_, _| {},
+        &optchat_chief::trace::Trace::off(),
+    );
+    let before = chat.status().messages;
+    assert!(chat.message(before - 1).unwrap().1.contains("beta-82"));
+    assert!(chat.state("fold-terminal/s1").unwrap().is_none());
+    agents.inner.lock().unwrap().end_error = None;
+    let orphan = turn::Orphan {
+        session: "s1".into(),
+        after: 0,
+        owner_stopped: false,
+    };
+    turn::adopt_orphan(&*agents, &chat, &orphan, &|_| {}).unwrap();
+    assert_eq!(chat.status().messages, before);
 }

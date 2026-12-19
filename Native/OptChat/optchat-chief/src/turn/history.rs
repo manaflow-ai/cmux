@@ -186,14 +186,18 @@ fn fold_orphan(
                     continue;
                 }
                 if let Some(prior) = prefix.take() {
-                    fold.restore_pending(prior, pending.reply.is_some());
+                    fold.restore_pending(
+                        prior,
+                        pending.reply.is_some(),
+                        pending.terminal.is_some(),
+                    );
                 }
                 entries.extend(fold.apply(&event));
             }
         },
     )?;
     if let Some(prior) = prefix {
-        fold.restore_pending(prior, pending.reply.is_some());
+        fold.restore_pending(prior, pending.reply.is_some(), pending.terminal.is_some());
     }
     entries.extend(fold.finish(None));
     // A failed end_session can leave this turn running. Keep the first

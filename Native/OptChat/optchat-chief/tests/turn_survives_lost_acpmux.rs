@@ -1047,3 +1047,116 @@ fn staged_terminal_output_survives_a_crash_between_close_and_publication() {
     assert!(chat.state_prefix("fold-partial/").unwrap().is_empty());
     assert!(chat.state_prefix("fold-terminal/").unwrap().is_empty());
 }
+
+#[test]
+fn a_failed_receipt_write_stops_the_host_for_clean_recovery() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    let db = rusqlite::Connection::open(h.chat.db_path()).unwrap();
+    db.execute_batch("CREATE TRIGGER fail_live_echo BEFORE INSERT ON messages WHEN NEW.kind='echo' BEGIN SELECT RAISE(FAIL,'temporary write failure'); END;").unwrap();
+    h.say("user_local", "do it once");
+    h.step_to_prompts(1);
+    let end = Instant::now() + WAIT;
+    while h.brain.state().turn.is_some() && h.brain.fatal().is_none() {
+        assert!(Instant::now() < end);
+        h.poll_step();
+    }
+    db.execute_batch("DROP TRIGGER fail_live_echo;").unwrap();
+    assert!(h.chat.status().fatal.is_some());
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    assert!(
+        h.brain.fatal().is_some(),
+        "the failed writer cannot adopt its own orphan"
+    );
+}
+
+#[test]
+fn a_correction_waits_for_a_known_live_tool_across_a_history_outage() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = settings(dir.path());
+    cfg.turn_idle_limit = Some(Duration::from_millis(300));
+    cfg.turn_limit = Some(Duration::from_secs(24));
+    let owner = std::sync::Arc::new(std::sync::Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Owner::default()
+    }));
+    let script = default_script();
+    let mut h = Harness::configured(
+        dir,
+        Box::new(move |turn, blocks| {
+            if turn > 0 {
+                return script(turn, blocks);
+            }
+            vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                update(
+                    "tool_call",
+                    json!({"toolCallId":"update","title":"Bash","status":"in_progress","rawInput":{"command":"perform-once"}}),
+                ),
+            ]
+        }),
+        owner,
+        cfg,
+        std::sync::Arc::new(|_| {}),
+    );
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "run the job");
+    h.step_to_prompts(1);
+    h.agents.push_events("s1", vec![]);
+    let end = Instant::now() + WAIT;
+    while optchat_chief::state::folded(&h.chat, "s1") < 2 {
+        assert!(Instant::now() < end);
+        drain(&mut h, Duration::from_millis(10));
+    }
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.events_error = Some("history temporarily unavailable".into());
+        a.steering = true;
+        a.steer_refused = true;
+    }
+    h.say("user_local", "change the report, wait for the job");
+    h.agents.push_events("s1", vec![]);
+    let through = Instant::now() + Duration::from_secs(11);
+    while Instant::now() < through {
+        drain(&mut h, Duration::from_millis(40));
+        if h.brain.next_timer().is_some_and(|at| at <= Instant::now()) {
+            h.brain.on_timer();
+        }
+    }
+    h.agents.inner.lock().unwrap().events_error = None;
+    h.agents.push_events("s1", vec![]);
+    let check_until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < check_until {
+        drain(&mut h, Duration::from_millis(40));
+        if h.brain.next_timer().is_some_and(|at| at <= Instant::now()) {
+            h.brain.on_timer();
+        }
+    }
+    assert!(
+        h.agents.inner.lock().unwrap().ended.is_empty(),
+        "the correction killed the running job"
+    );
+    assert!(h.brain.state().turn.is_some());
+    h.agents.push_events(
+        "s1",
+        vec![
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"update","status":"completed","rawOutput":"job-421"}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{}}),
+        ],
+    );
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle();
+    assert!(
+        h.log()
+            .iter()
+            .any(|(k, v)| k == "echo" && v.contains("job-421"))
+    );
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
+    assert!(prompt_text(&h, 1).contains("change the report"));
+}

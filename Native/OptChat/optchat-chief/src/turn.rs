@@ -909,10 +909,10 @@ pub fn run_with_drafts(
     // The session is on record before it can act: a host that stops from
     // here on folds what it did at the next start, even if the brain never
     // saved the id (it hears of it through `progress`, later).
-    if let Err(error) = append_folded(chat, &session, &[], after, Vec::new(), log) {
+    if append_folded(chat, &session, &[], after, Vec::new(), log).is_err() {
         let _ = agents.end_session(&session);
         return TurnOutcome {
-            error: Some(error),
+            error: Some("I couldn’t save the request to memory, so I didn’t start it.".into()),
             ..TurnOutcome::default()
         };
     }
@@ -1299,8 +1299,19 @@ pub fn run_with_drafts(
             TurnSignal::Changed | TurnSignal::Noted => {
                 stream_due = None;
                 // Coalescing above gives already queued receipts priority.
-                // If the link is still blind, leave the session for adoption.
-                // Never cancel unseen work or start a replacement prompt.
+                // An active tool is exempt from idle cancellation. Do
+                // not turn it into a restart orphan: a queued correction
+                // may force-close one. Keep the prompt waiter and the
+                // Stop watcher, and bound each fresh read separately.
+                if recover_by.get().is_some_and(|by| Instant::now() >= by)
+                    && fold.tool_running()
+                    && !fold.awaits_permission()
+                    && !interrupt.is_hard()
+                    && last_cancel.is_none()
+                    && deadline.is_none_or(|by| Instant::now() < by)
+                {
+                    recover_by.set(Some(Instant::now() + recovery));
+                }
                 if recover_by.get().is_some_and(|by| Instant::now() >= by) {
                     orphan = Some(Orphan {
                         session: session.clone(),
@@ -1332,8 +1343,15 @@ pub fn run_with_drafts(
                 cost = answer.as_ref().ok().and_then(answer_cost);
                 // The receipt can be the very first signal. Share the
                 // deadline across the first read and all retries.
-                let end = Instant::now() + ANSWER_WAIT;
-                let by = deadline.map_or(end, |at| at.min(end));
+                // An answer queued behind a read that hit the turn
+                // limit wins over recv_timeout. Give it the same short
+                // cleanup read as an expiry with no queued answer.
+                let now = Instant::now();
+                let by = match deadline {
+                    Some(at) if at <= now => now + LIVE_READ,
+                    Some(at) => at.min(now + ANSWER_WAIT),
+                    None => now + ANSWER_WAIT,
+                };
                 let mut fetched = fetch_before(&mut fold, by);
                 // Done may be the only notification. Keep the original
                 // receipt and retry just the unread tail, never the prompt.
@@ -1394,19 +1412,7 @@ pub fn run_with_drafts(
                 if let Err(e) = &fetched {
                     log(&format!("turn {}: {e}", start.key));
                 }
-                // The daemon can record a retryable turn_error as well
-                // as returning the transport error to the prompt. Neither
-                // proves a recovered tool had no effects.
                 let error = receipt::error(answer, fetched);
-                if history_gap.get()
-                    && fold.saw_tool()
-                    && !interrupt.is_set()
-                    && (error.is_some() || fold.ended().is_some_and(|e| e.error.is_some()))
-                    && !is_cancelled(error.as_deref())
-                    && !is_cancelled(fold.ended().and_then(|e| e.error.as_deref()))
-                {
-                    unconfirmed = true;
-                }
                 unconfirmed |= error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
                 answer_failed |= unconfirmed;
                 finish(&mut fold, error);
@@ -1433,6 +1439,19 @@ pub fn run_with_drafts(
                 break;
             }
         }
+    }
+    // Applies to both a prompt receipt and the final page of a
+    // carried turn. A retryable error does not prove an earlier
+    // tool had no effects. Never replay it after a history gap.
+    let recorded = fold.ended().and_then(|e| e.error.as_deref());
+    if history_gap.get()
+        && fold.saw_tool()
+        && (answer_failed || recorded.is_some())
+        && !acknowledged_cancel
+        && !is_cancelled(recorded)
+        && !interrupt.is_set()
+    {
+        unconfirmed = true;
     }
     // When no exit can be recovered, save the output we did see
     // before retiring the session. A live orphan can still complete,

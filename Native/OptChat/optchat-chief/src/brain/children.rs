@@ -371,6 +371,13 @@ impl Brain {
             self.orphan_wait = None;
             return;
         }
+        // Message inserts latch a write failure until the store
+        // reopens. The pending session is already on disk. Retrying
+        // adoption here would block every following message forever.
+        if let Some(error) = self.chat.status().fatal {
+            self.fatal = Some(format!("the memory stopped writing: {error}"));
+            return;
+        }
         // A person's message that came before the agent link was back (a
         // restart) does not wait for it either (`queue_in`).
         let force = force || self.queue.iter().any(super::Queued::is_owner_message);
@@ -419,6 +426,11 @@ impl Brain {
             (true, None) => Some(std::time::Instant::now() + super::ORPHAN_WAIT),
         };
         self.save_with(gone);
+        // Adoption can itself encounter a fatal write failure. Save
+        // the remaining sessions before asking the host to reopen.
+        if let Some(error) = self.chat.status().fatal {
+            self.fatal = Some(format!("the memory stopped writing: {error}"));
+        }
     }
 
     /// After a reconnect: children whose turn ended while the host was away,

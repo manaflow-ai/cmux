@@ -235,7 +235,7 @@ impl TurnFold {
     /// The prefix's completed entries
     /// already belong to the previous host. A lost link can have flushed
     /// the reply even when a terminal still needs its earlier output.
-    pub(crate) fn restore_pending(&mut self, prior: Self, reply: bool) {
+    pub(crate) fn restore_pending(&mut self, prior: Self, reply: bool, terminal: bool) {
         if reply {
             self.talk = prior.talk;
             self.talk_after = prior.talk_after;
@@ -244,7 +244,9 @@ impl TurnFold {
         self.tools = prior
             .tools
             .into_iter()
-            .filter(|(_, tool)| tool.used_terminal || (!tool.done && tool.terminal.has_output()))
+            .filter(|(_, tool)| {
+                tool.used_terminal || (terminal && !tool.done && tool.terminal.has_output())
+            })
             .collect();
         self.terminal_cursors = self
             .tools
