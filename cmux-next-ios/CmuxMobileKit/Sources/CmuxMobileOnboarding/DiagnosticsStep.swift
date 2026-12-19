@@ -98,29 +98,22 @@ struct DiagnosticsArt: View {
 
     var body: some View {
         let card = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 5) {
-                ForEach(0..<3, id: \.self) { _ in
-                    Circle().fill(theme.colors.label3.color).frame(width: 6, height: 6)
+        ZStack {
+            TrendLine()
+                .stroke(theme.colors.label3.color, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [3, 5]))
+            TrendLine()
+                .trim(from: 0, to: sharing ? 1 : 0)
+                .stroke(theme.colors.success.color, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            GeometryReader { geo in
+                Circle()
+                    .fill(theme.colors.success.color)
+                    .frame(width: 9, height: 9)
+                    .scaleEffect(sharing ? 1 : 0.01)
+                    .opacity(sharing ? 1 : 0)
+                    .position(TrendLine.end(in: geo.frame(in: .local)))
                 }
-            }
-            ZStack {
-                TrendLine()
-                    .stroke(theme.colors.label3.color, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [3, 5]))
-                TrendLine()
-                    .trim(from: 0, to: sharing ? 1 : 0)
-                    .stroke(theme.colors.success.color, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-                GeometryReader { geo in
-                    Circle()
-                        .fill(theme.colors.success.color)
-                        .frame(width: 9, height: 9)
-                        .scaleEffect(sharing ? 1 : 0.01)
-                        .opacity(sharing ? 1 : 0)
-                        .position(TrendLine.end(in: geo.frame(in: .local)))
-                }
-            }
         }
-        .padding(14)
+        .padding(18)
         .frame(width: 164, height: 104)
         .background(theme.colors.surface.color, in: card)
         .overlay(card.strokeBorder(theme.colors.cardStroke.color, lineWidth: 1))
