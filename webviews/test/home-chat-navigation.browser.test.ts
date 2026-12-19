@@ -45,21 +45,31 @@ await requireBrowserLane("home-chat-navigation.browser.test.ts", async () => {
           await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
           const timeline = page.locator(".lg-main .hc-timeline");
           const jump = page.locator(".lg-main .hc-jump-latest");
-          await expect(timeline).toHaveAttribute("data-cmux-shown-scroller", "");
+          expect(await timeline.getAttribute("data-cmux-shown-scroller")).toBe("");
           await timeline.evaluate((element) => {
             element.scrollTop = 0;
             element.dispatchEvent(new Event("scroll", { bubbles: true }));
           });
-          await expect(jump).toHaveAttribute("data-shown", "");
+          await page.waitForFunction(() =>
+            document.querySelector(".lg-main .hc-jump-latest")?.hasAttribute("data-shown"),
+          );
+          expect(await jump.getAttribute("data-shown")).toBe("");
           await page.keyboard.press("End");
-          await expect(jump).not.toHaveAttribute("data-shown");
+          await page.waitForFunction(
+            () => !document.querySelector(".lg-main .hc-jump-latest")?.hasAttribute("data-shown"),
+          );
           await timeline.evaluate((element) => {
             element.scrollTop = 0;
             element.dispatchEvent(new Event("scroll", { bubbles: true }));
           });
-          await expect(jump).toHaveAttribute("data-shown", "");
+          await page.waitForFunction(() =>
+            document.querySelector(".lg-main .hc-jump-latest")?.hasAttribute("data-shown"),
+          );
+          expect(await jump.getAttribute("data-shown")).toBe("");
           await page.keyboard.press("Meta+ArrowDown");
-          await expect(jump).not.toHaveAttribute("data-shown");
+          await page.waitForFunction(
+            () => !document.querySelector(".lg-main .hc-jump-latest")?.hasAttribute("data-shown"),
+          );
 
           if (process.env.CHAT_NAVIGATION_CAPTURE) {
             const output = path.resolve(process.env.CHAT_NAVIGATION_CAPTURE);
