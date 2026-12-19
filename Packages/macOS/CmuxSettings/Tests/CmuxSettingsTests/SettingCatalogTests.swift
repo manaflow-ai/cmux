@@ -149,8 +149,17 @@ struct SettingCatalogTests {
         #expect(!SettingCatalog().terminal.reflowHardWrapOnCopy.defaultValue)
     }
 
-    @Test func unsafePasteConfirmationDefaultsOff() {
-        #expect(!SettingCatalog().terminal.confirmUnsafePaste.defaultValue)
+    @Test func unsafePasteConfirmationDefaultsOnAndAllowsOptOut() throws {
+        let key = SettingCatalog().terminal.confirmUnsafePaste
+        let suite = "unsafe-paste-confirmation-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        #expect(key.value(in: defaults))
+        key.set(false, in: defaults)
+        #expect(!key.value(in: defaults))
+        key.removeValue(in: defaults)
+        #expect(key.value(in: defaults))
     }
 
     @Test func keyIdsMatchTheirSectionPrefix() {

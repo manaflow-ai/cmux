@@ -61,12 +61,12 @@ public struct TerminalCatalogSection: SettingCatalogSection {
     )
 
     /// Whether a paste Ghostty flags as unsafe asks for confirmation in a
-    /// sheet on the terminal's window. Off by default: cmux has always
-    /// approved these pastes without asking. Ghostty's
-    /// `clipboard-paste-protection` decides which pastes are unsafe.
+    /// sheet on the terminal's window. On by default; an explicit false
+    /// keeps the previous behavior of approving these pastes without asking.
+    /// Ghostty's `clipboard-paste-protection` decides which pastes are unsafe.
     public let confirmUnsafePaste = DefaultsKey<Bool>(
         id: "terminal.confirmUnsafePaste",
-        defaultValue: false,
+        defaultValue: true,
         userDefaultsKey: "terminal.confirmUnsafePaste"
     )
 
