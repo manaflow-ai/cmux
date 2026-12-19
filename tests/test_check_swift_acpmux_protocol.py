@@ -152,6 +152,49 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(names, ["_meta.acpmux#approverDecision", "_meta.acpmux#approverDecisions",
                                  "_meta.acpmux#promptID", "_meta.acpmux#steerOnly"], problems)
 
+    def test_initialize_reply_keys_are_checked_against_the_other_answerers(self):
+        # A `_meta.acpmux` write inside a Swift initialize answer is a reply key: green when acpmux's
+        # or the remote wire's initialize answer carries it, red when neither does, and never
+        # checked against AcpmuxRequestMeta (a reply key is no request key).
+        root = self.tree(pane_extra='''
+            static func initialized(ownerCloud: Bool, fork: Bool) -> [String: Any] {
+                var acpmux: [String: Any] = ["origin": "remote"]
+                if ownerCloud { acpmux["ownerCloud"] = true }
+                if fork { acpmux["operations"] = ["acp.session.fork"] }
+                acpmux["ownerClod"] = true
+                return ["protocolVersion": 1, "_meta": ["acpmux": acpmux]]
+            }
+            func request() { acpmux["operations"] = [] }
+        ''')
+        initialize, wire = (root / rel for rel in check.INITIALIZE_REPLIES)
+        initialize.parent.mkdir(parents=True)
+        initialize.write_text('''
+            fn reply(conn: &Conn) -> Value {
+                let mut reply = json!({"protocolVersion": 1, "_meta": {"acpmux": {"version": V,
+                    // "commented": not a key
+                    "personChallenge": json!({"nonce": n}), "operations": OPS.iter().collect::<Vec<_>>()}}});
+                reply.set_path(&["_meta", "acpmux", "cliPath"], json!(p));
+                reply
+            }
+            fn other() { json!({"_meta": {"acpmux": {"notInitialize": 1}}}); }
+        ''')
+        wire.parent.mkdir(parents=True)
+        wire.write_text('''
+            pub fn initialized(owner_cloud: bool) -> Value {
+                let mut acpmux = Map::new();
+                if owner_cloud { acpmux.insert("ownerCloud".to_owned(), json!(true)); }
+                json!({"protocolVersion": 1, "_meta": {"acpmux": acpmux}})
+            }
+            fn prompt() { acpmux.insert("promptId".to_owned(), json!(id)); }
+        ''')
+        self.assertEqual(check.initialize_reply_keys(root),
+                         {"version", "personChallenge", "operations", "cliPath", "ownerCloud"})
+        problems = check.check(root)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn("initialize reply key '_meta.acpmux#ownerClod'", problems[0])
+        # Outside an initialize answer, the same key is a request key again.
+        self.assertIn("AgentPaneTransport.swift:9: '_meta.acpmux#operations' is not in", problems[1])
+
     def test_a_missing_meta_type_fails(self):
         root = self.tree()
         spec = json.loads((root / check.PROTOCOL).read_text())
