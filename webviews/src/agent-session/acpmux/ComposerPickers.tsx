@@ -334,6 +334,7 @@ export function ComposerPickers({
   // Without a Claude connection serving Cloud: the Claude section's Connect row and dialog.
   const claudeConnect = useClaudeConnectFlow();
   const summary = snapshot.summary;
+  const sshDraft = !summary?.sessionId && summary?.peer && snapshot.peerKinds?.[summary.peer] === "ssh";
   // Usage updates reach the chip's context note without the pane (liveSummary.ts): pickers render only when the whole percent moves.
   const contextPercent = useLiveSummaryValue(summary, contextPercentOf);
   // The rail lists harnesses set up here (Leo 2026-10-11): one whose launcher check failed stays behind the rail's + unless this chat runs it. A failed model probe alone (a timeout) keeps it.
@@ -2041,7 +2042,7 @@ export function ComposerPickers({
           catalog fallback's, a harness acpmux does not have, so the row shows none of them. While
           acpmux has not listed its harnesses yet, `picksModel` holds and the placeholder keeps its
           place (#24517). */}
-      {forkTarget ? (
+      {sshDraft ? null : forkTarget ? (
         // A held pick of another harness's model: that harness's modes, at the mode its fork starts in.
         forkAccess && (
           <AccessMenu
@@ -2092,7 +2093,7 @@ export function ComposerPickers({
           )}
         </>
       )}
-      {!forkTarget && showPlan && plan && (
+      {!sshDraft && !forkTarget && showPlan && plan && (
         // Its right-click menu names both modes; the current one is disabled (cx-2lm4).
         <ContextMenu
           className="acpmux-plan-menu"

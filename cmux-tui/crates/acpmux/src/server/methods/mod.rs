@@ -19,6 +19,7 @@ pub(crate) mod api;
 pub(crate) mod api_describe;
 pub(crate) mod api_llms;
 pub(crate) mod host_notice;
+pub(crate) mod start_folders;
 pub(crate) mod vm_host;
 
 include!(concat!(env!("OUT_DIR"), "/server_methods.rs"));

@@ -88,7 +88,7 @@ pub(super) fn check(cwd: &Path, tmp: &Path, home: Option<&Path>) -> Result<(), R
 
 /// Whether `dir` or a folder above it holds `.git` (a folder, or the file a
 /// linked worktree or submodule has).
-fn in_work_tree(dir: &Path) -> bool {
+pub(crate) fn in_work_tree(dir: &Path) -> bool {
     dir.ancestors().any(|d| d.join(".git").symlink_metadata().is_ok())
 }
 

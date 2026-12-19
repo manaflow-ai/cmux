@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "error.cwdNotCheckout" : {
+      "comment" : "Remote chat start refused because the folder is outside a Git working tree.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا المجلد ليس مستودع Git. اختر مستودعًا بداخله."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ova mapa nije Git repozitorij. Odaberite repozitorij u njoj."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne mappe er ikke et Git-arkiv. Vælg et arkiv i den."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Ordner ist kein Git-Repository. Wähle ein Repository darin aus."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This folder isn't a Git checkout. Pick a repository inside it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta carpeta no es una copia de trabajo de Git. Elige un repositorio dentro de ella."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce dossier n’est pas une copie de travail Git. Choisissez un dépôt qu’il contient."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa cartella non è una copia di lavoro Git. Scegli un repository al suo interno."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このフォルダは Git の作業ツリーではありません。中にあるリポジトリを選んでください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ថតនេះមិនមែនជាថតការងារ Git ទេ។ ជ្រើសរើសឃ្លាំងនៅក្នុងថតនេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 폴더는 Git 작업 폴더가 아닙니다. 안에 있는 저장소를 선택하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne mappen er ikke en Git-arbeidskopi. Velg et kodelager i den."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten folder nie jest kopią roboczą Git. Wybierz w nim repozytorium."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta pasta não é uma cópia de trabalho do Git. Escolha um repositório dentro dela."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта папка не является рабочей копией Git. Выберите репозиторий внутри неё."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "โฟลเดอร์นี้ไม่ใช่โฟลเดอร์ทำงานของ Git เลือกคลังภายในโฟลเดอร์นี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu klasör bir Git çalışma kopyası değil. İçindeki bir depoyu seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ця папка не є робочою копією Git. Виберіть репозиторій у ній."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thư mục này không phải là bản làm việc Git. Hãy chọn kho lưu trữ bên trong."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此文件夹不是 Git 工作区。请选择其中的仓库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此檔案夾不是 Git 工作區。請選擇其中的儲存庫。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
