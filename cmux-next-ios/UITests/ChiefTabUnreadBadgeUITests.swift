@@ -50,7 +50,7 @@ final class ChiefTabUnreadBadgeUITests: XCTestCase {
         XCTAssertTrue(workspaces.isSelected, "\(look): on Workspaces")
 
         // Chief answers while the person is on Workspaces: the Chief tab shows the count.
-        let badged = wait(timeout: 30) { Self.badge(chief) == "1" }
+        let badged = wait(timeout: 75) { Self.badge(chief) == "1" }
         pause(1)
         print("CHIEF-BADGE \(look) after-reply chief=[\(Self.describe(chief))]")
         attach(app, "\(look)-2-badge-on-workspaces")
@@ -113,9 +113,9 @@ final class ChiefTabUnreadBadgeUITests: XCTestCase {
         XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        // The reply comes about 16 s after the send: time to put the keyboard away and be on
-        // Workspaces when it lands, on a cold first launch too.
-        app.launchEnvironment["CMUX_MOBILE_CHIEF_TYPING_SECONDS"] = "15"
+        // The reply comes about 40 s after the send: time to put the keyboard away and be on
+        // Workspaces when it lands. Putting the keyboard away alone took 14 s on a loaded host.
+        app.launchEnvironment["CMUX_MOBILE_CHIEF_TYPING_SECONDS"] = "40"
         // Chief's AI sharing was agreed to before, so a send goes out at once.
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-tab", "chief",
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
