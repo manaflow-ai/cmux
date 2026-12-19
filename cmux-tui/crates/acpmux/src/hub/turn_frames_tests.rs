@@ -371,3 +371,72 @@ fn simulator_frame_cost() {
     let each = started.elapsed() / rounds;
     println!("simulator frame: {} KB in, {each:?} of daemon CPU each", bytes.len() / 1024);
 }
+
+#[test]
+fn a_replaced_capture_worker_leaves_the_new_turns_queue_and_busy_flag_alone() {
+    let session = "turn-frames-replaced-worker";
+    let mut old = live_turn("old");
+    old.capturing = true;
+    turns().insert(session.to_owned(), old);
+    let mut calls = Vec::new();
+    run_captures(session, "old", "edit", |trigger| {
+        calls.push(trigger);
+        if trigger == "edit" {
+            let mut new = live_turn("new");
+            new.capturing = true;
+            new.again = Some("turn-end");
+            turns().insert(session.to_owned(), new);
+        }
+    });
+    assert_eq!(calls, ["edit"]);
+    let mut all = turns();
+    let new = all.remove(session).unwrap();
+    assert_eq!(new.again, Some("turn-end"));
+    assert!(new.capturing);
+}
+
+#[test]
+fn a_delayed_request_cannot_enqueue_a_capture_on_a_replacement_turn() {
+    let session = "turn-frames-stale-request";
+    let mut new = live_turn("new");
+    new.capturing = true;
+    new.again = Some("build");
+    turns().insert(session.to_owned(), new);
+    ask(session, "old", "turn-end");
+    let new = turns().remove(session).unwrap();
+    assert_eq!(new.again, Some("build"));
+    assert!(new.capturing);
+}
+
+#[test]
+fn the_current_worker_drains_its_end_frame_and_releases_its_own_queue() {
+    let session = "turn-frames-current-worker";
+    let mut turn = live_turn("current");
+    turn.capturing = true;
+    turns().insert(session.to_owned(), turn);
+    let mut calls = Vec::new();
+    run_captures(session, "current", "edit", |trigger| {
+        calls.push(trigger);
+        if trigger == "edit" {
+            ask(session, "current", "turn-end");
+            ask(session, "current", "build");
+        }
+    });
+    let turn = turns().remove(session).unwrap();
+    assert_eq!(calls, ["edit", "turn-end"]);
+    assert_eq!(turn.again, None);
+    assert!(!turn.capturing);
+}
+
+#[test]
+fn a_delayed_build_cannot_queue_after_the_turn_ends() {
+    let session = "turn-frames-stale-build";
+    let mut turn = live_turn("ended");
+    turn.live = false;
+    turn.capturing = true;
+    turns().insert(session.to_owned(), turn);
+    ask(session, "ended", "build");
+    let turn = turns().remove(session).unwrap();
+    assert_eq!(turn.again, None);
+    assert!(turn.capturing);
+}
