@@ -138,7 +138,8 @@ final class ChatLongTurnOlderPageUITests: XCTestCase {
         let back = landed.flatMap { at in downLast.map { String(format: " back_seconds=%.2f", at - $0) } } ?? ""
         let stall = (try? String(contentsOfFile: stallTrace, encoding: .utf8)) ?? ""
         func count(_ word: String) -> Int { stall.split(separator: "\n").filter { $0.contains(word) }.count }
-        let watch = " probes=\(count(" probe window")) alive=\(count(" probe alive")) rebinds=\(count(" rebind "))"
+        // `watched`: reads the stall watch ran on (the trace file is written at all).
+        let watch = " watched=\(count(" watch ")) probes=\(count(" probe window")) alive=\(count(" probe alive")) rebinds=\(count(" rebind "))"
         timing(name, "seconds=\(seconds) prompt_seconds=\(promptSeconds) landed=\(landed == nil ? 0 : 1)\(down)\(back)\(watch)")
         if !stall.isEmpty {
             let trace = XCTAttachment(string: stall)

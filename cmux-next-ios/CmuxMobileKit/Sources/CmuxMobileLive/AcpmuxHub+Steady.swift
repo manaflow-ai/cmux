@@ -124,6 +124,7 @@ extension AcpmuxHub {
         guard Self.steadyMethods.contains(method) else { return try await body(first) }
         // Watched to its answer: a channel the probe found alive is watched again, so a read lost
         // after a slow first window is still noticed, not left to its 20 s deadline.
+        if stallWatch, onStall != nil, Self.stallTracePath != nil { Self.traceStall("watch \(method)") }
         let watch: Task<Void, Never>? = stallWatch && onStall != nil ? Task { @MainActor [weak self] in
             while let self, self.connection === first {
                 guard await Self.goesQuiet(first, for: self.stallWindow, clock: self.steadyClock) else { return }
