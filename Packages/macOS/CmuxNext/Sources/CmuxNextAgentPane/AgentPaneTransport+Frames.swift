@@ -332,7 +332,7 @@ extension AgentPaneTransport {
     /// `extraStartRoot` is scoped to this single frame only and never widens `addedRoots`
     /// (so `fileOpenRoots()` and `replyPathScope()` are untouched without a gesture).
     private func checkPathsInScope(_ box: FrameBox, extraStartRoot: ExtraStartRoot? = nil,
-                                   includeGestureRoots: Bool = true) async -> Result<[String], AcpmuxPathPolicy.Refusal> {
+                                   includeGestureRoots: Bool = true, logsStartRefusal: Bool = true) async -> Result<[String], AcpmuxPathPolicy.Refusal> {
         var scopeRoots = roots()
         if case .underHome(let folder) = extraStartRoot, !scopeRoots.contains(folder) { scopeRoots.append(folder) }
         let confirmedExact: [String] = if case .confirmedExact(let folder) = extraStartRoot { [folder] } else { [] }
@@ -341,6 +341,7 @@ extension AgentPaneTransport {
                                            granted: addedRoots, confirmedExactFolders: confirmedExact,
                                            workspaceID: workspaceID(), inheritedCwds: inheritedFolders())
         scope.endsTerminal = endsTerminal
+        scope.logsStartRefusal = logsStartRefusal
         return await Self.checkPaths(box, scope: scope)
     }
 
@@ -368,7 +369,10 @@ extension AgentPaneTransport {
         // A gesture the folder check below uses: a new chat's start carries it to its first prompt.
         var startGesture = false
         if facts.needsPathCheck, !remoteWire {
-            var result = await checkPathsInScope(box)
+            // A start from a pane no workspace holds: its refusal is logged once per back-off window.
+            let isStart = facts.method == "session/new"
+            let logsStart = !isStart || unheldStarts.logs(held: agentHome() != nil, now: .now)
+            var result = await checkPathsInScope(box, logsStartRefusal: logsStart)
             guard id == current, self.socket === socket else { return .stop(.staleConnection) }
             // A local start/preflight under `~` or a confirmed broad folder passes without widening `addedRoots`.
             var localStartRoot: ExtraStartRoot?
@@ -395,6 +399,7 @@ extension AgentPaneTransport {
                 }) else { return .stop(.staleConnection) }
                 result = checked
             }
+            if isStart, case .success = result { unheldStarts.started() }
             switch result {
             case .success(let gestureRootsUsed):
                 // A folder of the new tab page's scan counts when the user picked it; for a local
@@ -420,7 +425,12 @@ extension AgentPaneTransport {
             case .failure(let refusal):
                 // A folder that is gone: its path, which the page names ("The folder X no longer exists").
                 let detail = refusal.reason == AgentPaneGitHubFolder.cloudOnlyReason ? AgentPaneModel.gitHubFolderCloudOnlyMessage : (refusal.detail ?? refusal.missingPath)
-                return Self.refuse(.refuse(refusal.error, method: refusal.method, requestID: refusal.requestID), socket: socket, detail: detail, reason: refusal.reason, folder: refusal.outsidePath ?? refusal.missingPath)
+                let unheld = isStart && refusal.reason == AcpmuxPathPolicy.noStartFolderReason
+                if unheld, logsStart {
+                    let unlogged = unheldStarts.refused(now: .now)
+                    if unlogged > 0 { Self.logger.notice("agent pane start back-off: \(unlogged, privacy: .public) starts with no folder refused unlogged (no workspace holds the chat)") }
+                }
+                return Self.refuse(.refuse(refusal.error, method: refusal.method, requestID: refusal.requestID), socket: socket, detail: detail, reason: refusal.reason, folder: refusal.outsidePath ?? refusal.missingPath, logged: !unheld || logsStart)
             }
         }
         // The gesture rule: a ticket for its exact pick (R1: nothing else in `_meta`), else a live gesture.
