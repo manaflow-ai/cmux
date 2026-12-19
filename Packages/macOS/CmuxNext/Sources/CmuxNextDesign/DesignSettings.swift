@@ -111,7 +111,6 @@ public final class DesignSettings {
             + "document.documentElement.style.setProperty('--cmux-row-icon-scale', '\(Typography.pageRowIconScale)');"
             + "window.dispatchEvent(new Event('cmux-ui-scale-change'))"
     }
-    /// New Tab scales its Default page values together with one zoom.
     /// The `appearance.metrics.*` values the page script carries (a look's composer padding and height): read in a page
     /// host's observation, a look applied or removed re-sends the script, live.
     public var pageMetrics: [CGFloat?] { [overrides[.composerPadding], overrides[.composerMinHeight]] }
@@ -415,6 +414,11 @@ public final class DesignSettings {
     /// `appearance.liquidGlass`: whether web pages draw their glass. Off (the default, Lawrence
     /// 2026-11-19), every web glass surface is solid with a hairline rim (``WebTheme/glass`` is `off`).
     public var liquidGlass = false
+    public var matchSystemGlass = true { // `appearance.matchSystemGlass`: theme-tinted floating glass draws the system's own material untinted (`OverlaySurfaceView.followsSystemMaterial`); off, the tint
+        didSet {
+            if matchSystemGlass != oldValue { ThemeScope.app.store.repaintAll() }
+        }
+    }
     /// `appearance.fontSmoothing`: what web pages draw with now (``WebTheme``). Chrome text cmux draws
     /// itself follows it too (``ProcessFontSmoothing/chrome``); stock AppKit text keeps the launch's
     /// value (``ProcessFontSmoothing/current``).

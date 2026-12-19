@@ -1,0 +1,66 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "settings.appearance.matchSystemGlass.help": {
+      "comment": "Help for the Match System Glass toggle.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prompts, menus and popovers use the same glass as macOS, following your Liquid Glass and Reduce Transparency settings. Off, they take the theme's tint."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eingabeaufforderungen, Menüs und Popover verwenden dasselbe Glas wie macOS und folgen den Einstellungen für Liquid Glass und Transparenz reduzieren. Deaktiviert verwenden sie den Farbton des Designs."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les invites, menus et popovers utilisent le même verre que macOS, selon vos réglages de verre liquide et de réduction de la transparence. Désactivé, ils utilisent la teinte du thème."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تستخدم المطالبات والقوائم والنوافذ المنبثقة الزجاج نفسه الذي يستخدمه macOS، مع اتباع إعدادَي الزجاج السائل وتقليل الشفافية. عند الإيقاف، تستخدم صبغة السمة."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los avisos, menús y popovers usan el mismo cristal que macOS y siguen tus ajustes de Cristal líquido y Reducir transparencia. Desactivado, usan el tinte del tema."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示、選單和彈出視窗會使用與 macOS 相同的玻璃效果，並遵循「液態玻璃」和「降低透明度」設定。關閉時，會使用主題色調。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示、菜单和弹出窗口使用与 macOS 相同的玻璃效果，并遵循“液态玻璃”和“降低透明度”设置。关闭后，它们会使用主题色调。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "프롬프트, 메뉴 및 팝오버는 macOS와 동일한 유리를 사용하며 Liquid Glass 및 투명도 줄이기 설정을 따릅니다. 끄면 테마 색조를 사용합니다."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロンプト、メニュー、ポップオーバーは macOS と同じガラスを使い、Liquid Glass と透明度を下げる設定に従います。オフにするとテーマの色合いを使います。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
