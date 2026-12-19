@@ -3,18 +3,8 @@ import CmuxNextDesign
 import CmuxNextWakeups
 import QuartzCore
 
-/// The staged update card above the sidebar footer (UPDATE-CARD, Arc-style
-/// in cmux's colors): the composer's surface (`CardSurfaceView`, shared by
-/// every sidebar card), "Update
-/// Ready", the short version and date ("nightly 3845050 · Oct 13", whole at the
-/// sidebar's default width), the Automatic Updates switch and one full-width
-/// Restart to Update button (one click installs and relaunches; disabled,
-/// Installing…, once taken). Hovering the card shows what it leaves out (Leo
-/// 2026-10-13): the full build, the highlights and "See all changes", in the
-/// themed popup beside it (the React surface, cx-urd.61.2). A small "Hide"
-/// button in the top right corner hides this version's card at once until a
-/// newer one (UPDATE-CARD-CLOSE, Lawrence 2026-10-14); the right-click menu
-/// adds Remind Me in 1 Day / 3 Days / 1 Week. Hidden without a staged update.
+/// A staged update above the sidebar footer. Major upgrades explain workflow changes inline.
+/// The full build and changelog open on hover. Hide and the reminder menu snooze the offer.
 final class SidebarUpdateCardView: NSView {
     var onInstall: (() -> Void)?
     var onAutomaticUpdates: ((Bool) -> Void)?
@@ -29,6 +19,7 @@ final class SidebarUpdateCardView: NSView {
     let titleLabel = ChromeLabel(labelWithString: "")
     /// The short version and build date.
     let detailLabel = ChromeLabel(labelWithString: "")
+    let workflowLabel = ChromeLabel(wrappingLabelWithString: "")
     let toggle = SidebarUpdateToggle()
     /// A fixed layout (the Restart to Update gallery); nil follows `sidebar.updateCard.layout`.
     var layoutOverride: SidebarUpdateCardLayout? { didSet { if layoutOverride != oldValue { needsLayout = true } } }
@@ -139,7 +130,11 @@ final class SidebarUpdateCardView: NSView {
         titleLabel.maximumNumberOfLines = 1
         detailLabel.lineBreakMode = .byTruncatingTail
         detailLabel.maximumNumberOfLines = 1
-        [titleLabel, detailLabel, toggle, button, closeButton].forEach(addSubview)
+        workflowLabel.maximumNumberOfLines = 0
+        workflowLabel.lineBreakMode = .byWordWrapping
+        workflowLabel.truncatesLastVisibleLine = false
+        workflowLabel.isSelectable = false
+        [titleLabel, detailLabel, workflowLabel, toggle, button, closeButton].forEach(addSubview)
         toggle.setAccessibilityIdentifier("cmux.sidebar.update.automatic")
         button.setAccessibilityIdentifier("cmux.sidebar.update.install")
         closeButton.setAccessibilityIdentifier("cmux.sidebar.update.hide")
@@ -155,7 +150,6 @@ final class SidebarUpdateCardView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     nonisolated override var isFlipped: Bool { true }
-    nonisolated override var wantsUpdateLayer: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
     /// Shows `card`, or hides the view (and its popover) for nil. The
@@ -187,11 +181,13 @@ final class SidebarUpdateCardView: NSView {
         titleLabel.stringValue = card.title
         detailLabel.stringValue = card.detail ?? ""
         detailLabel.isHidden = card.detail == nil
+        workflowLabel.stringValue = card.workflowNotice ?? ""
+        workflowLabel.isHidden = card.workflowNotice == nil
         closeButton.isHidden = card.closeTitle == nil || card.closeAction == nil
         closeButton.configure(title: card.closeTitle ?? "", help: card.closeLabel)
         toggle.configure(title: card.automaticUpdatesTitle, isOn: card.automaticUpdates, animated: wasShowing)
         button.configure(title: card.buttonTitle, enabled: card.isEnabled,
-                         help: [card.notes.headline, card.notes.keepsRunning].joined(separator: " "))
+                         help: [card.workflowNotice, card.notes.headline, card.notes.keepsRunning].compactMap { $0 }.joined(separator: " "))
         // The popup with "See all changes" opens on hover only: VoiceOver reaches it here.
         button.setAccessibilityCustomActions(card.seeAllTitle.map { title in
             [NSAccessibilityCustomAction(name: title) { [weak self] in
@@ -199,125 +195,101 @@ final class SidebarUpdateCardView: NSView {
                 return true
             }]
         } ?? [])
+        applyColors()
         needsLayout = true
-        needsDisplay = true
     }
 
     // MARK: Geometry
 
-    /// Every card's padding (``Metrics/cardPadding``, 10 pt at Default; Leo 2026-10-19 asked for a 10 pt inset, and the
-    /// card had drifted to 5): the detail right under the title, ``Metrics/cardRowGap`` between the rows (#49579).
     private static var padding: CGFloat { Metrics.cardPadding }
-    /// The card's corner, concentric with its buttons: the button corner plus ``padding``, the gap from its edges to them.
     static var cardCornerRadius: CGFloat { Metrics.cardCornerRadius }
     private static var rowGap: CGFloat { Metrics.cardRowGap }
     private static var titleFont: NSFont { Typography.cardTitle }
-
     private static var captionHeight: CGFloat { ceil(Typography.cardBody.boundingRectForFont.height) }
 
-    /// The card's height for `card` in `layout` (the tunable's, for the one-argument form). Card: padding, title,
-    /// the detail line when present, the switch row, the button, padding. Compact: padding, title,
-    /// one row of the detail and the button, padding. Button: padding, the button, the detail line
-    /// when present, padding.
+    var layoutStyle: SidebarUpdateCardLayout { layoutOverride ?? SidebarTunables.updateCardLayout.value }
+
+    /// The slot and layout measure the same wrapped label, including when the sidebar or type size changes.
+    private func workflowHeight(width: CGFloat) -> CGFloat {
+        guard card?.workflowNotice != nil else { return 0 }
+        workflowLabel.font = Typography.cardBody
+        return ceil(workflowLabel.size(forWidth: width).height)
+    }
+
+    func height(width: CGFloat) -> CGFloat {
+        guard let card else { return 0 }
+        let extra = workflowHeight(width: max(0, width - 2 * Self.padding))
+        return Self.height(for: card, layout: layoutStyle) + (extra > 0 ? Self.rowGap + extra : 0)
+    }
+
     static func height(for card: SidebarUpdateCard) -> CGFloat {
         height(for: card, layout: SidebarTunables.updateCardLayout.value)
     }
 
+    /// Fixed rows. In either small layout a major upgrade still needs a title and a full-width version.
     static func height(for card: SidebarUpdateCard, layout: SidebarUpdateCardLayout) -> CGFloat {
-        // The title row is as tall as Hide when the card shows it (Hide sits the padding from the top, in the corner).
         let titleHeight = ceil(titleFont.boundingRectForFont.height)
         let title = card.closeTitle != nil && card.closeAction != nil ? max(titleHeight, SidebarCardTextButton.height) : titleHeight
         let detail = card.detail == nil ? 0 : Metrics.cardTextGap + captionHeight
-        switch layout {
-        case .card:
-            return ceil(padding + title + detail + rowGap
-                + SidebarUpdateToggle.height + rowGap + SidebarUpdateButton.height + padding)
-        case .compact:
-            return ceil(padding + title + rowGap + SidebarUpdateButton.height + padding)
-        case .button:
-            return ceil(padding + SidebarUpdateButton.height + detail + padding)
-        }
+        let base = padding * 2 + SidebarUpdateButton.height
+        if layout == .button, card.workflowNotice == nil { return ceil(base + detail) }
+        if layout == .compact, card.workflowNotice == nil { return ceil(base + title + rowGap) }
+        let controls = layout == .card ? SidebarUpdateToggle.height + rowGap : 0
+        return ceil(base + title + detail + rowGap + controls)
     }
-
-    /// The layout this card draws (``layoutOverride``, else the tunable's).
-    var layoutStyle: SidebarUpdateCardLayout { layoutOverride ?? SidebarTunables.updateCardLayout.value }
 
     override func layout() {
         super.layout()
-        let b = bounds, pad = Self.padding
-        surface.frame = b
-        // Concentric with its buttons (Lawrence 2026-11-15: "all dialogs needs concentric padding with buttons inside").
+        let pad = Self.padding, width = max(0, bounds.width - 2 * pad)
+        surface.frame = bounds
         surface.cornerRadius = Self.cardCornerRadius
         titleLabel.font = Self.titleFont
-        let width = max(0, b.width - 2 * pad)
-        switch layoutStyle {
-        case .card: break
-        case .compact: return layoutCompact(width: width)
-        case .button: return layoutButton(width: width)
+        detailLabel.font = Typography.cardBody
+        let style = layoutStyle, buttonOnly = style == .button && card?.workflowNotice == nil
+        titleLabel.isHidden = buttonOnly
+        toggle.isHidden = style != .card
+        closeButton.isHidden = buttonOnly || card?.closeTitle == nil || card?.closeAction == nil
+        detailLabel.alignment = buttonOnly ? .center : .natural
+        defer { presence.didLayout() }
+        let h = SidebarUpdateButton.height
+        if buttonOnly {
+            button.frame = NSRect(x: pad, y: pad, width: width, height: h)
+            detailLabel.frame = NSRect(x: pad, y: button.frame.maxY + Metrics.cardTextGap, width: width, height: Self.captionHeight)
+            return
         }
-        [titleLabel, toggle].forEach { $0.isHidden = false }
-        detailLabel.alignment = .natural
-        closeButton.isHidden = card?.closeTitle == nil || card?.closeAction == nil
         let th = ceil(Self.titleFont.boundingRectForFont.height)
         let closeWidth = closeButton.fittingWidth, closeHeight = SidebarCardTextButton.height
         let closeRoom = closeButton.isHidden ? 0 : closeWidth + Metrics.space1
-        closeButton.frame = NSRect(x: b.width - pad + Metrics.space1 - closeWidth, y: pad, width: closeWidth, height: closeHeight) // concentric-allow: Hide sits `padding` from the top and the side of a card rounded by buttonContainer(padding:)
-        // The title centres on Hide, which sits the padding from the top and trailing edge, in the corner.
+        closeButton.frame = NSRect(x: bounds.width - pad + Metrics.space1 - closeWidth, y: pad, width: closeWidth, height: closeHeight) // concentric-allow: Hide sits at the card padding
         let titleY = closeButton.isHidden ? pad : pad + max(0, (closeHeight - th) / 2)
         titleLabel.frame = NSRect(x: pad, y: titleY, width: max(0, width - closeRoom), height: th)
         var y = max(titleLabel.frame.maxY, closeButton.isHidden ? 0 : closeButton.frame.maxY)
-        let caption = Self.captionHeight
-        if !detailLabel.isHidden {
-            y += Metrics.cardTextGap
-            detailLabel.font = Typography.cardBody
-            detailLabel.frame = NSRect(x: pad, y: y, width: width, height: caption)
-            y += caption
+        if style == .compact, card?.workflowNotice == nil {
+            let buttonWidth = min(width, button.fittingWidth)
+            button.frame = NSRect(x: pad + width - buttonWidth, y: y + Self.rowGap, width: buttonWidth, height: h)
+            detailLabel.frame = NSRect(x: pad, y: button.frame.midY - Self.captionHeight / 2,
+                                       width: max(0, width - buttonWidth - Metrics.space2), height: Self.captionHeight)
+            return
         }
-        toggle.frame = NSRect(x: pad, y: y + Self.rowGap, width: width, height: SidebarUpdateToggle.height)
-        button.frame = NSRect(x: pad, y: toggle.frame.maxY + Self.rowGap, width: width, height: SidebarUpdateButton.height)
-        presence.didLayout()
+        if !detailLabel.isHidden {
+            detailLabel.frame = NSRect(x: pad, y: y + Metrics.cardTextGap, width: width, height: Self.captionHeight)
+            y = detailLabel.frame.maxY
+        }
+        if !workflowLabel.isHidden {
+            workflowLabel.frame = NSRect(x: pad, y: y + Self.rowGap, width: width, height: workflowHeight(width: width))
+            y = workflowLabel.frame.maxY
+        }
+        if !toggle.isHidden {
+            toggle.frame = NSRect(x: pad, y: y + Self.rowGap, width: width, height: SidebarUpdateToggle.height)
+            y = toggle.frame.maxY
+        }
+        button.frame = NSRect(x: pad, y: y + Self.rowGap, width: width, height: h)
     }
 
-    /// Compact: the title (and Hide) on the first row; the version on the left of the second row
-    /// and Restart to Update, sized to its words, on its right. Automatic Updates lives in Settings.
-    private func layoutCompact(width: CGFloat) {
-        let pad = Self.padding, th = ceil(Self.titleFont.boundingRectForFont.height)
-        titleLabel.isHidden = false
-        toggle.isHidden = true
-        detailLabel.alignment = .natural
-        closeButton.isHidden = card?.closeTitle == nil || card?.closeAction == nil
-        let closeWidth = closeButton.fittingWidth, closeHeight = SidebarCardTextButton.height
-        let closeRoom = closeButton.isHidden ? 0 : closeWidth + Metrics.space1
-        closeButton.frame = NSRect(x: bounds.width - pad + Metrics.space1 - closeWidth, y: pad, width: closeWidth, height: closeHeight) // concentric-allow: Hide sits `padding` from the top and the side of a card rounded by buttonContainer(padding:)
-        // The title centres on Hide, which sits the padding from the top and trailing edge, in the corner.
-        let titleY = closeButton.isHidden ? pad : pad + max(0, (closeHeight - th) / 2)
-        titleLabel.frame = NSRect(x: pad, y: titleY, width: max(0, width - closeRoom), height: th)
-        let y = max(titleLabel.frame.maxY, closeButton.isHidden ? 0 : closeButton.frame.maxY) + Self.rowGap, h = SidebarUpdateButton.height
-        let buttonWidth = min(width, button.fittingWidth)
-        button.frame = NSRect(x: pad + width - buttonWidth, y: y, width: buttonWidth, height: h)
-        detailLabel.font = Typography.cardBody
-        detailLabel.frame = NSRect(x: pad, y: y + (h - Self.captionHeight) / 2, width: max(0, width - buttonWidth - Metrics.space2),
-                                   height: Self.captionHeight)
-        presence.didLayout()
-    }
-
-    /// Button: one full-width Restart to Update, the card's only control (Hide and Remind Me are on
-    /// its right-click menu), with the version under it.
-    private func layoutButton(width: CGFloat) {
-        let pad = Self.padding
-        titleLabel.isHidden = true
-        toggle.isHidden = true
-        closeButton.isHidden = true
-        button.frame = NSRect(x: pad, y: pad, width: width, height: SidebarUpdateButton.height)
-        detailLabel.font = Typography.cardBody
-        detailLabel.alignment = .center
-        detailLabel.frame = NSRect(x: pad, y: button.frame.maxY + Metrics.cardTextGap, width: width, height: Self.captionHeight)
-        presence.didLayout()
-    }
-
-    override func updateLayer() {
+    private func applyColors() {
         performWithTheme {
             titleLabel.textColor = Palette.textPrimary
+            workflowLabel.textColor = Palette.textSecondary
             // The version line is quiet: the card's title and its action carry it.
             detailLabel.textColor = Palette.textTertiary
         }
@@ -325,7 +297,12 @@ final class SidebarUpdateCardView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
+        applyColors()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {

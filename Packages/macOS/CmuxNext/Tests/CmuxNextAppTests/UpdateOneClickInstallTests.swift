@@ -35,10 +35,10 @@ import Testing
         let (updater, effects) = Self.make(oneClick: true)
         updater.foundUpdateAsksOnCard = false // the footer button: a download deferred on a metered link
         updater.debugIndicatorPhase = .checking
-        updater.debugIndicatorPhase = .available(version: "2.0.0")
+        updater.debugIndicatorPhase = .available(version: "0.2.0")
         let button = updater.availableButton
-        #expect(button == UpdateAvailableButton(version: "2.0.0", restarts: true), "the footer button is \(String(describing: button))")
-        #expect(button?.label == UpdaterStrings.updateAvailableRestartsNamed("2.0.0"), "the label does not say the click restarts")
+        #expect(button == UpdateAvailableButton(version: "0.2.0", restarts: true), "the footer button is \(String(describing: button))")
+        #expect(button?.label == UpdaterStrings.updateAvailableRestartsNamed("0.2.0"), "the label does not say the click restarts")
 
         updater.downloadClicked()
         #expect(effects.downloads == 1, "Update did not download")
@@ -48,8 +48,24 @@ import Testing
         #expect(updater.card == .downloading(half), "the download shows no progress")
         #expect(effects.installs == 0, "it installed before the update was staged")
 
-        updater.debugIndicatorPhase = .ready(version: "2.0.0")
+        updater.debugIndicatorPhase = .ready(version: "0.2.0")
         #expect(await eventually { effects.installs == 1 }, "the staged update waited for a second click")
+    }
+
+    @Test func aDeferredOneClickMajorUpgradeShowsTheNoticeBeforeItCanRestart() async throws {
+        let (updater, effects) = Self.make(oneClick: true)
+        updater.foundUpdateAsksOnCard = false
+        updater.debugIndicatorPhase = .checking
+        updater.debugIndicatorPhase = .available(version: "2.0.0")
+        let offer = try #require(updater.cardPresentation)
+        #expect(updater.availableButton == nil)
+        #expect(offer.detail?.contains(UpdaterStrings.updateAvailableRestartsNamed("2.0.0")) == true)
+        #expect(offer.detail?.contains(UpdaterStrings.majorUpgradeDetail) == true)
+        #expect(effects.downloads == 0 && effects.installs == 0)
+        updater.performCardAction(.update)
+        #expect(effects.downloads == 1 && updater.flow.installRequested)
+        updater.debugIndicatorPhase = .ready(version: "2.0.0")
+        #expect(await eventually { effects.installs == 1 })
     }
 
     /// Check for Updates, then the found update card's Update: the same one click.

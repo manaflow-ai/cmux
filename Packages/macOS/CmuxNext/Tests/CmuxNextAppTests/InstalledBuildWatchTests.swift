@@ -77,6 +77,14 @@ import Testing
         #expect(relaunches == 1)
     }
 
+    @Test func aMajorUpgradeAlreadyOnDiskShowsTheNoticeBeforeRestart() {
+        let updater = Self.updater(running: "100") { InstalledBuild(build: "101", shortVersion: "2.0.0") }
+        updater.relaunchInstalledBuild = {}
+        updater.checkInstalledBuild()
+        #expect(updater.readyCard?.workflowNotice == UpdaterStrings.majorUpgradeDetail)
+        #expect(updater.readyCard?.detail == "2.0.0 (101)")
+    }
+
     @Test func anInstalledBuildCardShowsItsReleaseNotesAndChannelLink() async {
         let updater = Self.updater(running: "100") { InstalledBuild(build: "101", shortVersion: "1.0.1") }
         updater.notesLoader = { build in

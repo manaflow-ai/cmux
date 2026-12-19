@@ -18,6 +18,18 @@ nonisolated public struct UpdateCardPresentation: Equatable, Sendable {
     public var dismissible = true
     /// Hides itself after this long (up to date); nil waits for the user.
     public var dismissesAfter: Duration?
+
+    /// Keep the workflow notice above the release's own changelog, even when notes are unavailable.
+    mutating func showOffer(_ version: String?, over identity: UpdateBuildIdentity, changelog: UpdateChangelog?, restarts: Bool) {
+        if let changelog, changelog.version == version {
+            detail = changelog.detail ?? detail
+            lines = changelog.lines
+        }
+        guard identity.isMajorUpgrade(to: version) else { return }
+        title = UpdaterStrings.majorUpgrade
+        if restarts, let version { detail = UpdaterStrings.updateAvailableRestartsNamed(version) }
+        detail = [detail, UpdaterStrings.majorUpgradeDetail].compactMap { $0 }.joined(separator: "\n")
+    }
 }
 
 extension UpdateCard {
