@@ -269,3 +269,43 @@ fn long_chat_cost() {
         linked / 6000
     );
 }
+
+/// Leo, 2026-12-16: "this github link heuristic? its' broken". `hq#59438` opened
+/// github.com/8803/HQ/pull/59438, a 404: some text wrote `8803/HQ#…`, the store took `8803/HQ` as a
+/// repository, and its own name `hq` came before `hq` of cmuxterm-hq. A repository only written out
+/// in text links where it is written, but gives no short name: only one the chats showed an address
+/// of, or a folder's remote, does.
+#[test]
+fn a_repository_only_written_in_text_gives_no_short_name() {
+    let mut store = seen(&[CMUX, HQ, INFRA]);
+    store.set_folder("coord", Some(CMUX));
+    store.observe(Some("elsewhere"), &utf16("serving on 127.0.0.1:8803/HQ#2, see some/infra #3"));
+    let text = "Fixes merged:\n- hq#59438 fixes step 16 of the nightly build.\n- infra#9338 stops deploys from swapping tool files.";
+    store.observe(Some("coord"), &utf16(text));
+    assert_eq!(
+        links(&mut store, "coord", text),
+        pairs(&[
+            ("hq#59438", "manaflow-ai/cmuxterm-hq#59438"),
+            ("infra#9338", "manaflow-ai/cmux-infra#9338")
+        ])
+    );
+    // With no repository shown whose name is `hq`, `hq#59438` is text, never a guessed owner.
+    let mut fresh = Store::new();
+    fresh.set_folder("c", Some(CMUX));
+    fresh.observe(Some("c"), &utf16("serving on 127.0.0.1:8803/HQ#2"));
+    assert_eq!(links(&mut fresh, "c", "hq#59438 merged"), pairs(&[]));
+}
+
+/// A store saved before short names needed an address: its repositories give none until one is
+/// shown again, so a saved `8803/HQ` no longer takes `hq`.
+#[test]
+fn a_store_saved_before_names_needed_evidence_gives_no_short_name() {
+    let mut store = Store::new();
+    store.import("8803/HQ\nmanaflow-ai/cmuxterm-hq");
+    assert_eq!(links(&mut store, "c", "hq#59438"), pairs(&[]));
+    store.observe(None, &utf16("https://github.com/manaflow-ai/cmuxterm-hq/pull/1"));
+    assert_eq!(
+        links(&mut store, "c", "hq#59438"),
+        pairs(&[("hq#59438", "manaflow-ai/cmuxterm-hq#59438")])
+    );
+}
