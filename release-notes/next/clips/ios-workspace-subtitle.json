@@ -1,10 +1,10 @@
 {
   "app": "iphone",
-  "caption": "On iPhone, a line under the open tab's name shows agents waiting and working, its Mac and tabs, live.",
+  "caption": "On iPhone, the workspace's name now shows under the open tab's name in the top bar.",
   "launch_args": ["-cmux-mobile-demo", "ws-subtitle-live"],
   "steps": [
-    {"title": "A tab opens with its workspace's Mac and tab count under its name", "wait": 5},
-    {"title": "A tab opens, an agent starts working and another waits", "wait": 7, "clip": true}
+    {"title": "A tab opens with its workspace's name under its own", "wait": 5},
+    {"title": "The workspace is renamed on the Mac and the bar follows", "wait": 5, "clip": true}
   ],
   "crop": [0, 0, 1, 0.2]
 }

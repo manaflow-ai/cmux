@@ -1,73 +1,68 @@
 import XCTest
 
-/// The line under the open tab's title in the page's strip (`WorkspaceSubtitle`, Aziz
-/// 2026-12-18): led by the workspace's name, it says which agents need the person and which work, the Mac and the tab count, and it
-/// follows the workspace live, with no navigation; a Mac offline is said after the 10 s quiet bound. The `ws-subtitle-*` demos open the cmux workspace's
-/// first tab in each state (DemoDriver+WorkspaceSubtitle).
+/// The workspace's name under the open tab's title in the page's strip (`WorkspaceStripName`, Aziz
+/// 2026-12-18: the workspace's and the tab's titles shown all the time). It follows a rename on the Mac
+/// with no navigation. The `ws-subtitle-*` demos open the cmux workspace's first tab
+/// (DemoDriver+WorkspaceSubtitle).
 final class WorkspaceSubtitleUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
     @MainActor
-    func testAgentsFirstLine() {
-        let app = launch("ws-subtitle-agents")
+    func testTheWorkspaceNameShowsUnderTheTabTitle() {
+        let app = launch("ws-subtitle-quiet")
         defer { app.terminate() }
         let subtitle = app.descendants(matching: .any)["workspace.subtitle"].firstMatch
-        expect(subtitle, "label == %@", argument: "cmux · 1 waiting · 2 working · Aziz's Mac Studio · 4 tabs", "the agents-first line")
-        attach(app, "agents")
+        expect(subtitle, "label == %@", argument: "cmux", "the workspace's name")
+        // The chip's own label stays the tab's title: the name is an element of its own.
+        let chip = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'"))
+            .matching(NSPredicate(format: "selected == true")).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "the middle chip")
+        XCTAssertFalse(chip.label.contains("cmux"), "the chip's label is the tab's title alone: \(chip.label)")
+        attach(app, "name")
     }
 
     @MainActor
-    func testEachPrototypeLine() {
-        for (style, line) in [("place", "cmux · 1 waiting · Aziz's Mac Studio · feat-cmux-next-ios · 4 tabs"),
-                              ("counts", "cmux · 4 tabs · 3 agents"),
-                              ("plain", "cmux · Aziz's Mac Studio · 4 tabs")] {
-            let app = launch("ws-subtitle-agents", switchValue: style)
-            let subtitle = app.descendants(matching: .any)["workspace.subtitle"].firstMatch
-            expect(subtitle, "label == %@", argument: line, "the \(style) line")
-            attach(app, "style-\(style)")
-            app.terminate()
-        }
+    func testAShortTabTitleLeavesTheNameRoom() {
+        let app = launch("ws-subtitle-short-tab")
+        defer { app.terminate() }
+        let subtitle = app.descendants(matching: .any)["workspace.subtitle"].firstMatch
+        expect(subtitle, "label == %@", argument: "cmux", "the workspace's name under a short title")
+        // A tab chip is at least 150 pt wide while it carries the name, however short its title.
+        let chip = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'"))
+            .matching(NSPredicate(format: "selected == true")).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "the middle chip")
+        XCTAssertEqual(chip.label, "zsh")
+        XCTAssertGreaterThanOrEqual(chip.frame.width, 150, "the chip keeps room for the name")
+        attach(app, "short-tab")
     }
 
     @MainActor
-    func testLineFollowsTheWorkspaceLive() {
+    func testTheNameFollowsARename() {
         let app = launch("ws-subtitle-live")
         defer { app.terminate() }
         let subtitle = app.descendants(matching: .any)["workspace.subtitle"].firstMatch
-        expect(subtitle, "label == %@", argument: "cmux · Aziz's Mac Studio · 3 tabs", "quiet at first")
-        attach(app, "live-1-quiet")
-        expect(subtitle, "label == %@", argument: "cmux · Aziz's Mac Studio · 4 tabs", "a tab opened on the Mac")
-        expect(subtitle, "label BEGINSWITH 'cmux · 1 working'", "an agent started working")
-        expect(subtitle, "label BEGINSWITH 'cmux · 1 waiting · 1 working'", "an agent waits")
-        attach(app, "live-2-waiting")
-        // Said once the Mac has been offline for the quiet bound (10 s).
-        expect(subtitle, "label BEGINSWITH %@", argument: "cmux · Aziz's Mac Studio offline", "the Mac went offline")
-        attach(app, "live-3-offline")
-        expect(subtitle, "label == %@", argument: "cmux · 1 waiting · 1 working · Aziz's Mac Studio · 4 tabs", "the Mac came back")
+        expect(subtitle, "label == %@", argument: "cmux", "the name at first")
+        expect(subtitle, "label == %@", argument: "cmux renamed", "the workspace renamed on the Mac")
+        attach(app, "renamed")
     }
 
     @MainActor
-    /// Always names the style: a launch-argument switch is stored in the app's defaults, so a test
-    /// that left `plain` behind would otherwise decide the next test's line.
-    private func launch(_ scene: String, switchValue: String = "status") -> XCUIApplication {
+    private func launch(_ scene: String) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-demo", scene]
-        app.launchArguments += ["-devswitch.workspace.subtitle", switchValue]
         app.launch()
         return app
     }
 
     @MainActor
-    private func expect(_ element: XCUIElement, _ format: String, argument: String? = nil, _ message: String) {
-        let predicate = argument.map { NSPredicate(format: format, $0) } ?? NSPredicate(format: format)
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+    private func expect(_ element: XCUIElement, _ format: String, argument: String, _ message: String) {
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: format, argument), object: element)
         if XCTWaiter().wait(for: [expectation], timeout: 20) != .completed {
-            let app = XCUIApplication()
-            attach(app, "FAIL-\(message)")
+            attach(XCUIApplication(), "FAIL-\(message)")
             XCTFail("\(message): got \"\(element.exists ? element.label : "<none>")\"")
         }
     }
