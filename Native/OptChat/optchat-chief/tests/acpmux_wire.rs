@@ -844,7 +844,7 @@ fn a_disconnect_during_the_receipt_keeps_the_session_until_the_exit_is_recovered
         UnixListener::bind(&next).unwrap(),
         requests.clone(),
         false,
-        &[],
+        &["guarded-close"],
         history,
     );
     let restored = Acpmux::new(next, None, Vec::new());
@@ -852,6 +852,12 @@ fn a_disconnect_during_the_receipt_keeps_the_session_until_the_exit_is_recovered
     turn::adopt_orphan(&*restored, &chat, &orphan, &|_| {}).unwrap();
     assert_eq!(chat.message(2).unwrap().1, "receipt QZ-318 after relaunch");
     let calls = requests.lock().unwrap();
+    let close = calls
+        .iter()
+        .find(|r| r["method"] == "_acpmux/kill")
+        .unwrap();
+    assert_eq!(close["params"]["ifIdle"], true);
+    assert!(close["params"]["expectRevision"].as_u64().unwrap() >= 7);
     assert_eq!(
         calls
             .iter()
@@ -2700,10 +2706,11 @@ fn a_final_gap_on_a_live_socket_does_not_erase_the_receipt() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
     let requests = Arc::new(Mutex::new(Vec::new()));
-    serve(
+    serve_with(
         UnixListener::bind(&socket).unwrap(),
         requests.clone(),
         false,
+        &["guarded-close"],
     );
     let port = Acpmux::new(socket, None, Vec::new());
     connect(&port);
@@ -2739,6 +2746,12 @@ fn a_final_gap_on_a_live_socket_does_not_erase_the_receipt() {
         1
     );
     let calls = requests.lock().unwrap();
+    let close = calls
+        .iter()
+        .find(|r| r["method"] == "_acpmux/kill")
+        .unwrap();
+    assert_eq!(close["params"]["ifIdle"], true);
+    assert!(close["params"]["expectRevision"].as_u64().unwrap() >= 7);
     assert_eq!(
         calls
             .iter()
@@ -2753,4 +2766,69 @@ fn a_final_gap_on_a_live_socket_does_not_erase_the_receipt() {
             .count(),
         1
     );
+}
+
+#[test]
+fn an_unconfirmed_receipt_on_an_open_daemon_does_not_purge_a_live_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = common::FakeAgents::new(Box::new(|_, _| {
+        let mut events = turn_events("exit-gap");
+        streamed_exit(&mut events);
+        events.truncate(6);
+        events
+    }));
+    let chat = common::open_chat(&dir.path().join("chat"));
+    agents.inner.lock().unwrap().answer_error = Some(optchat_chief::acpmux::UNCONFIRMED.into());
+    let outcome = turn::run(
+        &*agents,
+        &chat,
+        &paged_start(dir.path(), "open-unconfirmed"),
+        &Interrupt::new(),
+        &|_| {},
+        &|_, _| {},
+        &optchat_chief::trace::Trace::off(),
+    );
+    assert!(
+        agents.inner.lock().unwrap().ended.is_empty(),
+        "killed an unresolved command"
+    );
+    assert!(outcome.no_replay && outcome.orphan.is_some());
+    assert!(chat.state("fold-terminal/s1").unwrap().is_some());
+}
+
+#[test]
+fn an_adopted_session_on_an_older_daemon_must_not_receive_a_blind_purge() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("old.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut history = turn_events("exit-gap");
+    streamed_exit(&mut history);
+    serve_with_history(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &[],
+        history,
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let orphan = turn::Orphan {
+        session: "saved".into(),
+        after: 0,
+        owner_stopped: false,
+    };
+    let err = turn::adopt_orphan(&*port, &chat, &orphan, &|_| {}).unwrap_err();
+    assert!(
+        err.contains("conditional session close unavailable"),
+        "{err}"
+    );
+    assert!(
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|r| r["method"] != "_acpmux/kill")
+    );
+    assert_eq!(chat.message(2).unwrap().1, "receipt QZ-318");
 }

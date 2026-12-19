@@ -138,7 +138,15 @@ pub fn adopt_orphan(
     orphan: &Orphan,
     log: &dyn Fn(&str),
 ) -> Result<(), String> {
-    adopt_with_reports(agents, chat, orphan, None, log).map(|_| ())
+    match adopt_with_reports(agents, chat, orphan, None, false, log)? {
+        Adoption::Done(_) => Ok(()),
+        Adoption::Running => Err("adopted session is still active".into()),
+    }
+}
+
+pub(crate) enum Adoption {
+    Done(Option<u64>),
+    Running,
 }
 
 /// Return the background cursor instead of killing a session that
@@ -149,19 +157,24 @@ pub(crate) fn adopt_with_reports(
     chat: &OptChat,
     orphan: &Orphan,
     following: Option<u64>,
+    was_running: bool,
     log: &dyn Fn(&str),
-) -> Result<Option<u64>, String> {
+) -> Result<Adoption, String> {
     // On a restart we may be the first host to actually deliver Stop.
     // Cancel before reading history. Even a failed history read must not
     // leave this particular session running.
     if orphan.owner_stopped {
         let _ = agents.cancel(&orphan.session);
     }
+    let mut revision = orphan
+        .after
+        .max(crate::state::folded(chat, &orphan.session));
     match fold_orphan(agents, chat, orphan, log) {
-        Ok(()) => {}
+        Ok((_, true)) if was_running && !orphan.owner_stopped => return Ok(Adoption::Running),
+        Ok((seq, _)) => revision = seq,
         // A prior close may have succeeded just before a host crash.
         Err(e) if e.contains("no session matches") => {
-            return finish_orphan(chat, &orphan.session).map(|_| None);
+            return finish_orphan(chat, &orphan.session).map(|_| Adoption::Done(None));
         }
         // The owner already sent cancel. Never purge the only durable
         // copy of a receipt after the local database refused its write.
@@ -198,15 +211,20 @@ pub(crate) fn adopt_with_reports(
         if let Some(after) = following.into_iter().chain(moved).min() {
             // The brain saves the follower and removes the foreground
             // cursor together, before starting the first history read.
-            return Ok(Some(after));
+            return Ok(Adoption::Done(Some(after)));
         }
-    }
-    if let Err(e) = agents.end_session(&orphan.session)
+        // The daemon holds the admission locks while checking both
+        // revision and idleness. Status alone can be stale until a
+        // live host has been adopted and all events have arrived.
+        if !agents.end_moved_if_idle(&orphan.session, revision)? {
+            return Ok(Adoption::Running);
+        }
+    } else if let Err(e) = agents.end_session(&orphan.session)
         && !e.contains("no session matches")
     {
         return Err(e);
     }
-    finish_orphan(chat, &orphan.session).map(|_| None)
+    finish_orphan(chat, &orphan.session).map(|_| Adoption::Done(None))
 }
 
 /// Publish only after the session has actually ended. While a close
@@ -252,7 +270,7 @@ fn fold_orphan(
     chat: &OptChat,
     orphan: &Orphan,
     log: &dyn Fn(&str),
-) -> Result<(), String> {
+) -> Result<(u64, bool), String> {
     let after = orphan
         .after
         .max(crate::state::folded(chat, &orphan.session));
@@ -314,11 +332,12 @@ fn fold_orphan(
     write?;
     if read.is_err() && fold.seq() == after {
         // A partial replay cannot safely replace a previous preview.
-        return read;
+        return read.map(|_| (after, false));
     }
     if let Some(prior) = prefix {
         fold.restore_pending(prior, pending.reply.is_some(), pending.terminal.is_some());
     }
+    let working = fold.tool_running() || fold.terminal_after().is_some();
     // Do not finalize a reply halfway through a recoverable read.
     let entries = if read.is_ok() || orphan.owner_stopped {
         fold.finish(None)
@@ -332,5 +351,5 @@ fn fold_orphan(
     if !entries.is_empty() || !cursors.is_empty() {
         append_folded(chat, &orphan.session, &entries, fold.seq(), cursors, log)?;
     }
-    read
+    read.map(|_| (fold.seq(), working))
 }

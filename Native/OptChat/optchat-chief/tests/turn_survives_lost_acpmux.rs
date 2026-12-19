@@ -1371,14 +1371,123 @@ fn an_owner_stop_reaches_an_adopted_command() {
         .insert(session.clone(), "running".into());
     h.connect();
     assert_eq!(h.brain.state().orphans.len(), 1);
+    // Exercise the separate no-reply watchdog before Stop, too.
+    h.brain.fire_reply_checks_at(u64::MAX / 4);
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
     let (reply, answer) = std::sync::mpsc::channel();
     h.brain.step(Input::Stop { reply });
     assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    assert!(
+        h.brain.awaiting_replies().is_empty(),
+        "Stop left a watchdog retry"
+    );
+    h.brain.fire_reply_checks_at(u64::MAX / 2);
     h.settle_posts();
+    assert_eq!(
+        h.brain
+            .state()
+            .stopped_reply
+            .as_ref()
+            .unwrap()
+            .messages
+            .len(),
+        1
+    );
     let a = h.agents.inner.lock().unwrap();
     assert!(a.cancels.contains(&session));
     assert_eq!(a.ended, [session]);
     assert_eq!(a.prompts.len(), 1);
     assert!(h.brain.state().resumes.is_empty());
     assert!(h.brain.state().orphans.is_empty());
+}
+
+#[test]
+fn an_adopted_command_started_between_two_reads_survives_a_correction() {
+    let mut h = Harness::new(cut_first_script());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "publish once");
+    h.step_to_prompts(1);
+    let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.agents.inner.lock().unwrap().lose = true;
+    h.agents.hold(false);
+    h.agents.release();
+    drain(&mut h, Duration::from_millis(300));
+
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.session_status.insert(session.clone(), "running".into());
+        a.before_second_read = Some((session.clone(), 0, still_writing()));
+    }
+    h.connect();
+    h.say("user_local", "give me the receipt instead");
+    drain(&mut h, Duration::from_millis(100));
+    assert!(
+        h.agents.inner.lock().unwrap().ended.is_empty(),
+        "a command started while we were checking"
+    );
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    h.agents.append_events(
+        &session,
+        vec![
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{}}),
+        ],
+    );
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_status
+        .insert(session.clone(), "idle".into());
+    h.connect();
+    h.settle_posts();
+    assert_eq!(h.log().iter().filter(|(_, t)| t == "PUB-968").count(), 1);
+    assert_eq!(
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .ended
+            .iter()
+            .filter(|s| **s == session)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_adopted_session_marked_idle_does_not_kill_a_live_unadopted_host() {
+    let mut h = Harness::new(cut_first_script());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "publish once");
+    h.step_to_prompts(1);
+    let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.agents.inner.lock().unwrap().lose = true;
+    h.agents.hold(false);
+    h.agents.release();
+    drain(&mut h, Duration::from_millis(300));
+
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.session_status.insert(session.clone(), "idle".into());
+        a.conditional_busy = true;
+    }
+    h.connect();
+    assert!(
+        h.agents.inner.lock().unwrap().ended.is_empty(),
+        "did not check with the daemon"
+    );
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    h.agents.inner.lock().unwrap().conditional_busy = false;
+    h.connect();
+    h.settle_posts();
+    assert!(h.brain.state().orphans.is_empty());
+    assert!(h.agents.inner.lock().unwrap().ended.contains(&session));
 }

@@ -417,6 +417,27 @@ impl Brain {
             // Stop still belongs to this command while a replacement
             // host waits for it. Persist before attempting cancellation.
             orphan.owner_stopped = true;
+            if let Some(stopped) = self.state.orphan_replies.remove(&session) {
+                self.state.stopped_reply = Some(crate::state::StoppedReply {
+                    messages: self
+                        .state
+                        .awaiting
+                        .iter()
+                        .filter(|a| stopped.answers.contains(&a.id))
+                        .cloned()
+                        .collect(),
+                    requires_approval: stopped.requires_approval,
+                });
+                self.state
+                    .awaiting
+                    .retain(|a| !stopped.answers.contains(&a.id));
+                self.state
+                    .carry_answers
+                    .retain(|id| !stopped.answers.contains(id));
+                // A nudge may predate the reconnect. The independent
+                // due dates of any unrelated messages remain armed.
+                self.queue.retain(|q| !super::reply_ledger::is_nudge(q));
+            }
             self.state.resumes.retain(|r| r.conversation.is_some());
             self.queue.retain(|q| {
                 q.conversation.is_some() || !matches!(q.source, super::Source::Resume { .. })

@@ -239,6 +239,15 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                     .orphan_conversations
                     .insert(session.clone(), conversation);
             }
+            if !turn.owner_stopped && turn.conversation == state.conversation {
+                state.orphan_replies.insert(
+                    session.clone(),
+                    crate::state::AdoptedReply {
+                        answers: turn.answers.clone(),
+                        requires_approval,
+                    },
+                );
+            }
             state.orphans.push(Orphan {
                 session,
                 after,

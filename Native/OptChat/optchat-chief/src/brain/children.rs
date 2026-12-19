@@ -412,6 +412,7 @@ impl Brain {
                 && self.state.resumes.is_empty()
                 && !self.state.moved_reports.contains_key(&orphan.session);
             let misses = self.idle_misses.remove(&orphan.session).unwrap_or(0);
+            let was_running = matches!(&status,Ok(Some(s)) if busy(*s));
             let still_runs = match status {
                 Ok(Some(s)) if busy(s) && force => {
                     crate::turn::busy_tool(&*self.agents, &orphan.session)
@@ -451,9 +452,26 @@ impl Brain {
                 &self.chat,
                 &orphan,
                 existing,
+                was_running,
                 &*self.log,
             ) {
-                Ok(cursor) => {
+                Ok(crate::turn::Adoption::Running) => {
+                    running = true;
+                    if self
+                        .state
+                        .orphan_conversations
+                        .get(&orphan.session)
+                        .is_none_or(|c| Some(c) == self.state.conversation.as_ref())
+                    {
+                        self.adopted_turn = Some(orphan.session.clone());
+                    }
+                    // A revision can advance without another status change.
+                    self.orphan_retry =
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                    self.state.orphans.push(orphan);
+                }
+                Ok(crate::turn::Adoption::Done(cursor)) => {
+                    self.state.orphan_replies.remove(&orphan.session);
                     let conversation = self.state.orphan_conversations.remove(&orphan.session);
                     if let Some(after) = cursor {
                         let reports = self
@@ -474,6 +492,7 @@ impl Brain {
                         "orphan turn session {} is gone from acpmux; dropped ({e})",
                         orphan.session
                     ));
+                    self.state.orphan_replies.remove(&orphan.session);
                     gone.extend(crate::state::forget_fold(&orphan.session));
                     self.state.moved_reports.remove(&orphan.session);
                     self.state.orphan_conversations.remove(&orphan.session);

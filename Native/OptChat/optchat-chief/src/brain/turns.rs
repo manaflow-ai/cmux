@@ -1901,6 +1901,20 @@ impl Brain {
         if superseded {
             (self.log)(&format!("turn {key} stopped for a newer message"));
         }
+        if let Some(orphan) = outcome.orphan.as_ref()
+            && !orphan.owner_stopped
+            && !owner_stopped
+            && let Some(turn) = &self.state.turn
+            && turn.conversation == self.state.conversation
+        {
+            self.state.orphan_replies.insert(
+                orphan.session.clone(),
+                crate::state::AdoptedReply {
+                    answers: turn.answers.clone(),
+                    requires_approval: self.turn_ask,
+                },
+            );
+        }
         self.turn_ask = false;
         self.turn_denied.clear();
         self.repeat_denials = 0;
@@ -2373,6 +2387,7 @@ impl Brain {
                 self.stale_sessions.extend(cut_name);
                 if let Some(id) = cut_id {
                     self.state.orphan_conversations.remove(&id);
+                    self.state.orphan_replies.remove(&id);
                     extra.extend(crate::state::forget_fold(&id));
                 }
             }

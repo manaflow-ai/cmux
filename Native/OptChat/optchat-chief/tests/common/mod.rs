@@ -590,6 +590,8 @@ pub struct Agents {
     /// `end_session` fails with this error while set, and ends nothing (acpmux refusing a
     /// purge: an unreadable chat "may be a fork").
     pub end_error: Option<String>,
+    pub conditional_busy: bool,
+    pub before_second_read: Option<(String, usize, Vec<Value>)>,
     /// Each session's system prompt when it started: the text its preset
     /// carried (acpmux `systemPrompt`), None without one.
     pub systems: Vec<Option<String>>,
@@ -1103,6 +1105,24 @@ impl AgentPort for FakeAgents {
     }
 
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
+        let successor = {
+            let mut a = self.inner.lock().unwrap();
+            if let Some((id, n, _)) = &mut a.before_second_read
+                && id == session
+            {
+                *n += 1;
+                if *n == 2 {
+                    a.before_second_read.take().map(|(_, _, events)| events)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(events) = successor {
+            self.append_events(session, events);
+        }
         let inner = self.inner.lock().unwrap();
         if let Some(e) = &inner.events_error {
             return Err(e.clone());
@@ -1123,6 +1143,9 @@ impl AgentPort for FakeAgents {
     }
 
     fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {
+        if self.inner.lock().unwrap().conditional_busy {
+            return Ok(false);
+        }
         if self
             .inner
             .lock()

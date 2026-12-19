@@ -253,6 +253,17 @@ impl Brain {
             if a.due_ms.is_none_or(|d| d > now) {
                 continue;
             }
+            // An adopted command still owns this request. Do not
+            // enqueue a competing retry or count the wait as a failure.
+            if self
+                .state
+                .orphan_replies
+                .values()
+                .any(|r| r.answers.contains(&a.id))
+            {
+                a.due_ms = Some(now.saturating_add(first.as_millis() as u64));
+                continue;
+            }
             if a.tries >= MAX_REPLY_TRIES {
                 failed.push(a.clone());
                 continue;
@@ -362,7 +373,7 @@ pub fn failure_text(preview: &str, why: &str, tries: u32) -> String {
 }
 
 /// Whether `q` is a retry turn's note.
-fn is_nudge(q: &super::Queued) -> bool {
+pub(super) fn is_nudge(q: &super::Queued) -> bool {
     matches!(q.source, Source::Note) && q.text.starts_with(NO_REPLY_TAG)
 }
 

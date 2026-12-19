@@ -266,8 +266,8 @@ impl Interrupt {
 mod history;
 mod receipt;
 pub use history::adopt_orphan;
+pub(crate) use history::{Adoption, adopt_with_reports, busy_tool, finish_orphan};
 use history::{Pending, append_folded};
-pub(crate) use history::{adopt_with_reports, busy_tool, finish_orphan};
 use receipt::{acpmux_forced_end, carried};
 
 /// Everything a turn needs, decided by the brain.
@@ -1630,6 +1630,19 @@ pub fn run_with_drafts(
     // Keep both a preview and its replay cursor until the daemon
     // confirms close. An exit arriving after a failed close supersedes
     // the preview. A crash after close still publishes it exactly once.
+    if unconfirmed
+        && !interrupt.ends_session()
+        && orphan.is_none()
+        && (fold.tool_running() || fold.terminal_after().is_some())
+    {
+        // An unadopted host can still be executing this command even
+        // though the replacement daemon has the earlier log pages.
+        orphan = Some(Orphan {
+            session: session.clone(),
+            after: durable.get(),
+            owner_stopped: false,
+        });
+    }
     let partial = fold.terminal_after().is_some();
     if partial {
         match history::stage_terminal(&mut fold, &session) {

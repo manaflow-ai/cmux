@@ -198,6 +198,10 @@ pub struct HostState {
     /// during adoption, after an interrupted foreground turn.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub orphan_conversations: BTreeMap<String, String>,
+    /// Main reply obligations carried by a specific adopted turn.
+    /// Stop must never dismiss messages queued after that turn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub orphan_replies: BTreeMap<String, AdoptedReply>,
     /// Section 9: each `spawn` call and its subagents, by spawn id.
     #[serde(default)]
     pub spawns: BTreeMap<String, SpawnRecord>,
@@ -1676,5 +1680,11 @@ pub struct Awaiting {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StoppedReply {
     pub messages: Vec<Awaiting>,
+    pub requires_approval: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdoptedReply {
+    pub answers: Vec<String>,
     pub requires_approval: bool,
 }

@@ -1457,3 +1457,20 @@ fn a_moved_report_stop_targets_an_open_turn_recovered_by_catchup() {
     assert_eq!(posted(&h, "An unwanted answer."), 0);
     assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
 }
+
+#[test]
+fn a_moved_report_with_a_system_trigger_after_restart_consumes_only_final_ids() {
+    let (mut h, input) = move_before_registration(false, &["one"]);
+    moved_process(&h, "one", "exited");
+    report(&h, "system", Value::Null, "I am back.");
+    h.brain.step(input);
+    h.settle_posts();
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    h.agents.append_events("s1",vec![serde_json::json!({"dir":"in","kind":"claude.system.task_notification","msg":{"status":"completed","tool_use_id":"one"}})]);
+    report(&h, "system", Value::Null, "All done after the restart.");
+    report_ended(&mut h);
+    h.settle_posts();
+    assert_eq!(posted(&h, "All done after the restart."), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+    assert!(h.brain.state().moved_reports.is_empty());
+}
