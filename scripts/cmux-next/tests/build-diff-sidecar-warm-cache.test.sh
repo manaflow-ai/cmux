@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Verifies scripts/build-diff-sidecar.sh warm-build input-key cache, zero
 # cargo/verify/codesign reruns when unchanged, Xcode stamp rewriting,
-# invalidation on source/setting/identity/output changes, key isolation outside
-# the app bundle, and parallel multi-arch cargo builds.
-# Runs on Linux and macOS.
+# invalidation on source/transitive-path-dep/workspace/setting/identity/output
+# changes, key isolation outside the app bundle, and parallel multi-arch builds.
+# Runs on Linux and macOS (Python 3.9+).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
@@ -20,14 +20,52 @@ count_lines() { [[ -f "$1" ]] && wc -l < "$1" | tr -d ' ' || echo 0; }
 inode_of() { python3 -I -c 'import os, sys; print(os.stat(sys.argv[1]).st_ino)' "$1"; }
 
 repo="$TMP/repo"
-mkdir -p "$repo/scripts/lib" "$repo/Native/DiffSidecar/src"
+mkdir -p "$repo/scripts/lib" \
+         "$repo/Native/DiffSidecar/src" \
+         "$repo/cmux-tui/crates/cmux-git/src" \
+         "$repo/cmux-tui/crates/cmux-file-lock/src"
 cp "$ROOT/scripts/build-diff-sidecar.sh" "$repo/scripts/"
 cp "$ROOT/scripts/build-phase-caller-path.sh" "$repo/scripts/"
 
 printf 'channel = "1.98.1"\n' > "$repo/Native/DiffSidecar/rust-toolchain.toml"
-printf '[package]\nname = "cmux-diff-sidecar"\n' > "$repo/Native/DiffSidecar/Cargo.toml"
+cat > "$repo/Native/DiffSidecar/Cargo.toml" <<'TOML'
+[package]
+name = "cmux-diff-sidecar"
+version = "0.1.0"
+
+[dependencies]
+cmux-git = { path = "../../cmux-tui/crates/cmux-git" }
+TOML
 printf 'version = 4\n' > "$repo/Native/DiffSidecar/Cargo.lock"
 printf 'fn main() {}\n' > "$repo/Native/DiffSidecar/src/main.rs"
+
+cat > "$repo/cmux-tui/Cargo.toml" <<'TOML'
+[workspace]
+members = ["crates/cmux-git", "crates/cmux-file-lock"]
+
+[workspace.package]
+edition = "2024"
+
+[workspace.dependencies]
+cmux-file-lock = { path = "crates/cmux-file-lock" }
+TOML
+
+cat > "$repo/cmux-tui/crates/cmux-git/Cargo.toml" <<'TOML'
+[package]
+name = "cmux-git"
+edition.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+cmux-file-lock.workspace = true
+TOML
+printf 'pub fn git_v1() {}\n' > "$repo/cmux-tui/crates/cmux-git/src/lib.rs"
+
+cat > "$repo/cmux-tui/crates/cmux-file-lock/Cargo.toml" <<'TOML'
+[package]
+name = "cmux-file-lock"
+edition.workspace = true
+TOML
+printf 'pub fn lock_v1() {}\n' > "$repo/cmux-tui/crates/cmux-file-lock/src/lib.rs"
 
 logs="$TMP/logs"
 mkdir -p "$logs"
@@ -50,7 +88,9 @@ done
 echo "\$target" >> "$logs/cargo.log"
 out="\${CARGO_TARGET_DIR}/\${target}/release/cmux-diff-sidecar"
 mkdir -p "\$(dirname "\$out")"
-cat "$repo/Native/DiffSidecar/src/main.rs" > "\$out"
+cat "$repo/Native/DiffSidecar/src/main.rs" \
+    "$repo/cmux-tui/crates/cmux-git/src/lib.rs" \
+    "$repo/cmux-tui/crates/cmux-file-lock/src/lib.rs" > "\$out"
 printf '\n# target=%s min=%s\n' "\$target" "\${MACOSX_DEPLOYMENT_TARGET:-}" >> "\$out"
 chmod +x "\$out"
 SH
@@ -136,39 +176,82 @@ out="$(run_phase)"
 [[ "$(count_lines "$logs/codesign.log")" == 1 ]] || fail "warm rerun ran codesign"
 chmod u+w "$dest" "$build_dir/cmux-diff-sidecar"
 
-# 3. Source change invalidates cache and rebuilds.
+# 3. Source change in Native/DiffSidecar invalidates cache and rebuilds.
 printf 'fn main() { println!("v2"); }\n' > "$repo/Native/DiffSidecar/src/main.rs"
 out="$(run_phase)"
 [[ "$(count_lines "$logs/cargo.log")" == 2 && "$(count_lines "$logs/verify.log")" == 2 && "$(count_lines "$logs/codesign.log")" == 2 ]] \
   || fail "source edit did not rebuild" "$out"
 
-# 4. Signing identity change invalidates cache and re-signs.
+# 4. External local path dep edit (cmux-git) invalidates cache and rebuilds.
+printf 'pub fn git_v2() {}\n' > "$repo/cmux-tui/crates/cmux-git/src/lib.rs"
+out="$(run_phase)"
+[[ "$(count_lines "$logs/cargo.log")" == 3 ]] || fail "cmux-git edit did not invalidate cache" "$out"
+grep -q "git_v2" "$dest" || fail "rebuilt binary missing cmux-git edit"
+
+# 5. Transitive workspace path dep edit (cmux-file-lock) invalidates cache and rebuilds.
+printf 'pub fn lock_v2() {}\n' > "$repo/cmux-tui/crates/cmux-file-lock/src/lib.rs"
+out="$(run_phase)"
+[[ "$(count_lines "$logs/cargo.log")" == 4 ]] || fail "cmux-file-lock edit did not invalidate cache" "$out"
+grep -q "lock_v2" "$dest" || fail "rebuilt binary missing cmux-file-lock edit"
+
+# 6. Enclosing workspace manifest edit (cmux-tui/Cargo.toml) invalidates cache and rebuilds.
+printf '\n# workspace metadata change\n' >> "$repo/cmux-tui/Cargo.toml"
+out="$(run_phase)"
+[[ "$(count_lines "$logs/cargo.log")" == 5 ]] || fail "cmux-tui/Cargo.toml edit did not invalidate cache" "$out"
+
+# 7. Signing identity change invalidates cache and re-signs.
 TEST_SIGN_ID="Developer ID Application: Test" out="$(run_phase)"
-[[ "$(count_lines "$logs/cargo.log")" == 3 && "$(count_lines "$logs/codesign.log")" == 3 ]] \
+[[ "$(count_lines "$logs/cargo.log")" == 6 && "$(count_lines "$logs/codesign.log")" == 6 ]] \
   || fail "signing identity change did not rebuild/re-sign" "$out"
 
-# 5. Output tampering invalidates output_sig even when sources are unchanged.
+# 8. Output tampering invalidates output_sig even when sources are unchanged.
 printf 'tampered' >> "$dest"
 TEST_SIGN_ID="Developer ID Application: Test" out="$(run_phase)"
-[[ "$(count_lines "$logs/cargo.log")" == 4 && "$(count_lines "$logs/codesign.log")" == 4 ]] \
+[[ "$(count_lines "$logs/cargo.log")" == 7 && "$(count_lines "$logs/codesign.log")" == 7 ]] \
   || fail "output tampering did not rebuild" "$out"
 
-# 6. Universal build ("arm64 x86_64") builds both targets cleanly and lipos them, then caches warm rerun.
+# 9. Universal build ("arm64 x86_64") builds both targets cleanly and lipos them, then caches warm rerun.
 TEST_ARCHS="arm64 x86_64" TEST_SIGN_ID="Developer ID Application: Test" out="$(run_phase)"
-[[ "$(count_lines "$logs/cargo.log")" == 6 ]] || fail "universal build did not run 2 cargo targets" "$out"
+[[ "$(count_lines "$logs/cargo.log")" == 9 ]] || fail "universal build did not run 2 cargo targets" "$out"
 [[ "$(count_lines "$logs/lipo.log")" == 1 ]] || fail "universal build did not run lipo" "$out"
 grep -q "target=aarch64-apple-darwin" "$dest" && grep -q "target=x86_64-apple-darwin" "$dest" \
   || fail "universal output missing arch slice" "$(cat "$dest")"
 
 rm -f "$stamp"
 TEST_ARCHS="arm64 x86_64" TEST_SIGN_ID="Developer ID Application: Test" out="$(run_phase)"
-[[ "$out" == *"diff sidecar: unchanged"* && "$(count_lines "$logs/cargo.log")" == 6 && "$(count_lines "$logs/lipo.log")" == 1 && -f "$stamp" ]] \
+[[ "$out" == *"diff sidecar: unchanged"* && "$(count_lines "$logs/cargo.log")" == 9 && "$(count_lines "$logs/lipo.log")" == 1 && -f "$stamp" ]] \
   || fail "universal warm hit failed" "$out"
 
-# 7. Direct (non-Xcode, no TARGET_BUILD_DIR) mode also caches cleanly and ignores Native/DiffSidecar/target/.
+# 10. Direct (non-Xcode, no TARGET_BUILD_DIR) mode also caches cleanly and ignores target/.
 out="$(PATH="$bin:/usr/bin:/bin" CMUX_DIFF_SIDECAR_ARCHS="arm64" bash "$repo/scripts/build-diff-sidecar.sh" 2>&1)"
-[[ "$out" == *"built "* && "$(count_lines "$logs/cargo.log")" == 7 ]] || fail "direct cold build failed" "$out"
+[[ "$out" == *"built "* && "$(count_lines "$logs/cargo.log")" == 10 ]] || fail "direct cold build failed" "$out"
 out="$(PATH="$bin:/usr/bin:/bin" CMUX_DIFF_SIDECAR_ARCHS="arm64" bash "$repo/scripts/build-diff-sidecar.sh" 2>&1)"
-[[ "$out" == *"diff sidecar: unchanged"* && "$(count_lines "$logs/cargo.log")" == 7 ]] || fail "direct warm hit failed" "$out"
+[[ "$out" == *"diff sidecar: unchanged"* && "$(count_lines "$logs/cargo.log")" == 10 ]] || fail "direct warm hit failed" "$out"
 
-echo "PASS: build-diff-sidecar.sh warm cache and parallel universal build"
+# 11. Real repository smoke check: verify Native/DiffSidecar's real manifests resolve
+# cleanly with Python 3.9+ and include Native/DiffSidecar, cmux-git, cmux-file-lock,
+# and cmux-tui/Cargo.toml.
+python3 -I - "$ROOT" <<'PY'
+import re, sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+script = (root / "scripts/build-diff-sidecar.sh").read_text(encoding="utf-8")
+m = re.search(r"python3 -I - \"\$ROOT\" \"\$CRATE_DIR\" <<'PY'\n(.*?)\nPY\n", script, re.S)
+assert m, "could not extract inline dependency resolver from build-diff-sidecar.sh"
+ns = {}
+old_argv = sys.argv
+sys.argv = ["inline", str(root), str(root / "Native/DiffSidecar")]
+try:
+    exec(compile(m.group(1), "build-diff-sidecar-inline", "exec"), ns)
+finally:
+    sys.argv = old_argv
+
+rel_dirs = {p.relative_to(root).as_posix() for p in ns["seen_dirs"]}
+rel_extra = {p.relative_to(root).as_posix() for p in ns["extra_files"]}
+for want in ("Native/DiffSidecar", "cmux-tui/crates/cmux-git", "cmux-tui/crates/cmux-file-lock"):
+    assert want in rel_dirs, f"missing transitive crate dir {want} in {sorted(rel_dirs)}"
+assert "cmux-tui/Cargo.toml" in rel_extra, f"missing cmux-tui/Cargo.toml in {sorted(rel_extra)}"
+PY
+
+echo "PASS: build-diff-sidecar.sh warm cache, transitive path deps, and parallel universal build"

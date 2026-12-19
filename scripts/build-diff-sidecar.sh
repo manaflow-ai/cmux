@@ -86,13 +86,246 @@ if [[ -n "${TARGET_BUILD_DIR:-}" ]]; then
 fi
 key_file="${BUILD_WORK_DIR}/cmux-diff-sidecar.input-key"
 
+hash_crate_and_local_deps() {
+  python3 -I - "$ROOT" "$CRATE_DIR" <<'PY'
+from __future__ import annotations
+import hashlib
+import os
+import re
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+start_crate = Path(sys.argv[2]).resolve()
+
+SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+PATH_KV_RE = re.compile(r'\bpath\s*=\s*"([^"]+)"')
+PKG_KV_RE = re.compile(r'\bpackage\s*=\s*"([^"]+)"')
+WS_TRUE_RE = re.compile(r"\bworkspace\s*=\s*true\b")
+KEY_ASSIGN_RE = re.compile(r"^\s*([A-Za-z0-9_-]+)(?:\.([A-Za-z0-9_.-]+))?\s*=\s*(.+)$")
+
+
+def strip_comment(line: str) -> str:
+    in_str = False
+    esc = False
+    for idx, ch in enumerate(line):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == "#":
+            return line[:idx]
+    return line
+
+
+def is_dep_section(section: str) -> tuple[bool, str | None]:
+    parts = [p.strip() for p in section.split(".")]
+    for i, part in enumerate(parts):
+        if part in ("dependencies", "build-dependencies", "dev-dependencies"):
+            if i + 1 < len(parts):
+                return True, parts[i + 1]
+            return True, None
+    return False, None
+
+
+def find_enclosing_workspace(crate_dir: Path) -> Path | None:
+    cur = crate_dir.parent
+    while True:
+        manifest = cur / "Cargo.toml"
+        if manifest.is_file():
+            try:
+                text = manifest.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text = ""
+            if re.search(r"^\s*\[workspace(?:\.|\])", text, re.MULTILINE):
+                return manifest
+        if cur == root or cur.parent == cur:
+            break
+        cur = cur.parent
+    return None
+
+
+def parse_workspace_dep_paths(ws_manifest: Path) -> dict[str, Path]:
+    paths: dict[str, Path] = {}
+    section = ""
+    ws_dir = ws_manifest.parent
+    for raw in ws_manifest.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = strip_comment(raw).strip()
+        if not line:
+            continue
+        m = SECTION_RE.match(line)
+        if m:
+            section = m.group(1).strip()
+            continue
+        if section == "workspace.dependencies":
+            km = KEY_ASSIGN_RE.match(line)
+            if km:
+                dep_name, subkey, rhs = km.group(1), km.group(2), km.group(3)
+                if subkey == "path":
+                    pm = re.match(r'^"([^"]+)"$', rhs.strip())
+                    if pm:
+                        paths[dep_name] = (ws_dir / pm.group(1)).resolve()
+                elif subkey is None:
+                    pm = PATH_KV_RE.search(rhs)
+                    if pm:
+                        paths[dep_name] = (ws_dir / pm.group(1)).resolve()
+        elif section.startswith("workspace.dependencies."):
+            dep_name = section.split(".", 2)[2].strip()
+            pm = PATH_KV_RE.search(line)
+            if pm:
+                paths[dep_name] = (ws_dir / pm.group(1)).resolve()
+    return paths
+
+
+def parse_crate_deps(manifest: Path) -> tuple[list[Path], set[str], bool]:
+    local_paths: list[Path] = []
+    ws_deps: set[str] = set()
+    uses_workspace = False
+    section = ""
+    crate_dir = manifest.parent
+    for raw in manifest.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = strip_comment(raw).strip()
+        if not line:
+            continue
+        m = SECTION_RE.match(line)
+        if m:
+            section = m.group(1).strip()
+            continue
+        if WS_TRUE_RE.search(line):
+            uses_workspace = True
+        in_dep, table_dep = is_dep_section(section)
+        if not in_dep:
+            continue
+        if table_dep is not None:
+            pm = PATH_KV_RE.search(line)
+            if pm:
+                local_paths.append((crate_dir / pm.group(1)).resolve())
+            if WS_TRUE_RE.search(line):
+                ws_deps.add(table_dep)
+            pkg = PKG_KV_RE.search(line)
+            if pkg and table_dep in ws_deps:
+                ws_deps.add(pkg.group(1))
+            continue
+        km = KEY_ASSIGN_RE.match(line)
+        if not km:
+            continue
+        dep_name, subkey, rhs = km.group(1), km.group(2), km.group(3)
+        if subkey == "path":
+            pm = re.match(r'^"([^"]+)"$', rhs.strip())
+            if pm:
+                local_paths.append((crate_dir / pm.group(1)).resolve())
+        elif subkey == "workspace" and rhs.strip() == "true":
+            ws_deps.add(dep_name)
+        elif subkey is None:
+            pm = PATH_KV_RE.search(rhs)
+            if pm:
+                local_paths.append((crate_dir / pm.group(1)).resolve())
+            if WS_TRUE_RE.search(rhs):
+                ws_deps.add(dep_name)
+                pkg = PKG_KV_RE.search(rhs)
+                if pkg:
+                    ws_deps.add(pkg.group(1))
+    return local_paths, ws_deps, uses_workspace
+
+
+seen_dirs: set[Path] = set()
+extra_files: set[Path] = set()
+ws_dep_cache: dict[Path, dict[str, Path]] = {}
+queue: list[Path] = [start_crate]
+
+while queue:
+    cdir = queue.pop(0)
+    if cdir in seen_dirs:
+        continue
+    seen_dirs.add(cdir)
+    manifest = cdir / "Cargo.toml"
+    if not manifest.is_file():
+        continue
+    local_paths, ws_deps, uses_workspace = parse_crate_deps(manifest)
+    for dep_dir in local_paths:
+        if dep_dir not in seen_dirs:
+            queue.append(dep_dir)
+    if uses_workspace or ws_deps:
+        ws_manifest = find_enclosing_workspace(cdir)
+        if ws_manifest is not None:
+            extra_files.add(ws_manifest)
+            for cfg_name in (".cargo/config.toml", ".cargo/config"):
+                cfg = ws_manifest.parent / cfg_name
+                if cfg.is_file():
+                    extra_files.add(cfg)
+            ws_map = ws_dep_cache.get(ws_manifest)
+            if ws_map is None:
+                ws_map = ws_dep_cache[ws_manifest] = parse_workspace_dep_paths(ws_manifest)
+            for dep_name in sorted(ws_deps):
+                dep_dir = ws_map.get(dep_name)
+                if dep_dir is not None and dep_dir not in seen_dirs:
+                    queue.append(dep_dir)
+
+for cfg_name in (".cargo/config.toml", ".cargo/config"):
+    cfg = root / cfg_name
+    if cfg.is_file():
+        extra_files.add(cfg)
+
+
+def rel_label(path: Path) -> str:
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def hash_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+out = hashlib.sha256()
+for extra in sorted(extra_files, key=rel_label):
+    if extra.is_file():
+        out.update(f"extra:{rel_label(extra)}:{hash_file(extra)}\n".encode("utf-8"))
+    else:
+        out.update(f"extra-missing:{rel_label(extra)}\n".encode("utf-8"))
+
+for cdir in sorted(seen_dirs, key=rel_label):
+    label = rel_label(cdir)
+    if not cdir.is_dir():
+        out.update(f"dir-missing:{label}\n".encode("utf-8"))
+        continue
+    out.update(f"dir:{label}\n".encode("utf-8"))
+    entries: list[tuple[str, str]] = []
+    for dirpath, dirnames, filenames in os.walk(cdir):
+        dirnames[:] = sorted(d for d in dirnames if d not in ("target", ".git"))
+        cur = Path(dirpath)
+        for name in sorted(filenames):
+            fp = cur / name
+            rpath = fp.relative_to(cdir).as_posix()
+            if fp.is_symlink():
+                entries.append((rpath, f"link:{os.readlink(fp)}"))
+            elif fp.is_file():
+                entries.append((rpath, hash_file(fp)))
+    for rpath, digest in sorted(entries):
+        out.update(f"f:{label}/{rpath}:{digest}\n".encode("utf-8"))
+
+print(out.hexdigest())
+PY
+}
+
 diff_sidecar_input_key() {
-  local hash_cmd="sha256sum"
-  if command -v shasum >/dev/null 2>&1; then
-    hash_cmd="shasum -a 256"
-  fi
+  local crate_digest
+  crate_digest="$(hash_crate_and_local_deps)"
   {
-    printf 'v=1\n'
+    printf 'v=2\n'
     printf 'script=%s\n' "$(sha256_file "$SCRIPT_PATH")"
     printf 'cargo_runner=%s\n' "$(sha256_file "$CARGO_RUNNER")"
     printf 'verify=%s\n' "$(sha256_file "$VERIFY_SCRIPT")"
@@ -108,8 +341,7 @@ diff_sidecar_input_key() {
     printf 'rustflags=%s\n' "${RUSTFLAGS:-}"
     printf 'cargo_build_rustflags=%s\n' "${CARGO_BUILD_RUSTFLAGS:-}"
     printf 'cargo_net_offline=%s\n' "${CARGO_NET_OFFLINE:-}"
-    printf 'crate_files:\n'
-    (cd "$CRATE_DIR" && find . \( -path ./target -o -path './target/*' \) -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 sh -c 'if [ "$#" -gt 0 ]; then exec '"$hash_cmd"' "$@"; fi' _)
+    printf 'crate_deps=%s\n' "$crate_digest"
   } | sha256_stdin
 }
 
@@ -145,10 +377,14 @@ write_stamp() {
 }
 
 # Warm builds skip rustup, cargo, lipo, artifact verification (otool/nm/dwarfdump/handshake),
-# rsync, and codesign when all crate inputs, scripts, build settings, and outputs are unchanged.
+# rsync, and codesign when all crate inputs, transitive local path dependencies, workspace
+# manifests, scripts, build settings, and outputs are unchanged.
 # The key lives in BUILD_WORK_DIR, outside the app bundle.
-input_key="$(diff_sidecar_input_key)"
-if [[ -f "$key_file" && -x "$output_binary" && ! -L "$output_binary" ]] \
+input_key=""
+if command -v python3 >/dev/null 2>&1; then
+  input_key="$(diff_sidecar_input_key)"
+fi
+if [[ -n "$input_key" && -f "$key_file" && -x "$output_binary" && ! -L "$output_binary" ]] \
   && { [[ -z "$destination" ]] || [[ -x "$destination" && ! -L "$destination" ]]; }; then
   cached_pair="$(cat "$key_file" 2>/dev/null || true)"
   if [[ "$cached_pair" == "$input_key $(diff_sidecar_output_sig)" ]]; then
@@ -217,9 +453,11 @@ chmod +x "$output_binary"
 "$VERIFY_SCRIPT" "$output_binary" --archs "$requested_archs"
 
 if [[ -z "${TARGET_BUILD_DIR:-}" ]]; then
-  tmp_key="$(mktemp "${BUILD_WORK_DIR}/.cmux-diff-sidecar.key.XXXXXX")"
-  printf '%s %s\n' "$input_key" "$(diff_sidecar_output_sig)" > "$tmp_key"
-  mv -f "$tmp_key" "$key_file"
+  if [[ -n "$input_key" ]]; then
+    tmp_key="$(mktemp "${BUILD_WORK_DIR}/.cmux-diff-sidecar.key.XXXXXX")"
+    printf '%s %s\n' "$input_key" "$(diff_sidecar_output_sig)" > "$tmp_key"
+    mv -f "$tmp_key" "$key_file"
+  fi
   echo "built ${output_binary}"
   exit 0
 fi
@@ -238,6 +476,8 @@ fi
 # intentionally optional so direct script callers retain override support.
 write_stamp
 
-tmp_key="$(mktemp "${BUILD_WORK_DIR}/.cmux-diff-sidecar.key.XXXXXX")"
-printf '%s %s\n' "$input_key" "$(diff_sidecar_output_sig)" > "$tmp_key"
-mv -f "$tmp_key" "$key_file"
+if [[ -n "$input_key" ]]; then
+  tmp_key="$(mktemp "${BUILD_WORK_DIR}/.cmux-diff-sidecar.key.XXXXXX")"
+  printf '%s %s\n' "$input_key" "$(diff_sidecar_output_sig)" > "$tmp_key"
+  mv -f "$tmp_key" "$key_file"
+fi
