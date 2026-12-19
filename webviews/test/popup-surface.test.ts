@@ -282,8 +282,9 @@ ${tooltips}`,
         const seen: Record<string, { border: string; radius: string; shadow: string }> = {};
         for (const id of ids) seen[id] = await look(id);
         // One elevation, not one corner: the New Tab suggestions take the field's corner (#47587, --nt-box-radius,
-        // 20 px at Default, newtab/screen.css) so their rows stay concentric with the box they serve.
-        const corner = (id: string) => (id === "new-tab-suggestions" ? "20px" : want.radius);
+        // 22 px on the Unified Card at Default, newtab/screen.css 0380bce741c) so their rows stay concentric with the
+        // box they serve.
+        const corner = (id: string) => (id === "new-tab-suggestions" ? "22px" : want.radius);
         expect(seen).toEqual(Object.fromEntries(ids.map((id) => [id, { ...want, radius: corner(id) }])));
         await page.close();
       });
