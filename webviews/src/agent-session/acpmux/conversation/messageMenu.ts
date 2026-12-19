@@ -3,11 +3,13 @@
 // the message (text, reply Markdown, fork point, Retry, links) and any selected transcript text, or null.
 // An image that opens on click (`data-open-image`) adds `openImage` (`openReportedImage`).
 // A code block, command, path or link adds its `part` (menuParts.ts), even in a tool row; with a selection, only a link.
+// A table, an error or any other row's text adds its copies to the part (copyBlock.ts), unless text was selected first.
 import { Lexer, lexer, type Token, walkTokens } from "marked";
 import { turnRows } from "../diff";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import { findSession } from "../sessionIndex";
 import { menuPartAt, type MenuPart } from "./menuParts";
+import { copyBlockAt, type CopyBlock } from "./copyBlock";
 import { retryHelps, sendCause } from "../sendFailure";
 import { withoutSkillDollars } from "../slashCommands";
 import { currentLanguage, type Translate } from "../i18n";
@@ -150,7 +152,13 @@ export const familyForksAnyTurn = (family: string | undefined) => family === "cl
 /// Every turn a fork can start from, newest first: seq and the one-line prompt that began it. Failed or pending prompts,
 /// later steers, and text-less turns (image only) are left out.
 export function forkablePrompts(
-  rows: readonly { kind: string; seq?: number; text?: string; failed?: boolean; pending?: boolean }[],
+  rows: readonly {
+    kind: string;
+    seq?: number;
+    text?: string;
+    failed?: boolean;
+    pending?: boolean;
+  }[],
 ) {
   const prompts: { seq: number; text: string }[] = [];
   let prompt: string | undefined;
@@ -168,7 +176,13 @@ export function forkablePrompts(
 /// The chat menu's Fork submenu's earlier turns: up to eight, newest first, after From here. The latest turn is excluded
 /// by seq, not position, since an image-only latest turn is not in `forkablePrompts`.
 export function earlierForkPrompts(
-  rows: readonly { kind: string; seq?: number; text?: string; failed?: boolean; pending?: boolean }[],
+  rows: readonly {
+    kind: string;
+    seq?: number;
+    text?: string;
+    failed?: boolean;
+    pending?: boolean;
+  }[],
 ) {
   const latest = latestForkSeq(rows);
   return forkablePrompts(rows)
@@ -215,7 +229,11 @@ export function messageMenuTarget(
   const target: MessageMenuTarget =
     // A prompt copies as its bubble reads: Codex skill `/name`, not `/$name`.
     row.kind === "user"
-      ? { rowId: id, ...(sessionId ? { sessionId } : {}), text: withoutSkillDollars(row.text, snapshot.commands) }
+      ? {
+          rowId: id,
+          ...(sessionId ? { sessionId } : {}),
+          text: withoutSkillDollars(row.text, snapshot.commands),
+        }
       : {
           ...(markRowId ? { rowId: markRowId } : {}),
           ...(sessionId ? { sessionId } : {}),
@@ -405,7 +423,11 @@ export function openMessageMenu(rowId: string, anchor: Element): boolean {
   anchor.setAttribute("data-popup-open", "");
   openPopup = { id: popupId, anchor, unmark: markPopupWithin(anchor) };
   try {
-    handler.postMessage({ ...message, popUp: { left, top, right, bottom }, popupId } satisfies MessageMenuReport);
+    handler.postMessage({
+      ...message,
+      popUp: { left, top, right, bottom },
+      popupId,
+    } satisfies MessageMenuReport);
   } catch {
     clearMessagePopup();
     return false;
@@ -414,6 +436,8 @@ export function openMessageMenu(rowId: string, anchor: Element): boolean {
 }
 
 let reportedImage: HTMLElement | undefined;
+/// The last right button press found text selected (`installMessageMenuReporter`); a keyboard menu counts as one.
+let selectedBeforeRightClick = true;
 let reportedPicture: HTMLImageElement | undefined;
 
 /// The image the last report named, for one image action: source, name (alt text) and the reply's file
@@ -455,7 +479,12 @@ export function installMessageMenuReporter(
     // A selection stands for the part under it, except a link: WebKit selects on right-click, and a link keeps Open Link
     // and Copy Link (Leo, 2026-11-09: "feel like this should have a copy link button").
     const pointed = menuPartAt(target);
-    const part = !selection ? pointed : pointed?.link ? { link: pointed.link } : undefined;
+    const kept = !selection ? pointed : pointed?.link ? { link: pointed.link } : undefined;
+    // The block's copies (copyBlock.ts): Copy Table, Copy Error, else Copy Text on a row that is not a message. A
+    // selection made before the right-click stands for them; the word WebKit selects on the right-click itself does not.
+    const block = !selection || !selectedBeforeRightClick ? copyBlockAt(target, Boolean(message?.text)) : undefined;
+    selectedBeforeRightClick = true;
+    const part = withCopyBlock(kept, block);
     const body: MessageMenuReport | null =
       message || selection || reportedImage || reportedPicture || part
         ? {
@@ -468,12 +497,21 @@ export function installMessageMenuReporter(
         : null;
     handler()?.postMessage(body);
   };
+  // Whether text was selected when the right button went down, before WebKit selects the word under it.
+  const down = (event: Event) => {
+    const mouse = event as MouseEvent;
+    if (mouse.button !== 2 && !(mouse.button === 0 && mouse.ctrlKey)) return;
+    const selection = doc.getSelection();
+    selectedBeforeRightClick = Boolean(selection && !selection.isCollapsed && selection.toString().trim());
+  };
   const closed = (event: Event) => {
     if ((event as CustomEvent<unknown>).detail === openPopup?.id) clearMessagePopup();
   };
   doc.defaultView?.addEventListener("cmux-message-menu-closed", closed);
+  doc.addEventListener("mousedown", down, true);
   doc.addEventListener("contextmenu", report, true);
   return () => {
+    doc.removeEventListener("mousedown", down, true);
     doc.removeEventListener("contextmenu", report, true);
     doc.defaultView?.removeEventListener("cmux-message-menu-closed", closed);
     if (menuHandler === handler) {
@@ -481,6 +519,22 @@ export function installMessageMenuReporter(
       clearMessagePopup();
     }
   };
+}
+
+/// The part under the pointer with the block's copies added; undefined when neither has any.
+export function withCopyBlock(part: MenuPart | undefined, block: CopyBlock | undefined): MenuPart | undefined {
+  if (!block) return part;
+  // A code card, a command or its output already copies what it shows: no Copy Text over it.
+  const text =
+    part?.code !== undefined || part?.command !== undefined || part?.output !== undefined ? undefined : block.text;
+  const merged: MenuPart = {
+    ...part,
+    ...(block.table ? { table: block.table } : {}),
+    ...(block.tableMarkdown ? { tableMarkdown: block.tableMarkdown } : {}),
+    ...(block.error ? { error: block.error } : {}),
+    ...(text ? { text } : {}),
+  };
+  return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
 /// The selected transcript text when the right-click is inside it; nothing for a collapsed or blank selection, a
