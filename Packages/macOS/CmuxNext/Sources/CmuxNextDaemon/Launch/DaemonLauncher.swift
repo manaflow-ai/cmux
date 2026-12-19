@@ -454,23 +454,12 @@ public struct DaemonLauncher: Sendable {
     static func ensureArguments(_ configuration: Configuration, reapGrace: Bool = true,
                                 progress: Bool = false, takeOverFrom: String? = nil) -> [String] {
         var args: [String] = ["--session", configuration.session, "--json", "server", "ensure"]
-        if reapGrace {
-            args.append(contentsOf: ["--terminal-reap-grace-seconds", String(configuration.terminalReapGraceSeconds)])
-        }
-        if configuration.installKey != nil {
-            args.append("--install-key-stdin")
-        }
-        if let pid = configuration.exitWithProcess {
-            args.append(contentsOf: ["--exit-with-pid", String(pid)])
-        }
-        if progress {
-            args.append("--restore-progress")
-        }
-        args.append(contentsOf: pageListenerArguments(configuration))
-        if let takeOverFrom {
-            args.append(contentsOf: ["--take-over-from", takeOverFrom])
-        }
-        return args
+        if reapGrace { args += ["--terminal-reap-grace-seconds", String(configuration.terminalReapGraceSeconds)] }
+        if configuration.installKey != nil { args.append("--install-key-stdin") }
+        if let pid = configuration.exitWithProcess { args += ["--exit-with-pid", String(pid)] }
+        if progress { args.append("--restore-progress") }
+        args += pageListenerArguments(configuration)
+        if let takeOverFrom { args += ["--take-over-from", takeOverFrom] }; return args
     }
 
     /// `server status`: the running owner, or nil when none runs (or the
