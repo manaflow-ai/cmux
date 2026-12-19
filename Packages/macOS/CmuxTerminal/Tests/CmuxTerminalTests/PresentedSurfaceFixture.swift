@@ -19,8 +19,13 @@ struct PresentedSurfaceFixture {
     let surface: TerminalSurface
     let window: NSWindow
     let runtimeSurface: UnsafeMutableRawPointer
+    let callbackContext: Unmanaged<GhosttySurfaceCallbackContext>
 
-    init(windowVisibleAtCreation: Bool = true) {
+    /// Creates a presented terminal surface fixture attached to a real test window.
+    init(
+        windowVisibleAtCreation: Bool = true,
+        rendererMailboxDidDrain: @escaping @Sendable (UUID) -> Void = { _ in }
+    ) {
         registry = TerminalSurfaceRegistry()
         let nativeView = FakeTerminalSurfaceNativeView(
             frame: NSRect(x: 0, y: 0, width: 800, height: 600)
@@ -75,7 +80,10 @@ struct PresentedSurfaceFixture {
         if !windowVisibleAtCreation {
             surface.setRendererWindowVisible(false)
         }
-        _ = makeRendererCallbackContextForTesting(on: surface)
+        callbackContext = makeRendererCallbackContextForTesting(
+            on: surface,
+            rendererMailboxDidDrain: rendererMailboxDidDrain
+        )
         surface.installRuntimeSurfaceForTesting(runtimeSurface)
         registerRendererCallbacksForTesting(on: surface, runtimeSurface: runtimeSurface)
         surface.rendererRuntimeSurfaceDidCreate()
