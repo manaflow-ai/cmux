@@ -127,4 +127,17 @@ GODFILES_WARN_SLACK=0 bash "$rrepo/scripts/cmux-next/check-no-godfiles.sh" --onl
 grep -q 'god file: Tests/RootTests/GrownTests.swift has 620 lines (limit 600)' "$tmp/rootpkg.out" || { cat "$tmp/rootpkg.out"; fail "GrownTests.swift must fail when pkg is empty"; }
 grep -q 'OkTests.swift' "$tmp/rootpkg.out" && { cat "$tmp/rootpkg.out"; fail "OkTests.swift (500 lines) must get the 600-line test limit when pkg is empty"; }
 
+# Regression 3: trailing slash on package root (e.g. Packages/macOS/CmuxNext/) must not
+# leave a leading slash on $rel or silently skip swift-type checks.
+tmod="$spkg/Sources/TrailMod"
+mkdir -p "$tmod"
+{ echo "struct TrailGiant {"; lines 350; echo "}"; } > "$tmod/TrailGiantA.swift"
+{ echo "extension TrailGiant {"; lines 350; echo "}"; } > "$tmod/TrailGiantB.swift"
+{ echo "extension TrailGiant {"; lines 350; echo "}"; } > "$tmod/TrailGiantC.swift"
+git -C "$srepo" add -A; git -C "$srepo" commit -qm "add trailing-slash swift-type fixture"
+rc=0
+(cd "$srepo" && GODFILES_WARN_SLACK=0 bash scripts/cmux-next/check-no-godfiles.sh --only swift Packages/macOS/CmuxNext/) > "$tmp/trail.out" 2>&1 || rc=$?
+[[ "$rc" == 1 ]] || { cat "$tmp/trail.out"; fail "trailing-slash root must fail on oversized swift-type (exit $rc)"; }
+grep -q "god type: type TrailMod/TrailGiant spans " "$tmp/trail.out" || { cat "$tmp/trail.out"; fail "TrailMod/TrailGiant must be reported with trailing-slash root"; }
+
 echo "godfiles grower: ok"
