@@ -467,7 +467,7 @@ impl Mux {
     ) -> anyhow::Result<ResourcePatchCommit> {
         // Only a release may omit the name: it keeps the current one.
         if let Some(name) = &name {
-            Self::validate_workspace_name(name)?;
+            Self::validate_workspace_rename(name)?;
         }
         let mut fingerprint = serde_json::json!({
             "operation": "workspace.rename",
