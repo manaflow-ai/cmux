@@ -93,7 +93,7 @@ impl Brain {
         }
         // An adopted turn session still runs (an update relaunch): it ends
         // first, then its resume runs.
-        if self.orphan_wait.is_some() {
+        if self.orphan_wait.is_some() || self.orphan_retry.is_some() {
             return;
         }
         // A turn an upstream error cut waits out its backoff first; a new

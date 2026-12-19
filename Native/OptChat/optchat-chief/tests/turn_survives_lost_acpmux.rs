@@ -73,20 +73,25 @@ fn failures(h: &Harness) -> Vec<String> {
 
 #[test]
 fn a_reconnect_before_the_worker_finishes_still_honors_stop() {
-    reconnect_before_worker_end(true, false);
+    reconnect_before_worker_end(true, false, false);
 }
 
 #[test]
 fn a_reconnect_before_the_worker_finishes_does_not_wait_for_another_up() {
-    reconnect_before_worker_end(false, false);
+    reconnect_before_worker_end(false, false, false);
 }
 
 #[test]
 fn a_reconnect_after_a_refusal_folds_the_old_tool_before_the_correction() {
-    reconnect_before_worker_end(false, true);
+    reconnect_before_worker_end(false, true, false);
 }
 
-fn reconnect_before_worker_end(stop: bool, correct: bool) {
+#[test]
+fn a_replacement_waits_for_a_failed_adoption_to_retry_on_the_same_link() {
+    reconnect_before_worker_end(false, true, true);
+}
+
+fn reconnect_before_worker_end(stop: bool, correct: bool, retry: bool) {
     let mut h = Harness::new(cut_first_script());
     h.agents.hold(true);
     h.connect();
@@ -136,8 +141,28 @@ fn reconnect_before_worker_end(stop: bool, correct: bool) {
     }
     h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
     assert!(h.brain.state().orphans.is_empty());
+    if retry {
+        h.agents.inner.lock().unwrap().end_error = Some("temporary kill failure".into());
+    }
     h.brain.step(ended);
     drain(&mut h, Duration::from_millis(250));
+    if retry {
+        assert_eq!(
+            h.agents.inner.lock().unwrap().prompts.len(),
+            1,
+            "old tool still active"
+        );
+        assert!(!h.brain.state().orphans.is_empty());
+        h.agents.inner.lock().unwrap().end_error = None;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !h.brain.state().orphans.is_empty() {
+            let at = h.brain.next_timer().expect("adoption must retry");
+            assert!(at <= deadline);
+            std::thread::sleep(at.saturating_duration_since(Instant::now()));
+            h.brain.on_timer();
+        }
+        h.settle_posts();
+    }
     let inner = h.agents.inner.lock().unwrap();
     assert!(inner.ended.contains(&session), "lost session was stranded");
     assert!(h.brain.state().orphans.is_empty());

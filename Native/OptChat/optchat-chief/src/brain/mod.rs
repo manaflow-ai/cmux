@@ -1291,8 +1291,8 @@ pub struct Brain {
     /// While set, an adopted turn session still runs and no turn starts; at
     /// this time it is folded and ended anyway (`children::adopt_orphans`).
     orphan_wait: Option<Instant>,
-    /// A retry for a stopped session must never shorten another orphan's grace period.
-    orphan_stop_retry: Option<Instant>,
+    /// Retry failed adoption without shortening a busy session’s grace period.
+    orphan_retry: Option<Instant>,
     /// When a turn an upstream error cut may run again (None: now).
     resume_at: Option<Instant>,
     /// The waits before such a turn runs again (`turns::UPSTREAM_RESUME_BACKOFF`).
@@ -1506,7 +1506,7 @@ impl Brain {
             refused_in_row: 0,
             resume_at: None,
             orphan_wait: None,
-            orphan_stop_retry: None,
+            orphan_retry: None,
             upstream_backoff: turns::UPSTREAM_RESUME_BACKOFF.to_vec(),
             network_poll: crate::auto_resume::NETWORK_POLL,
             handoff_at: None,
@@ -1818,7 +1818,7 @@ impl Brain {
             self.outbox_timer,
             self.resume_at,
             self.orphan_wait,
-            self.orphan_stop_retry,
+            self.orphan_retry,
             self.handoff_at,
             self.steer_due.as_ref().map(|(at, _)| *at),
             self.reaction_wake.due(),
@@ -2498,8 +2498,8 @@ impl Brain {
             (self.log)("an adopted turn session ran past its wait; folding and ending it");
             self.adopt_orphans(true);
             self.maybe_start_turn();
-        } else if self.orphan_stop_retry.is_some_and(|at| at <= now) {
-            self.orphan_stop_retry = None;
+        } else if self.orphan_retry.is_some_and(|at| at <= now) {
+            self.orphan_retry = None;
             if self.agents_up {
                 self.adopt_orphans(false);
                 self.maybe_start_turn();
