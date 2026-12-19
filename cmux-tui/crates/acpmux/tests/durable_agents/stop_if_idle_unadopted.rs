@@ -66,3 +66,86 @@ async fn a_conditional_stop_refuses_while_the_host_records_cannot_be_read() {
         "a plain stop left the host running once the records could be read"
     );
 }
+
+/// Exercise both halves of a real daemon handoff. A client reading an
+/// old page must reread before taking over. The same guarded request
+/// must not stop a command even after its newest page is available.
+#[tokio::test]
+async fn a_text_interrupt_on_a_replacement_daemon_yields_only_text() {
+    for (tag, text, guarded) in [("itext", "ticking:240:250", false), ("ijob", "tool-hang", true)] {
+        let mut daemon = Daemon::new(tag, "approve-all");
+        let session = new_session(&daemon).await;
+        let mut first = daemon.rpc().await;
+        first
+            .send(
+                "session/prompt",
+                json!({"sessionId":session,"prompt":[{"type":"text","text":text}]}),
+            )
+            .await;
+        daemon.wait_event(&session, "started", |e| {
+            if guarded { e["kind"] == "tool_call" } else { e.to_string().contains("tick1 ") }
+        });
+        let pid = daemon.host_record(&session)["harness_pid"].as_i64().unwrap();
+        daemon.sigterm();
+        drop(first);
+        assert!(alive(pid));
+        daemon.start();
+        let mut client = daemon.rpc().await;
+        let hello = client
+            .call(
+                "initialize",
+                json!({"protocolVersion":1,"clientInfo":{"name":"chief-check","version":"0"}}),
+            )
+            .await;
+        assert!(
+            hello["_meta"]["acpmux"]["features"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f == "cancelTextAtRevision")
+        );
+        let interrupt = |revision: Value| json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":revision}}});
+        let bad = client.reply("session/cancel", interrupt(json!("invalid"))).await;
+        assert_eq!(bad["error"]["code"], -32602, "{bad}");
+        let stale = client.reply("session/cancel", interrupt(json!(0))).await;
+        assert_eq!(stale["error"]["code"], -32030, "{stale}");
+        let start = std::time::Instant::now();
+        loop {
+            let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+            let rev = info["lastSeq"].as_u64().unwrap_or_else(|| panic!("{info}"));
+            let reply = client.reply("session/cancel", interrupt(json!(rev))).await;
+            if guarded {
+                assert_eq!(reply["error"]["code"], -32030, "{reply}");
+                assert!(alive(pid));
+                let denied = client
+                    .reply(
+                        "_acpmux/kill",
+                        json!({"sessionId":session,"ifIdle":true,"expectRevision":rev}),
+                    )
+                    .await;
+                assert_eq!(denied["error"]["data"]["reason"], "busy", "{denied}");
+                assert!(!daemon.events(&session).iter().any(|e| e["kind"] == "turn_result"));
+                break;
+            }
+            if reply["result"]["accepted"] == true {
+                break;
+            }
+            assert_eq!(reply["error"]["code"], -32030, "{reply}");
+            assert!(start.elapsed() < Duration::from_secs(6), "no text takeover {info} {reply}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if !guarded {
+            let result = daemon.wait_event(&session, "turn result", |e| e["kind"] == "turn_result");
+            assert!(result.to_string().contains("cancelled"), "{result}");
+            assert!(alive(pid));
+            let next = client
+                .call(
+                    "session/prompt",
+                    json!({"sessionId":session,"prompt":[{"type":"text","text":"hello"}]}),
+                )
+                .await;
+            assert_eq!(next["stopReason"], "end_turn");
+        }
+        client.call("_acpmux/kill", json!({"sessionId":session})).await;
+    }
+}

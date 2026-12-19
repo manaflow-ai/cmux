@@ -267,6 +267,9 @@ fn resolved_session(
 /// takes the first copy's Stop.
 pub(super) fn cancel_on_connection(hub: &Hub, conn: &Conn, params: Option<&Value>) {
     let Some(params) = params else { return };
+    if params.pointer(crate::hub::cancel::TEXT_CONDITION).is_some() {
+        return;
+    }
     if let Ok(key) = session_key(params)
         && let Ok(s) = hub.resolve(key)
     {
@@ -292,6 +295,11 @@ pub(super) async fn handle_notification(
     }
     match m {
         method::SESSION_CANCEL => {
+            // Guarded cancels require a local request and reply. Never
+            // forward them as plain Stop notifications to an older peer.
+            if params.pointer(crate::hub::cancel::TEXT_CONDITION).is_some() {
+                return;
+            }
             // Notifications have no response channel, but they still cross
             // the same origin/ownership boundary as request-form cancels,
             // the VM boundary's owner rule included (`hub/vm_boundary.rs`).
@@ -1478,6 +1486,31 @@ async fn dispatch_request_with_identity(
             ));
         }
         return hub.search_history(&params, conn.origin != Origin::Peer).await;
+    }
+    // After the usual request and ownership checks, before any peer or
+    // mesh forward. An older peer could treat this as plain Stop.
+    if m == method::SESSION_CANCEL
+        && let Some(condition) = params.pointer(crate::hub::cancel::TEXT_CONDITION)
+    {
+        let revision = condition.as_u64().ok_or_else(|| {
+            RpcError::invalid_params("ifTextAtRevision needs an unsigned revision")
+        })?;
+        let key = session_key(&params)?;
+        if !matches!(conn.origin, Origin::Local | Origin::LocalApp)
+            || hub.moved_forward(key).is_some()
+        {
+            return Err(RpcError::invalid_params(
+                "conditional text interrupt requires a local session",
+            ));
+        }
+        let session = hub.resolve(key)?;
+        if session.id != key {
+            return Err(RpcError::invalid_params(
+                "conditional text interrupt requires an exact id",
+            ));
+        }
+        heap(|| hub.interrupt_text(&session, revision)).await?;
+        return Ok(json!({"accepted":true}));
     }
     // Rows by key (`info.rs`) are answered here, a peer's from its mirror: never forwarded, and
     // refused when they name one session beside them.

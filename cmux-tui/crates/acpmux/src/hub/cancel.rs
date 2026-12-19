@@ -74,6 +74,24 @@ use std::sync::atomic::AtomicU64;
 /// person's (`server/requests/person_stop.rs`).
 pub(crate) const PERSON_STOP_FEATURE: &str = "personStop";
 
+/// Local request-form session/cancel only. The caller must check this
+/// feature on its connection. Older daemons ignore the condition.
+pub(crate) const TEXT_FEATURE: &str = "cancelTextAtRevision";
+pub(crate) const TEXT_CONDITION: &str = "/_meta/acpmux/ifTextAtRevision";
+
+struct TextInterrupt {
+    revision: u64,
+    child: Arc<ChildAgent>,
+    handoff: tokio::sync::OwnedMutexGuard<()>,
+}
+
+fn changed_text() -> RpcError {
+    RpcError::new(
+        super::stop_if_idle::NOT_IDLE_CODE,
+        "the turn changed or has work in flight: not interrupted",
+    )
+}
+
 /// How long a cancelled turn waits for its agent's answer before acpmux ends it.
 const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -631,7 +649,8 @@ impl Hub {
         prompt_id: &str,
     ) -> Result<(), RpcError> {
         let running = self.stop_prompt_retry(session, prompt_id)?;
-        self.cancel_matching(session, None, Some(running.as_deref().unwrap_or(prompt_id))).await
+        self.cancel_matching(session, None, Some(running.as_deref().unwrap_or(prompt_id)), None)
+            .await
     }
 
     /// A `session/prompt` its client cancelled with `$/cancel_request` (`server/prompt_cancel.rs`):
@@ -665,7 +684,49 @@ impl Hub {
         session: &Arc<Session>,
         replacement: Option<&str>,
     ) -> Result<(), RpcError> {
-        self.cancel_matching(session, replacement, None).await
+        self.cancel_matching(session, replacement, None, None).await
+    }
+
+    /// A newer owner message wants a recovered text turn to yield.
+    /// A failed check must never become a general Stop, a permission
+    /// response, or a kill.
+    pub(crate) async fn interrupt_text(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        revision: u64,
+    ) -> Result<(), RpcError> {
+        if !matches!(
+            tokio::time::timeout(
+                std::time::Duration::from_millis(500),
+                Self::drain_inbound(session)
+            )
+            .await,
+            Ok(true)
+        ) || self.runs_background_work(session)
+            || session.has_pending_permissions()
+            || self.secrets.waiting_in(&session.id)
+            || !session.queue.try_lock().is_ok_and(|q| q.is_empty())
+        {
+            return Err(changed_text());
+        }
+        let turn = session.turn().ok_or_else(changed_text)?;
+        if is_stopping(session, &turn.turn_id) || turn.doing.tool_in_flight() {
+            return Err(changed_text());
+        }
+        // Never wait behind a prompt, an agent start or an adoption.
+        let handoff = session.input_handoff.clone().try_lock_owned().map_err(|_| changed_text())?;
+        let child =
+            session.child.try_lock().ok().and_then(|slot| slot.clone()).ok_or_else(changed_text)?;
+        if child.translator.as_ref().is_some_and(|t| t.is_compacting()) {
+            return Err(changed_text());
+        }
+        self.cancel_matching(
+            session,
+            None,
+            Some(&turn.prompt_id),
+            Some(TextInterrupt { revision, child, handoff }),
+        )
+        .await
     }
 
     async fn cancel_matching(
@@ -673,11 +734,27 @@ impl Hub {
         session: &Arc<Session>,
         replacement: Option<&str>,
         expected_prompt: Option<&str>,
+        text: Option<TextInterrupt>,
     ) -> Result<(), RpcError> {
         // Match and fence while holding the turn identity lock. A workflow's stale
         // child record must not cancel a queued/person turn that replaced its prompt.
         let turn = {
             let turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(guard) = &text {
+                use std::sync::atomic::Ordering::SeqCst;
+                // Same lock and admission point as ordinary Stop. Check
+                // both the active call set and any unconsumed log change.
+                if !session.meta.at_revision(guard.revision)
+                    || turn.as_ref().is_none_or(|t| {
+                        t.doing.tool_in_flight() || Some(t.prompt_id.as_str()) != expected_prompt
+                    })
+                    || session.agent_requests.load(SeqCst) > 0
+                    || session.asks_in_flight.load(SeqCst) > 0
+                    || session.compacting.load(SeqCst)
+                {
+                    return Err(changed_text());
+                }
+            }
             if expected_prompt
                 .is_some_and(|expected| turn.as_ref().is_none_or(|turn| turn.prompt_id != expected))
             {
@@ -703,7 +780,11 @@ impl Hub {
         // The exact prompt path already fenced only its own continuation before matching.
         // The turn was captured with its fence before waiting for the child writer.
         // A second Stop must not retarget a queued or auto-resumed next turn.
-        let slot = match slot_agent(session).await {
+        let slot = match if let Some(guard) = &text {
+            Ok(Some(guard.child.clone()))
+        } else {
+            slot_agent(session).await
+        } {
             Ok(slot) => slot,
             // Another operation holds the agent slot: the Stop is taken, and its escalation
             // ends the turn if the slot stays held (`end_past_held_slot`).
@@ -734,7 +815,9 @@ impl Hub {
             .meta()
             .agent_session_id
             .ok_or_else(|| RpcError::internal("no agent session"))?;
-        self.cancel_pending_permissions(session);
+        if text.is_none() {
+            self.cancel_pending_permissions(session);
+        }
         // Reserve our FIFO place before ending the logical turn, without waiting for a
         // backpressured prompt writer. Tokio mutexes queue only when polled; constructing the
         // future alone would let the next prompt overtake the session-wide cancellation.
@@ -742,10 +825,14 @@ impl Hub {
         // mutex waiter, rather than an exhausted task budget before queue registration.
         let input_handoff = tokio::task::unconstrained(session.input_handoff.clone().lock_owned());
         tokio::pin!(input_handoff);
-        let acquired = std::future::poll_fn(|cx| {
-            std::task::Poll::Ready(std::future::Future::poll(input_handoff.as_mut(), cx))
-        })
-        .await;
+        let acquired = if let Some(guard) = text {
+            std::task::Poll::Ready(guard.handoff)
+        } else {
+            std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(std::future::Future::poll(input_handoff.as_mut(), cx))
+            })
+            .await
+        };
         // Another Stop or a natural result may have ended the captured turn while this
         // caller prepared. Never settle or send its session-wide interrupt into a different turn,
         // except the turn its agent runs on into after it ended (`carried_turn.rs`): that is

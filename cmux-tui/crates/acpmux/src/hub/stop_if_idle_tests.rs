@@ -350,3 +350,51 @@ fn the_condition_reads_from_the_request() {
     assert!(StopCondition::asked(&json!({"ifIdle": 1})));
     assert!(StopCondition::asked(&json!({"expectRevision": "7"})));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_text_interrupt_is_revision_guarded_and_never_closes_the_session() {
+    let (hub, s) = chat().await;
+    let before = Hub::revision(&s);
+    let run = prompt(&hub, &s, "ticking:30:250");
+    tokio::time::timeout(WAIT, async {
+        while s.turn().is_none() || Hub::revision(&s) <= before + 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(hub.interrupt_text(&s, before).await.is_err());
+    assert!(!run.is_finished());
+    let start = std::time::Instant::now();
+    while hub.interrupt_text(&s, Hub::revision(&s)).await.is_err() {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let answer = tokio::time::timeout(WAIT, run).await.unwrap().unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "cancelled", "{answer}");
+    assert!(!closed(&s));
+    assert!(hub.interrupt_text(&s, Hub::revision(&s)).await.is_err());
+    let follow = prompt(&hub, &s, "hello").await.unwrap().unwrap();
+    assert_eq!(follow["stopReason"], "end_turn");
+    hub.kill(&s, true).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_text_interrupt_refuses_the_current_revision_of_a_quiet_command() {
+    let (hub, s) = chat().await;
+    let run = prompt(&hub, &s, "tool-hang");
+    tokio::time::timeout(WAIT, async {
+        while !s.turn().is_some_and(|t| t.doing.tool_in_flight()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let before = s.cancels.load(std::sync::atomic::Ordering::SeqCst);
+    let result = hub.interrupt_text(&s, Hub::revision(&s)).await;
+    assert!(result.is_err());
+    assert_eq!(s.cancels.load(std::sync::atomic::Ordering::SeqCst), before);
+    assert!(!run.is_finished());
+    hub.kill(&s, true).await.unwrap();
+    let _ = tokio::time::timeout(WAIT, run).await.unwrap();
+}
