@@ -3,6 +3,7 @@ import CmuxConnectivityTelemetry
 import CmuxMobileAgentChat
 import CmuxMobileArtifacts
 import struct CmuxMobileModel.DevSwitch
+import class CmuxMobileModel.TabLaunchTrace
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
 import Foundation
@@ -1495,6 +1496,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let params = Self.promptParams(prompt, session: sessionID)
         do {
             let (connection, id) = try await hub.submit("session/prompt", params)
+            TabLaunchTrace.shared.mark(sessionID, "prompt_written")
             Task { [weak self] in await self?.awaitPromptReply(prompt, connection: connection, id: id) }
             noteUnrecorded(prompt.promptID)
         } catch {
@@ -3845,6 +3847,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             return
         }
         lastLiveAt = ContinuousClock.now
+        if let kind = record["kind"]?.stringValue, let step = TabLaunchTrace.step(ofRecord: kind) {
+            TabLaunchTrace.shared.mark(sessionID, step)
+        }
         // History that arrived after a move rewrote the log under the pages kept (acpmux
         // `adopt_history`): they are deleted, so none is shown again with or without a link.
         // Older pages are read from the Mac until the next attach says the log's new stamp.

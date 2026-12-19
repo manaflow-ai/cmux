@@ -550,7 +550,7 @@ public final class LiveCoordinator {
         if !macID.isEmpty {
             choices = { [weak self] in
                 guard let self else { return LiveCoordinator.noChoices() }
-                return self.newChatChoices(macID: macID, harness: tabHarness)
+                return self.newChatChoices(macID: macID, folder: summary.cwd, harness: tabHarness)
             }
         }
         let hooks = StartOnSendAgentSource.Hooks(
@@ -616,10 +616,14 @@ public final class LiveCoordinator {
     /// phone kept for that Mac, at once, then the Mac's own answer (`_acpmux/harnesses` and
     /// `_acpmux/models`, read once the Mac's agents are ready), which the cache keeps for the next
     /// new chat. Never a list of the phone's own: a Mac that never answered gives none.
-    func newChatChoices(macID: String, harness: @escaping @MainActor () -> String?)
+    func newChatChoices(macID: String, folder: String? = nil, harness: @escaping @MainActor () -> String?)
         -> (kept: AgentNewChatChoices?, answers: AsyncStream<AgentNewChatChoices?>) {
         let account = userID
-        let kept = catalogCache?.entry(account: account, mac: macID).flatMap { AgentNewChatChoices(catalog: $0.catalog, harness: harness()) }
+        // The Mac's last picks in the chat's own folder come first (``AgentNewChatChoices``).
+        let folder = folder.flatMap { $0.hasPrefix("/") ? $0 : nil }
+        let kept = catalogCache?.entry(account: account, mac: macID).flatMap {
+            AgentNewChatChoices(catalog: $0.catalog, harness: harness(), folder: folder)
+        }
         let (answers, continuation) = AsyncStream<AgentNewChatChoices?>.makeStream()
         touch(macID)
         let task = Task { @MainActor [weak self] in
@@ -633,7 +637,7 @@ public final class LiveCoordinator {
                 let catalog = try await owner.creation.agentCatalog(on: macID)
                 let ms = Int(asked.duration(to: .now) / .milliseconds(1))
                 log.notice("new chat choices from the Mac in \(ms, privacy: .public) ms (kept: \(kept != nil, privacy: .public))")
-                continuation.yield(AgentNewChatChoices(catalog: catalog, harness: harness()))
+                continuation.yield(AgentNewChatChoices(catalog: catalog, harness: harness(), folder: folder))
             } catch {
                 log.error("new chat choices: the catalog read failed: \(UserFacingError.message(error), privacy: .public)")
                 continuation.yield(nil)
@@ -1249,6 +1253,7 @@ public final class LiveCoordinator {
         session.acpmux.onHarnessesChanged = { [weak self] params in
             self?.harnessesChanged(params, macID: macID, account: account)
         }
+        session.creation.keptCatalog = { [weak self] macID in self?.catalogCache?.entry(account: account, mac: macID)?.catalog }
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }
         session.acpmux.onDown = { [weak self] in self?.keepAgentsConnected(macID: macID) }
         // A tab that opened on a chat the Mac no longer has shows nothing of it: it closes, as a

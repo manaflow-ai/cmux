@@ -20,6 +20,7 @@
 import { createContext } from "react";
 import { chatVersion, forgetChat, mayName, observeTexts, setChatFolder } from "../../../githubRefsStore";
 import type { AcpmuxRow } from "../model";
+import { keptPrefix } from "./prefixFlatMap";
 
 /** What the whole transcript says, shared by every row: the chat whose known references
  *  (githubRefsStore.ts) a bare `#N` resolves against, its reading (a new one when a row far above
@@ -108,12 +109,14 @@ function rowTexts(row: Row, at: number, into: [number, string][]): void {
       }
 }
 
-/** Whether reading `row` changes anything: a prompt opens a turn; a text may name a repository. */
-function readsAnything(row: Row): boolean {
-  if (row.kind === "user") return true;
-  const texts: [number, string][] = [];
-  rowTexts(row, 0, texts);
-  return texts.some(([, text]) => mayName(text));
+/** Whether reading `row`'s texts may name a repository (without mutating turn bounds). */
+function rowMayName(row: Row): boolean {
+  if (row.kind === "assistant") return Boolean(row.text && mayName(row.text));
+  if (row.kind === "activity")
+    for (const { tool } of row.items ?? [])
+      if (tool && tool.status === "completed" && (tool.exitCode ?? 0) === 0)
+        if ((tool.command && mayName(tool.command)) || (tool.output && mayName(tool.output))) return true;
+  return false;
 }
 
 function read(reading: Reading, row: Row, at: number, texts: [number, string][] | undefined) {
@@ -134,13 +137,17 @@ export function referenceScopes(
 ): (opener: string) => ReferenceScope {
   // The kept reading stands when every row it read is still the same object at the same place.
   let kept = Boolean(cache.prefix && cache.source && source.length > cache.prefixLength);
-  for (let index = 0; kept && index < cache.prefixLength; index++) {
-    if (source[index] === cache.source![index]) continue;
-    kept = false;
-    // A row changed this near the end is one a streaming turn changes with the last: from here on
-    // the kept reading ends above it.
-    const fromEnd = source.length - index;
-    if (fromEnd <= MAX_TAIL) cache.tail = Math.max(cache.tail, fromEnd);
+  if (kept) {
+    const start = keptPrefix(cache.source!, source);
+    for (let index = start; index < cache.prefixLength; index++) {
+      if (source[index] === cache.source![index]) continue;
+      kept = false;
+      // A row changed this near the end is one a streaming turn changes with the last: from here on
+      // the kept reading ends above it.
+      const fromEnd = source.length - index;
+      if (fromEnd <= MAX_TAIL) cache.tail = Math.max(cache.tail, fromEnd);
+      break;
+    }
   }
   const chat = cache.chat;
   if (!kept) {
@@ -166,13 +173,23 @@ export function referenceScopes(
   cache.source = source;
   cache.prefix = reading;
   cache.prefixLength = end;
-  // The rows after it are read over a copy, unless reading them changes nothing (no prompt, nothing
-  // named: a running call's output that names no pull request), so a snapshot copies no O(turns) reading.
-  let changes = false;
-  for (let index = end; index <= last && !changes; index++) changes = readsAnything(source[index]!);
-  const whole = changes ? copy(reading) : reading;
+  // The rows after it are read over a copy only when one opens a turn (mutating `reading.turns`
+  // and `reading.starts`). A streaming reply or tool output naming a PR/repo only feeds `texts`,
+  // avoiding an O(turns) Map + Array copy on every streamed chunk.
+  let readsAny = false;
+  let mutatesReading = false;
   for (let index = end; index <= last; index++) {
-    if (changes) {
+    const row = source[index]!;
+    if (row.kind === "user") {
+      readsAny = true;
+      mutatesReading = true;
+      break;
+    }
+    if (!readsAny && rowMayName(row)) readsAny = true;
+  }
+  const whole = mutatesReading ? copy(reading) : reading;
+  for (let index = end; index <= last; index++) {
+    if (readsAny) {
       read(whole, source[index]!, index, texts);
       cache.reads += 1;
     }
