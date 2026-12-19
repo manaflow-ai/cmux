@@ -99,6 +99,10 @@ impl<'a> HandoffSlot<'a> {
         Self { session, turn_id, seq: std::sync::atomic::AtomicU64::new(NO_HANDOFF_SEQ) }
     }
 
+    fn recovered(session: &'a Session, turn_id: &'a str, seq: u64) -> Self {
+        Self { session, turn_id, seq: std::sync::atomic::AtomicU64::new(seq) }
+    }
+
     fn enter(&self, steer: bool) {
         let mut all = handoffs();
         let g = if !steer {
@@ -178,7 +182,9 @@ impl Drop for HandoffSlot<'_> {
             release_idle(&mut all, &self.session.id);
             fallback
         };
-        if let Some(fallback) = fallback {
+        if let Some(fallback) = fallback
+            && self.session.steer_end.borrow().as_ref().is_none_or(|(turn, _)| turn != self.turn_id)
+        {
             self.session.steer_end.send_replace(Some((self.turn_id.to_owned(), fallback)));
         }
     }
@@ -858,6 +864,10 @@ fn steer_entered_turn(answer: &Result<Value, RpcError>) -> bool {
     !matches!(answer, Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN)
         || e.message.starts_with(crate::claude_stdio::STEER_WITHDRAWN))
 }
+
+#[path = "steer_end_recovery.rs"]
+mod recovery;
+pub(super) use recovery::{RecoveredTurnWait, await_recovered_handoff, clear_handoffs_for_handoff};
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "steer_end_tests.rs"]
