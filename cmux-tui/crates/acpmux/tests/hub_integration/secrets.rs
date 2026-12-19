@@ -347,3 +347,96 @@ async fn secrets_keep_as_key_saves_the_value_into_the_key_store() {
         assert!(!text.contains(VALUE), "record {} holds the value: {text}", event.kind);
     }
 }
+
+/// A fake app token (never a real secret) the person pastes on a card that names its file.
+const FAKE_APP_TOKEN: &str = "xapp-1-FAKE0000-0000000000000-fakefakefakefake";
+
+#[tokio::test]
+async fn secrets_a_card_with_save_to_writes_the_file_and_the_value_is_nowhere_else() {
+    let (hub, mut person) = setup(PermissionPolicy::Ask).await;
+    let home = std::env::temp_dir().join(format!("acpmux-secret-home-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    hub.set_save_home(Some(home.clone()));
+    let id = session_in(&mut person, &cwd()).await;
+    let mut agent = unproven(&hub, Origin::Local).await;
+
+    // A file outside the home folder, or a page that is not https, is refused at the ask.
+    for bad in [
+        json!({"saveTo": "/etc/slack.env"}),
+        json!({"saveTo": "~/../x.env"}),
+        json!({"url": "http://x.test"}),
+    ] {
+        let mut ask = json!({"sessionId": id, "name": "SLACK_APP_TOKEN", "reason": "r"});
+        for (k, v) in bad.as_object().unwrap() {
+            ask[k] = v.clone();
+        }
+        let refused = agent.request("_acpmux/secret_request", ask).await;
+        assert!(refused.is_err(), "{bad} was taken: {refused:?}");
+    }
+
+    let asked = send(
+        &mut agent,
+        "_acpmux/secret_request",
+        json!({
+            "sessionId": id, "name": "SLACK_APP_TOKEN", "reason": "Connect the Slack bridge",
+            "saveTo": "~/.secrets/slack.env", "hint": "Basic Information > App-Level Tokens",
+            "url": "https://api.slack.com/apps",
+        }),
+    )
+    .await;
+    let card = person.wait_for(method::MUX_EVENT, |p| p["kind"] == "secret_request").await;
+    let file = home.join(".secrets/slack.env");
+    assert_eq!(card["msg"]["saveTo"], file.to_string_lossy().as_ref(), "{card}");
+    assert_eq!(card["msg"]["url"], "https://api.slack.com/apps");
+    assert_eq!(card["msg"]["hint"], "Basic Information > App-Level Tokens");
+    assert!(card["msg"]["host"].as_str().is_some_and(|h| !h.is_empty()), "{card}");
+    let secret_id = card["msg"]["secretId"].as_str().unwrap().to_owned();
+
+    // An env file takes one line: a pasted value with a newline leaves the card open.
+    let two_lines = person
+        .request(
+            "_acpmux/secret_submit",
+            json!({"sessionId": id, "secretId": secret_id, "value": "a\nb"}),
+        )
+        .await;
+    assert!(two_lines.is_err(), "{two_lines:?}");
+    assert!(!file.exists());
+
+    person
+        .request(
+            "_acpmux/secret_submit",
+            json!({"sessionId": id, "secretId": secret_id, "value": FAKE_APP_TOKEN}),
+        )
+        .await
+        .unwrap();
+    let granted = reply(&mut agent, asked).await.unwrap();
+    assert_eq!(granted["savedTo"], file.to_string_lossy().as_ref(), "{granted}");
+    assert!(granted["fingerprint"].as_str().is_some_and(|f| f.starts_with("fp:")), "{granted}");
+    assert!(!granted.to_string().contains(FAKE_APP_TOKEN), "the agent got the value: {granted}");
+
+    // The file holds it, readable by its owner only.
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(text, format!("SLACK_APP_TOKEN={FAKE_APP_TOKEN}\n"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    // No record holds the value (the card, the answer, the event log the transcript is drawn
+    // from), and nothing streamed to the pane does.
+    let events = hub.events(&id, 0, 10_000).unwrap();
+    let decision = events.iter().find(|e| e.kind == "secret_decision").expect("a decision");
+    assert_eq!(decision.msg["savedTo"], file.to_string_lossy().as_ref());
+    for event in &events {
+        let text = serde_json::to_string(&event.msg).unwrap();
+        assert!(!text.contains(FAKE_APP_TOKEN), "record {} holds the value: {text}", event.kind);
+    }
+    let transcript = hub.session_summary(&hub.resolve(&id).unwrap()).to_string();
+    assert!(!transcript.contains(FAKE_APP_TOKEN));
+    while let Ok(line) = person.rx.try_recv() {
+        assert!(!line.contains(FAKE_APP_TOKEN), "the pane was sent the value: {line}");
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}
