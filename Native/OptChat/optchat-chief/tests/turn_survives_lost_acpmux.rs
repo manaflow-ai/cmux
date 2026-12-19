@@ -1447,15 +1447,22 @@ fn a_missing_session_at_retirement_still_publishes_the_only_saved_draft() {
 
 #[test]
 fn an_owner_stop_reaches_an_adopted_command() {
-    stop_interrupted_turn(true);
+    stop_interrupted_turn(Some("running"));
 }
 
 #[test]
 fn an_owner_stop_before_reconnect_reaches_the_interrupted_command() {
-    stop_interrupted_turn(false);
+    stop_interrupted_turn(None);
 }
 
-fn stop_interrupted_turn(connected: bool) {
+#[test]
+fn an_owner_stop_on_the_first_stale_reconnect_still_reaches_the_command() {
+    for status in ["idle", "ready"] {
+        stop_interrupted_turn(Some(status));
+    }
+}
+
+fn stop_interrupted_turn(status: Option<&str>) {
     let mut h = Harness::new(cut_first_script());
     h.agents.hold(true);
     h.connect();
@@ -1474,7 +1481,12 @@ fn stop_interrupted_turn(connected: bool) {
         .unwrap()
         .session_status
         .insert(session.clone(), "running".into());
-    if connected {
+    if let Some(status) = status {
+        if status != "running" {
+            let mut a = h.agents.inner.lock().unwrap();
+            a.session_status.insert(session.clone(), status.into());
+            a.events_error = Some("journal unavailable".into());
+        }
         h.connect();
     }
     assert_eq!(h.brain.state().orphans.len(), 1);
@@ -1489,7 +1501,8 @@ fn stop_interrupted_turn(connected: bool) {
         "Stop left a watchdog retry"
     );
     h.brain.fire_reply_checks_at(u64::MAX / 2);
-    if !connected {
+    if status != Some("running") {
+        h.agents.inner.lock().unwrap().events_error = None;
         h.connect();
     }
     h.settle_posts();
@@ -2350,4 +2363,34 @@ fn a_stale_idle_ack_cannot_retire_committed_work_while_history_is_down() {
         assert_eq!(a.prompts.len(), 1, "{prefix} ignored after stale Idle");
         assert!(!a.ended.contains(&session));
     }
+}
+
+#[test]
+fn a_running_notice_retries_stop_while_a_journal_page_is_stalled() {
+    let (mut h, session) = queued_after_handoff("running", false, true);
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.delay_recovered_stop = true;
+        a.ignore_cancels = 1;
+        a.events_error = Some("events: waiting for an adoption page".into());
+    }
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    let before = h.agents.inner.lock().unwrap().cancels.len();
+    assert!(before > 0);
+    for _ in 0..4 {
+        let live = serde_json::from_value(json!({
+            "sessionId": session, "name":"turn", "harness":"claude", "cwd":"/", "status":"running"
+        }))
+        .unwrap();
+        h.brain.step(Input::from(AgentEvent::SessionChanged(live)));
+    }
+    let a = h.agents.inner.lock().unwrap();
+    assert_eq!(
+        a.cancels.len(),
+        before + 1,
+        "one fresh edge, one redelivery"
+    );
+    assert_eq!(a.prompts.len(), 1);
 }

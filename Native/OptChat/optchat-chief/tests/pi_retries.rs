@@ -59,6 +59,8 @@ fn resolved(exe: &str, actual: &str, events: Vec<Value>) -> (String, String) {
     let mut profiles = catalog();
     profiles["harnesses"]["personal-pi"] = json!({"kind":"acp","argv":[exe],"family":"pi"});
     profiles["harnesses"]["preferred"] = json!({"kind":"acp","argv":[actual],"family":"pi"});
+    profiles["harnesses"]["replacement"] = json!({"kind":"acp","argv":["pi-acp"],"family":"pi"});
+    profiles["harnesses"]["ordinary"] = json!({"kind":"acp","argv":["other"],"family":"pi"});
     h.agents.inner.lock().unwrap().catalog = Some(profiles);
     h.agents.inner.lock().unwrap().session_harness = Some("preferred".into());
     h.connect();
@@ -199,6 +201,61 @@ fn adopting_a_pi_retry_skips_progress_even_when_the_profile_changed_during_resta
                 usize::from(text)
             );
             assert!(h.chat.state(key).unwrap().is_none());
+        }
+    }
+}
+
+fn switched(to: &str) -> Vec<Value> {
+    let mut events =
+        vec![json!({"dir":"mux","kind":"failover","msg":{"from":"preferred","to":to}})];
+    events.extend(exhausted());
+    events
+}
+
+#[test]
+fn pi_retries_follow_an_auth_failover_in_either_direction() {
+    let (post, memory) = drive("other", switched("replacement"));
+    assert!(post.contains("Pi") && post.contains("no answer"), "{post}");
+    assert!(!memory.contains(START));
+    let (literal, memory) = drive("pi-acp", switched("ordinary"));
+    assert!(literal.contains(START) && memory.contains(END), "{literal}");
+}
+
+#[test]
+fn a_pi_failover_uses_the_original_profile_set_on_restart() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    for (to, initial) in [("replacement", false), ("ordinary", true)] {
+        for after in [0, 1, 2] {
+            let h = Harness::new(default_script());
+            let orphan = Orphan {
+                session: "recover".into(),
+                after,
+                owner_stopped: true,
+            };
+            let mut events = switched(to);
+            events.push(json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}));
+            h.agents.append_events(&orphan.session, events);
+            let mut writes = vec![(
+                "fold-pi/recover".into(),
+                Some(
+                    json!({
+                        "profiles":["replacement"],"initial":initial,
+                        "changes": if after==0 {json!([])} else {json!([[1,!initial]])}
+                    })
+                    .to_string(),
+                ),
+            )];
+            if after > 1 {
+                writes.push(("fold-reply/recover".into(), Some("1".into())));
+            }
+            h.chat.put_state(&writes).unwrap();
+            adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
+            let log = h.log();
+            assert_eq!(
+                log.iter().any(|(_, t)| t.contains(START)),
+                initial,
+                "{to}, {after}: {log:?}"
+            );
         }
     }
 }

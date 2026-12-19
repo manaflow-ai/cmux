@@ -67,3 +67,97 @@ fn is_start(text: &str) -> bool {
     let number = |s: &str| s.parse::<u32>().ok().filter(|n| n.to_string() == s);
     matches!((number(at),number(limit),number(wait)),(Some(at),Some(max),Some(_)) if at>0 && at<=max)
 }
+
+/// Profile names only, from the admission that actually started this
+/// turn. A failover can switch the adapter within one ACP session.
+/// Do not consult today's catalog when replaying yesterday's events.
+#[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
+pub(super) struct Routes {
+    profiles: std::collections::BTreeSet<String>,
+    initial: bool,
+    changes: Vec<(u64, bool)>,
+}
+
+impl Routes {
+    pub(super) fn new(catalog: &Value, executable: &str) -> Self {
+        let stock = |exe: &str| {
+            std::path::Path::new(exe)
+                .file_name()
+                .is_some_and(|n| n == "pi-acp")
+        };
+        let profiles = catalog["harnesses"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, row)| {
+                row.pointer("/argv/0")
+                    .and_then(Value::as_str)
+                    .filter(|exe| stock(exe))
+                    .map(|_| name.clone())
+            })
+            .collect();
+        Self {
+            profiles,
+            initial: stock(executable),
+            changes: Vec::new(),
+        }
+    }
+
+    pub(super) fn restore(value: &str) -> Result<Self, String> {
+        if value == "1" {
+            return Ok(Self {
+                initial: true,
+                ..Self::default()
+            });
+        }
+        serde_json::from_str(value).map_err(|_| "invalid Pi adapter history".into())
+    }
+
+    fn active(&self, at: u64) -> bool {
+        self.changes
+            .iter()
+            .rev()
+            .find(|(seq, _)| *seq <= at)
+            .map_or(self.initial, |(_, value)| *value)
+    }
+}
+
+impl super::TurnFold {
+    pub(crate) fn set_profiles(&mut self, catalog: &Value, executable: &str) {
+        self.routes = Routes::new(catalog, executable);
+        self.pi = self.routes.initial.then(Retry::default);
+    }
+
+    pub(crate) fn restore_profiles(&mut self, value: &str) -> Result<(), String> {
+        self.routes = Routes::restore(value)?;
+        self.pi = self.routes.active(self.last_seq).then(Retry::default);
+        Ok(())
+    }
+
+    pub(super) fn failover(&mut self, to: &str) {
+        let active = self.routes.profiles.contains(to);
+        if self
+            .routes
+            .changes
+            .last()
+            .is_none_or(|(seq, _)| *seq < self.last_seq)
+            && active != self.pi.is_some()
+        {
+            self.routes.changes.push((self.last_seq, active));
+        }
+        self.pi = self.routes.active(self.last_seq).then(Retry::default);
+    }
+
+    pub(crate) fn profile_revision(&self) -> u64 {
+        self.routes.changes.last().map_or(0, |(seq, _)| *seq)
+    }
+
+    pub(crate) fn profile_write(&self, session: &str) -> optchat_host::StateWrite {
+        let value = if self.routes.initial || !self.routes.profiles.is_empty() {
+            Some(serde_json::json!(&self.routes).to_string())
+        } else {
+            None
+        };
+        (crate::state::pi_key(session), value)
+    }
+}

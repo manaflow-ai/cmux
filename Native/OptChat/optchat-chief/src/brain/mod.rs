@@ -1356,6 +1356,8 @@ pub struct Brain {
     /// A confirmed idle session with a missing receipt gets an immediate
     /// adoption and a timed retry before it can wait for the next link.
     idle_misses: HashMap<String, u8>,
+    // One extra Stop on a fresh busy transition, never one per update.
+    stopped_busy: std::collections::HashSet<String>,
     /// Recheck a busy adopted turn on expiry, even without a status event.
     orphan_wait: Option<Instant>,
     /// A deadline-forced probe may span several dispatches.
@@ -1583,6 +1585,7 @@ impl Brain {
             counted_denials: HashSet::new(),
             connection_generation: 0,
             idle_misses: HashMap::new(),
+            stopped_busy: Default::default(),
             orphan_wait: None,
             force_orphan_read: false,
             orphan_retry: None,

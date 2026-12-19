@@ -415,10 +415,12 @@ impl Brain {
         // the interrupted main reply is a Stop target, never a child
         // or an older session left behind for cleanup.
         let target = self.adopted_turn.as_ref().or_else(|| {
-            if self.agents_up {
-                return None;
-            }
             self.state.orphans.iter().rev().find_map(|o| {
+                // The first summary can be stale while the journal is
+                // still pending. Only a retired receipt is cleanup-only.
+                if self.idle_misses.get(&o.session).is_some_and(|n| *n >= 2) {
+                    return None;
+                }
                 let here = self
                     .state
                     .orphan_conversations

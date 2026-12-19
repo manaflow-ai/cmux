@@ -704,13 +704,14 @@ pub fn run_with_drafts(
     let deadline = start.limit.map(|limit| Instant::now() + limit);
     // Claude only through acpmux's own Claude Code adapter: the profile is
     // found by kind and command, never by the name alone.
-    let admitted = match crate::harness_gate::admit_live(agents, &start.session.harness) {
-        Ok(admitted) => admitted,
-        Err(reason) => {
-            log(&format!("turn {}: {reason}", start.key));
-            return refused(trace, start, &reason);
-        }
-    };
+    let (admitted, catalog) =
+        match crate::harness_gate::admit_and_catalog(agents, &start.session.harness) {
+            Ok(admitted) => admitted,
+            Err(reason) => {
+                log(&format!("turn {}: {reason}", start.key));
+                return refused(trace, start, &reason);
+            }
+        };
     let spec = SessionSpec {
         harness: admitted.profile.clone(),
         ..start.session.clone()
@@ -847,12 +848,8 @@ pub fn run_with_drafts(
             return refused(trace, start, &reason);
         }
     };
-    let pi = std::path::Path::new(&admitted.argv0)
-        .file_name()
-        .is_some_and(|name| name == "pi-acp");
-    if pi {
-        fold.pi_adapter();
-    }
+    fold.set_profiles(&catalog, &admitted.argv0);
+    drop(catalog);
     // A Manual turn on a Claude harness runs under `ask` (brain/turns.rs, from
     // the brain's guess of the family): under any other policy acpmux would
     // allow every ask, so a session that turned out Claude is refused.
@@ -946,7 +943,7 @@ pub fn run_with_drafts(
     // The session is on record before it can act: a host that stops from
     // here on folds what it did at the next start, even if the brain never
     // saved the id (it hears of it through `progress`, later).
-    let adapter = vec![(crate::state::pi_key(&session), pi.then(|| "1".to_owned()))];
+    let adapter = vec![fold.profile_write(&session)];
     if append_folded(chat, &session, &[], after, adapter, log).is_err() {
         let _ = agents.end_session(&session);
         return TurnOutcome {

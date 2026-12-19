@@ -124,6 +124,7 @@ struct Stream {
 pub struct TurnFold {
     last_seq: u64,
     pi: Option<pi::Retry>,
+    routes: pi::Routes,
     /// Every model request seen, in order (Claude harnesses only).
     requests: Vec<Request>,
     /// Finished tool calls not yet taken by the trace.
@@ -265,10 +266,6 @@ impl TurnFold {
             .min()
     }
 
-    pub(crate) fn pi_adapter(&mut self) {
-        self.pi = Some(pi::Retry::default());
-    }
-
     pub(crate) fn retry_failure(&self) -> Option<String> {
         self.pi.as_ref().and_then(pi::Retry::failure)
     }
@@ -286,6 +283,7 @@ impl TurnFold {
         active: bool,
     ) {
         self.pi = prior.pi;
+        self.routes = prior.routes;
         if reply {
             self.talk = prior.talk;
             self.talk_message = prior.talk_message;
@@ -699,6 +697,11 @@ impl TurnFold {
             return out;
         }
         match (event.dir.as_str(), event.kind.as_str()) {
+            ("mux", "failover") => {
+                if let Some(to) = event.msg["to"].as_str() {
+                    self.failover(to);
+                }
+            }
             ("mux", "steer_read") => {
                 if event
                     .msg

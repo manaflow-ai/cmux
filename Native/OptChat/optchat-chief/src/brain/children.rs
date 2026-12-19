@@ -42,6 +42,7 @@ impl Brain {
                 }
                 self.agents_up = true;
                 self.idle_misses.clear();
+                self.stopped_busy.clear();
                 self.reap_closed_compactor_sessions(&sessions);
                 self.reap_idle_turn_sessions(&sessions);
                 self.reconcile_spawns(&sessions);
@@ -353,6 +354,24 @@ impl Brain {
             // The summary may be the only surviving signal of an ask.
             self.interrupt.wake_reader();
         }
+        // The session/cancel acknowledgement can predate a live child.
+        // A new busy notification while the first page is still pending
+        // must reach it now. Repeated activity cannot reset a slow read.
+        if !busy(session.status) {
+            self.stopped_busy.remove(&session.session_id);
+        } else if self.agents_up
+            && self
+                .state
+                .orphans
+                .iter()
+                .any(|o| o.owner_stopped && o.session == session.session_id)
+            && self.stopped_busy.insert(session.session_id.clone())
+        {
+            self.agents.rearm_recovery_stop(&session.session_id);
+            self.adopt_orphans(false);
+            self.maybe_start_turn();
+            return;
+        }
         // A previously idle receipt may have progressed (e.g. a
         // background turn started). Re-evaluate before accepting work.
         if self.idle_misses.remove(&session.session_id).is_some() {
@@ -598,6 +617,7 @@ impl Brain {
                     self.state.orphans.push(orphan);
                 }
                 Ok(crate::turn::Adoption::Done(cursor)) => {
+                    self.stopped_busy.remove(&orphan.session);
                     self.state.orphan_replies.remove(&orphan.session);
                     let conversation = self.state.orphan_conversations.remove(&orphan.session);
                     if let Some(cursor) = cursor {
@@ -648,7 +668,9 @@ impl Brain {
                     let idle = idle
                         || matches!(
                             stop_status,
-                            Some(SessionStatus::Idle | SessionStatus::Closed)
+                            Some(
+                                SessionStatus::Idle | SessionStatus::Ready | SessionStatus::Closed
+                            )
                         );
                     // An unavailable receipt on an idle daemon should
                     // not lock up Home or cause a perpetual polling loop.

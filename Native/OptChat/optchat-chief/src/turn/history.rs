@@ -10,6 +10,7 @@ use cmux_chief::acp::SessionStatus;
 
 #[derive(Clone, Copy)]
 pub(super) struct Pending {
+    profile_revision: u64,
     terminal: Option<u64>,
     active: Option<u64>,
     moved: Option<u64>,
@@ -21,6 +22,7 @@ pub(super) struct Pending {
 impl Pending {
     pub(super) fn of(fold: &TurnFold) -> Self {
         Self {
+            profile_revision: fold.profile_revision(),
             terminal: fold.terminal_after(),
             active: fold.active_after(),
             moved: fold.moved_after,
@@ -58,6 +60,7 @@ impl Pending {
             result => result,
         };
         Ok(Self {
+            profile_revision: 0,
             terminal: read(crate::state::terminal_key(session))?,
             active: read(crate::state::active_key(session))?,
             moved: read(crate::state::moved_key(session))?,
@@ -69,6 +72,9 @@ impl Pending {
 
     pub(super) fn changes(self, session: &str, fold: &TurnFold) -> Vec<optchat_host::StateWrite> {
         let mut writes = Vec::new();
+        if fold.profile_revision() > self.profile_revision {
+            writes.push(fold.profile_write(session));
+        }
         if self.moved.is_none()
             && let Some(after) = fold.moved_after
         {
@@ -528,12 +534,11 @@ fn fold_orphan(
         .chain(following.filter(|v| *v <= after))
         .min();
     let mut fold = TurnFold::after(replay.unwrap_or(after));
-    if chat
+    if let Some(value) = chat
         .state(&crate::state::pi_key(&orphan.session))
         .map_err(|e| e.to_string())?
-        .is_some()
     {
-        fold.pi_adapter();
+        fold.restore_profiles(&value)?;
     }
     let mut restoring = replay.is_some();
     let mut resume = |fold: &mut TurnFold| {
