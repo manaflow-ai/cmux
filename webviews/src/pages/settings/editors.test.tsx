@@ -21,6 +21,7 @@ const { PHASE1_CARDS, PHASE1_PAGES } = await import("./phase1Overhaul");
 const { shownCategories } = await import("./categories");
 const { DENSITY_CARD_ROWS } = await import("./density");
 const { BACKDROP_ROWS } = await import("./components/HostCards");
+const { WORKSPACE_ROW_FIELD_SET } = await import("./components/workspaceRowFields");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -206,6 +207,14 @@ describe("editors", () => {
         }
         if (row.key === "appearance.themeEdits" || row.key === "appearance.favoriteThemes") {
           if (page.container.querySelector(`[data-row-key="${row.key}"]`)) failures.push(`${row.key}: drawn as a row`);
+          continue;
+        }
+        // Sidebar > Workspaces renders its five metadata switches beside the live preview in WorkspaceRowPreview.
+        if (category.id === "sidebar" && WORKSPACE_ROW_FIELD_SET.has(row.key)) {
+          const toggle = page.container.querySelector(
+            `[data-workspace-row-preview] [data-row-key="${row.key}"] [role="switch"]`,
+          );
+          if (!toggle) failures.push(`${row.key}: missing workspace row preview switch`);
           continue;
         }
         const element = page.container.querySelector(`[data-row-key="${row.key}"] .row-control`);
