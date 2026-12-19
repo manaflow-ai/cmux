@@ -17,17 +17,15 @@ visible result for an unentitled process on this Mac:
   `com.apple.videoconference.allow-conferencing` (devicectl carries it); it is AMFI-restricted, so an ad-hoc or
   Developer ID binary that claims it is killed at launch (exit 137). Camera and audio-input entitlements do not
   satisfy it. After 30 s the phone gives up with `AVC video stream RTCP timeout` (CoreDeviceError 9015).
-- **Input: accepted, no visible effect yet.** `getImplementation` returns `IndigoHIDDigitizer` and
-  `UniversalHIDButton`; every touch, swipe and Home send returns success, and a small gray dot (a touch/pointer
-  indicator) appears on the phone after the first send, but Home and a swipe up from the bottom edge did not leave
-  the foreground app, also while a `devicectl` screen recording was running. The phone was showing a system
-  local-network permission alert over a cmux dev app the whole time, which the probe was not allowed to dismiss; a
-  system alert (or the "system shell policy" that `UniversalHIDService`'s
-  `routeEventsIgnoringSystemShellPolicy` descriptor flag exists to bypass) is the most likely reason. Not settled.
+- **Input: works.** Tap, Home, drag (Home Screen paging) and keyboard typing all land through the plain
+  capability path (`IndigoHIDDigitizer`, `UniversalHIDButton`, `HIDKeyboard`), over the network, no cable, no
+  entitlement (round 2 results below). The round 1 "no effect" had two causes: a system local-network permission
+  alert covering the screen (it swallows input), and the swipe starting on the AssistiveTouch floating button, which
+  the drag moved instead of paging. A swipe up from the bottom edge with `edge: .none` does not trigger the Home
+  gesture; it needs `edge: .bottom` (the shim hardcodes `.none` today) or the Home button.
 
-So the core question is answered **partly**: the Swift ABI, version skew and setup detection are solved and shippable;
-live video for a non-Apple process needs a different receive path (below); input needs one more run on a clean Home
-Screen and, if still ignored, the UniversalHID service path. Bitrig (v0.36.0, no private entitlements) evidently
+So the core question is answered for input (shippable through the plain capability path) and not for video: live
+video for a non-Apple process needs a different receive path (below). Bitrig (v0.36.0, no private entitlements) evidently
 gets past both, through the low-level path described under (a) and the UniversalHID service under (b).
 
 ### Results (16 Plus, iOS 27.2, over the network: `transportType: localNetwork`, no cable plugged in)
@@ -38,10 +36,32 @@ gets past both, through the low-level path described under (a) and the Universal
 | `iu_cd_list` (`DeviceManager.awaitFullInitialization`, 6 devices) | ok, 220-270 ms |
 | `iu_cd_open` (find + `connect()`, tunnel up) | ok, 160-310 ms |
 | `makeVideoStream(.receiveMirroredPrimary)` + `activate()` | negotiation ok, phone `startMediaStream` ok (1296x2800, HEVC, TCP over the tunnel); `avconferenced` refuses receive (entitlement); no first frame; 30 s RTCP timeout |
-| Digitizer (`IndigoHIDDigitizer`) touch start / move / end | all ok; first send 220 ms (includes `getImplementation`), moves 21-77 ms; no visible effect |
-| Button (`UniversalHIDButton`) Home down / up (0x0C/0x40) | ok, down 170-330 ms (includes `getImplementation`), up ~30 ms; no visible effect (3 tries, one during a recording) |
+| Digitizer (`IndigoHIDDigitizer`) touch start / move / end | all ok; first send 220 ms (includes `getImplementation`), moves 21-77 ms; round 1 no visible effect (alert up), round 2 lands |
+| Button (`UniversalHIDButton`) Home down / up (0x0C/0x40) | ok, down 170-330 ms (includes `getImplementation`), up ~30 ms; round 1 no visible effect (alert up), round 2 lands |
 | `devicectl device capture screenshot` (public fallback) | 1.0 s per 1290x2796 PNG |
 | `devicectl device capture screenrecording --duration 9` | h264 1290x2796, 430 frames in 9.46 s (~45 fps), starts ~1.2 s after launch, file only |
+
+### Input round 2 (16 Plus, network, alert answered by the person, 2026-12-19)
+
+Each action is one probe run (`demo UDID DIR action ...`, open 147-172 ms first); a `devicectl` screenshot before and
+after. Times are the shim call's own duration (the call returns once CoreDeviceService has sent it); the first send
+of each kind includes `getImplementation`.
+
+| Action | Result | Send times | Screenshots (`/tmp/iu-coredevice/`) |
+| --- | --- | --- | --- |
+| Home (consumer 0x0C/0x40) from a foreground app | pass: Home Screen shown | down 246 ms, up 29 ms | `r3-0-before-home.png` -> `r3-1-after-home.png` |
+| Tap (0.502, 0.827), Home Screen Search pill | pass: Search opens, keyboard up | down 178 ms, up 39 ms | `r3-5-before-tap.png` -> `r3-6-after-tap.png` |
+| Tap Notes back arrow, then compose | pass: note list, then a new empty note | 4/4 calls ok | `r3-7-notes.png` -> `r3-8-list.png` -> `r3-9-before-type.png` |
+| Keys `h` (0x0B), `i` (0x0C) | pass: "hi" in the new note | down 154-203 ms, up 69-71 ms | `r3-9-before-type.png` -> `r3-10-after-type.png` |
+| Drag 0.15->0.85 (8 moves, 160 ms, also 40 ms and 1200 ms) | pass: Home Screen pages | down 117-229 ms, moves 21-45 ms, up 36-63 ms | `r3-12-swipe1200.png`, `r3-12-swipe40.png` |
+| Drag 0.85->0.15 | pass once the start point is clear of AssistiveTouch | down 259 ms, up 63 ms | `r3-15-before-swipe.png` -> `r3-16-after-swipe.png` |
+| Drag 0.85->0.15 starting on the AssistiveTouch button | moves the button, no paging | | `r3-2-before-swipe.png` -> `r3-3-after-swipe.png` |
+| Swipe up from (0.5, 0.992), `edge: .none` | fail: no Home gesture | down 195 ms, up 62 ms | `r3-10-after-type.png` -> `r3-11-after-swipeup.png` |
+
+Tap-to-visible was not measured precisely (the screenshot path takes about 1 s); every change was visible in the
+first screenshot after the call. The UniversalHID service path was not needed. Follow-ups for the shim: pass
+`edge` through `iu_cd_touch`, and keep one open session per phone so the 120-260 ms first-send cost is paid once.
+Note: the "hi" note stays in Notes (nothing was deleted).
 
 Network: every row above ran with the phone reachable only over the local network (paired, no cable), so the tunnel,
 HID calls and stream negotiation all work wirelessly. A cable run was not made (nothing was plugged or unplugged).
