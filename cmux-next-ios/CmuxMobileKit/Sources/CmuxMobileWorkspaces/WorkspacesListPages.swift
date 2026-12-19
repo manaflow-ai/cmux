@@ -20,6 +20,8 @@ public struct WorkspacesListPages: Equatable, Sendable {
     /// A stress bench run asked for every workspace at once (`PerfTools.Load.wholeList`): never
     /// stored, so an app that ends mid-run comes back paged.
     @MainActor public static var benchShowsAll = false
+    /// A window of pages that holds every workspace (a drag shows the whole list: any row can be reached).
+    public static let wholeListPages = 1_000_000 / size
 
     /// Workspaces before the window still to pass over.
     public private(set) var skip: Int

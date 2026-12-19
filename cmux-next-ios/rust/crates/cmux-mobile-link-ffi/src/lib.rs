@@ -22,6 +22,7 @@ mod close_landing;
 mod link_side;
 mod personal_rows;
 mod repair_notes;
+mod row_drop;
 mod send_outbox;
 mod sidebar_doc;
 mod terminal_chat;
@@ -35,6 +36,7 @@ pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover
 pub use close_landing::{ClosedTabPlace, close_landing_tab};
 pub use link_side::{LinkOpenSide, link_open_side};
 pub use personal_rows::{PersonalRowsFollower, PersonalRowsStep, personal_rows_follower};
+pub use row_drop::{RowDropOverlay, RowDropPlan, overlay_row_drops, plan_row_drop};
 pub use send_outbox::{
     OutboxChange, OutboxPlan, OutboxRow, SendFailure, SendFailureKind, SendOutbox, WAIT_LIMIT_MS,
 };

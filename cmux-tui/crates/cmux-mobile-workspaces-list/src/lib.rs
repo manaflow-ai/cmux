@@ -18,6 +18,7 @@
 //! - [`value`]: a row's value and its disk form.
 //! - [`doc_follow`]: one Mac's sidebar document kept current by its changed rows, for the list
 //!   the app draws in Swift today.
+//! - [`row_drop`]: a row dropped in the list: the Mac's target, ops and the document after.
 //! - [`personal_follow`]: one Mac's `list-personal` reply kept current by the change sets on
 //!   `personal-changed`.
 
@@ -28,6 +29,7 @@ pub mod frames;
 pub mod order;
 pub mod personal_follow;
 pub mod plan;
+pub mod row_drop;
 pub mod store;
 pub mod value;
 
