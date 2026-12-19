@@ -1,0 +1,98 @@
+// One change, one motion (Leo, 2026-12-12: "adding and removing attachments need to get the memo that the
+// layout moves as one, not multiple motions. get the motion working as a unit, and look for how we can fix
+// these entire classes of bugs").
+//
+// The undeclared-move judge (motionJudge.ts) asks whether a box may move at all. This asks how it moved:
+// a box that a change moves goes one way, without stopping, and comes to rest once. Two shapes break that,
+// and both read as several motions for one change:
+// - a reversal: the box goes one way and then comes back (the transcript's rows rose with the composer's
+//   growth and then glided back down, because the room under the turn took the growth instead);
+// - a restart: the box stops, holds still for a frame or more, and moves on the same way (the composer's
+//   box grew, then the controls row followed in a second step).
+// Pure, so a browser test, the gallery and the dev-build audit judge the same way. The tracks are where
+// each box was drawn on each painted frame (its top, or any one coordinate), in frame order.
+
+/** A coordinate change under this is no move (subpixel rounding, one device pixel at 2x). */
+export const ONE_MOTION_SLACK_PX = 0.5;
+/** Still frames that end a burst: a change's next motion after this many is another change's. */
+export const ONE_MOTION_QUIET_FRAMES = 4;
+
+export type SplitKind = "reversal" | "restart";
+
+export type SplitMotion = {
+  /** The box's track name. */
+  label: string;
+  kind: SplitKind;
+  /** The frame the second motion starts in. */
+  frame: number;
+  /** How far the first motion went, and the second (signed px). */
+  first: number;
+  second: number;
+};
+
+/** The burst-level verdict: how many tracks split a motion, and the first split of each. */
+export type OneMotionVerdict = { split: number; splits: SplitMotion[] };
+
+const round = (value: number) => Math.round(value * 10) / 10;
+
+/**
+ * Splits in one track. A burst is a run of frames in which the box moves, ending after
+ * `quiet` still frames. Inside a burst, each move that turns back against the burst's way past `slack`,
+ * or starts again after a still frame, is a split. A restart after a stop shorter than `quiet` is a split
+ * too: the eye sees the stop.
+ */
+export function splitsOf(
+  label: string,
+  track: readonly number[],
+  slack = ONE_MOTION_SLACK_PX,
+  quiet = ONE_MOTION_QUIET_FRAMES,
+): SplitMotion[] {
+  const splits: SplitMotion[] = [];
+  let way = 0; // the burst's way: -1, 0 (no burst), 1
+  let went = 0; // how far the current motion went
+  let still = quiet; // still frames since the last move
+  let anchor = track[0];
+  for (let frame = 1; frame < track.length; frame++) {
+    const now = track[frame];
+    const was = track[frame - 1];
+    if (now === undefined || was === undefined || anchor === undefined) {
+      way = 0;
+      still = quiet;
+      anchor = now;
+      continue;
+    }
+    const step = now - was;
+    if (Math.abs(step) <= slack) {
+      still += 1;
+      if (still >= quiet) way = 0;
+      continue;
+    }
+    const sign = Math.sign(step);
+    if (way === 0) {
+      way = sign;
+      went = step;
+    } else if (sign !== way) {
+      splits.push({ label, kind: "reversal", frame, first: round(went), second: round(step) });
+      way = sign;
+      went = step;
+    } else if (still > 0) {
+      splits.push({ label, kind: "restart", frame, first: round(went), second: round(step) });
+      went = step;
+    } else went += step;
+    still = 0;
+  }
+  return splits;
+}
+
+/** Judges every track: `tracks` maps a box's name to where it was drawn on each frame. */
+export function judgeOneMotion(tracks: ReadonlyMap<string, readonly number[]>): OneMotionVerdict {
+  const splits: SplitMotion[] = [];
+  let split = 0;
+  for (const [label, track] of tracks) {
+    const found = splitsOf(label, track);
+    if (found.length === 0) continue;
+    split += 1;
+    splits.push(found[0]!);
+  }
+  return { split, splits };
+}
