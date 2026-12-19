@@ -24,6 +24,7 @@ pub mod build_defaults;
 pub mod chrome_theme;
 pub mod controller;
 pub mod custom;
+pub mod dev_knobs;
 pub mod effective;
 pub mod fields;
 pub mod home_table;
@@ -66,6 +67,7 @@ const AREAS: &[AreaCall] = &[
     chrome_theme::call,
     controller::call,
     custom::call,
+    dev_knobs::call,
     effective::call,
     fields::call,
     home_table::call,

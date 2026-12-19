@@ -24,6 +24,7 @@ mod agent_transfer_state;
 pub mod agent_view;
 pub mod agy_model;
 mod apps;
+pub mod dev_faults_gate;
 pub mod packed_catalogs;
 pub mod route_table;
 /// Daemon primitives; the cmux-tui-util crate, re-exported at the old paths.
