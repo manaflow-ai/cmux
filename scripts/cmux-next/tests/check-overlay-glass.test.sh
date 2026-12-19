@@ -482,4 +482,13 @@ assert "veilTint" in (bad.stdout + bad.stderr), f"expected veilTint error: {bad.
 PY
 rm -rf "$roles_tmp"
 
+# Regression: unqualified makeMenuPanel(...) (no "Glass." prefix) with NSHostingView must still trigger [menu-hosting].
+expect_fail unqualified-menu-hosting menu-hosting 'extension Glass {
+    func buildMenu() {
+        let panel = makeMenuPanel(content: NSView())
+        let host = NSHostingView(rootView: EmptyView())
+        _ = (panel, host)
+    }
+}'
+
 echo "check-overlay-glass.test: ok"
