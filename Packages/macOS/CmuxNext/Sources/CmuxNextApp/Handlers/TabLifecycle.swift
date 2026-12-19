@@ -27,7 +27,7 @@ enum TabLifecycle {
         var invocation = invocation; invocation.opensTerminal = true // a terminal wherever the run goes: no split or column it reaches opens the New Tab page
         if fillsEmptyWorkspace(ctx, invocation, page: false) { return } // an empty workspace (an old one, its terminals lost) gets one, never a refusal
         let cwd = invocation["cwd"]?.stringValue; guard let focused = ctx.daemonPane(invocation), !CloudChatFocus.openOnCloud(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services) else { return }
-        // `--keep`: the terminal outlives its tab (a background terminal made on purpose).
+        if WorkspaceCreationAction.refuseDuringRedial(ctx.services, machine: ctx.services.daemon(for: focused).machineID) { return }
         let keep = invocation["keep"]?.boolValue == true ? true : nil
         let opensWorkspace = NewTerminalWorkspaceSetting.resolves(
             setting: ctx.services.settings?.snapshot.newTerminalOpensWorkspace ?? NewTerminalWorkspaceSetting.fallback,
@@ -79,7 +79,7 @@ enum TabLifecycle {
         // Home's dock that no window shows opens nothing in itself either: the tab moves beside it, the focus kept; a dock taking no tab: a column right of it (as above).
         let beside = HomeDockOpens.opensBeside(pane, services: ctx.services), width = ctx.services.newColumnWidth(nextTo: pane)
         let closed = store.pinnedDock(holding: pane.handle)?.takesTabs == false
-        ctx.send("new-tab") { connection in
+        daemon.send("new-tab", checkingConnection: { daemon.creationConnection != nil }) { connection in
             let target = try await store.daemonTarget(handle)
             if closed { _ = try await connection.newColumn(beside: target, left: false, width: width, options: options); return }
             let created = try await connection.newTab(in: target, options: options)
@@ -91,7 +91,7 @@ enum TabLifecycle {
     /// shared first-tab owner (awaiting callers see the pane mount), the New Tab page when `page` and its daemon hosts it, else a terminal.
     static func fillsEmptyWorkspace(_ ctx: AppActionContext, _ invocation: ActionInvocation, page: Bool) -> Bool {
         guard ctx.services.windows.active?.focusedPane == nil, invocation.target == nil, !ctx.namesPane(invocation), let workspace = ctx.scope(invocation).workspace,
-              !workspace.isAnyHome, workspace.screens.allSatisfy(\.panes.isEmpty), let key = workspace.key, let daemon = ctx.services.machines.daemon(forWorkspace: workspace.id), let connection = daemon.connection else { return false }
+              !workspace.isAnyHome, workspace.screens.allSatisfy(\.panes.isEmpty), let key = workspace.key, let daemon = ctx.services.machines.daemon(forWorkspace: workspace.id), let connection = daemon.creationConnection else { return false }
         let repair = ctx.services.machines.emptyWorkspaceRepair(daemon.machineID, local: ctx.services.emptyWorkspaces), services = ctx.services, cwd = invocation["cwd"]?.stringValue
         guard repair.states[key] == nil else { return true } // its first tab is in flight
         let page = page && services.agentTabs.opensFirstPage(on: daemon)
@@ -124,9 +124,9 @@ enum TabLifecycle {
             if !named, !fillsEmptyWorkspace(ctx, invocation, page: invocation.origin == .user && followsSetting) { ctx.registry.refuse(MiscHandlerStrings.noPane) }
             return
         }
+        if WorkspaceCreationAction.refuseDuringRedial(ctx.services, machine: ctx.services.daemon(for: pane).machineID) { return }
         let controller = ctx.services.paneController(for: pane)
-        // The targeted tab (CLI `--tab`), else the pane's selected tab (an
-        // empty pane has none and gets a terminal; never a refusal).
+        // The targeted tab (CLI `--tab`), else the pane's selected tab.
         let selectedID = invocation.target?.kind == .tab ? invocation.target?.id
             : controller.flatMap(current)
             ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex].id : nil)

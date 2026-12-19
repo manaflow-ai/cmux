@@ -7,6 +7,7 @@ import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextRemote
 import CmuxNextServer
+import CmuxNextSidebarActions
 @testable import CmuxNextSidebar
 import Foundation
 import Testing
@@ -91,11 +92,21 @@ struct SidebarPendingHostCreationTests {
         defer { design.sidebarSections = saved }
         try #require(host.daemon.isLive)
         host.linkStatus = .reconnecting
+        #expect(host.daemon.creationConnection == nil)
+        #expect(services.daemon.creationConnection != nil)
         let row = try #require(MachineSectionRow.rows(services.machines, health: services.machineHealth).first { $0.id == host.machineID })
         #expect(!row.isConnected)
         #expect(row.isConnecting)
         for style in [SidebarPlusStyle.compact, .full] {
             design.sidebarSections.plus = style
+            let menu = services.registry.sidebarCreateMenu(icons: style == .full)
+            try #require(menu.numberOfItems > 0)
+            let queued = services.registry.capturingWork {
+                let menuReason = services.registry.capturingRefusal { menu.performActionForItem(at: 0) }
+                #expect(menuReason == WorkspaceVerbStrings.machineNotConnected)
+            }
+            #expect(queued.isEmpty)
+            #expect(window.state.workspaceID == selected)
             for action: ActionID in ["newTab", "newTab.default"] {
                 let work = services.registry.capturingWork {
                     let reason = services.registry.capturingRefusal {
@@ -107,9 +118,39 @@ struct SidebarPendingHostCreationTests {
                 #expect(window.state.workspaceID == selected)
             }
         }
+        let target = ActionInvocation(arguments: ["machine": .string(host.machineID)], origin: .cli)
+        let reason = services.registry.capturingRefusal {
+            _ = services.registry.perform("workspace.newOnMachine", invocation: target)
+        }
+        #expect(reason == WorkspaceVerbStrings.machineNotConnected)
+        #expect(SidebarBridge.sshStatus(host, compatibility: nil) == .reconnecting)
+        #expect(!services.agentTabs.reachable(host.daemon))
         host.linkStatus = .connected
+        #expect(host.daemon.creationConnection === host.daemon.connection)
         let recovered = try #require(MachineSectionRow.rows(services.machines, health: services.machineHealth).first { $0.id == host.machineID })
         #expect(recovered.isConnected)
         #expect(!recovered.isConnecting)
+    }
+
+    @Test func missingRemoteReferenceConsumesCreationWithoutLocalFallback() async throws {
+        try await PasswordManagerRouteTests.withApp { services, connection in
+            let store = services.daemon.store
+            let created = try await connection.state.createWorkspace(name: "Mixed", ephemeral: false, terminal: true, focus: false)
+            try await PasswordManagerRouteTests.until({
+                store.workspaces.first { $0.resourceID == created.workspaceID }?.screens.first?.panes.first != nil
+            })
+            let pane = try #require(store.workspaces.first { $0.resourceID == created.workspaceID }?.screens.first?.panes.first)
+            let ref = RemoteTerminalRef(sessionID: UUID().uuidString.lowercased(), terminalID: TerminalID.generate(), sessionName: "missing")
+            let surface = try await connection.newRemoteTerminalTab(ref, in: pane.handle).surface
+            try await PasswordManagerRouteTests.until({ store.tab(surface: surface)?.kind == .remoteTerminal })
+            let tab = try #require(store.tab(surface: surface))
+            let oldTabs = pane.tabs.map(\.id)
+            let reason = services.registry.capturingRefusal {
+                let consumed = services.remoteTerminals.openTerminal(besides: tab, in: pane, home: services.daemon, cwd: nil)
+                #expect(consumed)
+            }
+            #expect(reason == WorkspaceVerbStrings.machineNotConnected)
+            #expect(pane.tabs.map(\.id) == oldTabs)
+        }
     }
 }

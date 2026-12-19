@@ -87,7 +87,7 @@ enum PaneHandlers {
         // The pane's own daemon: a CLI run can target a pane of a machine
         // other than the active window's.
         let daemon = ctx.services.daemon(for: pane)
-        guard daemon.connection != nil else { return ctx.refuse(MiscHandlerStrings.daemonOffline) }
+        guard daemon.creationConnection != nil else { return ctx.refuse(MiscHandlerStrings.daemonOffline) }
         let content = controller?.workspace
         let handle = pane.handle
         let workspace = ctx.services.workspaceKey(of: pane)

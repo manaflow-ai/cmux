@@ -202,7 +202,7 @@ enum WorkspaceGroupHandlers {
         } else {
             daemon = GroupSpawnHost(memberHomes: homes, local: local).host
         }
-        guard daemon === local || daemon.connection != nil else {
+        guard daemon === local || daemon.creationConnection != nil else {
             throw ActionFailure.invalidTarget(WorkspaceVerbStrings.machineNotConnected)
         }
         var spawn = WorkspaceSpawn()

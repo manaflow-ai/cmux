@@ -128,6 +128,7 @@ extension WorkspaceContentController {
     /// the store, and `applyCurrent` lays it out and mounts it before the key's frame.
     private func createInKeysTurn(_ label: String, provisional: ProvisionalPane,
                                   _ intend: () -> @MainActor () async throws -> SurfaceCreated) {
+        if daemon.carrierRedialing() { return services.registry.refuse(WorkspaceVerbStrings.machineNotConnected) }
         let intent = beginFocusIntent()
         focus.expect(.tab(provisional.tabID), generation: intent)
         let window = layoutView.window
@@ -167,7 +168,7 @@ extension WorkspaceContentController {
     /// `then` runs after it succeeded (a split's sizing).
     private func spawnPane(_ label: String, then: (@MainActor () -> Void)? = nil,
                            _ body: @escaping @Sendable (isolated DaemonConnection) async throws -> SurfaceCreated) {
-        guard let connection = daemon.connection else { return }
+        guard let connection = daemon.creationConnection else { return }
         let intent = beginFocusIntent()
         // [services, state]: the task pins this controller's owners until it ends (cx-6so P1b).
         Task { [services, state] in

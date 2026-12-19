@@ -87,6 +87,7 @@ final class SSHMachineSession {
         let (statuses, continuation) = AsyncStream.makeStream(of: SSHConnectionMachine.Status.self, bufferingPolicy: .bufferingNewest(8))
         link = SSHMachineLink(host: host, binary: binary, paths: paths, environment: environment) { continuation.yield($0) }
         emptyWorkspaces = EmptyWorkspaceRepair(daemon: daemon)
+        daemon.carrierRedialing = { [weak self] in self?.isRedialing ?? true }
         statusTask = Task { [weak self] in
             for await status in statuses { self?.linkStatusChanged(status) }
         }

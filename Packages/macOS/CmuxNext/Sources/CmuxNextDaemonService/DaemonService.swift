@@ -56,6 +56,8 @@ public final class DaemonService {
     /// (the app starts it for `machines.local`; CMUX-570).
     @ObservationIgnored public private(set) lazy var languagePacks = LanguagePackService(daemon: self)
     public private(set) var connection: DaemonConnection?
+    /// The SSH owner supplies live carrier status independently of the local socket.
+    @ObservationIgnored public var carrierRedialing: @MainActor () -> Bool = { false }
     /// The local daemon's socket before its first connection: the one the last launch used
     /// (`DaemonSocketMemory`, already checked to be this HOME's owner folder), nil when none was kept. The
     /// iPhone host starts on it while the daemon still starts or restores (T16, the cold Mac app), and
@@ -515,15 +517,6 @@ public final class DaemonService {
         Task {
             await connection.refillRetryBudget()
             wake.fire()
-        }
-    }
-
-    /// The failures that only an explicit reconnect retries for a link-following service: an
-    /// incompatible daemon answers the same until someone updates it.
-    nonisolated static func needsExplicitReconnect(_ failure: DaemonError?) -> Bool {
-        switch failure {
-        case .unsupportedProtocol?, .appTooOld?, .missingCapabilities?: true
-        default: false
         }
     }
 

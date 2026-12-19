@@ -214,7 +214,7 @@ final class BrowserTabService {
     /// (`BrowserTabRoute`), else the caller's capability refusal.
     func refusal(in pane: PaneModel) -> String? {
         let daemon = daemonForPane(pane)
-        guard !daemon.isLocal, daemon.connection == nil else { return nil }
+        guard !daemon.isLocal, daemon.creationConnection == nil else { return nil }
         return RemoteStrings.browserMachineNotConnected(machineName(daemon))
     }
 

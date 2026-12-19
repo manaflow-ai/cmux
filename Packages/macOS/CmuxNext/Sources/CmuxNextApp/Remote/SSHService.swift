@@ -152,13 +152,14 @@ final class SSHService {
     /// Connects to `destination` (or reconnects the saved machine it names); `byPerson` as ``reconnect(_:byPerson:)``.
     @discardableResult
     func connect(destination text: String, session name: String?, binary: String? = nil, stateDir: String? = nil,
-                 offerInstall: Bool, byPerson: Bool = true) throws -> SSHMachineSession {
+                 offerInstall: Bool, byPerson: Bool = true, newWorkspace: Bool = false) throws -> SSHMachineSession {
         if let reason = unavailableReason { throw ActionFailure(message: reason) }
         let destination: SSHDestination
         do { destination = try SSHDestination(parsing: text) } catch { throw ActionFailure(message: RemoteStrings.invalidDestination(text, error)) }
         // SSH… with only a destination names the machine, not a new entry: a machine already in
         // the list for the same host, user and port is reused, never added twice (cx-k21v).
         if nonEmpty(name) == nil, nonEmpty(binary) == nil, nonEmpty(stateDir) == nil, let saved = existing(destination) {
+            if newWorkspace, saved.isRedialing { throw ActionFailure(message: RemoteStrings.notConnected(saved.host.label)) }
             saved.autoConnect = true
             rememberHost(saved)
             saved.offersInstall = offerInstall
@@ -175,6 +176,9 @@ final class SSHService {
                                remoteStateDir: nonEmpty(stateDir))
         } catch {
             throw ActionFailure(message: RemoteStrings.invalidPath((error as? SSHHost.Invalid)?.field == "remote_state_dir" ? stateDir ?? "" : binary ?? ""))
+        }
+        if newWorkspace, let saved = machines.sshSession(host.machineID), saved.isRedialing {
+            throw ActionFailure(message: RemoteStrings.notConnected(saved.host.label))
         }
         forgotten.remove(host.machineID)
         peerForgets.connected(host.machineID)

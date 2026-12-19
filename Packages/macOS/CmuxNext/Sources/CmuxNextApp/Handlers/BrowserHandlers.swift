@@ -163,7 +163,7 @@ enum BrowserHandlers {
         if PaneBrowserTabOpener(controller: pane).opensInSplit { _ = pane.newBrowserTab(url: url, profile: profile, split: BrowserTabSplitRequest(direction: direction) { _ in }); return .done } // as a link to the right
         // The split goes to the pane's own machine (cx-2cob); `refusal` named a disconnected one.
         let daemon = context.services.daemon(for: model)
-        let connection = try daemon.isLocal ? context.requireConnection() : daemon.connection ?? context.requireConnection()
+        guard let connection = daemon.creationConnection else { throw ActionFailure(message: MiscHandlerStrings.daemonOffline) }
         // The default engine (never refused: no engine is requested).
         guard case .open(let choice) = browserTabs.resolve(requested: nil, url: url) else { return .done }
         let intent = pane.workspace?.beginFocusIntent()

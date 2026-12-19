@@ -73,7 +73,7 @@ struct PaneBrowserTabOpener {
         let onMachine = MachineBrowserRecord.matches(url)
         let requested = onMachine ? nil : requested ?? (child == nil && inherited == nil ? url.flatMap(FilePageOpener.tabEngine(for:)) : nil)
         let browserTabs = services.cache.browserTabs
-        let route = BrowserTabRoute(isLocal: daemon.isLocal, connected: daemon.connection != nil,
+        let route = BrowserTabRoute(isLocal: daemon.isLocal, connected: daemon.creationConnection != nil,
                                     servesTabs: browserTabs.isAvailable(in: controller.pane))
         // Another machine that is not connected says so (cx-2cob).
         if route == .refuseNotConnected {
@@ -204,7 +204,7 @@ extension PaneBrowserTabOpener {
     var opensBesideDockInSplit: Bool { splits && controller.daemon.supports(DaemonCapability.pinnedDockAlone.rawValue) && controller.daemon.store.isLonePinnedDock(controller.pane.handle) }
     private var splits: Bool {
         let daemon = controller.daemon, tabs = controller.services.cache.browserTabs, pane = controller.pane
-        let route = BrowserTabRoute(isLocal: daemon.isLocal, connected: daemon.connection != nil, servesTabs: tabs.isAvailable(in: pane))
+        let route = BrowserTabRoute(isLocal: daemon.isLocal, connected: daemon.creationConnection != nil, servesTabs: tabs.isAvailable(in: pane))
         // Not incognito: its record holds about:blank until the reply registers the URL, so a pane arriving first mounts a blank page.
         return route == .daemon && BrowserTabSplitCommand.isServed(by: daemon) && ActionRunScope.viewChangeAllowed() && !tabs.isIncognitoPane(pane)
     }
@@ -243,7 +243,7 @@ extension PaneBrowserTabOpener {
     /// A person's browser tab of this Mac's daemon in a normal window (foreground or background, with or without an adopted page or opener slot).
     private func standInApplies(opener: SurfaceID?, placementOwner: Bool) -> Bool {
         (opener.map { !ProvisionalTab.isProvisional(surface: $0) } ?? true) && !placementOwner && controller.daemon.isLocal
-            && controller.daemon.connection != nil && ActionRunScope.viewChangeAllowed() && !controller.services.cache.browserTabs.isIncognitoPane(controller.pane)
+            && controller.daemon.creationConnection != nil && ActionRunScope.viewChangeAllowed() && !controller.services.cache.browserTabs.isIncognitoPane(controller.pane)
     }
 
     /// Shows a browser tab in the input's frame (PL-cef-tab), in its Chrome opener slot when opened from a page,

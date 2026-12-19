@@ -80,7 +80,7 @@ enum RemoteHandlers {
         bindPortActions(into: registry, context: context, reason: hasMachine)
         CloudHandlers.bind("remote.newWorkspace", registry, reason: hasMachine) { invocation in
             let session = try machine(invocation, context)
-            guard session.daemon.connection != nil else { throw ActionFailure(message: RemoteStrings.notConnected(session.host.label)) }
+            guard session.daemon.creationConnection != nil else { throw ActionFailure(message: RemoteStrings.notConnected(session.host.label)) }
             let work: ActionWork = Task {
                 let id: String
                 do {
@@ -197,7 +197,7 @@ enum RemoteHandlers {
         session.connectPresentationTask = Task { @MainActor in
             defer { recovery.stop() }
             for await (loaded, status, failure, attemptID, hasWindow) in ObservationStream({
-                (daemon.store.isLoaded && daemon.connection != nil, session.linkStatus, session.daemonFailure,
+                (daemon.store.isLoaded && daemon.creationConnection != nil, session.linkStatus, session.daemonFailure,
                  session.connectionAttemptID, context.services.windows.active?.window != nil)
             }) {
                 guard !Task.isCancelled else { return }

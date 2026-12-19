@@ -21,7 +21,7 @@ struct AgentProcessTerminal {
     func open(_ viewer: AgentPaneProcessViewer, beside chat: String) -> Bool {
         guard let machine = viewer.onChatMachine ? services.agentTabs.remoteMachineID(of: chat) : services.machines.local.machineID,
               let (tab, chatPane) = services.locateTab(chat, onMachine: machine), case let daemon = services.machines.daemon(forTab: tab),
-              daemon.isLocal != viewer.onChatMachine, daemon.machineID == machine, let connection = daemon.connection else { return false }
+              daemon.isLocal != viewer.onChatMachine, daemon.machineID == machine, let connection = daemon.creationConnection else { return false }
         let target = Self.besidePane(of: chatPane, in: daemon.store)
         let pane = target ?? chatPane
         guard let workspace = services.workspaceKey(of: pane) else { return false }

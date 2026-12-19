@@ -232,7 +232,7 @@ extension SidebarBridge {
 @MainActor private func createSidebarWorkspace(_ machine: MachineID?, group: GroupID?, model: SidebarModel, state: WindowState, services: AppServices) {
     let machine = group.flatMap { SidebarHostLookup(model).hostGroupMachine(containing: $0) } ?? machine
     let named = machine.flatMap { services.machines.daemon(machine: $0.rawValue) }, own = services.machines.daemon(machine: state.machineID)
-    if machine != nil, named?.connection == nil {
+    if machine != nil, named?.creationConnection == nil {
         services.registry.refuse(WorkspaceVerbStrings.machineNotConnected)
         return
     }
@@ -246,5 +246,6 @@ extension SidebarBridge {
     // Honor the group’s configured workspace placement.
     let daemon = plan == .onMachine ? named : plan == .onWindow ? own : nil
     let slot = group.map { NewWorkspacePlacements.rule(for: state.id, in: services.windows).slot(inGroup: $0, members: model.group($0)?.workspaces.map(\.id.rawValue) ?? []) }
+    if WorkspaceCreationAction.refuseDuringRedial(services, machine: daemon?.machineID) { return }
     services.windows.newWorkspace(in: state, on: daemon, at: slot)
 }

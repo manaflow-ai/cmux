@@ -112,7 +112,7 @@ extension RemoteTerminalService {
         guard home.supports(DaemonCapability.remoteTerminalTabs.rawValue) else {
             return ActionWorkFailure(RemoteStrings.needsRemoteTerminalTabs)
         }
-        guard let machineConnection = machine.connection, let homeConnection = home.connection,
+        guard let machineConnection = machine.creationConnection, let homeConnection = home.creationConnection,
               let session = machine.identity?.sessionID else { return ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) }
         let name = sessionName(of: machine)
         let paneHandle = pane.handle

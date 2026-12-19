@@ -51,6 +51,9 @@ struct WorkspaceSpawner {
     /// sends the daemon's own next default (`SidebarMapping.defaultWorkspaceName`),
     /// so the row's title is the daemon's from the first frame.
     func start() -> () async throws -> String {
+        if daemon.carrierRedialing() {
+            return { throw DaemonError.notConnected }
+        }
         // A plain Cmd-N into a window shows the workspace its daemon reserved before the key (`AgentTabStore.reserveWorkspace`).
         let use = daemon.connection == nil ? nil : daemon.store.reservedWorkspaceUse(plain: windowID != nil && spawn.isPlainNewTabPage && windows.services.agentTabs.showsWorkspaceAtOnce(on: daemon), home: windows.services.daemon.store)
         if let span = use?.span { BenchSpans.mark(span) }
@@ -145,7 +148,7 @@ struct WorkspaceSpawner {
     }
 
     private func create(_ key: WorkspaceKey, rule: NewWorkspaceDefaultSlot?) async throws -> String {
-        guard let connection = daemon.connection else { throw DaemonError.notConnected }
+        guard let connection = daemon.creationConnection else { throw DaemonError.notConnected }
         let services = windows.services
         NewWorkspacePlacements.expect(key.rawValue, in: windowID, slot: spawn.slot, byDefault: rule,
                                       then: windowID == nil ? nil : spawn.onListed, windows: windows)
