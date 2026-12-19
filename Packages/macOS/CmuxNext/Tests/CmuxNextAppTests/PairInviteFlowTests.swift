@@ -374,12 +374,23 @@ import Testing
     @Test func aLostSocketSaysSoAndNeverReconnectsOnItsOwn() async {
         let fake = Fake()
         let provider = fake.provider()
-        await provider.mintInvite()
+        provider.opened()
+        provider.newCode()
+        await settle()
+        #expect(provider.step() == .showing(fake.invite))
+        provider.newCode()
+        await settle()
+        #expect(fake.mints == 1, "a queued press cannot replace a live invite")
         fake.socket?.finish()
         await settle()
         #expect(provider.step() == .lost)
         #expect(fake.watches.count == 1, "no reconnect loop")
         #expect(!provider.isWatching)
+        provider.newCode()
+        await settle()
+        #expect(fake.mints == 2)
+        #expect(provider.step() == .showing(fake.invite))
+        provider.closed()
     }
 
     @Test func aRefusedMintSaysWhy() async {
