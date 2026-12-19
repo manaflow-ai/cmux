@@ -523,7 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the incognito close confirmation, saves windows, and for End stops
     /// the local daemon. `kill` never gets here.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        services?.quit.shouldTerminate(sender) ?? .terminateNow
+        services?.onboarding.noteQuitDuringDemo(); return services?.quit.shouldTerminate(sender) ?? .terminateNow
     }
 
     /// Chromium's `CommandDispatcher` asks NSApp.delegate (in Chrome, its `AppController`) to

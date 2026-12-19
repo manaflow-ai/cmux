@@ -8,6 +8,7 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
+import { manualRailFrames } from "./support/manualRailFrames";
 import { railFrame } from "./support/railFrame";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 setDefaultTimeout(120_000);
@@ -19,25 +20,10 @@ const dom = new JSDOM("<!doctype html><div id=root></div>", {
 });
 // Drive the same four frames per offset on the reader clock. Sleeping for jsdom's
 // refresh interval at every step times out before the taller panes run.
-const pendingFrames = new Map<number, FrameRequestCallback>();
-let nextFrame = 0;
-dom.window.requestAnimationFrame = (callback) => {
-  pendingFrames.set(++nextFrame, callback);
-  return nextFrame;
-};
-dom.window.cancelAnimationFrame = (id) => {
-  pendingFrames.delete(id);
-};
+const runFrame = manualRailFrames(dom.window);
 function drawFrame() {
   readerClock += 1000 / 60;
-  const now = performance.now();
-  // A callback can cancel another in this frame. New requests belong to the next frame.
-  const scheduled = [...pendingFrames.keys()];
-  for (const id of scheduled) {
-    const callback = pendingFrames.get(id);
-    pendingFrames.delete(id);
-    callback?.(now);
-  }
+  runFrame(performance.now());
 }
 
 const scope = globalThis as Record<string, unknown>;
