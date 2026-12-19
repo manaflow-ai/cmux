@@ -13,8 +13,10 @@ impl Hub {
         // ask at once after an install. The next waits for the one running.
         static RELOADING: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
         let _one = RELOADING.get_or_init(|| tokio::sync::Mutex::new(())).lock().await;
+        let timer = std::time::Instant::now();
         let (path, sources) = self.config_sources().await?;
         let peers_read = self.peer_read_gen().await;
+        let sources_ms = timer.elapsed().as_millis();
         // Disk reads and PATH discovery run outside the async executor. An
         // invalid/missing file never replaces the last accepted configuration.
         // Nor does one the daemon would refuse to start with (`config/start_check.rs`): the next
@@ -30,8 +32,15 @@ impl Hub {
         .map_err(|e| RpcError::internal(e.to_string()))?
         // With every cause (`{:#}`): the refusal's reason is the innermost one.
         .map_err(|e| RpcError::invalid_params(format!("reload config: {e:#}")))?;
+        let load_ms = timer.elapsed().as_millis();
         let (harnesses, default_harness, retained) = {
             let mut current = self.config.write().await;
+            tracing::info!(
+                sources_ms,
+                load_ms,
+                locked_ms = timer.elapsed().as_millis(),
+                "catalog reload: config read"
+            );
             let mut retained = Vec::new();
             for session in self.sessions.lock().unwrap().values() {
                 let name = session.read_meta(|m| m.harness.clone());
