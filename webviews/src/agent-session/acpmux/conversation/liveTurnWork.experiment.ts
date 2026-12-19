@@ -50,5 +50,5 @@ export const liveTurnWork = defineExperiment({
         "Each finished run stays in sight above the live line as its folded summary line, as the Codex app draws it.",
     },
   },
-  defaultArm: "folded",
+  defaultArm: "open",
 });
