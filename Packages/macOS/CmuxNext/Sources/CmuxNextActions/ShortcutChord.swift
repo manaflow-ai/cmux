@@ -45,6 +45,7 @@ extension ActionRegistry {
         shortcutOverrides.removeValue(forKey: id)
         alternateShortcuts.removeValue(forKey: id)
         chordOverrides[id] = chord
+        shortcutBindingsDidChange?()
     }
 
     /// The action the second key of a chord started by `prefix` runs, plus

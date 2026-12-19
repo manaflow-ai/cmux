@@ -125,6 +125,28 @@ enum MainMenu {
         return items
     }
 
+    /// Applies the registry's current shortcuts to the menu rows already on
+    /// screen. Settings reloads update the registry in place, so rebuilding the
+    /// whole menu would unnecessarily close an open menu and discard its state.
+    /// Updating every generated row also clears a stale equivalent when a
+    /// shortcut is unbound or moved to another action.
+    static func refreshShortcutKeyEquivalents(in menu: NSMenu, registry: ActionRegistry) {
+        for item in menu.items {
+            if let rawID = item.representedObject as? String {
+                let id = ActionID(rawValue: rawID)
+                if registry.descriptor(for: id) != nil || registry.action(for: id) != nil {
+                    let isFamily = registry.descriptor(for: id)?.shortcutFamily != nil
+                    let shortcut = registry.effectiveShortcut(for: id)
+                    item.keyEquivalent = isFamily ? "" : (shortcut?.key ?? "")
+                    item.keyEquivalentModifierMask = isFamily ? [] : (shortcut?.modifiers ?? [])
+                }
+            }
+            if let submenu = item.submenu {
+                refreshShortcutKeyEquivalents(in: submenu, registry: registry)
+            }
+        }
+    }
+
     private static func item(_ title: String, _ action: Selector, _ key: String, _ modifiers: NSEvent.ModifierFlags) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.keyEquivalentModifierMask = modifiers
