@@ -821,9 +821,7 @@ impl Surface {
         let initial_color_revision = term.color_revision();
         let initial_cursor_activity = term.cursor_activity().ok();
         let title = crate::terminal_title::read(&term);
-        terminal_metadata.restore_directory_host(&snapshot.replay);
-        let remote_directory = terminal_metadata.remote_directory;
-        let pwd = if remote_directory { None } else { term.pwd() };
+        let (pwd, reported) = terminal_metadata.snapshot_directory(&snapshot.replay, &term);
         let mut mouse_encoders = MouseEncoders::new()?;
         mouse_encoders.sync_from_terminal(&term);
         let sequence_boundary = snapshot.sequence_boundary;
@@ -922,7 +920,7 @@ impl Surface {
                 host_fallback: host_fallback.map(std::sync::OnceLock::from).unwrap_or_default(),
                 dirty: AtomicBool::new(true),
                 title: RankedMutex::new(LockRank::Leaf, "pty.title", title),
-                directory_reported: AtomicBool::new(remote_directory || pwd.is_some()),
+                directory_reported: AtomicBool::new(reported),
                 pwd: Mutex::new(pwd),
                 published_directory: Mutex::new(PublishedDirectory::Unreported),
                 directory_pending: AtomicBool::new(true),

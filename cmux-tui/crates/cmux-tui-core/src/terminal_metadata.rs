@@ -10,6 +10,9 @@
 //! the result as a terminal primitive. It has no agent names, manifests, or
 //! roster policy.
 
+mod directory;
+pub(crate) use directory::REMOTE_DIRECTORY;
+
 use base64::Engine;
 use std::borrow::Cow;
 use std::time::{Duration, Instant};
@@ -676,15 +679,7 @@ pub(crate) struct TerminalMetadata {
     shell_marks_seen: bool,
 }
 
-/// VT replay loses the separate iTerm host. Carry only its foreign
-/// status, after the replay's directory and before any partial sequence.
-pub(crate) const REMOTE_DIRECTORY: &[u8] = b"\x1b]1337;RemoteHost=remote.invalid\x07";
-
 impl TerminalMetadata {
-    pub(crate) fn restore_directory_host(&mut self, replay: &[u8]) {
-        self.remote_directory = memchr::memmem::find(replay, REMOTE_DIRECTORY).is_some();
-    }
-
     /// Observe raw child output. The fast path avoids the state machine for
     /// ordinary output, which is the common case for non-OSC terminals.
     pub(crate) fn observe_output(&mut self, bytes: &[u8]) {
@@ -754,20 +749,8 @@ impl OscBodySink<'_> {
             return;
         };
         let data = &body[separator + 1..];
+        directory::observe(self.remote_directory, &body[..separator], data);
         let notification = match &body[..separator] {
-            b"1337" => {
-                if let Some(identity) = data.strip_prefix(b"RemoteHost=") {
-                    let host = identity.rsplit(|b| *b == b'@').next().unwrap_or_default();
-                    *self.remote_directory = !std::str::from_utf8(host)
-                        .is_ok_and(crate::platform::terminal_pwd_host_is_local);
-                }
-                None
-            }
-            b"7" => {
-                // OSC 7 carries its own authority, including on return from SSH.
-                *self.remote_directory = false;
-                None
-            }
             b"9" => {
                 *progress = String::from_utf8_lossy(data)
                     .chars()
