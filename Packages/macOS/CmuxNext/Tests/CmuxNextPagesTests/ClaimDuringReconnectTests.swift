@@ -68,6 +68,7 @@ import Testing
         let answers = ClaimAnswers(first: nil)
         let (view, clock, reloads) = try await page(answers)
         view.claimDocument(documentAttributes: [:])
+        await clock.sleeping()
         clock.advance(by: .milliseconds(250))
         await settle()
         // The first send reached the page (its reply was lost); the resend hears that it already ran.
@@ -82,10 +83,12 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let (view, clock, reloads) = try await page(ClaimAnswers(first: nil))
         view.claimDocument(documentAttributes: [:])
+        await clock.sleeping()
         clock.advance(by: PageWebView.claimAcknowledgementBudget)
         await settle()
         for delay in PageWebView.claimResendDelays {
             #expect(reloads.count == 0)
+            await clock.sleeping()
             clock.advance(by: delay)
             await settle()
         }
@@ -110,6 +113,7 @@ import Testing
         view.claimDocument(documentAttributes: [:])
         // The web content process ended: the crash path (contentProcessTerminated) reloads it itself.
         view.loaded = false
+        await clock.sleeping()
         clock.advance(by: PageWebView.claimAcknowledgementBudget)
         await settle()
         #expect(view.lastClaim?.path == .timedOut, "a claim of a dead document kept waiting")
@@ -155,8 +159,24 @@ private final class StepClock: Clock, @unchecked Sendable {
     private let lock = NSLock()
     private var current = Instant(offset: .zero)
     private var sleepers: [(Instant, CheckedContinuation<Void, any Error>)] = []
+    private var watchers: [CheckedContinuation<Void, Never>] = []
 
     var now: Instant { lock.withLock { current } }
+
+    /// Returns once a deadline sleeps on this clock. A DemandTimer arms on a task of its own, so the
+    /// test waits for it before it moves the clock past the deadline (else the deadline is counted
+    /// from after the move and never fires).
+    func sleeping() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let armed = lock.withLock { () -> Bool in
+                if !sleepers.isEmpty { return true }
+                watchers.append(continuation)
+                return false
+            }
+            if armed { continuation.resume() }
+        }
+    }
+
     var minimumResolution: Duration { .nanoseconds(1) }
 
     func sleep(until deadline: Instant, tolerance: Duration?) async throws {
@@ -167,6 +187,12 @@ private final class StepClock: Clock, @unchecked Sendable {
                 return false
             }
             if due { continuation.resume() }
+            let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                guard !due else { return [] }
+                defer { watchers.removeAll() }
+                return watchers
+            }
+            waiting.forEach { $0.resume() }
         }
     }
 
