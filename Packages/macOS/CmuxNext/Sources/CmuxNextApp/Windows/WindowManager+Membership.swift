@@ -298,7 +298,7 @@ extension WindowManager {
         // The first that another space shows decides (one still unreported, or already shown here, switches nothing).
         // A window on its own incognito space never leaves it (`switchProfile`).
         enterSpace(of: ids, in: windowID, select: select, keepingSpace: keepingSpace) // `WindowManager+SharedSpaces`
-        transition(select: select ? [windowID: ids] : [:], gesture: true) { $0.move(ids, to: windowID) }
+        transition(select: select ? [windowID: ids] : [:], gesture: true) { r in r.gather(ids, to: windowID, from: Set(ids.compactMap { r.owner(of: $0) }).subtracting([windowID]).sorted()) }
         return true
     }
 
