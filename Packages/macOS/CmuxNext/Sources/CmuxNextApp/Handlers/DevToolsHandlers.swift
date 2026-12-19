@@ -54,7 +54,7 @@ enum DevToolsHandlers {
     }
 
     private static func reason(_ command: WebDevToolsCommand, _ context: AppActionContext) -> String? {
-        if ChromeBrowserPolicy.developerToolsDisabled(context.services.settings.managedPolicy) {
+        if ChromeBrowserPolicy.developerToolsDisabled(context.services.settings?.managedPolicy ?? [:]) {
             return "Developer tools are disabled by your organization."
         }
         guard let target = targets(context).target(in: context.services.windows.active) else {
@@ -72,7 +72,7 @@ enum DevToolsHandlers {
 
     static func run(_ command: WebDevToolsCommand, on target: WebInspectorTarget, _ invocation: ActionInvocation,
                     _ context: AppActionContext) throws {
-        guard !ChromeBrowserPolicy.developerToolsDisabled(context.services.settings.managedPolicy) else {
+        guard !ChromeBrowserPolicy.developerToolsDisabled(context.services.settings?.managedPolicy ?? [:]) else {
             throw ActionFailure(message: "Developer tools are disabled by your organization.")
         }
         if let limit = target.support(for: command).limit { throw ActionFailure(message: limit.message) }
