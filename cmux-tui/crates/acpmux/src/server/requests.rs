@@ -1175,7 +1175,14 @@ async fn prepare_request<'m>(
 > {
     // A bare name or prefix on this machine's socket names the one live session here or on a
     // peer; every check below reads the route it found (`hub/key_route.rs`).
-    if conn.origin == Origin::Local {
+    // The revision belongs to an exact id, never to a recyclable alias
+    // or prefix. Leave the original key for the local ownership checks
+    // and exact-id check below. Never ignore a misplaced guard on kill.
+    if params.pointer(crate::hub::cancel::TEXT_CONDITION).is_some() {
+        if m != method::SESSION_CANCEL || !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
+            return Err(RpcError::invalid_params("ifTextAtRevision requires local session/cancel"));
+        }
+    } else if conn.origin == Origin::Local {
         route_bare_key(hub, m, &mut params)?;
     }
     // The app's pane answers as `LocalApp`; a Web or peer connection never reaches a child so.

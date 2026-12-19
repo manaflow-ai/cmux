@@ -105,8 +105,34 @@ async fn a_text_interrupt_on_a_replacement_daemon_yields_only_text() {
                 .any(|f| f == "cancelTextAtRevision")
         );
         let interrupt = |revision: Value| json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":revision}}});
+        daemon.wait_event(&session, "host_adopted", |e| e["kind"] == "host_adopted");
+        until_turn_restored(&daemon, &session).await;
+        if guarded {
+            let rows = client.call("_acpmux/sessions", json!({})).await;
+            let row = rows["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["sessionId"] == session)
+                .unwrap();
+            assert_eq!(row["turn"]["activity"], "Run a long build", "{row}");
+        }
         let bad = client.reply("session/cancel", interrupt(json!("invalid"))).await;
         assert_eq!(bad["error"]["code"], -32602, "{bad}");
+        // A bare alias may already have been re-used at the same
+        // revision. It must never be resolved before the exact-id check.
+        let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+        let name = info["name"].as_str().unwrap();
+        assert_ne!(name, session);
+        let prefix = session.get(..session.len().saturating_sub(1)).unwrap();
+        for other in [name, prefix] {
+            let mut aliased = interrupt(json!(0));
+            aliased["sessionId"] = json!(other);
+            let refusal = client.reply("session/cancel", aliased).await;
+            assert_eq!(refusal["error"]["code"], -32602, "{other}: {refusal}");
+        }
+        let wrong = client.reply("_acpmux/kill", interrupt(json!(0))).await;
+        assert_eq!(wrong["error"]["code"], -32602, "{wrong}");
         let stale = client.reply("session/cancel", interrupt(json!(0))).await;
         assert_eq!(stale["error"]["code"], -32030, "{stale}");
         let start = std::time::Instant::now();
@@ -137,6 +163,7 @@ async fn a_text_interrupt_on_a_replacement_daemon_yields_only_text() {
         if !guarded {
             let result = daemon.wait_event(&session, "turn result", |e| e["kind"] == "turn_result");
             assert!(result.to_string().contains("cancelled"), "{result}");
+            assert_eq!(result["msg"]["stopCause"], "requested", "{result}");
             assert!(alive(pid));
             let next = client
                 .call(
@@ -148,4 +175,31 @@ async fn a_text_interrupt_on_a_replacement_daemon_yields_only_text() {
         }
         client.call("_acpmux/kill", json!({"sessionId":session})).await;
     }
+}
+
+#[tokio::test]
+async fn a_foreground_child_still_executing_after_adoption_prevents_text_takeover() {
+    let (daemon, session, gate, entry) = adopted_after("it-child", "child-gate", |e| {
+        e["kind"] == "tool_call" && e["msg"].pointer("/params/_meta/acpmux/subagent").is_some()
+    })
+    .await;
+    assert_eq!(entry["subagentsRunning"], 1, "{entry}");
+    assert!(entry["turn"]["activity"].is_null(), "{entry}");
+    let mut client = daemon.rpc().await;
+    let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+    let revision = info["lastSeq"].as_u64().unwrap();
+    let reply = client
+        .reply(
+            "session/cancel",
+            json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":revision}}}),
+        )
+        .await;
+    assert_eq!(reply["error"]["code"], -32030, "{reply}");
+    assert!(
+        !daemon
+            .events(&session)
+            .iter()
+            .any(|e| e["kind"] == "stopping" || e["kind"] == "turn_result")
+    );
+    ends_its_turn(&daemon, &session, &gate);
 }

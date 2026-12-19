@@ -398,3 +398,87 @@ async fn a_text_interrupt_refuses_the_current_revision_of_a_quiet_command() {
     hub.kill(&s, true).await.unwrap();
     let _ = tokio::time::timeout(WAIT, run).await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn text_takeover_refuses_a_visible_unwritten_prompt_on_a_warm_agent() {
+    let (hub, s) = chat().await;
+    prompt(&hub, &s, "hello").await.unwrap().unwrap();
+    let (shown, showing) = tokio::sync::oneshot::channel();
+    let (release, released) = tokio::sync::oneshot::channel();
+    *hub.turn_shown_seam.lock().unwrap() = Some((shown, released));
+    let run = prompt(&hub, &s, "hello");
+    tokio::time::timeout(WAIT, showing).await.unwrap().unwrap();
+    let turn = s.turn().unwrap();
+    let count = s.cancels.load(std::sync::atomic::Ordering::SeqCst);
+    let result = hub.interrupt_text(&s, Hub::revision(&s)).await;
+    release.send(()).unwrap();
+    assert!(result.is_err(), "{}", turn.turn_id);
+    assert_eq!(s.cancels.load(std::sync::atomic::Ordering::SeqCst), count);
+    assert_eq!(run.await.unwrap().unwrap()["stopReason"], "end_turn");
+    hub.kill(&s, true).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn text_takeover_refuses_incomplete_replay_and_a_tool_waiting_for_publication() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (hub, s) = chat().await;
+    let run = prompt(&hub, &s, "ticking:60:500");
+    tokio::time::timeout(WAIT, async {
+        while !s.turn().is_some_and(|t| {
+            t.accepted
+                && t.turn_seq != 0
+                && Hub::revision(&s) > t.turn_seq
+                && s.stalled_counted.lock().unwrap().as_ref() == Some(&t.turn_id)
+        }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let child = s.child.lock().await.clone().unwrap();
+    let count = s.cancels.load(SeqCst);
+    let adopting = s.spawn_lock.lock().await;
+    let held = hub.interrupt_text(&s, Hub::revision(&s)).await;
+    drop(adopting);
+    crate::agent::TEST_REPLAYING.store(child.generation, SeqCst);
+    let replay = hub.interrupt_text(&s, Hub::revision(&s)).await;
+    crate::agent::TEST_REPLAYING.store(0, SeqCst);
+    // At the same point as the agent reader in tap, before append and
+    // before the inbound loop has updated TurnInfo.
+    hub.note_tool_update(&s,&json!({"sessionUpdate":"tool_call","toolCallId":"prelog","kind":"execute","status":"in_progress"}));
+    assert!(s.open_tools.lock().unwrap().contains("prelog"));
+    assert!(!s.turn().unwrap().doing.tool_in_flight());
+    let unread = hub.interrupt_text(&s, Hub::revision(&s)).await;
+    assert!(held.is_err() && replay.is_err() && unread.is_err(), "{held:?} {replay:?} {unread:?}");
+    assert_eq!(s.cancels.load(SeqCst), count);
+    assert!(s.stopping.lock().unwrap().is_none());
+    assert!(s.stop_cause.lock().unwrap().is_none());
+    hub.kill(&s, true).await.unwrap();
+    let _ = tokio::time::timeout(WAIT, run).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_command_with_a_published_exit_can_yield_during_the_following_text() {
+    let (hub, s) = chat().await;
+    let run = prompt(&hub, &s, "tool-done-hang");
+    let open = || s.turn().is_some_and(|t| t.doing.tool_in_flight());
+    tokio::time::timeout(WAIT, async {
+        while !open() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let busy = Hub::revision(&s);
+        assert!(hub.interrupt_text(&s, busy).await.is_err());
+        while open() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(Hub::revision(&s) > busy);
+        assert!(hub.interrupt_text(&s, busy).await.is_err());
+        while hub.interrupt_text(&s, Hub::revision(&s)).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    hub.kill(&s, true).await.unwrap();
+    let _ = tokio::time::timeout(WAIT, run).await.unwrap();
+}
