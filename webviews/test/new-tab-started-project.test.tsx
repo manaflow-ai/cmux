@@ -32,6 +32,7 @@ const keys = [
   "HTMLElement",
   "IS_REACT_ACT_ENVIRONMENT",
   "Node",
+  "NodeFilter",
   "Element",
   "MutationObserver",
   "getSelection",
@@ -49,6 +50,9 @@ let window: JSDOM["window"];
 beforeAll(() => {
   window = new JSDOM("<!doctype html><div id=root></div>").window;
   Object.assign(window, {
+    // The folder menu's virtual list reads the window's frame clock.
+    requestAnimationFrame: (run: (time: number) => void) => setTimeout(() => run(0), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
     ResizeObserver: class {
       observe() {}
       unobserve() {}
@@ -61,6 +65,7 @@ beforeAll(() => {
     navigator: window.navigator,
     HTMLElement: window.HTMLElement,
     IS_REACT_ACT_ENVIRONMENT: true,
+    NodeFilter: window.NodeFilter,
     Element: window.Element,
     getComputedStyle: window.getComputedStyle.bind(window),
     requestAnimationFrame: (run: (time: number) => void) => setTimeout(() => run(0), 0),
@@ -186,14 +191,112 @@ test("a project the person picks and starts a chat in is the next New Tab's defa
   expect(page.folder).toBe(PICKED);
 });
 
+test.each([
+  ["clear the folder", undefined],
+  ["pick an absolute path", "/work/current"],
+] as const)("an SSH New Tab can %s and send to the same machine", async (_action, cwd) => {
+  const { createRoot } = await import("react-dom/client");
+  const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
+  const { newTabScreenActions } = await import("../src/agent-session/acpmux/newtab/screenActions");
+  const peer = "test-ssh";
+  const recent = "/work/old-checkout";
+  const snapshot = {
+    ...noChat([session({ sessionId: "ssh-recent", host: peer, peer, cwd: recent })]),
+    peers: [peer],
+    peerKinds: { [peer]: "ssh" as const },
+    peerConnected: { [peer]: true },
+  };
+  const starts: unknown[] = [];
+  const actions = newTabScreenActions({
+    callNative: async (method, params) => {
+      if (method === "chat.new") {
+        starts.push(params);
+        return "ssh-started";
+      }
+      return undefined;
+    },
+    cwd: HOME,
+    leave: noop,
+    selectSession: noop,
+    showAllChats: noop,
+    runShell: noop,
+  });
+  act(() => root?.unmount());
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <NewTabScreen snapshot={snapshot} omnibar={EMPTY_OMNIBAR} lastAgent="claude" home={HOME} {...actions} />,
+    ),
+  );
+  const machineButton = () =>
+    host.querySelector<HTMLButtonElement>('.acpmux-location-picker[data-kind="computer"] button')!;
+  await act(async () => machineButton().click());
+  const choice = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((row) =>
+    row.textContent?.startsWith(peer),
+  );
+  expect(choice).toBeDefined();
+  await act(async () => choice!.click());
+  const folderButton = host.querySelector<HTMLButtonElement>('.nt-location [aria-label="Folder"]')!;
+  expect(folderButton.textContent).toContain("old-checkout");
+  await act(async () => folderButton.click());
+
+  const search = document.querySelector<HTMLInputElement>(".acpmux-location-menu .acpmux-location-search")!;
+  const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+  const typePath = async (value: string) => {
+    await act(async () => {
+      setValue.call(search, value);
+      search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+  };
+  const enterPath = async () =>
+    act(async () =>
+      search.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
+    );
+  const suggestions = () => [...document.querySelectorAll('[role="option"]')].map((row) => row.textContent);
+  await typePath("~/unsupported");
+  expect(suggestions()).not.toContain("~/unsupported");
+  expect(document.querySelector(".acpmux-location-menu")?.textContent).toContain(
+    "Use the folder’s full path, starting with /.",
+  );
+  await enterPath();
+  expect(folderButton.textContent).toContain("old-checkout");
+
+  if (cwd) {
+    await typePath(cwd);
+    expect(suggestions()).toContain(cwd);
+    await enterPath();
+    expect(folderButton.textContent).toContain("current");
+  } else {
+    const clear = [...document.querySelectorAll<HTMLButtonElement>(".acpmux-location-menu button")].find(
+      (button) => button.textContent === "No folder",
+    );
+    expect(clear).toBeDefined();
+    await act(async () => clear!.click());
+    expect(folderButton.textContent).not.toContain("old-checkout");
+  }
+  expect(machineButton().textContent).toContain(peer);
+
+  const field = host.querySelector<MarkdownFieldElement>(".nt-field")!;
+  for (let turn = 0; turn < 200 && !(field.acpmuxMarkdownField && field.querySelector("[contenteditable]")); turn++)
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  await act(async () => {
+    field.acpmuxMarkdownField!.focus();
+    field.acpmuxMarkdownField!.type("check the working directory");
+  });
+  await act(async () =>
+    field
+      .querySelector("[contenteditable]")!
+      .dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })),
+  );
+  expect(starts).toHaveLength(1);
+  expect(starts[0]).toMatchObject({ harness: "claude", peer });
+  if (cwd) expect(starts[0]).toHaveProperty("cwd", cwd);
+  else expect(starts[0]).not.toHaveProperty("cwd");
+});
+
 // Lucas 2026-11-27: "if the user selects a folder (without even sending), that should be the new default on the
 // next tab". A folder picked in the chip is the next New Tab's default before any send.
 test("a folder the person picks in the chip, with no send, is the next New Tab's default", async () => {
-  // The folder menu's virtual list reads the window's frame clock.
-  Object.assign(window, {
-    requestAnimationFrame: (run: (time: number) => void) => setTimeout(() => run(0), 0),
-    cancelAnimationFrame: (id: number) => clearTimeout(id),
-  });
   const { createRoot } = await import("react-dom/client");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
   act(() => root?.unmount());
@@ -233,11 +336,6 @@ test("a folder the person picks in the chip, with no send, is the next New Tab's
 });
 
 test("a folder picked on a page whose chats start on another machine never becomes this Mac's default", async () => {
-  // The folder menu's virtual list reads the window's frame clock.
-  Object.assign(window, {
-    requestAnimationFrame: (run: (time: number) => void) => setTimeout(() => run(0), 0),
-    cancelAnimationFrame: (id: number) => clearTimeout(id),
-  });
   const { createRoot } = await import("react-dom/client");
   const { NewTabScreen } = await import("../src/agent-session/acpmux/newtab/NewTabScreen");
   act(() => root?.unmount());
