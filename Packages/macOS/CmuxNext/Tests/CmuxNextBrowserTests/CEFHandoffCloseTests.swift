@@ -29,11 +29,13 @@ import Testing
         #expect(ShimLog.tryCloses == 0, "a person's close (TryCloseBrowser) never runs for the handoff's tab")
     }
 
-    /// The same tab before any handoff: a person's close still lets the page decide (its beforeunload runs first).
+    /// The same tab before any handoff, one the person used: a person's close still lets the page decide (its
+    /// beforeunload runs first).
     @Test func aPersonsCloseOfALiveTabStillLetsThePageDecide() throws {
         let rig = try Rig()
         defer { rig.close() }
         let tab = try rig.committedTab(at: "https://github.com/apps/cmux/installations/new")
+        rig.runtime.windowRequests.linkClicks.onGesture(Rig.browser, true)
         #expect(tab.pageDecidesUserClose())
         #expect(ShimLog.tryCloses == 1)
     }
@@ -112,6 +114,50 @@ import Testing
         }
 
         static var kept: [Rig] = []
+    }
+}
+
+/// Leo, 2026-12-04: "closing tabs is really slow for some reason. it's like... waiting for a tab to load then closing
+/// instead of just closing it?" A person's close asked Chromium to run the page's beforeunload (`TryCloseBrowser`) and
+/// kept the tab in its strip until the renderer answered: a page still loading or running script held it for up to
+/// Chromium's 500 ms unload timeout. Chromium asks a page only after it had user activation, so a page no input ever
+/// reached closes at once, and one the person or an agent used still decides.
+@MainActor @Suite(.serialized, .closesItsWindows) struct CEFUserCloseActivationTests {
+    typealias Rig = CEFHandoffCloseTests.Rig
+
+    @Test func aPageNobodyUsedClosesWithoutWaitingForItsRenderer() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let tab = try rig.committedTab(at: "https://news.example/")
+        #expect(!tab.pageDecidesUserClose(), "the tab closes now")
+        #expect(ShimLog.tryCloses == 0, "no beforeunload round trip to a renderer that may be busy")
+    }
+
+    @Test func aPageThePersonClickedStillDecides() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let tab = try rig.committedTab(at: "https://news.example/")
+        rig.runtime.windowRequests.linkClicks.onGesture(Rig.browser, true)
+        #expect(tab.pageDecidesUserClose())
+        #expect(ShimLog.tryCloses == 1)
+    }
+
+    @Test func aPageThePersonOnlyReleasedOnStillDecides() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let tab = try rig.committedTab(at: "https://news.example/")
+        rig.runtime.windowRequests.linkClicks.onGesture(Rig.browser, false)
+        #expect(tab.pageDecidesUserClose())
+        #expect(ShimLog.tryCloses == 1)
+    }
+
+    @Test func aPageAnAgentSentInputToStillDecides() throws {
+        let rig = try Rig()
+        defer { rig.close() }
+        let tab = try rig.committedTab(at: "https://news.example/")
+        _ = tab.agentRelay.send(#"{"id":1073741824,"method":"Input.dispatchMouseEvent","params":{}}"#)
+        #expect(tab.pageDecidesUserClose())
+        #expect(ShimLog.tryCloses == 1)
     }
 }
 

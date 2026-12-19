@@ -319,6 +319,12 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The flow this tab was opened for (a sign-in, GitHub's install) handed back to the app and asked for the tab's
     /// close (``closeAfterHandoff()``): nobody's close for the page to decide (`CEFTab+UserClose`).
     @ObservationIgnored var handedOff = false
+    /// Input that gives a page user activation may have reached it: the person's mouse down, mouse up or key on it
+    /// (``CEFLinkClickTracker/onGesture``), an agent's script with a gesture, or input sent through DevTools
+    /// (`Input.*`, an agent's raw DevTools relay). Chromium asks a page's beforeunload only after such input, so a
+    /// person's close of a page with none closes at once (`CEFTab+UserClose`). Never cleared: a document the tab
+    /// navigated to since counts as used too (the safe side: its close still lets the page decide).
+    @ObservationIgnored var mayHaveUserActivation = false
     /// The browser went with the engine's stop for quit (``browserDidClose(closesTab:)`` false), not by
     /// itself: a cmux page on it is not reopened elsewhere and reports no crash (`PageChromiumEvent.engineStopped`).
     @ObservationIgnored public private(set) var browserEndedForQuit = false
@@ -786,7 +792,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             if let url = pendingURL ?? state.url { load(url) }
             return
         }
-        switch reloadPlan {
+        switch CEFTabReloadPlan(crashed: state.processExit != nil, committedURL: committedURL, url: state.url) {
         case .reloadEntry:
             if bypassingCache { runtime.shim?.reloadIgnoreCache(browserID) } else { runtime.shim?.reload(browserID) }
         case .load(let url):
@@ -797,21 +803,6 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             machine.apply(.started(id, url: url))
             runtime.shim?.loadURL(browserID, url.absoluteString)
         }
-    }
-
-    /// How Reload recovers the page.
-    enum ReloadPlan: Equatable {
-        /// Chromium reloads its current (last committed) entry.
-        case reloadEntry
-        /// Load this URL (the page died before any load committed).
-        case load(URL)
-    }
-
-    var reloadPlan: ReloadPlan {
-        // With a committed entry Chromium reloads it (history kept); only a
-        // page that died before its first commit is loaded by URL.
-        guard state.processExit != nil, committedURL == nil, let url = state.url else { return .reloadEntry }
-        return .load(url)
     }
 
     /// Answers "Page unresponsive": wait restarts Chromium's hang timer,
