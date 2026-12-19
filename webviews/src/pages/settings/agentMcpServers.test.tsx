@@ -1,37 +1,47 @@
-// Settings > MCP Servers, Claude Code and Codex (Labs labs.agentCustomization): the servers those
+// Settings > Agents > Claude Code & Codex > MCP Servers (Labs labs.agentCustomization): the servers those
 // agents start, from their own files. Off draws nothing; on lists each agent's servers with where
 // each is set and what it runs, turns one on or off with its switch, removes one only after a second
 // click, and adds one from the form. Each sends only the gesture clicked.
 import { act } from "react";
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
 const { renderCard, settle } = await import("./testing");
-const { McpServersCard } = await import("./components/McpServersCard");
+const { AgentCustomizationCard } = await import("./components/AgentCustomizationCard");
 const { words } = await import("./components/AgentMcpServers");
+const { ensureAgentCustomizationLabRow } = await import("./mockAgentConfig");
+const { AGENT_CUSTOMIZATION_LAB } = await import("./agentConfig");
 
-const open = (options: Parameters<typeof renderCard>[1] = {}) => renderCard(<McpServersCard />, options);
+beforeAll(() => ensureAgentCustomizationLabRow());
 
-const on = { setup: (provider: { agentMcp: { enabled: boolean } }) => void (provider.agentMcp.enabled = true) };
+const open = (options: Parameters<typeof renderCard>[1] = {}) => renderCard(<AgentCustomizationCard />, options);
+
+const on = {
+  mock: { values: { [AGENT_CUSTOMIZATION_LAB]: true } },
+  setup: (provider: { agentMcp: { enabled: boolean } }) => void (provider.agentMcp.enabled = true),
+};
 const group = (container: HTMLElement, agent: string) =>
   container.querySelector<HTMLElement>(`[data-agent-mcp-group="${agent}"]`);
 const rows = (element: HTMLElement) =>
   [...element.querySelectorAll<HTMLElement>("[data-agent-mcp]")].map((row) => row.dataset.agentMcp);
 
-test("off (the default), the page shows only cmux's own servers", async () => {
+test("off (the default), no agent server shows and none is read", async () => {
   const page = await open();
   await settle();
-  expect(page.container.querySelector('[data-card="mcpServers"]')).not.toBeNull();
   expect(page.container.querySelector("[data-agent-mcp]")).toBeNull();
   expect(page.provider.agentMcpRuns).toEqual([]);
   page.unmount();
 });
 
-test("on, Claude Code and Codex each list their servers under cmux's own", async () => {
+test("on, Settings > Agents' Claude Code & Codex card lists each agent's servers", async () => {
   const page = await open(on);
   await settle();
+  const section = page.container.querySelector<HTMLElement>(
+    '[data-card="agentCustomization"] [data-agent-customization-section="mcp"]',
+  )!;
+  expect(section.querySelector("h4")!.textContent).toBe("MCP Servers");
   const claude = group(page.container, "claude")!;
   const codex = group(page.container, "codex")!;
   expect(claude.querySelector(".group-title")!.textContent).toBe("Claude Code");
