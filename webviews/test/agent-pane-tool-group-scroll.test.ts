@@ -173,4 +173,116 @@ await requireBrowserLane("agent-pane-tool-group-scroll.test.ts", async () => {
     expect(Math.abs((await transcript.evaluate((node) => node.scrollTop)) - before)).toBeLessThanOrEqual(1);
     await page.close();
   });
+
+  test("box run: expanding a bottom command adds only the body height to the 224px cap without flooding rows above", async () => {
+    const port = (vite!.httpServer!.address() as { port: number }).port;
+    const page = await browser!.newPage({ viewport: { width: 1100, height: 800 } });
+    await page.addInitScript(() => localStorage.clear());
+    await page.goto(
+      `http://127.0.0.1:${port}${galleryFrame("agent-pane.transcript", { variant: "tool-run-scrolled-fade" })}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    const box = page.locator(".cv-run-scroll").first();
+    await box.waitFor({ timeout: 30_000 });
+    await page.waitForFunction(
+      () => {
+        const node = document.querySelector<HTMLElement>(".cv-run-scroll");
+        return Boolean(node && node.clientHeight > 200 && node.scrollHeight > node.clientHeight + 40);
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+    await box.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    // Wait for stepWindow's rAF scroll batch to mount the bottom rows before reading the baseline.
+    await page.waitForFunction(
+      () => {
+        const node = document.querySelector<HTMLElement>(".cv-run-scroll");
+        if (!node || node.scrollTop <= 100) return false;
+        const boxRect = node.getBoundingClientRect();
+        const visibleSteps = [...node.querySelectorAll<HTMLElement>(".cv-step")].filter((step) => {
+          const rect = step.getBoundingClientRect();
+          return rect.bottom > boxRect.top + 4 && rect.top < boxRect.bottom - 4;
+        });
+        return visibleSteps.length >= 7;
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+    const readBox = () =>
+      page.evaluate(() => {
+        const node = document.querySelector<HTMLElement>(".cv-run-scroll")!;
+        const boxRect = node.getBoundingClientRect();
+        const visibleSteps = [...node.querySelectorAll<HTMLElement>(".cv-step")].filter((step) => {
+          const rect = step.getBoundingClientRect();
+          return rect.bottom > boxRect.top + 4 && rect.top < boxRect.bottom - 4;
+        });
+        const topVisibleRow = visibleSteps[0]?.querySelector(".cv-tool")?.textContent?.trim() ?? "";
+        const openBtn = node.querySelector<HTMLElement>('button.cv-command[aria-expanded="true"]');
+        const body = openBtn?.closest<HTMLElement>(".cv-step")?.querySelector<HTMLElement>(".cv-anchored-collapse");
+        const bodyRect = body?.getBoundingClientRect();
+        const visibleBodyPx = bodyRect
+          ? Math.max(0, Math.min(bodyRect.bottom, boxRect.bottom) - Math.max(bodyRect.top, boxRect.top))
+          : 0;
+        const lastBtn = [...node.querySelectorAll<HTMLElement>("button.cv-command")].at(-1)!;
+        const lastRect = lastBtn.getBoundingClientRect();
+        return {
+          boxHeight: Math.round(boxRect.height),
+          scrollTop: Math.round(node.scrollTop),
+          openExtra: node.style.getPropertyValue("--cv-run-scroll-open-extra"),
+          hasOpen: node.hasAttribute("data-has-open-child"),
+          topVisibleRow,
+          visibleStepCount: visibleSteps.length,
+          bodyHeight: bodyRect ? Math.round(bodyRect.height) : 0,
+          visibleBodyPx: Math.round(visibleBodyPx),
+          clippedBelowPx: bodyRect ? Math.max(0, Math.round(bodyRect.bottom - boxRect.bottom)) : 0,
+          headerVisibleInBox: lastRect.top >= boxRect.top - 1 && lastRect.bottom <= boxRect.bottom + 1,
+        };
+      });
+    const collapsed = await readBox();
+    expect(collapsed.boxHeight).toBeLessThanOrEqual(225);
+    expect(collapsed.hasOpen).toBe(false);
+    expect(collapsed.openExtra).toBe("");
+
+    // Click the bottom command inside .cv-run-scroll to expand it.
+    const lastCommand = box.locator("button.cv-command").last();
+    await lastCommand.click();
+    await page.waitForFunction(
+      () => {
+        const node = document.querySelector<HTMLElement>(".cv-run-scroll");
+        return Boolean(node?.hasAttribute("data-has-open-child") && node.getBoundingClientRect().height > 260);
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+    const expanded = await readBox();
+    expect(expanded.bodyHeight).toBeGreaterThan(40);
+    // Box grows by only the opened body's height (224 + bodyHeight), not flooding collapsed rows above.
+    expect(Math.abs(expanded.boxHeight - (collapsed.boxHeight + expanded.bodyHeight))).toBeLessThanOrEqual(4);
+    expect(expanded.openExtra).toBe(`${expanded.bodyHeight}px`);
+    expect(Math.abs(expanded.scrollTop - collapsed.scrollTop)).toBeLessThanOrEqual(1);
+    expect(expanded.topVisibleRow).toBe(collapsed.topVisibleRow);
+    expect(expanded.visibleStepCount).toBe(collapsed.visibleStepCount);
+    expect(expanded.clippedBelowPx).toBe(0);
+    expect(expanded.visibleBodyPx).toBe(expanded.bodyHeight);
+
+    // Collapsing the command restores the compact 224px cap and keeps scrollTop + bottom header intact.
+    await lastCommand.click();
+    await page.waitForFunction(
+      () => {
+        const node = document.querySelector<HTMLElement>(".cv-run-scroll");
+        return Boolean(node && !node.hasAttribute("data-has-open-child") && node.getBoundingClientRect().height <= 225);
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+    const restored = await readBox();
+    expect(restored.boxHeight).toBeLessThanOrEqual(225);
+    expect(restored.openExtra).toBe("");
+    expect(Math.abs(restored.scrollTop - collapsed.scrollTop)).toBeLessThanOrEqual(1);
+    expect(restored.topVisibleRow).toBe(collapsed.topVisibleRow);
+    expect(restored.headerVisibleInBox).toBe(true);
+    await page.close();
+  });
 });
