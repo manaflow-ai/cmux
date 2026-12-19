@@ -101,6 +101,15 @@ pub struct ServeCommand {
     /// The prefix of the helper's own status lines this side passes on, e.g.
     /// `cmux-rd linux-host` (`cmux-rd linux-host: session <id>: <message>`).
     pub status_prefix: String,
+    /// Read as each session starts: `true` sends `raise_refresh` (the shared display at its
+    /// fastest refresh for the session). The Mac host reads Settings > Fastest Refresh While
+    /// Sharing; hosts without the setting pass [`never_raise_refresh`].
+    pub raise_refresh: fn() -> bool,
+}
+
+/// [`ServeCommand::raise_refresh`] of a host without the setting: never.
+pub fn never_raise_refresh() -> bool {
+    false
 }
 
 /// How a session ended: the reason, whether the viewer had connected, and the reason to give
@@ -426,7 +435,7 @@ pub fn serve(
                         break Ended { tell_hub: Some(failed_reason(&reason)), reason, connected };
                     }
                 };
-                started.send(&setup_line(ticket, &offer, view_only));
+                started.send(&setup_line(ticket, &offer, view_only, (command.raise_refresh)()));
                 for candidate in &offer.candidates {
                     started.send(&json!({ "candidate": candidate }));
                 }
@@ -513,14 +522,21 @@ fn signed(kind: &str, sdp: &str, session: &str, hub: &Hub) -> Res<String> {
     Ok(json!({ "type": kind, "sdp": sdp, "fpSig": b64::encode(&sig) }).to_string())
 }
 
-/// The setup line `cmux-rd serve` reads first (the Mac's `Setup`).
-pub fn setup_line(ticket: &Ticket, offer: &RdDocument, view_only: bool) -> Value {
+/// The setup line `cmux-rd serve` reads first (the Mac's `Setup`). `raise_refresh` (Settings >
+/// Fastest Refresh While Sharing, off by default) is sent only when on: an older host reads
+/// the line as before.
+pub fn setup_line(
+    ticket: &Ticket,
+    offer: &RdDocument,
+    view_only: bool,
+    raise_refresh: bool,
+) -> Value {
     let (stun, relays) = rd_doc::servers(&ticket.ice);
     // `turn` stays UDP only, as every `cmux-rd serve` reads it; the TCP and TLS relays
     // ride beside it in `turn_stream` for a link that can reach a relay without UDP.
     let turn = rd_doc::udp_only(&relays);
     let turn_stream: Vec<_> = relays.iter().filter(|t| !t.transport.is_udp()).collect();
-    json!({
+    let mut line = json!({
         "session": ticket.session_id,
         "peer_key": offer.key,
         "viewer": { "user": ticket.peer_id, "install": ticket.peer_id },
@@ -543,7 +559,11 @@ pub fn setup_line(ticket: &Ticket, offer: &RdDocument, view_only: bool) -> Value
         // clipboard was not shared to the screen sharing thing"); the viewer still offers the
         // cap only under its own clipboard setting, and a view session never syncs it.
         "clipboard": !view_only,
-    })
+    });
+    if raise_refresh {
+        line["raise_refresh"] = Value::Bool(true);
+    }
+    line
 }
 
 #[cfg(test)]

@@ -429,6 +429,7 @@ fn run(args: &Args) -> Res<()> {
         disclaim: false,
         log_prefix: crate::screen_host::TAG.to_owned(),
         status_prefix: crate::screen_host::COMMAND.to_owned(),
+        raise_refresh: cmux_hub_host::session::never_raise_refresh,
     };
     eprintln!(
         "windows-host: serving \"{}\" ({}), {}",

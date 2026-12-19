@@ -37,6 +37,8 @@ nonisolated final class MacScreenRdHost: Sendable {
         var viewerID: String
         var viewOnly: Bool
         var servers: MacScreenRdServers
+        /// Settings > cmux Remote > Fastest Refresh While Sharing (`remote.fastRefreshWhileSharing`, off by default).
+        var raiseRefresh = false
     }
 
     private let session: Session
@@ -194,7 +196,7 @@ nonisolated final class MacScreenRdHost: Sendable {
                                    display: offer.display.map(String.init) ?? "main", maxFps: offer.maxFps.map { min($0, 120) },
                                    maxWidth: offer.maxWidth, maxKbps: offer.maxKbps, cursor: offer.cursor,
                                    encodeProfile: offer.encodeProfile, clipboard: !session.viewOnly,
-                                   window: offer.window))
+                                   window: offer.window, raiseRefresh: session.raiseRefresh ? true : nil))
                 watchExclusions()
                 for candidate in offer.candidates { process.send(Later(candidate: candidate)) }
             case let .candidate(candidate) where candidate.sdpMid == "cmux-rd":
@@ -356,9 +358,12 @@ nonisolated final class MacScreenRdHost: Sendable {
         /// The viewer's `a=cmux-rd-window:` (the app pane): one window streamed alone, its app driven in the
         /// background; omitted when nil, the display.
         var window: UInt32?
+        /// `raise_refresh`: the shared display at its fastest refresh for this session; omitted when off.
+        var raiseRefresh: Bool?
 
         enum CodingKeys: String, CodingKey {
             case session, viewer, scope, stun, turn, display, cursor, clipboard, window
+            case raiseRefresh = "raise_refresh"
             case peerKey = "peer_key"
             case turnStream = "turn_stream"
             case maxFps = "max_fps"
@@ -380,22 +385,4 @@ nonisolated final class MacScreenRdHost: Sendable {
             case excludeWindows = "exclude_windows"
         }
     }
-}
-
-/// A session's signaling with its incoming signals forwarded from another reader (the host that
-/// read the viewer's first offer); sending, servers and closing go to the session's signaling.
-nonisolated final class MacScreenForwardedSignaling: ScreenSignaling {
-    let base: any ScreenSignaling
-    private let stream: AsyncThrowingStream<ScreenSignal, any Error>
-
-    init(base: any ScreenSignaling, stream: AsyncThrowingStream<ScreenSignal, any Error>) {
-        self.base = base
-        self.stream = stream
-    }
-
-    func messages() -> AsyncThrowingStream<ScreenSignal, any Error> { stream }
-    func send(_ signal: ScreenSignal) async throws { try await base.send(signal) }
-    func iceServers() async throws -> [ICEServerConfig] { try await base.iceServers() }
-    func close() { base.close() }
-    var endsSessionOnClose: Bool { base.endsSessionOnClose }
 }

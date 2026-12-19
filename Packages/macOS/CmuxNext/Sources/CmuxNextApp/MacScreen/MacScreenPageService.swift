@@ -194,6 +194,7 @@ extension AppServices {
 
     /// Mac Screen follows its settings (Send System Shortcuts; DEV: Relay Only).
     func followMacScreenSettings(_ settings: SettingsController) {
+        macScreenPages.hubHost.followFastRefreshSetting(settings)
         macScreenPages.follow(settings) { [weak self] in self?.registry.refuse($0) }
     }
 
