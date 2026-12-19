@@ -1504,8 +1504,10 @@ fn start_and_bind(
             settle_cloud_default_mode(link, &session, mode);
         }
         family
-    } else if phone {
+    } else if keeps_start_mode(owner_cloud, phone, params.require_person_key) {
         // The person's phone elsewhere: the session keeps the mode its start level gave it.
+        // A verified keyed SSH start has the same guarantee: its person key gate proves the
+        // caller may use the machine's configured start mode, so do not force it back to asking.
         session_family(link, until, &session).map_err(end)?
     } else {
         settle_asking_mode(link, until, &session).map_err(end)?
@@ -1563,6 +1565,13 @@ fn start_policy(
         (false, false, true, Some("fullAccess" | "standard")) => None,
         _ => Some("ask"),
     }
+}
+
+/// Whether the start's mode is already authorized to remain at acpmux's selected level after
+/// `session/new`. Cloud and phone starts have their own mode handling, while the verified person
+/// key gives an SSH start the same guarantee. Other remote starts must settle to asking mode.
+fn keeps_start_mode(owner_cloud: bool, phone: bool, keyed_ssh: bool) -> bool {
+    owner_cloud || phone || keyed_ssh
 }
 
 /// `standard` on the caller's own Cloud VM: the harness's own start mode, which for a session that

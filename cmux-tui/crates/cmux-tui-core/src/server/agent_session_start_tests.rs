@@ -30,6 +30,16 @@ fn an_owner_cloud_start_takes_the_persons_permission_mode() {
     assert_eq!(parsed("bypassPermissions").ok(), Some(false));
 }
 
+/// A keyed SSH start keeps the mode acpmux selected at `session/new`; only an unkeyed remote
+/// start needs the asking-mode settle that protects Mac and SSH starts.
+#[test]
+fn a_keyed_ssh_start_keeps_its_start_mode() {
+    assert!(keeps_start_mode(false, false, true));
+    assert!(keeps_start_mode(false, true, false));
+    assert!(keeps_start_mode(true, false, false));
+    assert!(!keeps_start_mode(false, false, false));
+}
+
 /// cmux#66059: a start that names Auto at `session/new` sends no `session/set_mode` (its 5 s wait was the
 /// whole `settle` of a new machine's start); one acpmux refuses is sent again with no mode.
 #[test]
