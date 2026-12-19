@@ -44,6 +44,13 @@ fn kind_events(daemon: &Daemon, session: &str, kind: &str) -> Vec<Value> {
     daemon.events(session).into_iter().filter(|e| e["dir"] == "mux" && e["kind"] == kind).collect()
 }
 
+fn done_chunk(e: &Value, tail: &str) -> bool {
+    let Some(text) = e["msg"].pointer("/params/update/content/text").and_then(Value::as_str) else {
+        return false;
+    };
+    e["kind"] == "agent_message_chunk" && text.starts_with("done:go") && text.ends_with(tail)
+}
+
 fn wait_turn_result(daemon: &Daemon, session: &str) -> Vec<Value> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -120,7 +127,7 @@ async fn antigravity_restart_after_steer_handoff_keeps_turn_open() {
         )
         .await;
     daemon.wait_event(&session, "final reply chunk", |e| {
-        chunk(e, "done:go,steer-one,steer-two FINISH")
+        done_chunk(e, ",steer-one,steer-two FINISH")
     });
     let ended = wait_turn_result(&daemon, &session);
     assert_eq!(ended.len(), 1, "expected exactly one turn_result: {ended:#?}");
@@ -134,7 +141,7 @@ async fn antigravity_restart_after_steer_handoff_keeps_turn_open() {
     let reply_seq = daemon
         .events(&session)
         .into_iter()
-        .find(|e| chunk(e, "done:go,steer-one,steer-two FINISH"))
+        .find(|e| done_chunk(e, ",steer-one,steer-two FINISH"))
         .expect("final reply chunk logged")["seq"]
         .as_u64()
         .unwrap();
@@ -208,7 +215,7 @@ async fn antigravity_steer_after_restart_keeps_turn_open() {
         )
         .await;
     daemon.wait_event(&session, "final reply chunk", |e| {
-        chunk(e, "done:go,steer-after-restart,steer-finish FINISH")
+        done_chunk(e, ",steer-after-restart,steer-finish FINISH")
     });
     let ended = wait_turn_result(&daemon, &session);
     assert_eq!(ended.len(), 1, "expected exactly one turn_result: {ended:#?}");
@@ -222,7 +229,7 @@ async fn antigravity_steer_after_restart_keeps_turn_open() {
     let reply_seq = daemon
         .events(&session)
         .into_iter()
-        .find(|e| chunk(e, "done:go,steer-after-restart,steer-finish FINISH"))
+        .find(|e| done_chunk(e, ",steer-after-restart,steer-finish FINISH"))
         .expect("final reply chunk logged")["seq"]
         .as_u64()
         .unwrap();
@@ -293,7 +300,7 @@ async fn antigravity_graceful_takeover_after_steer_handoff_keeps_turn_open() {
         )
         .await;
     daemon.wait_event(&session, "final reply chunk", |e| {
-        chunk(e, "done:go,steer-takeover,steer-takeover-end FINISH")
+        done_chunk(e, ",steer-takeover,steer-takeover-end FINISH")
     });
     let ended = wait_turn_result(&daemon, &session);
     assert_eq!(ended.len(), 1, "expected exactly one turn_result: {ended:#?}");
