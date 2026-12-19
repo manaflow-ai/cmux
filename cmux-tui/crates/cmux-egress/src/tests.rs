@@ -92,6 +92,7 @@ fn star_matches_within_one_label() {
     assert!(!label_matches("a*b*c", "a-x-c"));
 }
 
+#[cfg(feature = "http")]
 #[tokio::test]
 async fn a_gated_client_refuses_before_resolving() {
     set_mode(Mode::Enforce);
@@ -106,6 +107,7 @@ async fn a_gated_client_refuses_before_resolving() {
     assert!(found, "{err:?}");
 }
 
+#[cfg(feature = "http")]
 #[tokio::test]
 async fn a_wrapped_resolver_is_asked_only_for_passing_hosts() {
     use std::sync::atomic::AtomicUsize;
@@ -127,12 +129,14 @@ async fn a_wrapped_resolver_is_asked_only_for_passing_hosts() {
     assert_eq!(asked.load(Ordering::SeqCst), 1);
 }
 
+#[cfg(feature = "http")]
 fn test_env(pairs: &[(&str, &str)]) -> Env {
     let pairs: Vec<(String, String)> =
         pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
     Arc::new(move |name| pairs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()))
 }
 
+#[cfg(feature = "http")]
 #[test]
 fn the_proxy_is_picked_only_for_passing_hosts() {
     set_mode(Mode::Enforce);
@@ -161,6 +165,7 @@ fn the_proxy_is_picked_only_for_passing_hosts() {
     );
 }
 
+#[cfg(feature = "http")]
 #[tokio::test]
 async fn a_proxied_client_never_sends_a_refused_request_to_the_proxy() {
     use std::sync::atomic::AtomicUsize;
@@ -220,6 +225,7 @@ fn a_session_host_passes_only_while_its_guard_lives() {
     assert_eq!(verdict(presigned), Verdict::Unlisted);
 }
 
+#[cfg(feature = "ws")]
 #[tokio::test]
 async fn a_websocket_to_an_unlisted_host_is_refused_before_connecting() {
     set_mode(Mode::Enforce);
@@ -310,6 +316,7 @@ fn a_bundled_binary_reads_its_app_bundle_id() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+#[cfg(feature = "http")]
 #[test]
 fn a_refused_proxy_name_stands_for_its_host_and_nothing_else() {
     assert_eq!(refused_by_proxy("x.org.egress-refused.cmux.invalid").as_deref(), Some("x.org"));
@@ -357,4 +364,22 @@ fn the_mode_source_follows_the_order_mode_reads() {
     assert_eq!(mode_source_for(None, false, None), ModeSource::Default(None));
     assert_eq!(ModeSource::Bundle(String::new()).kind(), "bundle");
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn http_and_ws_deps_are_gated_behind_features() {
+    let manifest = include_str!("../Cargo.toml");
+    let deps = manifest.split_once("[dependencies]").expect("Cargo.toml missing [dependencies]").1;
+    for dep in ["reqwest", "rustls", "tokio", "tokio-tungstenite"] {
+        let needle = format!("\"dep:{dep}\"");
+        assert!(manifest.contains(&needle), "Cargo.toml must gate {dep} via {needle}");
+        let dep_line = deps
+            .lines()
+            .find(|line| line.trim().starts_with(&format!("{dep} =")))
+            .unwrap_or_else(|| panic!("Cargo.toml missing {dep}"));
+        assert!(
+            dep_line.contains("optional = true"),
+            "Cargo.toml {dep} must be optional = true so lean callers skip it: {dep_line}"
+        );
+    }
 }
