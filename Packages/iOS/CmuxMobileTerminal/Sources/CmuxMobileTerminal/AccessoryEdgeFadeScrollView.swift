@@ -1,7 +1,7 @@
 import UIKit
 
-/// The accessory button row's horizontal scroll view, with a leading-edge fade
-/// that ramps in as the row scrolls.
+/// The accessory button row's horizontal scroll view, with edge fades that
+/// ramp in as keys run past either edge.
 ///
 /// The row is clipped on its left by the pinned composer button, so without a
 /// mask the Ctrl/Esc/Tab keys shear off abruptly against it mid-scroll. This
@@ -12,6 +12,11 @@ import UIKit
 /// width. Buttons therefore dissolve under the composer button instead of
 /// hard-clipping, which also signals that scrolled-away keys exist to the
 /// left (HIG scroll-view guidance: imply continuation past the edge).
+///
+/// The trailing edge mirrors this: while keys run past the row's trailing
+/// edge (the safe-area edge, beside the system's reserved strip on a wide
+/// window) they fade out instead of being cut, and the fade releases over the
+/// last ``fadeWidth`` points of scroll so the final key renders fully.
 ///
 /// The mask is updated from `layoutSubviews`, which UIKit invokes for every
 /// `contentOffset` change, so no scroll-view delegate is consumed; the
@@ -55,6 +60,14 @@ final class AccessoryEdgeFadeScrollView: UIScrollView {
         return 1 - min(1, max(0, contentOffsetX / fadeWidth))
     }
 
+    /// Opacity at the row's trailing edge for the scroll distance still left
+    /// before the end. 1 once the last key is fully in view (or the content
+    /// fits), ramping to 0 when at least ``fadeWidth`` points remain.
+    nonisolated static func trailingEdgeAlpha(remainingOffsetX: CGFloat, fadeWidth: CGFloat = fadeWidth) -> CGFloat {
+        guard fadeWidth > 0 else { return 0 }
+        return 1 - min(1, max(0, remainingOffsetX / fadeWidth))
+    }
+
     /// The fade band's end position as a fraction of the viewport width, for a
     /// gradient whose coordinate space spans the visible bounds. Clamped to 1
     /// so a degenerate (narrower-than-band) viewport fades across its whole
@@ -92,19 +105,23 @@ final class AccessoryEdgeFadeScrollView: UIScrollView {
 
     private func updateFadeMask() {
         guard bounds.width > 0 else { return }
-        let edgeAlpha = Self.leadingEdgeAlpha(contentOffsetX: contentOffset.x)
-        let bandEnd = Self.fadeBandFraction(viewportWidth: bounds.width)
+        let leadingAlpha = Self.leadingEdgeAlpha(contentOffsetX: contentOffset.x)
+        let maximumOffsetX = contentSize.width + adjustedContentInset.right - bounds.width
+        let trailingAlpha = Self.trailingEdgeAlpha(remainingOffsetX: maximumOffsetX - contentOffset.x)
+        // Each band takes at most half a narrow viewport so the stops stay ordered.
+        let band = min(0.5, Self.fadeBandFraction(viewportWidth: bounds.width))
         // Mask layers read only the alpha channel; disable implicit animations
         // so the gradient tracks finger-driven scrolling without trailing.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         fadeMask.frame = Self.maskBounds(for: bounds)
         fadeMask.colors = [
-            UIColor(white: 0, alpha: edgeAlpha).cgColor,
+            UIColor(white: 0, alpha: leadingAlpha).cgColor,
             UIColor(white: 0, alpha: 1).cgColor,
             UIColor(white: 0, alpha: 1).cgColor,
+            UIColor(white: 0, alpha: trailingAlpha).cgColor,
         ]
-        fadeMask.locations = [0, NSNumber(value: Double(bandEnd)), 1]
+        fadeMask.locations = [0, NSNumber(value: Double(band)), NSNumber(value: Double(1 - band)), 1]
         CATransaction.commit()
     }
 }

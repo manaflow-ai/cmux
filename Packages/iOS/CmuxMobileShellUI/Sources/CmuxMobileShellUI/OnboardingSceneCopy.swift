@@ -19,15 +19,14 @@ struct OnboardingSceneCopy: View {
 
             // The connect choices have different body copy. Tailscale can
             // require a third line at phone width, so reserve that line for
-            // every choice and keep the label's line limit in sync. This
-            // makes switching methods preserve the visual's vertical anchor
-            // instead of remeasuring the page around the longer copy.
+            // every choice. This makes switching methods preserve the
+            // visual's vertical anchor instead of remeasuring the page around
+            // the longer copy. Copy that needs more lines still shows in full.
             OnboardingBalancedText(
                 message,
                 role: .body,
                 alignment: alignment,
-                maximumNumberOfLines: bodyLineReservation,
-                reservesMaximumLines: true
+                minimumNumberOfLines: bodyLineReservation
             )
         }
         .frame(maxWidth: .infinity, alignment: alignment == .leading ? .leading : .center)
