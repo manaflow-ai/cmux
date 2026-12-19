@@ -46,8 +46,11 @@ struct RemoteLayerSurfaceTests {
         let look = Message.Appearance(dark: true, background: "#111111", foreground: "#eeeeee", accent: "#aa1177")
         host.send(.hello(.init(version: 1, geometry: rect, appearance: look, focused: false, active: false, cmux: .init(access: .see, socket: control.path))))
         host.send(.lifecycle(.init(event: .idle)))
-        try await until { idle == [true] }
+        host.send(.lifecycle(.init(event: .cmuxActive)))
+        try await until { idle == [true] && helper.isActive }
+        // App-level state reads the same with no surface open.
         #expect(helper.surfaces.isEmpty)
+        #expect(helper.isIdle)
         #expect(connections == [true])
         let (events, _) = await RemoteLayerCmuxRequestTests.drain(helper.cmux.events(["workspace"]))
         #expect(events.first?["name"].stringValue == "workspace.created")
@@ -73,6 +76,7 @@ struct RemoteLayerSurfaceTests {
         host.send(.surface(id: "a", message: .geometry(.init(width: 333, height: 444, screenX: 0, screenY: 0, scale: 2))))
         host.send(.lifecycle(.init(event: .resumed)))
         try await until { idle == [true, false] }
+        #expect(!helper.isIdle)
         #expect(first.drawingPaused && first.frameSignal == nil)
         #expect(!second.drawingPaused)
         #expect(first.stage.frame.width == 180)
@@ -91,6 +95,7 @@ struct RemoteLayerSurfaceTests {
         host.send(.quit)
         try await until { host.isClosed }
         #expect(quits == 1)
+        try await until { !helper.isActive }
     }
 
     private func until(_ condition: () -> Bool) async throws {

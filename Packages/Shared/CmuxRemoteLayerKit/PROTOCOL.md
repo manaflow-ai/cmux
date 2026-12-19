@@ -103,6 +103,9 @@ helper. Use `open.args` for each surface. For compatibility, the first launch ca
 The SDK keeps `helper.cmux` alive across surface closes. Use its existing access, event and notification APIs
 at process scope. The factory creates a separate view, window, input state and Core Animation context per ID.
 The SDK pauses frame signals and drawing while hidden. Stop any custom renderer in `onSurfaceState` too.
+App-level state does not depend on a surface: `helper.isActive`, `helper.isIdle` and `helper.theme` read the same
+with no pane open as with several, and reset when cmux disconnects. Unknown `state`, `reason` and `event` values
+decode as `unknown`; treat an unknown surface state as hidden.
 
 ```swift
 let helper = RemoteLayerHelper(name: "Monitor") { open, cmux in

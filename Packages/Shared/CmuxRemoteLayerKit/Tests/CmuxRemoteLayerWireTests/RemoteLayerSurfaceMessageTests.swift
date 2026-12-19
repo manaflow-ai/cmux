@@ -43,6 +43,16 @@ struct RemoteLayerSurfaceMessageTests {
         #expect(try framing.feed(line).first == message)
     }
 
+    @Test func unknownLifecycleEventIsForwardCompatible() throws {
+        let data = Data(#"{"t":"lifecycle","event":"future_event"}"#.utf8)
+        let decoded = try JSONDecoder().decode(RemoteLayerMessage.self, from: data)
+        guard case .lifecycle(let lifecycle) = decoded else {
+            Issue.record("expected a lifecycle message")
+            return
+        }
+        #expect(lifecycle.event == .unknown)
+    }
+
     @Test func unknownSurfaceReasonIsForwardCompatible() throws {
         let data = Data(#"{"t":"surface","id":"surface-c","state":"visible","reason":"future_reason"}"#.utf8)
         let decoded = try JSONDecoder().decode(RemoteLayerMessage.self, from: data)

@@ -42,7 +42,10 @@ public final class RemoteLayerHelper {
     private(set) var surfaces: [String: RemoteLayerSurface] = [:]
     private var channel: RemoteLayerMainChannel?
     private var listening: RemoteLayerListener?
-    private var active = false
+    /// cmux's app-level state. It is the same whether or not a surface is open,
+    /// so a helper with no pane reads it exactly as one with panes does.
+    public private(set) var isActive = false
+    public private(set) var isIdle = false
     private var quitting = false
     public let cmux = RemoteLayerCmux()
     public var onConnection: ((Bool) -> Void)?
@@ -177,6 +180,8 @@ public final class RemoteLayerHelper {
 
     private func disconnected() {
         channel = nil
+        isActive = false
+        isIdle = false
         cmux.disconnected()
         if makeSurface == nil { legacy.close() }
         for surface in surfaces.values { surface.close() }
@@ -223,7 +228,7 @@ public final class RemoteLayerHelper {
         switch message {
         case .hello(let hello):
             cmux.apply(hello.cmux)
-            active = hello.active
+            isActive = hello.active
             if makeSurface == nil { NSApp.appearance = NSAppearance(named: hello.appearance.dark ? .darkAqua : .aqua) }
             if makeSurface == nil { legacy.handle(message); theme = legacy.theme }
             else {
@@ -238,7 +243,7 @@ public final class RemoteLayerHelper {
             if let title, surface.title == nil { surface.setTitle(title) }
             surface.bind { [weak channel, id = open.id] in channel?.send(.surface(id: id, message: $0)) }
             surface.handle(.hello(.init(geometry: open.geometry, appearance: open.appearance,
-                                        focused: open.focus.focused, active: active, canvas: true)))
+                                        focused: open.focus.focused, active: isActive, canvas: true)))
             onSurfaceOpen?(open)
         case .surface(let id, let nested): surfaces[id]?.handle(nested)
         case .surfaceState(let state):
@@ -249,13 +254,14 @@ public final class RemoteLayerHelper {
         case .surfaceClose(let request): close(request)
         case .lifecycle(let lifecycle):
             switch lifecycle.event {
-            case .idle: onIdle?(true)
-            case .resumed: onIdle?(false)
+            case .idle, .resumed:
+                isIdle = lifecycle.event == .idle
+                onIdle?(isIdle)
             case .willQuit: willQuit()
             case .appearance: if let appearance = lifecycle.appearance { apply(appearance) }
             case .cmuxActive, .cmuxInactive:
-                active = lifecycle.event == .cmuxActive
-                onActive?(active)
+                isActive = lifecycle.event == .cmuxActive
+                onActive?(isActive)
             case .accessChanged: if let access = lifecycle.access { cmux.apply(access) }
             case .unknown: break
             }
