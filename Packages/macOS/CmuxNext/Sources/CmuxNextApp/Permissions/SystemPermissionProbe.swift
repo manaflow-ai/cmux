@@ -1,5 +1,4 @@
 import AppKit
-import AVFoundation
 import CmuxNextAgentPermissions
 import CmuxNextCompat
 import CmuxNextOnboarding
@@ -8,9 +7,8 @@ import Foundation
 /// The App's TCC reads for agent permission requests. It never prompts:
 /// the helper's grants come from Computer Use Setup (`permissions_status`
 /// in the helper), Full Disk Access from opening the TCC database for
-/// reading, camera and microphone from `AVCaptureDevice`, automation from
-/// `AEDeterminePermissionToAutomateTarget` without asking, Files & Folders
-/// from TCC's preflight (``FolderAccessCheck``).
+/// reading, the rest from ``SystemPermissionAccess/status(_:target:)``
+/// (`AVCaptureDevice`, automation without asking, TCC's Files & Folders preflight).
 ///
 /// Changes: the app becoming active (the person comes back from System
 /// Settings), macOS's Accessibility trust notification, and each change of
@@ -35,17 +33,8 @@ final class SystemPermissionProbe: PermissionProbe {
             let held = setup.permissions
             let granted = kind.grants.allSatisfy { $0 == .accessibility ? held.accessibility : held.screenRecording }
             return granted ? .granted : .denied
-        case .fullDiskAccess:
-            return await SystemPermissionAccess().fullDiskAccess()
-        case .camera:
-            return SystemPermissionAccess().capture(AVCaptureDevice.authorizationStatus(for: .video))
-        case .microphone:
-            return SystemPermissionAccess().capture(AVCaptureDevice.authorizationStatus(for: .audio))
-        case .automation:
-            guard let target else { return .unknown }
-            return await SystemPermissionAccess().automation(of: target, ask: false)
-        case .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive:
-            return await SystemPermissionAccess().folderAccess(kind)
+        case .fullDiskAccess, .camera, .microphone, .automation, .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive:
+            return await SystemPermissionAccess().status(kind, target: target)
         }
     }
 

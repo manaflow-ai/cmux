@@ -15,7 +15,7 @@ import Testing
 
     /// The ask exactly as acpmux's `request()` builds it.
     func ask(_ marker: String) -> JSONValue {
-        json(#"{"seq":9,"dir":"mux","kind":"permission_request","msg":{"permissionId":"p9","request":{"sessionId":"s1","toolCall":{"toolCallId":"c9","kind":"read","status":"pending","title":"Read /Users/me/Documents/plan.md","rawInput":{"path":"/Users/me/Documents/plan.md"},"locations":[{"path":"/Users/me/Documents/plan.md"}],"_meta":{"acpmux":{"externalAccess":"#
+        json(#"{"seq":9,"dir":"mux","kind":"permission_request","msg":{"permissionId":"p9","request":{"sessionId":"s1","toolCall":{"toolCallId":"c9","kind":"read","status":"pending","title":"Read /Users/you/Documents/plan.md","rawInput":{"path":"/Users/you/Documents/plan.md"},"locations":[{"path":"/Users/you/Documents/plan.md"}],"_meta":{"acpmux":{"externalAccess":"#
              + marker + #"}}},"options":[{"optionId":"allow_once","name":"Allow once","kind":"allow_once"},{"optionId":"reject_once","name":"Skip","kind":"reject_once"}]}}}"#)
     }
 
@@ -26,12 +26,12 @@ import Testing
 
     @Test func theMarkerDecodesAndKeepsTheAnswers() throws {
         let request = try #require(request(ask(
-            #"{"kind":"files_and_folders","target":"/Users/me/Documents/plan.md","operation":"read_text_file","platform":"macos"}"#)))
+            #"{"kind":"files_and_folders","target":"/Users/you/Documents/plan.md","operation":"read_text_file","platform":"macos"}"#)))
         let external = try #require(request.externalAccess)
         #expect(external.kind == .filesAndFolders)
-        #expect(external.target == "/Users/me/Documents/plan.md")
+        #expect(external.target == "/Users/you/Documents/plan.md")
         #expect(external.access == .filesAndFolders(kind: "documents"))
-        #expect(external.title == "cmux needs access to /Users/me/Documents/plan.md")
+        #expect(external.title == "cmux needs access to /Users/you/Documents/plan.md")
         #expect(external.explanation(macName: "Studio").prefix(2) == [
             "Allow cmux to access Documents on Studio",
             "On the Mac: System Settings > Privacy & Security > Files & Folders",
@@ -40,7 +40,7 @@ import Testing
         #expect(request.options.map(\.id) == ["allow_once", "reject_once"], "answered from the phone as any ask")
 
         let fullDisk = try #require(request(ask(
-            #"{"kind":"full_disk_access","target":"/Users/me/Library/Mail/x","operation":"read_text_file","platform":"macos"}"#))?.externalAccess)
+            #"{"kind":"full_disk_access","target":"/Users/you/Library/Mail/x","operation":"read_text_file","platform":"macos"}"#))?.externalAccess)
         #expect(fullDisk.access == .fullDisk)
         #expect(fullDisk.explanation(macName: "Studio").prefix(2) == [
             "Give cmux Full Disk Access on Studio",
@@ -71,7 +71,7 @@ import Testing
 
     @MainActor @Test func theFeedRowSaysWhatAndWhere() throws {
         let request = try #require(request(ask(
-            #"{"kind":"files_and_folders","target":"/Users/me/Documents/plan.md","operation":"read_text_file","platform":"macos"}"#)))
+            #"{"kind":"files_and_folders","target":"/Users/you/Documents/plan.md","operation":"read_text_file","platform":"macos"}"#)))
         let markdown = LiveFeed.markdown(request, macName: "Studio")
         #expect(markdown.contains("Allow cmux to access Documents on Studio"))
         #expect(markdown.contains("Files & Folders"))

@@ -22,6 +22,22 @@ public nonisolated struct MacScreenApprovedPhone: Sendable, Equatable {
         self.fullAccess = fullAccess
     }
 
+    /// ``MacScreenApprovalPrompt/pairedPhones``: the approved `phones` (link id and name), each with its Full access
+    /// switch read fresh for each request from one `listing` read (`fullAccess` of its id there); a failed read leaves
+    /// it unknown (nil), which asks. No phones: nothing is read.
+    @MainActor public static func reader<Listing>(phones: @escaping @MainActor () -> [(id: String, name: String)],
+                                                  listing: @escaping @MainActor () async -> Listing?,
+                                                  fullAccess: @escaping @MainActor (String, Listing) -> Bool?) -> @MainActor () async -> [MacScreenApprovedPhone] {
+        {
+            let approved = phones()
+            guard !approved.isEmpty else { return [] }
+            let read = await listing()
+            return approved.map { phone in
+                MacScreenApprovedPhone(name: phone.name, fullAccess: read.flatMap { fullAccess(phone.id, $0) })
+            }
+        }
+    }
+
     /// The viewer of `request` among the account's hub `devices`, with the access this Mac stored for it from
     /// `permissions` (this Mac's rows; nil while the hub has not loaded them, which reads as Ask, since a pending
     /// request means the stored access is Ask or View).

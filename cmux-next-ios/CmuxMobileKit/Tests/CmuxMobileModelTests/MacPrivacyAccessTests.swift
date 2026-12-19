@@ -8,7 +8,7 @@ import Testing
 @Suite struct MacPrivacyAccessTests {
     @Test func aLockedFolderSaysWhichGrantOpensIt() throws {
         let json = """
-        {"v":1,"path":"/Users/me","home":"/Users/me","full_disk":false,"truncated":false,
+        {"v":1,"path":"/Users/you","home":"/Users/you","full_disk":false,"truncated":false,
          "grants":{"desktop":true,"documents":false,"pictures":false},
          "entries":[{"name":"Desktop","kind":"folder"},
                     {"name":"Documents","kind":"folder","locked":"privacy","locked_kind":"documents",
@@ -27,16 +27,16 @@ import Testing
 
     @Test func anOlderMacsFramesStillDecode() throws {
         let listing = try JSONDecoder().decode(MacFolderListing.self, from: Data("""
-        {"v":1,"path":"/Users/me","home":"/Users/me","full_disk":false,"truncated":false,
+        {"v":1,"path":"/Users/you","home":"/Users/you","full_disk":false,"truncated":false,
          "entries":[{"name":"Documents","kind":"folder","locked":"privacy"}]}
         """.utf8))
         #expect(listing.grants.isEmpty)
         #expect(listing.entries[0].lockedKind == nil && listing.entries[0].lockedService == nil)
         #expect(listing.entries[0].privacyAccess == .fullDisk, "an older Mac opens it only with Full Disk Access")
 
-        let old = try JSONDecoder().decode(MacFolderStatus.self, from: Data(#"{"v":1,"granted":true,"home":"/Users/me","full_disk":true}"#.utf8))
+        let old = try JSONDecoder().decode(MacFolderStatus.self, from: Data(#"{"v":1,"granted":true,"home":"/Users/you","full_disk":true}"#.utf8))
         #expect(old.fullDisk && old.grants.isEmpty)
-        let new = try JSONDecoder().decode(MacFolderStatus.self, from: Data(#"{"v":1,"granted":true,"home":"/Users/me","full_disk":false,"grants":{"downloads":true}}"#.utf8))
+        let new = try JSONDecoder().decode(MacFolderStatus.self, from: Data(#"{"v":1,"granted":true,"home":"/Users/you","full_disk":false,"grants":{"downloads":true}}"#.utf8))
         #expect(new.grants == ["downloads": true])
     }
 
@@ -51,15 +51,15 @@ import Testing
 
     /// The same places as acpmux's `data/protected-folders.json`, the home folder read off the path.
     @Test func aPathNamesItsProtectedFolder() {
-        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/me/Documents/notes.md") == "documents")
-        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/me/desktop") == "desktop")
-        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/me/Library/Mobile Documents/x") == "iCloudDrive")
-        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/me/Library/Mail/V10") == "appData")
+        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/you/Documents/notes.md") == "documents")
+        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/you/desktop") == "desktop")
+        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/you/Library/Mobile Documents/x") == "iCloudDrive")
+        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/you/Library/Mail/V10") == "appData")
         #expect(MacPrivacyAccess.folderKind(ofPath: "/Volumes/USB/a") == "volumes")
         #expect(MacPrivacyAccess.folderKind(ofPath: "/net/host/a") == "network")
-        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/me/DocumentsOld/a") == nil, "a sibling is not the folder")
-        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/me/code/a") == nil)
-        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/me") == nil)
+        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/you/DocumentsOld/a") == nil, "a sibling is not the folder")
+        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/you/code/a") == nil)
+        #expect(MacPrivacyAccess.folderKind(ofPath: "/Users/you") == nil)
         #expect(MacPrivacyAccess.folderKind(ofPath: "~/Documents") == "documents", "Go to Folder's ~ spelling")
         #expect(MacPrivacyAccess.folderKind(ofPath: "~/Library/Messages") == "appData")
         #expect(MacPrivacyAccess.folderKind(ofPath: "~") == nil)
@@ -70,7 +70,7 @@ import Testing
     @Test func aPrivacyRefusalNamesTheGrantFromThePath() {
         let documents = MacFolderError.from(code: "privacy", reason: "", macName: "Studio", path: "~/Documents")
         #expect(documents.message == "Allow cmux to access Documents on Studio. On the Mac: System Settings > Privacy & Security > Files & Folders")
-        let mail = MacFolderError.from(code: "privacy", reason: "", macName: "Studio", path: "/Users/me/Library/Mail")
+        let mail = MacFolderError.from(code: "privacy", reason: "", macName: "Studio", path: "/Users/you/Library/Mail")
         #expect(mail.message == "Give cmux Full Disk Access on Studio. On the Mac: System Settings > Privacy & Security > Full Disk Access")
         let unnamed = MacFolderError.from(code: "privacy", reason: "", macName: "Studio", path: "/opt/x")
         #expect(unnamed.message.contains("Full Disk Access"), "a folder the path doesn't name keeps today's copy")

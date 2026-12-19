@@ -109,4 +109,29 @@ public final class PermissionChecklist {
         await grantAction(kind)
         await refresh()
     }
+
+    /// ``grant(_:)`` for the kind whose raw value is `name` (the Settings page's op); false, and
+    /// nothing runs, when `name` names no kind this list holds.
+    public func grant(named name: String) async -> Bool {
+        guard let kind = PermissionKind(rawValue: name), kinds.contains(kind) else { return false }
+        await grant(kind)
+        return true
+    }
+
+    /// The card as the Settings page draws it: its title, help and each row's fields by wire name
+    /// (nil reads as null), host-localized. Reading it starts the list's grant reads (no prompt).
+    public func pageCard() -> (title: String, help: String, rows: [[String: String?]]) {
+        start()
+        return (title, help, rows.map { row -> [String: String?] in
+            [
+                "kind": row.kind.rawValue,
+                "title": row.title,
+                "detail": row.detail,
+                "status": row.status.rawValue,
+                "status_text": row.statusText,
+                "action": row.action?.rawValue,
+                "action_title": row.actionTitle,
+            ]
+        })
+    }
 }

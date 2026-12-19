@@ -1165,11 +1165,6 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_perf_10x_idle_args.py"
 
 [[test]]
-path = "tests/test_phone_answers_mac_prompts.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_phone_answers_mac_prompts.py"
-
-[[test]]
 path = "tests/test_pinned_files_mirror.py"
 lane = "linux-guard"
 
