@@ -123,4 +123,29 @@ import Testing
         #expect(!window.isVisible)
         handoff.restore()
     }
+
+    /// The three pre-leave capture pipelines (windows, agent panes, browser pages) overlap
+    /// concurrently rather than waiting serially on one another.
+    @Test func preLeaveRelaunchSavesOverlapConcurrently() async {
+        var prepared = false
+        var active = 0
+        var maxConcurrent = 0
+        let work: @MainActor () async -> Void = {
+            #expect(prepared)
+            active += 1
+            maxConcurrent = max(maxConcurrent, active)
+            await Task.yield()
+            await Task.yield()
+            active -= 1
+        }
+        await UpdateWindowHandoff.runSavesConcurrently(
+            prepare: { prepared = true },
+            windows: work,
+            agents: work,
+            pages: work
+        )
+        #expect(prepared)
+        #expect(active == 0)
+        #expect(maxConcurrent == 3, "expected windows, agents, and pages saves to overlap concurrently")
+    }
 }

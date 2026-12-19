@@ -395,6 +395,23 @@ pub(super) fn ask_run(id: u64) -> Run {
     run_state(&run, &said)
 }
 
+/// Starts `cmux customize library refresh` in the background so `use`/`try`
+/// installs the available web layer right away instead of blocking on
+/// `gh workflow run` (which can stall for up to 30 seconds).
+pub(super) fn start_refresh() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let child = cmux_process::Command::new(exe)
+        .args(["customize", "library", "refresh"])
+        .stdin(cmux_process::Stdio::null())
+        .stdout(cmux_process::Stdio::null())
+        .stderr(cmux_process::Stdio::null())
+        .new_session()
+        .spawn();
+    if let Ok(mut child) = child {
+        child.detach("asks CI to rebuild a code layer on this app's commit in the background");
+    }
+}
+
 /// Starts the waiter in the background, on its own: it outlives this
 /// command, and a second one sees the first one's lock and leaves.
 pub(super) fn start_waiter() {

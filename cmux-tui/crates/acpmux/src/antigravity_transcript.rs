@@ -27,6 +27,8 @@ const ACTION_CHARS: usize = 60;
 const LAST_MESSAGE_CHARS: usize = 240;
 /// Cap on full final `result` characters (matches `subagents.rs` `RESULT_CHARS`).
 const RESULT_CHARS: usize = 32_000;
+/// Cap on parent-targeted `send_message` replies retained per subagent snapshot.
+const MAX_PARENT_MESSAGES: usize = 32;
 
 /// Lifecycle state inferred from a child conversation's `transcript.jsonl`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -36,6 +38,15 @@ pub enum ChildState {
     Completed,
     Failed(Option<String>),
     Cancelled,
+}
+
+/// One `send_message` reply a child Antigravity subagent sent back to its parent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParentMessage {
+    pub step: u64,
+    pub call_index: usize,
+    pub at_ms: Option<u64>,
+    pub text: String,
 }
 
 /// Snapshot of a child Antigravity subagent's live progress and terminal state.
@@ -50,6 +61,7 @@ pub struct Snapshot {
     pub last_activity_ms: Option<u64>,
     pub last_message: Option<String>,
     pub result: Option<String>,
+    pub parent_messages: Vec<ParentMessage>,
 }
 
 /// Incremental reader over one Antigravity child `transcript.jsonl`.
@@ -145,13 +157,17 @@ impl TranscriptTail {
 
     /// Feeds one parsed JSON line from `transcript.jsonl` into the incremental state machine.
     pub fn ingest_line(&mut self, line: &Value, parent_id: Option<&str>) {
-        if let Some(ts) = line.get("created_at").and_then(Value::as_str).and_then(parse_rfc3339_ms)
-        {
+        let line_ts = line.get("created_at").and_then(Value::as_str).and_then(parse_rfc3339_ms);
+        if let Some(ts) = line_ts {
             if self.snapshot.started_at_ms.is_none() {
                 self.snapshot.started_at_ms = Some(ts);
             }
             self.snapshot.last_activity_ms = Some(ts);
         }
+        let step_index = line
+            .get("step_index")
+            .and_then(Value::as_u64)
+            .unwrap_or(self.snapshot.parent_messages.len() as u64);
         let kind = line.get("type").and_then(Value::as_str).unwrap_or("");
         let status = line.get("status").and_then(Value::as_str).unwrap_or("");
         match kind {
@@ -216,7 +232,7 @@ impl TranscriptTail {
                 if !calls.is_empty() {
                     self.snapshot.tool_uses =
                         self.snapshot.tool_uses.saturating_add(calls.len() as u64);
-                    for tc in calls {
+                    for (call_index, tc) in calls.iter().enumerate() {
                         let name = tc
                             .get("name")
                             .or_else(|| tc.get("tool"))
@@ -244,6 +260,22 @@ impl TranscriptTail {
                                         self.last_parent_message = Some(trimmed.to_owned());
                                         self.snapshot.last_message =
                                             Some(truncate_chars(trimmed, LAST_MESSAGE_CHARS));
+                                        let entry = ParentMessage {
+                                            step: step_index,
+                                            call_index,
+                                            at_ms: line_ts.or(self.snapshot.last_activity_ms),
+                                            text: truncate_chars(trimmed, RESULT_CHARS),
+                                        };
+                                        if !self.snapshot.parent_messages.iter().any(|m| {
+                                            m.step == entry.step && m.call_index == entry.call_index
+                                        }) {
+                                            if self.snapshot.parent_messages.len()
+                                                >= MAX_PARENT_MESSAGES
+                                            {
+                                                self.snapshot.parent_messages.remove(0);
+                                            }
+                                            self.snapshot.parent_messages.push(entry);
+                                        }
                                     }
                                 }
                             }

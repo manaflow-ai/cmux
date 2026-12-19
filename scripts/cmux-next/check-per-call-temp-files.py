@@ -39,22 +39,40 @@ def allowed(lines, index):
     return index > 0 and COMMENT_ONLY.match(lines[index - 1]) is not None and ALLOW.search(lines[index - 1]) is not None
 
 
+_SKIP_DIRS = frozenset((".build", ".git", "node_modules"))
+
+
 def check(roots):
     findings = []
     for root in roots:
-        for dirpath, _, files in os.walk(root):
+        for dirpath, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
             if os.sep + "Sources" + os.sep not in dirpath + os.sep:
                 continue
             for filename in sorted(files):
                 if not filename.endswith(".swift"):
                     continue
                 path = os.path.join(dirpath, filename)
-                with open(path, encoding="utf-8") as handle:
-                    lines = handle.read().split("\n")
+                with open(path, "rb") as handle:
+                    raw = handle.read()
+                has_mk = b"stemp(" in raw or b"stemps(" in raw
+                has_fh = b"FileHandle(forWriting" in raw
+                if not has_mk and not has_fh:
+                    continue
+                text = raw.decode("utf-8")
+                if "\r" in text:
+                    text = text.replace("\r\n", "\n").replace("\r", "\n")
+                active = [
+                    entry for entry, ok in zip(PATTERNS, (has_mk, has_fh))
+                    if ok and entry[1].search(text)
+                ]
+                if not active:
+                    continue
+                lines = text.split("\n")
                 for index, line in enumerate(lines):
                     if COMMENT_ONLY.match(line) or allowed(lines, index):
                         continue
-                    for reason, pattern in PATTERNS:
+                    for reason, pattern in active:
                         if pattern.search(line):
                             findings.append(f"{path}:{index + 1}: {reason}\n    {line.strip()}")
     return findings
