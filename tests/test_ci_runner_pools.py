@@ -1272,6 +1272,15 @@ class HostedOverrideRetired(unittest.TestCase):
                          [("LINUX_RUNNER", "blacksmith-4vcpu-ubuntu-2404")])
         self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "cmux-need-hq-m"}, record=None), [])
 
+    def test_channel_override_is_moved_off_a_stale_need_label(self) -> None:
+        pools = runner_pools.load_pools()
+        value, _ = runner_pools.reconcile({}, pools, dead_now=(), served_now=(), now=NOW)
+        target = value["linux_16"]
+        self.assertNotEqual(target, "cmux-need-build-highmem")
+        self.assertEqual(runner_pools.mirror_writes(
+            value, {"CMUX_CHANNEL_X86_64_RUNNER": "cmux-need-build-highmem"}, record=None, pools=pools),
+            [("CMUX_CHANNEL_X86_64_RUNNER", target)])
+
     def test_the_watch_and_the_check_pass_the_variable(self) -> None:
         # Passed so a stale value is reported, never to route on it.
         for path, find in ((".github/workflows/ci-cloud-overflow-probe.yml", "runner_pools.py"),
