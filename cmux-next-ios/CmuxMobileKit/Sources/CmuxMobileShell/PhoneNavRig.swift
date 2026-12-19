@@ -21,8 +21,8 @@ private let rigLog = Logger(subsystem: "dev.cmux.mobile", category: "nav-rig")
 /// - `grid 1|0`, `activate TAB_ID`, `newtab OPTION_ID`, `exit`: the open workspace's own
 ///   controls (WorkspaceDemoDirector)
 /// - `files TAB_ID 1|0`: the terminal page's Files and Links sheet over it
-/// - `palette 1|0`, `newchat 1|0`, `chats 1|0`: the command palette, New Agent Chat With… and the
-///   Chats list pushed over the open workspace
+/// - `palette 1|0`, `chats 1|0`: the command palette and the Chats list pushed over the open
+///   workspace
 /// - `face TAB_ID chat|terminal`: a Claude Code or Codex terminal tab's Show Chat / Show Terminal
 /// - `rename TAB_ID 1|0`, `sharing 1|0`: the tab's Rename sheet, the Screen Sharing sheet
 /// - `share 1|0`: the shell's share sheet (a workspace's Share)
@@ -91,7 +91,6 @@ enum PhoneNavRig {
         case "newtab": director.post(.newTab(argument))
         case "exit": director.post(.exit)
         case "palette": director.post(.palette(argument != "0"))
-        case "newchat": director.post(.agentChooser(argument != "0"))
         case "chats": director.post(.agentChats(argument != "0"))
         case "face":
             let words = argument.split(separator: " ").map(String.init)

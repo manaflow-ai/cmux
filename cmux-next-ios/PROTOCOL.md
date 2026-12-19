@@ -2522,7 +2522,7 @@ Mechanisms, phone first, then the Mac:
   and nothing covers it: none of its own sheets (Files and Links, the photo
   picker, the file importer, the camera), not its own chat face (Show Chat
   keeps the terminal built behind it), no sheet of its workspace that takes
-  the screen (Command Palette, New Agent Chat With…, Screen Sharing, Move Tab
+  the screen (Command Palette, Screen Sharing, Move Tab
   to Workspace…, Add Tab to Group…, the saved groups), and no system UI over
   the app while it stays in the foreground (the app switcher, Control Center,
   Notification Center, a system alert, Face ID: `willResignActive` until

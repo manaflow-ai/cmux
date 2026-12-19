@@ -153,7 +153,6 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/MacLink.swift	4
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/ChiefCallToolbox.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileVoice/LiveCallText.swift	3
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsScreen.swift	1
-cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChooser.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserPage.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TaskComposerScreen.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Menus.swift	1

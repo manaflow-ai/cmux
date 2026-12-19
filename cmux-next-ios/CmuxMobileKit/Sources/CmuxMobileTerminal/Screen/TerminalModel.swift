@@ -270,7 +270,7 @@ public final class TerminalModel {
 
     /// Something of the workspace covers the settled page: the terminal's
     /// own chat face, or a sheet that takes the screen (the command palette,
-    /// New Agent Chat With…, Screen Sharing, Move and Group).
+    /// Screen Sharing, Move and Group).
     public func setCoveredByWorkspace(_ covered: Bool) {
         guard coveredByWorkspace != covered else { return }
         coveredByWorkspace = covered
