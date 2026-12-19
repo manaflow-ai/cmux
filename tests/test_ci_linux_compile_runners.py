@@ -152,6 +152,8 @@ CMUX_LINUX = {("cmux-next-fast-gates.yml", "fast-gates", "runs-on")}
 CMUX_LINUX_TAIL = "|| 'cmux-linux' }}"
 CMUX_LINUX_TAILS = (
     CMUX_LINUX_TAIL,
+    "|| 'cmux-has-netem' }}",
+    # The relay's owned-pool-unfit exception still requires the pinned pair.
     """|| fromJSON('["cmux-linux","cmux-has-netem"]') }}""",
     """|| fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }}""",
     # A Docker-only job asks for a one-job VM by cmux-has-docker; netem stays for jobs that shape links.

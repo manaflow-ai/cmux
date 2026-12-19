@@ -64,7 +64,7 @@ OVERFLOW_SWITCH = re.compile(
     r"fromJSON\(vars\.CI_LINUX_SPLIT\s*\|\|\s*'\{\}'\)\['[\w.-]+/[\w.-]+'\]\s*\|\|\s*(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'|"
     # A secret-free check on the packed controller slot (RFD 0030) takes the switch too, so it does not wait in the hook for a
     # pool machine while the pool is full (workflow file lint, 2026-12-15: 23 of 27 cancelled waiting).
-    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?|cmux-ctl-linux-x64)'|"
+    r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-(?:docker|netem)|cmux-need-gate(?:-control)?|cmux-ctl-linux-x64)'|"
     r"github\.run_attempt\s*==\s*1\s*&&\s*'cmux-need-gate'\s*\|\|\s*'nscloud-ubuntu-[\w.-]+'|"
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
     r")\s*}}\s*(?:\s#.*)?$"
@@ -262,6 +262,8 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + rerun + "'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-has-docker' }}")))
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-has-netem' }}")))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.LINUX_RUNNER || 'cmux-has-netem' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-agent-host-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
             "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}""")))
