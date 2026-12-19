@@ -31,6 +31,27 @@ const EDIT_KEYS = new Set([
   "arrowdown",
 ]);
 
+/// The live root while its box shows through the copy, and the box itself (`fitLiveComposer`).
+const HOLE_ROOT_ATTRIBUTE = "data-copy-hole";
+const HOLE_BOX_ATTRIBUTE = "data-copy-hole-box";
+const HOLE_STYLE_ID = "cmux-copy-hole";
+/// Everything of the live root but the box stays unseen, whatever its own rules say. The root's
+/// `visibility:hidden` alone inherits, and a rule that sets `visibility: visible` on a part wins over
+/// an inherited value: the row's shown fit forms (composerLocation.css), the status dot, a stashed chip
+/// all drew through the copy, which paints no background. The quiet row under the box drew the live
+/// chip's "Opus Med" over the copy's "Opus 5.5 Medium" while a chat loaded (Leo, 2026-11-29: "this
+/// happens a lot on loading chat pages. it happened on restaring to update same").
+export const HOLE_RULE =
+  `[${HOLE_ROOT_ATTRIBUTE}] :not([${HOLE_BOX_ATTRIBUTE}], [${HOLE_BOX_ATTRIBUTE}] *)` + "{visibility:hidden!important}";
+
+function holeStyle(doc: Document): void {
+  if (doc.getElementById(HOLE_STYLE_ID)) return;
+  const style = doc.createElement("style");
+  style.id = HOLE_STYLE_ID;
+  style.textContent = HOLE_RULE;
+  (doc.head ?? doc.documentElement).appendChild(style);
+}
+
 type Carved = { doc: Document; box: HTMLElement; host: HTMLElement; copy: HTMLElement };
 let carved: Carved | undefined;
 /// The copies whose hole showed once: the person may have typed in the live box since, so its draft
@@ -41,12 +62,23 @@ function words(element: Element): string {
   return (element.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
-/// The box's words outside its editor: the chips and buttons, which the person does not type.
+/// The attributes that change what a chip draws without changing its text: a fit form's words
+/// (`data-label`, drawn in ::before) and which form the row shows (composerRowFit.ts `data-fit-*`).
+const DRAWN = ["data-label", "data-fit-model", "data-fit-effort", "data-fit-access"];
+
+/// The box's words outside its editor: the chips and buttons, which the person does not type, with
+/// the words its chips draw from attributes, so a chip drawn in another form is another box.
 function around(box: Element): string {
   let text = "";
   const walk = (node: Node) => {
     if (node.nodeType === 3) text += node.nodeValue ?? "";
-    else if (node.nodeType === 1 && !(node as Element).matches(EDITOR)) node.childNodes.forEach(walk);
+    else if (node.nodeType === 1 && !(node as Element).matches(EDITOR)) {
+      for (const name of DRAWN) {
+        const value = (node as Element).getAttribute(name);
+        if (value !== null) text += ` ${name}=${value} `;
+      }
+      node.childNodes.forEach(walk);
+    }
   };
   walk(box);
   return text.replace(/\s+/g, " ").trim();
@@ -118,12 +150,21 @@ export function fitLiveComposer(doc: Document = document): boolean {
   const fresh = { doc, box, host, copy };
   // The first time, the whole box is the copy's, draft and all. After it showed once, the draft is
   // the person's and the box grows upward with it: the rest must still be the copy's.
-  if (shownIn.has(host) ? !stillSame(fresh) : !near(at, copy.getBoundingClientRect()) || words(box) !== words(copy))
+  if (
+    shownIn.has(host)
+      ? !stillSame(fresh)
+      : !near(at, copy.getBoundingClientRect()) || words(box) !== words(copy) || around(box) !== around(copy)
+  )
     return false;
   carved = fresh;
   shownIn.add(host);
   // The live root is under the copy at opacity 0 (paint.ts), which hides the box with it: hidden by
-  // `visibility` instead, the box alone shows, and what is around it stays unseen under the copy.
+  // `visibility` instead, the box alone shows, and what is around it stays unseen under the copy
+  // (`HOLE_RULE`: a part whose own rule says visible stays hidden too). Rule and marks land in the same
+  // task as the opacity goes, so no frame draws the root's visible parts.
+  holeStyle(doc);
+  root.setAttribute(HOLE_ROOT_ATTRIBUTE, "");
+  box.setAttribute(HOLE_BOX_ATTRIBUTE, "");
   root.style.removeProperty("opacity");
   root.style.visibility = "hidden";
   box.style.visibility = "visible";
@@ -143,11 +184,14 @@ export function undoLiveComposer(): void {
   carved = undefined;
   if (!was) return;
   was.box.style.removeProperty("visibility");
+  was.box.removeAttribute(HOLE_BOX_ATTRIBUTE);
   was.host.style.removeProperty("clip-path");
   const root = was.doc.getElementById("root");
   if (!root) return;
-  root.style.removeProperty("visibility");
+  // The opacity first: with the copy still up, the root never draws between the two.
   if (was.host.isConnected) root.style.opacity = "0";
+  root.style.removeProperty("visibility");
+  root.removeAttribute(HOLE_ROOT_ATTRIBUTE);
 }
 
 /// What a press or key does while the live composer shows through the copy. `keep`: it is the
@@ -194,7 +238,7 @@ export function watchLiveComposer(doc: Document = document): () => void {
     if (carved && around(carved.box) !== around(carved.copy)) undoLiveComposer();
     ask();
   });
-  observer.observe(root, { subtree: true, childList: true, characterData: true });
+  observer.observe(root, { subtree: true, childList: true, characterData: true, attributeFilter: DRAWN });
   view.addEventListener("resize", ask);
   ask();
   return () => {
