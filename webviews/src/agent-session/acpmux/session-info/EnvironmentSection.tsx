@@ -15,6 +15,8 @@ import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
 import { machineColor } from "../machineColor";
+import { copyTextResult } from "../conversation/clipboard";
+import { COPIED_MS } from "../conversation/copyButtonModel";
 
 import { chatMachine, type ChatPlace } from "../chatMachine";
 import { cloudV2Machine, isCloudV2Chat } from "../cloudV2";
@@ -111,6 +113,49 @@ function Row({
         onClick={onClick}
       >
         {content}
+      </button>
+    </li>
+  );
+}
+
+function ClaudeSessionIdRow({ id, label, copiedLabel }: { id: string; label: string; copiedLabel: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      if (timer.current !== undefined) window.clearTimeout(timer.current);
+    };
+  }, []);
+  const copy = async () => {
+    const done = await copyTextResult(id);
+    if (!alive.current || !done) return;
+    window.clearTimeout(timer.current);
+    setCopied(true);
+    timer.current = window.setTimeout(() => setCopied(false), COPIED_MS);
+  };
+  return (
+    <li>
+      <button
+        type="button"
+        className="acpmux-session-info-row acpmux-session-info-row--button"
+        data-action="copy-claude-session-id"
+        data-copied={copied || undefined}
+        title={id}
+        aria-label={`${label}: ${id}`}
+        onClick={() => void copy()}
+      >
+        <Icon name="terminal" size={ROW_ICON} row fit />
+        <span className="acpmux-session-info-row__name">{label}</span>
+        <span className="acpmux-session-info-row__detail">{id}</span>
+        <span className="acpmux-session-info-row__end" aria-hidden="true">
+          <Icon name={copied ? "action.confirm" : "action.copy"} size={ROW_ICON} />
+        </span>
+        <output className="acpmux-hidden-label" aria-live="polite">
+          {copied ? copiedLabel : ""}
+        </output>
       </button>
     </li>
   );
@@ -239,6 +284,10 @@ export function EnvironmentSection({
   const branchUrl =
     repositoryUrl && branch
       ? `${repositoryUrl}/tree/${branch.split("/").map(encodeURIComponent).join("/")}`
+      : undefined;
+  const claudeSessionId =
+    (summary?.family === "claude" || summary?.harness === "claude") && summary.agentSessionId?.trim()
+      ? summary.agentSessionId.trim()
       : undefined;
   // Save keeps a project: a chat in a scratch folder has nothing worth keeping.
   const canSave = Boolean(onSave && project);
@@ -377,6 +426,13 @@ export function EnvironmentSection({
         </li>
       )}
       {screenSharingLook !== "grouped" && screenSharingRows}
+      {claudeSessionId && (
+        <ClaudeSessionIdRow
+          id={claudeSessionId}
+          label={t("sessionInfo.environment.claudeSessionId")}
+          copiedLabel={t("turn.copied")}
+        />
+      )}
       {canUseCloudRepositories && cloudSession && (
         <>
           <li className="acpmux-session-info-row acpmux-cloud-environment-row">

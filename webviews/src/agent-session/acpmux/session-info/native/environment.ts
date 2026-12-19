@@ -49,6 +49,8 @@ export type EnvironmentInput = {
   onOpenCloudEnvironment?: () => void;
   onAddCloudRepository?: (rect?: NativeInfoRect) => void;
   onOpenFolder?: (path: string) => void;
+  /// Copies the Claude Code transcript id through the native pasteboard.
+  onCopyText?: (text: string) => void;
   projectLook?: ProjectRowLook;
   /// Opens the repository's and the branch's GitHub links (the web rows' `href`).
   onOpenUrl?: (url: string) => void;
@@ -268,6 +270,21 @@ export function environmentSection(
       ...(input.screenShareNote ? { subtitle: input.screenShareNote } : {}),
     });
   }
+  const claudeSessionId =
+    (summary?.family === "claude" || summary?.harness === "claude") && summary.agentSessionId?.trim()
+      ? summary.agentSessionId.trim()
+      : undefined;
+  if (claudeSessionId)
+    rows.push({
+      id: "claude-session-id",
+      symbol: "terminal",
+      title: t("sessionInfo.environment.claudeSessionId"),
+      detail: claudeSessionId,
+      help: claudeSessionId,
+      ...(input.onCopyText
+        ? { action: actions.add("environment.copyClaudeSessionId", () => input.onCopyText?.(claudeSessionId)) }
+        : {}),
+    });
   if (cloudSession && input.cloudRepositoryAvailable) {
     rows.push({
       id: "cloud-default",
