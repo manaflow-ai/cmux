@@ -296,6 +296,12 @@ impl Hub {
         for a in p.argv.iter_mut() {
             *a = expand_env_value(a, &meta.cwd, &home, &model);
         }
+        #[cfg(unix)]
+        if !meta.remote_origin
+            && let Some(name) = &meta.preset
+        {
+            crate::config::chief_builtins::restore_app_route(name, &mut p.env);
+        }
         // An adopted chat that no profile's store holds runs on its own store.
         meta.apply_chat_store(&mut p.env);
         // The session's own env last, over the preset, never expanded: its

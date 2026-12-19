@@ -404,9 +404,21 @@ async fn restarted_codex(tag: &str, nightly: bool) {
     std::fs::set_permissions(mux.join("optchat"), std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(
         home.join("config.json"),
-        json!({"harnesses":{"fcodex":{"argv":["python3",FAKE],"family":"codex"}}}).to_string(),
+        json!({"harnesses":{"fcodex":{"argv":["python3",FAKE],"family":"codex"},"fother":{"argv":["python3",FAKE],"family":"gemini"}}}).to_string(),
     )
     .unwrap();
+    // A restart can be requested in a different build's terminal.
+    // The only correct destinations are the original app's own links.
+    let state = mux.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let control = state.join("app.sock");
+    let daemon = state.join("app-daemon.sock");
+    let listeners = [user.join("cc"), user.join("cd")].map(|path| {
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        (path, listener)
+    });
+    std::os::unix::fs::symlink(&listeners[0].0, &control).unwrap();
+    std::os::unix::fs::symlink(&listeners[1].0, &daemon).unwrap();
     let id = home_id(&mux);
     let name = format!("optchat-chief-codex-{id}");
     for (explicit, end_agents, allowed) in
@@ -423,6 +435,11 @@ async fn restarted_codex(tag: &str, nightly: bool) {
             .stderr(std::process::Stdio::null());
         if explicit {
             cmd.env("ACPMUX_CHIEF_MUX_HOME", &mux);
+        } else {
+            cmd.env("CMUX_TUI_SOCKET", user.join("unrelated.sock"))
+                .env("CMUX_BUNDLE_ID", "com.cmuxterm.app.debug.unrelated")
+                .env("CMUX_TAG", "unrelated")
+                .env("CMUX_CHIEF_OWNER_SOCKET", user.join("unrelated-owner.sock"));
         }
         let mut child = tokio::process::Command::from(cmd).kill_on_drop(true).spawn().unwrap();
         let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
@@ -440,6 +457,59 @@ async fn restarted_codex(tag: &str, nightly: bool) {
         let set =
             chief.call("_acpmux/presets", json!({"name": name,"set":{"harness":"fcodex"}})).await;
         let get = chief.call("_acpmux/presets", json!({"name": name})).await;
+        if !explicit && allowed {
+            let other = format!("optchat-chief-other-{id}");
+            let install = chief
+                .call("_acpmux/presets", json!({"name":other,"set":{"harness":"fother"}}))
+                .await;
+            assert!(install.get("error").is_none(), "{install}");
+            let owner = cmux_home_rules::chief_home::home::session_name(&mux.to_string_lossy());
+            for (profile, preset) in
+                [("fother", Some(&other)), ("fother", None), ("fother", Some(&other))]
+            {
+                if preset.is_none() {
+                    // The app is restarting. Only its owner is a valid fallback.
+                    std::fs::remove_file(&daemon).unwrap();
+                    std::fs::remove_file(&control).unwrap();
+                }
+                let mut meta = json!({"harness":profile});
+                if let Some(preset) = preset {
+                    meta["preset"] = json!(preset);
+                }
+                let made = chief
+                    .call(
+                        "session/new",
+                        json!({"cwd":user,"mcpServers":[],"_meta":{"acpmux":meta}}),
+                    )
+                    .await;
+                let session =
+                    made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
+                let expected =
+                    if preset.is_some() { daemon.clone() } else { user.join("unrelated.sock") };
+                assert_eq!(
+                    chief.prompt_text(session, "env: CMUX_TUI_SOCKET").await,
+                    format!("CMUX_TUI_SOCKET={}", expected.display())
+                );
+                if preset.is_some() {
+                    for (k, v) in [
+                        (
+                            "CMUX_CHIEF_OWNER_SOCKET",
+                            cmux::raw::default_socket_path(&owner).display().to_string(),
+                        ),
+                        ("CMUX_CHIEF_HOME", mux.display().to_string()),
+                        ("CMUX_SOCKET_PATH", control.display().to_string()),
+                        ("CMUX_APP_DAEMON_SOCKET", daemon.display().to_string()),
+                        ("CMUX_TAG", String::new()),
+                        ("CMUX_BUNDLE_ID", String::new()),
+                    ] {
+                        assert_eq!(
+                            chief.prompt_text(session, &format!("env: {k}")).await,
+                            format!("{k}={v}")
+                        );
+                    }
+                }
+            }
+        }
         let stop = chief.call("_acpmux/shutdown", json!({"endAgents": end_agents})).await;
         assert!(stop.get("error").is_none(), "{stop}");
         let exit =

@@ -54,6 +54,7 @@ dependencies = [
  "cmux-file-lock",
  "cmux-forum-hosted",
  "cmux-git",
+ "cmux-home-rules",
  "cmux-host",
  "cmux-host-budget",
  "cmux-hub-host",

@@ -242,6 +242,53 @@ fn chief_home() -> Option<PathBuf> {
     None
 }
 
+/// A neutral restart can run inside a terminal of another cmux build.
+/// Its CLI and sockets must not redirect a restored Chief's commands.
+/// Apply at spawn: stored presets can predate the daemon that adopted
+/// them. The short-lived binding supplies the home, never a client.
+#[cfg(unix)]
+pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) {
+    let Some(builtin) = parse(name) else { return };
+    if !matches!(builtin.role, Role::Turn(_) | Role::Sub { .. }) {
+        return;
+    }
+    let Some(root) = handoff::restored() else { return };
+    let ctx = Context::current();
+    let Ok(home) = ctx.chief(&builtin.home_id) else { return };
+    if env.get("MUX_HOME").map(Path::new) != Some(home.as_path()) {
+        return;
+    }
+    // Use the same stable paths as ChiefAppLinks even if the app
+    // has temporarily removed a link during a relaunch. The CLI
+    // falls back to the Chief's own daemon while the app is away.
+    let root = root.to_string_lossy();
+    let links = cmux_home_rules::chief_home::acpmux::links(&root);
+    let session = cmux_home_rules::chief_home::home::session_name(&root);
+    let owner = cmux::raw::default_socket_path(&session);
+    env.extend(links.host_environment);
+    for key in ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET"] {
+        env.insert(key.to_owned(), links.daemon_link.clone());
+    }
+    env.insert("CMUX_CHIEF_OWNER_SOCKET".into(), owner.display().to_string());
+    env.insert("CMUX_CHIEF_HOME".into(), root.into_owned());
+    // Only a socket override leaves the executable's own build identity
+    // intact (cmux-tui app_identity). Never borrow the caller's build.
+    for key in ["CMUX_BUNDLE_ID", "CMUX_TAG"] {
+        env.insert(key.to_owned(), String::new());
+    }
+    let cli = ctx
+        .bundle
+        .as_ref()
+        .map(|bin| bin.join("cmux"))
+        .filter(|cli| cli.is_file())
+        .map(|cli| cli.display().to_string())
+        .unwrap_or_default();
+    for key in ["CMUX_TUI_CLI", "CMUX_BUNDLED_CLI_PATH"] {
+        env.insert(key.to_owned(), cli.clone());
+    }
+    env.insert("PATH".into(), ctx.subagent_path());
+}
+
 /// What the definition reads from this daemon (never from a client).
 pub struct Context {
     /// The Chief home this daemon was launched for.
