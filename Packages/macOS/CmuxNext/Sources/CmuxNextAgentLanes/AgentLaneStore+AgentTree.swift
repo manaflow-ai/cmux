@@ -8,9 +8,8 @@ extension AgentTreeAppOps {
         lanes: AgentLaneStore = .shared,
         chiefLanes: AgentLaneStore = .chief
     ) -> AgentTreeAppOps {
-        AgentTreeAppOps {
-            let (local, chief) = await MainActor.run { (lanes.lanes, chiefLanes.lanes) }
-            return await AgentLaneStore.agentTreeSnapshot(lanes: local, chiefLanes: chief)
+        AgentTreeAppOps { @MainActor in
+            await AgentLaneStore.agentTreeSnapshot(lanes: lanes.lanes, chiefLanes: chiefLanes.lanes)
         }
     }
 }
