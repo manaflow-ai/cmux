@@ -191,6 +191,7 @@ extension AcpmuxHub {
         log.info("acpmux channel \(why, privacy: .public) on \(method, privacy: .public): recovering")
         ConnectivityTelemetry.shared.record(.hub, "channel_recover", outcome: .failure,
                                             fields: ["why": .text(why), "method": .text(method)])
+        Self.traceStall("rebind why=\(why) method=\(method)")
         let task = Task { @MainActor in await onStall() }
         recovering = task
         if why == "stalled" || why == "timeout" { stallStrikes += 1 }
@@ -199,12 +200,29 @@ extension AcpmuxHub {
         return false
     }
 
+    /// `CMUX_MOBILE_STALL_TRACE=<path>` (UI tests): each probe, its answer and each recovery is a
+    /// line appended there, so a run says whether the stall watch fired on the normal path.
+    nonisolated static let stallTracePath = ProcessInfo.processInfo.environment["CMUX_MOBILE_STALL_TRACE"]
+
+    nonisolated static func traceStall(_ line: String) {
+        guard let path = stallTracePath, let data = "\(Date().timeIntervalSince1970) \(line)\n".data(using: .utf8) else { return }
+        if let handle = FileHandle(forWritingAtPath: path) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            FileManager.default.createFile(atPath: path, contents: data)
+        }
+    }
+
     /// ``answers(_:within:)`` for `stale`, one probe shared by every read that stalled on it.
     private func probe(_ stale: AcpmuxConnection) async -> Bool {
         if let probing, probing.channel == ObjectIdentifier(stale) { return await probing.task.value }
         let task = Task { @MainActor [stallWindow] in await Self.answers(stale, within: stallWindow) }
         probing = (ObjectIdentifier(stale), task)
+        Self.traceStall("probe window=\(stallWindow)")
         let alive = await task.value
+        Self.traceStall(alive ? "probe alive" : "probe silent")
         if let probing, probing.task == task { self.probing = nil }
         return alive
     }

@@ -69,6 +69,10 @@ final class ChatLongTurnOlderPageUITests: XCTestCase {
         // The reader's own read (`loadEarlierHistory`): with pages read ahead, their reads kept the app
         // busy past XCUITest's idle waits (a drag a minute on the fleet, 2026-12-19).
         if !readAhead { app.launchArguments += ["-devswitch.chat.pagesAhead", "off"] }
+        // The hub's stall watch writes each probe and rebind here (`AcpmuxHub.traceStall`).
+        let stallTrace = (NSTemporaryDirectory() as NSString).appendingPathComponent("stall-\(name)-\(UUID().uuidString).txt")
+        app.launchEnvironment["CMUX_MOBILE_STALL_TRACE"] = stallTrace
+        defer { try? FileManager.default.removeItem(atPath: stallTrace) }
         app.launch()
         defer { app.terminate() }
 
@@ -97,12 +101,16 @@ final class ChatLongTurnOlderPageUITests: XCTestCase {
         let deadline = asked.addingTimeInterval(Self.window + (downFor ?? 0))
         while Date() < deadline {
             let now = Date().timeIntervalSince(asked)
+            // One look per pass: asked twice, a prompt that showed between the two asks was timed a
+            // pass (about 0.6 s) later as the page than as the prompt (seconds=3.98 prompt_seconds=3.22).
+            let hasPrompt = prompt.exists
+            let hasTail = hasPrompt || tail.exists
             // In: the long turn's end, or its prompt (the page is the two of them with the newest records).
-            if landed == nil, tail.exists || prompt.exists {
+            if landed == nil, hasTail {
                 landed = now
                 attach(app, "\(name)-3-older-page-landed")
             }
-            if reachedPrompt == nil, prompt.exists {
+            if reachedPrompt == nil, hasPrompt {
                 reachedPrompt = now
                 attach(app, "\(name)-4-long-turn-prompt")
             }
@@ -128,7 +136,16 @@ final class ChatLongTurnOlderPageUITests: XCTestCase {
         let promptSeconds = reachedPrompt.map { String(format: "%.2f", $0) } ?? "-1"
         let down = downSeen.map { String(format: " down_seen=%.2f down_last=%.2f", $0, downLast ?? $0) } ?? ""
         let back = landed.flatMap { at in downLast.map { String(format: " back_seconds=%.2f", at - $0) } } ?? ""
-        timing(name, "seconds=\(seconds) prompt_seconds=\(promptSeconds) landed=\(landed == nil ? 0 : 1)\(down)\(back)")
+        let stall = (try? String(contentsOfFile: stallTrace, encoding: .utf8)) ?? ""
+        func count(_ word: String) -> Int { stall.split(separator: "\n").filter { $0.contains(word) }.count }
+        let watch = " probes=\(count(" probe window")) alive=\(count(" probe alive")) rebinds=\(count(" rebind "))"
+        timing(name, "seconds=\(seconds) prompt_seconds=\(promptSeconds) landed=\(landed == nil ? 0 : 1)\(down)\(back)\(watch)")
+        if !stall.isEmpty {
+            let trace = XCTAttachment(string: stall)
+            trace.name = "STALL_TRACE \(name)"
+            trace.lifetime = .keepAlways
+            add(trace)
+        }
         let allowed = Self.budget + (downFor ?? 0)
         XCTAssertNotNil(landed, "the older page above the long turn never landed in \(Int(Self.window)) s\n\(app.debugDescription)")
         if let landed {
