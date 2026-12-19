@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50464985730",
+  "recorded_at": "2026-12-19T08:39:08Z",
+  "reason": "cmux-tui c3cbc360bd5a changes the image's cmux-tui (pinned fd2344f98860)",
+  "dry_run": false,
+  "cmux_tui": "c3cbc360bd5aeb7f8e8b524eee9eeb27594013ff",
+  "fixes": [
+    {
+      "sha": "294bce2389494612c9b30cbaca2f452c59b05f12",
+      "mergedAt": "2026-12-18T23:55:07-08:00",
+      "subject": "iOS: fast new tabs; a new chat's first message reaches the agent in seconds, not 30 (#85564)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T08:39:08Z",
+    "snapshot_id": "sh-39adf29432694625b9908899268729d5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50464985730): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "66b9b22cf18b9a447677b9db2015c855784fcbcd",
+    "image": "cloud-native-auto-c3cbc360-50464985730-1",
+    "revision": "ci-50464985730-1",
+    "at": "2026-12-19T08:39:08Z"
+  },
+  "rolled_back": false
+}
