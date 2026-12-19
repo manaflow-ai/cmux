@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50495859571",
+  "recorded_at": "2026-12-19T14:09:42Z",
+  "reason": "cmux-tui 9f7ec1835d11 changes the image's cmux-tui (pinned e2db91f1441f)",
+  "dry_run": false,
+  "cmux_tui": "9f7ec1835d11aa70ecdbc25c92982aafd6922b29",
+  "fixes": [
+    {
+      "sha": "9f7ec1835d11aa70ecdbc25c92982aafd6922b29",
+      "mergedAt": "2026-12-19T13:24:03+00:00",
+      "subject": "build(cmux-config): gate watch and full settings features behind default features (#86979)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T14:09:42Z",
+    "snapshot_id": "sh-19ae61f59d654fa6ad07546380e1530d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50495859571): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1e547ec3b48ea1ee73e416df9ecd20830feb7dd7",
+    "image": "cloud-native-auto-9f7ec183-50495859571-1",
+    "revision": "ci-50495859571-1",
+    "at": "2026-12-19T14:09:42Z"
+  },
+  "rolled_back": false
+}
