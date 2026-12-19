@@ -16,7 +16,7 @@ struct NativeBrowserProblemCopyTests {
         return NativeBrowserProblemCopy(problem, macName: mac, canMirror: canMirror)
     }
 
-    static let all: [MacFileFailure] = [.missing, .unreadable, .offline, .macOutdated, .stalled, .notText, .other("")]
+    nonisolated static let all: [MacFileFailure] = [.missing, .unreadable, .offline, .macOutdated, .stalled, .notText, .other("")]
 
     @Test(arguments: all)
     func namesTheMacOnceAndNeverContradictsItself(_ failure: MacFileFailure) {
