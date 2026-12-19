@@ -272,9 +272,10 @@ struct WorkspaceComposeButton: View, Equatable {
             ScrollView {
                 optionsStack
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        // A row opening in place grows the panel with it; the first measure (closed) lands at once.
+                        // A row opening in place grows the panel with it, on the row's own curve; the first
+                        // measure (closed) lands at once.
                         if isOpen {
-                            withAnimation(Self.openAnimation.unlessReduceMotion) { optionsHeight = height }
+                            withAnimation(Self.disclosureAnimation.unlessReduceMotion) { optionsHeight = height }
                         } else {
                             optionsHeight = height
                         }
@@ -293,7 +294,7 @@ struct WorkspaceComposeButton: View, Equatable {
             // when the options scroll; otherwise the panel grows to show them.
             .onChange(of: optionsHeight) {
                 guard scrolls, let section = expanded else { return }
-                withAnimation(Self.openAnimation.unlessReduceMotion) { reader.scrollTo(section, anchor: .top) }
+                withAnimation(Self.disclosureAnimation.unlessReduceMotion) { reader.scrollTo(section, anchor: .top) }
             }
         }
     }
@@ -465,16 +466,23 @@ struct WorkspaceComposeButton: View, Equatable {
         }
     }
 
-    /// A row's choices come in under it: they fade and drop from the row as the panel grows to them.
-    /// Closing, they fade out in about five frames: the rows under them slide up over the room they
-    /// leave, and a slower fade drew those rows over the choices' words.
+    /// A row's choices fade in where they sit as the rows around them slide to make room (they used
+    /// to drop 8 pt as well, a second motion against the rows'). Closing, they fade out in about five
+    /// frames: the rows under them slide up over the room they leave, and a slower fade drew those
+    /// rows over the choices' words.
     private static let expandTransition = AnyTransition.asymmetric(
-        insertion: .opacity.combined(with: .offset(y: -8)),
+        insertion: .opacity,
         removal: .opacity.animation(.easeOut(duration: 0.08))
     )
 
+    /// A row opening or closing in place, and everything it moves: the rows, the panel growing or
+    /// shrinking to them, the scroll to its choices. One critically damped curve, so nothing passes
+    /// where it stops and comes back. It was the panel's morph spring (`openAnimation`, damped 0.8),
+    /// and the rows overshot and bounced back (Aziz, 2026-12-19: "the rows bounce").
+    static let disclosureAnimation = Animation.smooth(duration: 0.3)
+
     private func toggle(_ section: ComposeSection) {
-        withAnimation(Self.openAnimation.unlessReduceMotion) { expanded = expanded == section ? nil : section }
+        withAnimation(Self.disclosureAnimation.unlessReduceMotion) { expanded = expanded == section ? nil : section }
     }
 
     // MARK: Actions
@@ -705,6 +713,13 @@ private struct ComposeOptionLabel: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .contentShape(.rect)
+        // One unit as it moves: the icon and the words take their places inside the row, and only
+        // the row's own place animates. A row that opens in place moves the rows around it in one
+        // update and grows the panel in the next; without this each icon, title and subtitle was
+        // animated from whichever update last moved it, and they came apart (Aziz, 2026-12-19: "the
+        // rows ... separate from their icons"; 178 pt apart on the third frame, read from the drawn
+        // layers in `WorkspaceComposeDisclosureMotionTests`).
+        .geometryGroup()
     }
 
     private var tileView: some View {
@@ -880,6 +895,8 @@ private struct ComposeChildButton: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .contentShape(.rect)
+            // One unit as it moves, as an option's row (`ComposeOptionLabel`).
+            .geometryGroup()
         }
         .buttonStyle(ComposeOptionStyle())
     }
