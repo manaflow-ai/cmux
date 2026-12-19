@@ -34,28 +34,18 @@ enum GlobalSearchPage {
 
     static func answers(_ query: String, corpus: GlobalSearchReader, byTab: [String: Tab],
                         chats: GlobalSearchChatSource = .empty,
-                        reveal: @escaping Reveal, revealChat: RevealChat? = nil) -> AsyncStream<[PaletteItem]> {
+                        reveal: @escaping Reveal, revealChat: RevealChat? = nil,
+                        openOrder: [String] = []) -> AsyncStream<[PaletteItem]> {
         chats.answers(query, corpus: corpus, byTab: openTabs(byTab, reveal: reveal, revealChat: revealChat),
-                      labels: GlobalSearchStrings.labels)
+                      labels: GlobalSearchStrings.labels, openOrder: openOrder)
     }
 
-    static func items(_ hits: [GlobalSearchCorpus.Hit], limited: Bool, unreadable: Int,
-                      chatHits: [GlobalSearchChatHit] = [], words: [String],
-                      byTab: [String: Tab], reading: Bool = false, reveal: @escaping Reveal,
-                      revealChat: RevealChat? = nil,
-                      openChat: @escaping @MainActor (GlobalSearchChatHit.Target) -> Void = { _ in },
-                      done: @escaping @MainActor () -> Void) -> [PaletteItem] {
-        GlobalSearchChatSource.items(hits, limited: limited, unreadable: unreadable, chatHits: chatHits, words: words,
-                                     byTab: openTabs(byTab, reveal: reveal, revealChat: revealChat),
-                                     labels: GlobalSearchStrings.labels, reading: reading, openChat: openChat, done: done)
-    }
-
-    private static func openTabs(_ byTab: [String: Tab], reveal: @escaping Reveal,
+    static func openTabs(_ byTab: [String: Tab], reveal: @escaping Reveal,
                                  revealChat: RevealChat?) -> [String: GlobalSearchChatSource.OpenTab] {
         let showChat: RevealChat = revealChat ?? { located, _ in reveal(located, nil) }
         return byTab.mapValues { tab in
             let located = tab.located
-            let symbol = located.tab.kind == .browser ? "globe" : (located.tab.kind == .conversation ? "bubble.left" : "terminal")
+            let symbol = GlobalSearchCorpus.symbol(browser: located.tab.kind == .browser, chat: located.tab.kind == .conversation, of: tab.source)
             return GlobalSearchChatSource.OpenTab(
                 tabID: tab.source.tabID, title: tab.title, place: tab.place,
                 acpmuxSessionID: tab.acpmuxSessionID, harnessSessionID: tab.harnessSessionID,

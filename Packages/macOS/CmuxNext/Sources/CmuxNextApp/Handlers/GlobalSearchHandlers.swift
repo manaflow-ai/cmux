@@ -2,6 +2,8 @@ import CmuxHomeCore
 import CmuxNextActions
 import CmuxNextAgentActivity
 import CmuxNextAgentLanes
+import CmuxNextBrowser
+import CmuxNextBrowserCore
 import CmuxNextDaemon
 import CmuxNextPalette
 import CmuxNextWindowRules
@@ -10,19 +12,18 @@ import Foundation
 /// Search All Windows (⌥⌘F): opens a palette page that searches as you type
 /// across every tab on every machine, in all windows and in workspaces no
 /// window shows: tab titles and places, terminal history and screens,
-/// transcripts of Claude Code and Codex sessions in terminals on this Mac,
-/// agent chats (open, closed, evicted and remote/peer acpmux sessions plus
-/// indexed local harness chats), and Home/Chief conversations. An optional
-/// `text` argument (the CLI's) is the starting query. Choosing a match shows
-/// its tab (or opens the chat), runs Find for terminal text, and scrolls to
-/// the matching message in agent chats.
+/// Claude Code and Codex transcripts on this Mac, loaded pages, file tabs, agent chats
+/// (open, closed, evicted, remote acpmux sessions, indexed local chats) and Home/Chief
+/// conversations; `text` (the CLI's) is the starting query, an empty one lists open tabs.
+/// A match shows its tab (or chat), runs Find for terminal, page and file text, and
+/// scrolls to the matching message in agent chats.
 enum GlobalSearchHandlers {
     static func bind(into registry: ActionRegistry, context ctx: AppActionContext) {
         registry.bind("globalSearch", invoke: { invocation in
             let query = invocation["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let tabs = searchable(ctx.services.machines.allWorkspaces,
-                                  titles: TabTitleResolver(services: ctx.services),
-                                  agentTabs: ctx.services.agentTabs)
+            let services = ctx.services, workspaces = GlobalSearchCorpus.ordered(services.machines.allWorkspaces, first: ctx.activeWindow?.state.workspaceID) { $0.0.id }
+            let tabs = searchable(workspaces, titles: TabTitleResolver(services: services), agentTabs: services.agentTabs,
+                                  texts: { textSources(of: $0, services: services) })
             let hasChatSources = ctx.services.chatsFeed != nil || AgentLaneStore.shared.socketPath != nil
             guard !tabs.isEmpty || hasChatSources else { return ctx.refuse(GlobalSearchStrings.noTabs) }
             let chats = GlobalSearchChatWiring(
@@ -101,8 +102,22 @@ enum GlobalSearchHandlers {
         ctx.services.windows.afterNextContent(in: controller, showing: located.workspace.id, find)
     }
 
+    /// A loaded browser page's text, or a markdown or code file tab's file from its machine.
+    private static func textSources(of tab: TabModel, services: AppServices) -> [GlobalSearchCorpus.TextSource] {
+        let id = tab.id, key = FilePageHandlers.providerKey(id, services)
+        if tab.kind == .browser, let page = services.cache.existingBrowser(id)?.tab {
+            return [.pageText { @MainActor script in try? await page.evaluate(script, world: .isolated, gesture: .cmux).stringValue }]
+        }
+        guard let kind = FilePageKind.allCases.first(where: { LocalPageTab.page(of: key) == $0.page }) else { return [] }
+        return [.fileText { @MainActor [weak services] in
+            guard let services, let (file, machine) = FilePageHandlers.service(kind, services).location(key) else { return nil }
+            return try? await FilePageHandlers.service(kind, services).machineFiles(on: machine).read(file, inWorkspace: false).text
+        }]
+    }
+
     static func searchable(_ workspaces: [(WorkspaceModel, DaemonService)], titles: TabTitleResolver,
-                           agentTabs: AgentTabStore? = nil) -> [GlobalSearchPage.Tab] {
+                           agentTabs: AgentTabStore? = nil,
+                           texts: (TabModel) -> [GlobalSearchCorpus.TextSource] = { _ in [] }) -> [GlobalSearchPage.Tab] {
         let adoptedByTab = GlobalSearchChatWiring.adoptedSessionByTab(agentTabs?.adoptions)
         var result: [GlobalSearchPage.Tab] = [], titles = titles
         for (workspace, daemon) in workspaces {
@@ -114,10 +129,11 @@ enum GlobalSearchHandlers {
                         let isTerminal = tab.kind == .pty && tab.remote == nil
                         let terminal = isTerminal ? connection.map { TerminalTextSearch.Target(tabID: tab.id, surface: tab.surface, connection: $0) } : nil
                         let name = titles.title(tab)
-                        let source = GlobalSearchCorpus.Source(
-                            tabID: tab.id, title: searchText(name, of: tab, in: workspace), terminal: terminal,
+                        var source = GlobalSearchCorpus.Source(
+                            tabID: tab.id, title: GlobalSearchCorpus.titleText(name, of: tab, in: workspace), terminal: terminal,
                             agent: isTerminal && daemon.isLocal ? agentSession(of: tab) : nil,
                             disconnected: isTerminal && terminal == nil, local: daemon.isLocal)
+                        source.texts = texts(tab)
                         result.append(GlobalSearchPage.Tab(
                             source: source, title: name, located: LocatedTab(tab: tab, pane: pane, workspace: workspace),
                             acpmuxSessionID: tab.agentSession?.session ?? agentTabs?.session(of: tab.id),
@@ -127,15 +143,6 @@ enum GlobalSearchHandlers {
             }
         }
         return result
-    }
-
-    /// The text a title match looks in: the tab's shown title, its
-    /// workspace's name, and a browser's address. Not a terminal's folder
-    /// (the shown title of one its shell has not titled): one folder word
-    /// would match every terminal opened there.
-    private static func searchText(_ title: String, of tab: TabModel, in workspace: WorkspaceModel) -> String {
-        let name = tab.agentSession == nil && (tab.kind == .pty || tab.kind == .remoteTerminal) ? tab.displayTitle : title
-        return [name, workspace.displayName, tab.kind == .browser ? tab.url : nil].compactMap { $0 }.joined(separator: " ")
     }
 
     private static func agentSession(of tab: TabModel) -> AgentTranscriptText.Session? {

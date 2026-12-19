@@ -5,6 +5,9 @@ import Foundation
 nonisolated enum PaletteStrings {
     static var target: String { String(localized: "palette.target", defaultValue: "Choose a target", bundle: .localizedModule) }
     static var chooseTarget: String { String(localized: "palette.target.search", defaultValue: "Search…", bundle: .localizedModule) }
+    /// Search All Windows' subtitle word for a match in a browser page's text, and in a file tab's file.
+    static var globalSearchPage: String { String(localized: "globalSearch.origin.page", defaultValue: "Page", bundle: .localizedModule) }
+    static var globalSearchFile: String { String(localized: "globalSearch.origin.file", defaultValue: "File", bundle: .localizedModule) }
     static var sectionPinned: String { String(localized: "palette.section.pinned", defaultValue: "Pinned", bundle: .localizedModule) }
     static var sectionSuggested: String { String(localized: "palette.section.suggested", defaultValue: "Suggested", bundle: .localizedModule) }
     static var sectionRecent: String { String(localized: "palette.section.recent", defaultValue: "Recent", bundle: .localizedModule) }
