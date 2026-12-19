@@ -184,32 +184,42 @@ APPKIT_FIELD = re.compile(
 )
 
 SELECTABLE = re.compile(r"(?<![\w.])(\w+)\.isSelectable\s*=\s*true\b")
+_SWIFT_STR_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
+_SWIFTUI_TYPE_DECL_RE = re.compile(r"\b(?:struct|class|enum|extension)\s+\w*(?:TextField|SecureField)")
+_FOCUS_EFFECT_DISABLED_RE = re.compile(r"\.focusEffectDisabled\(\s*\)")
+_APPKIT_BOUND_RE = re.compile(r"(?:let|var)?\s*(\w+)\s*(?::\s*[\w.]+)?\s*=\s*(?:\w+\s*\?\s*)?[\w.]*$")
+_FOCUS_RING_NONE_RE = re.compile(r"focusRingType\s*=\s*\.none")
+_SWIFT_NEEDLES = ("TextField", "SecureField", "NSSearchField", "NSTokenField", "NSComboBox", ".isSelectable")
+_SWIFT_NEEDLES_B = tuple(s.encode("ascii") for s in _SWIFT_NEEDLES)
 
 
 def swift_hits(text: str):
     """SwiftUI fields without .focusEffectDisabled() in their own modifier chain (up to 8 lines, never
     past the next field), and AppKit editable fields whose bound name never gets
     `<name>.focusRingType = .none` in the file."""
+    if not any(tok in text for tok in _SWIFT_NEEDLES):
+        return
     lines = text.split("\n")
     for index, line in enumerate(lines):
-        code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', line.split("//", 1)[0])
-        if ALLOW in line:
+        if ALLOW in line or not any(tok in line for tok in _SWIFT_NEEDLES):
             continue
-        if SWIFTUI_FIELD.search(code) and not re.search(r"\b(?:struct|class|enum|extension)\s+\w*(?:TextField|SecureField)", code):
-            chain = [code[SWIFTUI_FIELD.search(code).end() :]]
+        code = _SWIFT_STR_RE.sub('""', line.split("//", 1)[0])
+        sui = SWIFTUI_FIELD.search(code)
+        if sui and not _SWIFTUI_TYPE_DECL_RE.search(code):
+            chain = [code[sui.end() :]]
             for following in lines[index + 1 : index + 9]:
                 if SWIFTUI_FIELD.search(following.split("//", 1)[0]):
                     break
                 chain.append(following)
-            if not re.search(r"\.focusEffectDisabled\(\s*\)", "\n".join(chain)):
+            if not _FOCUS_EFFECT_DISABLED_RE.search("\n".join(chain)):
                 yield index + 1, "a SwiftUI text field without .focusEffectDisabled()"
         match = APPKIT_FIELD.search(code)
         if match:
-            bound = re.search(r"(?:let|var)?\s*(\w+)\s*(?::\s*[\w.]+)?\s*=\s*(?:\w+\s*\?\s*)?[\w.]*$", code[: match.start()])
+            bound = _APPKIT_BOUND_RE.search(code[: match.start()])
             name = bound.group(1) if bound else None
             if name and re.search(rf"\b{re.escape(name)}\.focusRingType\s*=\s*\.none", text):
                 continue
-            if name is None and re.search(r"focusRingType\s*=\s*\.none", text):
+            if name is None and _FOCUS_RING_NONE_RE.search(text):
                 continue  # an unbound field (an argument): the file-level setting is the best signal
             yield index + 1, f"an AppKit text field ({name or 'unbound'}) without focusRingType = .none"
         # A selectable label takes the keyboard on a click and draws the same ring (cx-ncc.88);
@@ -240,15 +250,25 @@ def main() -> int:
             if name.endswith(".css"):
                 if not os.path.isfile(path):
                     continue
-                with open(path, encoding="utf-8", errors="replace") as handle:
-                    text = handle.read()
+                with open(path, "rb") as handle:
+                    raw = handle.read()
+                if b"/*" not in raw and (b":focus" not in raw or b"outline" not in raw.lower()):
+                    continue
+                text = raw.decode("utf-8", errors="replace")
+                if "\r" in text:
+                    text = text.replace("\r\n", "\n").replace("\r", "\n")
                 for line, selector, ring in css_hits(path, text):
                     hits.append(f"{rel}:{line}: `{selector}` sets `{ring}` on a focused text field")
             elif name.endswith(".tsx") and ".test." not in name:
                 if not os.path.isfile(path):
                     continue
-                with open(path, encoding="utf-8", errors="replace") as handle:
-                    text = handle.read()
+                with open(path, "rb") as handle:
+                    raw = handle.read()
+                if (b"<input" not in raw and b"<textarea" not in raw) or b"focus" not in raw:
+                    continue
+                text = raw.decode("utf-8", errors="replace")
+                if "\r" in text:
+                    text = text.replace("\r\n", "\n").replace("\r", "\n")
                 for line, utility in tsx_hits(text):
                     hits.append(f"{rel}:{line}: `{utility}` on a text field")
     swift_tree = os.path.join(args.root, SWIFT_TREE)
@@ -261,8 +281,13 @@ def main() -> int:
             path = os.path.join(directory, name)
             if not name.endswith(".swift") or not os.path.isfile(path):
                 continue
-            with open(path, encoding="utf-8", errors="replace") as handle:
-                text = handle.read()
+            with open(path, "rb") as handle:
+                raw = handle.read()
+            if not any(tok in raw for tok in _SWIFT_NEEDLES_B):
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
             for line, what in swift_hits(text):
                 hits.append(f"{os.path.relpath(path, args.root)}:{line}: {what}")
     for hit in hits:

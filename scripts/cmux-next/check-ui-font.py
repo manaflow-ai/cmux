@@ -172,7 +172,10 @@ def check_tree(tree: Tree) -> list[str]:
             findings.append(f"{path}: the app bundles Inter again; the UI font is the system font")
 
     for path in stack_files:
-        text = tree.text(path) or ""
+        data = tree.read(path)
+        if not data or b"Inter" not in data:
+            continue
+        text = data.decode("utf-8", errors="replace")
         text = BLOCK_COMMENT.sub(blank, text)
         text = HTML_COMMENT.sub(blank, text)
         if not path.endswith(".css"):
