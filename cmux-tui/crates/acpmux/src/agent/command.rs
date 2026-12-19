@@ -361,20 +361,17 @@ fn build_harness_command(
         })
         .flatten()
         .flatten();
+    let session_id = session.map(|(id, _)| id);
     let mut cmd = match &pooled {
         Some((relay, words)) => {
-            let mut cmd = crate::session_scope::command(
-                relay,
-                session.map(|(id, _)| id),
-                &env,
-                remote_environment,
-            );
+            let mut cmd =
+                crate::session_scope::command(relay, session_id, &env, remote_environment);
             cmd.args(words);
             cmd
         }
         None => crate::session_scope::command(
             launcher.as_ref().map_or(program, |(launcher, _)| launcher),
-            session.map(|(id, _)| id),
+            session_id,
             &env,
             remote_environment,
         ),
@@ -724,7 +721,7 @@ fn build_harness_command(
         }
         None
     } else {
-        session.map(|(id, _)| id)
+        session_id
     };
     crate::launch_credential::apply(&mut cmd, credential_session, chief_socket);
     if let (Some(names), Some(before)) = (thread_env.as_mut(), before_credential) {
@@ -733,7 +730,8 @@ fn build_harness_command(
     // And its own chat secrets, never another chat's (`chat_secrets.rs`). They stay in the
     // launch's env, not the thread's: a chat with secrets keys a shared server of its own, so
     // its MCP servers get them too and no other chat's process holds them (`codex_pool.rs`).
-    crate::chat_secrets::apply(&mut cmd, session.map(|(id, _)| id));
+    let chief = (chief_route || compactor).then_some(profile);
+    crate::chat_secrets::apply_checked(&mut cmd, session_id, chief)?;
     crate::harness_limits::lift_claude(&mut cmd, profile, session.is_some(), !remote_environment);
     // Never a background gateway priority in the env acpmux starts the agent with, whoever set
     // it (the hub, a profile, `agents.env`, the daemon's own env): every process the agent

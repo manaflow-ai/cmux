@@ -97,7 +97,7 @@ impl Hub {
         let credential = session.credential.lock().unwrap_or_else(|e| e.into_inner()).clone();
         require_launch_credential(&meta, credential.as_ref())?;
         let (profile, preset_digest, account_home) = self
-            .spawn_profile_read(&meta, forking, profile, defaults_env, credential.as_ref())
+            .spawn_profile_read(&meta, forking, true, profile, defaults_env, credential.as_ref())
             .await?;
         Ok(Spawn { profile, preset_digest, account_home, opencode, launch_digest })
     }
@@ -133,10 +133,25 @@ impl Hub {
         profile: &HarnessProfile,
         defaults_env: &std::collections::BTreeMap<String, String>,
     ) -> Result<HarnessProfile, RpcError> {
-        self.spawn_profile_read(meta, false, profile, defaults_env, None).await.map(|(p, ..)| p)
+        self.spawn_profile_read(meta, false, true, profile, defaults_env, None)
+            .await
+            .map(|(p, ..)| p)
     }
 
-    /// The env `meta`'s agent runs with, as its spawn builds it ([`Self::spawn_profile_for`]:
+    /// Project the file locations and settings used for saved output.
+    /// Never mint a fresh credential or contact an owner app for a read.
+    pub(in crate::hub) async fn read_profile_for(
+        &self,
+        meta: &SessionMeta,
+        profile: &HarnessProfile,
+        defaults_env: &std::collections::BTreeMap<String, String>,
+    ) -> Result<HarnessProfile, RpcError> {
+        self.spawn_profile_read(meta, false, false, profile, defaults_env, None)
+            .await
+            .map(|(p, ..)| p)
+    }
+
+    /// The env `meta`'s agent runs with, as its spawn builds it ([`Self::read_profile_for`]:
     /// the family defaults, the cmux Settings home, the preset, the chat store, the machine
     /// sign-in's `HOME`/`CLAUDE_CONFIG_DIR`, the route), and whether it runs Claude Code. A reader
     /// of the agent's own files (its transcript's usage, its subagents' transcripts) looks where
@@ -158,7 +173,7 @@ impl Hub {
             .ok()?;
             (profile, cfg.defaults_for(&meta.harness))
         };
-        let p = self.spawn_profile_for(meta, &profile, &defaults.env).await.ok()?;
+        let p = self.read_profile_for(meta, &profile, &defaults.env).await.ok()?;
         Some((p.kind == crate::config::HarnessKind::ClaudeStdio, p.env))
     }
 
@@ -172,7 +187,7 @@ impl Hub {
         credential: Option<&crate::agent_credentials::AgentCredential>,
     ) -> Result<HarnessProfile, RpcError> {
         require_launch_credential(meta, credential)?;
-        self.spawn_profile_read(meta, false, profile, defaults_env, credential)
+        self.spawn_profile_read(meta, false, true, profile, defaults_env, credential)
             .await
             .map(|(p, ..)| p)
     }

@@ -21,6 +21,7 @@ impl Hub {
         &self,
         meta: &SessionMeta,
         forking: bool,
+        preparing_launch: bool,
         profile: &HarnessProfile,
         defaults_env: &std::collections::BTreeMap<String, String>,
         credential: Option<&crate::agent_credentials::AgentCredential>,
@@ -131,6 +132,12 @@ impl Hub {
         }
         for a in p.argv.iter_mut() {
             *a = expand_env_value(a, &meta.cwd, &home, &model);
+        }
+        #[cfg(unix)]
+        if let std::borrow::Cow::Owned(expected) = &mut trusted
+            && let Some(program) = expected.argv.first_mut()
+        {
+            *program = expand_env_value(program, &meta.cwd, &home, &model);
         }
         // An adopted chat that no profile's store holds runs on its own store.
         meta.apply_chat_store(&mut p.env);
@@ -888,7 +895,11 @@ impl Hub {
             p.env.insert(crate::opencode_ask::MARKER.to_owned(), "1".to_owned());
         }
         #[cfg(unix)]
-        requirements::prepare_chief_route(meta, &mut p, &trusted, discovered).await?;
+        if preparing_launch {
+            requirements::prepare_chief_route(meta, &mut p, &trusted, discovered).await?;
+        }
+        #[cfg(not(unix))]
+        let _ = preparing_launch;
         Ok((p, digest, account_home))
     }
 

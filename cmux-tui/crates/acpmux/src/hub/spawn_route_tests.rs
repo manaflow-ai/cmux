@@ -1265,6 +1265,41 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
         assert_eq!(launch.env.get("ACPMUX_AGENT_TOOLS").map(String::as_str), Some("0"));
         assert!(!launch.env.contains_key("CMUX_CHIEF_OWNER_SOCKET"));
     }
+    let build = || {
+        crate::agent::harness_command(harness, &launch, &home, None, Some((&meta.id, &meta.name)))
+    };
+    let mut mixed = Vec::new();
+    assert_eq!(settings["env"]["ANTHROPIC_BASE_URL"], launch.env["ANTHROPIC_BASE_URL"]);
+    for key in crate::claude_cloud_auth::TEAM_CLEARS.into_iter().chain(["ANTHROPIC_API_KEY"]) {
+        assert_eq!(settings["env"][key], "", "{key}");
+    }
+    for var in crate::claude_cloud_auth::TEAM_CLEARS
+        .into_iter()
+        .chain(["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"])
+    {
+        let value = zeroize::Zeroizing::new(String::from("fixture-only"));
+        assert!(crate::chat_secrets::set(&meta.id, vec![(var.to_owned(), value)], None).is_ok());
+        if !build().is_err_and(|e| e.to_string().contains("chat secrets")) {
+            mixed.push(var);
+        }
+        crate::chat_secrets::clear(&meta.id);
+    }
+    let value = zeroize::Zeroizing::new(String::from("ordinary-fixture"));
+    assert!(crate::chat_secrets::set(&meta.id, vec![("QA_ALLOWED".into(), value)], None).is_ok());
+    let cmd = build().unwrap();
+    assert!(
+        cmd.as_std()
+            .get_envs()
+            .any(|(k, v)| k == "QA_ALLOWED" && v.is_some_and(|s| s == "ordinary-fixture"))
+    );
+    crate::chat_secrets::clear(&meta.id);
+    // Usage and local transcript reads must survive sign-out.
+    let cli = home.join("cmux");
+    let original = std::fs::read_to_string(&cli).unwrap();
+    crate::test_exec::write_executable(&cli, "#!/bin/sh\ntest \"$1 $2\" = \"help mcp\"\n");
+    let read_ok = hub.launch_env(&meta).await.is_some();
+    assert!(mixed.is_empty() && read_ok, "unsafe chat keys: {mixed:?}, offline read: {read_ok}");
+    crate::test_exec::write_executable(&cli, &original);
     // A chat binding has priority over a profile's default endpoint.
     // Never send a selected credential alongside a rewritten cmux URL.
     let token = home.join("route-login");
@@ -1284,10 +1319,16 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
         let path = crate::user_settings::resolved_path();
         assert!(path.starts_with(&home));
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, r#"{"agents.providers.claude.path":"/verified/custom/claude"}"#)
-            .unwrap();
-        let selected = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await.unwrap();
-        assert_eq!(selected.argv.first().map(String::as_str), Some("/verified/custom/claude"));
+        for (setting, expected) in [
+            ("/verified/custom/claude", std::path::PathBuf::from("/verified/custom/claude")),
+            ("~/.local/bin/claude", home.join(".local/bin/claude")),
+            ("${home}/bin/claude", home.join("bin/claude")),
+        ] {
+            let settings = json!({"agents.providers.claude.path":setting});
+            std::fs::write(&path, settings.to_string()).unwrap();
+            let selected = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await.unwrap();
+            assert_eq!(selected.argv.first().map(String::as_str), expected.to_str());
+        }
     }
     hub.shutdown_all().await;
 }

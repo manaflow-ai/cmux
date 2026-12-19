@@ -229,22 +229,24 @@ pub(crate) fn account_model(profile: &crate::config::HarnessProfile) -> bool {
         })
 }
 
+fn competing_credential(key: &str) -> bool {
+    matches!(key, crate::routes::NAME_KEY | "ANTHROPIC_API_KEY")
+        || crate::claude_cloud_auth::TEAM_CLEARS.contains(&key)
+}
+
+/// Chat secrets are applied after the profile. Neither the router nor
+/// its credentials may change between validation and exec.
+pub(crate) fn reserved_model_key(key: &str) -> bool {
+    key == "ANTHROPIC_BASE_URL" || competing_credential(key)
+}
+
 /// A provider's explicit key, headers or sign-in must never be
 /// forwarded after rebinding a model to the owner's router.
 #[cfg(unix)]
 pub(crate) fn check_model_route(
     env: &std::collections::BTreeMap<String, String>,
 ) -> Result<(), String> {
-    if [
-        crate::routes::NAME_KEY,
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_CUSTOM_HEADERS",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-    ]
-    .iter()
-    .any(|key| env.get(*key).is_some_and(|v| !v.is_empty()))
-    {
+    if env.iter().any(|(key, value)| !value.is_empty() && competing_credential(key)) {
         return Err("Chief cmux models cannot combine the app login with an explicit credential route. Remove the route or choose its provider.".into());
     }
     Ok(())
@@ -259,7 +261,7 @@ pub(crate) async fn prepare_models(
 ) -> Result<(), String> {
     use crate::run_elsewhere::shell_quote;
     use cmux_cloud_client::backend::Backend;
-    let (index, prefix, mut settings) = model_settings(&launch.argv, &profile.argv)?;
+    let (index, prefix, settings) = model_settings(&launch.argv, &profile.argv)?;
     let (cli, app, origin) = owner_issuer(&launch.env).await?;
     let backend =
         Backend::of_owner_api(&origin).ok_or("no known cmux model backend for the owning app")?;
@@ -271,7 +273,15 @@ pub(crate) async fn prepare_models(
         shell_quote(socket),
         shell_quote(&origin)
     );
-    *settings.get_mut("apiKeyHelper").ok_or("missing cmux model helper")? = helper.into();
+    // Match Claude's team settings isolation while retaining the
+    // app's credential helper. Project settings can contain an env
+    // overlay as well as tool and sandbox restrictions.
+    let mut settings = serde_json::Value::Object(crate::claude_cloud_auth::team_settings_map(
+        settings.as_object(),
+        &[("ANTHROPIC_BASE_URL".into(), base.clone()), ("ANTHROPIC_API_KEY".into(), String::new())],
+        "",
+    ));
+    settings["apiKeyHelper"] = helper.into();
     *launch.argv.get_mut(index).ok_or("missing cmux model settings")? =
         format!("{prefix}{settings}");
     let exclude = launch

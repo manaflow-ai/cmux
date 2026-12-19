@@ -114,7 +114,7 @@ async fn a_cold_chief_daemon_rediscovers_the_owner_model_without_inheriting_plat
             crate::test_exec::write_executable(&root.join("claude"), "#!/bin/sh\nexit 0\n");
             std::fs::create_dir_all(root.join("state")).unwrap();
             let links = cmux_home_rules::chief_home::acpmux::links(root.to_str().unwrap());
-            for mode in ["early", "late", "foreign"] {
+            for mode in ["early", "late", "foreign", "sleeping"] {
                 let _ = std::fs::remove_file(&links.control_link);
                 let result = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["a_cold_chief_daemon_rediscovers_the_owner_model", "--nocapture"])
@@ -167,7 +167,17 @@ async fn a_cold_chief_daemon_rediscovers_the_owner_model_without_inheriting_plat
     if late {
         let store = crate::store::open(&cfg.store, &home).unwrap();
         let hub = crate::hub::Hub::new(cfg, store);
-        let _ = hub.harnesses_view().await;
+        if std::env::var("TEST_OWNER_LATE").unwrap() == "sleeping" {
+            let meta = serde_json::from_value(serde_json::json!({
+                "schema":crate::store::META_SCHEMA,"id":"sleeping","name":"sleeping",
+                "harness":CMUX_MODELS_PROFILE,"cwd":root,"status":"idle","createdAt":1,"updatedAt":1
+            }))
+            .unwrap();
+            let session = hub.insert_test_session(meta);
+            hub.cold_prompt_check(&session).await.unwrap();
+        } else {
+            let _ = hub.harnesses_view().await;
+        }
         cfg = hub.config.read().await.clone();
         hub.shutdown_all().await;
     } else {

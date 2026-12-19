@@ -490,7 +490,7 @@ impl Hub {
             .map(|profile| (profile, cfg.defaults_for(&meta.harness)))
         };
         let spawned_home = if let Some((profile, defaults)) = resolved {
-            self.spawn_profile_for(&meta, &profile, &defaults.env)
+            self.read_profile_for(&meta, &profile, &defaults.env)
                 .await
                 .ok()
                 .and_then(|spawned| env_antigravity_home(&spawned.env))
