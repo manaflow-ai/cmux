@@ -694,6 +694,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_WATCHDOG_HOLD, Request),
         untyped(method::MUX_HEAP_PROFILE, Request),
         keyed::<params::PeersParams>("_acpmux/peers", Request),
+        untyped(crate::server::methods::start_folders::METHOD, Request),
         untyped("_acpmux/peer_status", Request),
         untyped("_acpmux/host_health", Request),
         untyped("_acpmux/wireguard_admit", Request),

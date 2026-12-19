@@ -407,7 +407,7 @@ mod rediscover;
 mod refused_append_tests;
 pub(crate) mod register;
 pub(crate) mod release_to_watch;
-mod remote_cwd;
+pub(crate) mod remote_cwd;
 mod remote_floor;
 mod remote_rows;
 pub(crate) mod remote_sandbox;

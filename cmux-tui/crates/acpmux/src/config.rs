@@ -1714,6 +1714,7 @@ pub struct NewRelay {
 }
 
 mod config_impl;
+mod web_roots;
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     // A copy of this file still waiting for the disk writer is older: it never lands after this.

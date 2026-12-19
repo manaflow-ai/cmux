@@ -51,7 +51,8 @@ const folder = "/tmp/acpmux-peer-scratch-501-01a1/session-01a1c74c14be71d3964c49
 /// We don't want busted errors.").
 const raw =
   "cwd is refused: a remote WebSocket connection may use only a known project or a configured webRoots folder";
-const refusal = "This folder is outside the folders this machine serves.";
+const refusal =
+  "This folder is outside the folders this machine serves. Check the resolved path in webRoots in its acpmux config.";
 
 /// A host that reads the folder as unanswered and refuses every save with `error`.
 function refusingHost(error: unknown): TrustSource {
@@ -116,4 +117,16 @@ test("a save refused because the folder is gone says so and offers no Trust", as
   expect(card.textContent).toContain(`${gone} no longer exists`);
   expect(card.textContent).not.toContain("Couldn't save that");
   expect(card.querySelectorAll("button").length).toBe(0);
+});
+
+test("a checkout refusal survives the generic transport path code on the start notice", async () => {
+  const { startFailureNotice } = await import("../src/agent-session/acpmux/startFailure");
+  const { translate } = await import("../src/agent-session/acpmux/i18n");
+  const error = Object.assign(new Error("refused"), {
+    code: "transport.path_invalid",
+    reason: "remote.cwd_not_checkout",
+  });
+  const message = startFailureNotice(translate, "claude", error);
+  expect(message).toContain("Pick a repository inside it.");
+  expect(message).not.toContain("no longer exists");
 });

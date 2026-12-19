@@ -20,6 +20,7 @@ export type HarnessCatalogSource = {
   harnesses(cwd?: string): Promise<HarnessCatalog>;
   /// Another machine's `_acpmux/harnesses`, as acpmux forwards it (machineHarnesses.ts).
   peerHarnesses?(peer: string): Promise<unknown>;
+  peerStartFolders?: import("./peerStartFolders").ReadPeerFolders;
 };
 
 /** How long a fetched catalog counts as fresh. After that, focusing the pane refetches it. */

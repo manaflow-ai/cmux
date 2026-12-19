@@ -35,6 +35,9 @@ export function startRefusalAction(code: string | undefined): StartRefusalAction
     // No folder there, the machine lists no work folder (an older cmux-tui): pick one.
     case "app.folder_needed":
     // The folder is gone (a reboot wiped it, it was removed): pick another; Retry re-resolves.
+    case "remote.cwd_not_checkout":
+    case "remote.cwd_outside_roots":
+    case "remote.cwd_missing":
     case "transport.path_invalid":
       return "chooseFolder";
     // The agent is not signed in there: its own sign-in, then Retry.

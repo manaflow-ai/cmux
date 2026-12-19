@@ -36,6 +36,7 @@ Object.assign(scope, replacements);
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
+const { PeerFolderReader } = await import("../src/agent-session/acpmux/peerStartFolders");
 const { ComposerContext } = await import("../src/agent-session/acpmux/ComposerContext");
 const { newChatInWorktree, newWorktree } = await import("../src/agent-session/acpmux/startFolderModel");
 
@@ -208,4 +209,45 @@ test("a worktree made for a chat that started meanwhile opens a new chat on the 
     // A Cloud or SSH chat's worktree is that machine's folder: never a chat of this Mac there.
     ["chat.newHere", { cwd: "/home/cmux/.cmux/worktrees/app/chat-1" }],
   ]);
+});
+
+test("an SSH draft lists the peer's checkouts and can return to scratch without changing machine", async () => {
+  const picked: unknown[] = [];
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const read = async (peer: string) => {
+    expect(peer).toBe("studio");
+    return { folders: ["/srv/projects/atlas"] };
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <PeerFolderReader.Provider value={read}>
+          <ComposerContext
+            summary={{ sessionId: "", peer: "studio", cwd: "/srv/projects" }}
+            peers={["studio"]}
+            peerKinds={{ studio: "ssh" }}
+            projectChoices={[]}
+            onProject={(cwd, peer) => picked.push([cwd, peer])}
+            onComputer={(peer) => picked.push(peer)}
+            onNewWorktree={() => {
+              throw new Error("no local worktree for an SSH draft");
+            }}
+          />
+        </PeerFolderReader.Provider>,
+      ),
+    );
+    await openFolderMenu();
+    expect(anyButton("New Worktree")).toBeUndefined();
+    expect(dom.window.document.querySelector('[title="/srv/projects"]')).toBeNull();
+    const repo = anyButton("atlas");
+    expect(repo).toBeDefined();
+    await act(async () => repo!.click());
+    await openFolderMenu();
+    const scratch = anyButton("No folder");
+    expect(scratch?.textContent).toContain("scratch folder");
+    await act(async () => scratch!.click());
+    expect(picked).toEqual([["/srv/projects/atlas", "studio"], "studio"]);
+  } finally {
+    await act(async () => root.unmount());
+  }
 });

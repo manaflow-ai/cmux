@@ -17894,6 +17894,7 @@ export class AcpmuxDirectClient {
   peerHarnesses(peer: string): Promise<unknown> {
     return this.request("_acpmux/harnesses", { _meta: { acpmux: { peer } } });
   }
+  readonly peerStartFolders = (peer: string) => this.request("_acpmux/start_folders", { peer }, 5000);
   cloudPeerRegistry(peer: string): string | undefined {
     return Object.hasOwn(this.peerCloudRegistries, peer) ? this.peerCloudRegistries[peer] : undefined;
   }

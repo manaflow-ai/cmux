@@ -286,7 +286,9 @@ fn folder_inside_home(canonical: &Path, home: &Path) -> bool {
 }
 
 /// `webRoots` from config.json, under `web_roots`' guards, in config order.
-pub(super) async fn configured_web_roots(hub: &std::sync::Arc<crate::hub::Hub>) -> Vec<PathBuf> {
+pub(in crate::server) async fn configured_web_roots(
+    hub: &std::sync::Arc<crate::hub::Hub>,
+) -> Vec<PathBuf> {
     let raw = hub.config.read().await.web_roots.clone();
     guarded_roots(raw).await
 }

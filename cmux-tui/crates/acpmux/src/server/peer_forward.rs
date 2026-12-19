@@ -114,6 +114,7 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     method::MUX_HANDOFF_START,
     method::MUX_HANDOFF_DISCARD,
     "_acpmux/peers",
+    super::methods::start_folders::METHOD,
     "_acpmux/peer_status",
     // This daemon's own queue and audit trail (`hub/review_queue.rs`, `hub/audit_log.rs`).
     method::MUX_REVIEW_QUEUE,

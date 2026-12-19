@@ -1433,6 +1433,8 @@ pub enum Command {
         /// `lane_gh_carrier=OWNER[,OWNER...]` for lane-gh over the carrier, off by default). A value the
         /// daemon would refuse to start with is refused and config.json is left as it was:
         /// `transport.wireguard=true` needs `transport.wireguardStatic` in config.json first.
+        /// `webRoots=/path/to/projects` replaces the folders served to remote connections
+        /// immediately. Use a JSON array for several folders or `webRoots=none` to clear.
         /// The hub carrier (`cmux remote ... --via-machine`) needs no setting here: a joined
         /// machine runs it on its node key.
         #[arg(long, value_name = "KEY=VALUE")]
