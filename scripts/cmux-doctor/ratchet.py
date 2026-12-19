@@ -25,6 +25,7 @@ import subprocess
 from typing import Iterable, Sequence
 
 from engine import Finding
+from fixes import FIXABLE
 
 HERE = pathlib.Path(__file__).resolve().parent
 BASELINE_REL = pathlib.PurePosixPath("scripts/cmux-doctor/baseline.tsv")
@@ -209,7 +210,10 @@ def format_result(result: RatchetResult, changed: bool) -> str:
     for f in result.new:
         mode = "block" if rule_blocks(result.policy, f.rule_id) else "warn"
         lines.append(f"cmux-doctor: new [{mode}] {f.rule_id} {f.file}:{f.line}: {code_key(f.snippet)}")
-        if mode == "block":
+        if mode == "block" and f.rule_id in FIXABLE:
+            lines.append(f"  OOPS: {f.file}:{f.line} adds {f.rule_id}; `python3 scripts/cmux-doctor/cmux-doctor.py --fix "
+                         f"--changed` rewrites a field read, else by hand: {f.hint.rstrip('.')}.")
+        elif mode == "block":
             # RFD 0023 section 4 (Leo: lint should be "OOPS", not a wall): one sentence naming the line and the fix.
             lines.append(f"  OOPS: {f.file}:{f.line} adds {f.rule_id}; fix: {f.hint.rstrip('.')} "
                          f"(an intended hit takes `// cmux-doctor-ignore-next-line: {f.rule_id}` with its reason).")

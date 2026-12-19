@@ -57,7 +57,6 @@ json-stringify-equality	webviews/src/pages/settings/editors/JsonEditor.tsx	if (J
 json-stringify-equality	webviews/src/pages/settings/keptItems.ts	const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 json-stringify-equality	webviews/src/pages/settings/mockProvider.ts	for (const [key, value] of a) if (!b.has(key) || JSON.stringify(b.get(key)) !== JSON.stringify(value)) return false;
 json-stringify-equality	webviews/src/pages/settings/queries.ts	customized: JSON.stringify(value) !== JSON.stringify(row.default),
-json-stringify-equality	webviews/src/pages/settings/queries.ts	return a === b || JSON.stringify(a) === JSON.stringify(b);
 json-stringify-equality	webviews/src/pages/settings/store.ts	if ((row?.customized ?? false) === was.customized && JSON.stringify(row?.value) === JSON.stringify(was.value))
 json-stringify-equality	webviews/src/pages/stash/model.ts	const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 json-stringify-equality	webviews/src/slots/registry.ts	if (JSON.stringify(next) === JSON.stringify(themeSlots)) return;
@@ -237,10 +236,7 @@ rust-vec-remove-zero	cmux-tui/crates/cmux-wg/src/ultra.rs	self.trusted.remove(0)
 rust-vec-remove-zero	cmux-tui/crates/cmux-wg/src/ultra_auto.rs	self.off_path.remove(0);
 rust-vec-remove-zero	cmux-tui/crates/cmux-window-rules/src/subagent_panes.rs	let mut next = self.queue.remove(0);
 rust-vec-remove-zero	cmux-tui/crates/coord-sim/src/surfaces/records.rs	self.open_calls.remove(0);
-scroll-hot-layout-or-flush	webviews/src/agent-session/acpmux/backgroundTasks/SubagentTranscript.tsx	atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
 scroll-hot-layout-or-flush	webviews/src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx	flushSync(() => {
-scroll-hot-layout-or-flush	webviews/src/agent-session/acpmux/worktreeSetup.tsx	pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
-scroll-hot-layout-or-flush	webviews/src/pages/files/MarkdownFilePane.tsx	bottom: el.scrollTop + el.clientHeight < el.scrollHeight - 1,
 swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSessionInfoContent.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: se...
 swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/BrowserDownloadsPopup.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect, .assumeInside],...
 swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextBookmarks/UI/BookmarkBarItemView.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
@@ -274,15 +270,6 @@ swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextServer
 swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDeviceComponents.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
 swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDevicePlatformPicker.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
 swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/ProfileBarView.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRec...
-swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarCardTextButton.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: se...
-swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarNowPlayingCardView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: se...
-swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarPullRequestCard.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarRailView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], o...
-swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarSurfaceIsland.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarUpdateCardControls.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: se...
-swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarUpdateCardView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self)
-swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SpaceComposerControls.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: se...
-swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SpaceComposerControls.swift	addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: se...
 swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Playground/TabBarPlaygroundNewTabControl.swift	let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: s...
 swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextTabs/TabStripView.swift	let area = NSTrackingArea(
 swift-tracking-area-invisiblerect	Packages/macOS/CmuxNext/Sources/CmuxNextTabs/Vertical/VerticalTabListView.swift	let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRec...
@@ -324,43 +311,5 @@ unbounded-module-map	webviews/src/pages/settings/search.ts	const rowGroupByKey =
 unbounded-module-map	webviews/src/pages/settings/search.ts	const visibleSectionByKey = new Map<string, string>();
 unbounded-module-map	webviews/src/ui/PopupResize.tsx	const stores = new Map<string, Sizes>();
 unbounded-module-map	webviews/src/ui/keyStyle.ts	const strokes = new Map<string, Stroke | null>();
-whole-store-subscribe	webviews/src/pages/settings/components/AccountSignInSection.tsx	const settingsAccounts = useSettingsState().accounts;
-whole-store-subscribe	webviews/src/pages/settings/components/AllConnections.tsx	const accounts = useSettingsState().accounts;
-whole-store-subscribe	webviews/src/pages/settings/components/AppUpdateCard.tsx	const { host } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/AppearanceBar.tsx	const state = useSettingsState();
 whole-store-subscribe	webviews/src/pages/settings/components/BackgroundShelf.tsx	const state = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/ComputerUseCard.tsx	const { host } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/ConnectionsPanel.tsx	const teams = useSettingsState().accounts?.teams ?? null;
-whole-store-subscribe	webviews/src/pages/settings/components/ContextMenusCard.tsx	const state = useSettingsState().host?.context_menus;
-whole-store-subscribe	webviews/src/pages/settings/components/CustomizeChecklist.tsx	const state = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/CustomizeProgressCard.tsx	const state = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/DensityCard.tsx	const { rows, readable } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/DevicesCard.tsx	const { devices, host } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/ExtensionsCard.tsx	const devBuild = useSettingsState().host?.dev_build === true;
-whole-store-subscribe	webviews/src/pages/settings/components/GhosttyDiagnostics.tsx	const { host } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/HarnessesCard.tsx	const { harnesses } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/HarnessesCard.tsx	const { harnesses } = useSettingsState();
 whole-store-subscribe	webviews/src/pages/settings/components/HostCards.tsx	const state = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/HostCards.tsx	const { host } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/HostCards.tsx	const { host, problems } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/HostSections.tsx	const { host } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/HostSections.tsx	const { host } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/HostSections.tsx	const { host } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/ImportSuggestionsCard.tsx	const { host } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/LanguageRelaunchRow.tsx	const state = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/MobileCard.tsx	const { host } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/ModelConnectionDialog.tsx	const harnesses = useSettingsState().harnesses;
-whole-store-subscribe	webviews/src/pages/settings/components/ModelConnectionDialog.tsx	useSettingsState().harnesses?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
-whole-store-subscribe	webviews/src/pages/settings/components/ModelConnectionRow.tsx	const listed = useSettingsState().accounts?.signInAccounts;
-whole-store-subscribe	webviews/src/pages/settings/components/ModelProviderStack.tsx	const harnessRows = useSettingsState().harnesses?.harnesses;
-whole-store-subscribe	webviews/src/pages/settings/components/ModelsCard.tsx	const { models, modelsSettled, harnesses } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/Phase1Rows.tsx	const { connected, host } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/PlaceholderSection.tsx	const { host } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/ScopeOverrides.tsx	const state = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/ServerCard.tsx	const state = useSettingsState().host?.server;
-whole-store-subscribe	webviews/src/pages/settings/components/TailnetCard.tsx	const settings = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/TextSizeCard.tsx	const { rows, connected, readable } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/ThemeOverrides.tsx	const { host } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/ThemeStudio.tsx	const state = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/TryOnBar.tsx	const { connected } = useSettingsState();
-whole-store-subscribe	webviews/src/pages/settings/components/WebUpdatesCard.tsx	const { host } = useSettingsState();
