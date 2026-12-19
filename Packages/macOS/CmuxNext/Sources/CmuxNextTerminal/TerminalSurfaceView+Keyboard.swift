@@ -17,10 +17,11 @@ extension TerminalSurfaceView {
         if TerminalClipboardRequests.isPasteChord(event), !clipboardRequests.userPasteInProgress {
             return clipboardRequests.asUserPaste { keyDown(with: event) }
         }
-        guard let surface else {
-            interpretKeyEvents([event])
-            return
-        }
+        handleKeyDown(event) { interpretKeyEvents([$0]) }
+    }
+
+    func handleKeyDown(_ event: NSEvent, interpret: (NSEvent) -> Void) {
+        guard let surface else { interpret(event); return }
         // Copy mode takes every key except Command chords before Ghostty or
         // an input method sees it.
         if copyMode.handleKeyDown(event) { return }
@@ -45,7 +46,7 @@ extension TerminalSurfaceView {
         let inputSourceBefore = mayChangeInputSource ? GhosttyInput.currentInputSourceID() : nil
         lastPerformKeyEventTimestamp = nil
 
-        interpretKeyEvents([translationEvent])
+        interpret(translationEvent)
 
         if mayChangeInputSource, inputSourceBefore != GhosttyInput.currentInputSourceID() {
             return
@@ -75,9 +76,7 @@ extension TerminalSurfaceView {
             return
         }
 
-        if GhosttyInput.isComposingControl(event.characters, composing: composing) {
-            return
-        }
+        if GhosttyInput.isComposingControl(event.characters, composing: composing) { return }
         sendKey(
             action,
             event: event,
