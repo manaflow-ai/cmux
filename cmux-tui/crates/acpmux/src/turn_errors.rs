@@ -57,6 +57,16 @@ pub(crate) fn is_usage_limit_error(message: &str) -> bool {
         || m.contains("session limit")
 }
 
+/// Whether a 429 is the gateway's budget for background work, not this account's limit:
+/// "Request rejected (429) · Background budget spent: the pool's forecast budget for background
+/// work is used up until the people's reserve is safe (not an upstream overload); retry after
+/// 300s". Seen on lane `promoted-fix-73713-remaining-move-cells` (2026-12-04): 6 parked
+/// turns, each 300 s long (the harness waits the `retry after`) and 0 output tokens, while other
+/// chats on the Mac were answered; its notices called it "the account's rate limit".
+pub fn is_background_budget_error(message: &str) -> bool {
+    message.to_lowercase().contains("background budget spent")
+}
+
 /// Does an agent error mean the provider or the gateway had no capacity for the request a
 /// moment ago: HTTP 503 or 529, `overloaded_error`, the SR2 gateway's "no non-exhausted ...
 /// accounts", Codex's "Selected model is at capacity"? Usage limits and sign-in failures are
