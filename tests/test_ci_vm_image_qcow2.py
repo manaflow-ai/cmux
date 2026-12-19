@@ -203,8 +203,9 @@ class RollWiringTest(unittest.TestCase):
         grant, revoke, export_job = self.q["qcow2-grant"], self.q["qcow2-revoke"], self.q["qcow2"]
         self.assertEqual(grant["environment"], "billing-e2e")
         self.assertEqual(revoke["environment"], "billing-e2e")
-        self.assertIs(grant["continue-on-error"], True)
-        self.assertIs(export_job["continue-on-error"], True)
+        # A failed export shows red: continue-on-error painted it green (run 48832713518).
+        self.assertNotIn("continue-on-error", grant)
+        self.assertNotIn("continue-on-error", export_job)
         self.assertIn("always()", revoke["if"])
         grant_runs = "\n".join(step.get("run", "") for step in grant["steps"])
         self.assertIn("r2-ephemeral-token.py mint --bucket cmux-fleet-artifacts", grant_runs)
