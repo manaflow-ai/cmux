@@ -12,7 +12,7 @@ import UIKit
 /// another, so for several frames a row's title sat far from its icon (145 pt apart on the fourth
 /// frame, read from the drawn layers), and the rows overshot where they stop. A row that opens or
 /// closes in place now moves the rows around it as rigid units, icon and words together, on one curve
-/// with no overshoot.
+/// with no overshoot, and the choices are uncovered by the rows sliding off them, not drawn under them.
 ///
 /// It reads what SwiftUI draws: each frame, every icon layer (a symbol, the agent mark, a folder) and
 /// the title layer drawn after it in the same row, in the window's coordinates.
@@ -23,6 +23,9 @@ import UIKit
         var icon: CGFloat
         var title: CGFloat
         var onTile: Bool
+        /// The title's words as they show: the part no clip cuts away, and how opaque they are.
+        var words: CGRect = .null
+        var alpha: Float = 1
         var gap: CGFloat { title - icon }
     }
 
@@ -48,7 +51,22 @@ import UIKit
             let shown = layer.presentation() ?? layer
             return shown.convert(shown.bounds, to: root)
         }
-        func walk(_ layer: CALayer) {
+        // What a layer's clips leave of the window: each clipping layer's bounds, each mask's shape.
+        func clip(_ layer: CALayer, _ outer: CGRect) -> CGRect {
+            let shown = layer.presentation() ?? layer
+            var visible = outer
+            if shown.masksToBounds { visible = visible.intersection(drawn(layer)) }
+            if let mask = shown.mask {
+                let face = mask.presentation() ?? mask
+                var area = face.bounds
+                if let shape = face as? CAShapeLayer, let path = shape.path { area = path.boundingBoxOfPath }
+                visible = visible.intersection(face.convert(area, to: root))
+            }
+            return visible
+        }
+        func walk(_ layer: CALayer, _ outer: CGRect, _ outerAlpha: Float) {
+            let visible = clip(layer, outer)
+            let alpha = outerAlpha * (layer.presentation() ?? layer).opacity
             let subs = layer.sublayers ?? []
             var icon: (frame: CGRect, onTile: Bool)?
             for (index, sub) in subs.enumerated() {
@@ -63,14 +81,16 @@ import UIKit
                 } else if Self.kind(sub) == "CGDrawingLayer", let current = icon {
                     let rect = drawn(sub)
                     if rect.minX > current.frame.maxX {
-                        found.append(Row(icon: current.frame.midY, title: rect.minY, onTile: current.onTile))
+                        let shown = sub.presentation() ?? sub
+                        found.append(Row(icon: current.frame.midY, title: rect.minY, onTile: current.onTile,
+                                         words: clip(sub, visible).intersection(rect), alpha: alpha * shown.opacity))
                         icon = nil
                     }
                 }
-                walk(sub)
+                walk(sub, visible, alpha)
             }
         }
-        walk(window.layer)
+        walk(window.layer, .infinite, 1)
         return found.sorted { $0.icon < $1.icon }
     }
 
@@ -126,7 +146,18 @@ import UIKit
             let gaps = motion.rest.map(\.gap) + last.map(\.gap)
             var worstGap = (gap: CGFloat(0), frame: 0), worstOvershoot = (by: CGFloat(0), frame: 0)
             var moved = 0, sampled = 0
+            var crossed: (area: CGFloat, frame: Int) = (0, 0)
             for (index, rows) in motion.frames.enumerated() {
+                // No row drawn through another's words: no two titles that show overlap.
+                let shown = rows.filter { $0.alpha > 0.2 && !$0.words.isNull && $0.words.height > 1 }
+                for (n, row) in shown.enumerated() {
+                    for other in shown[(n + 1)...] {
+                        let both = row.words.intersection(other.words)
+                        if !both.isNull, both.height > 1, both.width * both.height > crossed.area {
+                            crossed = (both.width * both.height, index)
+                        }
+                    }
+                }
                 // Icon and words together: every row's title keeps its place beside its icon.
                 for row in rows {
                     let apart = gaps.map { abs(row.gap - $0) }.min() ?? 0
@@ -147,6 +178,8 @@ import UIKit
             #expect(moved >= 2, "\(step): \(moved) options were mid-move on the third frame; the rows should slide")
             #expect(worstGap.gap <= 1.5,
                     "\(step): a row's title was drawn \(worstGap.gap) pt away from its place beside its icon (frame \(worstGap.frame))")
+            #expect(crossed.area == 0,
+                    "\(step): two rows' titles were drawn over each other, \(crossed.area) pt² (frame \(crossed.frame))")
             #expect(worstOvershoot.by <= 1,
                     "\(step): an option went \(worstOvershoot.by) pt past where it stops (frame \(worstOvershoot.frame))")
             last = motion.rest
