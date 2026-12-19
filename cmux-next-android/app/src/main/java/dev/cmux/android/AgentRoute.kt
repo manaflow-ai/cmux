@@ -794,7 +794,7 @@ private fun AgentConversation(
                                         },
                                         enabled = remote?.fetching != true, modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Text(if (remote?.fetching == true) "Loading…" else "Show older messages")
+                                        Text(if (remote?.fetching == true) "Loading…" else "Load earlier messages")
                                     }
                                 }
                             }

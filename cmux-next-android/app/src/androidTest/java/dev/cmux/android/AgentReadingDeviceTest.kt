@@ -51,7 +51,7 @@ class AgentReadingDeviceTest {
         menu("Jump to top")
         compose.onNodeWithTag("agent.row.73-frame").assertIsDisplayed()
         compose.onNodeWithTag("agent.row.65-frame").assertDoesNotExist()
-        compose.onNodeWithText("Show older messages").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Load earlier messages").assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("Jump to bottom").performClick()
         compose.onNodeWithTag("agent.row.80-report-file").assertIsDisplayed()
         menu("Jump to top")
