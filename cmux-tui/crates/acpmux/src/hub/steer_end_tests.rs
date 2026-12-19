@@ -43,7 +43,7 @@ fn only_external_codex_with_host_owned_fallback_uses_the_extension() {
     for version in ["2.4.0", "2.10.0", "3.0.0"] {
         let external = init(name, version);
         assert!(init_supports_steering(&external));
-        assert_eq!(steer_wire(external.get("agentInfo")), SteerWire::Codex);
+        assert_eq!(steer_wire(external.get("agentInfo")), SteerWire::Extension);
         assert!(!init_supports_steering(&json!({"agentInfo": external["agentInfo"]})));
     }
     for name in ["cmux-codex-acp", "Claude Code", "pi"] {
@@ -52,6 +52,18 @@ fn only_external_codex_with_host_owned_fallback_uses_the_extension() {
         assert_eq!(steer_wire(other.get("agentInfo")), SteerWire::Prompt);
     }
     assert!(!init_supports_steering(&json!({"agentInfo": {"name": "pi"}})));
-    assert!(codex_steer_result(json!({"outcome": "startedNewTurn"})).is_err());
-    assert!(!steer_entered_turn(&codex_steer_result(json!({"outcome": "failed"}))));
+    assert!(extension_result(json!({"outcome": "startedNewTurn"})).is_err());
+    assert!(!steer_entered_turn(&extension_result(json!({"outcome": "failed"}))));
+}
+
+#[test]
+fn opencode_uses_its_advertised_steering_extension_on_v2() {
+    let old = json!({"agentInfo": {"name":"OpenCode","version":"1.19.6"}});
+    assert!(init_supports_steering(&old));
+    assert_eq!(steer_wire(old.get("agentInfo")), SteerWire::Prompt);
+    let mut current = json!({"agentInfo": {"name":"OpenCode","version":"2.4.3"}});
+    assert!(!init_supports_steering(&current));
+    current["_meta"] = json!({"steering":{"supported":true}});
+    assert!(init_supports_steering(&current));
+    assert_eq!(steer_wire(current.get("agentInfo")), SteerWire::Extension);
 }

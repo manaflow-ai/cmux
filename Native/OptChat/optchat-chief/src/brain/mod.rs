@@ -2324,8 +2324,12 @@ impl Brain {
     /// Whether a turn can start now: the memory writes, and the engine's
     /// owner is connected (the native engine needs no acpmux).
     fn ready(&self) -> bool {
+        // A completed subagent may wake us during Up before the old
+        // sessions have been adopted. Check the durable list both before
+        // settling and when consuming the queue, including across retries.
         self.fatal.is_none()
-            && (self.agents_up || matches!(self.settings.engine, Engine::Native(_)))
+            && (matches!(self.settings.engine, Engine::Native(_))
+                || (self.agents_up && self.state.orphans.is_empty()))
     }
 
     /// Posts a notice once, now or as soon as the conversation is known.

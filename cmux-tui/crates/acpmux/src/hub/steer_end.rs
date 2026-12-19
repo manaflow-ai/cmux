@@ -15,8 +15,8 @@ use super::*;
 
 mod wire;
 pub(super) use wire::{
-    SteerWire, answers_earlier_prompt_early, codex_steer_result, init_supports_steering,
-    steer_wire, steers_unadvertised,
+    SteerWire, answers_earlier_prompt_early, extension_result, init_supports_steering, steer_wire,
+    steers_unadvertised,
 };
 
 const NO_HANDOFF_SEQ: u64 = u64::MAX;
@@ -295,12 +295,12 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     held: Option<&(dyn Fn() -> bool + Send + Sync)>,
     on_sent: F,
 ) -> Result<Value, RpcError> {
-    let codex_steer = if steer {
+    let extension_steer = if steer {
         match session.read_meta(|m| steer_wire(m.agent_info.as_ref())) {
             SteerWire::Queue => {
                 return Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
             }
-            SteerWire::Codex => true,
+            SteerWire::Extension => true,
             SteerWire::Prompt => false,
         }
     } else {
@@ -354,7 +354,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             published.store(true, std::sync::atomic::Ordering::SeqCst);
             return settled(answer);
         }
-        if (bound || codex_steer) && session.turn().is_none_or(|t| t.turn_id != turn_id) {
+        if (bound || extension_steer) && session.turn().is_none_or(|t| t.turn_id != turn_id) {
             return Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
         }
         // A steer that may not go in now (an inbox notice behind a waiting prompt or past the
@@ -402,7 +402,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             on_sent();
             drop(input_handoff);
         };
-        let method = if codex_steer {
+        let method = if extension_steer {
             // Keep the durable prompt correlation. A daemon taking over the
             // request still owns the fallback for a promptRequired answer.
             let meta = params
@@ -410,7 +410,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
                 .and_then(Value::as_object_mut)
                 .ok_or_else(|| RpcError::internal("steering metadata missing"))?;
             meta.insert("steering".into(), json!({"idleBehavior": "promptRequired"}));
-            crate::protocol::CODEX_STEERING
+            crate::protocol::SESSION_STEERING
         } else {
             method::SESSION_PROMPT
         };
@@ -421,7 +421,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
                 child.request_with_hook(method, params, fence, callback).await
             }
         };
-        if !codex_steer {
+        if !extension_steer {
             return send.await;
         }
         // timeout: this receipt only acknowledges injection. A broken adapter can leave the
@@ -429,9 +429,9 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
         tokio::time::timeout(std::time::Duration::from_secs(15), send)
             .await
             .map_err(|_| {
-                RpcError::internal("steer.receipt_unknown: codex-acp did not acknowledge steering")
+                RpcError::internal("steer.receipt_unknown: agent did not acknowledge steering")
             })?
-            .and_then(codex_steer_result)
+            .and_then(extension_result)
     };
     tokio::pin!(request);
     loop {
@@ -498,7 +498,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
                 {
                     // The original prompt can finish before the extension answers
                     // promptRequired. Its completion is not a receipt for this input.
-                    if codex_steer && delivery_started.load(std::sync::atomic::Ordering::SeqCst)
+                    if extension_steer && delivery_started.load(std::sync::atomic::Ordering::SeqCst)
                         && !forced(&answer)
                     {
                         continue;
@@ -896,8 +896,9 @@ impl Hub {
                     if bound
                         || waits
                         || inbox_notice
-                        || session
-                            .read_meta(|m| steer_wire(m.agent_info.as_ref()) == SteerWire::Codex)
+                        || session.read_meta(|m| {
+                            steer_wire(m.agent_info.as_ref()) == SteerWire::Extension
+                        })
                     {
                         let msg = json!({"promptId": prompt_id, "turnId": turn_id});
                         self.append(session, "mux", "steer_withdrawn", msg);

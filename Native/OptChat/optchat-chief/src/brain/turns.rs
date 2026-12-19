@@ -91,11 +91,6 @@ impl Brain {
         if !self.steering.is_empty() {
             return;
         }
-        // An adopted turn session still runs (an update relaunch): it ends
-        // first, then its resume runs.
-        if self.orphan_wait.is_some() || self.orphan_retry.is_some() {
-            return;
-        }
         // A turn an upstream error cut waits out its backoff first; a new
         // message from a person starts it at once.
         if self
@@ -1680,16 +1675,18 @@ impl Brain {
         let done_conversation = conversation.clone();
         // A turn stopped for a newer message posts nothing: the next turn,
         // which starts now with that message, answers both.
-        // A wake can finish normally before its cancel arrives. Its draft is
-        // still superseded, but an unrelated harness failure remains visible.
-        let replaced_after_cut = outcome.error.as_deref() == Some(turn::CONNECTION_LOST)
+        // A tool can finish before cancellation reaches it. Keep the
+        // answer obligations on the replacement even in that ordering.
+        // A separate harness failure still needs to be visible.
+        let replaced = matches!(outcome.error.as_deref(), None | Some(turn::CONNECTION_LOST))
             && self
                 .queue
                 .iter()
                 .any(|item| item.conversation == self.turn_side() && item.is_owner_message());
         let superseded = self.stop_wanted
+            && !self.owner_stopped
             && (outcome.cancelled
-                || replaced_after_cut
+                || replaced
                 || (self.wake_run.is_some() && outcome.error.is_none()));
         self.trace_end(key, &outcome, superseded);
         // A failure names the harness that ran the turn, and the one it

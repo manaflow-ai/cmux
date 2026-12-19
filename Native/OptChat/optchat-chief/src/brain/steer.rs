@@ -92,7 +92,13 @@ impl Brain {
         let Some(turn) = self.state.turn.as_ref() else {
             return false;
         };
-        if self.stop_wanted || self.owner_stopped || self.deferred_turn_end.is_some() {
+        // A pending update lets this turn finish. Leave new input unread
+        // for the replacement host, even if a steer would be refused.
+        if self.handoff_at.is_some()
+            || self.stop_wanted
+            || self.owner_stopped
+            || self.deferred_turn_end.is_some()
+        {
             return false;
         }
         let (key, session) = (turn.key.clone(), turn.session_id.clone());

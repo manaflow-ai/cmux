@@ -115,9 +115,13 @@ async fn an_unsent_steer_only_refuses_the_completed_turns_answer() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn external_codex_never_gets_a_second_prompt_or_owns_the_idle_fallback() {
-    for version in ["1.10.0", "2.4.0"] {
-        let (hub, session) = codex_session("@agentclientprotocol/codex-acp", version).await;
+async fn extension_agents_never_get_a_second_prompt_or_own_the_idle_fallback() {
+    for (name, version) in [
+        ("OpenCode", "2.4.3"),
+        ("@agentclientprotocol/codex-acp", "1.10.0"),
+        ("@agentclientprotocol/codex-acp", "2.4.0"),
+    ] {
+        let (hub, session) = codex_session(name, version).await;
         let mut events = hub.subscribe();
         let blocks = |text: &str| vec![json!({"type": "text", "text": text})];
         let running = {

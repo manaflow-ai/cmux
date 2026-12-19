@@ -257,7 +257,7 @@ impl Brain {
                 pending.items.retain(|q| !is_it(q));
             }
             if let Some(turn) = &mut self.state.turn {
-                retract_main_steer(turn, message.seq, &message.id);
+                retract_main_steer(turn, &message.conversation, message.seq, &message.id);
             }
             self.reply_not_needed(std::slice::from_ref(&message.id));
             if !self.queued_messages_of(None) {
@@ -737,8 +737,8 @@ pub(super) fn message_from(
 
 // Each conversation has its own sequence space. An inbox retraction
 // must not erase the receipt for a correction in a side conversation.
-fn retract_main_steer(turn: &mut crate::state::PendingTurn, seq: u64, id: &str) {
-    if turn.conversation.is_some() {
+fn retract_main_steer(turn: &mut crate::state::PendingTurn, main: &str, seq: u64, id: &str) {
+    if turn.conversation.as_deref().is_some_and(|c| c != main) {
         return;
     }
     let before = turn.pending_steer.len();
@@ -756,12 +756,12 @@ fn retracting_main_preserves_another_conversations_receipt() {
         confirmed_steer: [(7, Default::default())].into(),
         ..Default::default()
     };
-    retract_main_steer(&mut turn, 7, "m7");
+    retract_main_steer(&mut turn, "main", 7, "m7");
     assert!(turn.confirmed_steer.contains_key(&7));
-    turn.conversation = None;
-    retract_main_steer(&mut turn, 7, "other");
+    turn.conversation = Some("main".into());
+    retract_main_steer(&mut turn, "main", 7, "other");
     assert!(turn.confirmed_steer.contains_key(&7));
-    retract_main_steer(&mut turn, 7, "m7");
+    retract_main_steer(&mut turn, "main", 7, "m7");
     assert!(turn.pending_steer.is_empty());
     assert!(turn.confirmed_steer.is_empty());
 }

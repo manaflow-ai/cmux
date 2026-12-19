@@ -61,7 +61,7 @@ impl Hub {
                 answer.await
             };
             let Ok(answer) = answer else { return };
-            let answer = if codex { answer.and_then(super::steer_end::codex_steer_result) } else { answer };
+            let answer = if codex { answer.and_then(super::steer_end::extension_result) } else { answer };
             if let Some(prompt_id) = prompt_id
                 && matches!(&answer, Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
             {
@@ -175,7 +175,7 @@ impl Hub {
 pub(super) fn refused(logged: &Value, codex: bool) -> bool {
     let message = logged.pointer("/error/message").and_then(Value::as_str);
     let refused = codex && logged.get("result").is_some_and(|value| {
-            matches!(super::steer_end::codex_steer_result(value.clone()), Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
+            matches!(super::steer_end::extension_result(value.clone()), Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
         });
     refused || message.is_some_and(|m| m.starts_with(crate::claude_stdio::STEER_NO_TURN))
 }

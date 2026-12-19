@@ -20,9 +20,11 @@ const STEERS_UNADVERTISED: [&str; 2] = ["Antigravity ACP Server", "OpenCode"];
 
 /// Whether the agent of `agentInfo` `info` steers without saying so ([`STEERS_UNADVERTISED`]).
 pub(in crate::hub) fn steers_unadvertised(info: Option<&Value>) -> bool {
-    info.and_then(|i| i.get("name"))
-        .and_then(Value::as_str)
-        .is_some_and(|name| STEERS_UNADVERTISED.contains(&name))
+    steer_wire(info) == SteerWire::Prompt
+        && info
+            .and_then(|i| i.get("name"))
+            .and_then(Value::as_str)
+            .is_some_and(|name| STEERS_UNADVERTISED.contains(&name))
 }
 
 /// Whether the agent of `agentInfo` `info` answers a turn's earlier prompt `end_turn` as soon as a
@@ -39,34 +41,50 @@ pub(in crate::hub) fn answers_earlier_prompt_early(info: Option<&Value>) -> bool
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::hub) enum SteerWire {
     Prompt,
-    Codex,
+    Extension,
     Queue,
 }
 
 pub(in crate::hub) fn steer_wire(info: Option<&Value>) -> SteerWire {
-    let Some(info) = info.filter(|i| {
-        i.get("name").and_then(Value::as_str) == Some("@agentclientprotocol/codex-acp")
-    }) else {
+    let Some(info) = info else {
         return SteerWire::Prompt;
     };
+    match info.get("name").and_then(Value::as_str) {
+        // OpenCode 2 rejects a second session/prompt while a tool runs.
+        // It advertises _session/steering with injected/promptRequired.
+        // The 1.x adapter instead accepts an overlapping session/prompt.
+        Some("OpenCode") => {
+            let major = info
+                .get("version")
+                .and_then(Value::as_str)
+                .and_then(|v| v.split('.').next()?.parse::<u32>().ok());
+            return if major.is_some_and(|n| n >= 2) {
+                SteerWire::Extension
+            } else {
+                SteerWire::Prompt
+            };
+        }
+        Some("@agentclientprotocol/codex-acp") => {}
+        _ => return SteerWire::Prompt,
+    }
     let version = info.get("version").and_then(Value::as_str).unwrap_or_default();
     let mut parts = version.split('.').map(|part| part.parse::<u32>().ok());
     match (parts.next(), parts.next(), parts.next(), parts.next()) {
         (Some(Some(major)), Some(Some(minor)), Some(Some(_)), None) if (major, minor) >= (2, 4) => {
-            SteerWire::Codex
+            SteerWire::Extension
         }
         _ => SteerWire::Queue,
     }
 }
 
-pub(in crate::hub) fn codex_steer_result(answer: Value) -> Result<Value, RpcError> {
+pub(in crate::hub) fn extension_result(answer: Value) -> Result<Value, RpcError> {
     match answer.get("outcome").and_then(Value::as_str) {
         Some("injected") => Ok(json!({"stopReason": "steered"})),
         Some("promptRequired" | "failed") => {
             Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN))
         }
         _ => Err(RpcError::internal(
-            "steer.receipt_unknown: codex-acp returned an unexpected steering outcome",
+            "steer.receipt_unknown: agent returned an unexpected steering outcome",
         )),
     }
 }

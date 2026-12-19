@@ -44,7 +44,7 @@ async fn codex_recovery_tracks_prompt_required_after_the_turn_result() {
         let work = hub.open_work(&session, "inc");
         hub.shutdown_all().await;
         let _ = std::fs::remove_dir_all(&root);
-        let pending = work.late_codex.get("78");
+        let pending = work.late_extensions.get("78");
         assert_eq!(pending.is_some(), stage != 2);
         if let Some((_, prompt, answer)) = pending {
             assert_eq!(prompt, "p-late");

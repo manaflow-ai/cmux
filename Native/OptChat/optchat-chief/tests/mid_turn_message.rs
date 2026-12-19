@@ -634,6 +634,18 @@ fn codex_pending_deleted_input_is_neither_replayed_nor_retained() {
     for refused in [true, false] {
         let (mut h, correction) = codex_waiting_for_receipt(refused);
         update_correction(&mut h, correction, true);
+        let pending = h.brain.state().turn.as_ref().unwrap();
+        assert_eq!(pending.conversation.as_deref(), Some(CONV));
+        assert!(pending.pending_steer.is_empty());
+        assert!(
+            optchat_chief::state::StateFile::new(&h.dir.path().join("host.json"))
+                .attach(h.chat.clone())
+                .load()
+                .turn
+                .unwrap()
+                .pending_steer
+                .is_empty()
+        );
         h.agents.hold(false);
         h.settle_posts();
         assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
@@ -1072,8 +1084,16 @@ fn restart_during_a_receipt_gap_resumes_only_the_confirmed_correction() {
 #[test]
 fn a_later_receipt_does_not_skip_a_refusal_or_credit_a_lost_delivery() {
     use optchat_chief::brain::Input;
-    for reason in ["steer refused", "steer.receipt_unknown"] {
+    for (reason, finished_first) in [
+        ("steer refused", false),
+        ("steer refused", true),
+        ("steer.receipt_unknown", false),
+    ] {
         let (mut h, first) = pending_receipt("antigravity", "antigravity", false);
+        if finished_first {
+            // Model completed while its interrupt was in flight.
+            h.agents.inner.lock().unwrap().ignore_cancels = 1;
+        }
         let later = h.say("user_local", "second correction");
         h.brain.step(Input::Steered {
             id: 2,
@@ -1090,6 +1110,7 @@ fn a_later_receipt_does_not_skip_a_refusal_or_credit_a_lost_delivery() {
                 h.brain.state().logged_ahead.get(&later.seq),
                 Some(&later.id)
             );
+            h.agents.wait_cancels(1);
         }
         h.agents.hold(false);
         h.settle_posts();

@@ -91,12 +91,12 @@ pub(super) struct OpenWork {
     steer_prompts: HashMap<String, String>,
     /// Extension replies acknowledge an injection and can never end the turn.
     #[serde(default)]
-    codex_steers: std::collections::HashSet<String>,
+    extension_steers: std::collections::HashSet<String>,
     /// An extension can refuse delivery after its original turn has closed.
     /// Retain its wire id, prompt id and authoritative refusal until the
     /// fallback is queued (or the sender withdraws it).
     #[serde(default)]
-    late_codex: std::collections::BTreeMap<String, (Value, String, Option<Value>)>,
+    late_extensions: std::collections::BTreeMap<String, (Value, String, Option<Value>)>,
     /// Agent requests to this host with no logged answer: (id, method,
     /// params, hostSeq).
     requests: Vec<(Value, String, Option<Value>, Option<u64>)>,
@@ -163,7 +163,7 @@ impl OpenWork {
             && self.turn.is_none()
             && self.carry_next.is_none()
             && self.requests.is_empty()
-            && self.late_codex.is_empty()
+            && self.late_extensions.is_empty()
             && self.unwritten.is_empty()
             && !self.compacting
     }
@@ -1162,7 +1162,7 @@ impl Hub {
                     let mut steer_answers = Vec::new();
                     for (id, logged) in &work.steers {
                         let prompt = work.steer_prompts.get(&id.to_string()).cloned();
-                        let codex = work.codex_steers.contains(&id.to_string());
+                        let codex = work.extension_steers.contains(&id.to_string());
                         // Answered in the host's log already: the turn ended while no daemon
                         // ran, or a shutdown cancelled the last daemon's watch of the answer.
                         if let Some(logged) = logged {
@@ -1296,8 +1296,8 @@ impl Hub {
         }
         // The current turn already registered its own receivers above.
         // A closed turn's late refusal still owns a distinct queued input.
-        for (key, (id, prompt, logged)) in work.late_codex {
-            if work.codex_steers.contains(&key) {
+        for (key, (id, prompt, logged)) in work.late_extensions {
+            if work.extension_steers.contains(&key) {
                 continue;
             }
             if let Some(logged) = logged {
