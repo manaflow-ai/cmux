@@ -511,3 +511,5 @@ async fn w5s_a_proven_agent_on_an_old_cli_is_refused_as_an_agent() {
     let reason = &replies[1]["error"]["data"]["reason"];
     assert_eq!(reason, acpmux::hub::person::REASON, "{}", replies[1]);
 }
+
+mod chief_bridge;

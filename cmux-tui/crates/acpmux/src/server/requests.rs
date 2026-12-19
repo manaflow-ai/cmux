@@ -1167,7 +1167,8 @@ async fn prepare_request<'m>(
 > {
     // A bare name or prefix on this machine's socket names the one live session here or on a
     // peer; every check below reads the route it found (`hub/key_route.rs`).
-    if conn.origin == Origin::Local {
+    if conn.origin == Origin::Local && !super::outbox::chief_bridge::reserved(hub, conn, m, &params)
+    {
         route_bare_key(hub, m, &mut params)?;
     }
     // The app's pane answers as `LocalApp`; a Web or peer connection never reaches a child so.
@@ -1418,6 +1419,15 @@ async fn dispatch_request_with_identity(
     fixed_id: Option<String>,
     received: tokio::time::Instant,
 ) -> Result<Value, RpcError> {
+    if m == super::outbox::chief_bridge::METHOD {
+        return super::outbox::chief_bridge::receive(hub, conn, &params).await;
+    }
+    // A cross-bus message stays on the receiving daemon, even if the recipient
+    // moved, closed, or has a namesake on a peer since the lookup.
+    if super::outbox::chief_bridge::local_attempt(conn, m, &params) {
+        super::outbox::chief_bridge::check_target(resolved.as_deref(), &params)?;
+        return heap(|| dispatch_method(hub, conn, m, params, resolved, received)).await;
+    }
     // The Chief reads a paired machine's harnesses before placing a task there.
     // Only this machine's own clients may select a peer; send no caller params
     // onward, so neither another hop nor a health refresh/update can be requested.
@@ -1673,30 +1683,7 @@ async fn dispatch_method(
         }
         method::MUX_SEND_FANOUT => Ok(serde_json::json!({"fanout": null})),
         method::MUX_RESOLVE => {
-            let names_hosts = conn.auth != ConnAuth::ReadOnlyDevice && conn.origin != Origin::Peer;
-            let exact = params.get("exactSessionId").and_then(Value::as_bool) == Some(true);
-            let query = if exact {
-                str_param(&params, "sessionId")
-                    .or_else(|| str_param(&params, "query"))
-                    .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?
-            } else {
-                str_param(&params, "query")
-                    .ok_or_else(|| RpcError::invalid_params("query is required"))?
-            };
-            let bead_only = params.get("bead").and_then(Value::as_bool) == Some(true);
-            // A peer request is always owner-only: it cannot ask this daemon to transit a
-            // selector to a third machine. Local callers stay on v1 until cut E removes the
-            // watched table; this additive cut must not change what a local reader sees.
-            if conn.origin == Origin::Peer {
-                let query = Hub::validate_owner_selector(query)?;
-                hub.locate_owner(query, bead_only, exact, names_hosts)
-            } else {
-                if exact {
-                    hub.locate_exact(query, names_hosts)
-                } else {
-                    hub.locate(query, bead_only, names_hosts)
-                }
-            }
+            heap(|| super::outbox::chief_bridge::resolve(hub, conn, &params)).await
         }
         method::INITIALIZE => initialize::initialize(hub, conn, &params),
         method::AUTHENTICATE => Ok(json!({})),

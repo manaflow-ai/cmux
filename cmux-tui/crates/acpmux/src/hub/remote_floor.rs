@@ -180,7 +180,7 @@ impl Hub {
 
     /// Whether `session`'s current turn was started or steered by a remote
     /// device. A turn adopted after a restart keeps its recorded control.
-    pub(super) fn web_turn(session: &Session) -> bool {
+    pub(crate) fn web_turn(session: &Session) -> bool {
         match session.turn() {
             Some(t) => t.control == Control::Web,
             None => session.floor.last_turn_web.load(Ordering::SeqCst),

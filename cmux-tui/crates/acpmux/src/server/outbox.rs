@@ -32,6 +32,7 @@
 //! `waitMs` (at most [`MAX_STATUS_WAIT_MS`]) for it to settle. A target no one here resolves goes
 //! to the mesh hub when the relay is on, and its status is the hub's receipt (`mesh_send.rs`).
 
+pub(crate) mod chief_bridge;
 use crate::no_panic::JsonExt;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -130,10 +131,15 @@ pub(super) async fn queue(
         .filter(|t| !t.is_empty())
         .ok_or_else(|| RpcError::invalid_params("request.sessionId is required"))?
         .to_owned();
-    // A shown sender goes to the address it decorates (`inbox::readdress`), a name nothing live
-    // here answers to to who took it over, a peer that is down via the hub (`send_check.rs`).
-    let (asked, target) = crate::hub::inbox::readdress(hub, &mut request, target);
-    let (target, unchecked) = super::send_check::route(hub, &mut request, target).await?;
+    // A bridge destination cannot be readdressed to a successor, a peer or the mesh.
+    let bridge = chief_bridge::prepare(hub, conn, &mut request, &target, hop_in).await?;
+    let (asked, target, unchecked) = if bridge {
+        (target.clone(), target, None)
+    } else {
+        let (asked, target) = crate::hub::inbox::readdress(hub, &mut request, target);
+        let (target, unchecked) = super::send_check::route(hub, &mut request, target).await?;
+        (asked, target, unchecked)
+    };
     // One text from a script to the whole fleet is refused before any of it leaves.
     if !hop_in {
         super::script_fanout::check(hub, conn, &request, &target)?;
@@ -167,7 +173,8 @@ pub(super) async fn queue(
     let mut hub_unreached = false;
     // A session here, one a peer lists, or one on a peer that is down now: anything else is no
     // session, said at once.
-    if hub.resolve(&target).is_err()
+    if !bridge
+        && hub.resolve(&target).is_err()
         && hub.resolve_remote(&target).is_none()
         && hub.peer_down_for(&target).is_none()
         && hub.no_session_is_final(&target)
@@ -812,7 +819,8 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
         // (`open_delivery.rs`). An attempt that reached nothing lets it go (below).
         let projection = request.pointer("/_meta/acpmux/forwardProjection").is_some();
         let fresh_pin = delivery.pin.is_none();
-        let pin = if projection {
+        let bridge = request.get(chief_bridge::ROUTE).is_some();
+        let pin = if projection || bridge {
             None
         } else {
             delivery.pin.clone().or_else(|| crate::hub::open_delivery::pin(hub, &delivery.target))
@@ -823,6 +831,9 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
         let outcome = if !saved {
             // Nothing went on the link.
             Err(("the outbox could not be saved; tried again".to_owned(), Next::Retry))
+        } else if bridge {
+            link_unsent = false;
+            chief_bridge::deliver(hub, &request).await.map_err(|e| (e.message, Next::Fail))
         } else if request.pointer("/_meta/acpmux/forwardProjection").is_some() {
             // A projection reconciles with the receiver's log; it never uses the link to send.
             link_unsent = false;
@@ -1618,17 +1629,6 @@ pub(crate) fn taken_without_turn(p: &Value) -> bool {
 /// connection of `origin`: the unix socket's for a send here, a peer's for a message the mesh
 /// relay delivers (`mesh_relay.rs`), so each is held to its origin's rules.
 pub(super) async fn attempt_once(
-    hub: &Arc<Hub>,
-    caller: Option<Caller<'_>>,
-    request: Value,
-    origin: Origin,
-) -> Result<Value, (String, Next)> {
-    attempt(hub, caller, request, origin).await
-}
-
-/// Waking the machine is bounded by ATTEMPT_WAIT on the wall clock; the answer after it ends on
-/// silence (`IdleDeadline`), not a wall clock (#55012), so a long answer that keeps arriving runs.
-async fn attempt(
     hub: &Arc<Hub>,
     caller: Option<Caller<'_>>,
     request: Value,
