@@ -1847,6 +1847,9 @@ def main_display_points() -> tuple[float, float] | None:
     return (rect.w, rect.h) if rect.w > 0 and rect.h > 0 else None
 
 
+_SWIFT_TOOL_LOCK = threading.Lock()
+
+
 def swift_tool(source: Path, *flags: str) -> Path:
     """SOURCE (a Swift file beside the engine) compiled once per source digest into the cache (a LookError when it
     does not compile). Callers name SOURCE as a literal join to HERE, quoted path and all: a fleet worker gets only the
@@ -1855,15 +1858,21 @@ def swift_tool(source: Path, *flags: str) -> Path:
     name = source.stem
     digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
     binary = cache_dir() / f"{name}-{digest}"
-    if not binary.is_file():
+    if binary.is_file():
+        return binary
+    with _SWIFT_TOOL_LOCK:
+        if binary.is_file():
+            return binary
         binary.parent.mkdir(parents=True, exist_ok=True)
-        part = binary.with_name(f".{binary.name}.{os.getpid()}")
-        done = subprocess.run(["xcrun", "swiftc", "-O", *flags, str(source), "-o", str(part)],
-                              capture_output=True, text=True, timeout=300)
-        if done.returncode != 0:
+        part = binary.with_name(f".{binary.name}.{os.getpid()}.{threading.get_ident()}")
+        try:
+            done = subprocess.run(["xcrun", "swiftc", "-O", *flags, str(source), "-o", str(part)],
+                                  capture_output=True, text=True, timeout=300)
+            if done.returncode != 0:
+                raise LookError(f"{name} did not compile: {why_failed(done.stderr, 300)}")
+            os.replace(part, binary)
+        finally:
             part.unlink(missing_ok=True)
-            raise LookError(f"{name} did not compile: {why_failed(done.stderr, 300)}")
-        os.replace(part, binary)
     return binary
 
 
@@ -4502,6 +4511,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         receipt["errors"].append(f"{type(error).__name__}: {str(error)[:error_chars(error)]}")
     finally:
         if pending_gifs:
+            if not shutil.which("ffmpeg"):
+                with contextlib.suppress(LookError, OSError, subprocess.SubprocessError):
+                    swift_tool(HERE / "media/make-gif.swift")
             gif_pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(2, len(pending_gifs)))
             gif_futures = [(stage, gif_pool.submit(make_flow_gif, mp4, gif_dest))
                            for stage, mp4, gif_dest in pending_gifs]

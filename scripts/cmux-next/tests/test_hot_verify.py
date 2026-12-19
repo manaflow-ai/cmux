@@ -4485,5 +4485,29 @@ class HotVerifySpeedOptimizationsTest(unittest.TestCase):
             self.assertTrue(info["gif"])
             self.assertEqual(info["errors"], ["flow before gif: over limit"])
 
+    def test_swift_tool_concurrent_cold_compile_runs_once_without_race(self):
+        compiles = []
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "cache"
+            src = Path(tmp) / "make-gif.swift"
+            src.write_text("print(1)\n")
+
+            def fake_run(argv, **_kw):
+                out = Path(argv[argv.index("-o") + 1])
+                compiles.append(out.name)
+                hv.time.sleep(0.05)
+                out.write_bytes(b"binary")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with unittest.mock.patch.object(hv, "cache_dir", return_value=cache),                     unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake_run):
+                with hv.concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    f1 = pool.submit(hv.swift_tool, src)
+                    f2 = pool.submit(hv.swift_tool, src)
+                    b1, b2 = f1.result(), f2.result()
+            self.assertEqual(b1, b2)
+            self.assertTrue(b1.is_file())
+            self.assertEqual(len(compiles), 1)
+            self.assertEqual(list(cache.iterdir()), [b1])
+
 if __name__ == "__main__":
     unittest.main()

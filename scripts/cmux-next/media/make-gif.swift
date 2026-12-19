@@ -160,6 +160,7 @@ final class SequentialReader {
     private var prevSample: Sample?
     private var nextSample: Sample?
     private var eof = false
+    private(set) var readError: String? = nil
 
     init?(asset: AVURLAsset, track: AVAssetTrack, width: Double) {
         guard track.preferredTransform.isIdentity else { return nil }
@@ -202,6 +203,9 @@ final class SequentialReader {
             return Sample(id: id, pts: pts.isFinite ? pts : 0.0, buffer: sample)
         }
         eof = true
+        if reader.status == .failed {
+            readError = reader.error?.localizedDescription ?? "AVAssetReader failed"
+        }
         return nil
     }
 
@@ -347,7 +351,13 @@ for index in 0..<count {
             return true
         }
         if let seq = sequential {
-            guard let sample = seq.sample(at: targetSeconds),
+            let sample = seq.sample(at: targetSeconds)
+            if let err = seq.readError {
+                try? file.close()
+                try? FileManager.default.removeItem(at: output)
+                fail("decoder failed reading \(arguments[1]): \(err)")
+            }
+            guard let sample,
                   let pb = CMSampleBufferGetImageBuffer(sample.buffer) else {
                 if pending != nil { pending!.delay += delayCS } else { unwritten += delayCS }
                 return true
@@ -381,6 +391,11 @@ for index in 0..<count {
         }
     }
     guard ok else { fail("cannot encode frame \(index) of \(arguments[1])") }
+}
+if let err = sequential?.readError {
+    try? file.close()
+    try? FileManager.default.removeItem(at: output)
+    fail("decoder failed reading \(arguments[1]): \(err)")
 }
 guard written > 0 else { fail("no frame could be read from \(arguments[1])") }
 flush()
