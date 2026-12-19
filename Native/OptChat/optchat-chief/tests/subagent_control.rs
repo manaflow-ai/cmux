@@ -165,9 +165,8 @@ fn a_queued_subagent_gets_its_messages_with_its_task_when_the_cap_rises() {
 #[test]
 fn the_default_cap_queues_after_four_subagents() {
     let mut h = Harness::new(default_script());
-    h.brain.set_default_max_live(Some(
-        optchat_chief::subagents::DEFAULT_LIVE_LIMIT,
-    ));
+    h.brain
+        .set_default_max_live(Some(optchat_chief::subagents::DEFAULT_LIVE_LIMIT));
     h.agents.hold(true);
     let sp = spawner(&h);
     h.brain.set_sub_starter(Some(sp.queue_starter()));
