@@ -7,7 +7,10 @@ import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import {
   CMUX_ROUTER_HARNESS,
   HARNESS_MISSING,
+  NOT_INSTALLED_REASON,
+  ROUTE_REASONS,
   ROUTE_UNAVAILABLE,
+  SIGN_IN_REASON,
   SIGN_IN_REQUIRED,
   startRefusalAction,
 } from "./startRefusal";
@@ -91,7 +94,11 @@ export function startFailureView(t: Translate, switching: StartFailure): StartFa
   const view = startFailureSentence(t, switching);
   const cause = switching.cause?.trim();
   // A refusal with its own way out (startRefusal.ts) is written for people and keeps its view's Details.
-  if (startRefusalAction(switching.code) || CODED.has(switching.code ?? "")) return view;
+  if (
+    switching.code !== "transport.path_invalid" &&
+    (startRefusalAction(switching.code) || CODED.has(switching.code ?? ""))
+  )
+    return view;
   if (view.detail || !cause || view.sentence.includes(cause)) return view;
   return { ...view, detail: cause };
 }
@@ -122,11 +129,17 @@ export function startFailureCause(error: unknown): string | undefined {
 /// started the agent (direct.ts `rejectPending`, `interrupted`), which reads `START_CONNECTION_LOST`
 /// because `native.timed_out` is also a deadline's.
 export function startFailureCode(error: unknown): string | undefined {
-  const typed = error as { code?: unknown; interrupted?: unknown; startCode?: unknown } | undefined;
+  const typed = error as { code?: unknown; interrupted?: unknown; startCode?: unknown; reason?: unknown } | undefined;
   // A start HarnessSwitch already failed hands back its code.
   if (typeof typed?.startCode === "string") return typed.startCode;
   if (typed?.interrupted === true) return START_CONNECTION_LOST;
-  return typeof typed?.code === "string" ? typed.code : undefined;
+  // Local acpmux gives a numeric RPC code and a reason. New Tab, a sessionless first
+  // send and an agent switch must all recognize the same refusal as a remote start.
+  if (typed?.reason === SIGN_IN_REASON) return SIGN_IN_REQUIRED;
+  if (typeof typed?.code === "string") return typed.code;
+  if (typed?.reason === NOT_INSTALLED_REASON) return HARNESS_MISSING;
+  if (typeof typed?.reason === "string" && ROUTE_REASONS.has(typed.reason)) return ROUTE_UNAVAILABLE;
+  return undefined;
 }
 
 /// Logs a failed start (`console.error` reaches the unified log, ConsoleErrorCapture), with the chat
@@ -177,6 +190,7 @@ export function startFailureNotice(t: Translate, harness: string | undefined, er
   const peer = peerLinkFailure(error);
   if (peer) return peerLinkLine(peer, t);
   const known = knownRefusalText(error, "transport.intentInvalidStart");
+  if (!harness && code === SIGN_IN_REQUIRED) return t("switch.signInRequiredUnnamed");
   if (!harness) {
     const reason = known ?? plainReason(startErrorMessage(error));
     // retry-prompt-ok: a start that failed for its own reason; Retry starts again.
@@ -186,6 +200,7 @@ export function startFailureNotice(t: Translate, harness: string | undefined, er
   const view = startFailureView(t, {
     harness,
     name,
+    ...((error as { errorKind?: unknown } | null)?.errorKind === "auth.expired" && { signInExpired: true as const }),
     error: startErrorMessage(error) || t("switch.unknownError"),
     ...(code ? { code } : {}),
     ...(cause ? { cause } : {}),

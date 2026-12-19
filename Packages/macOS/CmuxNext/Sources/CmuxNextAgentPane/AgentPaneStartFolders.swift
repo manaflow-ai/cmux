@@ -1,3 +1,4 @@
+public import CmuxNextDaemon
 public import Foundation
 
 /// One pane's start folder (cx-9aps): the store's answer (`workspace.agent_start.get`) and the
@@ -20,6 +21,26 @@ public final class AgentPaneStartFolders {
     private var prefetched: Task<(proposed: String?, answer: AgentPaneStartFolder?), Never>?
 
     public init() {}
+
+    /// The future sidebar workspace of a new Start Agent chat, assigned by the host.
+    public private(set) var quickWorkspaceKey: WorkspaceKey?
+
+    func wire(to model: AgentPaneModel) {
+        // The panel can send before its sidebar row exists. Give it a private
+        // folder without borrowing roots from the focused pane or a resumed chat.
+        if model.seed?.surface == .quick, model.sessionId == nil, let home = AgentHome.standard {
+            let key = WorkspaceKey.generate()
+            let fill = AgentHomeFill(home: home, workspace: key.rawValue)
+            quickWorkspaceKey = key
+            model.workspaceAgentHome = { fill }
+        }
+        let transport = model.transport
+        transport.roots = { [weak model] in model?.roots() ?? [] }
+        transport.gestureRoots = { [weak model] in model?.gestureRoots() ?? [] }
+        transport.primaryRoot = { [weak model] in model?.primaryRoot() }
+        transport.inheritedFolders = { [weak model] in model?.inheritedFolders() ?? [] }
+        transport.agentHome = { [weak model] in model?.startFolders.answer?.agentHomeFill ?? model?.workspaceAgentHome?() }
+    }
 
     /// Asks the store where `model`'s new chat starts while the handshake still connects to acpmux,
     /// instead of after it: the handshake's own proposal is the seed's folder, else the New Tab

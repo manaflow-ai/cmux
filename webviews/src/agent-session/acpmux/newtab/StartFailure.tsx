@@ -12,6 +12,7 @@ export type NewTabStartFailure = {
   harness?: string;
   error: string;
   code?: string;
+  signInExpired?: true;
   /// What actually failed, for Details (startFailure.ts `startFailureCause`).
   cause?: string;
   local: boolean;
@@ -43,6 +44,7 @@ export function StartFailure({
         name,
         error: failure.error,
         ...(failure.code ? { code: failure.code } : {}),
+        ...(failure.signInExpired && { signInExpired: true as const }),
         ...(failure.cause ? { cause: failure.cause } : {}),
       })
     : { sentence: failure.error };

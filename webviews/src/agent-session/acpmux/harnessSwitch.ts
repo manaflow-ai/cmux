@@ -17,14 +17,7 @@ import { isTrustRefusal } from "./trustRefusal";
 // Outside render: the store reads the pane language when building a string.
 import { translate as t } from "./i18n";
 import { askStartMode, exactStartMode, onStartModeAskAgain, onStartModeKept } from "./startMode";
-import {
-  HARNESS_MISSING,
-  NOT_INSTALLED_REASON,
-  ROUTE_REASONS,
-  ROUTE_UNAVAILABLE,
-  SIGN_IN_REASON,
-  SIGN_IN_REQUIRED,
-} from "./startRefusal";
+import { SIGN_IN_REQUIRED } from "./startRefusal";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { primeSentImages } from "./conversation/imageEntries";
 import { sentRowContent } from "./direct/queue";
@@ -1244,25 +1237,14 @@ export class HarnessSwitch {
     // every agent at once is distinguishable (#44964).
     intent.cause = startFailureCause(error);
     logStartFailure(intent.harness, intent.sessionId, intent.cause);
-    // An agent not signed in: cmux-tui codes it for another machine; acpmux on this Mac gives
-    // `data.reason` only. Either is the one sign-in code the card reads (hq#11225).
-    const signIn = error as { reason?: unknown; errorKind?: unknown } | undefined;
-    if (intent.code === SIGN_IN_REQUIRED || signIn?.reason === SIGN_IN_REASON) {
-      intent.code = SIGN_IN_REQUIRED;
-      intent.signInExpired = signIn?.errorKind === "auth.expired" ? true : undefined;
-    } else intent.signInExpired = undefined;
-    // A missing agent or unserved model route: cmux-tui codes them for another machine; acpmux here
-    // gives `data.reason` only. Either reads as one code (hq#11225).
-    if (!intent.code && typeof signIn?.reason === "string") {
-      if (signIn.reason === NOT_INSTALLED_REASON) intent.code = HARNESS_MISSING;
-      else if (ROUTE_REASONS.has(signIn.reason)) intent.code = ROUTE_UNAVAILABLE;
-    }
+    intent.signInExpired = intent.code === SIGN_IN_REQUIRED && typed?.errorKind === "auth.expired" ? true : undefined;
     if (intent.queued.length) {
       this.handBack(intent.queued);
       // Prompts are back in the composer (`handedBack`); acpmux's refusal reason rides along.
       const refusal = error as { reason?: unknown } | undefined;
       const reason = Object.assign(new Error(intent.error), {
         handedBack: true,
+        ...(intent.signInExpired && { errorKind: "auth.expired" }),
         ...(typeof refusal?.reason === "string" ? { reason: refusal.reason } : {}),
         // The cause, for a caller's own card (New Tab's): startFailureCause reads it back.
         ...(intent.cause ? { startCause: intent.cause } : {}),

@@ -126,6 +126,10 @@ export function knownRefusalText(
       console.error("agent pane: the host refused a request", error);
       return translate(intentInvalidKey(error, intentInvalid));
     }
+    if (code === "transport.path_invalid") {
+      if (reason === "path.no_start_folder") return translate("transport.noStartFolder");
+      if (reason === "path.agent_home_unmade") return translate("transport.privateFolderFailed");
+    }
     const missing = missingFolder(error);
     if (missing) return translate("transport.pathMissing", { path: missing });
     return translate(key);
