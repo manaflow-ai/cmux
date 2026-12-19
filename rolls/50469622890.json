@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50469622890",
+  "recorded_at": "2026-12-19T09:32:49Z",
+  "reason": "cmux-tui b804476afe66 changes the image's cmux-tui (pinned 26be71705df7)",
+  "dry_run": false,
+  "cmux_tui": "b804476afe66a7bc176ade4c31dad1862c9bafa7",
+  "fixes": [
+    {
+      "sha": "b804476afe66a7bc176ade4c31dad1862c9bafa7",
+      "mergedAt": "2026-12-19T01:00:31-08:00",
+      "subject": "fix(chief): keep OpenCode models that load after the first probe (#86845)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T09:32:49Z",
+    "snapshot_id": "sh-2792e197cd38470bbf30c1513292fbb3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50469622890): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "76b1fe6d46c61757399bae3ee067140e5f312efd",
+    "image": "cloud-native-auto-b804476a-50469622890-1",
+    "revision": "ci-50469622890-1",
+    "at": "2026-12-19T09:32:49Z"
+  },
+  "rolled_back": false
+}
