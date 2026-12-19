@@ -10,6 +10,7 @@ that re-run queued on the same minis again: run 43899971589 (PR #44053) attempt 
 from __future__ import annotations
 
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -22,6 +23,12 @@ sys.path.insert(0, str(ROOT / "tests"))
 from test_seed_derived_data import evaluate  # noqa: E402
 
 WORKFLOW = ROOT / ".github/workflows/test-ios.yml"
+STABLE_OVERLAYS = {
+    "scripts/ci/cmux-next-steps/cmux-scheme-compile-compile-the-cmux-next-dev-release-app.sh",
+    "scripts/ci/cmux-next-steps/cmux-scheme-compile-compile-the-cmux-scheme.sh",
+    "scripts/ci/cmux-next-steps/cmux-scheme-compile-decide-the-fleet-build-s-ref-capture.sh",
+    "scripts/ci/cmux-next-steps/release-compile-release-compile.sh",
+}
 OWNED = json.dumps(["glaeda-std-xcode-26.6", "glaeda-ios-sim"])
 SMALL = "blacksmith-6vcpu-macos-26"
 BOTS = ("github-actions[bot]", "cmux-bot[bot]")
@@ -46,6 +53,27 @@ def route(expression: str, attempt: int, actor: str, **extra: str) -> object:
 
 
 class IOSBotRerunRoute(unittest.TestCase):
+    def test_runner_label_filters_keep_canonical_mac_pool_labels(self):
+        legacy_filter = re.compile(
+            r"(?:startsWith\([^\n)]*,\s*['\"]glaeda-['\"]\)|(?:==|!=)\s*glaeda-\*)"
+        )
+        failures = []
+        for root in (ROOT / ".github/workflows", ROOT / "scripts"):
+            for path in sorted(root.rglob("*")):
+                if path.suffix not in {".sh", ".yml", ".yaml"}:
+                    continue
+                if path.relative_to(ROOT).as_posix() in STABLE_OVERLAYS:
+                    # These ci-stable overlays are sourced from cmux-infra; PR #9910 owns their label predicates.
+                    continue
+                for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                    if legacy_filter.search(line) and "mac-" not in line and "cmux-mac" not in line:
+                        failures.append(f"{path.relative_to(ROOT)}:{line_number}: {line.strip()}")
+        self.assertEqual(failures, [], "runner-label filters must accept canonical mac-* labels:\n" + "\n".join(failures))
+
+    def test_next_lane_accepts_canonical_owned_pool_labels(self):
+        script = next(step["run"] for step in jobs()["runner"]["steps"] if step.get("id") == "pool")
+        self.assertRegex(script, r"(?m)^\s+glaeda-\*\|mac-\*\|cmux-mac\*\)$")
+
     def test_the_bot_s_re_run_takes_blacksmith_and_a_person_s_stays_owned(self):
         for name in ("ios-simulator-build",):
             runs_on = jobs()[name]["runs-on"]

@@ -997,7 +997,7 @@ jobs:
     outputs:
       verdict: ${{ steps.verdict.outputs.verdict }}
     env:
-      CMUX_CI_XCODE_APP: ${{ github.run_attempt == 1 && startsWith(needs.ios-fast-runner.outputs.label, 'glaeda-') && github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_CI_XCODE_APP_PR || '' }}
+      CMUX_CI_XCODE_APP: ${{ github.run_attempt == 1 && (startsWith(needs.ios-fast-runner.outputs.label, 'glaeda-') || startsWith(needs.ios-fast-runner.outputs.label, 'mac-') || startsWith(needs.ios-fast-runner.outputs.label, 'cmux-mac')) && github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_CI_XCODE_APP_PR || '' }}
     steps:
       # A hosted Mac starts empty, and fetching the whole tree took 47 of the step's 54 s (run 46185444100,
       # 2026-11-28; 54-59 s on every hosted run that day). cmux-next-ios/verify/ is a third of the tree's bytes

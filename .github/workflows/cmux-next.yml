@@ -1580,7 +1580,7 @@ jobs:
       - name: Mint the cmux-bot read token
         # Why: 2026-11-26-macos-placement-mint-the-cmux-bot-read-token-2.md
         id: route-token-bot
-        if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '') && vars.GLAEDA_ROUTE_APP_ID != ''
+        if: ((startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'mac-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'cmux-mac')) && vars.GLAEDA_ROUTE_APP_ID != '') && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -1592,7 +1592,7 @@ jobs:
 
       - name: Mint the owned-pool routing token
         id: route-token
-        if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
+        if: ((startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'mac-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'cmux-mac')) && vars.GLAEDA_ROUTE_APP_ID != '') && steps.route-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -1618,7 +1618,7 @@ jobs:
       - name: Mint the cmux-bot read token
         # Why: 2026-11-26-macos-placement-mint-the-cmux-bot-read-token.md
         id: snapshot-read-token-bot
-        if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.CMUX_BOT_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && vars.CMUX_BOT_APP_ID != ''
+        if: ((startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'mac-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'cmux-mac')) && vars.CMUX_BOT_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -1629,13 +1629,13 @@ jobs:
           permission-pull-requests: read
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''"
+        if: "((startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'mac-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'cmux-mac')) && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
       - name: Take a CI pool token over the routing App (snapshot-read-token)
         id: snapshot-read-token-pool
-        if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''
+        if: ((startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'mac-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'cmux-mac')) && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -1645,7 +1645,7 @@ jobs:
         run: bash scripts/ci/pool-token-pick.sh
       - name: Mint the CI read token
         id: snapshot-read-token-mint
-        if: ${{ ((startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == '') && steps.snapshot-read-token-pool.outputs.token == '' }}
+        if: ${{ (((startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'mac-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'cmux-mac')) && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == '') && steps.snapshot-read-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -1656,7 +1656,7 @@ jobs:
           permission-pull-requests: read
       - name: Routing read token (snapshot-read-token)
         id: snapshot-read-token
-        if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''
+        if: ((startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'mac-') || startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'cmux-mac')) && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''
         env:
           POOL: ${{ steps.snapshot-read-token-pool.outputs.token }}
           MINT: ${{ steps.snapshot-read-token-mint.outputs.token }}
@@ -5738,7 +5738,7 @@ jobs:
       # Why: note-68
       - name: Fetch the Chromium engine
         id: cef
-        if: ${{ (startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || needs.path_route.outputs.cef_shim == 'true') && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ ((startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || startsWith(env.CMUX_NEXT_RUNNER, 'mac-') || startsWith(env.CMUX_NEXT_RUNNER, 'cmux-mac')) || needs.path_route.outputs.cef_shim == 'true') && steps.reuse.outputs.hit != 'true' }}
         env:
           # Why: 2026-11-29-cef-shim-pr-compile.md
           CEF_SHIM_CHANGED: ${{ needs.path_route.outputs.cef_shim }}
