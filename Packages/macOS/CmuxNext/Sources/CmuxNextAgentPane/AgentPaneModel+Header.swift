@@ -313,7 +313,7 @@ extension AgentPaneModel {
                 return AgentPaneReply.failure(code: "unsupported", message: "Unsupported agent pane request: pane.toast")
             }
             let kind = "agentPane.\(group ?? "feedback")"
-            onToast(CmuxToast(id: kind, message: message, tone: isError ? .error : .neutral))
+            _ = onToast(CmuxToast(id: kind, message: message, tone: isError ? .error : .neutral))
             return AgentPaneReply.success()
         case .hostGlass(let surfaces):
             // Drawn before the reply, which only confirms: the page shows a surface's content first and

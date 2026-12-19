@@ -88,7 +88,7 @@ final class ExternalOpenController {
     }
 
     /// Capture Screenshot to Chat and `chat.capture.toChat`: a screenshot into this route (``CaptureToChat``).
-    var captureToChat: CaptureToChat { CaptureToChat(route: chatAttach) { [weak self] in self?.attachToChat($0, from: $1) } }
+    var captureToChat: CaptureToChat { CaptureToChat(route: chatAttach, onPermissionDenied: { [weak self] in ScreenshotToChat.presentPermissionDenied(in: self?.services.windows.active?.window ?? self?.services.keyWindowSource(), noActivate: self?.services.environment.noActivate ?? false) }) { [weak self] in self?.attachToChat($0, from: $1) } }
 
     /// Finder service "New cmux Tab Here" with the selected paths.
     func newTabHere(_ paths: [String]) {

@@ -24,7 +24,7 @@ private actor NoHost: AgentPaneHostProviding {
     @Test func aPaneToastShowsThroughTheSharedCenter() async {
         let model = AgentPaneModel(host: NoHost(), sessionId: "session-a")
         var shown: [CmuxToast] = []
-        model.onToast = { shown.append($0) }
+        model.onToast = { shown.append($0); return nil }
         _ = await model.respond(to: .toast(message: "Could not open", isError: true, group: "feedback"))
         #expect(shown.map(\.message) == ["Could not open"])
         #expect(shown.first?.tone == .error)
