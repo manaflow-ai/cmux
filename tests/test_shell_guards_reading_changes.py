@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """The detector for "a PR edits a file a shell guard reads, and the guard does not run" (shell_guards_reading_changes.py)."""
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -57,7 +59,10 @@ class BaseRetryTests(unittest.TestCase):
     def check_pass(self, exits, expected):
         self.run_guard.reset_mock()
         self.run_guard.side_effect = [subprocess.CompletedProcess([], c) for c in exits]
-        self.assertEqual(step.main([]), int(any(exits)))
+        # Capture step.main()'s synthetic "FAILED tests/test_b.sh (exit 1)" lines so a passing
+        # test never leaks failure-shaped stdout into new_red_only.sh's diff.
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(step.main([]), int(any(exits)))
         self.assertEqual([call.args[0][1] for call in self.run_guard.call_args_list], expected)
 
     def test_persistent_red_rechecks_all_previous_failures(self):

@@ -53,7 +53,7 @@ _FAILED_SUMMARY_RE = re.compile(r"^FAILED: (\S+) \(exit -?\d+\)$")
 # splitting strictly on `\n` and using `[^ ]+::` to match grep -E) so base narrowing never omits a
 # passing test when new_red_only.sh falls back to free-text line diffing.
 _RED_LINE_RE = re.compile(r"^red: ")
-_TEST_ID_RE = re.compile(r"^(?:(FAIL|ERROR): |(FAILED|ERROR) [^ ]+::|not ok [0-9]+)")
+_TEST_ID_RE = re.compile(r"^(?:(FAIL|ERROR): |(FAILED|ERROR) [^ ]+::|not ok [0-9]+|FAILED:? [^ ]+ \(exit -?[0-9]+\)$)")
 
 
 def _supports_keyword(function: object, keyword: str) -> bool:

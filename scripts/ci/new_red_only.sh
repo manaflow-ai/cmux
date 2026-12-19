@@ -48,12 +48,21 @@ shift
 # ids.
 masknum() { sed -E 's/[0-9]+/N/g'; }
 red_lines() {
-  local f="$1" root="$2" pick mask=cat
-  if grep -q -E '^red: ' "$f"; then
-    pick() { grep -E '^red: ' "$f" | sed -E 's/^red: //'; }
-  elif grep -q -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f"; then
+  local f="$1" root="$2" pick mask=cat filtered
+  # Strip lines emitted inside passing run_python_test_lane.py blocks ("==> path ok in Ns") so stdout
+  # from a passing test (e.g. a unit test asserting on synthetic "FAILED ... (exit 1)" lines) is never
+  # scraped as a failure identity.
+  filtered="$(mktemp)"
+  awk '
+    /^==> [^ ]+ ok in [0-9.]+s$/ { skip=1; next }
+    /^==> [^ ]+ FAILED \(exit -?[0-9]+\) in [0-9.]+s$/ || /^==> [0-9]+ tests? in [0-9.]+s / { skip=0 }
+    !skip { print }
+  ' "$f" > "$filtered"
+  if grep -q -E '^red: ' "$filtered"; then
+    pick() { grep -E '^red: ' "$filtered" | sed -E 's/^red: //'; }
+  elif grep -q -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$filtered"; then
     pick() {
-      grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /; s/^((FAIL|ERROR): )[0-9]+ /\1N /'
+      grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$filtered" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /; s/^((FAIL|ERROR): )[0-9]+ /\1N /'
       # A checker's count summary ("FAIL: 2 runner guard check(s) failed:") is no identity: its leading count is
       # masked, so a change that fixes one of the base's two reds reads the same line, while each failure's own
       # line still compares. cmux#76370 (2026-12-13, land-gates job ce4692967fafd79b) fixed one of two base reds of
@@ -70,7 +79,7 @@ red_lines() {
       # unittest progress dots ("....cmux/ios-fast: post refused") is a passing test's stderr glued to its dots: a
       # finding starts at its path. cmux#81535 (2026-12-13, job 151025203742) was refused twice on
       # test_ci_ios_fast_verdict.py's (ok) status chatter read as findings of test_ci_change_areas.py's base red.
-      awk '/^(FAIL|ERROR): /{id=$0; next} /^Ran [0-9]+ test|^==> |^[0-9]+ of [0-9]+ tests? failed/{id=""} id != "" && /^"?[A-Za-z0-9_.-]*\/[A-Za-z0-9_.\/-]*(:[0-9]+)*: / && !/^"?\.\./ && !/:[0-9]+: [A-Za-z]*Warning: /{l=$0; sub(/^"/, "", l); print id " finding: " l}' "$f" \
+      awk '/^(FAIL|ERROR): /{id=$0; next} /^Ran [0-9]+ test|^==> |^[0-9]+ of [0-9]+ tests? failed/{id=""} id != "" && /^"?[A-Za-z0-9_.-]*\/[A-Za-z0-9_.\/-]*(:[0-9]+)*: / && !/^"?\.\./ && !/:[0-9]+: [A-Za-z]*Warning: /{l=$0; sub(/^"/, "", l); print id " finding: " l}' "$filtered" \
         | sed -E -e "s#${root//#/\\#}#<root>#g" -e "s#${PWD//#/\\#}#<root>#g" | masknum
       # The checkout's path goes before the digits do: the base replay's tree is mktemp's new-red-only.XXXXXX, and a
       # digit in it (new-red-only.BZ5zie) masked to N left the path unmatched, so the base's finding read <tmp> and
@@ -79,7 +88,7 @@ red_lines() {
     }
   else
     mask=masknum
-    pick() { grep -v -E '^[[:space:]]*$|^(-+|=+)$|^Ran [0-9]+ test|^OK( |$)|^---|^::(warning|notice)' "$f"; }
+    pick() { grep -v -E '^[[:space:]]*$|^(-+|=+)$|^Ran [0-9]+ test|^OK( |$)|^---|^::(warning|notice)' "$filtered"; }
   fi
   pick | sed -E \
     -e $'s/\\x1b\\[[0-9;]*[A-Za-z]//g' \
@@ -90,6 +99,7 @@ red_lines() {
     -e 's/([(, ][A-Za-z_][A-Za-z0-9_]*=)[0-9]+([,)])/\1N\2/g' \
     -e 's/[0-9]+(\.[0-9]+)? ?(ms|s|sec|secs|seconds|minutes)([^A-Za-z]|$)/<t>\3/g; s/in [0-9.]+s/in <t>/g' \
     -e 's/0x[0-9a-fA-F]+/<addr>/g; s/[0-9a-f]{12,40}/<sha>/g' | $mask | sort
+  rm -f "$filtered"
 }
 
 # new_reds HEAD_OUT BASE_ROOT BASE_OUT: the failure lines (with how many more times than the base) the head's output
