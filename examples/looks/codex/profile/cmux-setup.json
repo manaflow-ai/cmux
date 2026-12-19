@@ -43,8 +43,9 @@
     "tabs.hideLoneChatTab": true,
     "tabs.toolbarButtons": ["openDiffViewer", "agentPane.searchChats"],
 
-    // The composer (codex/composer): the prompt on its own line over the controls row.
-    "agentPane.composerLook": "studio",
+    // The composer (codex/composer): the prompt on its own line over the controls row, the attach + leading
+    // that row and no paperclip, as the Codex app draws it (parity table, composer).
+    "agentPane.composerLook": "codex",
     // The empty message box's text, as in a Codex thread.
     "agentPane.composerPlaceholder": "Ask for follow-up changes",
     // No context ring at the row's end (parity table, composer): the reference app's composer draws none.

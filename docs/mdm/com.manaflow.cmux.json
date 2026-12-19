@@ -17,7 +17,8 @@
       "description" : "Where the mode, model and effort sit: under the box or inside it.",
       "enum" : [
         "auto",
-        "studio"
+        "studio",
+        "codex"
       ],
       "title" : "Composer Look",
       "type" : "string"
