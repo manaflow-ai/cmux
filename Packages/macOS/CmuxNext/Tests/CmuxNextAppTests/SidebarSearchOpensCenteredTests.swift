@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextDaemon
-import CmuxNextPalette
+@testable import CmuxNextPalette
 import CmuxNextTestSupport
 import Testing
 
