@@ -1,0 +1,17 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.sidebar.selectedWorkspaceOutline" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selected Workspace Outline"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

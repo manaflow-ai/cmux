@@ -41,6 +41,18 @@ public nonisolated enum SidebarSectionsSetting {
                 diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: scroll.joined(separator: "."), message: "expected true or false"))
             }
         }
+        if let value = root.value(at: selectedWorkspaceOutlinePath) {
+            if case .null = value {
+                result.selectedWorkspaceOutline = nil
+            } else if let text = value.stringValue, text == "theme" {
+                result.selectedWorkspaceOutline = nil
+            } else if let text = value.stringValue, let color = ThemeRGB(cssHex: text) {
+                result.selectedWorkspaceOutline = color
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: "sidebar.selectedWorkspaceOutline",
+                                                      message: "expected a #RRGGBB color or \"theme\""))
+            }
+        }
         result.minimalMode = ColumnLayoutSettings.choice(root, minimalModePath, fallback: minimalModeDefault, diagnostics: &diagnostics)
         result.sessionTree = flag(root, sessionTreePath, fallback: sessionTreeDefault, &diagnostics)
         result.workspaceListApp = workspaceListApp(root, &diagnostics)

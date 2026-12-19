@@ -280,6 +280,9 @@ public final class DesignSettings {
             // The Wallpaper and Pictorial group palettes need the desktop picture (`DesktopWallpaperWatch.samplesForGroups`).
             let follows = sidebarSections.groupPalette.followsWallpaper
             if follows != oldValue.groupPalette.followsWallpaper { BackdropImageStore.shared.desktop.samplesForGroups = follows }
+            if sidebarSections.selectedWorkspaceOutline != oldValue.selectedWorkspaceOutline {
+                ThemeScope.app.store.repaintAll()
+            }
         }
     }
     /// `experiments.agentBadges` and `experiments.agentBadgesBeam` (Settings > Advanced > Experiments): count pills on

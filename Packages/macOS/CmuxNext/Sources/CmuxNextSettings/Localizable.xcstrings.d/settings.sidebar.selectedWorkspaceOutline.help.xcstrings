@@ -1,0 +1,17 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.sidebar.selectedWorkspaceOutline.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The outline around the active workspace row. Unset follows the theme focus color."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

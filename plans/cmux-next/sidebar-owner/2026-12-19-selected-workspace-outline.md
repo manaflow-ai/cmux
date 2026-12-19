@@ -1,0 +1,1 @@
+- 2026-12-19 (feedback/sidebar-selection): Sidebar-Look: customer feedback, 2026-12-19: "The active workspace in the sidebar is hard to see." Selected workspace rows now draw a theme-following outline, with `sidebar.selectedWorkspaceOutline` allowing a custom color such as white. Regression: `SidebarSelectionLookTests.activeWorkspaceHasThemeOutlineAndCustomColorOverridesIt`.
