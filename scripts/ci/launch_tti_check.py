@@ -1129,6 +1129,9 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     row.update(split(row.get("input_ms"), row["main_ms"]))
     if path == "in_app":
         row["probe_focus"] = probe_focus(marks)
+    if args.out:
+        # Keep the full trace beside the typing CSV for stages that do not fit in the round summary.
+        (out / f"marks-round{n}.json").write_text(json.dumps(marks, indent=2) + "\n", encoding="utf-8")
     row["marks"] = kept_marks(marks)
     row["stages"] = launch_stages.spans(marks)
     row["binders"] = launch_row_binders(env["HOME"], app, launched_wall)
