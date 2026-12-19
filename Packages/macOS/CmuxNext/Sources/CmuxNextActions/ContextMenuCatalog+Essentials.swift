@@ -54,7 +54,9 @@ nonisolated enum ContextMenuEssentials {
                                  beforeMore: [.action("sidebar.home.remove"), .action("sidebar.home.add")],
                                  more: []),
         // Menu Redesign: everyday workspace actions at the top, no Copy ▸ IDs, no Ask Chief / New
-        // Workspace Below, and no More ▸ dumpster (`more: []`). `palette.resetWorkspaceColor` stays
+        // Workspace Below, and no More ▸ dumpster (`more: []`). Options stays discoverable for
+        // workspace metadata, including Edit Workspace Description and Clear Workspace Description.
+        // `palette.resetWorkspaceColor` stays
         // in `top` so `MenuIdentityHeader.clearActions` still wires the No Color swatch and removes
         // the row before display; `workspace.duplicate` and `notifications.dismissHighlight` are
         // promoted cleanly to the top level, and Copy Link sits inline above Archive/Close.
@@ -65,7 +67,7 @@ nonisolated enum ContextMenuEssentials {
                             group: [.choices("moveWorkspaceToGroup"), .choices("workspace.moveToSpace"), .action("groupSelectedWorkspaces"),
                                     .action("removeWorkspaceFromGroup")],
                             close: ["workspace.toggleArchive", "closeWorkspace"],
-                            beforeMore: [.action("palette.copyWorkspaceLink")], more: workspaceMore),
+                            beforeMore: [.folder(.options, []), .action("palette.copyWorkspaceLink")], more: workspaceMore),
         // Menu Redesign: concise tab menu with no Copy ▸ IDs, no 12-direction Move ▸, and no More ▸
         // dumpster (`more: []`). Connected Devices… shows only while another device views the tab's
         // terminal; Add Tab to Group ends with New Tab Group via `choiceTrailers`; New Tab Group and
@@ -98,7 +100,8 @@ nonisolated enum ContextMenuEssentials {
                             tail: ["reopenClosedWorkspace"], more: workspaceMore),
     ]
 
-    /// Retained as empty after the Menu Redesign removed the workspace `More ▸` dumpster.
+    /// Retained as empty after the Menu Redesign removed the workspace `More ▸` dumpster. The
+    /// workspace's smaller, named Options folder is kept separately in `beforeMore`.
     static let workspaceMore: [ContextMenuEntry] = []
 
     /// `entries` (a whole generated menu) as its essential rows, its group section, More, and

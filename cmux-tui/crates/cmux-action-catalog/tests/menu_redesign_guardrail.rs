@@ -31,10 +31,11 @@ fn has_folder(entries: &[Entry], folder: &str) -> bool {
 #[test]
 fn redesigned_menus_have_no_more_dumpster_and_stay_concise() {
     let caps: &[(&str, usize)] = &[
-        // workspaceRow has 15 raw entries before target/header collapsing:
+        // workspaceRow has 16 raw entries before target/header collapsing:
         // Rename + Color + ResetColor collapse into MenuIdentityHeader, Mark Read/Unread are
-        // mutually exclusive, and Dismiss Highlight hides when quiet.
-        ("workspaceRow", 15),
+        // mutually exclusive, Dismiss Highlight hides when quiet, and Options keeps workspace
+        // metadata actions discoverable without restoring the More dumpster.
+        ("workspaceRow", 16),
         // tab has 16 raw entries with Fork Conversation before target filtering hides
         // `tabGroup.removeTab` (when ungrouped) and `terminal.connectedDevices` (when unshared).
         ("tab", 16),
@@ -60,6 +61,13 @@ fn redesigned_menus_have_no_more_dumpster_and_stay_concise() {
         );
         let count = top_level_row_count(&entries);
         assert!(count <= cap, "{context} has {count} top-level rows (cap {cap}): {entries:?}");
+    }
+
+    let workspace = menu_entries("workspaceRow");
+    assert!(has_folder(&workspace, "options"), "workspaceRow lost its Options folder");
+    let workspace_ids = context_menus::referenced_ids(&workspace);
+    for id in ["editWorkspaceDescription", "palette.clearWorkspaceDescription"] {
+        assert!(workspace_ids.contains(&id), "workspaceRow Options lost {id}");
     }
 
     // Selection menu on workspaceRow also has no More ▸ dumpster.

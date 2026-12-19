@@ -256,7 +256,9 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
         more: Some(&[]),
     }),
     // Menu Redesign: everyday workspace actions at the top, no Copy ▸ IDs, no Ask Chief / New
-    // Workspace Below, and no More ▸ dumpster (`more: Some(&[])`). `palette.resetWorkspaceColor`
+    // Workspace Below, and no More ▸ dumpster (`more: Some(&[])`). Options stays discoverable for
+    // workspace metadata, including Edit Workspace Description and Clear Workspace Description.
+    // `palette.resetWorkspaceColor`
     // stays in `top` so `MenuIdentityHeader.clearActions` still wires the No Color swatch and
     // removes the row before display; `workspace.duplicate` and `notifications.dismissHighlight`
     // are promoted cleanly to the top level, and Copy Link sits inline above Archive/Close.
@@ -269,7 +271,7 @@ pub const ESSENTIALS: &[(&str, Essentials)] = &[
                  A("removeWorkspaceFromGroup")],
         close: &["workspace.toggleArchive", "closeWorkspace"],
         tail: &[],
-        before_more: &[A("palette.copyWorkspaceLink")],
+        before_more: &[Entry::Folder("options", Vec::new()), A("palette.copyWorkspaceLink")],
         more: Some(&[]),
     }),
     // Menu Redesign: concise tab menu with no Copy ▸ IDs, no 12-direction Move ▸, and no More ▸
@@ -316,7 +318,8 @@ pub const SELECTION_ESSENTIALS: &[(&str, Essentials)] = &[
     }),
 ];
 
-/// Retained as empty after the Menu Redesign removed the workspace `More ▸` dumpster.
+/// Retained as empty after the Menu Redesign removed the workspace `More ▸` dumpster. The
+/// workspace's smaller, named Options folder is kept separately in `before_more`.
 #[rustfmt::skip]
 pub const WORKSPACE_MORE: &[Entry] = &[];
 
