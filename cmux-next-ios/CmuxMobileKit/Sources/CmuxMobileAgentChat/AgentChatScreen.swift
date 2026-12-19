@@ -549,7 +549,7 @@ struct AgentChatBarModel: Equatable {
         }
         hasTurns = store.hasTurns
         hasAgentEdits = AgentChatSurface.hasAgentEdits(store)
-        isRunning = store.isRunningSteady
+        isRunning = store.isRunning
         modes = store.modes
         currentModeID = store.currentModeID
     }
