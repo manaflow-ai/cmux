@@ -53,6 +53,32 @@ struct SidebarJSRuntimeTests {
         #expect(dslFixedSizeAxes(nil) == nil)
     }
 
+    /// Hover handlers go only on nodes marked `tracksHover`/`tracksCursor`;
+    /// the mark must not follow the prop's value, or a node whose wash comes
+    /// and goes would change structure and rebuild everything below it.
+    @Test func hoverMarksStayWhileTheirPropsComeAndGo() throws {
+        let runtime = SidebarJSRuntime()
+        runtime.start(source: """
+        sidebar(() => VStack([
+            Text("row").hoverBackground(() => data.on() ? "#ffffff20" : null).cursor(() => data.on() ? "pointer" : null),
+            Text("plain"),
+        ]))
+        """)
+        #expect(runtime.errorMessage == nil)
+        let root = try #require(runtime.store.rootId.flatMap { runtime.store.node($0) })
+        let row = try #require(runtime.store.node(root.children[0]))
+        let plain = try #require(runtime.store.node(root.children[1]))
+        #expect(row.props["hoverBackground"] == nil)
+        #expect(row.bool("tracksHover") && row.bool("tracksCursor"))
+        runtime.updateData(key: "on", value: .bool(true))
+        #expect(row.string("hoverBackground") == "#ffffff20")
+        #expect(row.string("cursor") == "pointer")
+        runtime.updateData(key: "on", value: .bool(false))
+        #expect(row.props["hoverBackground"] == nil)
+        #expect(row.bool("tracksHover") && row.bool("tracksCursor"))
+        #expect(plain.props["tracksHover"] == nil && plain.props["tracksCursor"] == nil)
+    }
+
     @Test func cursorPropReachesTheNode() {
         let runtime = SidebarJSRuntime()
         runtime.start(source: """
