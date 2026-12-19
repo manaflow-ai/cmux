@@ -68,7 +68,7 @@ public struct SecondaryCapsule: View {
                 .contentShape(.capsule)
         }
         .buttonStyle(.cmuxPressGlass)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
     }
 }
 
