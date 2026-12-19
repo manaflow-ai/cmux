@@ -163,7 +163,7 @@ enum RemoteHandlers {
         let sessions = context.services.machines.ssh
         let target = invocation.target.flatMap { $0.kind == .machine ? $0.id : nil }
         let machines = sessions.map { session in
-            WindowRules.Machine(id: session.machineID, names: [session.host.label, session.host.destination.description,
+            WindowRules.Machine(id: session.machineID, names: [session.machineID, session.host.label, session.host.destination.description,
                                                                session.host.destination.displayName, session.host.destination.sshArgument])
         }
         // The target's machine by id or one name, else the active window's, else the only one (cmux-window-rules `remote::machine`).

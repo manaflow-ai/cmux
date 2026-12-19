@@ -32,6 +32,15 @@ import Testing
         }
     }
 
+    @Test func remoteWorkspaceDuplicateStaysOutOfPaletteSearch() throws {
+        let legacy = try #require(catalog.first { $0.id == "remote.newWorkspace" })
+        let canonical = try #require(catalog.first { $0.id == "workspace.newOnMachine" })
+        #expect(!legacy.isPaletteVisible)
+        #expect(legacy.canonicalActionID == canonical.id)
+        #expect(legacy.cli)
+        #expect(legacy.surfacePlan.contextMenus.contains { $0.context == .sshMachine })
+    }
+
     /// The palette lists every action except palette-internal navigation
     /// and the ones whose surface plan names another reason (New Browser
     /// Tab on Chromium duplicates the default New Browser Tab row; Go to
