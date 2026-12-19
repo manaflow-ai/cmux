@@ -98,6 +98,26 @@ import Testing
         }
     }
 
+    /// An agent's story with a curly apostrophe was refused as "text is not available" and it gave up
+    /// (iphone-use-preview15, 2026-12-18): curly punctuation types, and only characters no key types are refused, by name.
+    @Test func textTypesCurlyPunctuationAndNamesWhatNoKeyTypes() async throws {
+        let runner = FakePhoneRunner()
+        runner.answer(["devicectl", "device", "info", "displays"],
+                      PhoneCommandResult(status: 0, stdout: Data(BluetoothIPhoneDriverOpenTests.displays.utf8)))
+        let host = FakeBluetoothHost(connected: true)
+        let driver = Self.driver(host, runner: runner)
+        try await driver.send(.text("It\u{2019}s late \u{2014} caf\u{00E9}"), to: "UDID")
+        #expect(host.requests.contains { $0["op"] as? String == "write" })
+        do {
+            try await driver.send(.text("hi \u{1F642}"), to: "UDID")
+            Issue.record("an emoji was typed")
+        } catch let error as PhoneError {
+            guard case .untypable(let why) = error else { Issue.record("\(error)"); return }
+            #expect(why.contains("\u{1F642}"), "\(why)")
+            #expect(PhoneErrorCopy.sentence(error) == PhoneStrings.errorUnsupported)
+        }
+    }
+
     @Test func aFailedDisplayReadIsACommandFailure() async {
         let runner = FakePhoneRunner()
         runner.answer(["devicectl", "device", "info", "displays"], PhoneCommandResult(status: 1, stderr: "locked"))

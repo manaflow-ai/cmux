@@ -46,6 +46,13 @@ work from screenshots and tap by points.
    `ip_press_button` (`home`, `lock`, volume, `siri`), `ip_open_url`,
    `ip_launch_app` (`bundle_id`). Taps need AssistiveTouch on the phone;
    typing and keys do not.
+   Text types as key presses on a U.S. keyboard: letters, digits, ASCII
+   punctuation, curly quotes, dashes, an ellipsis and accented Latin letters
+   (é, ñ, ü) all type. Emoji and other scripts have no key: the call is
+   refused naming them, so resend the text without them. If the typed
+   characters come out wrong (z and y swapped, symbols moved), the phone's
+   hardware keyboard layout is not U.S.: ask the person to pick U.S. in
+   Settings > General > Keyboard > Hardware Keyboard.
 5. Check the screen. Called directly, an acting call returns a screenshot
    taken a moment after it (`observe: false` skips it). `ip_wait` waits up
    to 10 s.

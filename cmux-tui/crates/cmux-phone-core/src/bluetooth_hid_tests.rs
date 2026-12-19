@@ -221,10 +221,15 @@ fn text_and_keys_press_then_release() {
     let key = HidInput::Key { key: "left".into(), modifiers: vec!["command".into()], repeat: 2 };
     let steps = plan(&key, (1.0, 1.0), PointerMode::default()).unwrap_or_default();
     assert_eq!(steps.iter().filter(|s| s.report == keyboard(COMMAND, &[0x50])).count(), 2);
-    assert!(matches!(
-        plan(&HidInput::Text { text: "é".into() }, (1.0, 1.0), PointerMode::default()),
-        Err(PlanError::Unsupported(_))
-    ));
+    // é is Option-E then E; an emoji has no key, and the refusal names it.
+    let accent = plan(&HidInput::Text { text: "é".into() }, (1.0, 1.0), PointerMode::default())
+        .unwrap_or_default();
+    assert!(accent.iter().any(|s| s.report == keyboard(OPTION, &[0x08])), "{accent:?}");
+    assert!(accent.iter().any(|s| s.report == keyboard(0, &[0x08])), "{accent:?}");
+    match plan(&HidInput::Text { text: "hi 🙂".into() }, (1.0, 1.0), PointerMode::default()) {
+        Err(PlanError::Unsupported(why)) => assert!(why.contains('🙂'), "{why}"),
+        other => panic!("an emoji typed: {other:?}"),
+    }
     assert!(matches!(
         plan(
             &HidInput::Key { key: "f13".into(), modifiers: vec![], repeat: 1 },

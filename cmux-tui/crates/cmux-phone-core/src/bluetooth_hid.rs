@@ -646,11 +646,11 @@ pub fn plan(
             planner.path((*from_x, *from_y), (*to_x, *to_y), *seconds, *hold)?;
         }
         HidInput::Text { text } => {
-            let strokes = input::strokes(text).ok_or_else(|| {
-                PlanError::Unsupported("typing characters a US keyboard has no key for".to_owned())
+            let chords = crate::bluetooth_hid_text::chords(text).map_err(|missing| {
+                PlanError::Unsupported(crate::bluetooth_hid_text::refusal(&missing))
             })?;
-            for stroke in strokes {
-                planner.keys(if stroke.shift { SHIFT } else { 0 }, stroke.usage as u8);
+            for chord in chords {
+                planner.keys(chord.modifiers, chord.usage);
             }
         }
         HidInput::Key { key, modifiers, repeat } => {

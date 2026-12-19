@@ -127,6 +127,10 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
             plan = try PhoneRules.reply(Plan.self, "bluetooth_hid_plan", fields, what: "the Bluetooth input")
         } catch let refusal as PhoneRules.Refusal where refusal.kind == "outside_screen" {
             throw PhoneError.outsideScreen
+        } catch let refusal as PhoneRules.Refusal where input.kind == "text" && refusal.what != nil {
+            // The characters no key types, by name: "text is not available" made an agent give up on a story with
+            // one curly apostrophe (iphone-use-preview15, 2026-12-18).
+            throw PhoneError.untypable(refusal.what ?? "")
         } catch is PhoneRules.Refusal {
             throw PhoneError.unsupported(mode: .device, what: "\(input.kind) (bluetooth driver)")
         }

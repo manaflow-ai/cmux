@@ -27,7 +27,7 @@ enum PhoneErrorCopy {
             return command.hasPrefix("simctl") ? PhoneStrings.errorSimulator : PhoneStrings.errorGeneric
         case .unknownDevice: return PhoneStrings.errorGone
         case .notRunning: return PhoneStrings.errorBootFirst
-        case .unsupported: return PhoneStrings.errorUnsupported
+        case .unsupported, .untypable: return PhoneStrings.errorUnsupported
         case .missingTool(.xcode): return PhoneStrings.errorNoXcode
         case .missingTool(.androidSDK): return PhoneStrings.errorNoAndroidSDK
         case .outsideScreen: return PhoneStrings.errorOutsideScreen
