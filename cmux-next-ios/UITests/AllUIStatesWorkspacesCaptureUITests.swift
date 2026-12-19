@@ -122,8 +122,8 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
                 C.steps([
                     { C.longPress(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") },
                     { C.scrollDown(app, times: 2) },
-                    { C.tap(app.buttons["Group"].firstMatch, "Group folder") },
-                    { C.tap(C.label(app, contains: "Move Workspace to Group"), "Move Workspace to Group…") },
+                    // Move to Group… (VoiceOver: Move Workspace to Group), at the menu's top level.
+                    { C.tap(C.label(app, contains: "to Group"), "Move to Group…") },
                 ])
             },
             Scene(group: g, id: "appearance-submenu", args: Self.list) { app in
