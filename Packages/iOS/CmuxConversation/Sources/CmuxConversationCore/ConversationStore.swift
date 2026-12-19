@@ -648,6 +648,12 @@ public final class ConversationStore {
         // The new backend numbers its events from its own start.
         lastEventSeq = 0
         pendingReadSeq = 0
+        // A recovery the old backend had begun ends with it; the new backend's connection starts
+        // its own (live rows it held back come again in that recovery's pages).
+        recoveryBaseline = nil
+        liveDuringRecovery = []
+        recoveryPollBaseline = nil
+        bufferedLive = []
         recoversOnConnect = true
         isStopped = false
         switch older {
@@ -669,6 +675,22 @@ public final class ConversationStore {
 
     /// ``rebind(to:)`` ran: the next `.connected` recovers the window that shows.
     private var recoversOnConnect = false
+
+    /// The window was another conversation's: only sends not yet acknowledged stay.
+    private func dropWindowForAnotherConversation() {
+        recoversOnConnect = false
+        hasLoadedNewest = false
+        isShowingKeptTranscript = false
+        olderGeneration += 1
+        olderTask?.cancel()
+        olderTask = nil
+        older = .idle
+        draft = ""
+        messages.removeAll { $0.seq != nil }
+        sortAndReindex()
+        notify(.reset)
+        notify(.draft)
+    }
 
     public var me: ConversationParticipant? { meID.flatMap { info?.participant($0) } }
 
@@ -712,6 +734,11 @@ public final class ConversationStore {
     func apply(_ event: ConversationBackendEvent) {
         switch event {
         case let .connected(info, meID, lagged):
+            if recoversOnConnect, let shown = self.info?.id, shown != info.id {
+                // Rebound onto another conversation (the Mac's Chief made a new one): nothing of
+                // the old one's window or draft stays; its first page loads as a first open does.
+                dropWindowForAnotherConversation()
+            }
             let previousBackground = self.info?.background
             self.info = info
             self.info?.background = reconciledBackground(incoming: info.background, current: previousBackground)
@@ -2133,6 +2160,11 @@ public final class ConversationStore {
 
     private func transmit(clientID: String, images: [(data: Data, width: Int, height: Int, mimeType: String)], audio: PendingAudio? = nil, files: [ConversationPendingFile] = []) {
         sendOutbox?.willSend(clientID: clientID)
+        // The backend and outbox of the moment it was sent: after ``rebind(to:)`` a send queued
+        // behind another still goes to the backend it was handed to (closed: it fails, and the
+        // outbox that took it decides whether it waits), never half on one and half on the next.
+        let backend = backend
+        let outbox = sendOutbox
         let previous = sendTail
         sendTail = Task { [weak self] in
             await previous?.value
@@ -2140,18 +2172,18 @@ public final class ConversationStore {
             do {
                 var attachmentIDs: [String] = []
                 if let audio {
-                    let uploaded = try await self.backend.uploadAudio(audio.data, mimeType: audio.mimeType, info: audio.info)
+                    let uploaded = try await backend.uploadAudio(audio.data, mimeType: audio.mimeType, info: audio.info)
                     attachmentIDs.append(uploaded.id)
                 }
                 for image in images {
-                    let uploaded = try await self.backend.uploadImage(image.data, mimeType: image.mimeType)
+                    let uploaded = try await backend.uploadImage(image.data, mimeType: image.mimeType)
                     attachmentIDs.append(uploaded.id)
                 }
                 for file in files {
                     let uploaded = if let video = file.video {
-                        try await self.backend.uploadVideo(file.data, info: file.info, video: video)
+                        try await backend.uploadVideo(file.data, info: file.info, video: video)
                     } else {
-                        try await self.backend.uploadFile(file.data, info: file.info)
+                        try await backend.uploadFile(file.data, info: file.info)
                     }
                     attachmentIDs.append(uploaded.id)
                 }
@@ -2166,10 +2198,10 @@ public final class ConversationStore {
                     effect: current.effect,
                     poll: current.poll.map { ConversationPollDraft(question: $0.question, options: $0.options.map(\.text)) }
                 )
-                var acked = try await self.backend.send(draft)
+                var acked = try await backend.send(draft)
                 if acked.delivery == nil { acked.delivery = .sent }
                 // The service has it (a queued send too): the outbox is done with it.
-                self.sendOutbox?.delivered(clientID: clientID)
+                outbox?.delivered(clientID: clientID)
                 if self.upsert(acked) { self.sortAndReindex() }
                 self.notify(.live(insertedRowIDs: [], sentByMe: true))
                 // Sending reads the conversation (the service moves the marker too).
@@ -2179,7 +2211,7 @@ public final class ConversationStore {
                 }
             } catch {
                 // A dropped link is not a refusal: the outbox may keep the message waiting.
-                let delivery = self.sendOutbox?.sendFailed(clientID: clientID, error: error) ?? .failed(String(describing: error))
+                let delivery = outbox?.sendFailed(clientID: clientID, error: error) ?? .failed(String(describing: error))
                 self.setUnsentDelivery(clientID: clientID, delivery)
             }
         }

@@ -67,4 +67,21 @@ import Testing
         try await waitUntil { new.sentClientIDs == ["client-r"] }
         #expect(old.sentClientIDs.isEmpty)
     }
+
+    @Test func aRebindOntoAnotherConversationDropsTheOldWindow() async throws {
+        let old = ScriptedBackend(total: 50)
+        let store = ConversationStore(backend: old, pageSize: 20)
+        defer { store.stop() }
+        store.start()
+        old.emit(.connected(info: old.info, meID: "me", lagged: false))
+        try await waitUntil { store.hasLoadedNewest }
+
+        // The new link's backend talks about another conversation with a short history of its own.
+        let new = ScriptedBackend(total: 3)
+        store.rebind(to: new)
+        let other = ConversationInfo(id: "h", title: "other", kind: old.info.kind, participants: old.info.participants)
+        new.emit(.connected(info: other, meID: "me", lagged: false))
+        try await waitUntil { store.info?.id == "h" && store.hasLoadedNewest && store.message(id: "m50") == nil }
+        #expect(store.messages.compactMap(\.seq) == [1, 2, 3], "only the new conversation's rows")
+    }
 }

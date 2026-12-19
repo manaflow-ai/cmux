@@ -348,8 +348,12 @@ public final class ChiefSession {
         // The store's rows are this account's (``storeAccount``): another account's never stay.
         // The same Chief: the same target, or the conversation the store shows (a Mac Home
         // conversation's session has no target of its own; its new link's channel names it).
-        let sameConversation = Self.conversation(of: backend).map { $0 == store.info?.id } ?? false
-        let rebinds = keepsStore && ((nextTarget != nil && nextTarget == chiefTarget) || sameConversation)
+        // A backend that names another conversation than the one shown (the Mac's Chief made a
+        // new one) never takes the shown one's store.
+        let nextConversation = Self.conversation(of: backend)
+        let sameConversation = nextConversation != nil && nextConversation == store.info?.id
+        let otherConversation = nextConversation != nil && store.info?.id != nil && nextConversation != store.info?.id
+        let rebinds = keepsStore && !otherConversation && ((nextTarget != nil && nextTarget == chiefTarget) || sameConversation)
             && (identity == nil || identity == self.identity) && storeAccount == boundAccount
         let carried = outbox != nil && nextTarget != nil && nextTarget == chiefTarget ? unsentRows : []
         if rebinds {

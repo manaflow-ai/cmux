@@ -437,16 +437,20 @@ public final class MacHomeFeed {
         if let session = sessions[route.conversationID] { return session }
         guard let link else { throw LinkError(code: "offline", message: String(localized: "Your Mac isn't connected.")) }
         let mine = generation
+        // Still this link (and Mac) after each wait: a new link meanwhile keeps the open sessions to
+        // go live on its own channels (``closeSessions(keepingForRelink:)``), never on this dying one.
+        func current() -> Bool { mine == generation && (self.link as AnyObject?) === (link as AnyObject) }
         let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
         let client = ChiefDaemonBackend.client(on: channel)
         do {
+            guard current() else { throw LinkError(code: "offline", message: String(localized: "The Mac's link changed.")) }
             // The row names the conversation's agent, so opening it asks the owner for nothing but the
             // conversation (``ChiefDaemonBackend`` reads the list itself for a Mac that still wants it
             // first). Only a row without one reads the owner's whole list for its summary.
             var agent = route.chief
             if agent == nil {
                 let list = try await Self.call(client, "conversation-list", [:])
-                guard mine == generation else { throw LinkError(code: "offline", message: String(localized: "The Mac's link changed.")) }
+                guard current() else { throw LinkError(code: "offline", message: String(localized: "The Mac's link changed.")) }
                 if let session = sessions[route.conversationID] {
                     await client.close()
                     return session
