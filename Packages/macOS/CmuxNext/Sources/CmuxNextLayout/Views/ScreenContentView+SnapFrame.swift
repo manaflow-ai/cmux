@@ -191,6 +191,9 @@ extension ScreenContentView {
     /// The frame tick (or a settle: the screen parks, Reduce Motion lands everything) shows the held snap.
     func presentHeldSnap() {
         guard frameInput.snapWaitsForContent else { return }
+        // First, while the change still waits: what its new panes' first pass was kept to run changes which content
+        // each pane names, and a presentation asked from inside it waits for this one (`ScreenContentView+PlaceWork`).
+        runPlaceWork()
         // The change shows now. A surface that reports only when asked reports here and trails its pane with its last
         // picture: nothing asks it after this, so its pane would keep its ground.
         askAwaitedSurfaces(showsNow: true)
@@ -244,7 +247,8 @@ extension ScreenContentView {
         }
     }
 
-    /// The pass that shows a layout change begins, before it places the panes: what the change took out goes
+    /// The pass that shows a layout change begins, before it places the panes: what was kept for the first place of
+    /// the panes it brings in runs (``runPlaceWork()``), what the change took out goes
     /// (``hideSnapDeparted()``), the docks' backdrops and the stacking order become the new layout's (`reconcileDock`,
     /// then a canvas's own order), and the rings and dims asked for since the change show (`updateChrome`). They are
     /// part of what a frame shows, so they change with the panes: a dock a zoom takes out keeps its backdrop under its
@@ -253,6 +257,7 @@ extension ScreenContentView {
     /// the change's own turn when nothing waits (it resizes no pane, and the turn does not hold its presentations),
     /// else the presentation the change waited for. A pass with no layout change before it does nothing here.
     func beginShowingChange() {
+        runPlaceWork()
         hideSnapDeparted()
         guard frameInput.changeIsUnshown else { return }
         frameInput.changeIsUnshown = false
