@@ -432,6 +432,10 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
         }});
         config["harnesses"]["work-bridge"] = config["harnesses"]["cloud-v2"].clone();
         config["harnesses"]["work-bridge"]["env"]["CMUX_BUILD_SPACE"] = json!("dev:personal");
+        config["harnesses"]["command-bridge"] = json!({"argv":["python3",FAKE],"family":"cloud-v2","env":{
+            "CMUX_CLOUD_V2_TOKEN_COMMAND":r#"["token-provider"]"#,
+            "CMUX_BUILD_SPACE":"dev:personal"
+        }});
         config["harnesses"]["mobile-bridge"] = config["harnesses"]["cloud-v2"].clone();
         config["harnesses"]["mobile-bridge"]["env"]["CMUX_MOBILE_BUILD_SPACE"] = json!("dev:phone");
         std::fs::write(&path, config.to_string()).unwrap();
@@ -549,6 +553,12 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
         .await
         .unwrap();
         let mut chief = Rpc::connect(&socket).await;
+        if !explicit && allowed && tag == "ach" {
+            ownership::private_compactor(&mut chief, &user, &id).await;
+        }
+        if !allowed && tag == "acn" {
+            ownership::refresh_unbound(&mut chief, &user, &id).await;
+        }
         if !explicit && (tag == "acn" || !allowed) {
             ownership::check_saved(&mut chief, &user, &name, &mux, &daemon, allowed).await;
         }
@@ -572,7 +582,7 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
                 std::os::unix::fs::symlink(&listeners[1].0, &daemon).unwrap();
             }
             if custom {
-                for harness in ["cloud-v2", "work-bridge", "mobile-bridge"] {
+                for harness in ["cloud-v2", "work-bridge", "mobile-bridge", "command-bridge"] {
                     let mut request = bridge_request.clone();
                     request["_meta"]["acpmux"]["harness"] = json!(harness);
                     let made = chief.call("session/new", request).await;
@@ -581,7 +591,11 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
                     for (key, value) in [
                         (
                             "CMUX_BUILD_SPACE",
-                            if harness == "work-bridge" { "dev:personal" } else { "" },
+                            if matches!(harness, "work-bridge" | "command-bridge") {
+                                "dev:personal"
+                            } else {
+                                ""
+                            },
                         ),
                         (
                             "CMUX_MOBILE_BUILD_SPACE",
@@ -593,6 +607,20 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
                             format!("{key}={value}"),
                             "personal {harness} inherited the owner's space"
                         );
+                    }
+                    if harness == "command-bridge" {
+                        assert_eq!(
+                            chief.prompt_text(session, "env: CMUX_CLOUD_V2_TOKEN_COMMAND").await,
+                            r#"CMUX_CLOUD_V2_TOKEN_COMMAND=["token-provider"]"#
+                        );
+                        for suffix in ["URL", "TOKEN", "TEAM"] {
+                            let key = format!("CMUX_CLOUD_V2_{suffix}");
+                            assert_eq!(
+                                chief.prompt_text(session, &format!("env: {key}")).await,
+                                format!("{key}=")
+                            );
+                        }
+                        continue;
                     }
                     for (name, value) in [
                         ("URL", "https://explicit.invalid/cloud"),

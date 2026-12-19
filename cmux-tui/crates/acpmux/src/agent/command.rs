@@ -303,6 +303,8 @@ fn build_harness_command(
     // Internal projection marker, never profile-controlled. A hosted agent
     // reconstructs the command's complete environment from this removal.
     env.remove(REMOTE_ENV_CLEARED_KEY);
+    let compactor =
+        env.remove(crate::config::chief_builtins::COMPACTOR).is_some() && !remote_environment;
     let chief_route =
         env.remove(crate::config::chief_builtins::APP_ROUTE).is_some() && !remote_environment;
     // The Codex bridge runs the configured codex binary: `CODEX_PATH` of the
@@ -707,7 +709,19 @@ fn build_harness_command(
             .map(String::as_str)
             .unwrap_or_default()
     });
-    crate::launch_credential::apply(&mut cmd, session.map(|(id, _)| id), chief_socket);
+    cmd.env_remove(crate::config::chief_builtins::APP_ROUTE);
+    cmd.env_remove(crate::config::chief_builtins::COMPACTOR);
+    let credential_session = if compactor {
+        // The daemon's launcher can belong to another app. Do not
+        // contact it to mint a credential, even to discard it later.
+        for &key in crate::config::chief_builtins::ROUTE_KEYS {
+            cmd.env_remove(key);
+        }
+        None
+    } else {
+        session.map(|(id, _)| id)
+    };
+    crate::launch_credential::apply(&mut cmd, credential_session, chief_socket);
     if let (Some(names), Some(before)) = (thread_env.as_mut(), before_credential) {
         names.extend(crate::codex_pool::changed_names(&before, &explicit_env(cmd.as_std())));
     }

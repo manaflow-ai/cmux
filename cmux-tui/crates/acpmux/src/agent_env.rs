@@ -113,6 +113,7 @@ impl AgentEnv {
                 // Global defaults must neither turn a chat into a Chief
                 // nor supply another account after owner restoration.
                 if name == APP_ROUTE
+                    || name == crate::config::chief_builtins::COMPACTOR
                     || (env.contains_key(APP_ROUTE)
                         && cloud::LAUNCHER_KEYS.contains(&name.as_str()))
                 {

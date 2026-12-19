@@ -180,6 +180,11 @@ pub(super) fn is_chief_codex_cache_key(key: &str) -> bool {
 }
 
 impl Builtin {
+    #[cfg(unix)]
+    fn requires_home(&self) -> bool {
+        matches!(self.role, Role::Turn(TurnKind::Codex | TurnKind::Brain))
+    }
+
     /// A subagent preset (`optchat-sub-<id>`, `-claude`, `-codex`, `-other`): its chats start at
     /// the person's start level, as a plain chat does (`hub/start_mode.rs`, cmux#27847).
     pub fn is_subagent(&self) -> bool {
@@ -245,6 +250,7 @@ fn chief_home() -> Option<PathBuf> {
 
 /// A launch-only marker. Never accept this from a profile or a client.
 pub(crate) const APP_ROUTE: &str = "ACPMUX_INTERNAL_CHIEF_APP_ROUTE";
+pub(crate) const COMPACTOR: &str = "ACPMUX_INTERNAL_CHIEF_COMPACTOR";
 
 /// Only the built-in cmux server gets the complete app route. Its stdio
 /// launcher may discard everything outside the server's own env.
@@ -297,7 +303,10 @@ pub(crate) fn restore_app_route(
     env: &mut BTreeMap<String, String>,
 ) -> Result<(), String> {
     let Some(builtin) = parse(name) else { return Ok(()) };
-    if !matches!(builtin.role, Role::Turn(_) | Role::Sub { .. }) {
+    if matches!(builtin.role, Role::Compact(_)) {
+        // Deny-all summaries never use an app link or session credential.
+        env.insert(COMPACTOR.into(), "1".into());
+        env.insert("ACPMUX_AGENT_TOOLS".into(), "0".into());
         return Ok(());
     }
     let ctx = Context::current();
@@ -305,7 +314,9 @@ pub(crate) fn restore_app_route(
         // A standalone non-Codex preset can be installed without a
         // home. A saved, home-bound one cannot run in that context.
         if env.contains_key("MUX_HOME")
-            || matches!(builtin.role, Role::Turn(TurnKind::Codex | TurnKind::Brain))
+            || builtin.requires_home()
+            || std::env::var_os(CHIEF_MUX_HOME_ENV).is_some()
+            || handoff::was_bound(&builtin.home_id)
         {
             return Err(format!("missing Chief home ({CHIEF_MUX_HOME_ENV}) for {name}"));
         }
@@ -429,11 +440,12 @@ pub(crate) fn kept_route(
     if !matches!(builtin.role, Role::Turn(_) | Role::Sub { .. }) {
         return Ok(None);
     }
-    let home = Context::current().chief(&builtin.home_id)?;
-    if requested.get("MUX_HOME").is_some_and(|v| Path::new(v) != home) {
-        return Err("session belongs to another Chief home".to_owned());
+    // Match a fresh launch, including a standalone non-Codex preset
+    // that never had an app owner. No caller-supplied socket survives.
+    let mut env = BTreeMap::new();
+    if let Some(home) = requested.get("MUX_HOME") {
+        env.insert("MUX_HOME".to_owned(), home.clone());
     }
-    let mut env = BTreeMap::from([("MUX_HOME".to_owned(), home.display().to_string())]);
     restore_app_route(name, &mut env)?;
     if !env.contains_key(APP_ROUTE) {
         // An explicitly configured standalone daemon keeps its own routes.

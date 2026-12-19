@@ -5,7 +5,7 @@
 //! Other layouts still require their launcher to name the Chief home.
 use super::CHIEF_MUX_HOME_ENV;
 use crate::home_fs;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -30,6 +30,15 @@ struct Restored {
 }
 
 static RESTORED: OnceLock<Restored> = OnceLock::new();
+
+// A reconnect refreshes every preset. Keep evidence that the home id
+// was bound even when its earlier, pre-binding siblings lacked MUX_HOME.
+// It only vetoes launches: never take a route or a path from a preset.
+static BOUND: OnceLock<BTreeSet<String>> = OnceLock::new();
+
+pub(super) fn was_bound(id: &str) -> bool {
+    BOUND.get().is_some_and(|ids| ids.contains(id))
+}
 
 pub(super) fn restored() -> Option<PathBuf> {
     RESTORED.get().map(|r| r.root.clone())
@@ -177,6 +186,16 @@ pub(crate) fn leave(home: &Path, socket: &Path) {
 /// Consume once while holding daemon.lock. Even an invalid explicit setting
 /// supersedes a predecessor. Only a matching, recent binding can fill an omission.
 pub(crate) fn restore(home: &Path, socket: &Path, cfg: &crate::config::Config) {
+    BOUND.get_or_init(|| {
+        cfg.presets
+            .iter()
+            .filter_map(|(name, preset)| {
+                let builtin = super::parse(name)?;
+                (preset.env.contains_key("MUX_HOME") || builtin.requires_home())
+                    .then_some(builtin.home_id)
+            })
+            .collect()
+    });
     let Some(user) = dirs::home_dir() else { return };
     let configured = std::env::var_os(CHIEF_MUX_HOME_ENV).is_some();
     if let Some((root, marker)) = take(home, socket, &user, configured) {

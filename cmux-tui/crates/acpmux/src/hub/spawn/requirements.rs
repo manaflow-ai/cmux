@@ -40,6 +40,7 @@ pub(super) fn restore_chief(
     expand: impl Fn(&str) -> String,
 ) -> Result<(), RpcError> {
     p.env.remove(crate::config::chief_builtins::APP_ROUTE);
+    p.env.remove(crate::config::chief_builtins::COMPACTOR);
     if !meta.remote_origin
         && let Some(name) = &meta.preset
     {
@@ -63,8 +64,9 @@ pub(super) fn restore_chief(
             // space. Absence means unscoped. Neither an unknown owner
             // sentinel nor a valid but unrelated app space may win.
             let configured = |key: &str| p.env.get(key).is_some_and(|v| !v.trim().is_empty());
-            if configured("CMUX_CLOUD_V2_URL")
-                && (configured("CMUX_CLOUD_V2_TOKEN") || configured("CMUX_CLOUD_V2_TOKEN_COMMAND"))
+            // A token command can supply its own endpoint.
+            if configured("CMUX_CLOUD_V2_TOKEN_COMMAND")
+                || (configured("CMUX_CLOUD_V2_URL") && configured("CMUX_CLOUD_V2_TOKEN"))
             {
                 for key in [cmux_build_space::ENV, cmux_build_space::MOBILE_ENV] {
                     p.env.remove(key);

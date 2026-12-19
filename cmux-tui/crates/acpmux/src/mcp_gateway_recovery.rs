@@ -502,6 +502,8 @@ mod tests {
         let mut prior = meta.clone();
         prior.id = valid.into();
         prior.name = valid.into();
+        // A standalone non-Codex preset never had an app owner.
+        prior.preset = Some("optchat-chief-other-2e448bc2".into());
         store.save(&prior).unwrap();
         crate::agent_tools::write_private(
             &super::super::launch_path(home, valid),

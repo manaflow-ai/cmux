@@ -185,3 +185,67 @@ pub(super) async fn check_saved(
         );
     }
 }
+
+pub(super) async fn refresh_unbound(chief: &mut Rpc, user: &Path, id: &str) {
+    // The host reinstalls its presets on reconnect, before session/new.
+    // An install may refuse. A launch may never inherit the restart.
+    let mut launched = Vec::new();
+    for preset in [format!("optchat-chief-other-{id}"), format!("optchat-sub-{id}-other")] {
+        let set =
+            chief.call("_acpmux/presets", json!({"name":preset,"set":{"harness":"fother"}})).await;
+        let made = chief
+            .call(
+                "session/new",
+                json!({"cwd":user,"mcpServers":[],
+            "_meta":{"acpmux":{"harness":"fother","preset":preset}}}),
+            )
+            .await;
+        if let Some(session) = made["result"]["sessionId"].as_str() {
+            let target = chief.prompt_text(session, "env: CMUX_TUI_SOCKET").await;
+            launched.push((preset, target));
+        } else {
+            assert!(
+                made["error"]["message"].as_str().is_some_and(|v| v.contains("Chief home")),
+                "{set}, {made}"
+            );
+        }
+    }
+    assert!(launched.is_empty(), "lost owner after refresh: {launched:?}");
+}
+
+pub(super) async fn private_compactor(chief: &mut Rpc, user: &Path, id: &str) {
+    let wrong = user.join("unrelated.sock");
+    let listener = tokio::net::UnixListener::bind(&wrong).unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let mint = tokio::spawn(async move {
+        tokio::select! {
+            biased;
+            request = listener.accept() => {
+                let (stream, _) = request.unwrap();
+                drop(stream);
+                true
+            }
+            _ = stopped => false,
+        }
+    });
+    let preset = format!("optchat-compact-{id}-slot-0");
+    let set =
+        chief.call("_acpmux/presets", json!({"name":preset,"set":{"harness":"fcodex"}})).await;
+    assert!(set.get("error").is_none(), "{set}");
+    let made = chief
+        .call(
+            "session/new",
+            json!({"cwd":user,"mcpServers":[],
+        "_meta":{"acpmux":{"harness":"fcodex","preset":preset}}}),
+        )
+        .await;
+    let session = made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
+    let _ = stop.send(());
+    let contacted = mint.await.unwrap();
+    std::fs::remove_file(wrong).unwrap();
+    assert!(!contacted, "compactor contacted the restart daemon");
+    for k in ["CMUX_TUI_SOCKET", "CMUX_CHIEF_OWNER_SOCKET", "CMUX_LAUNCH_CREDENTIAL"] {
+        assert_eq!(chief.prompt_text(session, &format!("env: {k}")).await, format!("{k}="));
+    }
+    assert_eq!(chief.prompt_text(session, "env: ACPMUX_AGENT_TOOLS").await, "ACPMUX_AGENT_TOOLS=0");
+}
