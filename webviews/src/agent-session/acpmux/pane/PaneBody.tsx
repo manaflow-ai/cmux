@@ -445,7 +445,6 @@ export type PaneBodyDeps = NewTabShown &
     chatListEvacuate: EvacuateState | undefined;
     toastTop: HTMLDivElement | null;
     asks: React.JSX.Element | null;
-    hostLine: React.JSX.Element;
     forkPendingLine: React.JSX.Element | undefined;
     composer: false | React.JSX.Element;
     artifact: OpenedArtifact | undefined;
@@ -758,7 +757,6 @@ export function drawPaneBody({
   chatListEvacuate,
   toastTop,
   asks,
-  hostLine,
   forkPendingLine,
   composer,
   artifact,
@@ -1809,7 +1807,6 @@ export function drawPaneBody({
                 {/* The pane's toasts stand on the stack's top edge, over the transcript (ToastLayer.tsx). */}
                 <ToastLayer queue={paneToasts} topHost={toastTop} />
                 {asks}
-                {hostLine}
                 {forkPendingLine}
                 <LiveTypingLine
                   sessionId={snapshot.sessionId ?? snapshot.summary?.sessionId}

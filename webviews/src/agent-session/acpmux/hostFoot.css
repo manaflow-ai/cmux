@@ -1,0 +1,86 @@
+/* The agent service's status in the composer's quiet row (HostFoot.tsx): after the mode, before the
+   model, muted words that fade in, never over the transcript. The chip's dot is not drawn here (Leo,
+   2026-11-30: "why have you not removed this yellow dot green red dot thing yet"). */
+.acpmux-host-foot {
+  display: inline-flex;
+  align-items: center;
+  /* After the mode, before the context ring and the model (their orders are -2 and -1); it takes the
+     row's free room, so its fit text has a width to cut to (cardFit.css measures its own box). */
+  order: -1;
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  letter-spacing: var(--text-caption--letter-spacing);
+  white-space: nowrap;
+}
+.acpmux-host-foot:empty { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .acpmux-host-foot > * { animation: acpmux-host-foot-in 240ms var(--agent-ease-out, ease-out) both; }
+}
+@keyframes acpmux-host-foot-in { from { opacity: 0; } to { opacity: 1; } }
+.acpmux-host-foot .acpmux-host-chip {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  height: 20px;
+  padding: 0 var(--ds-space-fixed-2);
+  color: var(--agent-muted);
+}
+.acpmux-host-foot .acpmux-host-chip-dot { display: none; }
+.acpmux-host-foot .acpmux-host-chip-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.acpmux-host-foot .acpmux-host-line-group { flex: 1 1 auto; width: 100%; min-width: 0; }
+.acpmux-host-foot .acpmux-host-line { flex-wrap: nowrap; }
+.acpmux-host-foot .acpmux-host-line {
+  margin: 0;
+  padding: 0 0 0 var(--ds-space-fixed-2);
+  gap: var(--ds-space-1);
+  min-height: 0;
+}
+.acpmux-host-foot .acpmux-host-line-group > .acpmux-host-line:first-child { min-height: 0; padding-bottom: 0; }
+.acpmux-host-foot .acpmux-host-line button { height: 20px; }
+/* Details: acpmux's own words in a card as wide as the quiet row that opens above it, over the
+   composer, never over the transcript's text unasked. The row holds it only while it is open. */
+.acpmux-composer-foot:has(.acpmux-host-foot .acpmux-host-line-detail) { position: relative; }
+.acpmux-host-foot .acpmux-host-line-detail {
+  position: absolute;
+  bottom: calc(100% + var(--ds-space-fixed-2));
+  left: 0;
+  right: 0;
+  z-index: var(--layer-dropdown);
+  margin: 0;
+  padding: var(--ds-space-fixed-2) var(--ds-space-fixed-3);
+  border-radius: var(--ds-radius-control);
+  background: var(--agent-surface, var(--ds-surface-card));
+  box-shadow: inset 0 0 0 1px var(--ds-surface-card-line);
+  white-space: normal;
+}
+
+/* The session's live counters (SessionPulse.tsx), muted beside the host status; nothing at zero. */
+.acpmux-session-pulse {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-fixed-2);
+  order: -1;
+  flex: none;
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  white-space: nowrap;
+}
+.acpmux-session-pulse-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: default;
+}
+.acpmux-session-pulse-number {
+  min-width: 1.4em;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .acpmux-session-pulse-count {
+    animation: acpmux-host-foot-in 240ms var(--agent-ease-out, ease-out) both;
+  }
+}
