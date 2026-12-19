@@ -190,4 +190,33 @@ struct WorkspaceLabelPublisherTests {
         fixture.publish()
         #expect(fixture.sent == ["npm test", "npm test", "npm run build"])
     }
+
+    /// Another Mac holds the row's label (the daemon keeps one publisher per workspace and refuses this one): one
+    /// request, no loop. When the daemon's label changes (that Mac renamed it, or left and its label went), this
+    /// Mac sends its own again.
+    @Test func aRowAnotherMacHoldsIsAskedForOncePerChange() {
+        let fixture = Fixture(tabs: [Self.terminal(1, title: "zsh")])
+        fixture.update(label: .some("vim"))
+        fixture.publish()
+        fixture.publish()
+        #expect(fixture.sent == ["zsh"])
+        fixture.update(label: .some(nil))
+        fixture.publish()
+        #expect(fixture.sent == ["zsh", "zsh"])
+        fixture.confirm()
+        fixture.publish()
+        #expect(fixture.sent == ["zsh", "zsh"])
+    }
+
+    /// The label is compared as the daemon stores it (first non-blank line, trimmed, 512 scalars), so a row name
+    /// the daemon trims is confirmed by its copy instead of being sent once per daemon run forever.
+    @Test func aNameIsComparedAsTheDaemonStoresIt() {
+        #expect(WorkspaceLabelPublisher.wireLabel("  vim foo.rs \r\nnext") == "vim foo.rs")
+        #expect(WorkspaceLabelPublisher.wireLabel(" \n \n") == "")
+        #expect(WorkspaceLabelPublisher.wireLabel(String(repeating: "é", count: 600)).unicodeScalars.count == 512)
+        let fixture = Fixture(title: "  Release train  ", tabs: [Self.terminal(1, title: "npm test")])
+        fixture.update(label: .some("Release train"))
+        fixture.publish()
+        #expect(fixture.sent.isEmpty)
+    }
 }
