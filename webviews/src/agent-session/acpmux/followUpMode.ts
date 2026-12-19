@@ -6,6 +6,8 @@
 // An agent that cannot steer queues on every key either way, and queueing off (queueing.ts) steers
 // on every key either way. The composer only picks the steer flag of the send; acpmux then steers a
 // prompt marked steer into the running turn and queues any other behind it.
+import { commandWaitsForTurn } from "./cliOnlyCommands";
+
 export type FollowUpMode = "steer" | "queue";
 
 /// The host's value; anything else is the default, "steer".
@@ -32,6 +34,24 @@ export function returnQueues(mode: FollowUpMode, facts: FollowUpFacts): boolean 
 /// false when Follow-Up Messages is explicitly set to Queue with queueing on.
 export function steersBeforeSummary(mode: FollowUpMode, queueing: boolean): boolean {
   return mode !== "queue" || !queueing;
+}
+
+export type DeferredSteerTarget = {
+  steering?: boolean;
+  harness?: string;
+  commands?: readonly { name: string; source?: string; action?: string }[];
+};
+
+/// Resolves a saved steer intent once a starting or deferred send is ready to go to acpmux: drops
+/// steering when the started session cannot steer (`steering === false`) or when the prompt turns
+/// out to be one of the started agent's own slash commands (e.g. Claude's `/compact` or `/loop`,
+/// which must queue for its own turn instead of becoming an unread steer).
+export function resolveDeferredSteer(
+  steerIntent: boolean,
+  prompt: string,
+  target: DeferredSteerTarget | undefined,
+): boolean {
+  return steerIntent && target?.steering !== false && !commandWaitsForTurn(prompt, target?.harness, target?.commands);
 }
 
 /// Every way the composer sends a draft. Each one's steer flag is decided here, and only here:

@@ -91,6 +91,7 @@ import { callNative } from "../callNative";
 import { editQueued, openSenderChat } from "../rows/rowActions";
 import { HatQuestions, type HatQuestionActions } from "../question/HatQuestions";
 import { hatShows, type HatQuestion } from "../question/hatModel";
+import { resolveDeferredSteer } from "../followUpMode";
 import { keptInChat, removeQueued, sendWhenTaken, heldRefusal, heldGoesAfterTrust, type SentFrom } from "./sendHost";
 import { untilAcpmuxTakesSends, paneSends } from "../sendWhenReady";
 import { keptAttachments, postComposerFilled } from "./draftHost";
@@ -1244,7 +1245,10 @@ export function drawPaneComposer({
                     // composer with those behind it, never kept for a chat that is gone.
                     await starting;
                     await untilAcpmuxTakesSends();
-                    return sendWhenTaken(steer === true && directClient.current?.sessionSteering !== false, sentIn)(
+                    return sendWhenTaken(
+                      resolveDeferredSteer(steer === true, words, directClient.current?.deferredSteerTarget),
+                      sentIn,
+                    )(
                       words,
                       shellContextAttachments(attachments, (id) => shellRuns.get(id)),
                       held,
@@ -1256,7 +1260,10 @@ export function drawPaneComposer({
                   gesture?.promptId,
                   // A steer behind a send acpmux has not taken yet is its sent row from the send, never a
                   // queued row that steers later (Leo, 2026-11-30).
-                  { asSent: !snapshot.isWorking, steer: steer === true },
+                  {
+                    asSent: !snapshot.isWorking,
+                    steer: resolveDeferredSteer(steer === true, text, directClient.current?.deferredSteerTarget),
+                  },
                 );
                 return true;
               };
@@ -1558,11 +1565,16 @@ export function drawPaneComposer({
               const queues = surfaceRef.current !== "quick" && !snapshot.summary?.watching;
               if (queues && startingSends.busy) {
                 const steerIntent = steer === true;
+                const startsAsSteer = resolveDeferredSteer(
+                  steerIntent,
+                  text,
+                  directClient.current?.deferredSteerTarget,
+                );
                 startingSends.add(
                   text,
                   attachments,
                   (words, attached, held, steered, id) =>
-                    sendWhenTaken(steerIntent && directClient.current?.sessionSteering !== false)(
+                    sendWhenTaken(resolveDeferredSteer(steerIntent, words, directClient.current?.deferredSteerTarget))(
                       words,
                       attached,
                       held,
@@ -1571,7 +1583,7 @@ export function drawPaneComposer({
                     ),
                   gesture,
                   gesture?.promptId,
-                  steerIntent ? { steer: true } : undefined,
+                  startsAsSteer ? { steer: true } : undefined,
                 );
                 return true;
               }

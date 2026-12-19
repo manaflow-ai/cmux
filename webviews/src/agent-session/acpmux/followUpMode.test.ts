@@ -6,6 +6,7 @@ import {
   type FollowUpFacts,
   type FollowUpMode,
   followUpSteers,
+  resolveDeferredSteer,
   returnQueues,
   type SendKey,
   steersBeforeSummary,
@@ -95,4 +96,36 @@ test("steersBeforeSummary keeps default Return steer intent while a new chat sta
     steersUnseen: steersBeforeSummary("queue", true),
   };
   expect(followUpSteers("return", "queue", queueModeFacts)).toBe(false);
+});
+
+test("resolveDeferredSteer drops steer intent for non-steering harnesses and Claude slash commands after startup", () => {
+  const claudeCommands = [
+    { name: "compact" },
+    { name: "loop" },
+    { name: "cmux:acpmux" },
+    { name: "model", source: "cmux" },
+    { name: "mcp", source: "cmux", action: "mcp" },
+  ];
+  const claude = { steering: true, harness: "claude", commands: claudeCommands };
+  const claudeVariant = { steering: true, harness: "claude-sr2", commands: claudeCommands };
+  const antigravity = { steering: true, harness: "antigravity", commands: claudeCommands };
+  const gemini = { steering: false, harness: "gemini", commands: claudeCommands };
+
+  // Plain follow-ups keep steering on steering harnesses and queue on non-steering harnesses.
+  expect(resolveDeferredSteer(true, "OH! IT IS", claude)).toBe(true);
+  expect(resolveDeferredSteer(true, "OH! IT IS", antigravity)).toBe(true);
+  expect(resolveDeferredSteer(true, "OH! IT IS", gemini)).toBe(false);
+  expect(resolveDeferredSteer(false, "OH! IT IS", claude)).toBe(false);
+
+  // Claude agent commands typed during startup must wait for their own turn, never steer unread.
+  expect(resolveDeferredSteer(true, "/compact", claude)).toBe(false);
+  expect(resolveDeferredSteer(true, "  /loop keep checking", claudeVariant)).toBe(false);
+  expect(resolveDeferredSteer(true, "/cmux:acpmux ls", claude)).toBe(false);
+  expect(resolveDeferredSteer(true, "/mcp enable github", claude)).toBe(false);
+
+  // Slash paths, cmux passthrough commands, and non-Claude harnesses still steer.
+  expect(resolveDeferredSteer(true, "/tmp is full", claude)).toBe(true);
+  expect(resolveDeferredSteer(true, "/model opus", claude)).toBe(true);
+  expect(resolveDeferredSteer(true, "/mcp", claude)).toBe(true);
+  expect(resolveDeferredSteer(true, "/compact", antigravity)).toBe(true);
 });

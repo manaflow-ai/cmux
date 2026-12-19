@@ -13110,9 +13110,18 @@ export class AcpmuxDirectClient {
     return this.host.harness;
   }
 
-  /// Whether the selected session's summary reports steering support (undefined before summary arrives).
-  get sessionSteering(): boolean | undefined {
-    return this.summary?.steering;
+  /// Steering capability, harness, and available commands of the selected session, read when a
+  /// deferred or starting send drains so non-steering harnesses and Claude slash commands queue cleanly.
+  get deferredSteerTarget(): {
+    steering?: boolean;
+    harness?: string;
+    commands: readonly SlashCommand[];
+  } {
+    return {
+      steering: this.summary?.steering,
+      harness: this.summary?.harness ?? this.host.harness,
+      commands: this.commands,
+    };
   }
 
   async ensureSession(keepHold?: { key?: number }): Promise<string | undefined> {
