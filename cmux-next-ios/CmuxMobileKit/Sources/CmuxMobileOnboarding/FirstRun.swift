@@ -75,7 +75,7 @@ struct IntroStep: View {
                         .accessibilityHidden(last)
                 }
             }
-            .sharedBackgroundVisibility(pageAfter == nil ? .hidden : .automatic)
+            .cmuxMobileSharedBackgroundVisibility(hidden: pageAfter == nil)
         }
         .toolbarVisibility(.visible, for: .navigationBar)
         // Inline: the page has no title, and the bar's empty large-title band (52 pt) put the

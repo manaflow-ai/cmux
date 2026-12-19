@@ -226,7 +226,7 @@ public struct SetupFlow: View {
                         SetupProgressBar(count: progress.count, index: progress.index)
                     }
                 }
-                .sharedBackgroundVisibility(.hidden)
+                .cmuxMobileSharedBackgroundVisibility(hidden: true)
             }
     }
 

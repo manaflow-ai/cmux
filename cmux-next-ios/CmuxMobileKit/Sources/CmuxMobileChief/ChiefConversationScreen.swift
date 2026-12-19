@@ -160,7 +160,7 @@ extension ChiefConversationScreen {
                 .onTapGesture { link.container?.presentSettings() }
                 .accessibilityHidden(true)
         }
-        .sharedBackgroundVisibility(.hidden)
+        .cmuxMobileSharedBackgroundVisibility(hidden: true)
         ToolbarItem(placement: .topBarTrailing) {
             // The bar puts a custom item on glass 4 pt wider on each side than the item: 36 pt makes
             // that glass a 44 pt circle, as Teams' (44 pt drew an oval, 52 by 44).

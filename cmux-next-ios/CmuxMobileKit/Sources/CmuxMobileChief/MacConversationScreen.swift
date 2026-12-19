@@ -51,7 +51,7 @@ struct MacConversationScreen: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
-                            .sharedBackgroundVisibility(.hidden)
+                            .cmuxMobileSharedBackgroundVisibility(hidden: true)
                         ToolbarItem(placement: .topBarTrailing) {
                             Image(systemName: ChiefPageMenu.symbol)
                                 .foregroundStyle(.secondary)

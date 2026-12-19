@@ -126,7 +126,7 @@ struct PageMenu: View {
             .scaleEffect(x: r.width / full.width, y: r.height / full.height, anchor: .topLeading)
             .frame(width: r.width, height: r.height, alignment: .topLeading)
             .clipShape(DropletShape(progress: expanded ? 1 : 0, finalRadius: m.menuRadius))
-            .glassEffect(.regular.interactive(), in: DropletShape(progress: expanded ? 1 : 0, finalRadius: m.menuRadius))
+            .cmuxTabsGlassEffect(.regular.interactive(), in: DropletShape(progress: expanded ? 1 : 0, finalRadius: m.menuRadius))
             .offset(x: r.minX, y: r.minY)
         }
         // Each opening starts on the menu's own rows (its content is hidden as it opens).
