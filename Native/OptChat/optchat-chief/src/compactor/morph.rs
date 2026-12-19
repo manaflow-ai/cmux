@@ -21,6 +21,7 @@ use super::{AcpmuxCompactor, Family, Usage, node_label, trace_context};
 pub(super) use budget::Budgets;
 use budget::{AdmissionError, Budget};
 use provider::Provider;
+pub(crate) use provider::opencode_session_uses_global;
 
 pub(crate) type DirectModels =
     std::collections::BTreeMap<String, Vec<(&'static str, &'static str, &'static str)>>;

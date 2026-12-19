@@ -34,6 +34,18 @@ impl ModelCatalog {
         })
     }
 
+    /// A probe failure can accompany an older cached list. Keep the
+    /// host's loading, sign-in and retry states intact in all three cases.
+    pub(crate) fn has_live_menu(&self, harness: &str) -> bool {
+        self.entry(harness).is_some_and(|row| {
+            row["topModels"]
+                .as_array()
+                .is_some_and(|ids| !ids.is_empty())
+                && !row["probeError"].is_string()
+                && row["probeChecking"] != true
+        })
+    }
+
     pub(crate) fn default_model(&self, harness: &str) -> Option<String> {
         self.entry(harness)?["catalog"]["defaultModel"]
             .as_str()
@@ -61,6 +73,25 @@ impl ModelCatalog {
             })
             .collect()
     }
+}
+
+#[test]
+fn profile_menu_needs_an_account_list_without_a_probe_failure() {
+    use serde_json::json;
+    let live = json!({"harness":"opencode", "topModels":["cloud/one"]});
+    let visible = |row: Value| ModelCatalog(json!({"harnesses":[row]})).has_live_menu("opencode");
+    assert!(visible(live.clone()));
+    assert!(!visible(json!({"harness":"pi", "topModels":["cloud/one"]})));
+    assert!(!visible(json!({"harness":"opencode", "topModels":[]})));
+    assert!(!visible(
+        json!({"harness":"opencode", "models":[{"id":"cached"}]})
+    ));
+    let mut failed = live.clone();
+    failed["probeError"] = json!("Sign in again");
+    assert!(!visible(failed));
+    let mut retry = live;
+    retry["probeChecking"] = json!(true);
+    assert!(!visible(retry));
 }
 
 /// The catalog fields of an `_acpmux/models` entry the Chief's model picker

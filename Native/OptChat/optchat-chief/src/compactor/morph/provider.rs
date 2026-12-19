@@ -207,20 +207,25 @@ fn global_only(work: &Path, home: &Path, data: &Path) -> Option<bool> {
     unmodified(&work.join("shared"), home, managed, data)
 }
 
+fn no_config(dir: &Path) -> bool {
+    ["opencode.json", "opencode.jsonc"]
+        .iter()
+        .all(|name| matches!(dir.join(name).try_exists(), Ok(false)))
+}
+
+/// The global profile already passed launcher, organization and managed
+/// policy checks. The actual turn can have a different working directory.
+pub(crate) fn opencode_session_uses_global(cwd: &Path) -> bool {
+    cwd.ancestors()
+        .all(|dir| no_config(dir) && no_config(&dir.join(".opencode")))
+}
+
 fn unmodified(cwd: &Path, home: &Path, managed: &Path, data: &Path) -> Option<bool> {
-    let has_config = |dir: &Path| -> Option<bool> {
-        Some(
-            dir.join("opencode.json").try_exists().ok()?
-                || dir.join("opencode.jsonc").try_exists().ok()?,
-        )
-    };
-    if has_config(managed)? || has_config(&home.join(".opencode"))? {
+    if !no_config(managed)
+        || !no_config(&home.join(".opencode"))
+        || !opencode_session_uses_global(cwd)
+    {
         return Some(false);
-    }
-    for dir in cwd.ancestors() {
-        if has_config(dir)? || has_config(&dir.join(".opencode"))? {
-            return Some(false);
-        }
     }
     // A signed-in organization may supply its own remote provider map.
     // Only ask whether one is active, without reading account credentials.

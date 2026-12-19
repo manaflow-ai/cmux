@@ -32,6 +32,7 @@
 mod morph;
 pub(crate) use morph::DirectModels;
 pub(crate) use morph::configured_models;
+pub(crate) use morph::opencode_session_uses_global;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
