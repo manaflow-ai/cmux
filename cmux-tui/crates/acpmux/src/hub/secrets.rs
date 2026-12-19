@@ -89,6 +89,10 @@ struct Pending {
     kept: Option<String>,
     /// [`CardKind::wait`].
     wait: WaitReason,
+    /// The card's kind and fields: whoever takes the card out of the map writes its decision
+    /// ([`Hub::record_decision`]), so the answer closes it on every client at once.
+    kind: CardKind,
+    card: Value,
     reply: oneshot::Sender<Option<Answer>>,
 }
 
@@ -289,16 +293,18 @@ impl Hub {
             let text = |field: &str| card.get(field).and_then(Value::as_str).unwrap_or_default();
             let keep_as = (kind.request == CARD_SECRET.request)
                 .then(|| (text("name").to_owned(), text("reason").to_owned()));
-            let card = Pending {
+            let entry = Pending {
                 session: session.id.clone(),
                 nonce: nonce.clone(),
                 one_line: kind.one_line,
                 keep_as,
                 kept: None,
                 wait: kind.wait,
+                kind,
+                card: card.clone(),
                 reply: tx,
             };
-            pending.insert(secret_id.clone(), card);
+            pending.insert(secret_id.clone(), entry);
         }
         // Stopped (`Hub::kill` marks it closing before it cancels the cards): a card that came
         // after the cancel is cancelled here.
@@ -315,32 +321,72 @@ impl Hub {
         self.append(session, "mux", kind.request, record);
         let prev = session.status();
         self.set_waiting(session, kind.wait);
-        let answer = tokio::time::timeout(ttl, rx).await.ok().and_then(Result::ok);
-        // A cancelled or expired card is gone from the pane as well.
-        self.secrets.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&secret_id);
-        let outcome = match answer {
-            Some(Some(_)) => kind.provided,
-            Some(None) => kind.declined,
-            None => "cancelled",
+        // The asker can go away mid-wait: a daemon restart answers its request `restarting`, or
+        // a cancel or a closed connection drops this future. The card must not outlive it, or
+        // the person approves a card nobody waits on and its result is lost (2026-12-07). The
+        // guard closes it then, `cancelled`, on every client.
+        let mut gone = AskerGone { hub: self, session, secret_id: &secret_id, prev, armed: true };
+        let answer = tokio::time::timeout(ttl, rx).await;
+        gone.armed = false;
+        let (outcome, answer) = match answer {
+            // The person answered: `submit_secret` took the card and already wrote its decision.
+            Ok(Ok(answer)) => {
+                (if answer.is_some() { kind.provided } else { kind.declined }, answer)
+            }
+            // A newer card or the turn's end dropped the reply (taken from the map, nothing
+            // written yet), or the wait ran out: closed here.
+            Ok(Err(_)) => {
+                self.record_decision(session, &secret_id, kind, card, "cancelled", None);
+                ("cancelled", None)
+            }
+            Err(_) => {
+                let taken = self
+                    .secrets
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&secret_id);
+                // Not there: an answer took it as the wait ran out, and wrote its decision.
+                if taken.is_some() {
+                    self.record_decision(session, &secret_id, kind, card, "cancelled", None);
+                }
+                ("cancelled", None)
+            }
         };
-        let (value, kept) = match answer.flatten() {
+        let (value, kept) = match answer {
             Some(Answer { value, kept }) => (Some(value), kept),
             None => (None, None),
         };
+        self.settle_status(session, prev);
+        (outcome, value, kept)
+    }
+
+    /// Writes card `secret_id`'s `{kind}_decision` record, which closes the card on every client.
+    /// Written once, by whoever took the card out of the map.
+    fn record_decision(
+        &self,
+        session: &Session,
+        secret_id: &str,
+        kind: CardKind,
+        card: Value,
+        outcome: &str,
+        kept: Option<&str>,
+    ) {
         let mut decision = card;
         cmux_json::JsonSet::set(&mut decision, "secretId", json!(secret_id));
         cmux_json::JsonSet::set(&mut decision, "outcome", json!(outcome));
-        if let Some(key) = &kept {
+        if let Some(key) = kept {
             cmux_json::JsonSet::set(&mut decision, "keptAs", json!(key));
         }
         self.append(session, "mux", kind.decision, decision);
-        {
-            let state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
-            self.settle_after_ask(session, &state, || {
-                super::permissions::status_after_ask(session, prev)
-            });
-        }
-        (outcome, value, kept)
+    }
+
+    /// The chat leaves Waiting once its card closed.
+    fn settle_status(&self, session: &Session, prev: SessionStatus) {
+        let state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        self.settle_after_ask(session, &state, || {
+            super::permissions::status_after_ask(session, prev)
+        });
     }
 
     /// An answer to a card this daemon no longer holds (it restarted while the card was open) whose
@@ -471,11 +517,31 @@ impl Hub {
             self.close_stale_card(session, secret_id);
             return Err(RpcError::invalid_params("no secret request with that id in this chat"));
         };
-        let kept = pending.kept;
-        pending
-            .reply
-            .send(value.map(|value| Answer { value, kept }))
-            .map_err(|_| RpcError::invalid_params("the agent stopped waiting for this secret"))
+        // This answer took the card, so it writes the decision now: every client closes the card
+        // as the answer lands, not after the asker wakes (Leo, 2026-12-07: "after i did it it was
+        // kinda slow to fade away"). The value goes to the asker first; one that went away gets
+        // nothing, and the card closes `cancelled`, never `approved` with no one to run it.
+        let Pending { kind, card, kept, reply, .. } = pending;
+        let provided = value.is_some();
+        let sent = reply.send(value.map(|value| Answer { value, kept: kept.clone() })).is_ok();
+        let outcome = match (sent, provided) {
+            (false, _) => "cancelled",
+            (true, true) => kind.provided,
+            (true, false) => kind.declined,
+        };
+        self.record_decision(
+            session,
+            secret_id,
+            kind,
+            card,
+            outcome,
+            kept.as_deref().filter(|_| sent),
+        );
+        if sent {
+            Ok(())
+        } else {
+            Err(RpcError::invalid_params("the agent stopped waiting for this secret"))
+        }
     }
 
     /// The person chose "keep as key `key`" on open secret card `secret_id`: stores `value` in
@@ -670,6 +736,33 @@ impl Hub {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|_, p| p.session != session.id);
+    }
+}
+
+/// Closes an open card whose asker went away mid-wait ([`Hub::ask_person`]'s future dropped: a
+/// daemon restart, a cancel, a closed connection): `cancelled` on every client, and the chat
+/// leaves Waiting. Nothing when an answer or a newer card took the card first.
+struct AskerGone<'a> {
+    hub: &'a Hub,
+    session: &'a Session,
+    secret_id: &'a str,
+    prev: SessionStatus,
+    armed: bool,
+}
+
+impl Drop for AskerGone<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let taken = {
+            let mut map = self.hub.secrets.pending.lock().unwrap_or_else(|e| e.into_inner());
+            map.remove(self.secret_id)
+        };
+        if let Some(Pending { kind, card, .. }) = taken {
+            self.hub.record_decision(self.session, self.secret_id, kind, card, "cancelled", None);
+        }
+        self.hub.settle_status(self.session, self.prev);
     }
 }
 
