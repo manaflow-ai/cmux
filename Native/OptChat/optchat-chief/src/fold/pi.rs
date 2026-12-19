@@ -21,6 +21,15 @@ impl Retry {
                     .and_then(Value::as_object)
                     .is_some_and(|o| o.len() == 2)
         });
+        // pi-acp multiplexes extension notifications and progress
+        // through the very same text stream as assistant answers.
+        if update
+            .and_then(|u| u.pointer("/_meta/piAcp/notify"))
+            .is_some_and(Value::is_object)
+            || (anonymous && self.awaiting_answer && is_progress(text))
+        {
+            return true;
+        }
         if anonymous && is_start(text) {
             self.after.get_or_insert(seq.saturating_sub(1));
             self.open = true;
@@ -49,6 +58,19 @@ impl Retry {
         self.awaiting_answer
             .then(|| "Pi retried the request but returned no answer.".to_owned())
     }
+}
+
+fn is_progress(text: &str) -> bool {
+    matches!(
+        text,
+        "Context nearing limit, running automatic compaction..."
+            | "Automatic compaction finished; context was summarized to continue the session."
+            | "Pi input UI request is not supported in ACP yet; cancelling it."
+            | "Pi editor UI request is not supported in ACP yet; cancelling it."
+    ) || text
+        .strip_prefix("Starting queued message. (")
+        .and_then(|n| n.strip_suffix(" remaining)"))
+        .is_some_and(|n| n.parse::<usize>().is_ok_and(|v| v.to_string() == n))
 }
 
 fn is_start(text: &str) -> bool {

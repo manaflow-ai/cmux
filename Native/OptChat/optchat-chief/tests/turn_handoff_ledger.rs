@@ -641,3 +641,55 @@ fn slow_page_polls_do_not_erase_the_first_idle_failure() {
     h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
     h.settle_posts();
 }
+
+#[test]
+fn an_older_cleanup_session_cannot_steal_stop_from_the_newest_reply() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    h.agents.inner.lock().unwrap().events_error = Some("daemon has not loaded the receipt".into());
+    h.say("user_local", "use the command once");
+    wait_for_outcome(&mut h);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Some(at) = h.brain.next_timer() {
+        assert!(at <= deadline, "an idle receipt cannot pin Home");
+        std::thread::sleep(at.saturating_duration_since(Instant::now()));
+        h.brain.on_timer();
+    }
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+
+    let old = h.brain.state().orphans[0].session.clone();
+    h.agents.hold(true);
+    h.say("user_local", "new command");
+    h.step_to_prompts(2);
+    let new = h.agents.inner.lock().unwrap().prompt_sessions[1].clone();
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.agents.inner.lock().unwrap().lose = true;
+    h.agents.hold(false);
+    h.agents.release();
+    while let Ok(input) = h.rx.recv_timeout(Duration::from_millis(300)) {
+        h.brain.step(input);
+    }
+    {
+        let mut agents = h.agents.inner.lock().unwrap();
+        agents.session_status.insert(old.clone(), "running".into());
+        agents.session_status.insert(new.clone(), "ready".into());
+        agents.events_error = Some("journal unavailable".into());
+    }
+    h.connect();
+    assert_eq!(h.brain.state().orphans.len(), 2);
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    let agents = h.agents.inner.lock().unwrap();
+    assert_eq!(
+        agents.cancels,
+        [new],
+        "stopped the older cleanup session {old}"
+    );
+    assert!(
+        h.brain.awaiting_replies().is_empty(),
+        "the command watchdog survived Stop"
+    );
+}

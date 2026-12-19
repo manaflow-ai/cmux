@@ -2394,3 +2394,62 @@ fn a_running_notice_retries_stop_while_a_journal_page_is_stalled() {
     );
     assert_eq!(a.prompts.len(), 1);
 }
+
+#[test]
+fn a_startup_banner_before_the_prompt_is_not_an_adopted_report() {
+    for split in [false, true] {
+        startup_banner(split);
+    }
+}
+
+fn startup_banner(split: bool) {
+    let mut h = Harness::new(cut_first_script());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "publish once");
+    h.step_to_prompts(1);
+    let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.agents.inner.lock().unwrap().lose = true;
+    h.agents.hold(false);
+    h.agents.release();
+    drain(&mut h, Duration::from_millis(300));
+    let mut events = vec![
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"startup"}}),
+        update(
+            "agent_message_chunk",
+            json!({"content":{"type":"text","text":"Startup banner"}}),
+        ),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"startup","reason":"prompt"}}),
+        json!({"dir":"mux","kind":"turn_started","msg":{}}),
+    ];
+    events.extend(still_writing());
+    if split {
+        // The first read durably checkpoints the open bracket. The
+        // next link must distinguish that banner from a later report.
+        h.agents.inner.lock().unwrap().before_second_read =
+            Some((session.clone(), 0, events.split_off(2)));
+    }
+    h.agents.append_events(&session, events);
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_status
+        .insert(session.clone(), "ready".into());
+    h.connect();
+    if split {
+        assert!(h.agents.inner.lock().unwrap().before_second_read.is_none());
+        h.brain.step(Input::from(AgentEvent::Down));
+        h.connect();
+    }
+    assert!(
+        h.brain.state().orphans.iter().any(|o| o.session == session),
+        "lost the live foreground after a startup banner"
+    );
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    assert!(h.agents.inner.lock().unwrap().cancels.contains(&session));
+    assert!(!h.log().iter().any(|(_, t)| t.contains("Startup banner")));
+}

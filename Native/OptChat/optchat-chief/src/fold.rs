@@ -312,12 +312,10 @@ impl TurnFold {
             .collect();
     }
 
-    /// Orphan recovery consumes log entries, never the old host's run,
-    /// images, draft segments or telemetry. Release those as we advance
-    /// rather than accumulating copies from every preceding page.
-    pub(crate) fn apply_history(&mut self, event: &AcpmuxEvent) -> Vec<Entry> {
-        // During adoption the foreground end can already be behind the
-        // durable cursor. Its next bracket still belongs to the follower.
+    /// An earlier page can contain the foreground end. Remember a
+    /// candidate across checkpoints, then verify its order from the
+    /// complete journal before starting the background reader.
+    pub(crate) fn observe_background_candidate(&mut self, event: &AcpmuxEvent) {
         if event.valid
             && event.dir == "mux"
             && event.kind == "background_turn"
@@ -326,6 +324,12 @@ impl TurnFold {
             self.background_after
                 .get_or_insert(event.seq.saturating_sub(1));
         }
+    }
+
+    /// Orphan recovery consumes log entries, never the old host's run,
+    /// images, draft segments or telemetry. Release those as we advance
+    /// rather than accumulating copies from every preceding page.
+    pub(crate) fn apply_history(&mut self, event: &AcpmuxEvent) -> Vec<Entry> {
         let entries = self.apply(event);
         self.run = Default::default();
         self.closed.clear();

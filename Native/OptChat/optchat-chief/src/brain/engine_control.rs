@@ -414,21 +414,29 @@ impl Brain {
         // exited while the daemon has yet to report its status. Only
         // the interrupted main reply is a Stop target, never a child
         // or an older session left behind for cleanup.
-        let target = self.adopted_turn.as_ref().or_else(|| {
-            self.state.orphans.iter().rev().find_map(|o| {
-                // The first summary can be stale while the journal is
-                // still pending. Only a retired receipt is cleanup-only.
-                if self.idle_misses.get(&o.session).is_some_and(|n| *n >= 2) {
-                    return None;
-                }
-                let here = self
-                    .state
-                    .orphan_conversations
-                    .get(&o.session)
-                    .is_none_or(|id| Some(id) == self.state.conversation.as_ref());
-                (here && self.state.orphan_replies.contains_key(&o.session)).then_some(&o.session)
-            })
-        });
+        // A daemon timeout can leave an older cleanup record as
+        // adopted_turn. The most recent main reply still owns Stop.
+        let target = {
+            self.state
+                .orphans
+                .iter()
+                .rev()
+                .find_map(|o| {
+                    // The first summary can be stale while the journal is
+                    // still pending. Only a retired receipt is cleanup-only.
+                    if self.idle_misses.get(&o.session).is_some_and(|n| *n >= 2) {
+                        return None;
+                    }
+                    let here = self
+                        .state
+                        .orphan_conversations
+                        .get(&o.session)
+                        .is_none_or(|id| Some(id) == self.state.conversation.as_ref());
+                    (here && self.state.orphan_replies.contains_key(&o.session))
+                        .then_some(&o.session)
+                })
+                .or(self.adopted_turn.as_ref())
+        };
         if !turn
             && let Some(session) = target.cloned()
             && let Some(orphan) = self.state.orphans.iter_mut().find(|o| o.session == session)

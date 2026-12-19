@@ -233,6 +233,7 @@ fn a_pi_failover_uses_the_original_profile_set_on_restart() {
                 owner_stopped: true,
             };
             let mut events = switched(to);
+            events.push(pi_notification());
             events.push(json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}));
             h.agents.append_events(&orphan.session, events);
             let mut writes = vec![(
@@ -252,10 +253,67 @@ fn a_pi_failover_uses_the_original_profile_set_on_restart() {
             adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
             let log = h.log();
             assert_eq!(
+                log.iter()
+                    .any(|(_, t)| t.contains("extension notification")),
+                initial
+            );
+            assert_eq!(
                 log.iter().any(|(_, t)| t.contains(START)),
                 initial,
                 "{to}, {after}: {log:?}"
             );
         }
     }
+}
+
+fn pi_notification() -> Value {
+    let mut tagged = chunk("QA extension notification");
+    tagged["msg"]["params"]["update"]["_meta"] = json!({"piAcp":{"notify":{"level":"info"}}});
+    tagged
+}
+
+#[test]
+fn an_extension_notification_is_not_a_pi_answer_or_proof_of_recovery() {
+    for answer in [false, true] {
+        let mut events = switched("replacement");
+        if answer {
+            events.push(chunk("real response"));
+        }
+        events.push(pi_notification());
+        let (post, memory) = drive("other", events);
+        if answer {
+            assert_eq!(post, "real response");
+        } else {
+            assert!(post.contains("no answer"), "{post}");
+        }
+        assert!(!memory.contains("extension notification"), "{memory}");
+    }
+    let (literal, _) = drive("other", vec![pi_notification()]);
+    assert!(literal.contains("extension notification"));
+}
+
+#[test]
+fn pi_compaction_progress_is_not_an_answer_after_retry_exhaustion() {
+    let mut events = exhausted();
+    events.push(chunk(
+        "Context nearing limit, running automatic compaction...",
+    ));
+    events.push(chunk(
+        "Automatic compaction finished; context was summarized to continue the session.",
+    ));
+    let (post, memory) = drive("pi-acp", events);
+    assert!(post.contains("no answer"), "{post}");
+    assert!(!memory.contains("automatic compaction"), "{memory}");
+}
+
+#[test]
+fn pi_queue_and_ui_progress_cannot_hide_retry_exhaustion() {
+    let mut events = exhausted();
+    events.push(chunk("Starting queued message. (0 remaining)"));
+    events.push(chunk(
+        "Pi editor UI request is not supported in ACP yet; cancelling it.",
+    ));
+    let (post, memory) = drive("pi-acp", events);
+    assert!(post.contains("no answer"), "{post}");
+    assert!(!memory.contains("Starting queued message"), "{memory}");
 }

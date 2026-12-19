@@ -300,21 +300,27 @@ fn recover(
             .map_err(|e| e.to_string())?
             .map(|s| s.parse::<u64>().map_err(|e| e.to_string()))
             .transpose()?;
-        if following.is_none()
-            && moved.is_none()
-            && let Some(after) = background
-        {
-            // Claude may already be answering in this bracket. A cooperative
-            // interrupt here would cut the very reply we need to recover.
-            if observed == Some(SessionStatus::Closed) {
-                publish_saved(chat, &orphan.session, Some(revision))?;
+        if following.is_none() && moved.is_none() && background.is_some() {
+            // A startup banner is also bracketed as a background turn.
+            // Only the bracket AFTER the foreground end is a report.
+            // Check from the start, including across saved pages and
+            // daemon restarts. Nothing here may interrupt a report.
+            let mut check = TurnFold::new();
+            let busy = check_work(agents, &orphan.session, &mut check, HistoryPass::Check)?;
+            if check.seq() != revision || (busy && observed != Some(SessionStatus::Closed)) {
+                return Ok(Adoption::Running);
             }
-            return Ok(Adoption::Done(Some(Follow {
-                after,
-                ordinary: true,
-            })));
+            if let Some(after) = check.background_after() {
+                if observed == Some(SessionStatus::Closed) {
+                    publish_saved(chat, &orphan.session, Some(revision))?;
+                }
+                return Ok(Adoption::Done(Some(Follow {
+                    after,
+                    ordinary: true,
+                })));
+            }
         }
-        if let Some(after) = following.into_iter().chain(moved).chain(background).min() {
+        if let Some(after) = following.into_iter().chain(moved).min() {
             // A closed journal need not contain a final tool exit. There
             // is no foreground left to wait for. Keep the report cursor
             // until its own reader has consumed the durable brackets.
@@ -579,6 +585,7 @@ fn fold_orphan(
                     continue;
                 }
                 resume(fold);
+                fold.observe_background_candidate(event);
                 entries.extend(fold.apply_history(event));
             }
             if fold.seq() <= before {
