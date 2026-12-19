@@ -9,9 +9,13 @@
 // their chunk loads, the slot is held by an empty box of the screen's own class, so the composer
 // sits where the loaded screen leaves it: with no box there it drew at the top of the pane and
 // dropped 406 px when the screen arrived (gallery health agent-pane.history#chats, shift 0.53).
-import { lazy, Suspense, type ComponentProps } from "react";
+import { lazy, Suspense, useState, type ComponentProps } from "react";
 
+import type { AddAccountPanel as AddAccountPanelScreen } from "./AddAccountDialog";
 import type { BackgroundTasksPanel as BackgroundTasksPanelScreen } from "./backgroundTasks/BackgroundTasksPanel";
+import type { CloudStartView as CloudStartViewScreen } from "./CloudStartView";
+import type { ShareDialogHost as ShareDialogHostScreen } from "./share/ShareControl";
+import type { SubagentTray as SubagentTrayScreen } from "./subagents/SubagentTray";
 import type { ContextScreen as ContextScreenScreen } from "./context/ContextScreen";
 import type { HarnessesScreen as HarnessesScreenScreen } from "./harnesses/HarnessesScreen";
 import type { Inspector as InspectorScreen } from "./Inspector";
@@ -38,6 +42,18 @@ const HistoryScreenLoaded = lazy(() =>
 );
 const SandboxRunViewLoaded = lazy(() =>
   import("./SandboxRunView").then((module) => ({ default: module.SandboxRunView })),
+);
+const CloudStartViewLoaded = lazy(() =>
+  import("./CloudStartView").then((module) => ({ default: module.CloudStartView })),
+);
+const ShareDialogHostLoaded = lazy(() =>
+  import("./share/ShareControl").then((module) => ({ default: module.ShareDialogHost })),
+);
+const SubagentTrayLoaded = lazy(() =>
+  import("./subagents/SubagentTray").then((module) => ({ default: module.SubagentTray })),
+);
+const AddAccountPanelLoaded = lazy(() =>
+  import("./AddAccountDialog").then((module) => ({ default: module.AddAccountPanel })),
 );
 
 export function BackgroundTasksPanel(props: ComponentProps<typeof BackgroundTasksPanelScreen>) {
@@ -84,6 +100,43 @@ export function SandboxRunView(props: ComponentProps<typeof SandboxRunViewScreen
   return (
     <Suspense fallback={null}>
       <SandboxRunViewLoaded {...props} />
+    </Suspense>
+  );
+}
+
+export function CloudStartView(props: ComponentProps<typeof CloudStartViewScreen>) {
+  return (
+    <Suspense fallback={null}>
+      <CloudStartViewLoaded {...props} />
+    </Suspense>
+  );
+}
+
+export function ShareDialogHost(props: ComponentProps<typeof ShareDialogHostScreen>) {
+  // Keep the Share dialog chunk unloaded until Share… is opened; once opened, keep it mounted so
+  // post-close copy-link toasts still finish displaying.
+  const [opened, setOpened] = useState(props.open);
+  if (props.open && !opened) setOpened(true);
+  if (!opened) return null;
+  return (
+    <Suspense fallback={null}>
+      <ShareDialogHostLoaded {...props} />
+    </Suspense>
+  );
+}
+
+export function SubagentTray(props: ComponentProps<typeof SubagentTrayScreen>) {
+  return (
+    <Suspense fallback={null}>
+      <SubagentTrayLoaded {...props} />
+    </Suspense>
+  );
+}
+
+export function AddAccountPanel(props: ComponentProps<typeof AddAccountPanelScreen>) {
+  return (
+    <Suspense fallback={null}>
+      <AddAccountPanelLoaded {...props} />
     </Suspense>
   );
 }

@@ -285,3 +285,147 @@ async fn a_daemon_connecting_during_a_capped_end_reads_every_line_and_the_exit()
     wait_dead(lock).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A non-Claude ACP harness (`translator: None`) running an in-process background subagent
+/// (`subagent_spawned`) must not be orphan-killed after its parent turn ends while the daemon is
+/// disconnected, and exits cleanly once the subagent finishes (`subagent_state_update`).
+#[tokio::test]
+async fn a_non_claude_host_with_live_acp_subagent_outlives_wait_until_subagent_ends() {
+    let dir = scratch("orph-acp-sub");
+    let finish = dir.join("finish");
+    let agent = dir.join("agent");
+    write_executable(
+        &agent,
+        "#!/usr/bin/env python3\nimport json, os, sys, threading, time\n\
+         finish = os.environ['FINISH_FILE']\n\
+         def emit(obj): print(json.dumps(obj), flush=True)\n\
+         def finish_later(sid):\n    \
+             while not os.path.exists(finish): time.sleep(0.05)\n    \
+             emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':sid,'update':{'sessionUpdate':'subagent_state_update','subagentSessionId':'s1/bg-1','state':'completed'}}})\n\
+         for line in sys.stdin:\n    \
+             msg = json.loads(line)\n    \
+             m = msg.get('method')\n    \
+             mid = msg.get('id')\n    \
+             if m == 'initialize': emit({'jsonrpc':'2.0','id':mid,'result':{'protocolVersion':1}})\n    \
+             elif m == 'session/new': emit({'jsonrpc':'2.0','id':mid,'result':{'sessionId':'s1'}})\n    \
+             elif m == 'session/prompt':\n        \
+                 emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'s1','update':{'sessionUpdate':'subagent_spawned','subagentSessionId':'s1/bg-1','background':True}}})\n        \
+                 emit({'jsonrpc':'2.0','id':mid,'result':{'stopReason':'end_turn'}})\n        \
+                 threading.Thread(target=finish_later, args=('s1',), daemon=True).start()\n",
+    );
+    let mut launch = orphan_spec(&dir, "s-orph-acp-sub");
+    launch.program = agent.to_string_lossy().into_owned();
+    launch.args.clear();
+    launch.env.push(("FINISH_FILE".into(), finish.to_string_lossy().into_owned()));
+    let record = link::spawn(&launcher(), &launch).await.unwrap();
+    let (owner, _) = connected(&record, 0).await;
+    let mut logged = 0;
+    let sid = started(&owner, &dir, &mut logged).await;
+    request(
+        &owner,
+        3,
+        "session/prompt",
+        json!({"sessionId": sid, "prompt": [{"type": "text", "text": "go"}]}),
+    )
+    .await;
+    read_until(&owner, &mut logged, |e| is_response(e, 3)).await;
+    owner.ack_written(logged, Duration::from_secs(10)).await.unwrap();
+    // Controller disconnects while the parent turn is idle (`open` is empty), but `s1/bg-1` runs.
+    drop(owner);
+    tokio::time::sleep(WAIT * 2 + Duration::from_millis(400)).await;
+    assert!(
+        live(&dir, &record),
+        "non-Claude host killed its harness while a background ACP subagent was still running"
+    );
+    // Finish the subagent, reconnect to ack its completion notification, then disconnect again.
+    std::fs::write(&finish, b"done").unwrap();
+    let (next, _) = connected(&record, logged).await;
+    read_until(&next, &mut logged, |e| format!("{e:?}").contains("subagent_state_update")).await;
+    next.ack_written(logged, Duration::from_secs(10)).await.unwrap();
+    drop(next);
+    assert!(
+        ends_within(&dir, &record, Duration::from_secs(15)).await,
+        "non-Claude host failed to exit after its background ACP subagent completed"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An Antigravity-style ACP harness (`translator: None`) that spawns a background subagent via
+/// `invoke_subagent` (returning a child `conversationId` + `logAbsoluteUri`) must not be
+/// orphan-killed while the child is still running, and reconciles completion from the child's
+/// `transcript.jsonl` once the child finishes so the orphaned host still cleans up.
+#[tokio::test]
+async fn an_antigravity_host_with_live_invoke_subagent_outlives_wait_and_ends_when_transcript_completes()
+ {
+    let dir = scratch("orph-agy-sub");
+    let cid = "7d937ffe-46a3-4a30-a067-e04b3951b29d";
+    let log_dir =
+        dir.join(".gemini/antigravity-cli/brain").join(cid).join(".system_generated/logs");
+    std::fs::create_dir_all(&log_dir).unwrap();
+    let transcript = log_dir.join("transcript.jsonl");
+    std::fs::write(
+        &transcript,
+        "{\"type\":\"SYSTEM_MESSAGE\",\"status\":\"DONE\",\"content\":\"Begin\"}\n\
+         {\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"tool_calls\":[{\"name\":\"read_file\"}]}\n",
+    )
+    .unwrap();
+    let agent = dir.join("agent");
+    write_executable(
+        &agent,
+        "#!/usr/bin/env python3\nimport json, os, sys\n\
+         cid = os.environ['CHILD_CID']\n\
+         uri = 'file://' + os.environ['CHILD_LOG']\n\
+         def emit(obj): print(json.dumps(obj), flush=True)\n\
+         for line in sys.stdin:\n    \
+             msg = json.loads(line)\n    \
+             m = msg.get('method')\n    \
+             mid = msg.get('id')\n    \
+             if m == 'initialize': emit({'jsonrpc':'2.0','id':mid,'result':{'protocolVersion':1}})\n    \
+             elif m == 'session/new': emit({'jsonrpc':'2.0','id':mid,'result':{'sessionId':'s1'}})\n    \
+             elif m == 'session/prompt':\n        \
+                 emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'s1','update':{'sessionUpdate':'tool_call','toolCallId':'call_1','name':'invoke_subagent','status':'in_progress'}}})\n        \
+                 emit({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'s1','update':{'sessionUpdate':'tool_call_update','toolCallId':'call_1','status':'completed','rawOutput':'Created the following subagent:\\n' + json.dumps({'conversationId': cid, 'logAbsoluteUri': uri})}}})\n        \
+                 emit({'jsonrpc':'2.0','id':mid,'result':{'stopReason':'end_turn'}})\n",
+    );
+    let mut launch = orphan_spec(&dir, "s-orph-agy-sub");
+    launch.program = agent.to_string_lossy().into_owned();
+    launch.args.clear();
+    launch.env.push(("HOME".into(), dir.to_string_lossy().into_owned()));
+    launch.env.push(("CHILD_CID".into(), cid.into()));
+    launch.env.push(("CHILD_LOG".into(), transcript.to_string_lossy().into_owned()));
+    let record = link::spawn(&launcher(), &launch).await.unwrap();
+    let (owner, _) = connected(&record, 0).await;
+    let mut logged = 0;
+    let sid = started(&owner, &dir, &mut logged).await;
+    request(
+        &owner,
+        3,
+        "session/prompt",
+        json!({"sessionId": sid, "prompt": [{"type": "text", "text": "spawn"}]}),
+    )
+    .await;
+    read_until(&owner, &mut logged, |e| is_response(e, 3)).await;
+    owner.ack_written(logged, Duration::from_secs(10)).await.unwrap();
+    drop(owner);
+    // While child transcript is still running, the orphaned host must stay alive past its wait.
+    tokio::time::sleep(WAIT * 2 + Duration::from_millis(400)).await;
+    assert!(
+        live(&dir, &record),
+        "Antigravity host killed its harness while an in-process invoke_subagent child was running"
+    );
+    // Once the child writes its final DONE step to transcript.jsonl, the host reconciles and exits.
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new().append(true).open(&transcript).unwrap();
+        writeln!(
+            f,
+            "{{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"content\":\"Finished.\"}}"
+        )
+        .unwrap();
+    }
+    assert!(
+        ends_within(&dir, &record, Duration::from_secs(15)).await,
+        "Antigravity host failed to exit after its child transcript settled DONE"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

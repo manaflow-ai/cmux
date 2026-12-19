@@ -8,6 +8,8 @@ import { JSDOM } from "jsdom";
 import { criticalNewTabCss, prerenderNewTabHtml } from "../scripts/agent-pane/prerenderNewTab.mjs";
 import { splitStrings } from "../scripts/pages/split-strings.mjs";
 import { initNewTabBoot } from "../src/agent-session/acpmux/newtab/boot";
+import type { FolderTrust } from "../src/agent-session/acpmux/folderTrust";
+import { keptTrustText } from "../src/agent-session/acpmux/useFolderTrustAsk";
 import {
   activeNewTabBoot,
   dismissNewTabBoot,
@@ -31,6 +33,8 @@ function makeBootDom(options: {
   parked?: boolean;
   bridge?: "cmuxPage" | "agentSession" | "none";
   hasFocus?: boolean;
+  /** The page's kept trust answers, as its storage holds them when the boot script runs. */
+  keptTrust?: string;
 }) {
   const html = `<!doctype html><html><head><style id="cmux-nt-critical">${criticalNewTabCss()}</style></head><body>${prerenderNewTabHtml()}<main id="root"></main></body></html>`;
   const dom = new JSDOM(html, { url: "http://localhost/" });
@@ -39,6 +43,7 @@ function makeBootDom(options: {
   const posted: unknown[] = [];
 
   if (options.context !== undefined) win.__cmuxNewTabContext = options.context;
+  if (options.keptTrust !== undefined) win.localStorage.setItem("cmux.agentPane.folderTrust.v1", options.keptTrust);
   if (options.parked) win.__cmuxPageParked = true;
   const rawWin = win as Record<string, unknown>;
   if (options.bridge === "cmuxPage") {
@@ -193,6 +198,24 @@ describe("nt-boot.js instant-typing activation & chat-tab isolation", () => {
     }
   });
 
+  // Leo: "on loading agent chats, the center new tab page composer is there for a while until the transcript
+  // properly loads. so you get an invisible text area there, and the focus is also there; the caret blinks in the center."
+  // A document that became a chat and reloads still gets a New Tab context from the host's commit; its boot must
+  // neither show nor take focus.
+  test("a reloaded document that became a chat leaves #nt-boot hidden and unfocused", () => {
+    const { win, doc, posted, flushRaf } = makeBootDom({
+      context: { template: "minimal", inputToken: "tok-chat" },
+      bridge: "cmuxPage",
+    });
+    win.sessionStorage.setItem("__cmuxBecameChat", "1");
+    expect(initNewTabBoot(doc, win)).toBeUndefined();
+    flushRaf();
+    expect(doc.getElementById("nt-boot")?.hidden).toBe(true);
+    expect(doc.documentElement.dataset.ntBootActive).toBeUndefined();
+    expect(doc.activeElement).not.toBe(doc.getElementById("nt-boot-input"));
+    expect(posted).toEqual([]);
+  });
+
   test("cold minimal New Tab reveals #nt-boot, focuses input, and sends early inputReady + boot paint", () => {
     const { win, doc, posted, flushRaf } = makeBootDom({
       context: { template: "minimal", inputToken: "tok-42", placeholder: "Ask anything" },
@@ -213,6 +236,86 @@ describe("nt-boot.js instant-typing activation & chat-tab isolation", () => {
       expect.objectContaining({ t: "call", op: "cmux.agent.newTab.inputReady", params: { token: "tok-42" } }),
       expect.objectContaining({ t: "call", op: "cmux.agent.pane.painted", params: { newTabDrawn: true, boot: true } }),
     ]);
+  });
+
+  // The boot frame's box stands where a page with no trust card has its composer. A page whose kept answer draws
+  // the card puts its composer lower by the card's height: a box drawn first jumped by that much when the page came.
+  test("a folder whose kept answer draws the trust card gets no box and no boot paint, and its field still takes the keys", () => {
+    // As the page writes them: each under the spelling the chat asked with (acpmux answers for the resolved path).
+    const keptTrust = keptTrustText(
+      new Map<string, FolderTrust>([
+        ["/tmp/asked", { cwd: "/private/tmp/asked", level: "unknown" }],
+        ["/tmp/refused", { cwd: "/tmp/refused", level: "untrusted", decided: true }],
+        [
+          "/tmp/own",
+          { cwd: "/tmp/own", level: "trusted", decided: false, harnesses: { claude: "trusted", codex: "unknown" } },
+        ],
+      ]),
+    );
+    for (const cwd of ["/tmp/asked", "/tmp/refused", "/tmp/own"]) {
+      const { win, doc, posted, flushRaf } = makeBootDom({
+        context: { template: "minimal", inputToken: "tok-7", cwd: "/tmp/trusted", start: { cwd } },
+        bridge: "cmuxPage",
+        hasFocus: true,
+        keptTrust,
+      });
+      const handle = initNewTabBoot(doc, win)!;
+      expect(handle).toBeDefined();
+      const section = doc.getElementById("nt-boot")!;
+      expect(section.hidden).toBe(false);
+      expect(section.dataset.bare).toBe("1");
+      expect(section.querySelector(".nt-above .acpmux-composer-strip")?.childElementCount).toBe(0);
+      expect(doc.activeElement).toBe(handle.input);
+      expect(handle.inputReadyToken).toBe("tok-7");
+
+      flushRaf();
+      expect(handle.bootPainted).toBe(false);
+      expect(posted).toEqual([
+        expect.objectContaining({ t: "call", op: "cmux.agent.newTab.inputReady", params: { token: "tok-7" } }),
+      ]);
+
+      handle.input.value = "ls";
+      handle.input.dispatchEvent(new win.Event("input"));
+      expect(handle.consume()).toMatchObject({ value: "ls", touched: true, focused: true });
+    }
+    expect(criticalNewTabCss()).toContain("#nt-boot[data-bare] .nt-box{opacity:0}");
+  });
+
+  test("a trusted folder, a folder with no kept answer, and a page with no start folder keep the box and the boot paint", () => {
+    const keptTrust = keptTrustText(
+      new Map<string, FolderTrust>([
+        ["/tmp/trusted", { cwd: "/tmp/trusted", level: "trusted", decided: true }],
+        ["/tmp/asked", { cwd: "/tmp/asked", level: "unknown" }],
+      ]),
+    );
+    // The folder asked about is the one the page's new chat starts in (`start.cwd`), not the tab's own (`cwd`).
+    for (const context of [
+      { template: "minimal", start: { cwd: "/tmp/trusted" } },
+      { template: "minimal", start: { cwd: "/tmp/never-read" } },
+      { template: "minimal", cwd: "/tmp/asked", start: { chooseFolder: true } },
+      { template: "minimal", cwd: "/tmp/asked" },
+    ]) {
+      const { win, doc, posted, flushRaf } = makeBootDom({ context, bridge: "cmuxPage", hasFocus: true, keptTrust });
+      const handle = initNewTabBoot(doc, win)!;
+      expect(doc.getElementById("nt-boot")!.dataset.bare).toBeUndefined();
+      flushRaf();
+      expect(handle.bootPainted).toBe(true);
+      expect(posted).toEqual([
+        expect.objectContaining({
+          t: "call",
+          op: "cmux.agent.pane.painted",
+          params: { newTabDrawn: true, boot: true },
+        }),
+      ]);
+    }
+    // Kept answers that cannot be read ask for nothing: the frame is as it was.
+    const { win, doc } = makeBootDom({
+      context: { template: "minimal", start: { cwd: "/tmp/asked" } },
+      bridge: "cmuxPage",
+      keptTrust: "{not json",
+    });
+    initNewTabBoot(doc, win);
+    expect(doc.getElementById("nt-boot")!.dataset.bare).toBeUndefined();
   });
 
   test("legacy agentSession bridge receives early inputReady + boot paint", () => {
@@ -453,5 +556,154 @@ describe("atomic zero-loss hydration & IME-safe handoff", () => {
     markDocumentBecameChat(win);
     expect(win.sessionStorage.getItem("__cmuxBecameChat")).toBe("1");
     expect(win.sessionStorage.getItem("__cmuxInitNT")).toBeNull();
+  });
+});
+
+describe("themed, already-known prerendered New Tab boot (no unthemed blank composer flash)", () => {
+  test("criticalNewTabCss never clobbers pane.css .nt-box with high-specificity unthemed light-dark(#fafafa,#1f1f1f)", () => {
+    const css = criticalNewTabCss();
+    // Must not use high-specificity `#nt-boot .nt-box` with hardcoded unthemed `#fafafa`/`#1f1f1f` background.
+    expect(css).not.toContain("#nt-boot .nt-box{");
+    expect(css).toContain(":where(#nt-boot .nt-box)");
+    // Fallback surface derives from WebTheme document-start tokens (`--cmux-surface-solid`, `--cmux-text`).
+    expect(css).toContain("--cmux-surface-solid");
+    expect(css).toContain("data-cmux-see-through");
+
+    const composerStates = fs.readFileSync(
+      path.resolve(import.meta.dir, "../src/agent-session/acpmux/composerStates.css"),
+      "utf8",
+    );
+    expect(composerStates).toContain("#nt-boot");
+  });
+
+  test("boot ignores a retired harness catalog and falls back to the cached label", () => {
+    const { win, doc } = makeBootDom({ context: { template: "minimal", lastAgent: "claude" } });
+    win.localStorage.setItem(
+      "cmux.acpmux.harnessCatalog.v1",
+      JSON.stringify({ catalog: [{ id: "claude", name: "Retired label", models: [] }], at: Date.now() }),
+    );
+    win.localStorage.setItem(
+      "cmux.acpmux.newTabBootChrome.v1",
+      JSON.stringify({ harnessLabels: { claude: "Claude Code" } }),
+    );
+
+    initNewTabBoot(doc, win);
+    const foot = doc.querySelector("#nt-boot .nt-foot");
+    expect(foot?.textContent).toContain("Claude Code");
+    expect(foot?.textContent).not.toContain("Retired label");
+  });
+
+  test("initNewTabBoot synchronously populates placeholder, folder/machine chips, + button, model chip, and send button from known context", () => {
+    const { win, doc } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        home: "/Users/dev",
+        host: "dev-mac",
+        start: { cwd: "/Users/dev/Projects/cmux" },
+        lastAgent: "claude",
+        lastPicks: {
+          global: { harness: "claude", model: "claude-opus-4-6" },
+          folders: [],
+        },
+      },
+    });
+    win.localStorage.setItem(
+      "cmux.acpmux.harnessCatalog.v2",
+      JSON.stringify({
+        catalog: [
+          {
+            id: "claude",
+            name: "Claude Code",
+            family: "claude",
+            models: [{ id: "claude-opus-4-6", name: "Claude Opus 4.6", shortName: "Opus 4.6" }],
+          },
+        ],
+        at: Date.now(),
+      }),
+    );
+
+    win.localStorage.setItem(
+      "cmux.acpmux.startModes.v1",
+      JSON.stringify({ "claude\u0000/Users/dev/Projects/cmux": { modeId: "default", name: "Ask permissions" } }),
+    );
+    win.localStorage.setItem("cmux.acpmux.lastChips", JSON.stringify({ claude: { effort: "High" } }));
+
+    const handle = initNewTabBoot(doc, win);
+    expect(handle).toBeDefined();
+
+    const input = doc.getElementById("nt-boot-input") as HTMLTextAreaElement;
+    expect(input.placeholder.length).toBeGreaterThan(0);
+
+    const strip = doc.querySelector("#nt-boot .nt-above .acpmux-composer-strip");
+    expect(strip?.textContent).toContain("cmux");
+    expect(strip?.textContent).toContain("dev-mac");
+
+    const foot = doc.querySelector("#nt-boot .nt-foot");
+    expect(foot?.textContent).toContain("Ask permissions");
+    expect(foot?.textContent).toContain("Opus 4.6");
+    expect(foot?.textContent).toContain("High");
+
+    const plus = doc.querySelector("#nt-boot [data-nt-boot-plus]");
+    expect(plus).not.toBeNull();
+
+    const sendBtn = doc.querySelector("#nt-boot [data-nt-boot-send]") as HTMLButtonElement | null;
+    expect(sendBtn).not.toBeNull();
+    expect(sendBtn!.classList.contains("acpmux-send-ready")).toBe(false);
+
+    // Typing activates the send button and clicking it queues a pendingSubmit.
+    input.value = "hello world";
+    input.dispatchEvent(new win.Event("input", { bubbles: true }));
+    expect(sendBtn!.classList.contains("acpmux-send-ready")).toBe(true);
+    sendBtn!.click();
+    expect(handle!.pendingSubmit).toEqual({ cmd: false, alt: false });
+  });
+
+  test("initNewTabBoot renders Cloud machine label and cloud:<harness> effort when ctx.startAs.place is cloud", () => {
+    const { win, doc } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        host: "dev-mac",
+        start: { noProject: true },
+        startAs: { harness: "claude", model: "claude-opus-4-6", place: "cloud" },
+      },
+    });
+    win.localStorage.setItem(
+      "cmux.acpmux.harnessCatalog.v2",
+      JSON.stringify({
+        catalog: [
+          {
+            id: "claude",
+            name: "Claude Code",
+            family: "claude",
+            models: [{ id: "claude-opus-4-6", name: "Claude Opus 4.6", shortName: "Opus 4.6" }],
+          },
+        ],
+        at: Date.now(),
+      }),
+    );
+    win.localStorage.setItem(
+      "cmux.acpmux.lastChips",
+      JSON.stringify({ claude: { effort: "Medium" }, "cloud:claude": { effort: "Max" } }),
+    );
+    win.localStorage.setItem(
+      "cmux.acpmux.startModes.v1",
+      JSON.stringify({ "claude\u0000": { modeId: "default", name: "Ask permissions" } }),
+    );
+
+    const handle = initNewTabBoot(doc, win);
+    expect(handle).toBeDefined();
+
+    const strip = doc.querySelector("#nt-boot .nt-above .acpmux-composer-strip");
+    expect(strip?.textContent).toContain("No folder");
+    expect(strip?.textContent).toContain("Cloud");
+    expect(strip?.textContent).not.toContain("dev-mac");
+
+    const foot = doc.querySelector("#nt-boot .nt-foot");
+    expect(foot?.textContent).toContain("Opus 4.6");
+    expect(foot?.textContent).toContain("Max");
+    expect(foot?.textContent).not.toContain("Medium");
+    expect(foot?.textContent).not.toContain("Ask permissions");
   });
 });

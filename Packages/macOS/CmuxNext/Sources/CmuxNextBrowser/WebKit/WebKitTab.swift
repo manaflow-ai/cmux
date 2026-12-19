@@ -16,7 +16,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     public let engineKind: BrowserEngineKind = .webkit
     public let presentation: BrowserPresentation = .inView
 
-    public var state: BrowserTabState { machine.state }
+    public var state: BrowserTabState { machine.state }; public var loadProgress: Double { machine.loadProgress }
     public private(set) var favicon: NSImage?
     public private(set) var pendingPrompts: [BrowserPrompt] = []
 
@@ -39,7 +39,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     /// The agent session that last drove this page (``noteAgentSession(_:)``).
     @ObservationIgnored public internal(set) var agentSessionID: String?
 
-    private var machine = BrowserTabStateMachine()
+    @ObservationIgnored private let machine = ObservableBrowserTabState()
     @ObservationIgnored private(set) weak var engine: WebKitEngine?
     /// Permission use and certificate failures of the current document (Page Info).
     @ObservationIgnored public let pageInfoActivity = PageInfoActivity()
@@ -88,8 +88,8 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     @ObservationIgnored var pageBackdropARGB: UInt32?
     /// The website's top chrome/theme color, 0xAARRGGBB, observable by `BrowserChromeView` so the omnibar matches the page.
     public internal(set) var pageChromeARGB: UInt32?
-    /// True once the current committed document has been sampled with a laid-out viewport (width >= 60).
-    @ObservationIgnored var pageChromeSampledWhileVisible = false
+    /// Per-tab origin and visibility state for live website header sampling (`PageChromeSamplingState`).
+    @ObservationIgnored var pageChromeSampling = PageChromeSamplingState()
     @ObservationIgnored var pageBackdropDocument = 0
     /// The last read found no background of the document's own and a dark color scheme: WebKit paints its dark canvas.
     @ObservationIgnored var pageCanvasDark = false
@@ -214,7 +214,7 @@ public final class WebKitTab: NSObject, BrowserTab, BrowserAgentFileChoosing, Br
     public func setContentVisible(_ visible: Bool) {
         if visible {
             reloadOwedAfterExit()
-            if !isClosed, !PageBackground.isBlank(webView.url), !pageChromeSampledWhileVisible {
+            if !isClosed, !PageBackground.isBlank(webView.url), !pageChromeSampling.sampledWhileVisible {
                 samplePageBackdrop()
             }
         }

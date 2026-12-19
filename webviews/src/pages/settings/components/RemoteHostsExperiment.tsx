@@ -7,6 +7,10 @@ import { useRowState, useStore } from "../context";
 import { SETTINGS_SENTENCES } from "../ops";
 import { t } from "../strings";
 
+function isActionRefused(value: unknown): boolean {
+  return typeof value === "object" && value !== null && "ran" in value && value.ran === false;
+}
+
 export function RemoteHostsExperiment() {
   const store = useStore();
   const { value, connected, readable } = useRowState("labs.previewFeatures");
@@ -20,12 +24,7 @@ export function RemoteHostsExperiment() {
     try {
       const reply = await store.runAction("remote.newGroup");
       if (!reply.ok) setError(userMessage(reply.error, SETTINGS_SENTENCES));
-      else if (
-        typeof reply.value === "object" &&
-        reply.value !== null &&
-        "ran" in reply.value &&
-        reply.value.ran === false
-      ) {
+      else if (isActionRefused(reply.value)) {
         setError(userMessage({ code: "cmux.app.action_refused" }));
       }
     } catch (cause) {

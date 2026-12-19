@@ -38,6 +38,7 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
         let name: String
         let auth: String
         let offersSignIn: Bool
+        let problem: String? // Why acpmux could not check it (a failed `--version`): its status; absent when none.
         let icon: Image?
         /// An agent cmux can install that is not on this Mac; nil (absent) for an installed one.
         let install: Install?
@@ -48,18 +49,17 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
             try c.encode(name, forKey: .name)
             try c.encode(auth, forKey: .auth)
             try c.encode(offersSignIn, forKey: .offersSignIn)
+            try c.encodeIfPresent(problem, forKey: .problem)
             try c.encodeNullable(icon, forKey: .icon)
             try c.encodeIfPresent(install, forKey: .install)
         }
 
-        private enum Keys: String, CodingKey { case id, name, auth, offersSignIn, icon, install }
+        private enum Keys: String, CodingKey { case id, name, auth, offersSignIn, problem, icon, install }
     }
 
     /// A missing agent's Install: at rest (`idle`), running, or what went wrong, with the vendor's page.
     struct Install: Encodable, Equatable {
-        let state: String
-        let message: String?
-        let vendorURL: String?
+        let state: String, message: String?, vendorURL: String?
 
         func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: Keys.self)
@@ -170,6 +170,7 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
         let passwordsSkipped: Int
         let passwordsConflicts: Int
         let passwordsNotRead: Bool
+        let cookiesNotRead: Bool
         let someFailed: Bool
     }
 
@@ -385,9 +386,9 @@ extension OnboardingPageState {
     }
 
     @MainActor
-    static func makeItYours(_ model: MakeItYoursStepModel) -> MakeItYours {
+    static func makeItYours(_ model: MakeItYoursStepModel, selectedWorkStyle: WorkStyle? = nil) -> MakeItYours {
         let choices = model.choices
-        return MakeItYours(workStyle: choices.workStyle.rawValue, density: choices.density,
+        return MakeItYours(workStyle: (selectedWorkStyle ?? choices.workStyle).rawValue, density: choices.density,
                            densities: model.densities.map { Density(id: $0.id, name: $0.name) },
                            background: choices.background,
                            backgrounds: model.backgrounds.map { Background(id: $0.id, name: $0.name, preview: $0.preview.map { Image(src: $0, template: false) }) },
@@ -423,48 +424,30 @@ extension OnboardingPageState {
     }
 
     @MainActor
-    private static func agents(_ model: AgentsStepModel, _ images: OnboardingPageImages) -> Agents {
-        let installed = model.agents.map { agent in
-            AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: agent.offersSignIn,
-                     icon: images.agent(agent, source: model.source), install: nil)
-        }
-        let installable = model.installable.map { agent in
-            AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: false,
-                     icon: images.agent(agent, source: model.source), install: install(model.installs[agent.id], page: agent.installPage))
-        }
-        return Agents(rows: installed + installable, loaded: model.loaded, signingIn: model.signingIn, signInFailed: model.signInFailed)
-    }
-
-    nonisolated static func install(_ install: AgentsStepModel.Install?, page: URL?) -> Install {
-        switch install {
-        case nil: Install(state: "idle", message: nil, vendorURL: page?.absoluteString)
-        case .installing: Install(state: "installing", message: nil, vendorURL: page?.absoluteString)
-        case .failed(let message): Install(state: "failed", message: message, vendorURL: page?.absoluteString)
-        }
-    }
-
-    @MainActor
-    static func importer(_ model: ImportStepModel, _ images: OnboardingPageImages, installedBrowsersOnly: Bool = false) -> Importer {
+    static func importer(_ model: ImportStepModel, _ images: OnboardingPageImages) -> Importer {
         let apps = Dictionary(model.sources.map { ($0.browser, $0.appURL) }, uniquingKeysWith: { first, _ in first })
         let blocked = Set(model.sources.filter(\.needsFullDiskAccess).map(\.browser))
         let resolvedAppURL: (ImportBrowser) -> URL? = { browser in
             images.installedBrowserURL(browser, appURL: apps[browser] ?? nil)
         }
-        let includeBrowser: (ImportBrowser) -> Bool = { browser in
-            guard installedBrowsersOnly else { return true }
-            return browser.listsForBookmarks && !browser.isFoundOnDisk && resolvedAppURL(browser) != nil
+        let profiles = model.profiles
+        let namesByBrowser = Dictionary(grouping: profiles, by: \.browser).mapValues { profiles in
+            Dictionary(grouping: profiles) { $0.displayName.trimmingCharacters(in: .whitespacesAndNewlines) }
         }
-        var rows: [ImportRow] = model.profiles.filter { includeBrowser($0.browser) }.map { profile in
+        var rows: [ImportRow] = profiles.map { profile in
             let showsProfile = !(profile.directoryName.isEmpty || profile.browser.family == .safari || profile.browser.family.isPrivateStore)
+            let name = profile.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sharedName = (namesByBrowser[profile.browser]?[name]?.count ?? 0) > 1
+            let profileName = name.isEmpty ? profile.directoryName : sharedName ? "\(name) (\(profile.directoryName))" : name
             return ImportRow(kind: "profile", id: profile.id, browserName: profile.browser.displayName,
-                             profileName: showsProfile ? profile.displayName : nil,
+                             profileName: showsProfile ? profileName : nil,
                              icon: images.browser(profile.browser, appURL: resolvedAppURL(profile.browser)),
                              avatar: profile.avatar.flatMap(images.avatar),
                              needsFullDiskAccess: blocked.contains(profile.browser) || profile.needsFullDiskAccess,
                              checked: model.isSelected(profile), state: rowState(model.rowState(profile)),
                              target: model.target(profile))
         }
-        rows += model.awaitingAccess.filter(includeBrowser).map { browser in
+        rows += model.awaitingAccess.map { browser in
             ImportRow(kind: "awaiting", browser: browser.rawValue, browserName: browser.displayName,
                       icon: images.browser(browser, appURL: resolvedAppURL(browser)))
         }
@@ -511,6 +494,7 @@ extension OnboardingPageState {
                        passwordsSkipped: passwords.reduce(0) { $0 + $1.notImportedOtherThanConflicts },
                        passwordsConflicts: passwords.reduce(0) { $0 + $1.conflicts },
                        passwordsNotRead: summary.batches.contains { $0.passwordError != nil },
+                       cookiesNotRead: summary.batches.contains { $0.cookieError != nil },
                        someFailed: !summary.failures.isEmpty)
     }
 
@@ -538,7 +522,7 @@ extension OnboardingPageState {
     }
 
     @MainActor
-    private static func computerUse(_ model: ComputerUseStepModel, _ images: OnboardingPageImages) -> ComputerUse {
+    static func computerUse(_ model: ComputerUseStepModel, _ images: OnboardingPageImages) -> ComputerUse {
         ComputerUse(helperIcon: images.helper(model.helperAppURL),
                     rows: ComputerUsePermissionPane.allCases.map { pane in
                         GrantRow(pane: pane.rawValue, control: control(pane, model), icon: images.grant(pane))

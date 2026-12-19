@@ -97,7 +97,7 @@ type Call = { method: string; params: Record<string, unknown> };
 
 /// This Mac's acpmux: Claude Code and Codex only. Gemini CLI and OpenCode are not installed.
 async function installedCatalog(extra: Snapshot["catalog"] = []): Promise<Snapshot["catalog"]> {
-  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/bundledModelCatalog");
   return [
     ...BUNDLED_MODEL_CATALOG.harnesses
       .filter((harness) => harness.id === "claude" || harness.id === "codex")

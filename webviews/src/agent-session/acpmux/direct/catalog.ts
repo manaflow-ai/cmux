@@ -1,4 +1,4 @@
-import { isModelRouterKind } from "../routerKinds";
+import { isPickerHarness } from "../routerKinds";
 import type { AcpmuxSnapshot, StartSource } from "../model";
 import { agentName } from "../agents";
 import { parseHarnessIconSpec, rememberHarnessIcons } from "../../shared/harnessIcons";
@@ -52,6 +52,19 @@ export function catalogModel(model: any): AcpmuxSnapshot["catalog"][number]["mod
   if (Array.isArray(model?.efforts))
     entry.efforts = model.efforts.filter((value: unknown) => typeof value === "string");
   if (typeof model?.fast === "boolean") entry.fast = model.fast;
+  if (model?.isDefault === true) entry.isDefault = true;
+  if (Array.isArray(model?.serviceTiers)) {
+    entry.serviceTiers = [];
+    for (const tier of model.serviceTiers) {
+      if (typeof tier === "string" && tier.trim()) entry.serviceTiers.push(tier);
+      else if (typeof tier?.id === "string" && tier.id.trim())
+        entry.serviceTiers.push({
+          id: tier.id,
+          ...(typeof tier.name === "string" ? { name: tier.name } : {}),
+          ...(typeof tier.description === "string" ? { description: tier.description } : {}),
+        });
+    }
+  }
   if (Number.isInteger(model?.contextWindow) && model.contextWindow > 0) entry.contextWindow = model.contextWindow;
   return entry;
 }
@@ -72,13 +85,15 @@ function harnessStart(value: unknown): AcpmuxSnapshot["catalog"][number]["start"
   if (!value || typeof value !== "object") return undefined;
   const { model, effort, modelSource, effortSource, newTab, effortUnfit } = value as Record<string, unknown>;
   const source = (raw: unknown) =>
-    raw === "saved" || raw === "profile" || raw === "catalog" ? (raw as StartSource) : undefined;
+    raw === "saved" || raw === "profile" || raw === "harness" || raw === "catalog" ? (raw as StartSource) : undefined;
   const own = newTab && typeof newTab === "object" ? (newTab as Record<string, unknown>) : undefined;
   const start = {
     ...(own
       ? {
           newTab: {
             ...(typeof own.model === "string" && own.model ? { model: own.model } : {}),
+            ...(typeof own.effort === "string" && own.effort ? { effort: own.effort } : {}),
+            ...(unfitEffort(own.effortUnfit) ? { effortUnfit: unfitEffort(own.effortUnfit)! } : {}),
             ...(source(own.modelSource) ? { modelSource: source(own.modelSource) } : {}),
           },
         }
@@ -138,9 +153,7 @@ function catalogEntry(harness: any): AcpmuxSnapshot["catalog"][number] {
     // Terminals and model routers are not chat harness choices. A real launcher can still have
     // a cmux-prefixed ID: only the declared kind determines whether it belongs in the picker.
     // acpmux's `pickerHidden`: the cmux model router profile, Claude's automatic fallback.
-    ...(harness.kind === "terminal" || isModelRouterKind(harness.kind) || harness.pickerHidden === true
-      ? { pickable: false }
-      : {}),
+    ...(isPickerHarness(harness) ? {} : { pickable: false }),
     ...(harnessStart(harness.start) ? { start: harnessStart(harness.start) } : {}),
     // Its chats report no permission modes (`reported`): a new chat on it draws no Mode chip.
     ...(reportsNoModes(harness.reported) ? { modeless: true as const } : {}),
@@ -154,6 +167,13 @@ function catalogEntry(harness: any): AcpmuxSnapshot["catalog"][number] {
     // failed model probe (`probeError`).
     ...(harnessRefusal(harness) ? { unavailable: harnessRefusal(harness) } : {}),
     ...(!harness.unavailable && harnessRefusal(harness) ? { probeFailed: true } : {}),
+    ...(harness.probeChecking === true && !harnessRefusal(harness) && harness.probeSignIn !== true
+      ? { checking: true as const }
+      : {}),
+    ...(harness.probeErrorConfirmed === true && harnessRefusal(harness) ? { refusalConfirmed: true as const } : {}),
+    // acpmux read its probe's refusal as the agent's own sign-in (`probeSignIn`); a launcher's
+    // refusal (`unavailable`) is never one.
+    ...(!harness.unavailable && harness.probeSignIn === true ? { signInRefusal: true as const } : {}),
   };
 }
 

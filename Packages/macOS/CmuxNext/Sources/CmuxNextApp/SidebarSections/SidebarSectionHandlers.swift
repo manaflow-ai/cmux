@@ -50,24 +50,17 @@ enum SidebarSectionHandlers {
         let services = context.services
         let sidebarDoc = services.sidebarDoc
         ChiefSidebar.shared.bind(into: registry, host: chiefHost(services))
-        // Agent chats on other machines are not sidebar rows (Lawrence 2026-10-26): only the Labs Hosts section
-        // (`labs.hostsSidebar`, off by default) binds `RemoteMachinesSidebar`, per window, never in the document.
         SettingsAppFeatures.sidebarItems = storeItems(chief: SettingsAppFeatures.sidebarItems, document: { layout.document }, registry: registry)
-        // Item adds and removes are undo steps (P4) through the one pin path,
-        // named as the menu showed them.
+        // Name each undo step after the menu item that triggered it.
         func bind(_ id: ActionID, undoable: Bool = false, unavailable: @escaping @MainActor () -> String? = { nil },
                   _ run: @escaping @MainActor (ActionInvocation, SidebarLayoutDocument) throws -> SidebarLayoutOp?) {
-            // With the sidebar document every band edit is a document op (SidebarDocument.sendLayout), never an
-            // edit of the older layout owner: that owner would confirm a change the document never sees.
+            // The document owns band edits while active. The legacy layout cannot confirm them.
             registry.bind(id, unavailable: { sidebarDoc.isActive ? unavailable() : layout.unavailableReason ?? unavailable() },
                           invoke: { [weak registry] invocation in
                 do {
                     guard let op = try run(invocation, layout.document) else { return }
                     let title = registry?.action(for: id)?.targetTitle?(invocation) ?? registry?.descriptor(for: id)?.title ?? ""
-                    // Every user's band edit is one undo step with the document (its inverse comes back from the daemon).
-                    if try sidebarDoc.sendLayout([op], over: layout.document, title: title, undoable: invocation.origin == .user) {
-                        return
-                    }
+                    if try sidebarDoc.sendLayout([op], over: layout.document, title: title, undoable: invocation.origin == .user) { return }
                     guard undoable, registry != nil else { return try layout.send(op) }
                     try PinCommands(context: context).sendLayout(op, title: title, origin: invocation.origin)
                 } catch {
@@ -75,13 +68,19 @@ enum SidebarSectionHandlers {
                 }
             })
         }
-        let home = SidebarLayoutDocument.homeRef
-        bind("sidebar.home.add", undoable: true, unavailable: { layout.document.firstItem(with: home) == nil ? nil : SidebarSectionStrings.homeAlreadyShown }) { _, doc in
-            SidebarLayoutPlanner.add(home, in: doc)
+        // Include built-in Chief and older Home rows. Remove them together in one undo step.
+        let anchors = SidebarTransientItem.chiefAnchors
+        let chiefShown = { anchors.contains { layout.document.firstItem(with: $0) != nil } }
+        bind("sidebar.home.add", undoable: true, unavailable: { chiefShown() ? SidebarSectionStrings.homeAlreadyShown : nil }) { _, doc in
+            SidebarLayoutPlanner.add(SidebarLayoutDocument.homeRef, in: doc)
         }
-        bind("sidebar.home.remove", undoable: true, unavailable: { layout.document.firstItem(with: home) != nil ? nil : SidebarSectionStrings.homeNotShown }) { _, doc in
-            SidebarLayoutPlanner.remove(home, in: doc)
+        bind("sidebar.home.remove", unavailable: { chiefShown() ? nil : SidebarSectionStrings.homeNotShown }) { [weak registry] invocation, doc in
+            let ops = anchors.compactMap { SidebarLayoutPlanner.remove($0, in: doc) }
+            let title = registry?.descriptor(for: "sidebar.home.remove")?.title ?? ""
+            try PinCommands(context: context).sendLayout(ops, title: title, origin: invocation.origin)
+            return nil
         }
+        ActionTargetVisibility.showOne("sidebar.home.remove", else: "sidebar.home.add", in: registry) { _ in chiefShown() }
         bind("sidebar.item.add", undoable: true) { invocation, doc in
             guard let name = invocation["item"]?.stringValue?.trimmingCharacters(in: .whitespaces) else {
                 throw ActionFailure(message: SidebarSectionStrings.noSuchItem)
@@ -195,8 +194,8 @@ enum SidebarSectionHandlers {
         }
         bind("sidebar.item.toggleLabel") { invocation, doc in
             let item = try SidebarSectionResolve.item(invocation.target, in: doc, document: sidebarDoc.store)
-            // Labels can be hidden only on a line (inline arrangement).
-            guard let (s, _) = doc.locate(item.id), doc.sections[s].arrangement.layout == .inline else {
+            // A row (list) draws its icon alone, a line (inline) an icon button (Rust `list_row`; Leo 2026-12-10: "hide label doesnt do anything").
+            guard let (s, _) = doc.locate(item.id), [.list, .inline].contains(doc.sections[s].arrangement.layout) else {
                 throw ActionFailure(message: SidebarSectionStrings.labelsOnlyOnALine)
             }
             return .itemUpdate(item.id, showsLabel: !item.showsLabel)

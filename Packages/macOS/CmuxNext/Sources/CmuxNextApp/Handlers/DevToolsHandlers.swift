@@ -4,6 +4,7 @@ import CmuxNextBrowser
 import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextPages
+import CmuxNextSettings
 import WebKit
 
 /// The palette's Developer Tools set (`devtools.*`, plans/cmux-next/web-devtools.md)
@@ -53,6 +54,9 @@ enum DevToolsHandlers {
     }
 
     private static func reason(_ command: WebDevToolsCommand, _ context: AppActionContext) -> String? {
+        if ChromeBrowserPolicy.developerToolsDisabled(context.services.settings?.managedPolicy ?? [:]) {
+            return "Developer tools are disabled by your organization."
+        }
         guard let target = targets(context).target(in: context.services.windows.active) else {
             return WebDevToolsLimit.noWebView.message
         }
@@ -68,6 +72,9 @@ enum DevToolsHandlers {
 
     static func run(_ command: WebDevToolsCommand, on target: WebInspectorTarget, _ invocation: ActionInvocation,
                     _ context: AppActionContext) throws {
+        guard !ChromeBrowserPolicy.developerToolsDisabled(context.services.settings?.managedPolicy ?? [:]) else {
+            throw ActionFailure(message: "Developer tools are disabled by your organization.")
+        }
         if let limit = target.support(for: command).limit { throw ActionFailure(message: limit.message) }
         if let chromium = target.chromiumTab { return runChromium(command, on: chromium, context) }
         guard let webView = target.webKitView else { throw ActionFailure(message: WebDevToolsLimit.chromiumOnly.message) }
@@ -84,7 +91,7 @@ enum DevToolsHandlers {
         case .captureScreenshot: BrowserHandlers.copyScreenshot(context) { try await tab.snapshot() }
         case .captureFullPageScreenshot: BrowserHandlers.copyScreenshot(context) { try await tab.fullPageSnapshot() }
         case .viewPageSource:
-            guard let url = tab.state.url, let source = URL(string: "view-source:\(url.absoluteString)") else { return }
+            guard let url = tab.state.url, let source = BrowserViewSource.url(for: url) else { return }
             context.services.cache.pageRequests.browserTab(tab, didRequest: .openURL(source, .foregroundTab))
         default:
             if let panel = command.panel { return tab.performDevTools(.panel(panel)) }

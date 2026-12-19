@@ -149,6 +149,13 @@ else
     trap 'rm -f "$log"; rm -rf -- "$derived_data"' EXIT
   fi
 fi
+compile_command=("$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" --)
+compile_cache_adapter="$repo_root/scripts/ci/lib/compile-output-cache.sh"
+if [[ -f "$compile_cache_adapter" ]]; then
+  # shellcheck source=scripts/ci/lib/compile-output-cache.sh
+  source "$compile_cache_adapter"
+  compile_command=(cmux_compile_cache_run next-pr "$repo_root" "$derived_data/Build/Products/$configuration" . -- "${compile_command[@]}")
+fi
 build_attempt=0
 extra_settings=()
 while IFS= read -r setting; do
@@ -180,7 +187,7 @@ build() {
   if [[ -n "$metrics_dir" ]]; then
     log="$metrics_dir/xcodebuild-attempt-${build_attempt}.log"
   fi
-  "$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" -- \
+  "${compile_command[@]}" \
     xcodebuild -skipPackagePluginValidation -scheme CmuxNextApp -configuration "$configuration" \
     -destination 'generic/platform=macOS' \
     -derivedDataPath "$derived_data" \
@@ -213,6 +220,7 @@ if (( kept_path )); then
   }
   [[ "${xcode_binary_module_guard_offline:-0}" != 1 ]] || package_update_args=(-skipPackageUpdates)
 fi
+cmux_next_record_build_start "$derived_data" 0 || echo "warning: could not record build start" >&2
 status=0
 build || status=$?
 if (( status && ${#extra_settings[@]} )); then
@@ -233,7 +241,7 @@ if (( status && kept_path )) && "$repo_root/scripts/cmux-next/stale-pcm-retry-ne
 fi
 if [[ -n "${CMUX_BUILD_METRICS_OUTPUT:-}" ]]; then
   cp -f "$log" "$derived_data/cmux-next-build.log" 2>/dev/null || true
-  metrics_args=(--output "$CMUX_BUILD_METRICS_OUTPUT" --compile-seconds "$SECONDS")
+  metrics_args=(--output "$CMUX_BUILD_METRICS_OUTPUT" --compile-seconds "$SECONDS" --build-log "$log")
   metrics_args+=(--compile-outcome "$([[ "$status" == 0 ]] && echo success || echo failure)")
   [[ -n "${CMUX_BUILD_METRICS_SUMMARY:-}" ]] && metrics_args+=(--summary "$CMUX_BUILD_METRICS_SUMMARY")
   python3 "$repo_root/scripts/ci/build_metrics.py" "$derived_data" "${metrics_args[@]}" \

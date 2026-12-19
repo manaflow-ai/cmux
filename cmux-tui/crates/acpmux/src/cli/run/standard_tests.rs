@@ -16,6 +16,9 @@ fn only_a_plain_agent_start_here_asks_to_be_placed() {
     use super::asks_place_redirect as asks;
     assert!(asks(None, false, false, false, false, false));
     assert!(!asks(Some("far"), false, false, false, false, false), "a machine named");
+    // 2026-12-17: lane-place's `acpmux new --machine local` on a full lane host was still
+    // moved to a peer (an owner-only Mac), so its readback on the host found nothing.
+    assert!(!asks(Some("local"), false, false, false, false, false), "--machine local");
     assert!(!asks(None, true, false, false, false, false), "already placed (--machine auto)");
     assert!(!asks(None, false, true, false, false, false), "a person at a terminal");
     assert!(!asks(None, false, false, true, false, false), "a folder or worktree named");
@@ -35,7 +38,7 @@ fn an_answer_runs_where_it_says_and_an_old_one_here() {
     let placed = json!({"sessionId": "s1", "peer": "far", "_meta": {"acpmux": {
         "placedOn": "far", "placement": {"version": 1, "reason": "over-cap"}}}});
     assert_eq!(super::placed_on(&placed).as_deref(), Some("far"));
-    assert_eq!(crate::cli::resolve::routed_id(&placed).unwrap(), "far/s1");
+    assert_eq!(crate::resolve::routed_id(&placed).unwrap(), "far/s1");
 }
 
 #[test]

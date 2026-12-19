@@ -76,12 +76,12 @@ enum DebugNewTab {
         let pool = services.newTabSpares
         let omnibar = NewTabPage.omnibar(services, excluding: nil)
         // Ready: the page asked for its handshake, so it is loaded and rendered.
-        let parked = pool.spares.map { (["window": $0.window.map { .number(Double($0.windowNumber)) } ?? .null, "ready": .bool($0.model.hasHandshake)] as [String: JSONValue], $0.webKitViewIfLoaded.flatMap(WebContentProcess.identifier(of:))) }
+        let parked = pool.spares.map { (["window": $0.window.map { .number(Double($0.windowNumber)) } ?? .null, "ready": .bool($0.model.hasHandshake), "facts": .object($0.spareFacts.mapValues { .number($0) })] as [String: JSONValue], $0.webKitViewIfLoaded.flatMap(WebContentProcess.identifier(of:))) }
         var report: [String: JSONValue] = [
-            "openings": .array(pool.openings.map(opening)),
-            "capacity": .number(Double(pool.capacity)),
+            "openings": .array(pool.openings.map(opening)), "pictures": .object(AgentPaneNewTabFrame.shared.report.mapValues { .number($0) }), "web_setup": .string("\(pool.webKit.state)"),
+            "capacity": .number(Double(pool.capacity)), "events": .array(pool.slot.journal.lines.map(JSONValue.string)), // what the queue did, in order
             "target_window": pool.target.map { .number(Double($0.windowNumber)) } ?? .null,
-            "last_retarget_ms": pool.lastRetargetMilliseconds.map { .number($0) } ?? .null,
+            "last_retarget_ms": pool.lastRetargetMilliseconds.map { .number($0) } ?? .null, "parked": .object(pool.parked.report(refills: pool.refills.counts).mapValues { .number($0) }), // parked pages' layouts and flips
             "last_recycle_refusal": pool.lastRecycleRefusal.map { .string($0) } ?? .null, "memory_pressure": .bool(pool.pressured), // no spare until a warm reads normal
             "cef_pages_total": .number(Double(PageRegistry.pages().filter { $0.engineDecision.engine == .cef }.count)),
             "cef_pages_with_webkit": .number(Double(PageRegistry.pages().filter { $0.engineDecision.engine == .cef && $0.webKitViewIfLoaded != nil }.count)),

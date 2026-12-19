@@ -9,7 +9,7 @@ TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 repo="$TMP/repo"
 mkdir -p "$repo/scripts/ci/nightly-steps" "$repo/scripts/cmux-next" "$repo/cmux-tui"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$repo/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$repo/scripts/ci/"
 cp "$ROOT/scripts/ci/nightly-steps/require-app-cmux-tui-tree.sh" "$repo/scripts/ci/nightly-steps/"
 printf "tree cmux-tui\nblob scripts/ci/cmux_tui_tree_key.py\n" > "$repo/scripts/cmux-next/cmux-tui-tree-inputs.txt"
 git -C "$repo" init -q
@@ -95,21 +95,24 @@ unset NIGHTLY_TREE_MATCH
 # The workflow's gate step runs it.
 grep -q 'require-app-cmux-tui-tree.sh build-universal/Build/Products/Release/cmux.app HEAD' \
   "$ROOT/scripts/ci/nightly-steps/prepare-require-cmux-tui-client.sh" || fail "prepare-require-cmux-tui-client.sh must run the gate"
-# The nightly-next resolver has no older-tree path; the bundle step's fallback is on, 120 s, behind the contract.
+# The nightly-next resolver has no older-tree path; only non-prepare runs with tree matching off may fall back.
 resolver_code="$(grep -v '^[[:space:]]*#' "$ROOT/scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh")"
 [[ "$resolver_code" != *older-tree-for-tip* ]] \
   || fail "the nightly resolver must not pick an older tree"
 ! grep -q 'request_older_tree' "$ROOT/scripts/cmux-next/request-nightly-next.sh" || fail "the tick must not promote on an older tree"
-python3 - "$ROOT/.github/workflows/nightly.yml" <<'PY' || fail "nightly.yml's Bundle the cmux-tui client step must turn the fallback on only with NIGHTLY_TREE_MATCH off (default on), with a 120 s bound, and never set CMUX_TUI_TREE_FROM"
+python3 - "$ROOT/.github/workflows/nightly.yml" <<'PY' || fail "nightly.yml's Bundle the cmux-tui client step must allow fallback only outside RC preparation with NIGHTLY_TREE_MATCH off (default on), with a 120 s bound, and never set CMUX_TUI_TREE_FROM"
 import sys, re
 s = open(sys.argv[1]).read()
 if "NIGHTLY_TREE_MATCH: ${{ vars.NIGHTLY_TREE_MATCH || 'on' }}" not in s: sys.exit(1)
 i = s.index("name: Bundle the cmux-tui client\n")
 step = s[i:s.index("run: bash scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh", i)]
-sys.exit(0 if "CMUX_TUI_TREE_CLIENT_FALLBACK: ${{ env.NIGHTLY_TREE_MATCH == 'off' && 'on' || 'off' }}" in step and re.search(r'CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS: "120"', step) and "CMUX_TUI_TREE_FROM" not in step else 1)
+sys.exit(0 if "CMUX_TUI_TREE_CLIENT_FALLBACK: ${{ needs.decide.outputs.rc_prepare == '' && env.NIGHTLY_TREE_MATCH == 'off' && 'on' || 'off' }}" in step and re.search(r'CMUX_TUI_TREE_CLIENT_FALLBACK_WAIT_SECONDS: "120"', step) and "CMUX_TUI_TREE_FROM" not in step else 1)
 PY
 grep -q 'install_client && static_capabilities && client_contract' "$ROOT/scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh" \
   || fail "the bundle step must ask a fallback tree's binary --contract before it keeps it"
-grep -q 'NIGHTLY_TREE_MATCH:-on' "$ROOT/scripts/ci/nightly-steps/resolve-tree-pending.sh" \
-  || fail "resolve-tree-pending.sh must build the newest commit with its own tree when NIGHTLY_TREE_MATCH is on"
+# RFD 0021's in-run tree (Leo, 2026-12-10: "ok in these cases i hope you're just building off the latest"): the
+# tip builds with its own tree or the client set the run builds from it. The older resolver built the newest commit
+# with its own tree (NIGHTLY_TREE_MATCH); either keeps the app on its own commit's tree.
+grep -qE 'NIGHTLY_TREE_MATCH:-on|in-run tree' "$ROOT/scripts/ci/nightly-steps/resolve-tree-pending.sh" \
+  || fail "resolve-tree-pending.sh must build the tip with its in-run tree (or the newest commit with its own tree) when the tip's tree is not published"
 echo "PASS: a Nightly bundles its own app commit's cmux-tui tree (or, with NIGHTLY_TREE_MATCH=off, one that serves every subcommand the app spawns), or fails"

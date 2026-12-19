@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "pricing.tagline.plus": {
+      "comment": "Cloud pricing card: one-line summary for Plus tier",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Everyday cloud chats on fast isolated VMs."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "محادثات سحابية يومية على أجهزة افتراضية سريعة ومعزولة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Svakodnevni cloud razgovori na brzim izoliranim VM-ovima."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daglige cloud-chats på hurtige isolerede VM'er."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tägliche Cloud-Chats auf schnellen isolierten VMs."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chats diarios en la nube en VMs rápidas y aisladas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chats cloud quotidiens sur des VM rapides et isolées."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat cloud quotidiane su VM rapide e isolate."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高速で分離されたVMでの日々のクラウドチャット。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការជជែកលើពពកប្រចាំថ្ងៃលើ VM រហ័ស និងដាច់ដោយឡែក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "빠르고 격리된 VM에서 매일 사용하는 클라우드 채팅."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daglige skychatter på raske isolerte VM-er."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codzienne czaty w chmurze na szybkich izolowanych VM."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chats diários na nuvem em VMs rápidas e isoladas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Повседневные облачные чаты на быстрых изолированных ВМ."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แชตบนคลาวด์ประจำวันบน VM ที่รวดเร็วและแยกส่วน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hızlı ve izole VM'lerde günlük bulut sohbetleri."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Щоденні хмарні чати на швидких ізольованих ВМ."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trò chuyện đám mây hằng ngày trên VM nhanh và tách biệt."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在快速隔离的虚拟机上进行日常云端对话。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在快速隔離的虛擬機上進行日常雲端對話。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

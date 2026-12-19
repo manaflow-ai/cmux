@@ -4,7 +4,7 @@ import CmuxNextDesign
 public import CmuxNextHomeModel
 
 /// The first-run panel's inputs from the host (`HomeFirstRunView`): shortcuts, agents, the
-/// Chief's face, the pet row's state and the hero's Debug Settings switch; and the
+/// Chief's face and the hero's Debug Settings switch; and the
 /// conversation's own notice row.
 extension HomeNativeTranscriptView {
     /// A notice about the conversation itself (Home's merge notice): a row of
@@ -47,14 +47,9 @@ extension HomeNativeTranscriptView {
         firstRun.hero.setAvatar(picture: avatarPicture, text: avatarText, name: headerTitle ?? "")
     }
 
-    /// Whether the Chief pet shows (`DesignSettings.homeChiefPetEnabled`, from `home.chiefPetEnabled`):
-    /// the first-run panel's pet row reads Show or Hide Chief Pet.
-    func followChiefPet() {
-        follows["chiefPet"] = CancellableTracking.track {
-            firstRun.setPetShown(DesignSettings.shared.homeChiefPetEnabled)
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in self?.followChiefPet() }
-        }.registration.held
+    /// Whether the first-run panel offers Import Workspaces from Classic cmux: classic left workspaces not here yet.
+    public func setFirstRunOffersClassic(_ offers: Bool) {
+        firstRun.setOffersClassic(offers)
     }
 
     /// The user's agents for the first-run panel's glance (the host maps

@@ -69,13 +69,15 @@ public actor MobileHostSupervisor {
     /// thread, so every hostd start and restart hands over the newest list, never one that an
     /// update still on its way to this actor would replace.
     private nonisolated let newestDevicesLine = Mutex<Data?>(nil)
+    /// The newest `pair_asking` line (``setPairAsking(_:)``), kept the same way for each new hostd.
+    private nonisolated let newestAskingLine = Mutex<Data?>(nil)
     /// The last `phone_credentials` line (secrets, memory only): sent to each new hostd and on
     /// every change.
     private var phoneCredentialsLine: Data?
     /// The last `needs_you` line (the Feed's open requests) and the account (Stack user) whose feed
     /// it came from: sent on every change, and to each new hostd of that same account only. A hostd
     /// of another account (a sign-in as B after A) gets none of A's requests.
-    private var needsYou: (user: String, line: Data)?
+    var needsYou: (user: String, line: Data)?
     /// The last `appearance` line (this Mac's theme and wallpaper): the same for every account, sent
     /// on every change and to each new hostd (``setAppearance(_:)``).
     var appearanceLine: Data?
@@ -83,6 +85,9 @@ public actor MobileHostSupervisor {
     var daemonLine: Data?
     /// The serial of the read ``daemonLine`` came from (``setDaemonReadiness(_:serial:)``).
     var daemonSerial: UInt64 = 0
+    /// The last `chief` line and the serial of its read (``setChiefSocket(_:serial:)``): sent to each new hostd.
+    var chiefLine: Data?
+    var chiefSerial: UInt64 = 0
     /// The person's site-data switch and the reads in flight; never their cookies or storage.
     var siteDataReads = MobileHostSiteDataReads()
     /// The person's `mobile.phoneFolderAccess` switch (on by default), replayed to each hostd launch.
@@ -90,7 +95,7 @@ public actor MobileHostSupervisor {
     /// `mobile.startFromPhone` as it applies (nil until the app says), replayed to each hostd launch.
     var standbyEnabled: Bool?
     /// The account the running hostd serves (its launch's user), nil with none running.
-    private var processUser: String?
+    var processUser: String?
     let clock: any Clock<Duration>
     private let now: @Sendable () -> Date
     let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "mobile.cmux-mobile-host")
@@ -276,6 +281,22 @@ public actor MobileHostSupervisor {
     /// The `devices` line a hostd started now gets.
     nonisolated func devicesForNextHostd() -> Data? { newestDevicesLine.withLock { $0 } }
 
+    /// The pairing requests the app puts before its person now: kept for each new hostd, and sent to
+    /// the running one, which tells only those phones that they are asked.
+    public nonisolated func setPairAsking(_ requests: [MobileHostPairRequest]) {
+        let line = MobileHostLaunch.pairAskingLine(requests)
+        newestAskingLine.withLock { $0 = line }
+        // task-owner: one hop to the running hostd; it sends the newest line, so hops that land out of order still end on it
+        Task { await self.sendNewestAsking() }
+    }
+
+    /// The `pair_asking` line a hostd started now gets.
+    public nonisolated func askingForNextHostd() -> Data? { newestAskingLine.withLock { $0 } }
+
+    private func sendNewestAsking() {
+        if let line = askingForNextHostd() { process?.send(line) }
+    }
+
     private func sendNewestDevices() {
         if let line = devicesForNextHostd() { process?.send(line) }
     }
@@ -286,29 +307,6 @@ public actor MobileHostSupervisor {
         let line = MobileHostLaunch.phoneCredentialsLine(credentials)
         phoneCredentialsLine = line
         process?.send(line)
-    }
-
-    /// The app Feed's open requests (#33818) of `user`'s feed: kept for each new hostd of that
-    /// account and sent to the running one now when it serves that account. hostd serves them to
-    /// phones and pushes each one once. Another account's set replaces the kept one outright.
-    public func setNeedsYou(_ requests: [MobileHostNeedsYouRequest], user: String) {
-        let line = MobileHostLaunch.needsYouLine(requests)
-        guard needsYou?.user != user || needsYou?.line != line else { return }
-        needsYou = (user, line)
-        if processUser == user { process?.send(line) }
-    }
-
-    /// Forgets the kept set (the feed's account changed or signed out): no hostd started from now
-    /// gets it. Nothing goes to the running hostd: an empty set would close each request on that
-    /// account's phones, while the account change itself ends that hostd.
-    public func clearNeedsYou() {
-        needsYou = nil
-    }
-
-    /// The `needs_you` line a hostd started now for `user` gets: only that account's own.
-    func needsYouForHostd(user: String) -> Data? {
-        guard let needsYou, needsYou.user == user else { return nil }
-        return needsYou.line
     }
 
     /// Shows a phase without running hostd (for example, not signed in).
@@ -490,10 +488,12 @@ public actor MobileHostSupervisor {
     private func handOver(_ child: MobileHostProcess, inputs: Inputs, tokens: MobileHostTokenSupply) async {
         // First: hostd registers only once it has a token below, so no phone's channel opens before it knows.
         if let daemonLine { child.send(daemonLine) }
+        if let chiefLine { child.send(chiefLine) }
         sendSiteDataHandoff(to: child, inputs: inputs)
         sendPhoneFolderAccess(to: child)
         if let identity = inputs.macIdentity { child.send(MobileHostLaunch.macIdentityLine(identity)) }
         if let devicesLine = devicesForNextHostd() { child.send(devicesLine) }
+        if let askingLine = askingForNextHostd() { child.send(askingLine) }
         if let phoneCredentialsLine { child.send(phoneCredentialsLine) }
         if let line = needsYouForHostd(user: inputs.launch.userID) { child.send(line) }
         if let appearanceLine { child.send(appearanceLine) }

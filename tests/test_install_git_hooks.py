@@ -453,9 +453,11 @@ class InstallGitHooksTests(unittest.TestCase):
         self.assertIn('path = "tests/test_mine.py"', text)
         self.assertNotIn("tests/test_base.py", text)
 
-    def test_pre_commit_registers_a_new_test_in_its_area_fragment(self):
-        """The registry is tests/test-execution.d/<area>.toml: a new test goes into its area's file,
-        and the hook stages that file, including a fragment the registration creates."""
+    def test_pre_commit_registers_a_new_test_in_its_own_entry_file(self):
+        """The registry is tests/test-execution.d/: the area fragments (ci.toml) are frozen inventory and a
+        new test's entry goes in a file of its own, tests/test-execution.d/<test name>.toml (cmux-infra
+        ddb1a6794, RFD 0212), so two pull requests adding tests to one area never conflict. The hook
+        stages that new file and leaves the area fragment unchanged."""
         self.assertEqual(self.install().returncode, 0)
         workflow = self.repo / ".github/workflows/ci-guards.yml"
         workflow.parent.mkdir(parents=True, exist_ok=True)
@@ -476,9 +478,12 @@ class InstallGitHooksTests(unittest.TestCase):
         self.git("add", "tests/test_ci_mine.py")
         result = self.run_pre_commit(self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('path = "tests/test_ci_mine.py"', (fragments / "ci.toml").read_text(encoding="utf-8"))
+        self.assertIn('path = "tests/test_ci_mine.py"', (fragments / "test_ci_mine.toml").read_text(encoding="utf-8"))
+        self.assertNotIn("tests/test_ci_mine.py", (fragments / "ci.toml").read_text(encoding="utf-8"))
         self.assertFalse((self.repo / "tests/test-execution.toml").exists())
-        self.assertIn("tests/test-execution.d/ci.toml", self.git("diff", "--cached", "--name-only").stdout)
+        staged = self.git("diff", "--cached", "--name-only").stdout.splitlines()
+        self.assertIn("tests/test-execution.d/test_ci_mine.toml", staged)
+        self.assertNotIn("tests/test-execution.d/ci.toml", staged)
 
     def test_pre_commit_registers_a_test_its_workflow_change_names(self):
         """A commit that only adds a workflow line for an existing test registers that test, and
@@ -633,6 +638,141 @@ done
         path.write_text(text)
         self.git("add", f"{package}/{relative}")
         return path
+
+    def test_pre_commit_caches_webviews_node_modules_across_fresh_worktrees(self):
+        """Fresh worktrees with identical package.json + bun.lock populate the shared cache once
+        and symlink webviews/node_modules on every subsequent worktree without rerunning bun install."""
+        self.assertEqual(self.install().returncode, 0)
+        shutil.copyfile(SOURCE / ".gitignore", self.repo / ".gitignore")
+        self.git("config", "user.name", "t")
+        self.git("config", "user.email", "t@example.com")
+        self.git("add", ".gitignore")
+        self.git("commit", "-q", "-m", "init", "--no-verify")
+
+        pkg_json = json.dumps({
+            "name": "@cmux/webviews",
+            "devEngines": {"packageManager": {"name": "bun", "version": "1.4.4", "onFail": "error"}},
+            "devDependencies": {"vite-plus": "1.3.0"},
+        }) + "\n"
+        bun_lock_v1 = '{\n  "packages": {\n    "vite-plus": ["vite-plus@1.3.0", {}]\n  }\n}\n'
+        bun_lock_v2 = '{\n  "packages": {\n    "vite-plus": ["vite-plus@1.4.0", {}]\n  }\n}\n'
+
+        wt1 = self.root / "wt-1"
+        wt2 = self.root / "wt-2"
+        self.git("worktree", "add", "-q", "-b", "branch-1", str(wt1))
+        self.git("worktree", "add", "-q", "-b", "branch-2", str(wt2))
+
+        vp_log = self.root / "vp-cache.log"
+        env = self.formatter_env(with_rustfmt=False, FAKE_VP_LOG=str(vp_log))
+        bun_log = self.root / "bun-cache.log"
+        bun = Path(env["PATH"]) / "bun"
+        bun.write_text(f"""#!/bin/sh
+[ "$1" = --version ] && {{ echo 1.4.4; exit 0; }}
+printf '%s\t%s\n' "$PWD" "$*" >> {shlex.quote(str(bun_log))}
+ver=$(sed -nE 's/^ *"vite-plus": \\["vite-plus@([^"]+)".*/\\1/p' bun.lock | head -n 1)
+mkdir -p node_modules/.bin node_modules/vite-plus
+printf '{{"version":"%s"}}\n' "$ver" > node_modules/vite-plus/package.json
+cat > node_modules/.bin/vp <<'VP'
+{self.FAKE_VP}VP
+{shutil.which("chmod")} +x node_modules/.bin/vp
+""")
+        bun.chmod(0o755)
+        hook = Path(self.local_hooks_path()) / "pre-commit"
+
+        def setup_wt(wt, lock_text, rel="src/app.ts", content="const   x=1\n"):
+            web = wt / "webviews"
+            (web / "src").mkdir(parents=True, exist_ok=True)
+            (web / "package.json").write_text(pkg_json)
+            (web / "bun.lock").write_text(lock_text)
+            target = web / rel
+            target.write_text(content)
+            subprocess.run(["git", "add", "webviews/package.json", "webviews/bun.lock", f"webviews/{rel}"],
+                           cwd=wt, env=self.env, check=True)
+
+        # Worktree 1: cold cache -> runs bun install ONCE in staging, symlinks node_modules, formats file.
+        setup_wt(wt1, bun_lock_v1)
+        r1 = subprocess.run([str(hook)], cwd=wt1, env=env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertEqual(len(bun_log.read_text().splitlines()), 1, r1.stderr)
+        self.assertTrue((wt1 / "webviews/node_modules").is_symlink(), "fresh worktree gets a cache symlink")
+        self.assertEqual(
+            subprocess.run(["git", "show", ":webviews/src/app.ts"], cwd=wt1, env=self.env,
+                           text=True, capture_output=True, check=True).stdout,
+            "formatted\n",
+        )
+        # Symlinked node_modules must stay ignored by .gitignore (no untracked noise).
+        untracked = subprocess.run(["git", "ls-files", "--others", "--exclude-standard"], cwd=wt1, env=self.env,
+                                   text=True, capture_output=True, check=True).stdout.splitlines()
+        self.assertNotIn("webviews/node_modules", untracked, untracked)
+
+        # Worktree 2 (same lockfile): cache HIT -> ZERO bun installs, same cache target, identical formatting.
+        setup_wt(wt2, bun_lock_v1)
+        r2 = subprocess.run([str(hook)], cwd=wt2, env=env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertEqual(len(bun_log.read_text().splitlines()), 1, "warm cache must not rerun bun install\n" + r2.stderr)
+        self.assertTrue((wt2 / "webviews/node_modules").is_symlink())
+        self.assertEqual((wt1 / "webviews/node_modules").resolve(), (wt2 / "webviews/node_modules").resolve())
+        self.assertEqual(
+            subprocess.run(["git", "show", ":webviews/src/app.ts"], cwd=wt2, env=self.env,
+                           text=True, capture_output=True, check=True).stdout,
+            "formatted\n",
+        )
+
+        # Lockfile update on wt2 -> stale cache symlink replaced with a new hash-keyed cache entry.
+        setup_wt(wt2, bun_lock_v2, content="const   z=2\n")
+        r3 = subprocess.run([str(hook)], cwd=wt2, env=env, text=True, capture_output=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertEqual(len(bun_log.read_text().splitlines()), 2, "updated lockfile must populate new cache entry\n" + r3.stderr)
+        self.assertNotEqual((wt1 / "webviews/node_modules").resolve(), (wt2 / "webviews/node_modules").resolve())
+        self.assertEqual(
+            json.loads((wt2 / "webviews/node_modules/vite-plus/package.json").read_text())["version"],
+            "1.4.0",
+        )
+
+    def test_pre_commit_local_file_dep_package_skips_detached_cache(self):
+        """Packages with file: dependencies (like cmux-tui/frontends/web) install locally rather than in detached staging."""
+        self.assertEqual(self.install().returncode, 0)
+        resolver = load_tool_resolver()
+        pkg = self.repo / "cmux-tui/frontends/web"
+        pkg.mkdir(parents=True)
+        (pkg / "package.json").write_text(json.dumps({
+            "name": "cmux-tui-web",
+            "dependencies": {"cmux": "file:../../bindings/typescript"},
+        }) + "\n")
+        (pkg / "bun.lock").write_text("{}\n")
+        status, _, _ = resolver["web_cache_lookup"](str(pkg), "cmux-tui/frontends/web", "1.4.4", {str(self.repo.resolve())})
+        self.assertEqual(status, "skip")
+
+    def test_pre_commit_single_pass_diff_and_batched_unstaged_equivalence(self):
+        """Single-pass staged classification and batched unstaged check preserve exact verdicts for
+        unstaged edits on formatted vs non-formatted files and renamed vs added paths."""
+        self.assertEqual(self.install().returncode, 0)
+        vp_log = self.root / "vp-eq.log"
+        env = self.formatter_env(with_rustfmt=True, FAKE_VP_LOG=str(vp_log))
+
+        # 1. Non-formatted file with unstaged edits is allowed and commits cleanly.
+        note = self.repo / "docs/note.md"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text("v1\n")
+        self.git("add", "docs/note.md")
+        note.write_text("v2\n")
+        ok = self.run_pre_commit(env)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+
+        # 2. Formatted webviews file with unstaged edits is refused with exact diagnostic.
+        web = self.stage_web_file("webviews", "src/dirty.ts", "const   a=1\n")
+        web.write_text("const   a=2\n")
+        bad = self.run_pre_commit(env)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("webviews/src/dirty.ts has unstaged changes", bad.stderr)
+
+        # 3. Clean webviews + Rust commit formats both in one hook run.
+        self.git("add", "webviews/src/dirty.ts")
+        self.stage_rust_package("Native/OptChat/probe", "2021", "fn   main() {}\n")
+        both = self.run_pre_commit(env)
+        self.assertEqual(both.returncode, 0, both.stderr)
+        self.assertEqual(self.git("show", ":webviews/src/dirty.ts").stdout, "formatted\n")
+        self.assertEqual(self.git("show", ":Native/OptChat/probe/src/main.rs").stdout, "fn main() {}\n")
 
     def test_pre_commit_formats_staged_files_of_each_vite_plus_package_with_its_vp(self):
         self.assertEqual(self.install().returncode, 0)
@@ -1445,9 +1585,14 @@ mkdir -p node_modules/.bin
             "docs/mdm/managed-preferences.md",
             "Packages/macOS/CmuxNext/ci-target-graph.json",
         )]
+        # The settings exports are rebuilt on any host since export-settings-linux.sh (python3), so they are
+        # cmux-generated-v1: still a three-way merge when clean, as below, and rebuilt by regenerate when not.
+        rebuilt = {"schemas/settings/settings-schema.json", "docs/mdm/com.manaflow.cmux.json",
+                   "docs/mdm/com.manaflow.cmux.plist", "docs/mdm/managed-preferences.md"}
         for path in exports:
-            self.assertEqual(self.git("check-attr", "merge", "--", str(path.relative_to(self.repo))).stdout.split()[-1],
-                             "cmux-export-v1", path)
+            relative = str(path.relative_to(self.repo))
+            self.assertEqual(self.git("check-attr", "merge", "--", relative).stdout.split()[-1],
+                             "cmux-generated-v1" if relative in rebuilt else "cmux-export-v1", path)
 
         def rows(*keys):
             for path in exports:
@@ -2135,7 +2280,7 @@ mkdir -p node_modules/.bin
         rule.write_text("RULE = 'from the working tree'\n")
         return old, new
 
-    # 2026-11-10: about nine agents' pre-push hooks ran at once on one Mac (load average 300-770); every gate ran
+    # 2026-11-10: about nine agents' pre-push hooks ran at once on one Mac (CPU saturated); every gate ran
     # past its limit and no push finished. The hook now takes a turn: CMUX_PREPUSH_SLOTS at once on the Mac.
     def queued_hooks(self, count, **settings):
         """Run COUNT installed pre-push hooks at once, each with a web lint that takes 0.5 s and writes when it
@@ -2207,6 +2352,11 @@ mkdir -p node_modules/.bin
         return hook_dir / "pre-push", log, self.commit_all("a commit to push")
 
     def push_hook(self, hook, head, url="https://example.invalid/x.git", **settings):
+        # The typecheck phase (#76355) reads its scope with push_range.py from the checks copy, which a fixture
+        # install never has (the fixture's scripts/cmux-next files are not committed), so it let the scope through
+        # and no pass was recorded: these pass-cache tests judged every retry again. They test the cache, not the
+        # typecheck: skip it, as a person can, unless a test asks for it.
+        settings.setdefault("CMUX_PREPUSH_TYPECHECK_SKIP_REASON", "a pass-cache test")
         env = dict(self.env, CMUX_PREPUSH_QUEUE_DIR=str(self.root), **settings)
         return subprocess.run([str(hook), "origin", url], cwd=self.repo, env=env, text=True,
                               input=f"refs/heads/topic {head} refs/heads/topic {'0' * 40}\n", capture_output=True,
@@ -2271,7 +2421,7 @@ mkdir -p node_modules/.bin
         head = self.commit_all("a commit to push")
 
         def push():  # the same refs each time, to the canonical remote, so the refresh runs
-            pushed = self.push_hook(hook, head, url=self.CANONICAL, CMUX_PREPUSH_LOAD_FOR_TEST="0")
+            pushed = self.push_hook(hook, head, url=self.CANONICAL, CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0")
             self.assertEqual(pushed.returncode, 0, pushed.stderr)
             return pushed.stderr
 
@@ -2311,7 +2461,7 @@ mkdir -p node_modules/.bin
         # clone-local extra (it runs between the two) stands in for it here, with the link left as it was: each call
         # logs itself, and the first call after the test arms it rewrites the gate.
         hook, log, head = self.stub_checks()
-        settings = dict(CMUX_PREPUSH_LOAD_FOR_TEST="0")
+        settings = dict(CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0")
         gate, armed = hook.parent / "cmux_next_prepush_gate.py", self.root / "armed"
         calls, extra = self.root / "extra-calls", self.root / "rewrite-the-gate"
         extra.write_text(f"#!/bin/sh\necho call >> {shlex.quote(str(calls))}\n"
@@ -2351,20 +2501,20 @@ mkdir -p node_modules/.bin
 
     def test_a_loaded_host_leaves_the_ci_layers_to_ci_and_its_pass_answers_only_a_loaded_run(self):
         hook, log, head = self.stub_checks()
-        loaded = self.push_hook(hook, head, CMUX_PREPUSH_LOAD_FOR_TEST="100000")
+        loaded = self.push_hook(hook, head, CMUX_PREPUSH_CPU_BUSY_FOR_TEST="100")
         self.assertEqual(loaded.returncode, 0, loaded.stderr)
         gate_runs = [line for line in self.runs(log) if line.startswith("cmux_next_prepush_gate.py")]
         self.assertEqual(len(gate_runs), 1)
         self.assertIn("--defer-ci-layers", gate_runs[0])
-        self.assertEqual(self.push_hook(hook, head, CMUX_PREPUSH_LOAD_FOR_TEST="100000").returncode, 0)
+        self.assertEqual(self.push_hook(hook, head, CMUX_PREPUSH_CPU_BUSY_FOR_TEST="100").returncode, 0)
         self.assertEqual(len(self.runs(log)), 2, "a loaded retry of a loaded pass ran the checks again")
-        idle = self.push_hook(hook, head, CMUX_PREPUSH_LOAD_FOR_TEST="0")
+        idle = self.push_hook(hook, head, CMUX_PREPUSH_CPU_BUSY_FOR_TEST="0")
         self.assertEqual(idle.returncode, 0, idle.stderr)
         gate_runs = [line for line in self.runs(log) if line.startswith("cmux_next_prepush_gate.py")]
         self.assertEqual(len(gate_runs), 2, "an idle run must run the layers the loaded pass left to CI")
         self.assertNotIn("--defer-ci-layers", gate_runs[1])
         # The idle run's full pass answers a loaded run too.
-        self.assertEqual(self.push_hook(hook, head, CMUX_PREPUSH_LOAD_FOR_TEST="100000").returncode, 0)
+        self.assertEqual(self.push_hook(hook, head, CMUX_PREPUSH_CPU_BUSY_FOR_TEST="100").returncode, 0)
         self.assertEqual(len(self.runs(log)), 4)
 
     def test_pre_push_refreshes_a_stale_checks_copy_from_the_fetched_feat_cmux_next(self):

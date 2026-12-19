@@ -23,7 +23,8 @@ public protocol TabsDataSource: AnyObject, Observable {
     var tabs: [TabsKitTab] { get }
     /// The tab on screen; nil only when there are no tabs.
     var activeTabID: TabsKitTab.ID? { get }
-    /// The (+) button's options. The first is the default kind.
+    /// The (+) button's options. The first is the default kind. Empty while no tab can be made
+    /// (no link to its backend, say): (+) stays where it is and a tap calls `newTabUnavailable()`.
     var newTabOptions: [TabsKitNewTabOption] { get }
 
     /// Makes `id` the active tab (a card tapped, a swipe, a suggestion).
@@ -56,11 +57,22 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// into view, so its card shows the screen you left, not its top rows.
     /// The zoom moves it with the scale (none full screen). Default 0.
     func cardContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat
+    /// How far (page points) the live page moves up as it zooms onto its card, and back as it
+    /// leaves, at the card's size; the zoom moves it with its scale (none full screen). For a
+    /// card that places its own content (a terminal's still ends just under its newest rows, and
+    /// answers 0 to `cardContentOffset`): the page reaches the card's crop with the zoom instead
+    /// of cutting to it in the frame the zoom lands. Asked for the zooming tab only, never for
+    /// every card of the grid. The default is `cardContentOffset`, for a card the kit moves.
+    func zoomContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat
     /// A snapshot of the tab's page at full screen size for the default card.
     func thumbnail(for id: TabsKitTab.ID) -> UIImage?
     /// The tab grid is about to appear: refresh thumbnails now (once per
     /// opening; cards are not expected to update while the grid shows).
     func overviewWillAppear()
+    /// A zoom from the grid heads to a page (true), or was turned back to the grid before it
+    /// landed (false). Safari shows the live page again as it starts to grow: what a page holds
+    /// still for the grid can be let go here, in the zoom's first frame. Default: nothing.
+    func overviewLeavingChanged(_ leaving: Bool)
     /// The grid became visible (true) or was covered by a page (false):
     /// stop any card rendering while it is hidden. Default: nothing.
     func overviewVisibilityChanged(_ visible: Bool)
@@ -71,9 +83,12 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// the page took over (false): deferred card work (rendering a card's
     /// snapshot) runs only while this is true. Default: nothing.
     func overviewIdleChanged(_ idle: Bool)
-    /// Select Tabs began (true) or ended (false): its Close | More group takes
-    /// the grid's top-leading slot, so hide a header drawn over it there.
-    /// Default: nothing.
+    /// Select Tabs began (true) or ended (false): its controls and its title
+    /// (the count) take the grid's whole top row, so show nothing of the
+    /// host's there meanwhile: a header drawn over the grid, or a host bar's
+    /// title and items (`TabsKitTheme.Metrics.hostBar`). The kit lays its row
+    /// out by itself and cannot make room for what it does not draw. Called
+    /// in the update that starts or ends the mode. Default: nothing.
     func overviewSelectingChanged(_ selecting: Bool)
     /// The grid settled with `id` active. Return true after making the
     /// tab's card show the live content's current frame (`thumbnail` or
@@ -122,6 +137,20 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// True when the page menu, opened while the tab's drawer is one tap away (the paged strip),
     /// opens that drawer instead: one menu with two ways in. Default false.
     func pageMenuOpensTabDrawer(for tab: TabsKitTab) -> Bool
+    /// The buttons of the tab drawer's bar, under its header, when the source names them: they
+    /// need not be rows of the page menu, and a row of it that is one of them is not shown twice.
+    /// Nil (the default): the drawer makes them of the page menu's own first short titles
+    /// (`TabsKitMenuItem.drawerBar(of:)`). Empty: no bar.
+    func drawerBar(for tab: TabsKitTab) -> [TabsKitMenuItem]?
+    /// The grid's More menu (the top-right ellipsis), when the host makes it: what the tabs belong
+    /// to, when the host has actions for it (a window, a workspace). Non-empty, it is the whole
+    /// menu: the kit adds no row of its own, and the host offers the kit's steps (New Tab, Select
+    /// Tabs, Close All Tabs) by setting `TabsView`'s `overviewRequest`. Empty: the kit's own Close
+    /// All Tabs. A section's `title` is its header (the workspace's name over short rows about it);
+    /// a row with `children` opens as a submenu. Read when the menu's rows are, so keep it cheap. A
+    /// host that draws the grid's More itself (a host bar, `TabsKitTheme.Metrics.hostBar`) shows the
+    /// same sections with `TabsKitMenuRows`. Default: none.
+    func overviewMenu() -> [TabsKitMenuSection]
     /// False while a tab's live content would show nothing yet (a terminal
     /// still attaching): the kit keeps the tab's card over it, so opening a
     /// card never flashes blank. Default true.
@@ -171,6 +200,9 @@ public protocol TabsDataSource: AnyObject, Observable {
     var notice: String? { get }
     /// The toast was tapped away or timed out (5 s).
     func clearNotice()
+    /// (+) was tapped (the strip's New Tab chip, the grid's (+)) while `newTabOptions` is empty:
+    /// say why no tab can be made, and what happens next. (+) is never hidden for it. Default: nothing.
+    func newTabUnavailable()
     /// The tabs the paged strip (`TabsKitToolbarStyle.pagedTabs`) shows while `id` is active, in
     /// order: every pane's tabs, pane by pane, each tab's `stripGroup` naming its pane (a divider
     /// stands between two panes). Default: all of `tabs`.
@@ -182,6 +214,11 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// page keeps its own sideways drags the kit cannot see: a web page (its carousels, maps and
     /// sliders), a screen streamed from elsewhere, a key row. Default true.
     func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool
+    /// Whether the page of `id` can still zoom out (a web page zoomed in past its smallest zoom,
+    /// `TabsKitPageZoom.canZoomOut`). Read when the fingers of a pinch come down: a page that can
+    /// keeps the whole pinch (Safari's rule), so only a new pinch at its smallest zoom opens the
+    /// grid. `TabsKitNavigationState.isZoomedIn` counts the same. Default false.
+    func contentCanZoomOut(_ id: TabsKitTab.ID) -> Bool
 }
 
 extension TabsDataSource where Card == TabsKitThumbnailCard {
@@ -203,7 +240,11 @@ extension TabsDataSource where EditingBackground == TabsKitAddressSuggestions {
 extension TabsDataSource {
     public func thumbnail(for id: TabsKitTab.ID) -> UIImage? { nil }
     public func cardContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat { 0 }
+    public func zoomContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat {
+        cardContentOffset(for: id, visibleHeight: visibleHeight)
+    }
     public func overviewWillAppear() {}
+    public func overviewLeavingChanged(_ leaving: Bool) {}
     public func overviewVisibilityChanged(_ visible: Bool) {}
     public func overviewScrollingChanged(_ scrolling: Bool) {}
     public func overviewIdleChanged(_ idle: Bool) {}
@@ -222,6 +263,8 @@ extension TabsDataSource {
     public func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public func pageMenu(for tab: TabsKitTab, from surface: TabsKitMenuSurface) -> [[TabsKitMenuItem]] { pageMenu(for: tab) }
     public func pageMenuOpensTabDrawer(for tab: TabsKitTab) -> Bool { false }
+    public func drawerBar(for tab: TabsKitTab) -> [TabsKitMenuItem]? { nil }
+    public func overviewMenu() -> [TabsKitMenuSection] { [] }
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
     public func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool { false }
     public func warmAhead(_ id: TabsKitTab.ID) {}
@@ -237,8 +280,10 @@ extension TabsDataSource {
     public func moveTab(_ id: TabsKitTab.ID, to index: Int) {}
     public var notice: String? { nil }
     public func clearNotice() {}
+    public func newTabUnavailable() {}
     public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] { tabs }
     public func allowsContentPaging(_ touch: TabsKitPagingTouch) -> Bool { true }
+    public func contentCanZoomOut(_ id: TabsKitTab.ID) -> Bool { false }
 }
 
 /// A finger that may start a page swipe to the tab beside it (`TabsDataSource.allowsContentPaging`).
@@ -275,6 +320,16 @@ extension EnvironmentValues {
     /// points of it. Safari's iPhone card (249.3 / 177, the top of a taller page) in a compact size
     /// class; the page's own aspect (all of it) in a regular width and height (`OverviewLayout`).
     @Entry public var tabsKitCardAspect: CGFloat = 249.3 / 177.0
+    /// The card stands in for its page in the zoom (a card opened from the grid, until its live
+    /// page lands): the kit moves it by `TabsDataSource.zoomContentOffset(for:visibleHeight:)`
+    /// with the zoom's scale, so a card that places its own content on the grid draws its page
+    /// from the page's top here and leaves the anchoring to the kit. False everywhere else.
+    @Entry public var tabsKitCardAnchored: Bool = false
+    /// With `tabsKitCardAnchored`: the zoom heads to the page (false once it is turned back to the
+    /// grid). It changes when the zoom turns, not per frame. A card whose page hides part of what
+    /// the card shows (rows under the top bar) hides it on the way to the page and shows it
+    /// again on the way back, so neither landing swaps it in one frame.
+    @Entry public var tabsKitCardOpening: Bool = true
     /// The card is drawn as the quick slide's frozen preview (`QuickSlidePreviewStore`): show the
     /// page's own last frame where there is one, as the page looked, rather than a stand-in.
     @Entry public var tabsKitFrozenPreview: Bool = false
@@ -294,6 +349,12 @@ public struct TabsKitContentContext {
     public var isInteractive: Bool
     /// The active tab's page (false: a live page beside it in the paged strip, `livePageTabs`).
     public var isActivePage: Bool = true
+    /// A live page beside the active one while nothing slides it in: it is mounted and laid out,
+    /// and no part of it is on screen. False for the active page, and for every page while a swipe
+    /// or a strip tap moves the row. A page that streams (a chat) need not follow its content
+    /// change by change while this is true; it catches up when it goes false. Always false while
+    /// the developer switch `tabs.hiddenPause` is off, its default.
+    public var isOffScreen: Bool = false
     /// A quick slide is over the page (the dock, the drawer, a scrub or fling of the strip, a
     /// landing), not only a finger on the edge rail: the person is looking at the slide.
     public var isQuickSliding: Bool = false
@@ -409,7 +470,7 @@ public struct TabsKitThumbnailCard: View {
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
                         .clipped()
                 } else {
-                    Image(systemName: tab.systemImage)
+                    Image(tabsSymbol: tab.systemImage)
                         .font(.system(size: 72, weight: .light))
                         .foregroundStyle(theme.colors.secondaryLabel)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

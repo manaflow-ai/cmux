@@ -23,8 +23,29 @@ def pack(filename: Path, contents: bytes) -> publisher.Pack:
 
 
 class PublishLanguagePacksTest(unittest.TestCase):
+    def test_tool_pack_uploads_share_the_language_pack_queue(self):
+        language = pack(Path("en.tar.zst"), b"language")
+        tool = pack(Path("cmux-mobile-host.tar.zst"), b"tool")
+        events = []
+
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory) / "tools"
+            tools.mkdir()
+            (tools / "tool-packs.json").touch()
+            with (
+                patch.object(sys, "argv", [str(PUBLISHER), directory]),
+                patch.dict(publisher.os.environ, {"CMUX_LANGUAGE_PACKS_BUCKET": "bucket", "R2_ENDPOINT": "endpoint"}),
+                patch.object(publisher, "read_pin", side_effect=[[language], [tool]]),
+                patch.object(publisher, "upload", side_effect=lambda item, *_: events.append(("upload", item))),
+                patch.object(publisher, "verify", side_effect=lambda item, *, deadline: events.append(("verify", item))),
+            ):
+                self.assertEqual(publisher.main(), 0)
+
+        self.assertCountEqual(events[:2], [("upload", language), ("upload", tool)])
+        self.assertCountEqual(events[2:], [("verify", language), ("verify", tool)])
+
     def test_slow_pack_does_not_block_the_queue_and_all_uploads_precede_readbacks(self):
-        packs = [pack(Path(f"pack-{i}.tar.zst"), b"pack") for i in range(10)]
+        packs = [pack(Path(f"pack-{i}.tar.zst"), b"pack") for i in range(publisher.WORKERS + 6)]
         first_wave = threading.Barrier(publisher.WORKERS)
         next_wave = threading.Event()
         lock = threading.Lock()
@@ -47,7 +68,7 @@ class PublishLanguagePacksTest(unittest.TestCase):
                 active -= 1
                 uploaded.add(item)
 
-        def verify(_item):
+        def verify(_item, *, deadline):
             self.assertEqual(uploaded, set(packs))
 
         with patch.object(publisher, "upload", side_effect=upload), patch.object(publisher, "verify", side_effect=verify) as readbacks:
@@ -80,13 +101,85 @@ class PublishLanguagePacksTest(unittest.TestCase):
     def test_public_readback_rejects_other_bytes_of_the_same_size(self):
         item = pack(Path("en.tar.zst"), b"correct")
 
-        def download(command):
+        def download(command, *, timeout):
             Path(command[command.index("-o") + 1]).write_bytes(b"changed")
             return subprocess.CompletedProcess(command, 0)
 
         with patch.object(publisher.subprocess, "run", side_effect=download):
             with self.assertRaisesRegex(ValueError, "has sha256"):
                 publisher.verify(item)
+
+    def test_public_readback_waits_out_a_cached_404(self):
+        item = pack(Path("en.tar.zst"), b"correct")
+        reads = []
+
+        def download(command, *, timeout):
+            reads.append(command)
+            if len(reads) < 3:
+                return subprocess.CompletedProcess(command, 56)
+            Path(command[command.index("-o") + 1]).write_bytes(b"correct")
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(publisher.subprocess, "run", side_effect=download), \
+                patch.object(publisher.time, "sleep") as pause, \
+                patch.object(publisher, "READBACK_SECONDS", 300.0):
+            publisher.verify(item)
+        self.assertEqual(len(reads), 3)
+        self.assertEqual(pause.call_count, 2)
+
+    def test_slow_reads_spend_the_same_deadline_as_the_retry_pause(self):
+        item = pack(Path("en.tar.zst"), b"correct")
+        clock = [0.0]
+
+        def download(command, **kwargs):
+            clock[0] += 9.0
+            return subprocess.CompletedProcess(command, 56)
+
+        def pause(seconds):
+            clock[0] += seconds
+
+        with patch.object(publisher.subprocess, "run", side_effect=download) as run, \
+                patch.object(publisher.time, "sleep", side_effect=pause), \
+                patch.object(publisher.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(publisher, "READBACK_SECONDS", 40.0):
+            with self.assertRaisesRegex(RuntimeError, "readback failed"):
+                publisher.verify(item)
+        self.assertEqual([attempt.kwargs.get("timeout") for attempt in run.call_args_list], [40.0, 16.0])
+        for attempt in run.call_args_list:
+            self.assertNotIn("--retry", attempt.args[0])
+
+    def test_public_readback_gives_up_after_its_window(self):
+        item = pack(Path("en.tar.zst"), b"correct")
+        clock = [0.0]
+
+        def pause(seconds):
+            clock[0] += seconds
+
+        with patch.object(publisher.subprocess, "run",
+                          side_effect=lambda command, *, timeout: subprocess.CompletedProcess(command, 56)) as run, \
+                patch.object(publisher.time, "sleep", side_effect=pause), \
+                patch.object(publisher.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(publisher, "READBACK_SECONDS", 60.0):
+            with self.assertRaisesRegex(RuntimeError, "readback failed .* within the 60 s budget"):
+                publisher.verify(item)
+        self.assertEqual(run.call_count, 4)  # reads at 0, 15, 30 and 45 s
+
+    def test_a_timed_out_readback_fails_without_retrying(self):
+        item = pack(Path("en.tar.zst"), b"correct")
+        with patch.object(publisher.subprocess, "run",
+                          side_effect=subprocess.TimeoutExpired("curl", 2)) as run:
+            with self.assertRaisesRegex(RuntimeError, "exceeded the remaining readback time"):
+                publisher.verify(item)
+        run.assert_called_once()
+
+    def test_parallel_readbacks_share_the_phase_deadline(self):
+        items = [pack(Path("en.tar.zst"), b"one"), pack(Path("ja.tar.zst"), b"two")]
+        with patch.object(publisher, "upload"), patch.object(publisher, "verify") as verify, \
+                patch.object(publisher.time, "monotonic", return_value=20.0), \
+                patch.object(publisher, "READBACK_SECONDS", 40.0):
+            publisher.publish(items, "bucket", "https://r2.invalid")
+        self.assertEqual({attempt.args[0] for attempt in verify.call_args_list}, set(items))
+        self.assertEqual([attempt.kwargs["deadline"] for attempt in verify.call_args_list], [60.0, 60.0])
 
     def test_upload_uses_the_pinned_key_and_requires_write_once(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -106,3 +199,60 @@ class PublishLanguagePacksTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LanguagePacksParallelSplitTest(unittest.TestCase):
+    def test_parallel_and_serial_split_are_byte_identical(self) -> None:
+        import os, sys
+        langs = ["de", "es", "fr", "it", "ja", "ko", "ru", "tr"]
+        script = Path(__file__).resolve().parents[1] / "scripts" / "cmux-next" / "language-packs.py"
+
+        def make_app(root: Path) -> Path:
+            app = root / "cmux NIGHTLY.app"
+            (app / "Contents").mkdir(parents=True)
+            import plistlib
+            (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps({"CFBundleLocalizations": ["en", *langs]}))
+            bundle = app / "Contents" / "Resources" / "CmuxNext_Demo.bundle"
+            (bundle / "Contents").mkdir(parents=True)
+            (bundle / "Contents" / "Info.plist").write_text("<plist/>", encoding="utf-8")
+            (bundle / "Contents" / "Resources" / "en.lproj").mkdir(parents=True)
+            (bundle / "Contents" / "Resources" / "en.lproj" / "Localizable.strings").write_text(
+                '"hello" = "hello";\n', encoding="utf-8"
+            )
+            chrom = app / "Contents" / "Resources" / "ChromiumLocales"
+            for lang in langs:
+                lproj = bundle / "Contents" / "Resources" / f"{lang}.lproj"
+                lproj.mkdir(parents=True)
+                (lproj / "Localizable.strings").write_text(
+                    f'"hello" = "hello-{lang}";\n' * 300, encoding="utf-8"
+                )
+                cpak = chrom / f"{lang}.lproj"
+                cpak.mkdir(parents=True)
+                (cpak / "locale.pak").write_bytes((f"pak-{lang}-" * 500).encode("utf-8"))
+            return app
+
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            app1, out1 = make_app(t / "serial"), t / "serial-out"
+            app2, out2 = make_app(t / "parallel"), t / "parallel-out"
+            subprocess.run(
+                [sys.executable, str(script), "split", str(app1), str(out1), "--base-url", "https://example.com/packs"],
+                env=dict(os.environ, CMUX_LANGUAGE_PACKS_JOBS="1"),
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                [sys.executable, str(script), "split", str(app2), str(out2), "--base-url", "https://example.com/packs"],
+                env=dict(os.environ, CMUX_LANGUAGE_PACKS_JOBS="4"),
+                check=True,
+                capture_output=True,
+            )
+            self.assertEqual(
+                (out1 / "language-packs.json").read_text(encoding="utf-8"),
+                (out2 / "language-packs.json").read_text(encoding="utf-8"),
+            )
+            for lang in langs:
+                self.assertEqual(
+                    (out1 / f"{lang}.tar.zst").read_bytes(),
+                    (out2 / f"{lang}.tar.zst").read_bytes(),
+                )

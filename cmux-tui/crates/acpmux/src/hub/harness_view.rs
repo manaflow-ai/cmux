@@ -39,6 +39,10 @@ impl Hub {
                 if crate::byo_endpoint::Kind::of_env(&p.env).is_some() {
                     o.insert("endpoint".into(), json!(true));
                 }
+                // Particle's inference: the app lists it only while Particle's release gate is open.
+                if crate::byo_endpoint::is_particle(name, p) {
+                    o.insert("particle".into(), json!(true));
+                }
                 // What a remote device (a phone) may start with it: the modes
                 // a session it starts runs in, the start mode first, or why
                 // not (`web_modes::remote_start`, the remote guard's rules).
@@ -50,8 +54,18 @@ impl Hub {
                 if let Some(r) = cfg.unavailable.get(name) {
                     o.insert("unavailable".into(), json!(r));
                 }
-                if let Some(r) = self.probe_errors.lock().unwrap().get(name) {
+                let (probe_error, confirmed, checking) = self.probe_view(name);
+                if let Some(r) = probe_error {
+                    // A sign-in the agent's login clears: the picker offers that login.
+                    if crate::recovery::probe_wants_sign_in(&r) {
+                        o.insert("probeSignIn".into(), json!(true));
+                    }
                     o.insert("probeError".into(), json!(r));
+                    if confirmed {
+                        o.insert("probeErrorConfirmed".into(), json!(true));
+                    }
+                } else if checking {
+                    o.insert("probeChecking".into(), json!(true));
                 }
                 let d = cfg.defaults_for(name);
                 if !d.is_empty() {
@@ -104,6 +118,39 @@ impl Hub {
             }
             other => other,
         };
+        // Chief asks this before each text-only summary. The vault and
+        // launcher checks finish after catalog discovery. Use the same
+        // readiness barrier as session/new, without walking any chats.
+        if let Some((key, dirs)) = ["opencodeCompaction", "piCompaction"]
+            .into_iter()
+            .find_map(|key| params.get(key).map(|dirs| (key, dirs)))
+        {
+            let pi = key == "piCompaction";
+            let denied = json!({(key): false});
+            if remote || !dirs.is_object() {
+                return Ok(denied);
+            }
+            self.wait_spawn_ready_within(super::startup::NEW_SESSION_STARTUP_WAIT).await?;
+            let exe = {
+                let cfg = self.config.read().await;
+                let locked = crate::lockdown::current().is_some();
+                let command =
+                    if pi { plain_pi(&cfg, locked) } else { plain_opencode(&cfg, locked) };
+                let Some(exe) = command else {
+                    return Ok(denied);
+                };
+                exe.to_owned()
+            };
+            // Read machine, vault and agent settings outside the config
+            // lock. Never return a path or a credential to the caller.
+            let expected = tokio::task::spawn_blocking(move || {
+                if pi { current_pi_dirs(&exe) } else { current_opencode_dirs(&exe) }
+            })
+            .await
+            .ok()
+            .flatten();
+            return Ok(json!({(key): expected.as_ref() == Some(dirs)}));
+        }
         // Until startup has read the login shell, PATH is the app's bare one and
         // the catalog lacks every harness installed under the person's home. Not
         // the rest of startup: launcher checks can take seconds each.
@@ -158,6 +205,178 @@ fn folder_profile_row(fp: &FolderProfile) -> Value {
         row.set("family", json!(crate::config::derive_family(&fp.id, profile)));
     }
     row
+}
+
+/// A named wrapper, launcher override, profile file, preferred account or
+/// custom session settings must still be resolved by the agent. Chief
+/// explicitly supplies the model, so only the default model is immaterial.
+fn plain_opencode(cfg: &Config, locked: bool) -> Option<&str> {
+    plain_compactor(cfg, locked, "opencode", "opencode", &["acp"])
+}
+
+fn plain_pi(cfg: &Config, locked: bool) -> Option<&str> {
+    plain_compactor(cfg, locked, "pi", "pi-acp", &[])
+}
+
+fn plain_compactor<'a>(
+    cfg: &'a Config,
+    locked: bool,
+    name: &str,
+    executable: &str,
+    arguments: &[&str],
+) -> Option<&'a str> {
+    let profile = cfg.harnesses.get(name)?;
+    let (exe, args) = profile.argv.split_first()?;
+    let mut defaults = cfg.defaults_for(name);
+    defaults.model = None;
+    (!locked
+        && profile.kind == crate::config::HarnessKind::Acp
+        && std::path::Path::new(exe).file_name().is_some_and(|s| s == executable)
+        && args == arguments
+        && profile.env.is_empty()
+        && profile.fallback.is_none()
+        && !cfg.profile_meta.contains_key(name)
+        && !cfg.unavailable.contains_key(name)
+        && cfg.family(name).as_deref() == Some(name)
+        && defaults.is_empty())
+    .then_some(exe.as_str())
+}
+
+/// The stock pi-acp executable is a package symlink. Shell wrappers and
+/// custom binaries keep their own provider and credential resolution.
+fn stock_pi(exe: &str) -> bool {
+    let program = std::path::Path::new(exe);
+    if !program.is_absolute() {
+        return false;
+    }
+    let Ok(path) = program.canonicalize() else { return false };
+    if !path.is_file() || !path.ends_with("node_modules/pi-acp/dist/index.js") {
+        return false;
+    }
+    let Some(package) = path.parent().and_then(std::path::Path::parent) else { return false };
+    let Ok(bytes) = std::fs::read(package.join("package.json")) else { return false };
+    let Ok(manifest) = serde_json::from_slice::<Value>(&bytes) else { return false };
+    manifest.get("name").and_then(Value::as_str) == Some("pi-acp")
+        && manifest.pointer("/bin/pi-acp").and_then(Value::as_str) == Some("dist/index.js")
+}
+
+fn current_pi_dirs(exe: &str) -> Option<Value> {
+    if !stock_pi(exe) {
+        return None;
+    }
+    let env = crate::login_env::effective_for(Some("pi"), &Default::default());
+    let dirs = pi_dirs(&env, &crate::agent_env::AgentEnv::current())?;
+    stock_pi_companion(env.get("PATH")?).then_some(dirs)
+}
+
+/// The stock adapter itself resolves a second executable. A work account
+/// wrapper called "pi" may use a different registry even with the same HOME.
+fn stock_pi_companion(path: &str) -> bool {
+    if std::env::split_paths(path).any(|p| !p.is_absolute()) {
+        return false;
+    }
+    let Some(exe) = crate::config::which_in(path.as_ref(), "pi") else { return false };
+    let Ok(script) = std::path::Path::new(&exe).canonicalize() else { return false };
+    for name in ["@earendil-works/pi-coding-agent", "@mariozechner/pi-coding-agent"] {
+        for bin in ["dist/bundle/cli.js", "dist/cli.js"] {
+            let suffix = PathBuf::from("node_modules").join(name).join(bin);
+            if !script.ends_with(&suffix) {
+                continue;
+            }
+            let Some(root) = script.ancestors().nth(std::path::Path::new(bin).components().count())
+            else {
+                return false;
+            };
+            let Ok(bytes) = std::fs::read(root.join("package.json")) else { return false };
+            let Ok(manifest) = serde_json::from_slice::<Value>(&bytes) else { return false };
+            return manifest.get("name").and_then(Value::as_str) == Some(name)
+                && manifest.pointer("/bin/pi").and_then(Value::as_str) == Some(bin);
+        }
+    }
+    false
+}
+
+fn pi_dirs(
+    env: &std::collections::BTreeMap<String, String>,
+    settings: &crate::agent_env::AgentEnv,
+) -> Option<Value> {
+    if env.contains_key("PI_CODING_AGENT_DIR")
+        || env.contains_key("PI_ACP_PI_COMMAND")
+        || ["HOME", "PATH", "PI_ACP_PI_COMMAND", "PI_CODING_AGENT_DIR"].into_iter().any(|key| {
+            settings.set.contains_key(key) || crate::agent_env::excluded(key, &settings.exclude)
+        })
+    {
+        return None;
+    }
+    let home = PathBuf::from(env.get("HOME")?);
+    home.is_absolute().then(|| json!({"home": home}))
+}
+
+/// Resolve symlinks before recognizing a standard installation. An arbitrary
+/// company wrapper can itself be called "opencode" and supply an endpoint.
+fn stock_opencode(exe: &str, home: &std::path::Path) -> bool {
+    use std::io::Read as _;
+    let program = std::path::Path::new(exe);
+    if !program.is_absolute() {
+        return false;
+    }
+    let Ok(path) = program.canonicalize() else { return false };
+    // Even a standard path can be a launch script that sets its own
+    // environment. Only use a regular native installation directly.
+    let mut prefix = [0; 2];
+    if !path.is_file()
+        || std::fs::File::open(&path).and_then(|mut f| f.read_exact(&mut prefix)).is_err()
+        || &prefix == b"#!"
+    {
+        return false;
+    }
+    home.canonicalize().is_ok_and(|h| path == h.join(".opencode/bin/opencode"))
+        || path.ends_with("node_modules/opencode-ai/bin/opencode.exe")
+        || path.ends_with("node_modules/opencode-ai/bin/opencode")
+        || path == std::path::Path::new("/usr/bin/opencode")
+        || ((path.starts_with("/opt/homebrew/Cellar/opencode")
+            || path.starts_with("/usr/local/Cellar/opencode"))
+            && path.ends_with("bin/opencode"))
+}
+
+fn current_opencode_dirs(exe: &str) -> Option<Value> {
+    let env = crate::login_env::effective_for(Some("opencode"), &Default::default());
+    if !stock_opencode(exe, std::path::Path::new(env.get("HOME")?)) {
+        return None;
+    }
+    opencode_dirs(&env, &crate::agent_env::AgentEnv::current())
+}
+
+fn opencode_dirs(
+    env: &std::collections::BTreeMap<String, String>,
+    settings: &crate::agent_env::AgentEnv,
+) -> Option<Value> {
+    let customized = |key: &str| {
+        settings.set.contains_key(key) || crate::agent_env::excluded(key, &settings.exclude)
+    };
+    if [
+        "OPENCODE_CONFIG",
+        "OPENCODE_CONFIG_DIR",
+        "OPENCODE_CONFIG_CONTENT",
+        "OPENCODE_PROJECT_CONFIG",
+        "OPENCODE_TEST_MANAGED_CONFIG_DIR",
+        "OPENCODE_DB",
+        "OPENCODE_AUTH_CONTENT",
+    ]
+    .iter()
+    .any(|key| env.contains_key(*key) || customized(key))
+        || ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"].into_iter().any(customized)
+    {
+        return None;
+    }
+    let home = PathBuf::from(env.get("HOME")?);
+    let root = |key: &str, default: &str| {
+        env.get(key).map(PathBuf::from).unwrap_or_else(|| home.join(default)).join("opencode")
+    };
+    let config = root("XDG_CONFIG_HOME", ".config");
+    let data = root("XDG_DATA_HOME", ".local/share");
+    (home.is_absolute() && config.is_absolute() && data.is_absolute())
+        .then(|| json!({"home": home, "config": config, "data": data}))
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

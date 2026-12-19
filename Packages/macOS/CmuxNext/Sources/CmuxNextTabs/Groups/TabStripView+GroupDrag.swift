@@ -26,7 +26,6 @@ extension TabStripView {
             lastPoint: press.start,
             grabY: local.y
         )
-        groups.drag?.haptics.update(first) // the lift's own slot: quiet
         syncNewTabControlsVisibility()
         groups.press = nil
         groups.chips[group]?.isPressed = false
@@ -92,8 +91,9 @@ extension TabStripView {
             orderOverride = ids
             sync(fromModel: false)
             model.send(.moveGroup(drag.groupID, to: drag.currentTabIndex))
+        } else {
+            relayout(animated: !reduceMotion)
         }
-        relayout(animated: !reduceMotion)
     }
 
     func cancelGroupDrag() {
@@ -143,6 +143,6 @@ extension TabStripView {
     public func restoreDetachedGroup(_ id: TabGroupID) {
         guard groups.detachedGroupID == id else { return }
         groups.detachedGroupID = nil
-        sync(fromModel: false)
+        sync(fromModel: false, restoring: true) // at its place, as a tab's restore
     }
 }

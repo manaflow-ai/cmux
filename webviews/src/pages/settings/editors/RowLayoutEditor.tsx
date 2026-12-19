@@ -57,7 +57,6 @@ import { rowsByKey } from "../schema";
 import { valueOf } from "../store";
 import { t, text } from "../strings";
 import type { EditorProps } from "./types";
-import { DragReorderHaptics } from "../../../ui/dragReorderHaptics";
 
 /** Pointer travel before a press on a chip becomes a drag (a plain click does nothing). */
 const DRAG_THRESHOLD = 4;
@@ -569,16 +568,8 @@ function LayoutEditor({
   const [dragging, setDragging] = useState<{ from: Place; dx: number; dy: number } | null>(null);
   const [drop, setDropState] = useState<Drop | null>(null);
   const dropRef = useRef<Drop | null>(null);
-  // The trackpad tick each time the caret moves to a new place; to another line is the deeper one.
-  const haptics = useRef(
-    new DragReorderHaptics<Place>(
-      (place) => `${place.line}:${place.index}`,
-      (previous, next) => (previous.split(":")[0] === next.split(":")[0] ? "alignment" : "levelChange"),
-    ),
-  );
   const setDrop = (next: Drop | null) => {
     dropRef.current = next;
-    if (next) haptics.current.update(next);
     setDropState(next);
   };
   /** A chip to focus once the layout an edit wrote draws (`after`: the layout before the edit). */
@@ -670,9 +661,6 @@ function LayoutEditor({
       lines: [],
       newLine: null,
     };
-    // Seed the dragged chip's starting place silently so crossing straight into the next slot ticks.
-    haptics.current.reset();
-    haptics.current.update(from);
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const onPointerMove = (event: ReactPointerEvent<HTMLElement>) => {

@@ -730,7 +730,7 @@ struct HandoffReviewScreen: View {
                 .frame(maxWidth: .infinity)
             }
         }
-        .safeAreaBar(edge: .bottom, spacing: 0) {
+        .cmuxMobileSafeAreaBar(edge: .bottom, spacing: 0) {
             Button {
                 start(draft)
             } label: {

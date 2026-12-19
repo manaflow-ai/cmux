@@ -483,6 +483,7 @@ fn a_stall_names_the_polls_threads_are_stuck_inside() {
 }
 
 /// The page-in count reads on the platforms the daemon runs on, and only grows.
+#[cfg(unix)]
 #[test]
 fn page_ins_read_and_grow() {
     let first = page_ins().expect("getrusage");
@@ -505,13 +506,41 @@ fn a_worker_blocked_in_a_named_poll_is_named_while_blocked() {
         std::sync::Arc::from("rpc test/blocks"),
         async move {
             inside.send(()).expect("send");
-            held.recv().expect("release");
+            held.recv_timeout(Duration::from_secs(30)).expect("the test never released the poll");
         },
     ));
-    entered.recv().expect("entered");
+    entered.recv_timeout(Duration::from_secs(10)).expect("the blocking poll never started");
     std::thread::sleep(STUCK_POLL + Duration::from_millis(100));
     let line = stuck_polls(&cmux_scope::polling::polling_now());
     release.send(()).expect("release");
     runtime.block_on(task).expect("joined");
     assert!(line.contains("rpc test/blocks on tokio-rt-worker for "), "{line}");
+}
+
+#[test]
+fn stalled_since_ms_reports_only_events_at_or_after_since() {
+    assert!(!stalled_since_ms(0, 0));
+    assert!(!stalled_since_ms(0, 500));
+    // Stored as ms + 1: 1 represents an event at t = 0 ms.
+    assert!(stalled_since_ms(1, 0));
+    assert!(!stalled_since_ms(1, 1));
+    assert!(stalled_since_ms(1001, 1000));
+    assert!(stalled_since_ms(1001, 500));
+    assert!(!stalled_since_ms(1001, 1001));
+}
+
+#[test]
+fn should_mark_stall_event_marks_stalled_process_late_and_recovered() {
+    assert!(!should_mark_stall_event(&Step::Fine));
+    assert!(!should_mark_stall_event(&Step::Wedged {
+        silent: Duration::from_secs(60),
+        capture: false,
+    }));
+    assert!(should_mark_stall_event(&Step::Stalled {
+        silent: Duration::from_secs(6),
+        capture: true,
+        first: true,
+    }));
+    assert!(should_mark_stall_event(&Step::ProcessLate { gap: Duration::from_secs(6) }));
+    assert!(should_mark_stall_event(&Step::Recovered { stopped: Duration::from_secs(6) }));
 }

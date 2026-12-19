@@ -102,6 +102,34 @@ fn env_exclude_removes_names_last_but_keeps_acpmux_wiring() {
     assert!(!has(crate::agent_env::EXCLUDE_MARKER));
 }
 
+#[test]
+fn a_session_exports_tool_identity_aliases() {
+    let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["/usr/bin/true"],
+        "family": "codex",
+        "env": {(crate::agent_env::EXCLUDE_MARKER): "CMUX_AGENT_*"}
+    }))
+    .unwrap();
+    let command = harness_command(
+        "codex",
+        &profile,
+        &std::env::temp_dir(),
+        None,
+        Some(("session-id", "lane")),
+    )
+    .unwrap();
+    let env: std::collections::BTreeMap<_, _> = command_env(&command).into_iter().collect();
+    assert_eq!(
+        env.get(crate::agent_tools::AGENT_SESSION_ENV).map(String::as_str),
+        Some("session-id")
+    );
+    assert_eq!(
+        env.get(crate::agent_tools::AGENT_SESSION_ID_ENV).map(String::as_str),
+        Some("session-id")
+    );
+    assert_eq!(env.get(crate::agent_tools::AGENT_HARNESS_ENV).map(String::as_str), Some("codex"));
+}
+
 /// A daemon started by a bounded command holds its `CMUX_DEADLINE`: an agent it starts
 /// must not, or the fleet's orphan reaper ends the agent once the bound passes.
 #[test]
@@ -116,6 +144,13 @@ fn an_agent_never_inherits_a_tool_calls_deadline() {
         .map(|(key, _)| key.to_string_lossy().into_owned())
         .collect();
     for key in CALL_BOUND_ENV {
+        assert!(removed.iter().any(|k| k == key), "{key} must be removed: {removed:?}");
+    }
+    for key in [
+        crate::agent_tools::AGENT_SESSION_ENV,
+        crate::agent_tools::AGENT_SESSION_ID_ENV,
+        crate::agent_tools::AGENT_HARNESS_ENV,
+    ] {
         assert!(removed.iter().any(|k| k == key), "{key} must be removed: {removed:?}");
     }
 }
@@ -723,4 +758,81 @@ fn no_agent_or_child_inherits_the_background_priority() {
             .is_some_and(|h| h.contains("X-Subrouter-Priority: interactive")),
         "{env:?}"
     );
+}
+
+#[test]
+fn antigravity_acp_passes_gemini_dir_for_isolated_account_home() {
+    let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["agy", "acp"],
+        "family": "antigravity",
+        "env": {
+            "GEMINI_HOME": "/Users/x/.cmux/accounts/antigravity-2"
+        }
+    }))
+    .unwrap();
+    let cmd = harness_command("antigravity", &profile, &std::env::temp_dir(), None, None).unwrap();
+    let args: Vec<String> =
+        cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(args, vec!["acp", "--gemini-dir", "/Users/x/.cmux/accounts/antigravity-2"]);
+
+    // When `--gemini-dir` is already explicitly present, do not append a duplicate flag.
+    let explicit: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["agy", "acp", "--gemini-dir", "/custom"],
+        "family": "antigravity",
+        "env": {
+            "GEMINI_HOME": "/Users/x/.cmux/accounts/antigravity-2"
+        }
+    }))
+    .unwrap();
+    let cmd = harness_command("antigravity", &explicit, &std::env::temp_dir(), None, None).unwrap();
+    let args: Vec<String> =
+        cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    assert_eq!(args, vec!["acp", "--gemini-dir", "/custom"]);
+}
+
+#[test]
+fn headless_gemini_and_probe_commands_suppress_browser_oauth() {
+    let id = "01a15d7d-b692-76b3-b8de-a9a71809de2b";
+    let cwd = std::env::temp_dir();
+
+    // Live Gemini ACP session (including reconnects) always passes NO_BROWSER=true.
+    let gemini: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["/opt/bin/gemini", "--experimental-acp"],
+        "family": "gemini",
+        "env": {"NO_BROWSER": ""},
+    }))
+    .unwrap();
+    let gemini_env =
+        command_env(&harness_command("gemini", &gemini, &cwd, None, Some((id, "chat"))).unwrap());
+    assert_eq!(var(&gemini_env, "NO_BROWSER").as_deref(), Some("true"));
+
+    // Live Cursor ACP session always passes NO_OPEN_BROWSER=1.
+    let cursor: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["/opt/bin/cursor-agent", "acp"],
+        "family": "cursor",
+    }))
+    .unwrap();
+    let cursor_env =
+        command_env(&harness_command("cursor", &cursor, &cwd, None, Some((id, "chat"))).unwrap());
+    assert_eq!(var(&cursor_env, "NO_OPEN_BROWSER").as_deref(), Some("1"));
+
+    // Non-session probes suppress every browser launcher regardless of harness family.
+    let probe: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["/usr/bin/true"],
+    }))
+    .unwrap();
+    let probe_env = command_env(&harness_command("custom", &probe, &cwd, None, None).unwrap());
+    for (key, value) in crate::unattended_credentials::NO_BROWSER_GUARD {
+        assert_eq!(var(&probe_env, key).as_deref(), Some(*value), "{key}");
+    }
+
+    // Live Claude stdio sessions are not forced into NO_BROWSER.
+    let claude: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["/usr/bin/true"],
+        "kind": "claude-stdio",
+        "family": "claude",
+    }))
+    .unwrap();
+    let claude_cmd = harness_command("claude", &claude, &cwd, None, Some((id, "chat"))).unwrap();
+    assert!(!explicit_env(claude_cmd.as_std()).iter().any(|(k, _)| k == "NO_BROWSER"));
 }

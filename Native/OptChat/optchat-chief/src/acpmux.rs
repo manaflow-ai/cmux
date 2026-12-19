@@ -3,7 +3,7 @@
 //! routes notifications to the turn that owns a session or to the brain.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -13,6 +13,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::rpc::{Notification, RpcClient, RpcError};
+
+mod models;
+pub use models::ModelCatalog;
 
 /// Longest wait for one steer withdraw (`withdraw_steer`).
 const WITHDRAW_WAIT: Duration = Duration::from_secs(5);
@@ -51,6 +54,9 @@ pub struct SessionSpec {
 /// compactor nodes), valued with its home id; its children never carry it
 /// (they keep `mux.parent`). Quit counts and endAgents exclude these.
 pub const CHIEF_TAG: &str = "cmux.chief";
+/// acpmux's tag naming the session that answers for a short-lived one (acpmux `reply_to.rs`):
+/// on each turn, this Chief's stable session (`brain/chief_inbox.rs`).
+pub const REPLY_TO_TAG: &str = "session.reply_to";
 /// `turn` or `compactor`, next to `cmux.chief`.
 pub const CHIEF_ROLE_TAG: &str = "cmux.chief.role";
 /// The compactor's `cmux.chief.role`.
@@ -224,6 +230,8 @@ pub enum TurnSignal {
     /// prompt or steer we sent, its status), or a timer: fetch them, but
     /// they are no progress of the turn (the idle watchdog, `turn.rs`).
     Noted,
+    /// The Chief's prompt is following its receipt across a lost connection.
+    Handoff,
     /// The prompt's answer: the turn ended (or never started, on an error).
     Done(Result<Value, String>),
     /// The acpmux connection ended during the turn.
@@ -285,6 +293,17 @@ pub trait AgentPort: Send + Sync {
         prompt_id: &str,
         signals: Sender<TurnSignal>,
     ) -> Result<(), String>;
+    /// The Chief's own turn can follow its prompt through a daemon restart.
+    /// Subagents and summaries have separate recovery paths.
+    fn start_turn_prompt(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        signals: Sender<TurnSignal>,
+    ) -> Result<(), String> {
+        self.start_prompt(session, blocks, prompt_id, signals)
+    }
     /// The session's recorded events after `after`, oldest first.
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String>;
     /// The daemon this port talks to (its socket), recorded with each
@@ -358,18 +377,15 @@ pub trait AgentPort: Send + Sync {
     fn set_mode(&self, _session: &str, _mode: &str) -> Result<(), String> {
         Err("set_mode is not supported".into())
     }
-    /// Asks acpmux to probe `harness`'s models now (`_acpmux/models
-    /// {"probe": [harness]}`): a harness outside the start-time probe list
-    /// (`ACPMUX_PROBE_HARNESSES`) the Chief now uses. Does not wait.
-    fn probe_models(&self, _harness: &str) -> Result<(), String> {
-        Ok(())
+    /// One catalog read for the conversation, its default, and memory
+    /// summaries. Only a conversation on a peer asks for the peers' models.
+    /// `probe` allows background discovery for a newly selected harness.
+    fn model_catalog(&self, _harness: &str, _probe: &[String]) -> Result<ModelCatalog, String> {
+        Ok(ModelCatalog::default())
     }
 
-    /// The models acpmux offers for `harness` (`_acpmux/models`), each
-    /// `{"id", "name"}` with the picker's catalog fields, in its order: what
-    /// an engine set may pick.
-    fn offered_models(&self, _harness: &str) -> Result<Vec<Value>, String> {
-        Ok(Vec::new())
+    fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
+        Ok(self.model_catalog(harness, &[])?.offered(harness))
     }
 
     /// The daemon's `_acpmux/harnesses` answer: every profile with its kind,
@@ -377,6 +393,21 @@ pub trait AgentPort: Send + Sync {
     /// session). A port without one refuses every Chief session.
     fn harness_catalog(&self) -> Result<Value, String> {
         Err("this acpmux port reports no harness catalog".into())
+    }
+
+    /// Only the local daemon can confirm that a text request using this
+    /// global config would respect its current harness and account settings.
+    fn allows_pi_compaction(&self, _home: &Path) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    fn allows_opencode_compaction(
+        &self,
+        _home: &Path,
+        _config: &Path,
+        _data: &Path,
+    ) -> Result<bool, String> {
+        Ok(false)
     }
 
     /// Read-only catalogs on the selected machine; no credential transfer.
@@ -517,11 +548,65 @@ pub struct Preset {
     pub system_prompt: Option<String>,
 }
 
+/// The original prompt may finish before an independently acknowledged
+/// steer. The turn worker must not kill its agent before the receipt can
+/// reach the other waiter. This only holds teardown for the same session.
+#[derive(Default)]
+struct Receipts {
+    pending: Mutex<HashMap<String, usize>>,
+    changed: std::sync::Condvar,
+}
+
+struct Receipt(Arc<Receipts>, String);
+
+impl Receipts {
+    fn register(self: &Arc<Self>, session: &str) -> Receipt {
+        let mut counts = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *counts.entry(session.to_owned()).or_default() += 1;
+        Receipt(self.clone(), session.to_owned())
+    }
+
+    fn drain(&self, session: &str) {
+        let counts = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A lost or permanently unanswered receipt cannot hold teardown.
+        drop(
+            self.changed
+                .wait_timeout_while(counts, Duration::from_secs(3), |counts| {
+                    counts.contains_key(session)
+                }),
+        );
+    }
+}
+
+impl Drop for Receipt {
+    fn drop(&mut self) {
+        let mut counts = self
+            .0
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(n) = counts.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                counts.remove(&self.1);
+                self.0.changed.notify_all();
+            }
+        }
+    }
+}
+
 /// The real port: one connection at a time to the acpmux daemon.
 pub struct Acpmux {
     socket: PathBuf,
     client: Mutex<Option<Arc<RpcClient>>>,
     turns: Arc<Mutex<HashMap<String, TurnRoute>>>,
+    receipts: Arc<Receipts>,
     /// The turn sessions' preset, used when installed (else a turn runs with
     /// the harness's own configuration, and host.log says so).
     preset: Option<Preset>,
@@ -560,6 +645,7 @@ impl Acpmux {
             socket,
             client: Mutex::new(None),
             turns: Arc::new(Mutex::new(HashMap::new())),
+            receipts: Arc::default(),
             preset,
             required,
             ready: Mutex::new(HashSet::new()),
@@ -726,22 +812,40 @@ impl Acpmux {
             mux["steerNow"] = json!(true);
         }
         // Written now, on the caller's thread: steers keep their order.
+        let receipt = self.receipts.register(session);
         let answer = self.client()?.start(
             "session/prompt",
             json!({"sessionId": session, "prompt": blocks, "_meta": {"acpmux": mux}}),
         );
         // No timeout: acpmux answers when the harness took the message,
         // however long the running tool (or the codex turn) takes.
-        Ok(Box::new(move || match answer.recv() {
-            // Taken back unread (the person's X in the pane, or the Chief's
-            // own withdraw): not delivered.
-            Ok(Ok(v)) if v.get("stopReason").and_then(Value::as_str) == Some("withdrawn") => {
-                Err("steer: withdrawn before the agent read it".into())
+        Ok(Box::new(move || {
+            let _receipt = receipt;
+            match answer.recv() {
+                // Taken back unread (the person's X in the pane, or the Chief's
+                // own withdraw): not delivered.
+                Ok(Ok(v)) if v.get("stopReason").and_then(Value::as_str) == Some("withdrawn") => {
+                    Err("steer: withdrawn before the agent read it".into())
+                }
+                // Claude Code: `steered` at its echo; codex-acp: its own answer.
+                Ok(Ok(_)) => Ok(()),
+                // Only an admission refusal proves non-delivery. A daemon
+                // error can be synthesised after the agent already ran the
+                // request (a lost journal write or an oversized answer).
+                Ok(Err(RpcError::Remote {
+                    code: Some(INVALID_PARAMS),
+                    kind,
+                    message,
+                })) if !matches!(
+                    kind.as_deref(),
+                    Some(DAEMON_RESTARTING | "steer.receipt_unknown")
+                ) =>
+                {
+                    Err(format!("steer: {message}"))
+                }
+                Ok(Err(e)) => Err(format!("steer.receipt_unknown: {e}")),
+                Err(_) => Err("steer.receipt_unknown: the acpmux connection closed".into()),
             }
-            // Claude Code: `steered` at its echo; codex-acp: its own answer.
-            Ok(Ok(_)) => Ok(()),
-            Ok(Err(e)) => Err(format!("steer: {e}")),
-            Err(_) => Err("steer: the acpmux connection closed".into()),
         }))
     }
 
@@ -776,18 +880,17 @@ impl Acpmux {
                             last_error = e;
                         }
                     }
-                    *this
+                    let disconnected = this
                         .client
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                    for (_, turn) in this
-                        .turns
-                        .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .drain()
-                    {
-                        let _ = turn.tx.send(TurnSignal::Lost);
-                    }
+                        .take()
+                        .is_some();
+                    let wait = if disconnected && this.link_down() {
+                        crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT
+                    } else {
+                        crate::acpmux_daemon::HANDOFF_WAIT
+                    };
                     sink(AgentEvent::Down);
                     // A joining link (Acpmux::joining) owns no sessions: a
                     // daemon that went away may come back, so it retries.
@@ -795,10 +898,7 @@ impl Acpmux {
                         // A handoff, not an end (cx-ebm.54): the next daemon,
                         // started by the client that handed this one off,
                         // adopted the sessions. Join it; never start one.
-                        if crate::acpmux_daemon::await_next(
-                            &this.socket,
-                            crate::acpmux_daemon::HANDOFF_WAIT,
-                        ) {
+                        if crate::acpmux_daemon::await_next(&this.socket, wait) {
                             log("acpmux daemon was handed off; joining the next one");
                             continue;
                         }
@@ -864,10 +964,7 @@ impl Acpmux {
                 self.builtins
                     .store(builtins, std::sync::atomic::Ordering::SeqCst);
                 self.install_presets(&client, log, builtins, None);
-                *self
-                    .client
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(client);
+                self.link_up(client);
                 log(&format!("acpmux connected at {}", self.socket.display()));
                 sink(AgentEvent::Up(list));
                 Ok(closed_rx)
@@ -940,12 +1037,15 @@ pub fn without_tools_list(args: &[Value]) -> Option<Vec<Value>> {
     dropped.then_some(kept)
 }
 
-/// Sends a notification to the turn that owns its session, or to the brain.
+mod prompt;
+pub use prompt::UNCONFIRMED;
+
 /// A running prompt's signals.
 struct TurnRoute {
     tx: Sender<TurnSignal>,
     /// The harness streamed output in this prompt already.
     spoke: bool,
+    follow: Option<Sender<prompt::Link>>,
 }
 
 /// The first streamed output of a prompt: its response has started (the
@@ -1307,6 +1407,10 @@ pub fn events(client: &RpcClient, session: &str, after: u64) -> Result<Vec<Acpmu
     }
 }
 
+/// acpmux's `_meta.acpmux` key that admits a create past this host's cap while it is saturated
+/// (acpmux hub/admission.rs `FORCE_FIELD`, `holds_saturated`; `acpmux new --force-admit`).
+pub const FORCE_ADMIT: &str = "forceAdmit";
+
 /// codex-acp's config option for the fast (priority) service tier.
 pub const FAST_MODE_OPTION: &str = "fast-mode";
 
@@ -1320,6 +1424,25 @@ pub fn session_meta(spec: &SessionSpec, preset: Option<&str>) -> Value {
         "harness": spec.harness,
         "tags": {(PRIORITY_TAG): INTERACTIVE},
     });
+    // The Chief's own session says so at create (`cmux.chief`, `cmux.chief.role`), not only in
+    // the `_acpmux/tag` after it: acpmux's saturated hold lets the Chief's own session through
+    // (acpmux `hub/admission.rs` `CHIEF_TAG`; Leo, 2026-12-09: "i dont think the chief should be
+    // limited like this. it should be granted an exception").
+    for key in [CHIEF_TAG, CHIEF_ROLE_TAG] {
+        if let Some(value) = spec.tags.get(key) {
+            meta["tags"][key] = json!(value);
+        }
+    }
+    // And it asks past the hold itself (`forceAdmit`, `acpmux new --force-admit`), so a daemon
+    // without the exemption admits it too. Only on this machine: a peer never honours it. A Chief
+    // turn is the person's own reply: from 2026-12-08 22:30 PT to 12-09 07:40 PT every Chief turn
+    // failed "new session refused: ... past its cap of 16, and is saturated" (38 in a row).
+    // Subagents and peers stay subject to the hold.
+    if spec.peer.is_none()
+        && (spec.tags.contains_key(CHIEF_TAG) || spec.tags.contains_key(CHIEF_ROLE_TAG))
+    {
+        meta[FORCE_ADMIT] = json!(true);
+    }
     if spec.peer.is_none() || matches!(spec.policy.as_str(), "ask" | "deny-all") {
         meta["policy"] = json!(spec.policy);
     }
@@ -1478,7 +1601,7 @@ pub fn new_session_watching(
     if spec.fast
         && let Err(e) = client.request(
             "session/set_config_option",
-            json!({"sessionId": id, "configId": FAST_MODE_OPTION, "value": "on"}),
+            json!({"sessionId": id, "configId": FAST_MODE_OPTION, "value": models::fast_value(&result)}),
         )
     {
         let _ = client.request("_acpmux/kill", json!({"sessionId": id, "purge": true}));
@@ -1491,53 +1614,6 @@ pub fn new_session_watching(
 }
 
 impl Acpmux {
-    /// Sends `session/prompt` with `_meta.acpmux` = `meta`; the session's
-    /// signals and the answer go to `signals`.
-    fn prompt_with_meta(
-        &self,
-        session: &str,
-        blocks: Vec<Value>,
-        meta: Value,
-        signals: Sender<TurnSignal>,
-    ) -> Result<(), String> {
-        let client = self.client()?;
-        self.turns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(
-                session.to_owned(),
-                TurnRoute {
-                    tx: signals.clone(),
-                    spoke: false,
-                },
-            );
-        let answer = client.start(
-            "session/prompt",
-            json!({"sessionId": session, "prompt": blocks, "_meta": {"acpmux": meta}}),
-        );
-        std::thread::Builder::new()
-            .name("acpmux-prompt".into())
-            .spawn(move || {
-                let done = match answer.recv() {
-                    Ok(Ok(value)) => TurnSignal::Done(Ok(value)),
-                    // The daemon's stop answers a prompt still running as
-                    // restarting (acpmux `shutdown_drain.rs`, #50947): the
-                    // turn is the session's and the next daemon continues
-                    // it, so this is the link's end, never the turn's answer.
-                    // As a failure it ended subagents acpmux went on running
-                    // (a1381-a1383, 2026-12-01 18:30).
-                    Ok(Err(RpcError::Remote {
-                        kind: Some(kind), ..
-                    })) if kind == DAEMON_RESTARTING => TurnSignal::Lost,
-                    Ok(Err(RpcError::Remote { message, .. })) => TurnSignal::Done(Err(message)),
-                    Ok(Err(RpcError::Closed | RpcError::Timeout(_) | RpcError::Stopped))
-                    | Err(_) => TurnSignal::Lost,
-                };
-                let _ = signals.send(done);
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
     /// Whether this port's default turn preset (`self.preset`) can be applied
     /// to a session on `harness` when the caller passed `preset: None`.
     ///
@@ -1604,7 +1680,17 @@ impl AgentPort for Acpmux {
         prompt_id: &str,
         signals: Sender<TurnSignal>,
     ) -> Result<(), String> {
-        self.prompt_with_meta(session, blocks, json!({"promptId": prompt_id}), signals)
+        self.prompt(session, blocks, prompt_id, signals, false)
+    }
+
+    fn start_turn_prompt(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        signals: Sender<TurnSignal>,
+    ) -> Result<(), String> {
+        self.prompt(session, blocks, prompt_id, signals, true)
     }
 
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
@@ -1662,6 +1748,7 @@ impl AgentPort for Acpmux {
     }
 
     fn end_session(&self, session: &str) -> Result<(), String> {
+        self.receipts.drain(session);
         self.turns
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1757,48 +1844,47 @@ impl AgentPort for Acpmux {
             .map_err(|e| format!("set_mode {mode}: {e}"))
     }
 
-    fn probe_models(&self, harness: &str) -> Result<(), String> {
+    fn model_catalog(&self, harness: &str, probe: &[String]) -> Result<ModelCatalog, String> {
         let mut params = models_params(harness);
-        params["probe"] = json!([harness]);
+        if !probe.is_empty() {
+            params["probe"] = json!(probe);
+        }
         self.client()?
             .request("_acpmux/models", params)
-            .map(|_| ())
-            .map_err(|e| format!("models probe: {e}"))
-    }
-
-    fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
-        let catalog = self
-            .client()?
-            .request("_acpmux/models", models_params(harness))
-            .map_err(|e| format!("models: {e}"))?;
-        Ok(catalog["harnesses"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|h| h["harness"] == harness)
-            .and_then(|h| h["models"].as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|m| {
-                let id = m["id"].as_str()?;
-                let name = m["name"].as_str().unwrap_or(id);
-                let mut offered = json!({"id": id, "name": name});
-                // The picker's metadata (family sections, alias dedupe, the
-                // efforts and fast tier a model takes); prices and curation
-                // flags stay acpmux's.
-                for key in PICKER_FIELDS {
-                    if let Some(value) = m.get(*key).filter(|v| !v.is_null()) {
-                        offered[*key] = value.clone();
-                    }
-                }
-                Some(offered)
-            })
-            .collect())
+            .map(ModelCatalog)
+            .map_err(|e| format!("models: {e}"))
     }
 
     fn harness_catalog(&self) -> Result<Value, String> {
         self.client()?
             .request("_acpmux/harnesses", json!({}))
+            .map_err(|e| format!("harnesses: {e}"))
+    }
+
+    fn allows_pi_compaction(&self, home: &Path) -> Result<bool, String> {
+        self.client()?
+            .request_within(
+                "_acpmux/harnesses",
+                json!({"piCompaction": {"home": home}}),
+                Duration::from_millis(500),
+            )
+            .map(|reply| reply["piCompaction"] == true)
+            .map_err(|e| format!("harnesses: {e}"))
+    }
+
+    fn allows_opencode_compaction(
+        &self,
+        home: &Path,
+        config: &Path,
+        data: &Path,
+    ) -> Result<bool, String> {
+        self.client()?
+            .request_within(
+                "_acpmux/harnesses",
+                json!({"opencodeCompaction": {"home": home, "config": config, "data": data}}),
+                Duration::from_millis(500),
+            )
+            .map(|reply| reply["opencodeCompaction"] == true)
             .map_err(|e| format!("harnesses: {e}"))
     }
 
@@ -2001,23 +2087,6 @@ fn models_params(harness: &str) -> Value {
     }
 }
 
-/// The catalog fields of an `_acpmux/models` entry the Chief's model picker
-/// reads (Home's Chief card: family sections, alias dedupe, per-model efforts,
-/// the fast tier, context variants).
-const PICKER_FIELDS: &[&str] = &[
-    "family",
-    "provider",
-    "shortName",
-    "efforts",
-    "defaultEffort",
-    "fast",
-    "aliases",
-    "resolvedModel",
-    "contextWindow",
-    "releaseDate",
-    "description",
-];
-
 #[cfg(test)]
 mod whole_list_tests {
     use std::cell::RefCell;
@@ -2150,6 +2219,72 @@ mod wait_start_tests {
                 meta["tags"][super::PRIORITY_TAG],
                 super::INTERACTIVE,
                 "{what}: {meta}"
+            );
+        }
+    }
+
+    /// The Chief's own sessions (its turns and compactor nodes) declare `cmux.chief` at create,
+    /// which acpmux's saturated hold exempts (Leo, 2026-12-09); a subagent never does.
+    #[test]
+    fn the_chiefs_own_sessions_declare_the_chief_tag_at_create() {
+        for role in ["turn", super::COMPACTOR_ROLE] {
+            let spec = SessionSpec {
+                tags: chief_tags("home", role),
+                ..SessionSpec::default()
+            };
+            let meta = session_meta(&spec, None);
+            assert_eq!(meta["tags"][super::CHIEF_TAG], "home", "{role}: {meta}");
+            assert_eq!(meta["tags"][super::CHIEF_ROLE_TAG], role, "{role}: {meta}");
+            assert_eq!(meta[super::FORCE_ADMIT], true, "{role}: {meta}");
+        }
+        let subagent = SessionSpec {
+            name: "optchat-sub-home-a1".into(),
+            ..SessionSpec::default()
+        };
+        let meta = session_meta(&subagent, None);
+        assert!(meta["tags"].get(super::CHIEF_TAG).is_none(), "{meta}");
+        assert!(meta.get(super::FORCE_ADMIT).is_none(), "{meta}");
+    }
+
+    /// A Chief's own session (its turn, its compactor) is the person's chat and is never held by
+    /// acpmux's saturated over-cap hold (hub/admission.rs `holds_saturated`): it asks with
+    /// `forceAdmit`. From 2026-12-08 ~22:30 PT to 12-09 07:40 PT every Chief turn
+    /// failed "session/new: new session refused: ... past its cap of 16, and is saturated". Its subagents, a Cloud peer's sessions and any other create stay
+    /// under the hold.
+    #[test]
+    fn a_chiefs_own_session_is_admitted_past_a_saturated_cap_and_no_other_is() {
+        let role = |role: &str| SessionSpec {
+            tags: chief_tags("home", role),
+            ..SessionSpec::default()
+        };
+        for (what, spec) in [
+            ("turn", role("turn")),
+            ("compactor", role(super::COMPACTOR_ROLE)),
+        ] {
+            assert_eq!(
+                session_meta(&spec, None)[super::FORCE_ADMIT],
+                true,
+                "{what}"
+            );
+        }
+        let subagent = SessionSpec {
+            name: "optchat-sub-home-a1".into(),
+            ..SessionSpec::default()
+        };
+        let on_peer = SessionSpec {
+            peer: Some("cloud1".into()),
+            ..role("turn")
+        };
+        for (what, spec, preset) in [
+            ("subagent", subagent, Some("optchat-sub-home")),
+            ("peer", on_peer, None),
+            ("plain", SessionSpec::default(), None),
+        ] {
+            assert!(
+                session_meta(&spec, preset)
+                    .get(super::FORCE_ADMIT)
+                    .is_none(),
+                "{what}"
             );
         }
     }

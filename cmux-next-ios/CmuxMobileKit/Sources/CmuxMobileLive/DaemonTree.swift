@@ -13,8 +13,8 @@ public struct DaemonTree: Sendable {
 
     /// The workspaces the phone lists (Workspaces rows, search, counts).
     public var workspaces: [Workspace]
-    /// The Mac's home workspace (`kind` "home"), never listed: the Mac shows it
-    /// as its sidebar's Home item, not a workspace row. Its tabs stay in the
+    /// The Mac's Homes (`isHomeRow`: its home workspace and each window's own Home), never
+    /// listed: the Mac shows them as its sidebar's Home item, not workspace rows. Their tabs stay in the
     /// tree (surfaces, agent bindings, markers) so an agent working there still
     /// reaches the Feed (`places`).
     public var homeWorkspaces: [Workspace] = []
@@ -32,6 +32,26 @@ public struct DaemonTree: Sendable {
     /// The Mac's own terminal (kind `pty`) each tab shows, by tab id: what
     /// `close-terminal` names when the phone closes the tab (T-TABS-08).
     public var terminals: [String: TerminalRef] = [:]
+
+    /// The `tab_resource_id` of each terminal tab (kind `pty`) whose row names no terminal, by tab id:
+    /// every one under the second slim row (`list-workspaces-slim-v2`), and a parked tab under the
+    /// first. The tab is what names its terminal then (`resolve-terminal {tab}`): on a reattach, and
+    /// when the phone closes the tab (``terminalEnded(byClosing:resolved:)``).
+    public var terminalTabs: [String: String] = [:]
+
+    /// The terminal to end when the tabs `closing` (their `tab_resource_id`s) close, from the Mac's
+    /// answer to `resolve-terminal {tab}` for one of them: the terminal that tab shows, unless a
+    /// tab outside `closing` shows it too, it never started, or it has ended already.
+    public static func terminalEnded(byClosing closing: Set<String>, resolved reply: Data) -> TerminalRef? {
+        guard let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],
+              object["ok"] as? Bool != false, object["error"] == nil else { return nil }
+        let data = object["data"] as? [String: Any] ?? object
+        guard let terminal = data["terminal_id"] as? String, !terminal.isEmpty,
+              let shown = data["tabs"] as? [String], !shown.isEmpty, shown.allSatisfy(closing.contains) else { return nil }
+        if let lifecycle = data["lifecycle"] as? String, lifecycle == "exited" || lifecycle == "tombstoned" { return nil }
+        return TerminalRef(id: terminal, incarnation: data["terminal_incarnation"] as? String,
+                           resourceID: data["terminal_resource_id"] as? String)
+    }
 
     public struct TerminalRef: Hashable, Sendable {
         public var id: String
@@ -79,6 +99,10 @@ public struct DaemonTree: Sendable {
     /// This session's registry id (`registry_id`): the session of the Mac's
     /// personal rows and layout refs.
     public var registryID: String?
+    /// The run of the Mac's daemon this list is from (`generation`): new each time the daemon
+    /// starts, when it numbers its surfaces again. A surface number is only good in its run
+    /// (`attach-surface`'s `expected_generation`).
+    public var generation: String?
     /// Workspaces the daemon flags pinned (the legacy `pinned` flag).
     public var legacyPinned: Set<String> = []
     /// The groups of this Mac's sidebar section in its order, each with its place, a group with
@@ -109,9 +133,35 @@ public struct DaemonTree: Sendable {
 
     /// The workspace kind of the Mac's home workspace (`workspace-kind-v1`).
     static let homeKind = "home"
+    /// The page of Home's docked chat tab (the Mac's `WorkspaceModel.homeDockPage`).
+    static let homeDockPage = "home-dock"
+
+    /// Whether a `list-workspaces` row is one of the Mac's Homes, as the Mac's
+    /// `WorkspaceModel.isAnyHome` reads it: the store's home workspace (`kind` "home"), or a
+    /// window's own Home, a workspace (titled "Chief") whose pane holds Home's page as its first
+    /// tab (`isWindowHome`, cmux#27880). The Mac's sidebar lists neither as a workspace row
+    /// (`SidebarMapping`); the phone reaches both from its Chief tab. Matched by kind and page,
+    /// never by name: a renamed Home stays out, a workspace the person named "Chief" stays in.
+    static func isHomeRow(_ ws: [String: Any]) -> Bool {
+        if ws["kind"] as? String == homeKind { return true }
+        for case let screen as [String: Any] in ws["screens"] as? [Any] ?? [] {
+            for case let pane as [String: Any] in screen["panes"] as? [Any] ?? [] {
+                guard let first = (pane["tabs"] as? [Any])?.first as? [String: Any],
+                      first["kind"] as? String == "conversation" else { continue }
+                if (first["conversation"] as? [String: Any])?["page"] as? String == homeDockPage { return true }
+            }
+        }
+        return false
+    }
 
     /// The app tab id for a daemon surface.
     public static func tabID(surface: Int) -> String { "s\(surface)" }
+
+    /// The daemon surface an app tab id names (`tabID(surface:)` read back), or nil.
+    public static func surface(tabID: String) -> Int? {
+        guard tabID.hasPrefix("s"), let surface = Int(tabID.dropFirst()), surface >= 0, tabID == Self.tabID(surface: surface) else { return nil }
+        return surface
+    }
 
     /// Pins and sidebar places from the Mac's arrangement (nil: the daemon's
     /// order and pin flags).
@@ -146,6 +196,8 @@ public struct DaemonTree: Sendable {
             workspaces[i].isPinned = old.isPinned
             workspaces[i].pinIndex = old.pinIndex
             workspaces[i].pinItemID = old.pinItemID
+            workspaces[i].isArchived = old.isArchived
+            workspaces[i].isPinnedInGroup = old.isPinnedInGroup
         }
         return true
     }
@@ -167,6 +219,7 @@ public struct DaemonTree: Sendable {
         let data = object["data"] as? [String: Any] ?? object
         revision = data["workspace_revision"] as? Int
         registryID = data["registry_id"] as? String
+        generation = data["generation"] as? String
         var legacyPinned: Set<String> = []
         var agentTabs: [String: AgentBinding] = [:]
         var surfaces: [String: Int] = [:]
@@ -183,12 +236,11 @@ public struct DaemonTree: Sendable {
         var result: [Workspace] = []
         var home: [Workspace] = []
         for case let ws as [String: Any] in data["workspaces"] as? [Any] ?? [] {
-            // The Mac's home workspace (`kind` "home", `workspace-kind-v1`) is what
-            // its sidebar's Home item shows, not a workspace row (`SidebarMapping`
-            // filters it the same way). The phone has its own Chief tab, so it is
-            // never a Workspaces row (`homeWorkspaces`). Matched by kind, never by
-            // name: a renamed home stays out, a workspace named "Home" stays in.
-            let isHome = ws["kind"] as? String == Self.homeKind
+            // The Mac's Homes (its home workspace and each window's own Home, `isHomeRow`)
+            // are what its sidebar's Home item shows, not workspace rows (`SidebarMapping`
+            // filters them the same way). The phone has its own Chief tab, so neither is
+            // ever a Workspaces row (`homeWorkspaces`).
+            let isHome = Self.isHomeRow(ws)
             let key = (ws["key"] as? String) ?? (ws["id"] as? Int).map { "w\($0)" } ?? UUID().uuidString
             if let number = ws["id"] as? Int { numbers[key] = number }
             var tabs: [WorkspaceTab] = []
@@ -233,6 +285,8 @@ public struct DaemonTree: Sendable {
                         if tab["kind"] as? String == "pty", let terminal = tab["terminal_id"] as? String, !terminal.isEmpty {
                             terminals[id] = TerminalRef(id: terminal, incarnation: tab["terminal_incarnation"] as? String,
                                                         resourceID: tab["terminal_resource_id"] as? String)
+                        } else if tab["kind"] as? String == "pty", let resource = tab["tab_resource_id"] as? String {
+                            terminalTabs[id] = resource
                         }
                         if let marker = tab["notification"] as? [String: Any], let notification = marker["notification"] as? Int {
                             markers[surface] = NotificationMarker(notification: notification, unread: marker["unread"] as? Bool == true,
@@ -249,7 +303,9 @@ public struct DaemonTree: Sendable {
                         guard var mapped = Self.tab(tab, id: id, agent: state, pending: agents.pending,
                                                     waitingFor: agents.waitingFor, chatTitles: agents.chatTitles,
                                                     bindings: &agentTabs) else { continue }
-                        if let pinned = tab["pinned"] as? Bool { mapped.pinned = pinned }
+                        // A row without its empty fields (`list-workspaces-omit-empty-v1`) leaves `pinned: false`
+                        // out: read as false, as the whole row says.
+                        mapped.pinned = tab["pinned"] as? Bool ?? false
                         mapped.hasCustomName = (tab["name"] as? String).map { !$0.isEmpty } ?? false
                         mapped.linkIDs = WorkspaceTab.LinkIDs(
                             tab: tab["tab_resource_id"] as? String, pane: pane["resource_id"] as? String,
@@ -475,6 +531,11 @@ public struct DaemonTree: Sendable {
             var terminal = WorkspaceTab(id: id, kind: .terminal, title: title.isEmpty ? "Terminal" : title, subtitle: subtitle,
                                         harness: agent?.agent, agentStatus: status)
             if shellEnded(tab) { terminal.shellEnded = true }
+            if startsOnShow(tab) { terminal.startsOnShow = true }
+            // What the tab's session attaches by (`LiveCoordinator.terminalSession`): the same terminal
+            // under another surface number is the same tab to the person.
+            let resource = (tab["terminal_resource_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            terminal.terminalID = resource ?? (tab["terminal_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             return terminal
         case "browser":
             let url = (tab["url"] as? String).flatMap(URL.init(string:))
@@ -511,6 +572,13 @@ public struct DaemonTree: Sendable {
     static func shellEnded(_ tab: [String: Any]) -> Bool {
         guard tab["kind"] as? String == "pty", tab["dead"] as? Bool == true else { return false }
         return (tab["relaunch"] as? [String: Any])?["on_show"] as? Bool != true
+    }
+
+    /// Whether the Mac parked `tab` (lazy start): listed `dead` with `relaunch.on_show`, no shell
+    /// yet. Reading its screen would start the shell (`WorkspaceTab.startsOnShow`).
+    static func startsOnShow(_ tab: [String: Any]) -> Bool {
+        guard tab["kind"] as? String == "pty", tab["dead"] as? Bool == true else { return false }
+        return (tab["relaunch"] as? [String: Any])?["on_show"] as? Bool == true
     }
 
     /// The title of the chat `tab` shows (its first line, at most 80 characters), when it is an
@@ -671,6 +739,15 @@ public enum DaemonEvent: Equatable, Sendable {
     /// The Mac's host holds this channel while cmux on the Mac starts (`mac-starting`, sent by the host
     /// before the daemon answers anything): the list waits and says so.
     case macStarting(MacStarting)
+    /// The Mac's sidebar document changed (`sidebar-doc-changed`, a daemon that sends the rows:
+    /// `sidebar-doc-deltas-v1`): the event line, merged into the document held in Rust
+    /// (`SidebarDocumentFollower`). It comes before the coarse event of the same change.
+    case sidebarDocument(Data)
+    /// The person's sidebar order changed on the Mac and the daemon says what changed
+    /// (`personal-changed` with `previous_revision`, a daemon that sends change sets:
+    /// `personal-deltas-v1`): the event line, merged into the `list-personal` reply held in Rust
+    /// (`PersonalRowsFollow`). Without `previous_revision` the event is a `treeChanged`.
+    case personalRows(Data)
     case other
 
     public static func parse(_ line: Data) -> DaemonEvent {
@@ -704,8 +781,12 @@ public enum DaemonEvent: Equatable, Sendable {
             // recovery path for those producers.
             let delta = DaemonTreeDelta(event: event, object: object)
             return delta.entity != nil || delta.kind.isClose ? .delta(delta) : .treeChanged
-        case "tree-changed", "layout-changed", "surface-exited", "personal-changed":
+        case "personal-changed":
+            return object["previous_revision"] != nil ? .personalRows(line) : .treeChanged
+        case "tree-changed", "layout-changed", "surface-exited":
             return .treeChanged
+        case "sidebar-doc-changed":
+            return .sidebarDocument(line)
         default:
             let prefixes = ["workspace-", "screen-", "pane-", "tab-"]
             return prefixes.contains(where: event.hasPrefix) ? .treeChanged : .other

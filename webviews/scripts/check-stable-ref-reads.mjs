@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { transformSync, traverse } from "@babel/core";
+import { cleanFiles } from "./clean-files.mjs";
 import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
 
 /**
@@ -204,7 +205,13 @@ function sourceLine(source, line, text) {
 }
 
 /** The files (relative to webviews/) every file's findings depend on: a change to one checks every file. */
-const GLOBAL_INPUTS = ["scripts/check-stable-ref-reads.mjs", "reactCompiler.mjs", "package.json", "bun.lock"];
+const GLOBAL_INPUTS = [
+  "scripts/check-stable-ref-reads.mjs",
+  "scripts/clean-files.mjs",
+  "reactCompiler.mjs",
+  "package.json",
+  "bun.lock",
+];
 
 /**
  * The src/ files (relative to webviews/) a change touches, read from LIST (one repo-relative path per
@@ -230,23 +237,50 @@ function isSource(name) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   /** @type {string[]} */
   const found = [];
+  const named = process.argv.slice(2).filter((arg) => !arg.startsWith("-"));
+  const only = named.length ? named : changedSources(process.env.CMUX_WEB_LINT_CHANGED_FILES);
+  // Frozen install pins Babel and the compiler. Babel reads no project config.
+  // Explicit lists and the separate comparison checkout always run directly.
+  const receipt = process.env.CMUX_STABLE_REF_RECEIPT;
+  const cache =
+    !only && receipt && root === path.join(process.env.GITHUB_WORKSPACE ?? "", "webviews")
+      ? cleanFiles(
+          receipt,
+          [
+            process.version,
+            process.platform,
+            process.arch,
+            process.env.NODE_ENV ?? "",
+            process.env.BABEL_ENV ?? "",
+            process.env.NODE_OPTIONS ?? "",
+            REACT_COMPILER_TARGET,
+            ...GLOBAL_INPUTS.map((file) => readFileSync(path.join(root, file), "utf8")),
+          ],
+          process.env.CMUX_WEB_RULE_SHADOW !== "false",
+        )
+      : null;
   /** @param {string} directory */
   function scan(directory) {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name);
       if (entry.isDirectory()) scan(file);
-      else if (isSource(entry.name)) found.push(...findStableRefReads(file, readFileSync(file, "utf8")));
+      else if (isSource(entry.name)) {
+        const source = readFileSync(file, "utf8");
+        const check = () => findStableRefReads(file, source);
+        found.push(...(cache ? cache.run(path.relative(root, file), source, check) : check()));
+      }
     }
   }
-  const named = process.argv.slice(2).filter((arg) => !arg.startsWith("-"));
-  const only = named.length ? named : changedSources(process.env.CMUX_WEB_LINT_CHANGED_FILES);
   if (only) {
     for (const file of only) {
       const full = path.resolve(named.length ? process.cwd() : root, file);
       if (existsSync(full)) found.push(...findStableRefReads(full, readFileSync(full, "utf8")));
     }
     console.log(`check-stable-ref-reads: ${only.length} file(s) checked (the change's own)`);
-  } else scan(scope);
+  } else {
+    scan(scope);
+    cache?.finish();
+  }
   if (found.length) {
     console.error(
       "check-stable-ref-reads: a call on a value that never changes, made during render. The React Compiler caches its first answer and never calls it again (cmux#65480: the composer kept its text after a send). Read the value through a subscription that renders (usePromptFacts, useSyncExternalStore), or, if the call is pure, say why on the line: `// stable-ref-read: <why>`.",

@@ -165,6 +165,7 @@ extension AgentPaneView {
             model.droppedPaths.stashSource(
                 urls, items: NSPasteboard.general.pasteboardItems?.count ?? 0,
                 claimed: AttachmentSource.claimed(on: .general), kind: .paste)
+            if !urls.isEmpty { pushDroppedPaths(kind: .paste) }
         }
         // The files the person picked in the file input's open panel (+ > Attach files): only their
         // own metadata can say where they came from, so the record holds their URLs and no claim.
@@ -352,7 +353,8 @@ extension AgentPaneView {
             },
             page: { [weak self] name, params in self?.runMessageAction(name, params) },
             pasteTarget: webKitViewIfLoaded,
-            inspectElement: AgentPaneTunables.pointerInspector.value ? {
+            // Settings > Developer's Point at Element in Menus, off by default (Leo 2026-12-10).
+            inspectElement: AgentPaneTunables.pointerInspector.value && DesignSettings.shared.pointAtElementInMenus ? {
                 NotificationCenter.default.post(name: .cmuxNextInspectUIElement, object: self)
             } : nil,
             inspectWithDevTools: { [weak self] in
@@ -387,12 +389,11 @@ extension AgentPaneView {
 }
 
 extension AgentPaneView {
-    /// Gives a native drop's paths to the page immediately. Local chats link them in place; remote
-    /// chats receive one-use put tokens so their host can put each file from this Mac.
-    func pushDroppedPaths() {
+    /// Gives a native drop's or paste's paths to the page immediately (local links or remote put tokens).
+    func pushDroppedPaths(kind: AgentPaneDroppedPaths.Kind = .drop) {
         let local = model.dropsGoAsLocalPaths
         guard model.remoteChat || local,
-              let payload = model.droppedPaths.pushed(local: local),
+              let payload = model.droppedPaths.pushed(local: local, kind: kind),
               let script = AgentPaneDroppedPaths.pushScript(payload) else { return }
         evaluateScript(script)
     }

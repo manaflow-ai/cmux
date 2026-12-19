@@ -1,5 +1,4 @@
 import CmuxHomeCore
-import CmuxNextChiefPetWiring
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
@@ -156,19 +155,12 @@ extension HomeService {
         return auth.user.map { CloudIdentity.workerUserID(stackProjectID: auth.configuration.stackProjectID, stackUserID: $0.id) } ?? "local"
     }
 
-    /// Reads each listed local Chief's own avatar for its tile (its picture in the daemon's
-    /// Chief registry, which the profile and chiefs tools write, else its profile.json text;
-    /// none: the chosen pet character), as each Chief's header does. A Chief's picture never shows on another's row.
-    func refreshChiefAvatars() {
-        let chiefs = Set(homeStore.rows.filter { !isCloudConversation($0.id) }
-            .flatMap { $0.summary.participants.filter(\.isChief).map(\.id.rawValue) })
-        let reader = HomeChiefAvatars(muxHome: HomeBrainHost.muxHome(tag: services.environment.tag),
-                                      registry: DaemonChiefAvatarRegistry(connection: connection))
-        // task-owner: one read of a few small files off the main actor; ends when it is set
-        Task { [weak self] in
-            let avatars = await reader.read(chiefs: chiefs)
-            guard let self, directory.chiefAvatars != avatars else { return }
-            directory.chiefAvatars = avatars
+    func followChiefAvatars() {
+        directory.followChiefAvatars(muxHome: HomeBrainHost.muxHome(tag: services.environment.tag),
+                                     connection: { [weak self] in self?.connection }) { [weak self] in
+            guard let self else { return [] }
+            return Set(homeStore.rows.filter { !isCloudConversation($0.id) }
+                .flatMap { $0.summary.participants.filter(\.isChief).map(\.id.rawValue) })
         }
     }
 
@@ -246,25 +238,11 @@ extension HomeService {
         }
     }
 
-    /// Each listed Chief's avatar (`HomeChiefAvatars.faces`; its picture is `AppServices.chosenPicture(of:)`).
-    var chiefFaces: [String: HomeChiefAvatar] {
-        let chiefs = homeStore.chiefIDs.union([HomeChiefAvatars.defaultChief])
-        return HomeChiefAvatars.faces(chiefs: chiefs.union(fixtureChiefs), own: directory.chiefAvatars) { services.chosenPicture(of: $0) }
-    }
+    /// Each Chief's own avatar (its picture or text); a Chief with none draws its monogram.
+    var chiefFaces: [String: HomeChiefAvatar] { directory.chiefAvatars }
 
     /// `chiefFaces[chief]` alone: the sidebar asks once per row.
-    func chiefFace(of chief: String) -> HomeChiefAvatar? {
-        HomeChiefAvatars.face(of: chief, chiefs: homeStore.chiefIDs, extra: fixtureChiefs, own: directory.chiefAvatars) { services.chosenPicture(of: $0) }
-    }
-
-    /// DEBUG: the sidebar fixture's Chiefs (`debugChiefs`); none in other builds.
-    private var fixtureChiefs: Set<String> {
-        #if DEBUG
-        return debugChiefs
-        #else
-        return []
-        #endif
-    }
+    func chiefFace(of chief: String) -> HomeChiefAvatar? { directory.chiefAvatars[chief] }
 
     /// Chief `chief` (a participant id) as an agent chat draws a message it sent there
     /// (`chief.face`, manaflow-ai/cmux#27914): the name and avatar Home and the sidebar show for it.
@@ -275,8 +253,7 @@ extension HomeService {
         let name = own.flatMap { chiefName(of: $0.summary.id) }
             ?? homeStore.rows.lazy.flatMap(\.summary.participants).first { $0.id.rawValue == chief }?.displayName
             ?? directory.chiefs.first { $0.id == chief }?.name
-        // The sidebar draws the default Chief (`agent_mux`) with no id.
-        var picture = services.chosenPicture(of: chief == DaemonHomeSource.chief.id ? nil : chief), text: String?
+        var picture: URL?, text: String?
         switch chiefFace(of: chief) {
         case .picture(let url): picture = url
         case .text(let own): text = own

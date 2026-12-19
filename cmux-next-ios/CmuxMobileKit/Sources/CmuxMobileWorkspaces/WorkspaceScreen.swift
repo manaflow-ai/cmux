@@ -23,6 +23,10 @@ extension TabsKitTheme {
         tabs.colors.overviewTop = TabsKitTheme.Colors.pair(0xF2F2F7, 0x1C1C1E)
         tabs.colors.overviewBottom = TabsKitTheme.Colors.pair(0xE5E5EA, 0x000000)
         tabs.colors.accent = TabsKitTheme.Colors.pair(0x1C1C1E, 0x636366)
+        // Select Tabs' mark and outline: the label's own contrast, not the quiet accent (a mid gray
+        // mark and outline on the dark grid read much like an unselected card's).
+        tabs.colors.selectionFill = TabsKitTheme.Colors.pair(0x1C1C1E, 0xFFFFFF)
+        tabs.colors.selectionGlyph = TabsKitTheme.Colors.pair(0xFFFFFF, 0x000000)
         // The bar under the status bar (Leo 2026-11-23: "we keep the "safari" esque thing. but we
         // move it to the top"): the bottom is the composer's, and Back stays one tap away with
         // the keyboard up.
@@ -120,6 +124,22 @@ public struct WorkspaceScreen: View {
 
     private var source: WorkspaceTabsSource { holder.source(makeSource) }
 
+    @Environment(\.colorScheme) private var appearance
+
+    // On iOS 26 the navigation bar keeps the window's glass whatever appearance it is given (on
+    // iPhone its symbols too): a dark terminal theme in light mode drew pale Back and Tabs beside
+    // the strip's dark capsule. Put both controls beside the strip when the page needs different
+    // glass, on iPhone as in the iPad split (whose placement the strip's pair was measured for).
+    // iOS 27's bar takes the page's appearance (`HostNavigationBarAlpha`).
+    private var stripOwnsButtons: Bool {
+        if #available(iOS 27.0, *) { return false }
+        guard hostBar, UIDevice.current.userInterfaceIdiom != .pad || splitDetail != nil, horizontalTabs, !showsGrid,
+              let id = source.activeTabID,
+              let tab = source.tabs.first(where: { $0.id == id }),
+              let scheme = tab.toolbarColorScheme(in: appearance) else { return false }
+        return scheme != appearance
+    }
+
     private var tabsTheme: TabsKitTheme {
         var theme = TabsKitTheme.mobile
         theme.metrics.controlsEdge = toolbarPlacement.controlsEdge
@@ -130,18 +150,44 @@ public struct WorkspaceScreen: View {
             theme.metrics.exitSymbol = WorkspaceSplitDetail.toggleSymbol
             theme.metrics.exitLabel = splitDetail.toggleLabel
             theme.metrics.exitHint = ""
+            // The list, on its own opaque ground, covers the page's leading inset while it shows:
+            // the zoom and the dock's landing run from the page past it.
+            theme.metrics.leadingInsetCovered = splitDetail.listShown.wrappedValue
+        }
+        if stripOwnsButtons {
+            theme.metrics.stripButtonIDs = (exit: splitDetail == nil ? "workspace.back" : "workspace.sidebarToggle", tabs: "workspace.tabs")
         }
         // A swipe on the page pages between tabs, never from the back swipe's strip (`WorkspaceBackSwipe`).
         theme.metrics.pageSwipeEdge = EdgeBackSwipe.stripWidth
+        theme.metrics.hostBar = hostBar
+        // Pushed on a stack (not a split's detail), the page owns the bottom edge: the shell hides the
+        // root tab bar while it shows (`ShellModel.showsTabBar`), so the kit takes the window's bottom
+        // inset from its first frame, not the tab bar the push is still hiding.
+        theme.metrics.ownsBottomEdge = splitDetail == nil
+        if hostBar, UIDevice.current.userInterfaceIdiom == .pad {
+            // The native column may already start below the window's status and tab bars.
+            theme.metrics.minimumTopInset = 0
+        }
         return theme
     }
 
+    /// A pushed page's Back and Tabs are the navigation bar's own items (`TabsKitTheme.Metrics.hostBar`),
+    /// so a push or pop morphs the list's bar into the page's and back, as Mail's and Conductor's do
+    /// (Aziz, 2026-12-06). In a split the sidebar toggle takes Back's place. Native iPad details
+    /// share the list's system toolbar layout on iOS 26 too. Duo keeps the kit's row until iOS 27.
+    private var hostBar: Bool { Self.usesHostBar(splitDetail: splitDetail != nil) }
+
+    static func usesHostBar(splitDetail: Bool, idiom: UIUserInterfaceIdiom = UIDevice.current.userInterfaceIdiom) -> Bool {
+        guard splitDetail, idiom != .pad else { return true }
+        if #available(iOS 27.0, *) { return true }
+        return false
+    }
+
     public var body: some View {
-        TabsView(source: source, isShowingOverview: $showsGrid)
-            .tabsKitTheme(tabsTheme)
+        tabs
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
-                if showsGrid, !source.isSelectingTabs {
+                if showsGrid, !source.isSelectingTabs, !hostBar {
                     WorkspaceGridHeader(source: source, splitDetail: splitDetail)
                         .transition(.opacity.animation(.easeOut(duration: 0.2).unlessReduceMotion))
                 }
@@ -163,7 +209,9 @@ public struct WorkspaceScreen: View {
                 if showsGrid { showsGrid = false }
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
-            .navigationBarOwned(.hidden)
+            .navigationBarOwned(hostBar ? .visible : .hidden)
+            .modifier(WorkspaceHostBar(source: source, shown: hostBar, splitDetail: splitDetail,
+                                       stripOwnsButtons: stripOwnsButtons, showsGrid: $showsGrid))
             // The back swipe: from the leading edge only, ahead of the page's own drags there.
             .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
@@ -261,6 +309,9 @@ public struct WorkspaceScreen: View {
                     .keyboardShortcut(.defaultAction)
             }
             .modifier(TabMoveAndGroupSheets(source: source))
+            // The grid's More, about the workspace itself: Rename…, Move Workspace to
+            // New Group and Close Workspace ask here, as from its row in Workspaces.
+            .modifier(WorkspaceMenuQuestions(source: source, moreSize: hostBar ? 36 : TabsKitTheme.mobile.metrics.overviewTopControl))
             // Closing a tab with a running program asks first (Codex QA F9).
             // While a page is pushed (Screens, Panes, a tab group), its own copy of this question shows (this screen is under it).
             .alert(source.pendingClose?.title ?? "", isPresented: Binding(
@@ -273,6 +324,26 @@ public struct WorkspaceScreen: View {
             } message: {
                 Text(source.pendingClose?.message ?? "")
             }
+    }
+
+    /// The tabs screen. On a tab's page the strip's middle chip carries the workspace's name under the
+    /// tab's title (`WorkspaceStripName`). Pushed on a stack, it is built from the display frame after the push's first
+    /// (`PageAfterPushFrame`): that frame carries the destination's controller, the transition and the
+    /// bar's morph into Back and Tabs, which this screen's own modifiers keep making.
+    @ViewBuilder private var tabs: some View {
+        let kitTheme = tabsTheme
+        let overviewRequest = Binding(get: { source.overviewRequest }, set: { source.overviewRequest = $0 })
+        if splitDetail == nil {
+            PageAfterPushFrame {
+                TabsView(source: source, isShowingOverview: $showsGrid, overviewRequest: overviewRequest)
+                    .tabsKitTheme(kitTheme)
+                    .tabsKitStripSubtitle { WorkspaceStripName(source: source) }
+            }
+        } else {
+            TabsView(source: source, isShowingOverview: $showsGrid, overviewRequest: overviewRequest)
+                .tabsKitTheme(kitTheme)
+                .tabsKitStripSubtitle { WorkspaceStripName(source: source) }
+        }
     }
 
     private var toast: some View {
@@ -303,7 +374,7 @@ public struct WorkspaceScreen: View {
             .foregroundStyle(theme.colors.label.color)
             .padding(.horizontal, 16)
             .frame(minHeight: 40)
-            .glassEffect(.regular, in: .capsule)
+            .cmuxMobileGlassEffect(.regular, in: .capsule)
             .dynamicTypeSize(...DynamicTypeSize.accessibility3)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.updatesFrequently)
@@ -320,7 +391,7 @@ public struct WorkspaceScreen: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .frame(minHeight: 40)
-            .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+            .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
             .dynamicTypeSize(...DynamicTypeSize.accessibility3)
             .accessibilityElement(children: .combine)
             .cmuxMobileDismissibleToast(entry: placement.entry, announcement: text) {
@@ -411,6 +482,118 @@ public final class WorkspaceDemoDirector {
 }
 #endif
 
+/// A pushed workspace's navigation bar (`WorkspaceScreen.hostBar`): the system Back, which UIKit
+/// morphs out of the Workspaces list's leading item and back into it, and Tabs on the trailing side,
+/// out of the list's filter and New Workspace. On the page the kit's strip sits between them in the
+/// bar's row, so the bar shows no title; in the grid the bar's title is the workspace and its subtitle
+/// the Mac and tab count (the old grid header's two lines). In Select Tabs the row is the kit's alone
+/// (Close and More, the count, Done): the bar shows no Back, no title and no More then.
+struct WorkspaceHostBar: ViewModifier {
+    let source: WorkspaceTabsSource
+    let shown: Bool
+    /// Beside the list (iPhone Duo's inner display): no Back, the sidebar toggle in its place.
+    var splitDetail: WorkspaceSplitDetail? = nil
+    var stripOwnsButtons = false
+    @Binding var showsGrid: Bool
+
+    /// Select Tabs supplies its own controls and selection count across the row, on every device:
+    /// the bar cannot lay its title out round controls it does not draw, so a title left in the
+    /// row ran under them (on iPhone the workspace's Mac line showed through Close and More).
+    var showsGridTitle: Bool { showsGrid && !source.isSelectingTabs }
+
+    func body(content: Content) -> some View {
+        let showTitle = showsGridTitle
+        if shown {
+            content
+                // On the page the bar shows no title at all: the strip is in its place, and a title (or
+                // a principal item) in the bar's middle is a control of the bar that took the strip's
+                // touches. The grid shows the workspace and its Mac line there. The title still names
+                // the page for VoiceOver and the back menu.
+                .navigationTitle(source.workspace?.title ?? "")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(removing: showTitle ? nil : .title)
+                // The strip, and the grid's More, sit in the bar's row: the bar keeps only its own
+                // controls' touches while this page is on top (`NavigationBarPassThrough`).
+                .background(NavigationBarPassThroughMarker())
+                .navigationBarBackButtonHidden((showsGrid && source.isSelectingTabs) || stripOwnsButtons)
+                .toolbar {
+                    // The split's detail is its stack's root, so it has no Back: the list's toggle
+                    // takes Back's place, on the page and in the grid, as Safari's sidebar button does.
+                    if let splitDetail, !stripOwnsButtons, !(showsGrid && source.isSelectingTabs) {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
+                                source.leaveForList(.toggle)
+                            } label: {
+                                Label(splitDetail.toggleLabel, systemImage: WorkspaceSplitDetail.toggleSymbol)
+                            }
+                            .accessibilityIdentifier("workspace.sidebarToggle")
+                        }
+                    }
+                    if showTitle {
+                        cmuxMobileToolbarItem(placement: .principal, hidden: true) {
+                            WorkspaceGridTitle(source: source, shown: true)
+                        }
+                    }
+                    if showsGrid && !source.isSelectingTabs {
+                        // The grid's More is the bar's own item, so a pop from the grid morphs it into
+                        // the list's filter and compose, as Back morphs into its sidebar button (Aziz,
+                        // 2026-12-08). Select Tabs draws its own Close | More and Done.
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Menu {
+                                // Every action on the workspace as a whole (`WorkspaceGridMenu`):
+                                // New Tab, Select Tabs, its own rows, Close All Tabs and Close
+                                // Workspace.
+                                WorkspaceGridMenuRows(source: source)
+                            } label: {
+                                Label("More", systemImage: "ellipsis")
+                            }
+                            .accessibilityIdentifier("tabs.overview.more")
+                        }
+                    } else if !showsGrid && !stripOwnsButtons {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button {
+                                // The page's field gives up the keyboard before the zoom turns the
+                                // page's touches off: dropped by UIKit then instead, a web page's
+                                // field took its keyboard down but left WebKit's form bar (up, down,
+                                // Done) over the grid, on Done. The kit's own Tabs button ran first
+                                // in the same turn; this one opens the grid through the binding.
+                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                                showsGrid = true
+                            } label: {
+                                Label("Tabs", systemImage: "square.on.square")
+                            }
+                            .accessibilityIdentifier("workspace.tabs")
+                        }
+                    }
+                }
+        } else {
+            content
+        }
+    }
+}
+
+/// The grid's title in a host bar: the workspace, and under it the Mac and tab count. It fades with
+/// the grid (the strip it replaces fades the other way) and takes no touch, so on the page the strip
+/// under it keeps every tap.
+struct WorkspaceGridTitle: View {
+    let source: WorkspaceTabsSource
+    let shown: Bool
+
+    var body: some View {
+        VStack(spacing: 1) {
+            Text(source.workspace?.title ?? "").font(.headline)
+                .accessibilityIdentifier("workspace.grid.title")
+            Text(WorkspaceGridHeader.macLine(source)).font(.footnote).foregroundStyle(theme.colors.label2.color)
+        }
+        .lineLimit(1)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .opacity(shown ? 1 : 0)
+        .animation(.easeOut(duration: shown ? 0.25 : 0.12).delay(shown ? 0.1 : 0).unlessReduceMotion, value: shown)
+        .allowsHitTesting(false)
+        .accessibilityHidden(!shown)
+    }
+}
+
 /// Keeps a screen's source across updates of the view that makes it. Plain
 /// (not observable): building the source here is never a change to observe.
 @MainActor
@@ -465,7 +648,7 @@ struct WorkspaceGridHeader: View {
                         .contentShape(.circle)
                 }
                 .buttonStyle(.cmuxPressGlass)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .cmuxMobileGlassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel(splitDetail?.toggleLabel ?? "Workspaces")
                 Spacer()
             }
@@ -478,11 +661,30 @@ struct WorkspaceGridHeader: View {
         .background {
             // Up to the window's top edge, so the corner is the window's and the row's top is
             // the reader's height less the row.
+            cornerReader
+        }
+    }
+
+    @ViewBuilder
+    private var cornerReader: some View {
+        if #available(iOS 26.0, *) {
             GeometryReader { window in
-                let corner = metrics.cornerToClear(window.containerCornerInsets.topLeading, room: cornerRoom)
                 Color.clear
-                    .onChange(of: metrics.topLeading(rowY: window.size.height - metrics.overviewTopControl, corner: corner),
+                    .onChange(of: metrics.topLeading(
+                        rowY: window.size.height - metrics.overviewTopControl,
+                        corner: metrics.cornerToClear(window.containerCornerInsets.topLeading, room: cornerRoom)),
                               initial: true) { _, x in
+                        backX = x
+                    }
+                    .onLeadingCornerRoomChange { cornerRoom = $0 }
+            }
+            .ignoresSafeArea()
+        } else {
+            GeometryReader { window in
+                Color.clear
+                    .onChange(of: metrics.topLeading(
+                        rowY: window.size.height - metrics.overviewTopControl,
+                        corner: .zero), initial: true) { _, x in
                         backX = x
                     }
                     .onLeadingCornerRoomChange { cornerRoom = $0 }
@@ -491,7 +693,10 @@ struct WorkspaceGridHeader: View {
         }
     }
 
-    private var macLine: String {
+    private var macLine: String { Self.macLine(source) }
+
+    /// "MacBook Pro · 3 tabs": the grid's second line (and a host bar's subtitle).
+    static func macLine(_ source: WorkspaceTabsSource) -> String {
         guard let workspace = source.workspace else { return "" }
         let mac = source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
         let count = workspace.tabs.count
@@ -499,4 +704,14 @@ struct WorkspaceGridHeader: View {
     }
 }
 
+/// The grid's More's rows, read from the source in a view of their own: the bar's items (rebuilt
+/// with the screen) only name this view, and what the rows read (the pin, the Mac's groups, its
+/// link, the tab count) re-runs these rows alone.
+private struct WorkspaceGridMenuRows: View {
+    let source: WorkspaceTabsSource
+
+    var body: some View {
+        TabsKitMenuRows(source.overviewMenu())
+    }
+}
 #endif

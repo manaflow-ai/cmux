@@ -32,6 +32,10 @@ import Observation
 /// and flushed on quit (WindowRecordSaver).
 final class WindowManager {
     unowned let services: AppServices
+    /// A fresh launch can start before the daemon has supplied its saved windows.
+    /// Those windows take precedence, including a deliberate selection of Chief.
+    private(set) var startsInWorkspace: Bool
+    private var presentedClassicWelcome = false
     let registry = WindowRegistryStore()
     private(set) var controllers: [WindowController] = [] { didSet { services.windowsDidChange() } } // none left: background mode (cx-ghagp)
     /// Per-window state by window id, for every registered window.
@@ -39,8 +43,7 @@ final class WindowManager {
     private weak var lastActive: WindowController?
     /// The cmux window the event in dispatch came from (`dispatching(eventFrom:_:)`).
     var eventOrigin: EventOrigin?
-    /// Called after a window is ordered in (the restart notice attaches).
-    var onPresent: ((WindowController) -> Void)?
+    var willPresent: ((NSWindow) -> Bool)?; var stageZeroActive: (() -> Bool)?; var onPresent: ((WindowController) -> Void)?
     /// Writes the window records (WindowRecordSaver).
     lazy var recordSaver = WindowRecordSaver(manager: self)
     private var loadObservation: Task<Void, Never>?
@@ -57,8 +60,8 @@ final class WindowManager {
     var behindWindows: Set<String> = []
     /// While ``fileOpenedMachine(of:into:)`` re-runs reconcile: a window that pass opens files nothing again.
     var fillingOpenedMachine = false
-    /// Restored windows but the front one, not shown yet (`present`); `keepsOrder` while one shows alone.
-    private var restacking: Set<String> = [], keepsOrder = false
+    /// Restored windows but the front one, not shown yet (`present`); `keepsOrder` while one shows alone or relaunches.
+    private var restacking: Set<String> = []; var keepsOrder = false
     /// Frames for windows that open once their claimed workspace arrives.
     var pendingFrames: [String: CGRect] = [:]
     /// Sidebar slots for new workspaces, applied once the daemon reports them (`applyPendingPlacements`).
@@ -88,7 +91,7 @@ final class WindowManager {
     var restoring: Bool { if case .restoring = restorePhase { true } else { false } }
     var savedWindowsUnread: Bool { !maySaveWindows }
     private func transitionRestore(_ next: RestorePhase) { assert(restorePhase.canTransition(to: next), "invalid restore transition \(restorePhase) -> \(next)"); restorePhase = next }
-    var layoutCache: LayoutCacheLaunch? // launch layout cache: fallback frame/sidebar when no saved record exists
+    var layoutCache: LayoutCacheLaunch?; var plannedLaunchFrame: CGRect?; var launchFrameGuard = LaunchWindowFrameGuard() // launch layout cache, pre-open frame & post-open move guard
     var restoreClosed = RestoreClosedWindows() // windows closed before restore finished (cx-ghagp)
     let deferredWindows = DeferredWindows(afterFrame: { AfterFrameCommit().run($0) }) // non-front restored windows, one per turn
     var closedLaunchWindowID: String? { restoreClosed.launchWindowID }
@@ -115,6 +118,7 @@ final class WindowManager {
 
     init(services: AppServices) {
         self.services = services
+        startsInWorkspace = services.environment.needsInitialWorkspace
         WindowActivation.didOrder = { [weak self] window, inFront in self?.windowDidOrder(window, inFront: inFront) }
     }
 
@@ -122,7 +126,7 @@ final class WindowManager {
     func windowDidOrder(_ window: NSWindow, inFront: Bool) {
         if inFront { eventDidBringForward(window) }
         guard !keepsOrder, let id = controllers.first(where: { $0.window === window })?.state.id else { return }
-        registry.apply { if inFront { $0.activate(id) } else { $0.moveToBack(id) }; return WindowRegistry.Changes() }
+        registry.apply { if inFront { $0.activate(id) } else { $0.moveToBack(id) }; return WindowRegistry.Changes() }; if restored, !isTerminating { recordSaver.layoutCache.note() }
     }
 
     /// The window actions without an explicit target act in: during an input event's dispatch the
@@ -134,7 +138,7 @@ final class WindowManager {
         if let origin = eventOriginWindow { return origin }
         if let key = services.keyWindowSource(), let controller = owner(of: key) { return controller }
         let shown = controllers.filter { $0.window.map(isOnScreen) ?? false }.map(\.state.id)
-        return registry.value.mostRecent(of: shown).flatMap(controller(for:)) ?? lastActive ?? controllers.first
+        return (registry.value.mostRecent(of: shown) ?? registry.value.mostRecent(of: controllers.map(\.state.id))).flatMap(controller(for:)) ?? lastActive ?? controllers.first
     }
 
     /// Whether a window is on screen for ``active``; a test that never orders its windows in sets its own.
@@ -153,8 +157,9 @@ final class WindowManager {
 
     func didActivate(_ controller: WindowController) {
         lastActive = controller
+        if services.environment.relaunchBehind != nil { presentClassicWelcomeIfNeeded(in: controller) }
         if keepsOrder { return }
-        registry.apply { $0.activate(controller.state.id); return WindowRegistry.Changes() }
+        registry.apply { $0.activate(controller.state.id); return WindowRegistry.Changes() }; if restored, !isTerminating { recordSaver.layoutCache.note() }
     }
 
     /// Records invariant breaks found after a transition (a fault in debug
@@ -175,7 +180,7 @@ final class WindowManager {
     /// The window's state, created on first use.
     func state(for windowID: String) -> WindowState {
         if let state = states[windowID] { return state }
-        let state = registry.closeSelection.watch(WindowState(id: windowID, focusInput: services.focusInput), gesture: ActionRunScope.isPersonsAction)
+        let state = registry.closeSelection.watch(WindowState(id: windowID, focusInput: services.focusInput, output: services.environment.output), gesture: ActionRunScope.isPersonsAction)
         state.onProfileChange = { [weak self] in self?.registry.spaceEntered(windowID); self?.spaceDidChange() }
         states[windowID] = state
         return state
@@ -211,7 +216,7 @@ final class WindowManager {
         guard !restored, !restoring else { return }
         transitionRestore(.restoring(.reading))
         defer {
-            finishRestoreIfNeeded()
+            finishRestoreIfNeeded(); WindowActivation.finishRelaunchToFront(window: nil, ordersWindowsIn: false, noActivate: services.environment.noActivate, stageZeroActive: stageZeroActive?() == true)
             services.notifications.feedDriver?.run() // feed handoff waited for incognito classification (#31210)
             restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }
         }
@@ -227,6 +232,7 @@ final class WindowManager {
             WindowRegistry(records: saved.windows).frontOpen(where: hasMirroredWorkspace).flatMap { id in saved.windows.first { $0.id == id } } }, isLive: isLive) { stale.state.adopt(WindowRecord(id: stale.id)) }
         // No saved session to tell a first run by: Meet Chief does not start, and Chief's welcome is not held.
         guard let document = saved else { transitionRestore(.restoring(.givingUp)); services.onboarding.chief.begin(freshInstall: false); return reconcileMembership() }
+        if !document.windows.isEmpty { startsInWorkspace = false }
         // Incognito workspaces and spaces a crashed run left on a daemon without state resources: the app's ledger owns them, so they close, never
         // shown. A daemon with state resources closes its ephemeral workspaces at its next start; until then they show incognito only (its flags).
         if let home = services.machines.local.connection {
@@ -235,7 +241,8 @@ final class WindowManager {
         let leftover = await incognitoLedger.load() + services.onboarding.consumeCrashedDemoWorkspaces()
         IncognitoLeftovers.discard(leftover, self)
         await EphemeralWorkspaces.awaitFlags(self)
-        let firstWorkspace = await FirstWorkspaceLaunch(manager: self).create(leftover: leftover)
+        let launchWorkspace = FirstWorkspaceLaunch(manager: self)
+        let firstWorkspace = await launchWorkspace.create(leftover: leftover)
         // Its create replied, but the store can list it after this restore ended.
         if let first = firstWorkspace, services.daemon.store.workspace(id: first) == nil {
             let barrier = await services.daemon.connection?.eventSequence() ?? 0
@@ -252,7 +259,7 @@ final class WindowManager {
         // The closed launch window stood for the saved window it would have become.
         if closedLaunchWindowID != nil, let front = restoredRegistry.frontOpen(where: hasMirroredWorkspace) { restoreClosed.closed(front) }
         for record in document.windows where states[record.id] == nil {
-            let state = registry.closeSelection.watch(WindowState(record: record, focusInput: services.focusInput), gesture: ActionRunScope.isPersonsAction)
+            let state = registry.closeSelection.watch(WindowState(record: record, focusInput: services.focusInput, output: services.environment.output), gesture: ActionRunScope.isPersonsAction)
             state.onProfileChange = { [weak self, id = record.id] in self?.registry.spaceEntered(id); self?.spaceDidChange() }
             states[record.id] = state
         }
@@ -268,7 +275,15 @@ final class WindowManager {
         // No saved window open (the last one closed, then quit, or the open ones' workspaces ended meanwhile): a relaunch restores
         // only what was open at quit (#31514). Closed windows keep their workspaces; the launch window opens `firstWorkspace`, else what the launch rule says.
         let opensFresh = restoreClosed.windows.isEmpty && !registry.value.windows.isEmpty && !registry.value.windows.contains(where: \.isOpen)
-        if opensFresh, let launch = launchWindowID { if let first = firstWorkspace { claimNew(workspaceID: first, window: launch) } else if FirstWorkspaceLanding().opensWithNoSavedWindowOpen(classicHome: services.home.dock.isClassic, homeEnsured: services.home.homeWorkspaceID != nil, homeListed: services.home.homeWorkspace != nil) == .newTab { Task { _ = await createWorkspace(into: launch, newTabPage: true) } } }
+        if opensFresh, let launch = launchWindowID {
+            if let first = firstWorkspace {
+                claimNew(workspaceID: first, window: launch)
+            } else if FirstWorkspaceLanding().opensWithNoSavedWindowOpen(
+                classicHome: services.home.dock.isClassic, homeEnsured: services.home.homeWorkspaceID != nil,
+                homeListed: services.home.homeWorkspace != nil) == .newTab {
+                Task { _ = await createWorkspace(into: launch, newTabPage: launchWorkspace.opensComposer) }
+            }
+        }
         // Restored windows but the front one come back at their saved place, in any content arrival order.
         restacking = Set(registry.value.openRecency.dropFirst())
         // Only the front window is made now: the others follow its frame (cmux-window-rules `restore`).
@@ -288,7 +303,8 @@ final class WindowManager {
         // The adopted window is the frontmost saved one; keep it in front. It was presented at
         // launch already: raise it, never present it again, which under no-activate orders a
         // window behind the others and would save it last in the window order.
-        if let adopted, controllers.count > 1, ordersWindowsIn, let window = adopted.window { WindowActivation.show(window, .raise) }
+        if let adopted, controllers.count > 1, ordersWindowsIn, let window = adopted.window, stageZeroActive?() != true { WindowActivation.show(window, .raise) }
+        WindowActivation.finishRelaunchToFront(window: (adopted ?? active ?? controllers.first)?.window, ordersWindowsIn: ordersWindowsIn, noActivate: services.environment.noActivate, stageZeroActive: stageZeroActive?() == true)
         observeMembership()
         sessionRegistrar.start()
         registry.isLaunching = false
@@ -302,22 +318,35 @@ final class WindowManager {
            let landing = document.windows.first(where: { $0.id == front }).flatMap({ WindowRules().launchLanding(front: $0, workspace: services.workspace(id:)) }) {
             if case let .workspace(id, pane, tab) = landing, controller.state.workspaceID != id || controller.content?.workspace.id != id {
                 if let pane, let tab { controller.state.selection.select(tab, in: pane) }; select(id, in: controller.state); controller.showWorkspace(requested: id)
-            } else if landing == .home(why: "unknownWorkspace") { controller.state.watchRestore(); WindowRules().landHomeWhenReady({ [weak self, weak controller] in .init(window: front, active: self?.active?.state.id, windowOpen: self?.registry.value.window(front)?.isOpen == true, homeReady: self?.services.home.homeWorkspace != nil, moved: controller?.state.awayFromRestore ?? true, movedSinceRestore: controller?.state.restoreWatch?.left ?? true) }) { [weak self] in if let self, let state = self.controller(for: $0)?.state { AppActions.showHome(self.services, in: state) } } } // Home once listed (`launch::pending_home`), in the saved front window
+            } else if !startsInWorkspace, landing == .home(why: "unknownWorkspace") { controller.state.watchRestore(); WindowRules().landHomeWhenReady({ [weak self, weak controller] in .init(window: front, active: self?.active?.state.id, windowOpen: self?.registry.value.window(front)?.isOpen == true, homeReady: self?.services.home.homeWorkspace != nil, moved: controller?.state.awayFromRestore ?? true, movedSinceRestore: controller?.state.restoreWatch?.left ?? true) }) { [weak self] in if let self, let state = self.controller(for: $0)?.state { AppActions.showHome(self.services, in: state) } } } // Home once listed (`launch::pending_home`), in the saved front window
         }
-        // Classic cmux's session comes over once, after restore so the restored
-        // registry never overwrites where its workspaces land.
+        if restoreClosed.windows.isEmpty, startsInWorkspace {
+            launchWorkspace.landOnWorkspace()
+        }
+        // Classic cmux's session, then another install's import offer, come once after restore: the restored registry never overwrites where workspaces land.
         let onboarding = AppOnboardingServices(owner: services.onboarding)
         let isFirstRun = firstWorkspace != nil && document.windows.isEmpty // Meet Chief decides before Home's welcome:
-        services.onboarding.chief.begin(freshInstall: isFirstRun && ChiefIntroStore(defaults: .standard).welcomePending)
+        services.onboarding.chief.begin(freshInstall: isFirstRun && !startsInWorkspace && ChiefIntroStore(defaults: .standard).welcomePending)
         if services.environment.immersiveOnboarding {
             services.onboarding.startImmersivePostRestore(firstWorkspace: firstWorkspace, onboarding: onboarding)
         } else {
             Task {
-                let route = services.onboarding.firstRunRoute(isFirstRun: isFirstRun) // the card first: the migration asks on its cmux Classic row
+                let showSetup = services.environment.setupModalOnboarding
+                let route = showSetup ? nil : services.onboarding.firstRunRoute(isFirstRun: isFirstRun)
+                // Migration owns its ledger, retry and failure notice. It must run
+                // once after restore even if setup is skipped or never opened.
                 await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+                if showSetup {
+                    if !services.environment.showsClassicWelcome { services.onboarding.showSetupModal() }
+                    return
+                }
+                // Keep the sidebar offer non-blocking. The separate settings
+                // import and CLI dialogs can wait for a launch without setup.
+                guard !services.environment.offersWorkStyle else { return }
+                await onboarding.offerInstallImportAtLaunch()
                 await services.onboarding.showFirstRunSteps(route, isFirstRun: isFirstRun)
-                // A new person's first launch: a new agent chat, ready to type (cmux#48416).
-                await services.onboarding.openFirstChat(isFirstRun: isFirstRun)
+                // The first workspace already contains the selected work style.
+                if !self.startsInWorkspace { await services.onboarding.openFirstChat(isFirstRun: isFirstRun) }
                 // Then, once per channel: `cmux` in Terminal that would not run this app.
                 await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
             }
@@ -367,10 +396,7 @@ final class WindowManager {
         states[front] = launch.state
         if let keptWorkspace { select(keptWorkspace, in: launch.state) }
         launch.sidebar.container.restoreIfChanged(width: record.sidebarWidth.map { CGFloat($0) }, presentation: record.sidebarHidden ? .hidden : .shown)
-        if services.environment.testWindow == nil, let frame = restored.window(front)?.frame {
-            let visible = WindowPlacementFallback.visible(frame, display: restored.window(front)?.display)
-            LayoutCacheWindow.place(launch.window, at: LaunchDisplay.placed(visible, defaultSize: WindowController.defaultSize) ?? visible)
-        }
+        if services.environment.testWindow == nil, let frame = restored.window(front)?.frame { launchFrameGuard.placeIfAllowed(launch.window, restored: frame, display: restored.window(front)?.display, defaultSize: WindowController.defaultSize, adoptedWindowID: front) }
         return launch
     }
 
@@ -379,8 +405,7 @@ final class WindowManager {
     private func placeLaunchWindow(_ document: WindowStateDocument) {
         guard services.environment.testWindow == nil, let launch = launchWindowID.flatMap(controller(for:)),
               let frame = document.lastFrame?.rect else { return }
-        let visible = WindowPlacementFallback.visible(frame, display: document.lastDisplay)
-        LayoutCacheWindow.place(launch.window, at: LaunchDisplay.placed(visible, defaultSize: WindowController.defaultSize) ?? visible)
+        launchFrameGuard.placeIfAllowed(launch.window, restored: frame, display: document.lastDisplay, defaultSize: WindowController.defaultSize)
     }
 
     func restoresSession(_ id: String) -> Bool { registry.restoresSession(id, launchWindow: launchWindowID, saved: previousLaunch?.windowIDs) }
@@ -393,10 +418,11 @@ final class WindowManager {
         DebugTimings.markLaunch("window.make_start"); let state = state(for: window.id) // the first window's marks (startup-tti)
         // A frame its caller chose (tear-off, Move to New Window) is kept; only the launch and
         // restored windows move to the launch display (#51115).
-        let chosen = pendingFrames.removeValue(forKey: window.id)
-        // No saved frame or sidebar (no record, or a window the record lost): the layout cache's, where it last drew.
-        let cached = chosen == nil && (restoring || !restored) ? layoutCache?.window(opening: window.id, isLaunch: window.id == launchWindowID) : nil
-        var frame = (window.frame ?? chosen ?? cached.flatMap { layoutCache?.frame(for: $0.id) }).map { WindowPlacementFallback.visible($0, display: window.display) }
+        let chosen = pendingFrames.removeValue(forKey: window.id), isLaunch = window.id == launchWindowID
+        let cached = chosen == nil && (restoring || !restored) ? layoutCache?.window(opening: window.id, isLaunch: isLaunch) : nil
+        let launchFrame = isLaunch && chosen == nil && !restored ? plannedLaunchFrame : nil
+        let savedFrame = launchFrame ?? window.frame ?? chosen ?? cached.flatMap { layoutCache?.restoredFrame(for: $0.id) }; if isLaunch { launchFrameGuard.noteOpened(savedFrame: savedFrame != nil, windowID: (launchFrame != nil ? layoutCache?.front?.id : nil) ?? (window.frame != nil ? window.id : cached?.id)) }
+        var frame = savedFrame.map { WindowPlacementFallback.visible($0, display: window.display) }
         let placement = WindowPlacement.testScreen == nil ? nil : services.environment.testWindow // nil once a parked copy is reopened
         if let placement, let placed = placement.windowFrame(ordinal: placedWindows, visibleFrames: NSScreen.screens.map(\.visibleFrame)) {
             frame = placed
@@ -454,13 +480,24 @@ final class WindowManager {
         if front { bringToFront(controller) }
     }
 
+    /// Mount before ordering the launch window in, or when a silent update first comes forward.
+    private func presentClassicWelcomeIfNeeded(in controller: WindowController) {
+        guard services.environment.showsClassicWelcome, !presentedClassicWelcome, ordersWindowsIn,
+              !isIncognito(window: controller.state.id), let window = controller.window else { return }
+        presentedClassicWelcome = true
+        services.onboarding.showSetupModal(in: window, upgradingClassic: true)
+    }
+
     /// Orders a new window in without taking focus under no-activate.
     func present(_ controller: WindowController) {
+        defer { if controller.state.id == launchWindowID { launchFrameGuard.notePresented(controller.window) } }
         controller.sidebar.sectionsPass?.completeFirstFrame(); DebugTimings.markLaunch("window.present.sections_done") // the first frame reads each band item's value (SidebarFirstFrame)
         // Tests: never on the user's display. Otherwise one rule: under no-activate behind the others (in front on a test screen), never key.
         let behind = behindWindows.remove(controller.state.id) != nil
         services.background.windowWillAppear(activates: !behind && ordersWindowsIn); DebugTimings.markLaunch("window.present.background_done") // leave background mode first (cx-ghagp)
+        if services.environment.relaunchBehind == nil { presentClassicWelcomeIfNeeded(in: controller) }
         let restacks = restacking.remove(controller.state.id) != nil
+        if ordersWindowsIn, let window = controller.window, controller.state.id == services.onboarding.immersiveDedicatedWindowID, services.onboarding.immersiveController?.adoptDedicatedWindowBeforePresent(window) == true { onPresent?(controller); return }; if ordersWindowsIn, let window = controller.window, controller.state.id == launchWindowID, willPresent?(window) == true { onPresent?(controller); return enterRestoredFullScreens() }
         if ordersWindowsIn, let window = controller.window,
            !(restacks && WindowActivation.restack(window, in: registry.value.recency.map { self.controller(for: $0)?.window })) {
             // A restored window shown alone comes forward without key; the order keeps its saved place.
@@ -476,14 +513,14 @@ final class WindowManager {
     /// Brings a window forward (not key and no activation under
     /// `CMUX_NEXT_NO_ACTIVATE=1`).
     /// An action run without view-change permission brings nothing forward.
-    func bringToFront(_ controller: WindowController) {
+    func bringToFront(_ controller: WindowController, intent: WindowActivation.Intent = .raise) {
         guard ActionRunScope.viewChangeAllowed() else { return }
         if awaitingContent[controller.state.id] != nil {
             awaitingContent[controller.state.id] = true
             return
         }
         guard ordersWindowsIn, let window = controller.window else { return }
-        WindowActivation.show(window, .raise)
+        WindowActivation.show(window, intent)
     }
 
     func windowWillClose(_ controller: WindowController) {
@@ -511,11 +548,11 @@ final class WindowManager {
     /// incognito workspace must not keep them past the quit step's limit.
     func prepareForTermination() async {
         loadObservation?.cancel()
-        recordSaver.geometryTimer.cancel()
+        recordSaver.geometryTimer.cancel(); await recordSaver.launchRecord.flush()
         await recordSaver.launchImages.captureForQuit() // the last frames, before the record's last write
         await recordSaver.flushSaves()
         await closeIncognitoWindowsForTermination()
-        await recordSaver.flushSaves()
+        await recordSaver.flushSaves(); await recordSaver.launchRecord.flush(); await recordSaver.layoutCache.flush()
         stopSavingForTermination()
         // Chromium stops later, as the last quit step (QuitSteps).
     }
@@ -532,7 +569,7 @@ final class WindowManager {
     func captureGeometry() {
         for controller in controllers {
             guard let window = controller.window, !window.styleMask.contains(.fullScreen) else { continue }
-            let display = window.screen.flatMap(WindowPlacementFallback.displayID(of:))
+            let display = WindowPlacementFallback.screen(for: window.frame, preferred: window.screen).flatMap(WindowPlacementFallback.displayID(of:))
             registry.apply { registry in
                 registry.setGeometry(controller.state.id, frame: window.frame, display: display)
                 return WindowRegistry.Changes()

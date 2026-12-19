@@ -812,6 +812,21 @@ fn phone_sizing_commands_pass_and_client_info_is_marked_remote() {
     assert_eq!(sent["id"], "c1");
 }
 
+/// T45: a machine never declares a phone's lane (`phone-lane-v1`): the daemon would name its
+/// device to acpmux as a phone's on each link for its agent verbs. Its other capabilities go on.
+#[test]
+fn a_machines_client_info_never_declares_a_phones_lane() {
+    let line = br#"{"cmd":"set-client-info","id":"c1","capabilities":["phone-lane-v1","agent-session-attach-v1","phone-lane-v1"]}"#;
+    let Verdict::Rewrite(sent) = policy().evaluate(line) else { panic!("not rewritten") };
+    let sent: Value = serde_json::from_slice(&sent).unwrap();
+    assert_eq!(sent["capabilities"], serde_json::json!(["agent-session-attach-v1"]));
+    assert_eq!(sent["device_id"], "machine-1");
+    let line = br#"{"cmd":"set-client-info","id":"c2","capabilities":["phone-lane-v1"]}"#;
+    let Verdict::Rewrite(sent) = policy().evaluate(line) else { panic!("not rewritten") };
+    let sent: Value = serde_json::from_slice(&sent).unwrap();
+    assert_eq!(sent["capabilities"], serde_json::json!([]));
+}
+
 /// A relay sub-view's identity from a machine never names a user or a
 /// device (review 2 finding 1): the daemon gives it its own key.
 #[test]
@@ -823,4 +838,63 @@ fn phone_sub_view_identity_names_no_user_or_device() {
     assert_eq!(sent["cols"], 40);
     let bare = br#"{"cmd":"resize-attached-view","id":"r2","surface":7,"view":"v","cols":40,"rows":20}"#;
     assert_eq!(policy().evaluate(bare), Verdict::Forward);
+}
+
+/// Archive / Unarchive Workspace from a phone: the Mac row menu's own `sidebar.apply` of one
+/// `archive` or `unarchive` op on one workspace item of this session, forwarded as sent and
+/// checked against the Mac's live workspaces like Pin. Any other op, a second op or item, a
+/// group or section, or an extra field is refused (cmux-next-ios/SECURITY.md "Workspace archive").
+#[test]
+fn a_phone_archives_and_unarchives_one_workspace_and_nothing_else() {
+    const ITEM: &str = "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e";
+    const OTHER: &str = "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_0f8576ed65ae551cbf3e28d87418b20b";
+    let apply = |ops: Value| {
+        resource(
+            "sidebar.apply",
+            json!({"machine": "current", "session": "current", "ops": ops}),
+            Some("cmux-next-ios-archive-1"),
+        )
+    };
+    for op in ["archive", "unarchive"] {
+        let line = apply(json!([{"op": op, "items": [ITEM]}]));
+        let Verdict::Rewrite(sent) = policy().evaluate(&line) else {
+            panic!("not forwarded {}", String::from_utf8_lossy(&line));
+        };
+        assert_eq!(
+            serde_json::from_slice::<Value>(&sent).unwrap(),
+            serde_json::from_slice::<Value>(&line).unwrap()
+        );
+        assert_eq!(
+            ownership(&line),
+            Some(Ownership::DocumentWorkspaceItem {
+                session: "5a73805b-4338-4e9d-a123-15c110317cfc".into(),
+                workspace: "ws_b2c3483ae996a3f7f8f21c42d17f407e".into(),
+            }),
+            "{op} is checked against the Mac's live workspaces"
+        );
+    }
+    for ops in [
+        json!([]),
+        json!([{"op": "archive", "items": [ITEM]}, {"op": "archive", "items": [OTHER]}]),
+        json!([{"op": "archive", "items": [ITEM, OTHER]}]),
+        json!([{"op": "archive", "items": []}]),
+        json!([{"op": "archive", "items": ["itm_g_group1"]}]),
+        json!([{"op": "archive", "items": ["sec_pinned"]}]),
+        json!([{"op": "move", "items": [ITEM], "to": {"section": "sec_pinned"}}]),
+        json!([{"op": "item.remove", "id": ITEM}]),
+        json!([{"op": "machine.forget", "session": "5a73805b-4338-4e9d-a123-15c110317cfc"}]),
+        json!([{"op": "archive", "items": [ITEM], "to": {"section": "sec_pinned"}}]),
+        json!({"op": "archive", "items": [ITEM]}),
+    ] {
+        let answer = refused(&apply(ops.clone()));
+        assert_eq!(answer["ok"], false, "{ops}");
+    }
+    // A mutation without its idempotency key, or another machine or session.
+    let ops = json!([{"op": "archive", "items": [ITEM]}]);
+    assert_eq!(refused(&resource("sidebar.apply", json!({"ops": ops.clone()}), None))["ok"], false);
+    assert_eq!(
+        refused(&resource("sidebar.apply", json!({"machine": "other", "ops": ops.clone()}), Some("k")))["ok"],
+        false
+    );
+    assert_eq!(refused(&resource("sidebar.apply", json!({"ops": ops, "base": 3}), Some("k")))["ok"], false);
 }

@@ -59,6 +59,12 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             (data: attachment.data, width: Int(attachment.image.size.width * attachment.image.scale), height: Int(attachment.image.size.height * attachment.image.scale), mimeType: attachment.mimeType)
         }
         let files = attachments.compactMap(\.file)
+        // No room for it: it stays in the composer, as written, and the host says why.
+        let mediaBytes = images.reduce(0) { $0 + $1.data.count } + files.reduce(0) { $0 + $1.data.count }
+        if let refusal = store.sendRefusal(mediaBytes: mediaBytes) {
+            onSendRefused?(refusal)
+            return
+        }
         // Create the flight before the row exists so the row inserts hidden.
         // The bubble stacks photos, then videos by their posters (the store's order).
         let media = photos + attachments.filter { $0.video != nil }
@@ -72,6 +78,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
         composer.clearAfterSend()
         photoDrawer?.clearSelection()
         pickedAssets = [:]
+        assetsLoadingAfterClose = []
         guard let rowID = store.send(text: text, images: images, replyToID: replyTo, mentions: mentions, textRuns: textRuns, linkPreview: linkPreview, effect: effect, files: files) else {
             pendingFlight = nil
             pendingFlightRowIDs = []
@@ -430,7 +437,7 @@ extension MessageCell {
     func setFlightHidden(_ hidden: Bool) {
         contentView.alpha = 1
         let alpha: CGFloat = hidden ? 0 : 1
-        let flown: [UIView] = [bubble, textLabel, emojiLabel, footerLabel] + imageViews
+        let flown: [UIView] = [bubble, textLabel, footerLabel] + [emojiLabelIfLoaded].compactMap { $0 } + imageViews
         for view in flown {
             view.alpha = alpha
         }

@@ -1,9 +1,7 @@
 import AppKit
-import CmuxNextDesign
 
-// Drag-to-reorder for the native Session Info section list: live drop slot + trackpad tick
-// (`DragReorderHaptics`) during pointer drags, and the final move action on release. Split from
-// `AgentPaneSessionInfoContent` to keep it under the god-file budget.
+// Drag-to-reorder for the native Session Info section list: live drop target and the final move
+// action on release. Split from `AgentPaneSessionInfoContent` to keep it under the god-file budget.
 extension SessionInfoListView {
     /// The section id a drag dropped at `point` (in `view`'s coordinates) would land before, or `"end"`.
     func dropTarget(view: NSView, point: NSPoint) -> String {
@@ -17,18 +15,7 @@ extension SessionInfoListView {
         return "end"
     }
 
-    /// Seeds the drag's starting slot silently, then ticks once each time the drop target changes.
-    func dragMoved(from id: String, view: NSView, point: NSPoint) {
-        if dragHaptics.isIdle { dragHaptics.update(id) }
-        dragHaptics.update(dropTarget(view: view, point: point))
-    }
-
-    func dragEnded() {
-        dragHaptics.reset()
-    }
-
     func move(from id: String, view: NSView, point: NSPoint) {
-        dragHaptics.reset()
         let before = dropTarget(view: view, point: point)
         guard before != id else { return }
         ink.act("move:\(id):\(before)", ink.rect(view))

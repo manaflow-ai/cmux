@@ -331,7 +331,7 @@ fn steer_relog_of_two_missed_steers_shows_each_once() {
 }
 
 #[test]
-fn steer_relog_removes_its_own_row_when_two_steers_were_shown_first() {
+fn steer_relog_keeps_its_own_row_when_two_steers_were_shown_first() {
     // The TUI showed S1 and S2 before the daemon logged S1: S1's record maps to S1's row.
     let records = numbered(vec![
         ("user_message", prompt("go", "p1", "t1")),
@@ -560,7 +560,6 @@ fn prepend_keeps_order_dedupes_and_keeps_session_state() {
     assert_eq!(t.available_commands, ["review"]);
     assert_eq!(t.optimistic, ["sent"]);
     assert_eq!(t.layout_dirty_from, 0, "the rebuild lays every row out again");
-    assert!(t.removed_items.is_empty());
 
     // A page of records already shown adds nothing.
     assert_eq!(t.prepend_events(&[user(10, "one"), user(21, "four")]), 0);

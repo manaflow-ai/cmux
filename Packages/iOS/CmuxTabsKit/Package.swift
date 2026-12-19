@@ -8,12 +8,18 @@ import PackageDescription
 // builds on macOS so `swift test` runs on a Mac.
 let package = Package(
     name: "CmuxTabsKit",
-    platforms: [.iOS(.v26), .macOS(.v15)],
+platforms: [.iOS(.v18), .macOS(.v15)],
     products: [
         .library(name: "CmuxTabsKit", targets: ["CmuxTabsKit"]),
     ],
+    dependencies: [
+        // MobileKeyboardPopHold: the bottom row stays on its screen through a back swipe.
+        .package(path: "../CmuxMobileSupport"),
+    ],
     targets: [
-        .target(name: "CmuxTabsKit"),
+        .target(name: "CmuxTabsKit", dependencies: [
+            .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
+        ]),
         .testTarget(name: "CmuxTabsKitTests", dependencies: ["CmuxTabsKit"]),
     ],
     swiftLanguageModes: [.v6]

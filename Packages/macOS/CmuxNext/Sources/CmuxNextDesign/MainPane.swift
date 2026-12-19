@@ -120,10 +120,12 @@ extension Metrics {
                                             setting: DesignSettings.shared.paneChrome.cornerRadius.map(scale))
     }
 
-    /// Default padding inside a terminal pane so the sharp 90-degree cell grid sits concentrically
-    /// clear of the rounded card's corners (`ConcentricContainer.textInset` = `max(terminalTextInset, cardRadius)`).
-    /// Square panes (`cardRadius == 0`) keep `PaneChromeMetrics.terminalTextInset` (4 pt).
-    public static var terminalDefaultPadding: CGFloat {
+    /// Minimum per-edge padding inside a terminal pane required to keep the 90-degree cell grid
+    /// clear of a rounded card's corners (`ConcentricContainer.textInset` = `cardRadius`).
+    /// Square panes (including the default `flat` window style) return `0`, so cmux's fixed
+    /// `PaneChromeMetrics.terminalTextInset` (4 pt) default and the user's Ghostty
+    /// `window-padding-*` settings apply verbatim.
+    public static var terminalChromePaddingFloor: CGFloat {
         let cardRadius: CGFloat
         if floatingPanes {
             cardRadius = paneCornerRadius
@@ -132,7 +134,8 @@ extension Metrics {
         } else {
             cardRadius = paneCornerRadius
         }
-        return max(PaneChromeMetrics.terminalTextInset, cardRadius.rounded())
+        guard cardRadius > 0 else { return 0 }
+        return cardRadius.rounded()
     }
 
     /// Whether the curved main pane rounds from its tabs (``chromeRowConcentricCardRadius(windowCornerRadius:)``):

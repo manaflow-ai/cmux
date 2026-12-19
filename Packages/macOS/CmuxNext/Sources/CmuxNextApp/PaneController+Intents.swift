@@ -139,11 +139,12 @@ extension PaneController {
         // answer above still wins when it comes.
         let cwd = daemonResolvesCwd ? cwd : cwd ?? (fromSelectedTab ? (daemon.isLocal ? nil : selectedTab.flatMap { services.agentTabs.terminalFolder(of: $0.id, on: daemon) }) ?? NewTerminalStart.inherited(besides: selectedTab, in: pane, services: services) : nil) ?? selectedTab?.cwd
         // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine (cx-2s5t).
-        if fromSelectedTab, text == nil, page == nil,
-           services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd) {
+        if fromSelectedTab, page == nil,
+           services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd, typing: text) {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
             return
         }
+        let startCwd = cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon)
         let workspace = services.workspaceKey(of: pane)
         guard let connection = daemon.connection else {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
@@ -153,7 +154,7 @@ extension PaneController {
         // The window's keys wait until the new terminal has the keyboard (cx-wb5.76); a creation that types its own text first keeps the keys where they are.
         let window = self.workspace == nil || text != nil || page != nil ? nil : view.window
         let size = newTerminalSize // the PTY starts at the grid this pane's view will fit, so the first frame is final (NewTerminalGrid)
-        let command = NewTerminalTabCommand(pane: handle, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace, keep: keep))
+        let command = NewTerminalTabCommand(pane: handle, options: SpawnOptions(cwd: startCwd, size: size, workspace: workspace, keep: keep))
         if text == nil, page == nil, command.isOptimistic(on: daemon) {
             return newTerminalTabNow(command, agent: agent, intent: intent, window: window,
                                      selectHere: selectHere, homePlacement: homePlacement, then: then)
@@ -163,8 +164,8 @@ extension PaneController {
             var made: SurfaceID? // nil: refused, and the keys typed for the tab go with it
             defer { services.keyRouter.creationInputCoordinator.resolve(keys, landed: made != nil, in: window, madeTab: { [made] in made.flatMap { daemon.store.locatedTab(surface: $0)?.tab.id } }, madeSurface: made?.rawValue) } // a read that hears the tab list: the hold's wake-up
             do {
-                var start = cwd
-                if let agent, let agentCwd = await agent.workingContext()?.cwd, WorkingURL.isDirectory(agentCwd) { start = agentCwd }
+                var start = startCwd
+                if let agent, let agentCwd = await agent.workingContext()?.cwd, await WorkingURL.isDirectoryOffMain(agentCwd) { start = agentCwd }
                 let target = try await daemon.store.daemonTarget(handle)
                 // `program` (a Cloud v2 chat's machine terminal): the tab's own program, so `text` is never typed into a shell.
                 var ran: SurfaceCreated?
@@ -202,7 +203,7 @@ extension PaneController {
         // task-owner: the selected agent's cwd, read while the stand-in shows (#16620)
         let agentCwd = agent.map { agent in
             Task { @MainActor () -> String? in
-                guard let cwd = await agent.workingContext()?.cwd, WorkingURL.isDirectory(cwd) else { return nil }
+                guard let cwd = await agent.workingContext()?.cwd, await WorkingURL.isDirectoryOffMain(cwd) else { return nil }
                 return cwd
             }
         }
@@ -458,7 +459,10 @@ extension PaneController {
             let menu = Self.tabMenu(id.rawValue, tab: tab(id), keepsTab: TabPromotion.staysPut(tab: id.rawValue, in: workspace?.workspace),
                                     sameKind: NewTabKind.of(id.rawValue, tab: tab(id), services: services),
                                     registry: registry, selectionPins: selection.count > 1 ? stripModel.pinsAll(selection) : nil, machineID: daemon.machineID)
-            if selection.count <= 1 { prependOwnRows(to: menu, tab: id.rawValue, model: tab(id)) }
+            if selection.count <= 1 {
+                prependOwnRows(to: menu, tab: id.rawValue, model: tab(id))
+                appendForkDestinationRows(to: menu, tab: tab(id), id: id.rawValue)
+            }
             return (services.agentTabs.isAgentTab(id.rawValue, machine: daemon.machineID) ? menu.namingAgentChatLink() : menu).themeRows(in: view.themeScope.fullStrength)
         case .group(let group), .savedGroup(let group):
             let saved = daemon.store.savedTabGroups.contains { $0.openGroup?.rawValue == group.rawValue }
@@ -473,6 +477,22 @@ extension PaneController {
             return registry.makePaneCreationMenu(target: ActionTargetRef(kind: .pane, id: paneKey), machineID: daemon.machineID)
                 .themeRows(in: view.themeScope.fullStrength)
         }
+    }
+
+    /// The catalog owns the one-step Fork Conversation row. Its destination picker is a native
+    /// submenu so the same left/right/up/down and new-location choices are available from a chat
+    /// tab and from a terminal tab running an agent.
+    private func appendForkDestinationRows(to menu: NSMenu, tab: TabModel?, id: String) {
+        guard let tab,
+              (services.agentTabs.existingView(tab.id) != nil && !services.agentTabs.isNewTabPage(tab.id))
+                || (tab.kind == .pty && AgentHandlers.terminalFork(tab, daemon: daemon.store).isForkable) else { return }
+        let target = ActionTargetRef(kind: .tab, id: id)
+        menu.addItem(.separator())
+        menu.addItem(AgentForkMenu.item { [weak self] destination in
+            guard let self else { return }
+            _ = self.services.registry.perform(destination.actionID,
+                                               invocation: ActionInvocation(target: target, origin: .user).onMachine(self.daemon.machineID))
+        })
     }
 
     /// The right-clicked tab's own first rows: Switch to Chat or Switch to Terminal on half of a terminal and chat pair

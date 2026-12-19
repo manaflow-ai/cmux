@@ -137,7 +137,10 @@ fn a_prompts_outbound_copies_leave_out_its_long_bodies() {
         "sessionId": "s", "_meta": {"acpmux": {"promptId": "p1"}},
         "prompt": [{"type": "text", "text": long, "_meta": {"cmux": {"pasted": true}}},
                    {"type": "text", "text": "short"}]}});
+    let mut injection = request.clone();
+    leave_out_prompt_bodies("_session/steering", &mut injection);
     leave_out_prompt_bodies("session/prompt", &mut request);
+    assert_eq!(injection, request);
     assert_eq!(
         request,
         json!({"jsonrpc": "2.0", "id": 4, "method": "session/prompt", "params": {
@@ -151,6 +154,15 @@ fn a_prompts_outbound_copies_leave_out_its_long_bodies() {
     leave_out_prompt_bodies("claude.stdin", &mut stdin);
     assert_eq!(stdin["message"]["content"], json!([{"type": "text"}]));
     assert_eq!(stdin["session_id"], "cc-1");
+    // Claude's image block keeps its bytes under `source`: they go, its media type stays.
+    let mut image_stdin = json!({"type": "user", "message": {"role": "user", "content": [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": long}}]}});
+    leave_out_prompt_bodies("claude.stdin", &mut image_stdin);
+    assert_eq!(
+        image_stdin["message"]["content"],
+        json!([{"type": "image", "source": {"type": "base64", "media_type": "image/png"}}])
+    );
+    assert_eq!(image_stdin["_acpmux"]["bodiesLeftOut"], PROMPT_BODY_KEPT_UNDER + 2 + 4);
     let mut text_stdin = json!({"type": "user", "message": {"role": "user", "content": long}});
     leave_out_prompt_bodies("claude.stdin", &mut text_stdin);
     assert_eq!(text_stdin["message"]["content"], "");

@@ -87,6 +87,8 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored public private(set) var tabLookupsWoken = 0
     /// Tabs a pending close only hides while the daemon's read decides (``holdTabs(_:)``); the live tree still lists them.
     @ObservationIgnored var heldTabIDs: Set<String> = []
+    /// The last records of the tabs closed lately, and the reopens that show one (``ClosedTabLook``).
+    @ObservationIgnored var closedLooks = ClosedTabLooks()
     public let session = SessionStateStore()
     /// Recent notifications, newest last (bounded).
     public internal(set) var notifications: [DaemonNotification] = []
@@ -159,6 +161,9 @@ public final class DaemonStore: StateResourceQueries {
 
     /// O(1) lookups kept in step with the records (StoreIndex.swift).
     @ObservationIgnored var index = StoreIndex()
+    /// Number of surface-index reads, retained for the lookup regression harness.
+    @ObservationIgnored public internal(set) var surfaceLookupReads = 0
+    public func resetSurfaceLookupReads() { surfaceLookupReads = 0 }
     var tabsBySurface: [SurfaceID: TabModel] { index.tabsBySurface }
     var panesByHandle: [PaneID: PaneModel] { index.panesByHandle }
     var screensByHandle: [ScreenID: ScreenModel] { index.screensByHandle }
@@ -275,7 +280,9 @@ public final class DaemonStore: StateResourceQueries {
         }
     }
 
-    public init() {}
+    public init() {
+        index.ownerStoreID = ObjectIdentifier(self)
+    }
 
     // MARK: Lookup (O(1))
 
@@ -283,7 +290,10 @@ public final class DaemonStore: StateResourceQueries {
     public func workspace(handle: WorkspaceHandle) -> WorkspaceModel? { index.workspacesByHandle[handle] }
     public func screen(_ handle: ScreenID) -> ScreenModel? { index.screensByHandle[handle] }
     public func pane(_ handle: PaneID) -> PaneModel? { index.panesByHandle[handle] }
-    public func tab(surface: SurfaceID) -> TabModel? { index.tabsBySurface[surface] }
+    public func tab(surface: SurfaceID) -> TabModel? {
+        surfaceLookupReads &+= 1
+        return index.tabsBySurface[surface]
+    }
     /// The tabs that show acpmux session `session` (agent chat tabs), from the index in O(those tabs):
     /// a turn end reads them, never every tab. Reads no observed state (a hot path, like `tab(surface:)`).
     public func tabs(agentSession session: String) -> [TabModel] { index.tabs(agentSession: session) }
@@ -376,8 +386,8 @@ public final class DaemonStore: StateResourceQueries {
                 applyTreeIncrementally(tree, touching: touchedWorkspaces(diff), diff: diff)
                 advanceSnapshotMemo(tree, applying: diff)
             } else {
-                applyTree(tree)
-                rebuildIndex()
+                let wasEmpty = workspaces.isEmpty; applyTree(tree)
+                rebuildIndex(fresh: wasEmpty)
                 recordSnapshotMemo(tree)
             }
             if isProvisional { isProvisional = false }
@@ -423,19 +433,16 @@ public final class DaemonStore: StateResourceQueries {
     public func applyProvisional(snapshot tree: DaemonTree) {
         guard !isLoaded else { return }
         withOverlayLifted {
-            applyTree(tree)
+            let wasEmpty = workspaces.isEmpty; applyTree(tree)
             // The records equal this tree: the memo the first live tree of the same daemon is diffed against.
             recordLaunchMemo(tree)
             isProvisional = true
-            // Launch snapshot tabs are restored tabs (pages made from them reload).
-            restoredTabIDs = currentTabIDs
-            rebuildIndex()
+            rebuildIndex(fresh: wasEmpty)
+            restoredTabIDs = currentTabIDs // Launch snapshot tabs are restored tabs (pages made from them reload).
         }
     }
 
-    private var currentTabIDs: Set<String> {
-        Set(workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).map(\.id))
-    }
+    private var currentTabIDs: Set<String> { Set(index.tabsByID.keys) }
 
     private func applyTree(_ tree: DaemonTree) {
         directories.follow(tree.generation)
@@ -521,12 +528,10 @@ public final class DaemonStore: StateResourceQueries {
     /// Indexes the whole tree again, primes every record and flattens the
     /// sidebar: a snapshot only. Events change the index per record
     /// (`indexed(_:)`), and the sidebar once per batch (`sidebarNeedsRecompute`).
-    func rebuildIndex() {
+    func rebuildIndex(fresh: Bool = false) {
         index.rebuild(workspaces)
-        for workspace in workspaces {
-            for screen in workspace.screens {
-                for pane in screen.panes { prime(pane) }
-            }
+        if !(fresh && savedOpenGroups.isEmpty && formerLocalHosts.isEmpty && agents.isEmpty && heldPresence.isEmpty && directories.isEmpty) {
+            for workspace in workspaces { for screen in workspace.screens { for pane in screen.panes { prime(pane) } } }
         }
         recomputeSidebar()
         session.overlay(workspaces)

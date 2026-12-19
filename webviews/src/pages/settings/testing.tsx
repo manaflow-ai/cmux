@@ -8,6 +8,7 @@ import { SettingsPage } from "./components/SettingsPage";
 import { CARD_IDS, loadCards } from "./components/cardModules";
 import { SettingsContext } from "./context";
 import { createMockClient, type MockOptions, type MockSettingsProvider } from "./mockProvider";
+import type { SettingsClient } from "./ops";
 import { preparedSearchOptions } from "./preparedSearch";
 import { SettingsStore, type ModelsRetry } from "./store";
 import { setLocale } from "./strings";
@@ -51,14 +52,14 @@ export async function renderPage(
     path?: string;
     locale?: string;
     setup?: (provider: MockSettingsProvider) => void;
-    /** Leave every card's More Options closed (the default opens them, so a test reaches every row). */
-    closedMore?: boolean;
     /** Draw the page while the store still starts, as the app does: a read the mock holds stays pending. */
     drawBeforeStart?: boolean;
     /** Wraps the page (a React Profiler that counts its commits). */
     wrap?: (page: ReactNode) => ReactNode;
     /** The store's Models re-reads (default: the app's). */
     modelsRetry?: ModelsRetry;
+    /** Wraps the mock's page client (a test that holds or times the host's answers). */
+    client?: (client: SettingsClient) => SettingsClient;
   } = {},
 ): Promise<Rendered> {
   setLocale(options.locale ?? "en");
@@ -67,7 +68,8 @@ export async function renderPage(
   await loadCards(CARD_IDS);
   const mock = createMockClient(options.mock);
   options.setup?.(mock.provider);
-  const store = new SettingsStore(mock.client, options.modelsRetry ? { modelsRetry: options.modelsRetry } : {});
+  const client = options.client ? options.client(mock.client) : mock.client;
+  const store = new SettingsStore(client, options.modelsRetry ? { modelsRetry: options.modelsRetry } : {});
   const started = store.start();
   if (options.drawBeforeStart) void started.catch(() => undefined);
   else await act(async () => await started);
@@ -82,7 +84,6 @@ export async function renderPage(
     root.render(options.wrap ? options.wrap(settings) : settings);
   });
   await settle();
-  if (!options.closedMore) await openMoreOptions(container);
   return {
     provider: mock.provider,
     store,
@@ -133,14 +134,6 @@ export async function renderCard(
       mock.close();
     },
   };
-}
-
-/** Opens every closed More Options on the page (a page a test renders, or one it navigated to). */
-export async function openMoreOptions(container: ParentNode): Promise<void> {
-  const closed = [...container.querySelectorAll<HTMLElement>('.more-options[aria-expanded="false"]')];
-  if (closed.length === 0) return;
-  await act(async () => closed.forEach((toggle) => toggle.click()));
-  await settle();
 }
 
 export function rowElement(container: ParentNode, key: string): HTMLElement {
@@ -224,4 +217,25 @@ export async function run<T>(work: () => T | Promise<T>): Promise<T> {
   });
   await settle();
   return result as T;
+}
+
+/** The GitHub card's Add GitHub Account… menu, then its `way` (`cli`: GitHub CLI, `app`: the cmux GitHub App). */
+export async function addGitHubAccount(container: ParentNode, way: "cli" | "app"): Promise<void> {
+  const card = container.querySelector('[data-card="github-connection"]');
+  const button = card?.querySelector('[data-menu="github-add"]');
+  if (!button) throw new Error("the GitHub card has no Add GitHub Account… menu");
+  await click(button);
+  const item = document.querySelector(`[role="menuitem"][data-value="${way}"]`);
+  if (!item) throw new Error(`Add GitHub Account… has no ${way} item`);
+  await click(item);
+}
+
+/** A GitHub identity row's More menu, then its `action` item (signOut, remove, reconfigure, disconnect, installApp). */
+export async function githubRowAction(row: Element, action: string): Promise<void> {
+  const button = row.querySelector('[data-menu^="github-"]');
+  if (!button) throw new Error("the GitHub row has no More menu");
+  await click(button);
+  const item = document.querySelector(`[role="menuitem"][data-value="${action}"]`);
+  if (!item) throw new Error(`the GitHub row's menu has no ${action} item`);
+  await click(item);
 }

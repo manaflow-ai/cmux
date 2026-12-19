@@ -102,6 +102,12 @@ extension CEFHostView {
     /// The fork's tracker update itself (`CmuxParentViewGeometryDidChange`), now or at the next display frame.
     func sendGeometryPost() { // perf-hot: 0.2ms cef-geometry (each post makes the fork re-place one page window)
         Self.trackerStats.geometryPosts += 1
+        let wasSending = isSendingGeometryPost
+        isSendingGeometryPost = true
+        defer {
+            isSendingGeometryPost = wasSending
+            if !wasSending { inFlightClipInputs = nil }
+        }
         NotificationCenter.default.post(name: CEFHostView.geometryDidChange, object: self)
     }
 }

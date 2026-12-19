@@ -77,6 +77,17 @@ pub trait Engines: Send + Sync {
         events: crate::driver::EventSink,
         session: &SessionContext,
     ) -> Result<Arc<dyn Driver>, DriverError>;
+
+    /// The engine `auto` opens a session on. `named` is whether the session
+    /// has its own name (an app engine drives the person's tabs under a lease
+    /// keyed by that name, so the shared `default` session never gets one).
+    /// Headless unless an engine knows better: a host whose app is connected
+    /// answers the app's engine, so an agent's first `tabs.list({ all: true })`
+    /// lists the person's tabs instead of an empty headless browser.
+    fn auto_engine(&self, named: bool) -> &'static str {
+        let _ = named;
+        "headless"
+    }
 }
 
 /// The session an engine is opened for (lease identity on provider tabs).
@@ -256,12 +267,16 @@ impl Host {
 
     /// The person's tabs (cef, webkit) carry automation leases keyed by the
     /// session, so the implicit shared `default` session is refused there.
-    fn require_named_session(engine: &str, params: &Value) -> Result<(), DriverError> {
-        let named = params
+    /// Whether the call names its own session (not the shared `default`).
+    fn is_named(params: &Value) -> bool {
+        params
             .get("session")
             .and_then(Value::as_str)
-            .is_some_and(|name| !name.is_empty() && name != "default");
-        if matches!(engine, "cef" | "webkit") && !named {
+            .is_some_and(|name| !name.is_empty() && name != "default")
+    }
+
+    fn require_named_session(engine: &str, params: &Value) -> Result<(), DriverError> {
+        if matches!(engine, "cef" | "webkit") && !Self::is_named(params) {
             return Err(DriverError::invalid(format!(
                 "session: {engine} sessions drive the person's tabs and need an explicit session name"
             )));
@@ -286,10 +301,10 @@ impl Host {
     fn open(&self, caller: &Caller, params: &Value) -> Result<Value, DriverError> {
         let _opening = self.opening.lock().unwrap_or_else(PoisonError::into_inner);
         let name = Self::session_name(params)?;
-        let engine = params.get("engine").and_then(Value::as_str).unwrap_or("auto").to_owned();
-        Self::require_named_session(&engine, params)?;
+        let requested = params.get("engine").and_then(Value::as_str).unwrap_or("auto").to_owned();
+        Self::require_named_session(&requested, params)?;
         if let Some(existing) = self.sessions().get(&name) {
-            if engine != "auto" && engine != existing.engine {
+            if requested != "auto" && requested != existing.engine {
                 return Err(DriverError::invalid(format!(
                     "session {name} runs on {}; close it to change the engine",
                     existing.engine
@@ -297,6 +312,16 @@ impl Host {
             }
             return Ok(json!({"session": name, "engine": existing.engine, "created": false}));
         }
+        // `auto` is the app's engine when the app is connected (a named
+        // session), else headless: an agent in a cmux chat that opened no
+        // engine got a headless browser whose `tabs.list({ all: true })` was
+        // empty while the person's signed-in tabs were open beside it, and
+        // fell back to the per-tab commands (2026-12-16).
+        let engine = if requested == "auto" {
+            self.engines.auto_engine(Self::is_named(params)).to_owned()
+        } else {
+            requested
+        };
         let raw_cdp = params.get("rawCdp").and_then(Value::as_bool).unwrap_or(false);
         if raw_cdp && caller.origin != "user" {
             return Err(DriverError::new(ErrorCode::Forbidden, "raw CDP needs a user grant"));
@@ -394,7 +419,6 @@ impl Host {
             })
             .map_err(|e| DriverError::closed(format!("could not start the session: {e}")))?;
         *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some((gate.clone(), tx));
-        let resolved = if engine == "auto" { "headless".to_owned() } else { engine };
         let idle = Idle::new(self.idle_timeout);
         self.sessions().insert(
             name.clone(),
@@ -402,7 +426,7 @@ impl Host {
                 vm,
                 gate,
                 events: slot,
-                engine: resolved.clone(),
+                engine: engine.clone(),
                 created_by: caller.clone(),
                 idle: idle.clone(),
             }),
@@ -415,7 +439,7 @@ impl Host {
             self.changed.clone(),
         );
         notify_changed(&self.changed);
-        Ok(json!({"session": name, "engine": resolved, "created": true}))
+        Ok(json!({"session": name, "engine": engine, "created": true}))
     }
 
     fn eval(&self, caller: &Caller, params: &Value) -> Result<Value, DriverError> {

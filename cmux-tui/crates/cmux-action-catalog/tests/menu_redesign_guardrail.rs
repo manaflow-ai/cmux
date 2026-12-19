@@ -35,9 +35,9 @@ fn redesigned_menus_have_no_more_dumpster_and_stay_concise() {
         // Rename + Color + ResetColor collapse into MenuIdentityHeader, Mark Read/Unread are
         // mutually exclusive, and Dismiss Highlight hides when quiet.
         ("workspaceRow", 15),
-        // tab has 15 raw entries before target filtering hides `tabGroup.removeTab` (when
-        // ungrouped) and `terminal.connectedDevices` (when unshared).
-        ("tab", 15),
+        // tab has 16 raw entries with Fork Conversation before target filtering hides
+        // `tabGroup.removeTab` (when ungrouped) and `terminal.connectedDevices` (when unshared).
+        ("tab", 16),
         ("pane", 7),
         ("cloudMachine", 11),
         ("agentChat", 3),
@@ -46,7 +46,9 @@ fn redesigned_menus_have_no_more_dumpster_and_stay_concise() {
         ("sidebarSection", 7),
         ("terminalSelection", 8),
         ("workspaceGroup", 11),
-        ("sidebarBackground", 6),
+        // sidebarBackground: seven rows, + New Workspace Group, classic's New Empty Workspace Group (the empty
+        // sidebar's own way to make a group with no workspace in it).
+        ("sidebarBackground", 8),
         ("browserPage", 12),
     ];
 
@@ -174,6 +176,7 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
         "tabGroup.removeTab",
         "tab.moveToNewWindow",
         "palette.copySurfaceLink",
+        "palette.forkAgentConversation",
         "closeTab",
         "closeOtherTabsInPane",
         "closeTabsToRight",
@@ -184,8 +187,6 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
     let chat = context_menus::referenced_ids(&menu_entries("agentChat"));
     for gone in [
         "home.messageAbout",
-        "palette.forkAgentConversationTo",
-        "palette.forkAgentConversationRight",
         "appearance.changeBackground",
         "workspace.setTheme",
         "appearance.background.followDesktop",
@@ -227,13 +228,26 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
         assert!(section.contains(&kept), "sidebarSection missing {kept}");
     }
 
-    let browser = context_menus::referenced_ids(&menu_entries("browserPage"));
+    let browser_entries = menu_entries("browserPage");
+    assert!(!has_folder(&browser_entries, "options"), "browserPage still has Options ▸ drawer");
+    for top in ["toggleBrowserFocusMode", "toggleBrowserDesignMode"] {
+        assert!(
+            browser_entries.contains(&Entry::Action(top)),
+            "{top} should be a top-level browserPage action: {browser_entries:?}"
+        );
+    }
+    let browser = context_menus::referenced_ids(&browser_entries);
     for gone in [
         "browser.pageInfo",
         "browser.pageInfo.cookies",
         "browser.extensions.menu",
         "browser.extensions.manage",
         "browserTheme",
+        // ⇧⌘C and the palette copy the page's address; the not-ready page has its own Open Locally Instead button.
+        "browser.copyURL",
+        "browser.openLocally",
+        // ⌥⌘I and the palette toggle DevTools; Developer Tools ▸ keeps Inspect Element and the console.
+        "toggleBrowserDeveloperTools",
     ] {
         assert!(!browser.contains(&gone), "browserPage still shows {gone}");
         assert!(find(gone).is_some(), "{gone} deleted from catalog");
@@ -262,7 +276,114 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
     let bg = menu_entries("sidebarBackground");
     assert!(has_folder(&bg, "sort"), "sidebarBackground should group Sort rows into sort folder");
     let bg_ids = context_menus::referenced_ids(&bg);
-    for gone in ["workspace.archiveIdle", "sidebar.projects.hide", "sidebar.sections.showHidden"] {
+    for gone in [
+        "sidebar.edit",
+        "sidebar.customize",
+        "workspace.archiveIdle",
+        "sidebar.projects.hide",
+        "sidebar.sections.showHidden",
+    ] {
         assert!(!bg_ids.contains(&gone), "sidebarBackground still shows {gone}");
     }
+}
+
+#[test]
+fn sidebar_background_keeps_group_and_sort_together_then_chief_then_restore() {
+    use Entry::{Action, Folder, Separator};
+    let entries = menu_entries("sidebarBackground");
+    assert!(
+        matches!(
+            entries.as_slice(),
+            [
+                Action("newWorkspaceGroup"),
+                Folder("group", _),
+                Folder("sort", _),
+                Separator,
+                Action("sidebar.home.remove"),
+                Action("sidebar.home.add"),
+                Separator,
+                Action("workspace.restoreArchived")
+            ]
+        ),
+        "{entries:?}"
+    );
+    for (id, label) in [
+        ("workspace.restoreArchived", "Restore Archived Workspaces"),
+        ("sidebar.home.remove", "Remove Chief from Sidebar"),
+        ("sidebar.home.add", "Add Chief to Sidebar"),
+    ] {
+        let place = find(id)
+            .unwrap()
+            .surface_plan
+            .context_menus
+            .iter()
+            .find(|row| row.context == "sidebarBackground")
+            .unwrap();
+        assert_eq!(place.label.unwrap().en, label);
+    }
+}
+
+#[test]
+fn sidebar_background_puts_grouping_and_group_visibility_in_one_submenu() {
+    let entries = menu_entries("sidebarBackground");
+    assert!(entries.contains(&Entry::Folder(
+        "group",
+        vec![
+            Entry::Action("sidebar.groupBy.none"),
+            Entry::Action("sidebar.groupBy.folder"),
+            Entry::Separator,
+            Entry::Action("workspaceGroup.collapseAll"),
+            Entry::Action("workspaceGroup.expandAll"),
+        ],
+    )));
+}
+
+#[test]
+fn browser_page_places_focus_and_design_mode_at_top_level_without_options_folder() {
+    let entries = menu_entries("browserPage");
+    assert!(!has_folder(&entries, "options"), "browserPage should not have an Options ▸ submenu");
+    assert!(entries.contains(&Entry::Action("toggleBrowserFocusMode")));
+    assert!(entries.contains(&Entry::Action("toggleBrowserDesignMode")));
+    assert_ne!(entries.first(), Some(&Entry::Separator));
+    assert_ne!(entries.last(), Some(&Entry::Separator));
+    for pair in entries.windows(2) {
+        assert!(
+            !(pair[0] == Entry::Separator && pair[1] == Entry::Separator),
+            "browserPage has consecutive separators: {entries:?}"
+        );
+    }
+}
+
+/// The page menu's cmux rows in two groups (after Chromium's own rows, which list Back, Forward and
+/// Reload): the page tools with Developer Tools ▸, then the page's own rows, which Share… (App side)
+/// joins. Chromium's Print row leaves the tab's page menu, so Print… shows once.
+#[test]
+fn browser_page_menu_is_page_tools_then_the_pages_own_rows() {
+    let entries = menu_entries("browserPage");
+    let top: Vec<String> = entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Action(id) | Entry::Choices(id) => (*id).to_string(),
+            Entry::Separator => "-".to_string(),
+            Entry::Folder(folder, _) => format!("{folder}>"),
+            Entry::Submenu(id, _) => format!("{id}>"),
+        })
+        .collect();
+    assert_eq!(
+        top,
+        [
+            "browserBack",
+            "browserForward",
+            "browserReload",
+            "-",
+            "browserHardReload",
+            "toggleBrowserFocusMode",
+            "toggleBrowserDesignMode",
+            "tools>",
+            "-",
+            "bookmark.addPage",
+            "browserPrint",
+        ],
+        "browserPage top level: {entries:?}"
+    );
 }

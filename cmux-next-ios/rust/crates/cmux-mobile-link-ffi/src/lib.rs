@@ -15,12 +15,18 @@ use cmux_mobile_link::{
 use tokio::runtime::Runtime;
 
 mod browser;
+mod chat_split;
+mod chief_order;
 mod classic_leftovers;
 mod close_landing;
 mod link_side;
+mod personal_rows;
+mod repair_notes;
 mod send_outbox;
+mod sidebar_doc;
 mod terminal_chat;
 mod terminal_prediction;
+mod terminal_size_claim;
 mod vnc;
 mod workspaces_list;
 
@@ -28,13 +34,19 @@ pub use browser::{BrowserFrame, BrowserObserver, BrowserStats, BrowserStream};
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
 pub use close_landing::{ClosedTabPlace, close_landing_tab};
 pub use link_side::{LinkOpenSide, link_open_side};
+pub use personal_rows::{PersonalRowsFollower, PersonalRowsStep, personal_rows_follower};
 pub use send_outbox::{
     OutboxChange, OutboxPlan, OutboxRow, SendFailure, SendFailureKind, SendOutbox, WAIT_LIMIT_MS,
 };
+pub use sidebar_doc::{SidebarDocFollower, SidebarDocStep, sidebar_doc_follower};
 pub use terminal_chat::{
     TabFace, TerminalChatCandidate, TerminalChatFaces, TerminalChatFacts, TerminalChatSwap,
 };
 pub use terminal_prediction::{PredictedGlyph, PredictionLayout, TerminalPrediction};
+pub use terminal_size_claim::{
+    TerminalSizeClaimState, TerminalSizeClaimUpdate, terminal_size_claim_default_delay_ms,
+    terminal_size_claim_update,
+};
 pub use vnc::{VncJsonError, vnc_json};
 pub use workspaces_list::{
     ListDocReply, ListFrame, ListIndexPath, ListItemMove, ListMac, ListMacState, ListRow, ListRowInput,
@@ -184,6 +196,94 @@ impl From<cmux_mobile_link::link_report::CandidateKind> for LinkCandidateKind {
     }
 }
 
+/// One lane of a bandwidth window (`cmux_mobile_link::bandwidth::LaneWindow`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BandwidthLane {
+    /// `bulk`, `input`, and the lanes a newer link adds: one of the library's fixed names.
+    pub lane: String,
+    pub own_stream: bool,
+    pub bytes_out: u64,
+    pub bytes_in: u64,
+    pub queued_bytes_max: u64,
+    pub queue_age_max_ms: u64,
+    pub blocked_ms: u64,
+}
+
+/// One closed bandwidth window of a link (`cmux_mobile_link::bandwidth::Window`): numbers and
+/// fixed words only. Rates are kilobits a second.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct BandwidthWindow {
+    pub ms: u64,
+    pub bytes_out: u64,
+    pub bytes_in: u64,
+    pub tx_kbps: Option<u64>,
+    pub tx_kbps_p50: Option<u64>,
+    pub tx_kbps_peak: Option<u64>,
+    pub tx_samples: u32,
+    pub tx_busy_ms: u64,
+    pub tx_kbps_seen: u64,
+    pub rx_kbps_peak: u64,
+    pub rx_kbps_p50: Option<u64>,
+    pub rtt_ms: Option<u32>,
+    pub rtt_var_ms: Option<u32>,
+    pub rtt_min_ms: Option<u32>,
+    pub rtt_max_ms: Option<u32>,
+    pub rtt_samples: u32,
+    pub pings: u64,
+    pub lost: u64,
+    pub peer_wait_ms: Option<u32>,
+    pub gaps: u32,
+    /// `idle`, `app_limited`, `link_limited`, `queue_limited` or `peer_limited`.
+    pub verdict: String,
+    /// `queue_limited` only: the lane that waited and the lane that was sending.
+    pub waited: Option<String>,
+    pub behind: Option<String>,
+    pub lanes: Vec<BandwidthLane>,
+}
+
+impl From<cmux_mobile_link::bandwidth::Window> for BandwidthWindow {
+    fn from(window: cmux_mobile_link::bandwidth::Window) -> Self {
+        Self {
+            ms: window.ms,
+            bytes_out: window.bytes_out,
+            bytes_in: window.bytes_in,
+            tx_kbps: window.tx_kbps,
+            tx_kbps_p50: window.tx_kbps_p50,
+            tx_kbps_peak: window.tx_kbps_peak,
+            tx_samples: window.tx_samples,
+            tx_busy_ms: window.tx_busy_ms,
+            tx_kbps_seen: window.tx_kbps_seen,
+            rx_kbps_peak: window.rx_kbps_peak,
+            rx_kbps_p50: window.rx_kbps_p50,
+            rtt_ms: window.rtt_ms,
+            rtt_var_ms: window.rtt_var_ms,
+            rtt_min_ms: window.rtt_min_ms,
+            rtt_max_ms: window.rtt_max_ms,
+            rtt_samples: window.rtt_samples,
+            pings: window.pings,
+            lost: window.lost,
+            peer_wait_ms: window.peer_wait_ms,
+            gaps: window.gaps,
+            verdict: window.verdict.name().to_owned(),
+            waited: window.waited.map(str::to_owned),
+            behind: window.behind.map(str::to_owned),
+            lanes: window
+                .lanes
+                .into_iter()
+                .map(|lane| BandwidthLane {
+                    lane: lane.lane.to_owned(),
+                    own_stream: lane.own_stream,
+                    bytes_out: lane.bytes_out,
+                    bytes_in: lane.bytes_in,
+                    queued_bytes_max: lane.queued_bytes_max,
+                    queue_age_max_ms: lane.queue_age_max_ms,
+                    blocked_ms: lane.blocked_ms,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// One snapshot of a link (`LinkHandle::report`).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct LinkReport {
@@ -202,6 +302,124 @@ pub struct LinkReport {
     pub echo_millis: Option<u32>,
     pub echo_p50_millis: Option<u32>,
     pub echo_samples: u64,
+    /// What a transport change should move (`cmux_mobile_link::link_proof`).
+    pub proof: LinkProof,
+}
+
+/// What a transport change should move, since the link opened (`cmux_mobile_link::link_proof`),
+/// for Settings → Connection. Each time: the latest, the median of the last 32, and how many
+/// were taken. [`LinkProofWindow`] is the same link's figures for the app's latency records.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct LinkProof {
+    /// The input lane's round trip: a keystroke's frame out to the Mac's reply on the lane.
+    pub ack_millis: Option<u32>,
+    pub ack_p50_millis: Option<u32>,
+    pub ack_samples: u64,
+    /// The main stream's round trip while it carried a transfer.
+    pub busy_rtt_millis: Option<u32>,
+    pub busy_rtt_p50_millis: Option<u32>,
+    pub busy_rtt_samples: u64,
+    /// After a path change, until the main stream answered.
+    pub moved_millis: Option<u32>,
+    pub moved_p50_millis: Option<u32>,
+    pub moved_samples: u64,
+    /// The app's probes: begun, late enough to ask on the input lane too, answered there while
+    /// the main stream was silent, and those that heard nothing.
+    pub probes: u64,
+    pub probes_late: u64,
+    pub probes_lane: u64,
+    pub probes_failed: u64,
+    /// Bytes per second of the uploads the link held back; nil before a whole second of one.
+    pub upload_busy_bytes_per_second: Option<u64>,
+    /// The best whole second each way (bytes).
+    pub peak_send_bytes_per_second: u64,
+    pub peak_receive_bytes_per_second: u64,
+    /// The tunnel's loss repair: times Auto turned it on and datagrams it rebuilt; nil on a link
+    /// with no tunnel of ours (WebRTC, Tailscale-only).
+    pub repair_turn_ons: Option<u64>,
+    pub repair_rebuilt: Option<u64>,
+}
+
+impl From<cmux_mobile_link::link_proof::ProofReading> for LinkProof {
+    fn from(proof: cmux_mobile_link::link_proof::ProofReading) -> Self {
+        Self {
+            ack_millis: proof.ack.last_ms,
+            ack_p50_millis: proof.ack.p50_ms,
+            ack_samples: proof.ack.samples,
+            busy_rtt_millis: proof.busy_rtt.last_ms,
+            busy_rtt_p50_millis: proof.busy_rtt.p50_ms,
+            busy_rtt_samples: proof.busy_rtt.samples,
+            moved_millis: proof.moved.last_ms,
+            moved_p50_millis: proof.moved.p50_ms,
+            moved_samples: proof.moved.samples,
+            probes: proof.probes.begun,
+            probes_late: proof.probes.late,
+            probes_lane: proof.probes.lane,
+            probes_failed: proof.probes.failed,
+            upload_busy_bytes_per_second: proof.upload_busy_bps,
+            peak_send_bytes_per_second: proof.peak_up_bps,
+            peak_receive_bytes_per_second: proof.peak_down_bps,
+            repair_turn_ons: proof.repair.map(|repair| repair.turned_on),
+            repair_rebuilt: proof.repair.map(|repair| repair.rebuilt),
+        }
+    }
+}
+
+/// What the link measured since the app last took it (`LinkHandle::take_proof`), for the app's
+/// latency records (docs/OBSERVABILITY.md, "What the link lane feeds it"): counts and durations
+/// only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct LinkProofWindow {
+    /// The main stream's round trips while it carried a transfer (ms), and the pings given up
+    /// after 30 s.
+    pub busy_rtt_millis: Vec<u32>,
+    pub busy_given_up: u64,
+    /// After each path change, until the main stream answered (ms), and those given up after 60 s.
+    pub moved_millis: Vec<u32>,
+    pub moved_given_up: u64,
+    /// The app's probes: begun, late enough to ask on the input lane too, answered there while
+    /// the main stream was silent.
+    pub probes: u64,
+    pub probes_late: u64,
+    pub probes_lane: u64,
+    /// How long the main stream wrote with its outbox backed up, and the bytes it took then.
+    pub held_millis: u64,
+    pub held_bytes: u64,
+    /// The best whole second each way (bytes).
+    pub peak_send_bytes: u64,
+    pub peak_receive_bytes: u64,
+    /// The tunnel's loss repair: times Auto turned it on, datagrams it rebuilt.
+    pub repair_turn_ons: u64,
+    pub repair_rebuilt: u64,
+    /// The link closed since the last take; then whether a transfer was in flight, and whether
+    /// a probe had failed in the 5 s before.
+    pub closed: bool,
+    pub closed_busy: bool,
+    pub closed_after_probe: bool,
+}
+
+impl From<cmux_mobile_link::link_proof::ProofWindow> for LinkProofWindow {
+    fn from(window: cmux_mobile_link::link_proof::ProofWindow) -> Self {
+        let close = window.close.unwrap_or_default();
+        Self {
+            busy_rtt_millis: window.busy_rtt,
+            busy_given_up: window.busy_given_up,
+            moved_millis: window.moved,
+            moved_given_up: window.moved_given_up,
+            probes: window.probes.begun,
+            probes_late: window.probes.late,
+            probes_lane: window.probes.lane,
+            held_millis: u64::try_from(window.upload_busy.as_millis()).unwrap_or(u64::MAX),
+            held_bytes: window.upload_bytes,
+            peak_send_bytes: window.peak_up,
+            peak_receive_bytes: window.peak_down,
+            repair_turn_ons: window.repair.turned_on,
+            repair_rebuilt: window.repair.rebuilt,
+            closed: window.close.is_some(),
+            closed_busy: close.busy,
+            closed_after_probe: close.after_probe,
+        }
+    }
 }
 
 impl From<cmux_mobile_link::link_report::LinkReport> for LinkReport {
@@ -225,6 +443,7 @@ impl From<cmux_mobile_link::link_report::LinkReport> for LinkReport {
             echo_millis: report.echo_ms,
             echo_p50_millis: report.echo_p50_ms,
             echo_samples: report.echo_samples,
+            proof: report.proof.into(),
         }
     }
 }
@@ -326,6 +545,9 @@ pub const NETWORK_BLOCKED: &str = "network_blocked";
 /// token is a revoked session (it stops redialing and asks to sign in).
 pub const UNAUTHORIZED: &str = "unauthorized";
 
+/// The code of [`CmuxMobileError::Refused`] when the app gave the dial up ([`DialCancel`]).
+pub const CANCELLED: &str = "cancelled";
+
 impl From<cmux_mobile_link::signaling::SignalingError> for CmuxMobileError {
     fn from(error: cmux_mobile_link::signaling::SignalingError) -> Self {
         match error {
@@ -348,6 +570,7 @@ impl From<DialError> for CmuxMobileError {
             DialError::Blocked(failures) => {
                 Self::Refused { code: NETWORK_BLOCKED.into(), message: failures.to_json() }
             }
+            DialError::Cancelled => Self::Refused { code: CANCELLED.into(), message: "cancelled".into() },
         }
     }
 }
@@ -405,6 +628,8 @@ pub struct LinkHandle {
     /// The WebRTC media session beside a WireGuard link, when both sides
     /// support one (cmux_mobile_link::hybrid).
     media: Option<cmux_mobile_link::hybrid::MediaManager>,
+    /// The bandwidth windows in progress (`bandwidth_tick`): from link up until the app resets them.
+    bandwidth: Mutex<Option<cmux_mobile_link::bandwidth::Windows>>,
 }
 
 impl Drop for LinkHandle {
@@ -487,6 +712,10 @@ impl LinkHandle {
                 message: "args_json must be a JSON object".into(),
             });
         }
+        // A channel opened with `compression: "deflate-stream"` (a terminal's) is read through
+        // its inflater here: Swift gets the Mac's lines whichever way the Mac sent them.
+        let inflate = cmux_mobile_link::stream_deflate::asked(&args)
+            .then(cmux_mobile_link::stream_deflate::StreamDecoder::new);
         let link = self.link.clone();
         let channel = on_runtime(async move { link.open_on(&service, args, lane).await }).await?;
         let id = channel.id();
@@ -494,7 +723,7 @@ impl LinkHandle {
         Ok(Arc::new(ChannelHandle {
             id,
             sender: Arc::new(sender),
-            receiver: Arc::new(tokio::sync::Mutex::new(receiver)),
+            receiver: Arc::new(tokio::sync::Mutex::new(Receiving { receiver, inflate })),
             closed: Arc::new(Mutex::new(None)),
         }))
     }
@@ -528,6 +757,56 @@ impl LinkHandle {
     /// Whether the link has its own input-lane stream now.
     pub fn has_input_lane(&self) -> bool {
         self.link.input_lane() == cmux_mobile_link::LaneState::Ready
+    }
+
+    /// `open_channel` on the open chat's lane (PROTOCOL.md "Lanes", `chat`):
+    /// for the chat on screen, whose words then never wait behind other
+    /// chats, the list or a file. With a Mac or a carrier that has no such
+    /// stream it is an ordinary channel on the main stream.
+    pub async fn open_chat_channel(
+        &self,
+        service: String,
+        args_json: String,
+    ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
+        self.open(service, args_json, cmux_mobile_link::Lane::Chat).await
+    }
+
+    /// `open_channel` on the lane for large bodies (PROTOCOL.md "Lanes",
+    /// `body`): images, video, attachments and file previews. With a Mac or
+    /// a carrier that has no such stream it is an ordinary channel on the
+    /// main stream.
+    pub async fn open_body_channel(
+        &self,
+        service: String,
+        args_json: String,
+    ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
+        self.open(service, args_json, cmux_mobile_link::Lane::Body).await
+    }
+
+    /// `open_channel` on the Workspaces list's lane (PROTOCOL.md "Lanes",
+    /// `list`). With a Mac or a carrier that has no such stream it is what
+    /// `open_input_channel` opens, as the list's channel was before the lane.
+    pub async fn open_list_channel(
+        &self,
+        service: String,
+        args_json: String,
+    ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
+        self.open(service, args_json, cmux_mobile_link::Lane::List).await
+    }
+
+    /// Whether the link has the Workspaces list's own stream now.
+    pub fn has_list_lane(&self) -> bool {
+        self.link.lane_state(cmux_mobile_link::Lane::List) == cmux_mobile_link::LaneState::Ready
+    }
+
+    /// Whether the link has the open chat's own stream now.
+    pub fn has_chat_lane(&self) -> bool {
+        self.link.lane_state(cmux_mobile_link::Lane::Chat) == cmux_mobile_link::LaneState::Ready
+    }
+
+    /// Whether the link has the stream for large bodies now.
+    pub fn has_body_lane(&self) -> bool {
+        self.link.lane_state(cmux_mobile_link::Lane::Body) == cmux_mobile_link::LaneState::Ready
     }
 
     /// Open a streamed Mac browser tab (`browser` service, args JSON
@@ -614,6 +893,28 @@ impl LinkHandle {
         self.link.is_closed()
     }
 
+    /// One reading of the link for its bandwidth windows (`cmux_mobile_link::bandwidth`): the app
+    /// calls it once a second while the session timeline is on, and gets the window this reading
+    /// closed, if any (every ten seconds with traffic, every five minutes without). Reads atomics
+    /// and three short locks; a link the app never ticks pays nothing.
+    pub fn bandwidth_tick(&self) -> Option<BandwidthWindow> {
+        let reading = self.link.bandwidth_reading();
+        let mut windows = self.bandwidth.lock().unwrap_or_else(PoisonError::into_inner);
+        windows.get_or_insert_with(cmux_mobile_link::bandwidth::Windows::new).tick(reading).map(Into::into)
+    }
+
+    /// Closes the window in progress now (the path changed, the link ended, the timeline went
+    /// off): `None` when the app never ticked or nothing was read since the last window.
+    pub fn bandwidth_flush(&self) -> Option<BandwidthWindow> {
+        let mut windows = self.bandwidth.lock().unwrap_or_else(PoisonError::into_inner);
+        windows.as_mut()?.flush(tokio::time::Instant::now()).map(Into::into)
+    }
+
+    /// Forgets the window in progress: the timeline went off, and nothing of it is kept.
+    pub fn bandwidth_reset(&self) {
+        *self.bandwidth.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
     /// What the link travels on right now, for Settings → Connection and the terminal's debug
     /// overlay: the path as a person names it, the candidate types at each end, the round trip,
     /// recent throughput and keystroke-to-echo latency (`cmux_mobile_link::link_report`). Cheap:
@@ -626,6 +927,13 @@ impl LinkHandle {
             *self.route.borrow(),
         );
         report.into()
+    }
+
+    /// What the link measured since the last call, which takes it
+    /// (`cmux_mobile_link::link_proof`): one caller, the app's link controller, which sends it
+    /// with its latency records. Cheap: a lock and two short lists.
+    pub fn take_proof(&self) -> LinkProofWindow {
+        self.link.take_proof().into()
     }
 
     /// Milliseconds since the link last received any frame from the Mac.
@@ -725,8 +1033,36 @@ impl LinkHandle {
 pub struct ChannelHandle {
     id: u32,
     sender: Arc<ChannelSender>,
-    receiver: Arc<tokio::sync::Mutex<ChannelReceiver>>,
+    receiver: Arc<tokio::sync::Mutex<Receiving>>,
     closed: Arc<Mutex<Option<(String, String)>>>,
+}
+
+/// A channel's receiving end, and its inflater when it was opened with
+/// `compression: "deflate-stream"` (cmux-mobile-link `stream_deflate.rs`).
+struct Receiving {
+    receiver: ChannelReceiver,
+    inflate: Option<cmux_mobile_link::stream_deflate::StreamDecoder>,
+}
+
+impl Receiving {
+    /// The next event, a deflate stream's frames read back to the sender's bytes. A stream that
+    /// cannot be read (`Err`) ends the channel: nothing after a bad frame can be trusted.
+    async fn next(&mut self) -> Result<Option<ChannelEvent>, cmux_mobile_link::stream_deflate::StreamError> {
+        loop {
+            let event = self.receiver.recv().await;
+            let Some(inflate) = self.inflate.as_mut() else { return Ok(event) };
+            let bytes = match event {
+                Some(ChannelEvent::Data(bytes)) => bytes,
+                other => return Ok(other),
+            };
+            let mut out = Vec::new();
+            inflate.feed(&bytes, &mut out)?;
+            // Part of a frame: nothing to hand over until the rest arrives.
+            if !out.is_empty() {
+                return Ok(Some(ChannelEvent::Data(out.into())));
+            }
+        }
+    }
 }
 
 #[uniffi::export]
@@ -749,8 +1085,19 @@ impl ChannelHandle {
         }
         let receiver = Arc::clone(&self.receiver);
         let closed = Arc::clone(&self.closed);
+        let sender = Arc::clone(&self.sender);
         on_runtime(async move {
-            let event = receiver.lock().await.recv().await;
+            let event = match receiver.lock().await.next().await {
+                Ok(event) => event,
+                Err(error) => {
+                    let reason = error.to_string();
+                    tracing::warn!(%reason, "a channel's deflate stream could not be read; closing it");
+                    *closed.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(("protocol".into(), reason.clone()));
+                    sender.close("protocol", &reason).await;
+                    return ChannelMessage::Closed { code: "protocol".into(), reason };
+                }
+            };
             match event {
                 Some(ChannelEvent::Data(bytes)) => ChannelMessage::Data { bytes: bytes.to_vec() },
                 Some(ChannelEvent::Closed(info)) => {
@@ -863,7 +1210,21 @@ pub async fn connect_with_options(
     options: ConnectOptions,
     observer: Option<Arc<dyn LinkObserver>>,
 ) -> Result<Arc<LinkHandle>, CmuxMobileError> {
-    let request = ConnectRequest {
+    let request = connect_request(base_url, token, team_id, device_id, mac_device_id, transport, &options);
+    on_runtime(connect_inner(request, observer)).await
+}
+
+/// The app's dial as a [`ConnectRequest`].
+fn connect_request(
+    base_url: String,
+    token: String,
+    team_id: String,
+    device_id: String,
+    mac_device_id: String,
+    transport: Transport,
+    options: &ConnectOptions,
+) -> ConnectRequest {
+    ConnectRequest {
         base_url,
         token,
         team_id,
@@ -880,8 +1241,53 @@ pub async fn connect_with_options(
         webrtc_media: !options.no_webrtc_media
             && std::env::var_os("CMUX_MOBILE_DEV_NO_WEBRTC_MEDIA").is_none(),
         ultra: cmux_mobile_link::UltraSetting::parse(&options.ultra),
-    };
-    on_runtime(connect_inner(request, observer)).await
+    }
+}
+
+/// Gives one dial up ([`connect_cancellable`]). The app makes one per dial and calls `cancel`
+/// when it no longer wants that dial's link: another dial landed first, the link kept beside
+/// it answered, the Mac or the transport changed. A Swift task's cancellation does not reach a
+/// Rust future, so without this the dial ran on, the Mac brought its link up, and the phone
+/// closed it when it landed (`cmux_mobile_link::DialCancel`).
+#[derive(uniffi::Object, Default)]
+pub struct DialCancel(cmux_mobile_link::DialCancel);
+
+#[uniffi::export]
+impl DialCancel {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// Ends the dial now: its `connect_cancellable` fails with `Refused { code: "cancelled" }`
+    /// and the Mac is told, so its answer ends too. Safe to call more than once, before the dial
+    /// starts, or after it ended (then it does nothing: a link already returned stays open).
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+}
+
+/// `connect_with_options` for a dial the app may give up: `cancel.cancel()` ends it.
+#[uniffi::export]
+#[allow(clippy::too_many_arguments)]
+pub async fn connect_cancellable(
+    base_url: String,
+    token: String,
+    team_id: String,
+    device_id: String,
+    mac_device_id: String,
+    transport: Transport,
+    options: ConnectOptions,
+    observer: Option<Arc<dyn LinkObserver>>,
+    cancel: Arc<DialCancel>,
+) -> Result<Arc<LinkHandle>, CmuxMobileError> {
+    let request = connect_request(base_url, token, team_id, device_id, mac_device_id, transport, &options);
+    let cancel = cancel.0.clone();
+    on_runtime(async move { WarmPool::shared().connect_cancellable(request, observer, cancel).await }).await
 }
 
 /// Whether this device has a tailnet address now (the Tailscale app's VPN is
@@ -972,11 +1378,12 @@ async fn connect_on(
     pool: &Arc<Warm>,
     request: ConnectRequest,
     observer: Option<Arc<dyn LinkObserver>>,
+    cancel: cmux_mobile_link::DialCancel,
 ) -> Result<Arc<LinkHandle>, CmuxMobileError> {
     let timeline = Timeline::new();
     let transport = request.transport;
     emit(&observer, LinkEvent::Connecting { transport });
-    let result = dial(pool, &request, &timeline).await;
+    let result = dial(pool, &request, &timeline, &cancel).await;
     let (connected, signaling) = match result {
         Ok(ok) => ok,
         Err(error) => {
@@ -1048,6 +1455,9 @@ async fn connect_on(
         timeline.clone(),
         current_signaling(pool, &signaling),
     );
+    // What a transport change should move (`cmux_mobile_link::link_proof`): the pings that time
+    // a path change and a stream that carries a transfer. It ends with the link.
+    cmux_mobile_link::link_proof::spawn(connected.link.clone(), connected.path.clone());
     Ok(Arc::new(LinkHandle {
         link: connected.link,
         _signaling: signaling,
@@ -1059,6 +1469,7 @@ async fn connect_on(
         timeline,
         session_id: connected.session_id,
         media,
+        bandwidth: Mutex::new(Some(cmux_mobile_link::bandwidth::Windows::since(tokio::time::Instant::now()))),
     }))
 }
 
@@ -1205,7 +1616,17 @@ impl WarmPool {
         request: ConnectRequest,
         observer: Option<Arc<dyn LinkObserver>>,
     ) -> Result<Arc<LinkHandle>, CmuxMobileError> {
-        connect_on(&self.0, request, observer).await
+        connect_on(&self.0, request, observer, cmux_mobile_link::DialCancel::new()).await
+    }
+
+    /// `connect` for a dial the caller may give up (`connect_cancellable`).
+    pub async fn connect_cancellable(
+        &self,
+        request: ConnectRequest,
+        observer: Option<Arc<dyn LinkObserver>>,
+        cancel: cmux_mobile_link::DialCancel,
+    ) -> Result<Arc<LinkHandle>, CmuxMobileError> {
+        connect_on(&self.0, request, observer, cancel).await
     }
 
     /// `prewarm` on this pool. Like every exported call it runs on the
@@ -1545,6 +1966,7 @@ async fn dial(
     pool: &Arc<Warm>,
     request: &ConnectRequest,
     timeline: &Timeline,
+    cancel: &cmux_mobile_link::DialCancel,
 ) -> Result<(cmux_mobile_link::Connected, Arc<WarmSocket>), CmuxMobileError> {
     for (name, value) in [
         ("base_url", &request.base_url),
@@ -1613,6 +2035,7 @@ async fn dial(
         // Read once, so the tunnel and its link agree (`dial_on`).
         aligned_keepalives: cmux_mobile_link::keepalive::aligned(),
         timeline: timeline.clone(),
+        cancel: cancel.clone(),
         ..DialOptions::default()
     };
     let attempt = dial_on(&socket, request, &options, reused).await;

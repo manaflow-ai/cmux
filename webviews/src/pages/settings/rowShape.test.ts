@@ -71,10 +71,11 @@ function leadingText(node: ts.JsxElement): string {
   return "";
 }
 
-// The UI kit's <Button> renders a <button>, so its content follows the same phrasing-only rule.
+// The UI kit's <Button> renders a <button>, so its content follows the same phrasing-only rule. A <label>
+// (a whole row that picks its radio, Settings > Accounts' Teams) allows only phrasing content too.
 function insideButton(node: ts.Node): boolean {
   for (let parent = node.parent; parent; parent = parent.parent) {
-    if ((ts.isJsxElement(parent) || ts.isJsxSelfClosingElement(parent)) && /^(button|Button)$/.test(tagName(parent)))
+    if ((ts.isJsxElement(parent) || ts.isJsxSelfClosingElement(parent)) && /^(button|Button|label)$/.test(tagName(parent)))
       return true;
   }
   return false;
@@ -105,8 +106,8 @@ function findings(file: string): string[] {
           out.push(`${where(control)}: a control sits beside .row-label straight in .row; wrap both in .row-main`);
         }
       }
-      // Inside a <button> only phrasing content is valid, so its label keeps spans and stacks them in CSS
-      // (`.chiefs-row .row-label` is a column).
+      // Inside a <button> or <label> only phrasing content is valid, so its label keeps spans and stacks them
+      // in CSS (`.chiefs-row .row-label`, `.accounts-team-pick > .row-label` are columns).
       if (own.includes("row-label") && !insideButton(node)) {
         kids.forEach((kid, index) => {
           const next = kids[index + 1];

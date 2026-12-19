@@ -243,13 +243,35 @@ pub fn compact_request(
         node.end()
     };
     let mut context = String::from("<chat>\n");
-    for part in memory.compact_view() {
-        if part.end() > upto || !memory.is_built(*part) {
+    // Preserve a stable cache prefix while a normal merge catches up.
+    // A severe backlog can strand recent user input far past that prefix,
+    // so use the same protected selection as a subagent once it doubles.
+    const LIMIT: usize = crate::VIEW / 4;
+    let before = memory.compact_view();
+    let before = &before[..before
+        .iter()
+        .take_while(|part| part.end() <= upto && memory.is_built(**part))
+        .count()];
+    let reduced;
+    let parts = if memory.compact_view_size() > LIMIT * 2
+        && before
+            .iter()
+            .map(|&part| memory.size(part, store).unwrap_or(0))
+            .sum::<usize>()
+            > LIMIT * 2
+    {
+        reduced = crate::render::bounded_parts(before.to_vec(), memory, store, &[], LIMIT);
+        &reduced[..]
+    } else {
+        before
+    };
+    for part in parts {
+        let text = store.node(*part).ok_or(MissingNode(*part))?;
+        let line = view_line(*part, Some(&text));
+        if context.len() + line.len() + 1 + "</chat>".len() > LIMIT {
             break;
         }
-        // A built line whose text is missing is lost data, never a shorter context.
-        let text = store.node(*part).ok_or(MissingNode(*part))?;
-        context.push_str(&view_line(*part, Some(&text)));
+        context.push_str(&line);
         context.push('\n');
     }
     context.push_str("</chat>");

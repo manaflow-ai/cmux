@@ -26,7 +26,7 @@ pub const MAX_PROMPT_CHARS: usize = 20_000;
 fn tools() -> Value {
     json!([{
         "name": "offer_session",
-        "description": "Offer the user a new chat, running in parallel, for work you noticed that is outside the task at hand (a bug, a follow-up, a cleanup). cmux shows the offer as a chip in this chat; if the user accepts, a new agent session starts with your prompt (in a new git worktree when worktree is true) while this chat goes on. Returns at once: do not wait for an answer, and do not do that work here. If the user starts it, it becomes your sub-session (get_session and wait_for_sessions read it) and its reply comes back to this chat as a message when its first turn ends. Offer only work the user is likely to want, at most a few per task. Use it for one suggestion in the middle of a turn; for follow-ups at the end of a turn, use suggest_tasks.",
+        "description": "Draw a suggested-session chip in this chat for a single follow-up task. Returns immediately; if the user accepts, cmux starts a new agent session with your prompt (in a new git worktree when worktree is true) as your sub-session, and its first-turn reply reports back to this chat. The new chat starts with none of this chat's history.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -34,14 +34,14 @@ fn tools() -> Value {
                 "prompt": {"type": "string", "description": "The new chat's first message: the whole task, with the context it needs (files, what you saw). It starts with none of this chat's history."},
                 "worktree": {"type": "boolean", "description": "Start it in a new git worktree of this project, so its changes stay apart from this chat's. Default false."},
                 "cwd": {"type": "string", "description": "The folder it runs in, as an absolute path. Default: this chat's folder."},
-                "harness": {"type": "string", "description": "The agent to run it, e.g. claude or codex. Default: the user's default agent."},
-                "model": {"type": "string", "description": "The model to run it on. Default: the agent's default."}
+                "harness": {"type": "string", "description": "The agent to run it, e.g. claude or codex. Default: this chat's agent."},
+                "model": {"type": "string", "description": "The model to run it on. Default: this chat's model."}
             },
             "required": ["title", "prompt"]
         }
     }, {
         "name": "suggest_tasks",
-        "description": "At the end of a turn, suggest a few follow-up tasks (usually 2 to 5) the user may want to run next, each in its own new chat in parallel: independent work your turn led to (tests or docs for what you built, a related bug you saw, the next step of a plan). cmux shows them together as one card in this chat; the user starts any or all of them, or has you do one here. Returns at once: do not do these tasks yourself and do not wait for an answer; end your turn with your usual summary. Suggest only tasks that stand alone and that the user is likely to want, not steps of the current task. Each prompt must carry its own context: a new chat starts with none of this chat's history. A started task becomes your sub-session, and when its first turn ends its reply comes back to this chat as a message. For one suggestion in the middle of a turn, use offer_session instead.",
+        "description": "Draw a card of multiple follow-up session suggestions in this chat. Returns immediately; the user can start any suggestion as a new chat (each becomes a sub-session whose first-turn reply reports back). Each prompt runs in a new chat with none of this chat's history.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -54,9 +54,10 @@ fn tools() -> Value {
                         "properties": {
                             "title": {"type": "string", "minLength": 1, "maxLength": MAX_TITLE_CHARS, "description": "What the card says: a few words, e.g. \"Add tests for the cart total\" (at most 80 characters)."},
                             "prompt": {"type": "string", "description": "The new chat's first message: the whole task, with the context it needs (files, what you saw)."},
+                            "cwd": {"type": "string", "description": "The folder it runs in, as an absolute path. Default: this chat's folder."},
                             "worktree": {"type": "boolean", "description": "Start it in a new git worktree of this project, so its changes stay apart from this chat's. Default false."},
-                            "harness": {"type": "string", "description": "The agent to run it, e.g. claude or codex. Default: the user's default agent."},
-                            "model": {"type": "string", "description": "The model to run it on. Default: the agent's default."}
+                            "harness": {"type": "string", "description": "The agent to run it, e.g. claude or codex. Default: this chat's agent."},
+                            "model": {"type": "string", "description": "The model to run it on. Default: this chat's model."}
                         },
                         "required": ["title", "prompt"]
                     }
@@ -68,9 +69,9 @@ fn tools() -> Value {
 }
 
 /// What the server tells the agent once, at `initialize` (MCP `instructions`).
-pub const INSTRUCTIONS: &str = "Side work the user did not ask for (a bug, a follow-up, a \
-cleanup): offer it with offer_session (one task) or suggest_tasks (several) instead of doing it \
-inline or only mentioning it; start a session yourself only when the user asked for one.";
+pub const INSTRUCTIONS: &str = "offer_session draws a single suggested-session chip in this chat; \
+suggest_tasks draws a card of multiple follow-up session suggestions. Both return immediately; \
+each prompt runs in a new chat with no prior history.";
 
 /// The server for the session in its env, its calls on `daemon`'s connection
 /// (`tools_mcp.rs`: one process serves it with acpmux's other servers).
@@ -131,12 +132,7 @@ async fn suggest_tasks(daemon: &Client, session: &str, arguments: &Value) -> Val
     let group = format!("g-{nonce}");
     let mut offered = Vec::new();
     for (n, task) in tasks.iter().enumerate() {
-        let mut request = json!({"sessionId": session, "groupId": group});
-        for key in ["title", "prompt", "worktree", "harness", "model"] {
-            if let Some(value) = task.get(key) {
-                request[key] = value.clone();
-            }
-        }
+        let request = task_offer_request(session, &group, task);
         match daemon.request(method::MUX_OFFER_SESSION, request).await {
             Ok(result) => offered.push(result),
             Err(e) => {
@@ -159,6 +155,17 @@ async fn suggest_tasks(daemon: &Client, session: &str, arguments: &Value) -> Val
     );
     let structured = json!({"groupId": group, "offers": offered});
     json!({"content": [{"type": "text", "text": text}], "structuredContent": structured, "isError": false})
+}
+
+/// Builds one `_acpmux/offer_session` request from a `suggest_tasks` item.
+fn task_offer_request(session: &str, group: &str, task: &Value) -> Value {
+    let mut request = json!({"sessionId": session, "groupId": group});
+    for key in ["title", "prompt", "cwd", "worktree", "harness", "model"] {
+        if let Some(value) = task.get(key) {
+            request[key] = value.clone();
+        }
+    }
+    request
 }
 
 /// Why the daemon would refuse `task`'s title or prompt, if it would.

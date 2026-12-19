@@ -3,10 +3,10 @@ import AppKit
 import Testing
 
 /// `sidebar.profileMenu.style: "account"` (ask-aad661801e: the Claude Code and Codex apps' account menus): the person
-/// and their teams first, then Settings, Usage, Help and Sign Out; none of the app menu's rows.
+/// and their teams first, then Settings, Help and Sign Out (no Usage, #77827); none of the app menu's rows.
 @MainActor
 struct ProfileMenuAccountStyleTests {
-    @Test func signedInLeadsWithThePersonThenTheTeamsThenSettingsUsageHelpSignOut() throws {
+    @Test func signedInLeadsWithThePersonThenTheTeamsThenSettingsHelpSignOut() throws {
         let picture = NSImage(size: NSSize(width: 14, height: 14))
         let menu = Self.builder().makeAccount(who: ["Sample User", "user@example.com"], avatar: picture)
         let person = try #require(menu.items.first)
@@ -19,11 +19,9 @@ struct ProfileMenuAccountStyleTests {
 
         let rows = menu.items.map { $0.isSeparatorItem ? "-" : ($0.identifier?.rawValue ?? $0.title) }
         #expect(rows == ["profileMenu.person", "-", "profileMenu.team", "profileMenu.team", "-",
-                         "cmux.action.openSettings", "cmux.action.chief.openUsage", "-",
+                         "cmux.action.openSettings", "-",
                          "cmux.action.sendFeedback", "profileMenu.help", "-",
                          "cmux.action.palette.auth.signOut"])
-        let usage = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.chief.openUsage" })
-        #expect(usage.title == "Usage")
     }
 
     /// Switching: the teams are Switch Active Team's own values, the active one checked, a click running it with the
@@ -43,7 +41,10 @@ struct ProfileMenuAccountStyleTests {
         let menu = Self.builder().makeAccount(who: nil)
         #expect(menu.items.first?.identifier?.rawValue == "cmux.action.accounts.show")
         #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.team" })
-        #expect(menu.items.last?.identifier?.rawValue == "cmux.action.palette.auth.signIn")
+        let signIn = menu.items.last
+        #expect(signIn?.identifier?.rawValue == "cmux.action.palette.auth.signIn")
+        if #available(macOS 14.4, *) { #expect(signIn?.subtitle == nil) }
+        #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.signInBackend" })
     }
 
     /// The app menu's rows stay in the app menu.
@@ -65,11 +66,10 @@ struct ProfileMenuAccountStyleTests {
         #expect(menu.items.first?.identifier?.rawValue == "profileMenu.person")
     }
 
-    /// A build with no usage to show (no local Chief) leaves Usage out instead of drawing it disabled.
-    @Test func usageIsLeftOutWhereTheBuildHasNone() {
-        let registry = Self.registry()
-        registry.bindUnavailable("chief.openUsage", reason: "No local Chief")
-        let ids = ProfileMenuBuilder(registry: registry).makeAccount(who: ["Sample User"]).items.compactMap { $0.identifier?.rawValue }
+    /// Usage is not in the account menu (#77827, #86137), even where an action named `usage.open` is bound.
+    @Test func usageIsNotInTheAccountMenu() {
+        let ids = Self.builder().makeAccount(who: ["Sample User"]).items.compactMap { $0.identifier?.rawValue }
+        #expect(!ids.contains("cmux.action.usage.open"))
         #expect(!ids.contains("cmux.action.chief.openUsage"))
         #expect(ids.contains("cmux.action.openSettings"))
     }
@@ -78,10 +78,11 @@ struct ProfileMenuAccountStyleTests {
 
     private static func registry() -> ActionRegistry {
         let registry = ActionRegistry.standard()
-        let ids: [ActionID] = ["openSettings", "chief.openUsage", "accounts.show", "openTeamPicker", "palette.auth.signOut",
+        let ids: [ActionID] = ["openSettings", "accounts.show", "openTeamPicker", "palette.auth.signOut",
                                "palette.auth.signIn", "help.documentation", "palette.searchShortcuts", "updates.whatsNew",
                                "sendFeedback", "newTab", "newWindow", "palette.openCloudPane", "palette.checkForUpdates"]
         for id in ids { registry.bind(id) {} }
+        ProfileMenuBuilderTests.registerUsage(registry)
         registry.argumentSuggestions = { source in
             guard source == ActionSuggestions.cloudTeams else { return [] }
             return [ActionEnumCase(value: "cmux", title: "cmux", subtitle: "Team", symbol: "person.2"),

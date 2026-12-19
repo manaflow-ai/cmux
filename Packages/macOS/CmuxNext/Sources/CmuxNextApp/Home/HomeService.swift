@@ -28,10 +28,6 @@ final class HomeService {
     /// The Chief conversation whose settings open once its Home view shows it: Toggle Chief
     /// Settings with no Home in front brings Home forward there (`HomeChiefActions`).
     @ObservationIgnored var pendingChiefSettings: ConversationID?
-    #if DEBUG || CMUX_BENCH_HOOKS
-    /// DEBUG: the Chiefs of `debug.home.sidebar_fixture`'s rows, which wear their own characters too.
-    var debugChiefs: Set<String> = []
-    #endif
     /// While a Chief turn waits for the compactor (ChiefSettleWatch).
     var settleNotice: String?
     @ObservationIgnored var settleWatch: ChiefSettleWatch?
@@ -281,6 +277,7 @@ final class HomeService {
         // task-owner: lives as long as the service; event-driven (Observation)
         homeStore.start()
         keepHomeListForLaunch()
+        followChiefAvatars()
         availability = Task { [weak self] in
             for await connection in ObservationStream({ chief.supports(DaemonCapability.localConversations.rawValue) ? chief.connection : nil }) {
                 guard let self else { continue }
@@ -288,9 +285,9 @@ final class HomeService {
                 homeInbox.connectionChanged(connection)
                 guard let connection else { continue }; DebugTimings.markLaunch("home.chief_owner_connected")
                 reloadList(connection)
-                // Home opened before the owner answered, or the owner came back
-                // after a stop: start the host now if it does not run.
-                if homeWasOpened { homeDidOpen(asked: false) }
+                // Home opened before the owner answered, or the owner came back after a stop: start the host now if it does
+                // not run. Without Home, adopt and watch a host that runs or ran here, so one an update hands off restarts.
+                if homeWasOpened { homeDidOpen(asked: false) } else { brain.ownerConnected(homeOpened: false) }
                 // The Chief tab may wait on this owner (a local Chief with history
                 // takes it back from a placed chief): check it again now, unless the running ensure waits for this owner (CMUX-571).
                 if let local = services.machines.local.connection, !ensureOwner.follows(current: ensure.generation, connected: connection),
@@ -382,10 +379,9 @@ final class HomeService {
             homeSource.publish(changed)
         case .cloudConversations(let event):
             handleCloud(event)
-        case .unknown(name: "chief-changed", let payload) where payload["change"]?.stringValue == "created":
-            // A Chief made by a Chief's chiefs tool or `cmux chief new` has no conversation yet:
-            // the list read again opens its direct message (openChiefDirectMessages).
-            if let connection { reloadList(connection) }
+        case .unknown(name: "chief-changed", let payload):
+            directory.refreshChiefAvatars()
+            if payload["change"]?.stringValue == "created", let connection { reloadList(connection) }
         default:
             break
         }

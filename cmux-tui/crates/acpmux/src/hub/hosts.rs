@@ -7,17 +7,21 @@
 use super::full_access_bound::FullAccessEnd;
 use super::full_access_bound::OffLatch;
 use super::person::ANSWERED_BY_SLOT;
+use super::stalled_turn::TurnActivity;
 use super::*;
 use crate::agent::{Attached, HostKind, LateHostKind};
 use crate::agent_host::{self, Liveness};
 use crate::protocol::range;
 use cmux_json::JsonSet as _;
-use futures_util::StreamExt;
 
 mod checkpoint;
 mod hosted_spawn;
 mod journal;
 mod permission_reask;
+mod pipeline;
+mod turn_answer;
+
+use turn_answer::{logged_response, response_result, steer_answer_ends_turn, turn_answer};
 
 /// How long adoption waits for the next replayed entry of one host to be logged before it recovers
 /// from the log as it is (`REPLAY_STALL`), and the most one host's replay may hold adoption and
@@ -59,17 +63,16 @@ pub(super) struct OpenWork {
     turn_carried: bool,
     /// The person's own prompt started this turn (`turn_started` `persons`).
     turn_persons: bool,
-    /// The last turn ended naming the turn it carried into (`turn_result` `carriedTo`), which
-    /// never logged its start: the restart came in between.
-    carry_next: Option<(String, Value)>,
+    /// The last turn ended naming the turn it carried into (`turn_result` `carriedTo`, and when),
+    /// which never logged its start: the restart came in between.
+    carry_next: Option<(String, Value, u64)>,
     /// A Web steer raised the turn the open one carried into, before the open one's end was
     /// logged (`turn_control` for another turn): that turn is a Web turn (`carried_turn.rs`).
     next_raised: bool,
-    /// When that turn started and when its model last showed a sign of work
-    /// (`tap.rs` `logged_from_the_model`; 0 for none), Unix ms: the
-    /// recovered turn keeps its age and its stalled count (`stalled_turn.rs`).
+    /// When that turn started, Unix ms.
     turn_at: u64,
-    heard_at: u64,
+    /// The activity and deadline class to restore in `watch_stalled_turn`.
+    turn_activity: TurnActivity,
     /// That turn's tool calls with no end logged (`stalled_turn.rs`).
     open_tools: std::collections::HashSet<String>,
     /// The `session/prompt` request id written to this host for that turn,
@@ -86,6 +89,14 @@ pub(super) struct OpenWork {
     /// (`Value::to_string`): one its agent answers `STEER_NO_TURN` goes back to the queue
     /// (`unread_steer.rs`).
     steer_prompts: HashMap<String, String>,
+    /// Extension replies acknowledge an injection and can never end the turn.
+    #[serde(default, alias = "codex_steers")]
+    extension_steers: std::collections::HashSet<String>,
+    /// An extension can refuse delivery after its original turn has closed.
+    /// Retain its wire id, prompt id and authoritative refusal until the
+    /// fallback is queued (or the sender withdraws it).
+    #[serde(default, alias = "late_codex")]
+    late_extensions: std::collections::BTreeMap<String, (Value, String, Option<Value>)>,
     /// Agent requests to this host with no logged answer: (id, method,
     /// params, hostSeq).
     requests: Vec<(Value, String, Option<Value>, Option<u64>)>,
@@ -152,6 +163,7 @@ impl OpenWork {
             && self.turn.is_none()
             && self.carry_next.is_none()
             && self.requests.is_empty()
+            && self.late_extensions.is_empty()
             && self.unwritten.is_empty()
             && !self.compacting
     }
@@ -387,6 +399,7 @@ impl Hub {
         // 5 s hello here ended a live agent and started a second one (cmuxterm-hq#5545). The
         // cost: a truly wedged host holds this chat's spawn lock (its prompt, a mode change) and
         // an MDM off's family gate for up to 30 s before it is ended.
+        self.session_log(session).await;
         let adopted = agent_host::link::with_hello_budget(
             agent_host::link::ADOPT_HELLO_BUDGET,
             self.adopt_one(session, record, off),
@@ -532,21 +545,7 @@ impl Hub {
         // every following chat behind its replay deadline. Keep at most eight in flight;
         // this pass ends once the records are drained and owns no detached adoption tasks.
         // A host that missed its hello is retried once below, after this pass.
-        let missed = std::sync::Mutex::new(Vec::new());
-        futures_util::stream::iter(good)
-            .for_each_concurrent(8, |(_, record)| {
-                let (dir, off, missed) = (&dir, &off, &missed);
-                async move {
-                    let session = record.session_id.clone();
-                    if super::adopt_retry::adoption_hello_scope(self.adopt_record(dir, record, off))
-                        .await
-                    {
-                        missed.lock().unwrap_or_else(|e| e.into_inner()).push(session);
-                    }
-                }
-            })
-            .await;
-        let missed = missed.into_inner().unwrap_or_else(|e| e.into_inner());
+        let missed = self.adopt_good_records(&dir, good, &off).await;
         if !missed.is_empty() {
             let hub = self.clone();
             // task-owner: one retry pass per daemon start, bounded by its hosts and
@@ -814,6 +813,9 @@ impl Hub {
         // The subagents the host still runs, before its first replayed line reaches the tap:
         // a child's line is tagged with its session from the first one (`work_below.rs`).
         self.seed_subagents(session, subagents);
+        // Resume live Antigravity child transcript tailing and disk `conversationId` binding for
+        // any adopted running Antigravity subagents.
+        self.ensure_antigravity_subagent_tailer(session);
         // So is the turn its log has open: the replay's model work is that turn's, not one the
         // person did not start, until recovery below rebuilds it (`background_turn.rs`).
         let _adopted_turn = self.hold_adopted_turn(session, turn_open);
@@ -882,6 +884,8 @@ impl Hub {
         child.all_tools.store(all, std::sync::atomic::Ordering::Relaxed);
         // What the daemon that started it kept of its MCP servers (`hub/idle_census.rs`).
         self.restore_launch(session, &child, &incarnation, kind).await;
+        // An agent kept through a restart keeps its transcript at each turn too (claude_keep.rs).
+        self.note_claude_store(session).await;
         *session.child.lock().await = Some(child.clone());
         self.wake_idle_reaper();
         self.spawn_inbound_loop(session).await;
@@ -1033,6 +1037,7 @@ impl Hub {
             };
             turn.trigger = work.turn_trigger;
             turn.turn_seq = turn_seq;
+            turn.device = self.logged_phone(control, work.turn_device.as_deref(), work.turn_at);
             if work.turn_at > 0 {
                 turn.started_at = work.turn_at;
             }
@@ -1044,8 +1049,8 @@ impl Hub {
             };
             self.recover_carried(session, child, turn, None, continues);
         } else if work.turn.is_none()
-            && let Some((from, record)) = &work.carry_next
-            && let Some(next) = super::carried_turn::NextTurn::from_record(record)
+            && let Some((from, record, at)) = &work.carry_next
+            && let Some(next) = super::carried_turn::NextTurn::from_record(record, self, *at)
         {
             let super::carried_turn::NextTurn { carried, next, continues } = next;
             let begin = Some((from.clone(), carried));
@@ -1053,16 +1058,24 @@ impl Hub {
         } else if let Some((turn_seq, turn_id, prompt_id, prompt, client, control)) =
             work.turn.clone()
         {
-            // A steer whose logged answer ended the turn settles it like the turn's own answer.
-            let answer = work.prompt_response.clone().or_else(|| {
-                work.steers.iter().find_map(|(_, a)| a.clone().filter(steer_answer_ends_turn))
-            });
+            let handoff = child.translator.is_none()
+                && session.read_meta(|m| {
+                    super::steer_end::answers_earlier_prompt_early(m.agent_info.as_ref())
+                });
+            // A handoff's earlier logged response only closes the old prompt.
+            let answer = if handoff {
+                None
+            } else {
+                work.prompt_response.clone().or_else(|| {
+                    work.steers.iter().find_map(|(_, a)| a.clone().filter(steer_answer_ends_turn))
+                })
+            };
             match (work.prompt_request.clone(), answer) {
                 // The prompt never reached this host (or another host ran
                 // it): nothing can answer it any more.
                 (None, _) => {
                     let error = "the agent host never received this turn's prompt";
-                    self.append_unknown_outcome(session, json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "error": error, "errorText": error, "trigger": work.turn_trigger}));
+                    self.fail_unheard_turn(session, child, json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": turn_seq, "turnId": turn_id, "promptId": prompt_id, "error": error, "errorText": error, "trigger": work.turn_trigger})).await;
                     self.save_meta(session);
                 }
                 (Some(request_id), answer) => {
@@ -1076,6 +1089,11 @@ impl Hub {
                     let trust_gate = work.turn_trust_gate;
                     // Before anything can force its end (`turn_answer`).
                     let ended = session.steer_end.subscribe();
+                    let slots = if handoff {
+                        super::steer_end::adopt_handoffs(session, &turn_id, work.steers.len())
+                    } else {
+                        Vec::new()
+                    };
                     // Its start as logged: a restart does not make it new.
                     let started_at = if work.turn_at > 0 { work.turn_at } else { now_ms() };
                     // Its line on the summary as the turn showed it (`prompt_line.rs`); an older
@@ -1085,6 +1103,9 @@ impl Hub {
                         .clone()
                         .unwrap_or_else(|| super::prompt_line::prompt_line(&prompt, &client, None));
                     self.resume_before_turn();
+                    // The paired device that sent it, as logged (`turn_started` `device`).
+                    let device =
+                        self.logged_device(control, work.turn_device.as_deref(), started_at);
                     // A daemon restart preserves whether this was the person's prompt. Keep
                     // that waited-on protection until the restored turn's first token, just as
                     // `auto_resume::start_turn` does for a fresh prompt.
@@ -1108,27 +1129,24 @@ impl Hub {
                         // As logged (`turn_started` `persons`); an older record's takes notices.
                         persons: work.turn_persons,
                         accepted: true,
-                        // The paired device that sent it, as logged (`turn_started` `device`).
-                        device: work.turn_device.clone().filter(|_| control == Control::Web),
+                        device: device.clone(),
                     });
                     if work.turn_trigger {
                         self.restore_trigger_background(session, &turn_id);
                     }
-                    let device = work.turn_device.clone().filter(|_| control == Control::Web);
-                    session.floor.mark_last_turn(control == Control::Web, device.clone());
-                    // A Web turn in flight in an agent the sandbox did not
-                    // start does not go on (tools that do not ask).
-                    if control == Control::Web && session.floor.unsandboxed.load(Ordering::SeqCst) {
-                        self.remote_floor_cancel(session, "remote.unsandboxed_agent");
-                    }
-                    // Nor one in a mode only a machine's Full-access setting allows, unless the
-                    // machine that sent it (as logged) still has it (`full_access_hold`).
-                    if self.full_access_hold(&session.meta(), control, device.as_deref()).is_err() {
-                        self.remote_floor_cancel(session, "remote.full_access_ended");
-                    }
+                    // A Web turn in flight in an agent the sandbox did not start, or in a mode only
+                    // a machine's Full access allows, does not go on; nor a Local one of the phone
+                    // served as the app whose Full access ended (`carried_turn.rs`).
+                    self.recovered_floor(session, control, device.as_deref());
                     *session.open_tools.lock().unwrap_or_else(|e| e.into_inner()) =
                         work.open_tools.clone();
-                    self.watch_stalled_turn(session, Some(work.heard_at.max(started_at)));
+                    self.watch_stalled_turn(
+                        session,
+                        Some(TurnActivity {
+                            at: work.turn_activity.at.max(started_at),
+                            ..work.turn_activity
+                        }),
+                    );
                     self.set_status(session, NotWaiting::Running);
                     // Its cap counts from its start, as logged (`turn_cap.rs`).
                     self.arm_turn_cap(session, &turn_id);
@@ -1136,7 +1154,10 @@ impl Hub {
                     // (`await_response` also takes one that arrived first).
                     let rx = match answer {
                         Some(_) => None,
-                        None => Some(child.await_response(request_id).await),
+                        None => match &work.prompt_response {
+                            Some(logged) => Some(logged_response(logged)),
+                            None => Some(child.await_prompt_response(request_id).await),
+                        },
                     };
                     // The steers still unanswered: one of them may end the turn. One its agent
                     // answers `STEER_NO_TURN` (the turn ended before it read it) goes back to the
@@ -1144,14 +1165,18 @@ impl Hub {
                     let mut steer_answers = Vec::new();
                     for (id, logged) in &work.steers {
                         let prompt = work.steer_prompts.get(&id.to_string()).cloned();
+                        let codex = work.extension_steers.contains(&id.to_string());
                         // Answered in the host's log already: the turn ended while no daemon
                         // ran, or a shutdown cancelled the last daemon's watch of the answer.
                         if let Some(logged) = logged {
-                            self.steer_answered_unread(session, prompt.as_deref(), logged);
+                            self.steer_answered_unread(session, prompt.as_deref(), logged, codex);
+                            if handoff {
+                                steer_answers.push(logged_response(logged));
+                            }
                             continue;
                         }
                         let answer = child.await_response(id.clone()).await;
-                        let answer = self.unread_steer_runs_next(session, prompt, answer);
+                        let answer = self.unread_steer_runs_next(session, prompt, answer, codex);
                         if rx.is_some() {
                             steer_answers.push(answer);
                         }
@@ -1167,7 +1192,7 @@ impl Hub {
                         let result = match (answer, rx) {
                             (Some(msg), _) => response_result(&msg),
                             (None, Some(rx)) => {
-                                turn_answer(rx, steer_answers, ended, &turn_id).await
+                                turn_answer(rx, steer_answers, ended, &turn_id, slots).await
                             }
                             (None, None) => Err(RpcError::internal("agent answer lost")),
                         };
@@ -1229,6 +1254,7 @@ impl Hub {
                                 prompt_id: &prompt_id,
                                 turn_id: &turn_id,
                                 control,
+                                device: device.as_deref().filter(|_| control == Control::Local),
                                 trust_gate,
                                 error,
                                 not_before: *not_before,
@@ -1240,7 +1266,7 @@ impl Hub {
                             // Its task takes the turn lock once this one lets it go.
                             hub.start_carried(&s, &c, &turn_id, carried, None, install_turn);
                             if raised {
-                                hub.recovered_floor(&s, Control::Web);
+                                hub.recovered_floor(&s, Control::Web, None);
                             }
                             drop(guard);
                             return;
@@ -1269,6 +1295,19 @@ impl Hub {
                         drop(guard);
                     });
                 }
+            }
+        }
+        // The current turn already registered its own receivers above.
+        // A closed turn's late refusal still owns a distinct queued input.
+        for (key, (id, prompt, logged)) in work.late_extensions {
+            if work.extension_steers.contains(&key) {
+                continue;
+            }
+            if let Some(logged) = logged {
+                self.steer_answered_unread(session, Some(&prompt), &logged, true);
+            } else {
+                let answer = child.await_response(id).await;
+                drop(self.unread_steer_runs_next(session, Some(prompt), answer, true));
             }
         }
         let epoch = session.permission_epoch.load(Ordering::SeqCst);
@@ -1463,57 +1502,6 @@ async fn pause_replayed_answer(var: &str) {
 
 /// The `session/request_permission` result for a logged outcome, shaped as
 /// `handle_permission` shapes it (`_meta` lifted out of the outcome).
-/// Whether a logged steer answer (a JSON-RPC response) ended its turn: any
-/// stop reason but Claude Code's `steered` (`steer_end.rs`).
-fn steer_answer_ends_turn(msg: &Value) -> bool {
-    msg.pointer("/result/stopReason").and_then(Value::as_str).is_some_and(|r| r != "steered")
-}
-
-/// The answer that settles a recovered turn: its own prompt's, the first
-/// steer answer that ends the turn (`steered` answers do not), or the end
-/// acpmux forces on turn `turn_id` (`ended`: Stop past its grace, `cancel.rs`;
-/// a stalled turn, `stalled_turn.rs`). Without that last one Stop never ended
-/// a turn an adopted host ran whose agent did not answer the cancel.
-async fn turn_answer(
-    own: tokio::sync::oneshot::Receiver<Result<Value, RpcError>>,
-    steers: Vec<tokio::sync::oneshot::Receiver<Result<Value, RpcError>>>,
-    mut ended: tokio::sync::watch::Receiver<Option<(String, Value)>>,
-    turn_id: &str,
-) -> Result<Value, RpcError> {
-    use futures::StreamExt;
-    let mut ending = steers
-        .into_iter()
-        .map(|rx| async move {
-            match rx.await {
-                Ok(Ok(v)) if v.get("stopReason").and_then(Value::as_str) != Some("steered") => {
-                    Some(Ok(v))
-                }
-                _ => None,
-            }
-        })
-        .collect::<futures::stream::FuturesUnordered<_>>()
-        .filter_map(std::future::ready);
-    // acpmux ended this turn itself: Stop past its grace, or a stalled turn.
-    // The end may have come already, before this task ran.
-    let forced = async {
-        loop {
-            if let Some((turn, answer)) = ended.borrow_and_update().clone()
-                && turn == turn_id
-            {
-                return answer;
-            }
-            if ended.changed().await.is_err() {
-                return std::future::pending().await;
-            }
-        }
-    };
-    tokio::select! {
-        r = own => r.unwrap_or_else(|_| Err(RpcError::internal("agent response channel dropped"))),
-        Some(r) = ending.next() => r,
-        answer = forced => Ok(answer),
-    }
-}
-
 pub(super) fn permission_answer(mut outcome: Value) -> Value {
     // Who answered is audit only (`ANSWERED_BY_SLOT`), never sent to the agent.
     if let Some(o) = outcome.as_object_mut() {
@@ -1527,16 +1515,6 @@ pub(super) fn permission_answer(mut outcome: Value) -> Value {
         }
     }
     out
-}
-
-fn response_result(msg: &Value) -> Result<Value, RpcError> {
-    match msg.get("error") {
-        Some(e) if !e.is_null() => {
-            Err(serde_json::from_value(e.clone())
-                .unwrap_or_else(|_| RpcError::internal("agent error")))
-        }
-        _ => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
-    }
 }
 
 #[cfg(test)]

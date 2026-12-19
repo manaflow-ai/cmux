@@ -120,7 +120,6 @@ describe("chatMenuItems bloat guardrail", () => {
       "revokeAccess",
       "setAvatar",
       "removeAvatar",
-      "showInMini",
     ]) {
       expect(keys).not.toContain(forbidden);
     }

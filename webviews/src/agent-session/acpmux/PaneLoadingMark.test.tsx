@@ -60,7 +60,8 @@ async function mount(withCopy: boolean) {
   return win.document;
 }
 
-const spins = (doc: Document) => doc.querySelector(".acpmux-pane-loading")!.children.length > 0;
+// The mark draws over the pane (PaneMark.tsx, portaled to the body), the host cover's size and place.
+const spins = (doc: Document) => (doc.querySelector(".acpmux-pane-mark")?.children.length ?? 0) > 0;
 // The mark's 600 ms beat, as the host's (AgentPaneLoadingView.markDelay).
 const BEAT_MS = 600;
 const advance = (ms: number) => act(() => void jest.advanceTimersByTime(ms));

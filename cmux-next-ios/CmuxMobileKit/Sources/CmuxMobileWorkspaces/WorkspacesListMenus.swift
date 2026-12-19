@@ -66,9 +66,9 @@ extension WorkspacesList {
             if creator.canArrange(ws), offered("arrange") { children.append(arrangeMenu(ws, inbox: inbox)) }
             var manage: [UIMenuElement] = []
             if let new = newWorkspaceMenu(ws) { manage.append(new) }
-            if offered("rename") { manage.append(action("Rename", "pencil") { startRename(ws) }) }
+            if offered("rename") { manage.append(action("Rename", WorkspaceActionCopy.renameSymbol) { startRename(ws) }) }
             if creator.canDuplicate(ws), offered("duplicate") {
-                manage.append(action(WorkspaceCreator.duplicateTitle, "plus.square.on.square") { creator.duplicate(ws) })
+                manage.append(action(WorkspaceCreator.duplicateTitle, WorkspaceActionCopy.duplicateSymbol) { creator.duplicate(ws) })
                 // Only a workspace with a page: without one it is the same as Duplicate Workspace.
                 if ws.tabStubs.contains(where: { $0.kind == .browser }) {
                     manage.append(action(WorkspaceCreator.duplicateTerminalsOnlyTitle, "terminal") {
@@ -77,25 +77,44 @@ extension WorkspacesList {
                 }
             }
             // Close Workspace is never hidden: the row's swipe has it too, but a menu keeps one way out.
-            manage.append(action("Close Workspace", "xmark", destructive: true) { confirmClose(ws) })
+            manage.append(action(WorkspaceActionCopy.closeTitle, WorkspaceActionCopy.closeSymbol, destructive: true) { confirmClose(ws) })
             if offered("bulkClose"), let bulk = bulkCloseMenu(ws, inbox: inbox) { manage.append(bulk) }
             children.append(UIMenu(options: .displayInline, children: manage))
         }
         return UIMenu(children: children)
     }
 
-    /// Pin Workspace; Appearance (Set Workspace Color…, Reset Workspace Color,
-    /// Set Icon…, Remove Icon, Remove All Workspace Colors); Options (Mark as Read /
-    /// Unread, Clear Workspace Name); Group; Move (Move Workspace Up / Down, to Top /
+    /// Pin Workspace, Mark Workspace as Read / Unread, Archive Workspace; Appearance (Set Workspace
+    /// Color…, Reset Workspace Color, Set Icon…, Remove Icon, Remove All Workspace Colors); Options
+    /// (Clear Workspace Name); Group; Move (Move Workspace Up / Down, to Top /
     /// Bottom, Sort Workspaces).
     private func arrangeMenu(_ ws: Workspace, inbox: WorkspaceInbox) -> UIMenu {
         let order = inbox.macOrder(of: ws)
         var items: [UIMenuElement] = [
-            action(ws.isPinned ? "Unpin Workspace" : "Pin Workspace", ws.isPinned ? "pin.slash" : "pin") {
+            action(WorkspaceActionCopy.pinTitle(pinned: ws.isPinnedAnywhere), WorkspaceActionCopy.pinSymbol(pinned: ws.isPinnedAnywhere)) {
                 theme.haptics.selection()
-                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setPinned(ws, !ws.isPinned) }
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setPinned(ws, !ws.isPinnedAnywhere) }
             },
         ]
+        // Mark Workspace as Read / Unread beside Pin, as in the Mac's row menu: the opposite of what
+        // the row shows, read from the store as the menu opens (`AppStore.showsUnread`), never the
+        // Mac's flag alone (a workspace opened here shows read while the Mac still counts it unread).
+        let unread = store.showsUnread(store.workspace(id: ws.id) ?? ws)
+        // The short words fit one line beside Pin and Archive ("Mark Workspace as Unread" wrapped to
+        // two and pushed Close Workspace below the menu's fold); VoiceOver reads the full words.
+        let mark = action(WorkspaceGridMenu.unreadTitle(unread: unread), WorkspaceActionCopy.unreadSymbol(unread: unread)) {
+            theme.haptics.selection()
+            creator.setUnread(ws, !unread)
+        }
+        mark.accessibilityLabel = WorkspaceActionCopy.unreadTitle(unread: unread)
+        items.append(mark)
+        // Archive / Unarchive Workspace, beside Pin as in the Mac's row menu.
+        if creator.canArchive(ws) {
+            items.append(action(WorkspaceActionCopy.archiveTitle(archived: ws.isArchived), WorkspaceActionCopy.archiveSymbol(archived: ws.isArchived)) {
+                theme.haptics.selection()
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setArchived(ws, !ws.isArchived) }
+            })
+        }
         let colors = WorkspaceColor.allCases.map { color in
             WorkspaceColor(stored: ws.colorHex) == color
                 ? action(color.title, "checkmark") { creator.setColor(ws, color) }
@@ -108,13 +127,11 @@ extension WorkspacesList {
         if ws.icon != nil { appearance.append(action("Remove Icon", "minus.circle") { creator.setIcon(ws, nil) }) }
         if let removeAll = removeAllColorsAction(ws.macID) { appearance.append(removeAll) }
         items.append(UIMenu(title: "Appearance", image: UIImage(systemName: "paintbrush"), children: appearance))
-        var options: [UIMenuElement] = [
-            ws.hasUnread
-                ? action("Mark Workspace as Read", "envelope.open") { creator.setUnread(ws, false) }
-                : action("Mark Workspace as Unread", "envelope.badge") { creator.setUnread(ws, true) },
-        ]
-        if ws.hasCustomTitle { options.append(action("Clear Workspace Name", "textformat") { creator.clearName(ws) }) }
-        items.append(UIMenu(title: "Options", image: UIImage(systemName: "ellipsis.circle"), children: options))
+        if ws.hasCustomTitle {
+            items.append(UIMenu(title: "Options", image: UIImage(systemName: "ellipsis.circle"), children: [
+                action("Clear Workspace Name", "textformat") { creator.clearName(ws) },
+            ]))
+        }
         if let group = groupFolder(ws) { items.append(group) }
         let container = creator.container(of: ws)
         let sortable = creator.containers(on: ws.macID).contains { $0.count > 1 }
@@ -199,11 +216,11 @@ extension WorkspacesList {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(ws, in: group) }
             }
         }
-        let newGroup = action("Move Workspace to New Group", "folder.badge.plus") { startNewGroup(ws) }
+        let newGroup = action(WorkspaceActionCopy.moveToNewGroupTitle, WorkspaceActionCopy.moveToNewGroupSymbol) { startNewGroup(ws) }
         move.append(choices.isEmpty ? newGroup : UIMenu(options: .displayInline, children: [newGroup]))
-        var items: [UIMenuElement] = [UIMenu(title: "Move Workspace to Group…", image: UIImage(systemName: "folder.badge.questionmark"), children: move)]
+        var items: [UIMenuElement] = [UIMenu(title: WorkspaceActionCopy.moveToGroupTitle, image: UIImage(systemName: WorkspaceActionCopy.moveToGroupSymbol), children: move)]
         if ws.group != nil {
-            items.append(action("Remove Workspace from Group", "folder.badge.minus") {
+            items.append(action(WorkspaceActionCopy.removeFromGroupTitle, WorkspaceActionCopy.removeFromGroupSymbol) {
                 withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(ws, in: nil) }
             })
         }
@@ -333,7 +350,7 @@ extension WorkspacesList {
     }
 
     private func action(_ title: String, _ symbol: String, destructive: Bool = false, _ run: @escaping () -> Void) -> UIAction {
-        UIAction(title: title, image: UIImage(systemName: symbol), attributes: destructive ? .destructive : []) { _ in run() }
+        UIAction(title: title, image: CmuxSymbol.image(symbol), attributes: destructive ? .destructive : []) { _ in run() }
     }
 }
 #endif

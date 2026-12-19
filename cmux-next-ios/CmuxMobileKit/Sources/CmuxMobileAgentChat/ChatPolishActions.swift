@@ -430,7 +430,7 @@ struct ChatTurnBar: View {
         .font(.body)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .glassEffect(.regular, in: .capsule)
+        .cmuxMobileGlassEffect(.regular, in: .capsule)
         .padding(.horizontal, 12)
     }
 
@@ -485,14 +485,22 @@ public final class ChatReadAloud: NSObject, AVSpeechSynthesizerDelegate {
     public static let shared = ChatReadAloud()
     /// The message being read (its turn and kind), nil when quiet.
     public private(set) var reading: String?
-    @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
-
-    override init() {
-        super.init()
-        synthesizer.delegate = self
+    /// Made when a message is first read, never to stop a reading that was not started: making it
+    /// loads the speech services and asks the audio system for its devices, 100 ms and more of
+    /// the main thread, and a chat that left the screen paid it inside the tab zoom's first frame
+    /// (`stopIfReading` from its `onDisappear`, 2026-12-14).
+    @ObservationIgnored private var made: AVSpeechSynthesizer?
+    private var synthesizer: AVSpeechSynthesizer {
+        if let made { return made }
+        let new = AVSpeechSynthesizer()
+        new.delegate = self
         // The system plays it with its own audio session: the app's (a Chief call's) is untouched.
-        synthesizer.usesApplicationAudioSession = false
+        new.usesApplicationAudioSession = false
+        made = new
+        return new
     }
+    /// The synthesizer exists (a message was read this launch).
+    var hasSynthesizer: Bool { made != nil }
 
     public func isReading(_ id: String) -> Bool { reading == id }
 
@@ -521,11 +529,11 @@ public final class ChatReadAloud: NSObject, AVSpeechSynthesizerDelegate {
 
     public func stop() {
         reading = nil
-        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
+        if let made, made.isSpeaking { made.stopSpeaking(at: .immediate) }
     }
 
     nonisolated public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in if !self.synthesizer.isSpeaking { self.reading = nil } }
+        Task { @MainActor in if self.made?.isSpeaking != true { self.reading = nil } }
     }
 
     /// The text spoken (webviews conversation/readAloud.ts `spokenText`): code blocks dropped,

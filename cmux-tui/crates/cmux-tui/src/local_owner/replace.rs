@@ -214,10 +214,15 @@ pub(crate) fn replace_if_backend_changed(
     stop(spec, key)
 }
 
-/// Replaces an owner whose durable registry was removed or replaced while a
-/// client kept it alive. Only the NEXT app launcher asks after its normal
-/// ensure encounters `server.different_state`. The listener must also name
-/// the state it was serving, and that state must be gone before we stop it.
+/// Replaces an owner of the session that serves other state than the one
+/// requested. Only the NEXT app launcher asks after its normal ensure
+/// encounters `server.different_state`. The listener must also name the
+/// state it was serving. When that state is gone (removed or replaced while a
+/// client kept the owner alive) the owner is stopped. When it is intact (a
+/// shell's `cmux daemon restart` started the app's session in the default
+/// state dir, 2026-12-14), the owner is asked to stop only while it is idle
+/// (`shutdown-daemon` with `if_idle`: no other client, no live terminal),
+/// so nothing is lost; a busy one is kept and the refusal is returned.
 pub(crate) fn replace_if_state_changed(spec: &OwnerSpec) -> Result<Option<Replaced>, ReplaceError> {
     let Ok(probe) =
         cmux_tui_core::server::connect_session_socket(&spec.socket, spec.socket_is_derived)
@@ -233,11 +238,60 @@ pub(crate) fn replace_if_state_changed(spec: &OwnerSpec) -> Result<Option<Replac
     if identity.get("session").and_then(|value| value.as_str()) != Some(spec.session.as_str())
         || identity.get("lifecycle_ready").and_then(|value| value.as_bool()) != Some(true)
         || super::serves_requested_state(spec, &spec.session, &identity)
-        || !owner_registry_is_gone(&identity)
     {
         return Ok(None);
     }
-    stop(spec, key)
+    if owner_registry_is_gone(&identity) {
+        return stop(spec, key);
+    }
+    stop_if_idle(spec, key, connection, &identity, deadline)
+}
+
+/// Asks the owner on `connection` (whose `identify` was `identity`) to stop
+/// if it is idle, then waits for its exit. `Ok(None)`: an owner without the
+/// idle stop, or one that refused it (in use); it keeps serving.
+fn stop_if_idle(
+    spec: &OwnerSpec,
+    key: Option<String>,
+    mut connection: BufReader<Box<dyn cmux_tui_core::platform::transport::Stream>>,
+    identity: &serde_json::Value,
+    deadline: Instant,
+) -> Result<Option<Replaced>, ReplaceError> {
+    let supports_idle_stop = identity
+        .get("capabilities")
+        .and_then(|value| value.as_array())
+        .is_some_and(|values| values.iter().any(|value| value == "daemon-stop-if-idle-v1"));
+    let pid = identity.get("pid").and_then(|value| value.as_u64());
+    let generation = identity
+        .get("generation")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.is_empty());
+    let (true, Some(pid), Some(generation)) = (supports_idle_stop, pid, generation) else {
+        return Ok(None);
+    };
+    let listener = listener_of(key)?;
+    if u64::from(listener.pid) != pid {
+        return Err(ReplaceError::ListenerChanged);
+    }
+    require_same_user(spec)?;
+    let Some(watch) = sys::ExitWatch::arm(listener.pid).map_err(ReplaceError::Signal)? else {
+        return Ok(Some(Replaced { pid: listener.pid }));
+    };
+    let stop = serde_json::json!({
+        "id": 1,
+        "cmd": "shutdown-daemon",
+        "pid": pid,
+        "generation": generation,
+        "if_idle": true,
+    });
+    if send_request(&mut connection, &stop, deadline).is_none() {
+        return Ok(None);
+    }
+    drop(connection);
+    if watch.wait(Instant::now() + TERM_GRACE + KILL_GRACE) {
+        return Ok(Some(Replaced { pid: listener.pid }));
+    }
+    Err(ReplaceError::StillRunning)
 }
 
 /// The launch snapshot lives beside the owner's registry, including on older
@@ -374,12 +428,20 @@ fn request(
     command: &str,
     deadline: Instant,
 ) -> Option<serde_json::Value> {
+    // `revisions` is opt-in on identify so older strict clients keep their
+    // wire shape. The backend handoff probe needs the optional NEXT identity.
+    send_request(connection, &request_value(command), deadline)
+}
+
+/// `request` (id 1) on `connection` and its reply's `data`, as [`request`].
+fn send_request(
+    connection: &mut BufReader<Box<dyn cmux_tui_core::platform::transport::Stream>>,
+    request: &serde_json::Value,
+    deadline: Instant,
+) -> Option<serde_json::Value> {
     let remaining =
         deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
     connection.get_ref().set_write_timeout(Some(remaining)).ok()?;
-    // `revisions` is opt-in on identify so older strict clients keep their
-    // wire shape. The backend handoff probe needs the optional NEXT identity.
-    let request = request_value(command);
     writeln!(connection.get_mut(), "{request}").and_then(|()| connection.get_mut().flush()).ok()?;
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());

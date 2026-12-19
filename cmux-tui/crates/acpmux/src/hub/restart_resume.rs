@@ -33,7 +33,7 @@
 //! Cloud machine mid-turn and keeps working.
 
 use super::{DEFAULT_DELAYS_MS, SUFFIX, configured_attempts, split_attempt};
-use crate::hub::{Hub, Session};
+use crate::hub::{Control, Hub, Session};
 use crate::store::{EventRecord, RecordHead};
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
@@ -459,6 +459,21 @@ impl Hub {
         cut: Cut,
         in_flight: Option<(&str, &str)>,
     ) -> Option<String> {
+        // Chief follows the original receipt and closes its own reply
+        // ledger on an unknown outcome. A daemon continuation would send
+        // the same request again under a new id, even after a tool ran.
+        // Leave transfers, summary slots and ordinary chats unchanged.
+        if cut == Cut::Restart
+            && session.read_meta(|meta| {
+                let tags = crate::hub::live_tags(meta);
+                tags.get(crate::hub::admission::CHIEF_TAG)
+                    .and_then(Value::as_str)
+                    .is_some_and(|home| !home.trim().is_empty())
+                    && tags.get("cmux.chief.role").and_then(Value::as_str) == Some("turn")
+            })
+        {
+            return None;
+        }
         // One continuation per configured wait, as a transport cut gets: `[]` configures none,
         // which turns it off. A contended config lock reads as the default waits, never as off.
         let configured = self.config.try_read().map(|c| c.auto_resume_delays_ms.clone());
@@ -471,6 +486,9 @@ impl Hub {
         // the `user_message` that started it and those steered into it.
         let (mut prompt_id, mut control, mut gate) = (None::<String>, None::<String>, None);
         let mut cloud_mobile = false;
+        // Who sent a Local turn: the phone served as the app it or a steer into it names
+        // (`phone_sender.rs`), else the Mac app, as an adopted turn is; and when that was logged.
+        let (mut phone, mut phone_at) = (Value::Null, 0);
         let mut prompts: Vec<String> = Vec::new();
         let mut images: Vec<Value> = Vec::new();
         // A Web steer made the turn a Web turn (`web_control.rs` `check_steer`).
@@ -533,6 +551,7 @@ impl Hub {
                     tool_start = Some(e.seq);
                     prompt_id = field("promptId");
                     control = field("control");
+                    (phone, phone_at) = (e.msg.get("device").cloned().unwrap_or_default(), e.at);
                     gate = e.msg.get("trustGate").and_then(Value::as_bool);
                     cloud_mobile =
                         e.msg.get("cloudMobile").and_then(Value::as_bool).unwrap_or(false);
@@ -564,6 +583,11 @@ impl Hub {
                 }
                 "turn_stop_requested" if is_turn => stopped = true,
                 "user_message" if is_turn => {
+                    let sender = e.msg.get(crate::hub::remote_floor::phone_sender::KEY);
+                    if phone.is_null() {
+                        phone = sender.filter(|s| s.is_string()).cloned().unwrap_or_default();
+                        phone_at = e.at;
+                    }
                     let named = e.msg.get("images").and_then(Value::as_array);
                     let shown = named.map_or(0, Vec::len);
                     images.extend(named.into_iter().flatten().cloned());
@@ -732,6 +756,12 @@ impl Hub {
             "trustGate": control == "web" || gate.unwrap_or(false),
             "cloudMobile": cloud_mobile,
         });
+        if control == "local" {
+            // As of the record that named it: a phone removed since, though paired again, is not.
+            let sender = self.logged_phone(Control::Local, phone.as_str(), phone_at);
+            let sender = self.phone_record(Control::Local, sender.as_deref());
+            queued.set(crate::hub::remote_floor::phone_sender::KEY, sender);
+        }
         if !images.is_empty() {
             queued.set("images", Value::Array(images));
         }

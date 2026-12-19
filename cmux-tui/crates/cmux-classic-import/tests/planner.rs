@@ -12,7 +12,7 @@ use cmux_classic_import::ledger::{Entry, Ledger, Load, Stage, State};
 use cmux_classic_import::model::{Group, Rect, Snapshot};
 use cmux_classic_import::plan::{self, Decision, Mode, Plan, PlanGroup, Skip, SkipReason};
 use cmux_classic_import::source::Source;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const BACKEND: &str = "11111111-1111-4111-8111-111111111111";
 const SAVED: &str = "22222222-2222-4222-8222-222222222222";
@@ -234,9 +234,10 @@ fn a_manual_run_reopens_only_what_was_closed_here() {
     assert_eq!(plan.skipped[CLOUD], Skip::CloudVm);
 }
 
-/// Classic made a workspace in the Backend group while downgraded: only it
-/// comes over, into the group the first run made; changes classic made to
-/// workspaces that already came over are not merged.
+/// Classic made a workspace in the Backend group while downgraded: the launch
+/// never imports it by itself (one migration per install); Import from cmux
+/// Classic brings only it, into the group the first run made, and changes
+/// classic made to workspaces that already came over are not merged.
 #[test]
 fn a_re_upgrade_merges_only_new_workspaces_into_the_same_group() {
     let ledger = finished(&first_plan(), &[(BACKEND, "grp_1"), (SAVED, "grp_2")]);
@@ -252,7 +253,7 @@ fn a_re_upgrade_merges_only_new_workspaces_into_the_same_group() {
     });
     assert_eq!(
         plan::decision(&Load::Ledger(ledger.clone()), Some(&source(2.0)), false),
-        Decision::Merge
+        Decision::Skip(SkipReason::AlreadyMigrated)
     );
     let plan = plan::plan(
         &later,
@@ -472,20 +473,25 @@ fn a_plan_too_large_without_scrollback_is_refused() {
     assert!(error.to_string().contains("too large to import"), "{error}");
 }
 
-/// Cancel on the launch's preview stands, whatever classic saves later; a
-/// run cut off midway still resumes; with the No cleared a new save merges.
+/// The launch no longer asks: a No an earlier build recorded merges the save
+/// it was given on and any later one (unless classic still runs); a run cut
+/// off midway still resumes.
 #[test]
-fn a_declined_preview_is_not_asked_again() {
+fn a_recorded_no_does_not_hold_the_save_back() {
     let mut ledger = Ledger::new(State::Completed);
     ledger.source = Some(source(1.0));
     ledger.declined_at = Some(10.0);
     let nightly = Source { bundle_id: "com.cmuxterm.app.nightly".into(), ..source(2.0) };
-    for later in [source(2.0), nightly] {
+    for later in [source(1.0), source(2.0), nightly] {
         assert_eq!(
             plan::decision(&Load::Ledger(ledger.clone()), Some(&later), false),
-            Decision::Skip(SkipReason::Declined)
+            Decision::Merge
         );
     }
+    assert_eq!(
+        plan::decision(&Load::Ledger(ledger.clone()), Some(&source(2.0)), true),
+        Decision::Skip(SkipReason::ClassicRunning)
+    );
     ledger.state = State::InProgress;
     assert_eq!(
         plan::decision(&Load::Ledger(ledger.clone()), Some(&source(2.0)), false),
@@ -493,7 +499,11 @@ fn a_declined_preview_is_not_asked_again() {
     );
     ledger.state = State::Completed;
     ledger.declined_at = None;
-    assert_eq!(plan::decision(&Load::Ledger(ledger), Some(&source(2.0)), false), Decision::Merge);
+    // A finished run (no No left) is the install's one migration: later saves wait for Import from cmux Classic.
+    assert_eq!(
+        plan::decision(&Load::Ledger(ledger), Some(&source(2.0)), false),
+        Decision::Skip(SkipReason::AlreadyMigrated)
+    );
     assert_eq!(
         serde_json::to_value(Decision::Skip(SkipReason::Declined)).unwrap(),
         serde_json::json!({"decision": "skip", "reason": "declined"})
@@ -527,4 +537,92 @@ fn an_outline_drops_only_scrollback() {
     let outline = full.clone().outline();
     assert_eq!(keys(&outline), keys(&full));
     assert!(outline.workspaces().flat_map(|w| w.layout.tabs()).all(|tab| tab.scrollback.is_none()));
+}
+
+/// Classic's per-window Dock comes over with its window in the migration plan, is tracked in the
+/// ledger against duplicates, still comes over in a window whose workspaces migrated earlier, and
+/// participates in outline/baseline (cmux#74660).
+#[test]
+fn classic_window_dock_is_planned_deduped_and_baselined() {
+    let snapshot = snapshot_with(|root| {
+        root["windows"][0]["windowId"] = Value::from("classic-win-0");
+        root["windows"][0]["dock"] = json!({
+            "layout": {"type": "pane", "pane": {"panelIds": ["11111111-1111-1111-1111-111111111111"]}},
+            "panels": [{
+                "id": "11111111-1111-1111-1111-111111111111",
+                "type": "terminal",
+                "title": "lazygit",
+                "terminal": {"workingDirectory": "/work/dock", "scrollback": "dock output"}
+            }]
+        });
+    });
+
+    // First run: window 0 carries its dock alongside its workspaces.
+    let first = plan::plan(&snapshot, None, &set(&[]), &set(&[]), Mode::Automatic);
+    let dock = first.windows[0].dock.as_ref().expect("window 0 plan includes dock");
+    assert_eq!(dock.key, "dock:classic-win-0");
+    assert_eq!(dock.name, "Dock");
+    assert_eq!(dock.layout.tabs()[0].scrollback.as_deref(), Some("dock output"));
+
+    // Outline strips scrollback from the dock too.
+    let outline = first.clone().outline();
+    assert_eq!(outline.windows[0].dock.as_ref().unwrap().layout.tabs()[0].scrollback, None);
+
+    // When all regular workspaces of window 0 already migrated, the dock still comes over alone.
+    let mut ledger = Ledger::new(State::Completed);
+    for ws in &snapshot.windows[0].workspaces {
+        let next_key = format!("next-{}", ws.key);
+        ledger.workspaces.insert(ws.key.clone(), Entry::new(Stage::Done, Some(&next_key), None));
+    }
+    let live: BTreeSet<String> =
+        snapshot.windows[0].workspaces.iter().map(|ws| format!("next-{}", ws.key)).collect();
+    let dock_only = plan::plan(&snapshot, Some(&ledger), &live, &set(&[]), Mode::Manual);
+    assert!(dock_only.windows[0].workspaces.is_empty());
+    assert_eq!(
+        dock_only.windows[0].dock.as_ref().map(|d| d.key.as_str()),
+        Some("dock:classic-win-0")
+    );
+
+    // Once the dock is recorded done and live, it is skipped as already_migrated.
+    let dock_key = "dock:classic-win-0".to_string();
+    ledger.workspaces.insert(dock_key, Entry::new(Stage::Done, Some("next-dock"), None));
+    let mut live_with_dock = live;
+    live_with_dock.insert("next-dock".to_string());
+    let done = plan::plan(&snapshot, Some(&ledger), &live_with_dock, &set(&[]), Mode::Manual);
+    assert_eq!(done.skipped.get("dock:classic-win-0"), Some(&Skip::AlreadyMigrated));
+    assert!(done.windows.iter().all(|w| w.dock.is_none()));
+
+    // Baseline records the dock as seen so an automatic run skips it, while manual can still import it.
+    let base = plan::baseline(&snapshot, Ledger::new(State::InProgress));
+    assert_eq!(base.workspaces.get("dock:classic-win-0").map(|e| e.stage), Some(Stage::Done));
+}
+
+/// One migration per install (Austin 2026-12-17): the first finished import ends the launch's own runs, whatever
+/// classic saves later; a cut-off run still resumes, and an install that never imported still imports.
+#[test]
+fn the_launch_imports_from_classic_once_per_install() {
+    assert_eq!(plan::decision(&Load::None, Some(&source(1.0)), false), Decision::FirstRun);
+    let mut ledger = Ledger::new(State::InProgress);
+    ledger.source = Some(source(1.0));
+    assert_eq!(
+        plan::decision(&Load::Ledger(ledger.clone()), Some(&source(1.0)), false),
+        Decision::Resume
+    );
+    ledger.state = State::Completed;
+    for later in [source(2.0), source(9.0)] {
+        for running in [false, true] {
+            let expected = if running {
+                Decision::Skip(SkipReason::ClassicRunning)
+            } else {
+                Decision::Skip(SkipReason::AlreadyMigrated)
+            };
+            assert_eq!(
+                plan::decision(&Load::Ledger(ledger.clone()), Some(&later), running),
+                expected
+            );
+        }
+    }
+    // A first contact that made nothing (seen beside an existing tree) still imports the first time.
+    let seen = Ledger::new(State::Completed);
+    assert_eq!(plan::decision(&Load::Ledger(seen), Some(&source(2.0)), false), Decision::Merge);
 }

@@ -22,11 +22,16 @@ import Foundation
 /// the app as a real one does: the `resized` replay is the screen the app drew at the old
 /// grid, and the app draws its new frame at the new grid 80 ms later.
 ///
-/// `-cmux-mobile-mock-mac-theme dark|light`: the Mac sends its terminal theme, as a real
-/// Mac does on every link (each terminal surface then applies it as it is made).
+/// `-cmux-mobile-mock-mac-theme dark|light|#rrggbb`: the Mac sends its terminal theme, as a real
+/// Mac does on every link (each terminal surface then applies it as it is made); `#rrggbb` is the
+/// theme's background.
+///
+/// `-cmux-mobile-mock-mac-screen shell`: a shell at its prompt on the primary screen instead of
+/// the full-screen app (four lines, the cursor on the last).
 ///
 /// With `-cmux-edge-probe`, the PTY's grid of the terminal a phone claimed last is `macPTY`
-/// and each surface's is `macPTY<surface>` (EdgeSwipeProbe).
+/// and each surface's is `macPTY<surface>`; `macPTYLog` is every grid each PTY took, in
+/// order (EdgeSwipeProbe).
 final class MockMacPane: @unchecked Sendable {
     struct Grid: Equatable, Sendable, CustomStringConvertible {
         var columns: Int
@@ -69,6 +74,29 @@ final class MockMacPane: @unchecked Sendable {
     private let wire = DispatchQueue(label: "mock-mac-pane.wire")
     private let latency: Double
     private var lastDeadline = DispatchTime.now()
+    /// What reached the Mac, newest last (the probe's `macLog`): `ch<channel>:<what>`.
+    private var journal: [String] = []
+
+    /// Notes `entry` in the journal and the probe. Under `lock`.
+    private func note(_ entry: String) {
+        journal.append(entry)
+        if journal.count > 24 { journal.removeFirst(journal.count - 24) }
+        let line = journal.joined(separator: ",")
+        DispatchQueue.main.async { EdgeSwipeProbe.set("macLog", line) }
+    }
+
+    /// Every grid a surface's PTY took, oldest first (the probe's `macPTYLog`): `<surface>:<grid>`.
+    /// Each change after a surface's first is a resize the app in it answers with a redraw.
+    private var ptyJournal: [String] = []
+
+    /// Notes the grid `surface`'s PTY has now. Under `lock`.
+    private func notePTY(_ surface: Int) {
+        guard let grid = ptys[surface] else { return }
+        ptyJournal.append("\(surface):\(grid)")
+        if ptyJournal.count > 24 { ptyJournal.removeFirst(ptyJournal.count - 24) }
+        let line = ptyJournal.joined(separator: ",")
+        DispatchQueue.main.async { EdgeSwipeProbe.set("macPTYLog", line) }
+    }
 
     init() {
         let defaults = UserDefaults.standard
@@ -84,8 +112,10 @@ final class MockMacPane: @unchecked Sendable {
             script.append((at, String(change[0]), Grid.parse(String(change[1]))))
         }
         if let look = defaults.string(forKey: "cmux-mobile-mock-mac-theme") {
-            let dark = look != "light"
-            let background = dark ? "#1e1e1e" : "#fdf6e3", foreground = dark ? "#d4d4d4" : "#586e75"
+            // A `#rrggbb` is a theme's background (one of the Mac's bundled themes, ComposerTallRimUITests).
+            let background = CmuxMobileTerminalTheme.rgb(look) != nil ? look.lowercased() : look == "light" ? "#fdf6e3" : "#1e1e1e"
+            let dark = CmuxMobileTerminalTheme(lines: ["background = \(background)", "foreground = #808080"])?.isDark ?? true
+            let foreground = dark ? "#d4d4d4" : "#586e75"
             let appearance = CmuxMobileMacAppearance(
                 theme: .init(background: background, foreground: foreground, palette: (0..<8).map { _ in foreground }),
                 terminal: ["background = \(background)", "foreground = \(foreground)"])
@@ -168,12 +198,16 @@ final class MockMacPane: @unchecked Sendable {
             guard let surface else { return send(channel, [reply([:])]) }
             let (grid, state, participant, changed, layout): (Grid, [String: Any], String, Bool, Grid) = lock.withLock {
                 let viewer = viewers[channel.id]
+                note("ch\(channel.id):attach\(surface)@\(size?.description ?? "-")")
                 viewer?.surfaces.insert(surface)
                 if let size {
                     viewer?.claims[surface] = (size, Date())
                     claimedSurface = surface
                 }
-                if ptys[surface] == nil { ptys[surface] = pane ?? Grid(columns: 80, rows: 24) }
+                if ptys[surface] == nil {
+                    ptys[surface] = pane ?? Grid(columns: 80, rows: 24)
+                    notePTY(surface)
+                }
                 let changed = recompute(surface)
                 // crash-allow: recompute set it
                 let grid = ptys[surface]!
@@ -191,6 +225,7 @@ final class MockMacPane: @unchecked Sendable {
         case "resize-surface":
             guard let surface, let size else { return send(channel, [reply([:])]) }
             let changed: Bool = lock.withLock {
+                if viewers[channel.id]?.claims[surface]?.grid != size { note("ch\(channel.id):resize\(surface)@\(size)") }
                 viewers[channel.id]?.claims[surface] = (size, Date())
                 claimedSurface = surface
                 return recompute(surface)
@@ -201,6 +236,7 @@ final class MockMacPane: @unchecked Sendable {
         case "release-surface-size":
             guard let surface else { return send(channel, [reply([:])]) }
             let changed: Bool = lock.withLock {
+                note("ch\(channel.id):release\(surface)")
                 viewers[channel.id]?.claims[surface] = nil
                 return recompute(surface)
             }
@@ -230,6 +266,7 @@ final class MockMacPane: @unchecked Sendable {
         guard grid != old else { return false }
         ptys[surface] = grid
         generations[surface, default: 0] += 1
+        notePTY(surface)
         return true
     }
 
@@ -286,7 +323,8 @@ final class MockMacPane: @unchecked Sendable {
             drawn[surface] = ptys[surface]
             return (ptys[surface], self.tick, viewers.values.filter { $0.surfaces.contains(surface) }.map(\.channel))
         }
-        guard let grid else { return }
+        // A shell at its prompt draws nothing for a new grid.
+        guard let grid, !Self.shell else { return }
         let data = Data(((clear ? "\u{1B}[2J" : "") + Self.frame(grid, tick: tick, replay: false)).utf8).base64EncodedString()
         for channel in channels {
             channel.push([Self.line(["event": "output", "surface": surface, "data": data])])
@@ -301,11 +339,13 @@ final class MockMacPane: @unchecked Sendable {
             var touched = Set<Int>()
             for (id, viewer) in viewers {
                 if viewer.channel.isClosed {
+                    note("ch\(id):closed")
                     touched.formUnion(viewer.claims.keys)
                     viewers[id] = nil
                     continue
                 }
                 for (surface, claim) in viewer.claims where now.timeIntervalSince(claim.renewed) > Self.leaseSeconds {
+                    note("ch\(id):expired\(surface)")
                     viewer.claims[surface] = nil
                     touched.insert(surface)
                 }
@@ -379,7 +419,18 @@ final class MockMacPane: @unchecked Sendable {
     /// The daemon's replay after a resize: the app's last frame (laid out at `layout`) in the
     /// new grid, cut at its right edge (the alternate screen does not reflow).
     static func replay(_ layout: Grid, in grid: Grid, tick: Int) -> String {
-        "\u{1B}[?7l" + frame(Grid(columns: layout.columns, rows: grid.rows), tick: tick, replay: true, says: layout) + "\u{1B}[?7h"
+        if shell { return shellLines(grid).joined(separator: "\r\n") + "\u{1B}[\(shellLines(grid).count);3H" }
+        return "\u{1B}[?7l" + frame(Grid(columns: layout.columns, rows: grid.rows), tick: tick, replay: true, says: layout) + "\u{1B}[?7h"
+    }
+
+    /// `-cmux-mobile-mock-mac-screen shell`: every terminal is a shell at its prompt on the
+    /// primary screen, not a full-screen app. Its replay is the daemon's for a short session:
+    /// the lines one after another from where the screen starts, then the cursor's own place
+    /// on the Mac's screen (the prompt, on the last of them).
+    static let shell = UserDefaults.standard.string(forKey: "cmux-mobile-mock-mac-screen") == "shell"
+
+    static func shellLines(_ grid: Grid) -> [String] {
+        ["$ echo ready", "ready", "laid out at \(grid)", "$ "]
     }
 
     static func line(_ object: [String: Any]) -> Data {

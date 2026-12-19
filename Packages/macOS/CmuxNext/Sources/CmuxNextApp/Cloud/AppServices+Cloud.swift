@@ -47,7 +47,7 @@ extension AppServices {
         iphone.wire(auth: cloud.auth, daemon: daemon, acpmuxHost: { [weak self] in self?.agentTabs.host }, acpmuxEnvironment: QuitAgents.environment(self),
                     agentTabHost: { [weak self] in self?.agentTabs.localHost },
                     newChatPicks: { [weak self] in NewChatPicks(lastAgent: self?.newTabChoices.agent, picks: self?.newTabChoices.picks) },
-                    chief: { [weak self] in if let owner = self?.home.chief { IPhoneHostService.ChiefPlacement(session: owner.home.session, socket: await owner.socketPath()) } else { nil } },
+                    chief: { [weak self] in if let owner = self?.home.chief { IPhoneHostService.ChiefPlacement(session: owner.home.session, socket: await owner.socketPath()) } else { nil } }, chiefConnection: { [weak self] in self?.home.chief.connection.map(ObjectIdentifier.init) },
                     surfaceHosts: phoneSurfaceHosts(),
                     cloudLinks: { [weak self] in await self?.phoneCloudLinks() ?? MobileHostCloudLinks() },
                     siteData: { @MainActor [weak self] in try await MobileSiteDataExporter.read($0, in: self) },
@@ -132,7 +132,7 @@ extension MobileSiteDataExporter {
             page: { cache.existingBrowser($0.id)?.tab }, identity: { $0 }, snapshot: { model, page in .init(profileID: BrowserProfileRecord.wireID(for: page.profileID),
                 incognito: cache.browserTabs.isIncognitoTab(model.id) || cache.cef.stores.offTheRecord.isOffTheRecord(page.profileID),
                 agentsProfile: BrowserProfileRecord.wireID(for: page.profileID) == AgentBrowserProfile.id,
-                url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue, isLoading: page.state.isLoading) },
+                url: page.state.url?.absoluteString, navigation: page.state.activeNavigation?.rawValue, isLoading: page.state.isLoading, commits: page.state.commits) },
             readCookies: { try await $0.cookies() }, evaluate: { try await $0.evaluate($1, world: $2, gesture: $3) }).read(request)
     }
 }

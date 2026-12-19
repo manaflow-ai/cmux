@@ -98,6 +98,7 @@ on:
       # Inputs of the jobs scripts/ci/affected_jobs.py routes by the crate graph, outside the globs above
       # (`affected_jobs.py check` keeps this whole; `affected_jobs.py paths --workflow` lists them all).
       - ".github/actions/ghostty-zig-packages/**"
+      - ".github/actions/ci-infra-lay/**"
       - ".github/actions/zig-global-cache/**"
       - ".github/workflows/nightly.yml"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift"
@@ -235,6 +236,10 @@ on:
       - "scripts/ci/cargo_target_strip.py"
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
+      - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/**"
+      - "schemas/theme/theme-sides.json"
+      - ".github/actions/ci-infra-lay/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -318,6 +323,7 @@ on:
       # Inputs of the jobs scripts/ci/affected_jobs.py routes by the crate graph, outside the globs above
       # (`affected_jobs.py check` keeps this whole; `affected_jobs.py paths --workflow` lists them all).
       - ".github/actions/ghostty-zig-packages/**"
+      - ".github/actions/ci-infra-lay/**"
       - ".github/actions/zig-global-cache/**"
       - ".github/workflows/nightly.yml"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCloudFolder.swift"
@@ -455,6 +461,10 @@ on:
       - "scripts/ci/cargo_target_strip.py"
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
+      - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/**"
+      - "schemas/theme/theme-sides.json"
+      - ".github/actions/ci-infra-lay/**"
   workflow_dispatch:
 
 concurrency:
@@ -482,8 +492,8 @@ env:
   # "live server exited -4", cmux run 44864831392 on cmux-runner-pool-e1d-0007).
   # v3 in the key drops the v2 binaries built for a native CPU.
   CMUX_GHOSTTY_VT_ZIG_CPU: baseline
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py fetch_hook.cjs; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   contract:
@@ -527,6 +537,17 @@ jobs:
           echo "SDK package inputs changed: $changed"
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
       # Jobs routed by the crate graph (scripts/ci/affected_jobs.py, scripts/ci/affected-jobs.json): each runs
       # when the change touches an input of a crate it builds (the crate, its path dependencies with their
       # features, the files their sources name) or of its own steps. A push, a dispatch, the full-ci label, a
@@ -567,7 +588,9 @@ jobs:
             venv="$RUNNER_TEMP/python"
             if command -v uv >/dev/null 2>&1 && uv venv --seed --python 3.15 "$venv" >/dev/null 2>&1; then
               echo "::warning::setup-python failed; using uv's Python 3.15"
-            elif python3 -m venv "$venv" >/dev/null 2>&1; then
+            # From python3's real file: a venv made through a linked python3 cannot find its standard library.
+            elif "$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$(command -v python3)")" \
+                -m venv "$venv" >/dev/null 2>&1; then
               echo "::warning::setup-python failed; using the runner's $(python3 --version) in a venv"
             else
               # No venv module (no ensurepip): the runner's own Python, for this user.
@@ -675,6 +698,7 @@ jobs:
           - zig
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -690,6 +714,7 @@ jobs:
       - name: Check out the Node pins
         if: matrix.language == 'typescript'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -697,8 +722,15 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.language == 'typescript' || matrix.language == 'cpp'"
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         if: matrix.language == 'typescript'
         shell: bash
@@ -712,7 +744,7 @@ jobs:
           node-version-file: .build/node-pin/.node-version-sdk-floor
 
       - name: Cache the npm cache
-        if: ${{ (matrix.language == 'typescript') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (matrix.language == 'typescript') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         continue-on-error: true
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -721,7 +753,7 @@ jobs:
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmux-tui/bindings/typescript/package-lock.json') }}
 
       - name: Cache the npm cache (restore only off base branches)
-        if: ${{ (matrix.language == 'typescript') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (matrix.language == 'typescript') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -756,7 +788,7 @@ jobs:
           cache: false
 
       - name: Cache the Go modules and build cache
-        if: ${{ (matrix.language == 'go') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (matrix.language == 'go') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         continue-on-error: true
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -766,7 +798,7 @@ jobs:
           key: go-1.22.12-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmux-tui/bindings/go/go.mod') }}
 
       - name: Cache the Go modules and build cache (restore only off base branches)
-        if: ${{ (matrix.language == 'go') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (matrix.language == 'go') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -792,8 +824,7 @@ jobs:
           command -v clang++ >/dev/null 2>&1 || missing+=(clang)
           command -v cmake >/dev/null 2>&1 || missing+=(cmake)
           if [ "${#missing[@]}" -gt 0 ]; then
-            sudo apt-get update
-            sudo apt-get install -y "${missing[@]}"
+            bash scripts/ci/apt-retry.sh -y "${missing[@]}"
           fi
           clang++ --version
           cmake --version
@@ -849,6 +880,12 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.language == 'rust'"
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Test and package Rust SDKs
         if: matrix.language == 'rust'
         working-directory: cmux-tui
@@ -944,6 +981,7 @@ jobs:
           - zig
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -959,6 +997,7 @@ jobs:
       - name: Check out the Node pins
         if: matrix.language == 'typescript'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -966,8 +1005,15 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.language == 'typescript' || matrix.language == 'cpp'"
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         if: matrix.language == 'typescript'
         shell: bash
@@ -981,7 +1027,7 @@ jobs:
           node-version-file: .build/node-pin/.node-version-sdk-floor
 
       - name: Cache the npm cache
-        if: ${{ (matrix.language == 'typescript') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (matrix.language == 'typescript') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         continue-on-error: true
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -990,7 +1036,7 @@ jobs:
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmux-tui/bindings/typescript/package-lock.json', 'cmux-tui/bindings/examples/typescript-browser-controller/package-lock.json') }}
 
       - name: Cache the npm cache (restore only off base branches)
-        if: ${{ (matrix.language == 'typescript') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (matrix.language == 'typescript') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1027,7 +1073,7 @@ jobs:
           cache: false
 
       - name: Cache the Go modules and build cache
-        if: ${{ (matrix.language == 'go') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (matrix.language == 'go') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         continue-on-error: true
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1037,7 +1083,7 @@ jobs:
           key: go-1.22.12-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmux-tui/bindings/go/go.mod', 'cmux-tui/bindings/examples/go-terminal-bot/go.mod') }}
 
       - name: Cache the Go modules and build cache (restore only off base branches)
-        if: ${{ (matrix.language == 'go') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (matrix.language == 'go') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1063,8 +1109,7 @@ jobs:
           command -v clang++ >/dev/null 2>&1 || missing+=(clang)
           command -v cmake >/dev/null 2>&1 || missing+=(cmake)
           if [ "${#missing[@]}" -gt 0 ]; then
-            sudo apt-get update
-            sudo apt-get install -y "${missing[@]}"
+            bash scripts/ci/apt-retry.sh -y "${missing[@]}"
           fi
           clang++ --version
           cmake --version
@@ -1101,6 +1146,12 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.language == 'rust'"
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Test Rust resource consumers
         if: matrix.language == 'rust'
         run: |
@@ -1180,6 +1231,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -1201,6 +1253,20 @@ jobs:
       - name: Give this runner instance its own CARGO_HOME
         uses: ./.github/actions/runner-cargo-home
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "runner.os != 'Windows'"
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      # This MSRV job installs Rust directly instead of using setup-cmux-tui-rust,
+      # so preload the same lockfile-keyed sources before rust-cache can build.
+      - name: Read Cargo sources from the hash cache
+        if: ${{ runner.os != 'Windows' }}
+        continue-on-error: true
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/source-cache-cargo.sh"
+
       # Keep cargo's registry and the four target dirs (the cmux-tui workspace that
       # holds the SDK crates, and the three example workspaces) between runs. The
       # job's own key, with the toolchain in it, so 1.88 artifacts never mix with
@@ -1221,6 +1287,11 @@ jobs:
           key: rust-1.88.0-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', 'cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock', 'cmux-tui/bindings/examples/rust-agent-dashboard/Cargo.lock', 'cmux-tui/bindings/examples/rust-sidebar-monitor/Cargo.lock', '.cargo/config.toml') }}
           save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Test public Rust SDK crates and examples on MSRV
         run: |
           cargo +1.88.0 fmt --manifest-path cmux-tui/bindings/rust/Cargo.toml -- --check
@@ -1259,6 +1330,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -1273,6 +1345,12 @@ jobs:
           job: conformance
           key: ${{ needs.contract.outputs.conformance_tree }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Initialize Ghostty protocol submodule
         if: ${{ steps.tree.outputs.hit != 'true' }}
         shell: bash
@@ -1286,8 +1364,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config cmake >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config cmake: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config cmake
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config cmake
           fi
 
       - name: Set up Python
@@ -1301,6 +1378,7 @@ jobs:
       - name: Check out the Node pins
         if: ${{ steps.tree.outputs.hit != 'true' }}
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -1308,8 +1386,15 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: ".build/node-pin/scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         if: ${{ steps.tree.outputs.hit != 'true' }}
         shell: bash
@@ -1323,7 +1408,7 @@ jobs:
           node-version-file: .build/node-pin/.node-version-22
 
       - name: Cache the npm cache
-        if: ${{ (steps.tree.outputs.hit != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (steps.tree.outputs.hit != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         continue-on-error: true
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1332,7 +1417,7 @@ jobs:
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmux-tui/bindings/typescript/package-lock.json') }}
 
       - name: Cache the npm cache (restore only off base branches)
-        if: ${{ (steps.tree.outputs.hit != 'true') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (steps.tree.outputs.hit != 'true') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1352,7 +1437,7 @@ jobs:
           cache: false
 
       - name: Cache the Go modules and build cache
-        if: ${{ (steps.tree.outputs.hit != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (steps.tree.outputs.hit != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         continue-on-error: true
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1362,7 +1447,7 @@ jobs:
           key: go-1.22.12-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmux-tui/bindings/go/go.mod') }}
 
       - name: Cache the Go modules and build cache (restore only off base branches)
-        if: ${{ (steps.tree.outputs.hit != 'true') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+        if: ${{ (steps.tree.outputs.hit != 'true') && !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -1439,6 +1524,12 @@ jobs:
           mode: restore
           name: cmux-tui-headless-debug
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true' && (steps.headless-cache.outputs.cache-hit != 'true')"
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Build exact headless cmux-tui
         if: ${{ steps.tree.outputs.hit != 'true' && (steps.headless-cache.outputs.cache-hit != 'true') }}
         working-directory: cmux-tui
@@ -1499,6 +1590,12 @@ jobs:
             --bin "$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui" --counts 1,50 \
             --out "$RUNNER_TEMP/idle-scale-gate.json"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true' && (needs.contract.outputs.sdk_inputs == 'true')"
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # cmux::raw::ByteAttachment, the typed state calls, Home (ensure_home,
       # conversation tabs, typed conversation results), and tab groups, closed
       # history, ephemeral workspaces and typed bookmarks, and the daemon
@@ -1535,7 +1632,10 @@ jobs:
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it.
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && ((inputs.only == '' || inputs.only == 'code-mode') && ((github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # bwrap needs a VM with user namespaces. Request only cmux-has-netem so a generic Linux job
+    # cannot claim the VM first (tests/test_ci_bwrap_jobs_ask_userns.py). It names the label and reads no variable, as
+    # cmux-tui.yml's bwrap job does (tests/test_ci_linux_runs_on_no_variable.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-has-netem' }}
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -1543,6 +1643,11 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1552,28 +1657,12 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
-      # Ubuntu 24.04 lets only AppArmor-profiled programs make an unprivileged user
-      # namespace; bwrap needs one, so the runner VM lifts that restriction.
-      - name: Install bwrap
+      - name: Verify bubblewrap user namespaces
         run: |
-          set -euo pipefail
-          if ! command -v bwrap >/dev/null 2>&1; then
-            # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-            if dpkg -s bubblewrap >/dev/null 2>&1; then
-              echo "bubblewrap: already installed"
-            else
-              sudo apt-get update
-              sudo apt-get install -y bubblewrap
-            fi
-          fi
-          # Only when the host still restricts them: an owned elastic runner host already
-          # has 0 and gives its runner user no sudo, so an unconditional sudo failed the job.
-          userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-          if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
+          bash scripts/ci/apt-ensure.sh bubblewrap
+          # The runner image grants bwrap userns via its scoped AppArmor profile.
           bwrap --unshare-all --ro-bind / / true
 
       - name: A cancelled cmux_exec returns and leaves no process behind

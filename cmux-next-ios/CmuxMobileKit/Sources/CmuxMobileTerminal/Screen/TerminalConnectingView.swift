@@ -22,11 +22,18 @@ public struct TerminalConnectingView: View {
     /// Whether a page with no frame draws the skeleton (a warm surface that
     /// keeps its own live rows draws nothing over them).
     let showsPlaceholder: Bool
+    /// The page's side insets (iPhone Duo's Workspaces list and side strip): the skeleton's lines
+    /// sit between them, where the rows will be. A last frame is the whole page and ignores them.
+    let leading: CGFloat
+    let trailing: CGFloat
 
-    public init(topInset: CGFloat = 0, lastFrame: UIImage? = nil, showsPlaceholder: Bool = true) {
+    public init(topInset: CGFloat = 0, lastFrame: UIImage? = nil, showsPlaceholder: Bool = true,
+                leading: CGFloat = 0, trailing: CGFloat = 0) {
         self.topInset = topInset
         self.lastFrame = lastFrame
         self.showsPlaceholder = showsPlaceholder
+        self.leading = leading
+        self.trailing = trailing
     }
 
     /// What the view draws: the cached frame wins; the skeleton only with no
@@ -52,10 +59,11 @@ public struct TerminalConnectingView: View {
                 ForEach(Array(Self.lines.enumerated()), id: \.offset) { _, fraction in
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(Color.white.opacity(0.08))
-                        .frame(width: (proxy.size.width - 24) * fraction, height: 12)
+                        .frame(width: max(0, proxy.size.width - 24 - leading - trailing) * fraction, height: 12)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.leading, 12 + leading)
+            .padding(.trailing, 12 + trailing)
             .padding(.top, topInset + 16)
             .cmuxMobileShimmer()
         }
@@ -95,9 +103,15 @@ public struct TerminalConnectingView: View {
     }
 }
 
-/// Where the page's cover goes: under the status bar area (the skeleton's first line).
+/// Where the page's cover goes: under the status bar area (the skeleton's first line), and what
+/// places the card's text held over the page as its grid card placed it (`TerminalCardTextHold`).
 @MainActor @Observable final class TerminalCoverLayout {
     var topInset: CGFloat = 0
+    /// The page's side insets (iPhone Duo's Workspaces list and side strip).
+    var leading: CGFloat = 0
+    var trailing: CGFloat = 0
+    /// The tab grid's card shape, its height over its width.
+    var cardAspect: CGFloat = TerminalCardCrop.cardAspect
 }
 
 /// The page's cover (``TerminalConnectingView``) as the controller places it: in the page,
@@ -128,6 +142,55 @@ struct TerminalPageCover: View {
     }
 
     var body: some View {
+        // The card's place, read here: the page's first layout sets it after the cover is first
+        // drawn, and a read inside the geometry reader below did not draw the text again (it
+        // stayed at the page's top edge, 2026-12-15).
+        let top = layout.topInset, leading = layout.leading, trailing = layout.trailing, aspect = layout.cardAspect
+        let ground = model.pageBackground
+        ZStack(alignment: .top) {
+            waiting
+            // A card opened from the tab grid that showed the Mac's screen as text: the same text,
+            // laid out as the card stood in for the page (page-size, anchored at its top), over
+            // whatever the page shows while it waits, until a frame with the Mac's rows is on
+            // screen (`TerminalCardTextHold`). It takes no touches, as the whole cover takes none.
+            if let text = model.heldCardText {
+                GeometryReader { proxy in
+                    ZStack(alignment: .top) {
+                        // The page's ground, as on the card: the terminal behind has no rows yet.
+                        Color(uiColor: ground)
+                        TerminalCardScreenText(text: text, topInset: top, width: proxy.size.width,
+                                               cardAspect: aspect, leading: leading, trailing: trailing)
+                    }
+                }
+                .accessibilityHidden(true)
+                .environment(\.colorScheme, .dark)
+                // It dissolves into the rows, as the grown card dissolves into the page.
+                .transition(.opacity)
+            }
+            // A card that showed a frame kept of the page: the same frame, from the page's top as
+            // the card that stood in for the page drew it, until a frame with the Mac's rows is on
+            // screen. The page's own kept frame (`waiting`) goes when the rows are parsed, which
+            // is a frame or two before they are drawn: an empty page with a cursor in between.
+            if let frame = model.heldCardFrame {
+                GeometryReader { proxy in
+                    Image(uiImage: frame)
+                        .resizable()
+                        .interpolation(.medium)
+                        .frame(width: proxy.size.width, height: proxy.size.width * frame.size.height / max(1, frame.size.width))
+                        .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                        .clipped()
+                }
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+                .transition(.opacity)
+            }
+        }
+        // The dissolve only: a cut with Reduce Motion (`unlessReduceMotion`).
+        .animation(Animation.easeOut(duration: TerminalCardTextHold.dissolve).unlessReduceMotion,
+                   value: model.heldCardText == nil && model.heldCardFrame == nil)
+    }
+
+    @ViewBuilder private var waiting: some View {
         // One view from connecting to live (R2-5): a tab back from the warm set or a cold
         // restore shows its last frame at once; once attached the frame stays until the live
         // rows are drawn, then goes in one frame: a cut, never a fade over live rows at other

@@ -3,6 +3,11 @@
 //! reboot; `resume_queues` then runs them.
 
 use super::*;
+use crate::hub::remote_floor::phone_sender;
+
+/// When the newest edit of a restored prompt was logged, kept on its record's copy here only:
+/// its sender is read as of then (`phone_sender.rs`).
+const EDITED_AT: &str = "acpmux:editedAt";
 
 impl Hub {
     pub(in crate::hub) fn restore_queue(&self, session: &Arc<Session>) {
@@ -32,6 +37,26 @@ impl Hub {
         session: &Arc<Session>,
         only: Option<&str>,
         from: Option<(u64, &QueueCarry)>,
+    ) -> Option<QueueCarry> {
+        self.restore_queue_inner(session, only, from, true)
+    }
+
+    /// Pure read-only fold for turn-end restore-point advancement (`restore_point.rs`): computes
+    /// `QueueCarry` when the log past `from` ended quiet without mutating live session state.
+    pub(in crate::hub) fn fold_quiet_queue_carry(
+        &self,
+        session: &Arc<Session>,
+        from: Option<(u64, &QueueCarry)>,
+    ) -> Option<QueueCarry> {
+        self.restore_queue_inner(session, None, from, false)
+    }
+
+    fn restore_queue_inner(
+        &self,
+        session: &Arc<Session>,
+        only: Option<&str>,
+        from: Option<(u64, &QueueCarry)>,
+        commit: bool,
     ) -> Option<QueueCarry> {
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
             // A closed chat restores no queue, so what its point carries is none: it waits for
@@ -64,7 +89,8 @@ impl Hub {
         let mut moving: Option<String> = None;
         // What a paused agent pair held here, what its releases took, its pauses and resumes,
         // and the prompt ids that reached the session (`agent_pairs.rs`).
-        let mut pair_records: Vec<EventRecord> = Vec::new();
+        let mut pair_records: Vec<EventRecord> =
+            carried.map(|c| c.pairs.clone()).unwrap_or_default();
         let mut recorded: std::collections::HashSet<String> = Default::default();
         let mut unstarted = lost_start::Unstarted::default();
         let mut direct = unstarted_prompt::Unstarted::default();
@@ -192,6 +218,13 @@ impl Hub {
                                     fields.remove(k);
                                 }
                             }
+                            // Its sender: the editor's now, read as of the edit, so a phone
+                            // removed before it is not its editor's (`phone_sender.rs`). An
+                            // update that names none (`transfer_out.rs`) keeps it.
+                            if let Some(sender) = e.msg.get(phone_sender::KEY) {
+                                crate::surge_triage::set_key(&mut q.msg, phone_sender::KEY, sender.clone());
+                                crate::surge_triage::set_key(&mut q.msg, EDITED_AT, json!(e.at));
+                            }
                             if let Some(meta) =
                                 q.msg.get_mut("_meta").and_then(Value::as_object_mut)
                             {
@@ -248,12 +281,18 @@ impl Hub {
             });
         let mut quiet = only.is_none()
             && scanned.is_ok()
-            && pair_records.is_empty()
             && moving.is_none()
             && unstarted.settled()
             && digests.settled();
         let carry_branch = branch.clone();
-        if only.is_none() {
+        // Held messages still owed go into the point: its next load folds them with the records
+        // past it (`agent_pairs.rs` `carried_records`).
+        let carry_pairs = if quiet && only.is_none() {
+            super::agent_pairs::carried_records(&session.id, &pair_records, &recorded)
+        } else {
+            Vec::new()
+        };
+        if commit && only.is_none() {
             if scanned.is_ok() {
                 self.restore_git_branch(session, branch);
             }
@@ -269,9 +308,11 @@ impl Hub {
         if scanned.is_ok() && only.is_none() {
             let left = direct.finish();
             quiet &= left.is_empty();
-            for e in self.requeue_unstarted(session, left) {
-                order.prioritize_restart(e.msg.get("promptId").unwrap_or(&Value::Null));
-                waiting.push(e);
+            if commit {
+                for e in self.requeue_unstarted(session, left) {
+                    order.prioritize_restart(e.msg.get("promptId").unwrap_or(&Value::Null));
+                    waiting.push(e);
+                }
             }
         }
         // An inbox digest whose turn never started gives its messages back in its place.
@@ -279,12 +320,13 @@ impl Hub {
             unstarted.key(Some(&json!(id)), order).unwrap_or_else(|| order.key(Some(&json!(id))))
         });
         let mut waiting = waiting.into_records();
-        if scanned.is_err() || waiting.is_empty() {
+        if !commit || scanned.is_err() || waiting.is_empty() {
             return (quiet && waiting.is_empty()).then(|| QueueCarry {
                 git_branch: carry_branch,
                 held: held.into_iter().collect(),
                 retrying: retrying.into_iter().collect(),
                 order: serde_json::to_value(&order).unwrap_or_default(),
+                pairs: carry_pairs,
             });
         }
         // The last reorder holds (a prompt that left the queue for its turn went back ahead of
@@ -362,7 +404,12 @@ impl Hub {
                 && !retrying.contains(&prompt_id)
                 && agent.is_none()
                 && !super::inbox::is_notice(provenance.as_ref());
-            queue.push(QueuedPrompt {
+            // A Local one names the phone served as the app that sent it, if one did, as of its
+            // newest edit (`phone_sender.rs`). One from before records named their sender names
+            // none, as before.
+            let since = e.msg.get(EDITED_AT).and_then(Value::as_u64).unwrap_or(e.at);
+            let device = self.restored_phone(&e.msg, control, since);
+            let mut recovered = QueuedPrompt {
                 prompt_id: prompt_id.clone(),
                 turn_id,
                 client: field("client"),
@@ -381,9 +428,9 @@ impl Hub {
                         agent,
                         class,
                         supersede,
-                        // A restored prompt names no machine: it does not run a chat out of its
+                        // A restored Web one names no machine: it does not run a chat out of its
                         // policy's mode (`Hub::full_access_hold`).
-                        full_access_device: None,
+                        full_access_device: device,
                         message_id: restored_message_opts.message_id,
                         message_sender: restored_message_opts.message_sender,
                     },
@@ -402,7 +449,24 @@ impl Hub {
                 sent_now: false,
                 joined: Arc::new(StdMutex::new(None)),
                 requeued: e.msg.get("requeued") == Some(&Value::Bool(true)),
-            });
+            };
+            // A Stop can land after the journal scan and before a refused
+            // agent steer rejoins the live queue. Recheck under the queue
+            // lock shared with hold_agent_messages and persist the hold.
+            if only.is_some()
+                && !recovered.held
+                && recovered.goes_in_by_itself()
+                && session.stop_hold.load(Ordering::SeqCst) != 0
+            {
+                recovered.held = true;
+                self.append(
+                    session,
+                    "mux",
+                    "queue_paused",
+                    json!({"held":[prompt_id],"reason":"stop"}),
+                );
+            }
+            queue.push(recovered);
             restored_any = true;
             session.queued.fetch_add(1, Ordering::SeqCst);
             ledger.push_back((prompt_id, Arc::new(tokio::sync::watch::channel(None).0)));
@@ -423,3 +487,11 @@ impl Hub {
         None
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "phone_deferred_tests.rs"]
+mod phone_deferred_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "phone_upgrade_tests.rs"]
+mod phone_upgrade_tests;

@@ -520,11 +520,7 @@ fn the_chiefs_turn_and_compactor_sessions_carry_cmux_chief_and_children_do_not()
         home_id,
         optchat_chief::paths::home_id(&dir.path().join("mux"))
     );
-    let compactor = optchat_chief::compactor::AcpmuxCompactor::new(
-        agents.clone(),
-        spec,
-        optchat_chief::compactor::Slots::new(optchat_chief::compactor::COMPACTOR_SESSIONS),
-    );
+    let compactor = optchat_chief::compactor::AcpmuxCompactor::new(agents.clone(), spec, slots());
     let request = optchat_host::CompactRequest {
         imported: false,
         node: optchat_host::NodeId::new(0, 0),
@@ -564,6 +560,42 @@ fn the_default_is_the_users_own_login_even_with_a_coderouter_route() {
     assert_eq!(default_harness(&plain), "claude");
     let admitted = optchat_chief::harness_gate::admit(&plain, default_harness(&plain)).unwrap();
     assert_eq!(admitted.argv0, "/u/bin/claude");
+    // A host may keep the default profile name while wrapping Claude Code in
+    // its coordinator and gateway launcher. The exact `claude` profile is
+    // still the default Claude adapter even though its argv0 is not `claude`.
+    let wrapped = json!({"harnesses": {
+        "claude": {
+            "kind": "claude-stdio",
+            "family": "claude",
+            "argv": [
+                "/Users/cmux/.local/bin/claude-coord-cap",
+                "--autocompact", "/Users/cmux/bin/sr2", "claude2"
+            ]
+        },
+        "claude-sr2": {
+            "kind": "claude-stdio",
+            "family": "claude-sr2",
+            "argv": [
+                "/Users/cmux/.local/bin/claude-coord-cap",
+                "--autocompact", "/Users/cmux/bin/sr2", "claude2"
+            ]
+        }
+    }});
+    let admitted = optchat_chief::harness_gate::admit(&wrapped, "claude").unwrap();
+    assert_eq!(admitted.profile, "claude");
+    assert_eq!(admitted.argv0, "/Users/cmux/.local/bin/claude-coord-cap");
+    assert!(
+        optchat_chief::harness_gate::plan(&wrapped, "claude")
+            .admitted
+            .is_ok()
+    );
+    let renamed = json!({"harnesses": {
+        "wrapped-claude": {
+            "kind": "claude-stdio",
+            "argv": ["/Users/cmux/.local/bin/claude-coord-cap", "/Users/cmux/bin/sr2", "claude2"]
+        }
+    }});
+    assert!(optchat_chief::harness_gate::admit(&renamed, "claude").is_err());
     // A CodeRouter route acpmux still lists: never the default (Leo: "For
     // cmux next, just rip it out for now then"); asked for by name it runs.
     let routed = json!({"harnesses": {
@@ -597,6 +629,33 @@ fn the_default_is_the_users_own_login_even_with_a_coderouter_route() {
             .profile,
         "claude-sr"
     );
+    // Older catalogs replace the failing `sr claude proxy` launcher with a
+    // direct Claude profile pointed at the team gateway. That fallback
+    // belongs to the adapter, while shared policy stays independent of
+    // fleet addresses.
+    let legacy_url =
+        crate::common::acpx_catalog()["harnesses"]["claude-sr"]["env"]["ANTHROPIC_BASE_URL"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    let routed_fallback = json!({"harnesses": {
+        "claude": {
+            "kind": "claude-stdio",
+            "argv": ["/u/bin/claude"],
+            "env": {"ANTHROPIC_BASE_URL": legacy_url}
+        }
+    }});
+    let admitted = optchat_chief::harness_gate::admit(&routed_fallback, "claude-sr").unwrap();
+    assert_eq!(admitted.profile, "claude");
+    assert_eq!(admitted.argv0, "/u/bin/claude");
+    let unrelated_url = json!({"harnesses": {
+        "claude": {
+            "kind": "claude-stdio",
+            "argv": ["/u/bin/claude"],
+            "env": {"ANTHROPIC_BASE_URL": "http://router.example.test:31415"}
+        }
+    }});
+    assert!(optchat_chief::harness_gate::admit(&unrelated_url, "claude-sr").is_err());
 }
 
 /// Live check 2026-10-04: acpmux records `turn_end` before it answers the
@@ -688,6 +747,7 @@ fn a_codex_turn_preset_carries_the_chiefs_turn_cache_key() {
     let codex = turn_preset(&paths, &home, "codex", Family::Codex, true, "SYS").unwrap();
     assert_eq!(codex.name, format!("optchat-chief-codex-{id}"));
     assert_eq!(codex.env["CODEX_PROMPT_CACHE_KEY"], key);
+    assert_eq!(codex.env["CODEX_ACP_PROMPT_SUGGESTIONS"], "false");
     // An isolated codex turn runs on the Chief's own CODEX_HOME, whose config
     // turns codex's native subagents off: the Chief's subagents are `chief
     // spawn` sessions (live proof subp3: a codex Chief answered "use spawn"
@@ -719,12 +779,17 @@ fn a_codex_turn_preset_carries_the_chiefs_turn_cache_key() {
                 "CMUX_MCP_TOOLS".to_owned(),
                 optchat_chief::session_dir::CHIEF_CMUX_TOOLS.join(","),
             ),
+            (
+                "CODEX_ACP_PROMPT_SUGGESTIONS".to_owned(),
+                "false".to_owned()
+            ),
             ("CODEX_PROMPT_CACHE_KEY".to_owned(), key),
         ])
     );
     let claude = turn_preset(&paths, &home, "claude-sr", Family::Claude, false, "SYS").unwrap();
     assert_eq!(claude.system_prompt.as_deref(), Some("SYS"));
     assert!(!claude.env.contains_key("CODEX_PROMPT_CACHE_KEY"));
+    assert!(!claude.env.contains_key("CODEX_ACP_PROMPT_SUGGESTIONS"));
     // claude-sr: one sticky subrouter account per Chief (subrouter PR 511),
     // so a turn reads the prompt cache the previous turn wrote.
     assert_eq!(
@@ -1082,6 +1147,7 @@ fn codex_sessions_run_the_chiefs_own_codex_when_installed() {
     assert_eq!(bare.env.get("CODEX_PATH"), Some(&want));
     for slot in compactor_presets(&paths, &home, "codex", Family::Codex) {
         assert_eq!(slot.env.get("CODEX_PATH"), Some(&want), "{}", slot.name);
+        assert_eq!(slot.env["CODEX_ACP_PROMPT_SUGGESTIONS"], "false");
     }
     let claude = turn_preset(&paths, &home, "claude-sr", Family::Claude, true, "SYS").unwrap();
     assert!(!claude.env.contains_key("CODEX_PATH"));

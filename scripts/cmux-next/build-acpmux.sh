@@ -23,7 +23,9 @@ USAGE
 
 # A build host may run Cargo on a miss: CI, a fleet build (CMUX_FLEET_BUILD_TAG)
 # or an nx-remote job on a build host (NX_JOB_ID). A developer Mac never does.
-build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}" ]]; }
+# A machine that carries the no-local-builds marker (an interactive Mac) takes no fleet-tag build: only CI there.
+no_local_builds() { [[ -e "${CMUX_NO_LOCAL_BUILDS_FILE:-$HOME/.config/cmux/no-local-builds}" ]]; }
+build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${NX_JOB_ID:-}" ]] || { [[ -n "${CMUX_FLEET_BUILD_TAG:-}" ]] && ! no_local_builds; }; }
 cached_only=0
 print_path=0
 output=""
@@ -247,14 +249,35 @@ build_allowed || {
 
 # Fleet steps call this script directly, without GitHub's setup-go. Prepare Go
 # only on a feature-enabled cache miss, keeping its downloads inside this job.
+# Prefer acpmux-standalone (stamps acpmux-build-id in the binary only, leaving libacpmux cached
+# across unrelated commits); fall back to acpmux on older trees without acpmux-standalone.
+acpmux_pkg="acpmux"
+acpmux_bin_args=()
+acpmux_manifest="$source_root/cmux-tui/crates/acpmux/Cargo.toml"
+if [[ -f "$source_root/cmux-tui/crates/acpmux-standalone/Cargo.toml" ]]; then
+  acpmux_pkg="acpmux-standalone"
+  acpmux_bin_args=(--bin acpmux-standalone)
+  acpmux_manifest="$source_root/cmux-tui/crates/acpmux-standalone/Cargo.toml"
+fi
 shipping_features="$("$repo_root/scripts/ci/acpmux-build-features.sh" \
-  "$source_root/cmux-tui/crates/acpmux/Cargo.toml" aarch64-apple-darwin)"
+  "$acpmux_manifest" aarch64-apple-darwin)"
 if [[ -n "$shipping_features" && -z "${LIBTAILSCALE_A:-}" ]]; then
   source "$repo_root/scripts/ci/tailnet-go.sh"
   ensure_tailnet_go "$source_root"
 fi
 
 command -v cargo >/dev/null 2>&1 || { echo "error: cargo is required to build acpmux" >&2; exit 1; }
+
+# CARGO_PROFILE_RELEASE_CODEGEN_UNITS does not reach acpmux: cmux-tui/Cargo.toml holds it at one unit
+# with a [profile.release.package.acpmux] entry, and cargo reads no environment variable for a package
+# entry (cmuxterm-hq docs/handbook/release-build-is-one-thread.md). A `--config` argument does. Without
+# it every fast build that set the variable (tools/devbuild, the pool's dev builds, the app compiles'
+# miss builds) still compiled the 1M-line acpmux crate as one unit on one thread. The variable is in
+# profile_spec above, so the cache entry and target dir already name it.
+acpmux_units_config=()
+if [[ -n "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" ]]; then
+  acpmux_units_config=(--config "profile.release.package.acpmux.codegen-units=$CARGO_PROFILE_RELEASE_CODEGEN_UNITS")
+fi
 command -v rustup >/dev/null 2>&1 || { echo "error: rustup is required to provision acpmux targets" >&2; exit 1; }
 
 # HQ marks managed workers explicitly. Public CI and developer invocations keep
@@ -322,9 +345,9 @@ for arch in $archs; do
   fi
   echo "==> building acpmux ($source_mode $source_commit, $target)"
   (cd "$source_root/cmux-tui" && CARGO_TARGET_DIR="$target_dir" cargo build \
-    --locked --release --package acpmux --target "$target" \
-    $shipping_features)
-  slice="$target_dir/$target/release/acpmux"
+    --locked --release --package "$acpmux_pkg" ${acpmux_bin_args[@]+"${acpmux_bin_args[@]}"} --target "$target" \
+    ${acpmux_units_config[@]+"${acpmux_units_config[@]}"} $shipping_features)
+  slice="$target_dir/$target/release/$acpmux_pkg"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }
   built_slices+=("$slice")
 done

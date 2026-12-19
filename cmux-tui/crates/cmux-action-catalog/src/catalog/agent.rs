@@ -150,7 +150,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "palette.newCloudChat",
         group: GROUP,
-        title: t("ActionCatalog", "action.palette.newCloudChat", "New Cloud Chat"),
+        title: t("ActionCatalog", "action.palette.newCloudChat", "New Cloud Chat Tab"),
         keywords: &["agent", "chat", "new", "cloud", "vm", "remote", "machine", "sleep"],
         category: "agents",
         symbol: "cloud",
@@ -617,23 +617,6 @@ pub static ACTIONS: &[Action] = &[
         cli_name: "action agent-pane-copy-last-code-block",
         ..Action::DEFAULT
     },
-    // The floating mini (the Chief pet) stands for the focused chat; run while it does, it gives the
-    // mini back to the Chief. Person-only: with the mini managed off it opens the mini's reply box.
-    Action {
-        id: "agentPane.showInMini",
-        group: GROUP,
-        title: t("ActionCatalog", "action.agentPane.showInMini", "Show in Mini"),
-        keywords: &["agent", "chat", "mini", "pet", "chief", "floating", "avatar", "coordinator"],
-        category: "agents",
-        symbol: "pip",
-        surfaces: PALETTE,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("guiOnly"), ..SurfacePlan::DEFAULT },
-        requires: &["agentPaneFocused"],
-        targets: &["pane"],
-        cli_name: "action agent-pane-show-in-mini",
-        is_person_only: true,
-        ..Action::DEFAULT
-    },
     Action {
         id: "agentPane.archiveChat",
         group: GROUP,
@@ -853,7 +836,7 @@ pub static ACTIONS: &[Action] = &[
         category: "agents",
         symbol: "arrow.branch",
         surfaces: PALETTE | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "create", 199)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("agentChat", "create", 199), Placement::at("tab", "create", 1)], ..SurfacePlan::DEFAULT },
         cli_name: "agent fork-conversation",
         ..Action::DEFAULT
     },
@@ -1140,17 +1123,6 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[args::CONFIRM.optional()],
         cli_name: "action chief-move-rollback",
         is_destructive: true,
-        ..Action::DEFAULT
-    },
-    Action {
-        id: "chief.openUsage",
-        group: GROUP,
-        title: t("ActionCatalog", "action.chief.openUsage", "Chief Usage"),
-        keywords: &["chief", "usage", "cost", "tokens", "cache", "spend", "stats", "analytics"],
-        category: "agents",
-        symbol: "dollarsign.circle",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        cli_name: "action chief-open-usage",
         ..Action::DEFAULT
     },
     Action {

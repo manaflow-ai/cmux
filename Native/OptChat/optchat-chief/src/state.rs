@@ -46,6 +46,29 @@ pub fn folded(chat: &OptChat, session: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// [`HostState::kept_turn`]: the brain's kept turn (`brain::turns::KeptTurn`) on disk.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptTurnState {
+    /// The acpmux session id; the same as [`HostState::kept_session`].
+    pub session: String,
+    /// The last event seq the kept turn folded.
+    pub after: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_total: Option<u64>,
+    /// The session's shape (`keep_sig`).
+    pub sig: u64,
+    /// The frozen view's parts at the kept turn's end: (level, index, built).
+    #[serde(default)]
+    pub view_identity: Vec<(u32, u64, bool)>,
+    /// The log length the session has read.
+    pub seen_end: u64,
+    pub tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct HostState {
     /// The Chief conversation (from conversation-create).
@@ -56,6 +79,10 @@ pub struct HostState {
     /// logged once even across restarts.
     #[serde(default)]
     pub logged_seq: u64,
+    /// Acknowledged messages after a gap. Keep their ids until the
+    /// contiguous read cursor catches up, including across a restart.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub logged_ahead: BTreeMap<u64, String>,
     /// Conversation ops not yet confirmed by the owner, in order.
     #[serde(default)]
     pub outbox: Vec<OutboxEntry>,
@@ -63,9 +90,15 @@ pub struct HostState {
     #[serde(default)]
     pub turn: Option<PendingTurn>,
     /// The turn session kept for the next turn (`Settings::keep_turn_session`):
-    /// a host that restarts ends it (it knows nothing of its history).
+    /// a host that restarts with no [`HostState::kept_turn`] for it ends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_session: Option<String>,
+    /// What the kept session has read and its shape, so a host that restarts (an app
+    /// update's handoff, every half hour or so on NIGHTLY) prompts the same session
+    /// again instead of starting a new one: a `session/new` per update cost a whole
+    /// uncached view and, on a saturated host, the Chief's reply (Leo, 2026-12-09).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_turn: Option<KeptTurnState>,
     /// E22: what the last turn answered (message ids): a spawn made after
     /// that turn's end still belongs to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -266,6 +299,11 @@ pub struct Wake {
 pub const MESSAGE_ROOTS_KEPT: usize = 512;
 
 impl HostState {
+    pub(crate) fn set_logged_seq(&mut self, seq: u64) {
+        self.logged_seq = seq;
+        self.logged_ahead.retain(|at, _| *at > seq);
+    }
+
     /// Records that user message `id` is a reply in the thread of `root`.
     pub fn note_root(&mut self, id: &str, root: &str) {
         if id == root || self.message_roots.iter().any(|(m, _)| m == id) {
@@ -312,6 +350,9 @@ pub const FLOOR_IDS: usize = 64;
 pub struct SideFloor {
     /// Highest seq handled.
     pub seq: u64,
+    /// Like HostState::logged_ahead. A gap can outlive the recent ids list.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub logged_ahead: BTreeMap<u64, String>,
     /// The ids of the last handled messages, newest last (at most `FLOOR_IDS`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ids: Vec<String>,
@@ -324,6 +365,7 @@ impl SideFloor {
     /// Records a handled message.
     pub fn handled(&mut self, seq: u64, id: &str) {
         self.seq = self.seq.max(seq);
+        self.logged_ahead.retain(|at, _| *at > self.seq);
         if !id.is_empty() && !self.ids.iter().any(|i| i == id) {
             self.ids.push(id.to_owned());
             let extra = self.ids.len().saturating_sub(FLOOR_IDS);
@@ -433,6 +475,22 @@ pub struct WorkspaceSlot {
     pub cwd: std::path::PathBuf,
 }
 
+/// A subagent's first prompt, kept until its session shows it, so a send
+/// acpmux never took goes again.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Brief {
+    /// The prompt's blocks: the view and the task, as first sent.
+    pub blocks: Vec<Value>,
+    /// The prompt id of its latest send.
+    pub prompt_id: String,
+    /// When it was last sent (ms since the epoch, the brain's clock).
+    #[serde(default)]
+    pub sent_ms: u64,
+    /// How many times it was sent.
+    #[serde(default)]
+    pub sends: u32,
+}
+
 /// One subagent.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubRecord {
@@ -517,8 +575,9 @@ pub struct SubRecord {
     /// 0 again after a run that ends with a real report.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub resume_attempts: u32,
-    /// Landing follow-ups the host sent it (sub_watch `unlanded`, a676):
-    /// a report that says its work is not landed gets one before the Chief
+    /// Landing and proof follow-ups the host sent it (sub_watch `unlanded`,
+    /// a676; `unproven`): a report that says its work is not landed, or says
+    /// it is done without its range and proof, gets one before the Chief
     /// hears of it.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub land_followups: u32,
@@ -598,6 +657,13 @@ pub struct SubRecord {
     /// yet: tells wait in the inbox so they never arrive before the task.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub awaiting_task: bool,
+    /// Its first prompt (view and task) until its session shows it
+    /// (`Brain::confirm_brief`): sending it is not delivering it (12-13: a
+    /// prompt sent while acpmux was swamped never reached the session, its
+    /// lost answer was dropped, and the idle check settled two subagents that
+    /// never had their task).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<Brief>,
     /// Idle with its goal still going on (Codex runs its next turns itself,
     /// goal.rs): the tick reads it again until it reports.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -746,6 +812,17 @@ pub struct OutboxEntry {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingTurn {
+    /// Committed before acknowledging Stop, even if the worker is still cancelling.
+    #[serde(default)]
+    pub owner_stopped: bool,
+    /// Unacknowledged steer messages. The source stays in the conversation.
+    /// A process restart cannot safely assume a missing receipt means refusal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_steer: Vec<(u64, String)>,
+    /// Delivery was confirmed, but earlier or later receipts in this
+    /// group are still outstanding. Keyed by the conversation sequence.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub confirmed_steer: BTreeMap<u64, (Item, String)>,
     /// The reply's idempotency key and client_msg_id. Empty while the turn's
     /// messages are being logged (the key needs the first one's stamp).
     pub key: String,
@@ -1299,6 +1376,8 @@ pub struct FrozenRecord {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unbuilt: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previews: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cuts: Vec<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub starts: Vec<u64>,
@@ -1325,6 +1404,7 @@ impl FrozenRecord {
             parts: node_names(&frozen.parts),
             front: frozen.front,
             unbuilt: node_names(&frozen.unbuilt),
+            previews: node_names(&frozen.previews),
             cuts: frozen.cuts.clone(),
             starts: frozen.starts.clone(),
         }
@@ -1337,6 +1417,7 @@ impl FrozenRecord {
             parts: parse_nodes(&self.parts)?,
             front: self.front,
             unbuilt: parse_nodes(&self.unbuilt)?,
+            previews: parse_nodes(&self.previews)?,
             cuts: self.cuts.clone(),
             starts: self.starts.clone(),
         })

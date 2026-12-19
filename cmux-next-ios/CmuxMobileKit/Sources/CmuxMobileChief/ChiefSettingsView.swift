@@ -30,6 +30,7 @@ public struct ChiefSettingsView: View {
     let onMessage: (() -> Void)?
     private let computer = ChiefComputer.shared
     @State private var report: ChiefEngineReport?
+    @State private var pendingSummary: ChiefEngineReport.SummarySelection?
     /// A change or stop the Mac did not take (a failed read is the session's ``ChiefSession/engineProblem``).
     @State private var engineError: String?
     @State private var saving = false
@@ -37,8 +38,7 @@ public struct ChiefSettingsView: View {
     @State private var stopNote: String?
     @State private var muted: Bool
     @State private var receipts: Bool
-    /// ``ChiefAIConsent``: on while an agreement covers the AI services of Chief's engine; off,
-    /// the next send asks again.
+    /// ``ChiefAIConsent``: on while this installation's agreement stands; off, the next send asks again.
     @State private var aiConsent: Bool
     /// The window's top safe inset (the status bar): Messages' avatar top.
     @State private var windowSafeTop: CGFloat = Self.lastWindowSafeTop
@@ -64,7 +64,7 @@ public struct ChiefSettingsView: View {
         _muted = State(initialValue: session.isMuted)
         _receipts = State(initialValue: session.sendsReadReceipts)
         _report = State(initialValue: session.engineReport)
-        _aiConsent = State(initialValue: ChiefAIConsent.isGranted(for: session.aiProviders))
+        _aiConsent = State(initialValue: ChiefAIConsent.isGranted)
     }
 
     private var hasControl: Bool { session.control != nil }
@@ -103,7 +103,7 @@ public struct ChiefSettingsView: View {
         }
         // The avatar sits in the bar's row at rest, as in Messages: no
         // edge blur over it until the cards scroll under the bar.
-        .scrollEdgeEffectHidden(scrolled < ChiefInfoGeometry.edgeEffectAfter, for: .top)
+        .cmuxMobileScrollEdgeEffectHidden(scrolled < ChiefInfoGeometry.edgeEffectAfter, for: .top)
         // The header names Chief: no title in the bar, as Messages. The
         // title still names the page for VoiceOver and the back menu.
         .navigationTitle(name)
@@ -131,8 +131,6 @@ public struct ChiefSettingsView: View {
         .task(id: computer.reload(preferring: session.macID)) { await computer.load(preferring: session.macID) }
         .onChange(of: session.engineReport) { _, newer in
             if !saving { report = newer }
-            // Another engine: the switch says whether an agreement covers its AI services.
-            aiConsent = ChiefAIConsent.isGranted(for: session.aiProviders)
         }
         // Hide Alerts changed elsewhere (Home's pin menu): the switch follows, animated.
         .onChange(of: session.isMuted) { _, on in if muted != on { withAnimation(.default.unlessReduceMotion) { muted = on } } }
@@ -258,8 +256,10 @@ public struct ChiefSettingsView: View {
                     ForEach(report.harnesses, id: \.self) { Text(Self.harnessName($0)).tag($0) }
                 }
                 .accessibilityIdentifier("chief.settings.harness")
-                Picker("Model", selection: binding(\.model, report.choice.model ?? "default")) {
-                    Text(Self.defaultModelLabel(report)).tag("default")
+                Picker("Model", selection: binding(\.model, Self.modelSelection(report))) {
+                    // No "Default" item: the row of the model the default runs is selected, and picking
+                    // it again writes nothing (Lucas 2026-12-08). An older Mac names none: Default stays.
+                    if Self.modelSelection(report) == "default" { Text(Self.defaultModelLabel(report)).tag("default") }
                     ForEach(report.pickableModels, id: \.id) { Text($0.name).tag($0.id) }
                     if let chosen = report.choice.model, chosen != "default",
                        !report.pickableModels.contains(where: { $0.id == chosen }) {
@@ -270,14 +270,19 @@ public struct ChiefSettingsView: View {
                 // No effort to pick on a harness that takes none: no row,
                 // rather than a picker that does nothing.
                 if !report.offered.efforts.isEmpty || report.choice.effort != nil {
-                    Picker("Effort", selection: binding(\.effort, report.choice.effort ?? "default")) {
-                        Text(Self.defaultLabel(report.engine.effort.map(Self.effortName))).tag("default")
+                    Picker("Effort", selection: binding(\.effort, Self.effortSelection(report))) {
+                        if Self.effortSelection(report) == "default" {
+                            Text(Self.defaultLabel(report.engine.effort.map(Self.effortName))).tag("default")
+                        }
                         ForEach(report.offered.efforts, id: \.self) { Text(Self.effortName($0)).tag($0) }
                         if let chosen = report.choice.effort, !report.offered.efforts.contains(chosen) {
                             Text(Self.effortName(chosen)).tag(chosen)
                         }
                     }
                     .accessibilityIdentifier("chief.settings.effort")
+                }
+                if !report.offered.compactors.isEmpty || report.offered.canResetCompactor {
+                    summaryPicker(report)
                 }
             } else if session.engineProblem == nil {
                 // The spinner trails, as on Try Again: the text keeps the rows' x (no icons here).
@@ -373,12 +378,11 @@ public struct ChiefSettingsView: View {
     /// withdraw here, and a way to report a reply.
     private var aiSection: some View {
         Section {
-            // Only the person's own flip agrees or withdraws (the footer names who); the switch
-            // following another engine changes nothing stored.
+            // Only the person's own flip agrees or withdraws (the footer names who).
             Toggle(String(localized: "mobile.chief.aiConsent.toggle", defaultValue: "Share Messages with AI", bundle: .module),
                    isOn: Binding(get: { aiConsent }, set: { on in
                        aiConsent = on
-                       if on { ChiefAIConsent.agree(to: session.aiProviders) } else { ChiefAIConsent.withdraw() }
+                       if on { ChiefAIConsent.agree() } else { ChiefAIConsent.withdraw() }
                    }))
                 .tint(Color(uiColor: .systemGreen))
                 .accessibilityIdentifier("chief.settings.aiConsent")
@@ -430,6 +434,52 @@ public struct ChiefSettingsView: View {
         }
     }
 
+    private func summaryPicker(_ current: ChiefEngineReport) -> some View {
+        let selection = current.summarySelection
+        let options = current.offered.compactors
+        let binding = Binding(get: { selection }, set: { next in
+            guard next != selection, !saving, let control = session.control else { return }
+            saving = true
+            Task {
+                defer { saving = false }
+                do {
+                    let answer = try await control.setCompactor(next)
+                    pendingSummary = answer.summarySelection
+                    report = answer
+                    session.adopt(answer)
+                    engineError = nil
+                } catch {
+                    // The previous selection stays until the Mac accepts the change.
+                    engineError = Self.errorText(error, doing: .change)
+                }
+            }
+        })
+        return Picker(String(localized: "mobile.chief.memorySummaries", defaultValue: "Memory summaries", bundle: .module),
+                      selection: binding) {
+            Text(String(localized: "mobile.chief.memoryAutomatic", defaultValue: "Automatic", bundle: .module))
+                .tag(ChiefEngineReport.SummarySelection.automatic)
+            ForEach(options, id: \.selection) { row in
+                Text(verbatim: row.name).tag(row.selection)
+            }
+            if selection != .automatic, !options.contains(where: { $0.selection == selection }) {
+                Text(String(localized: "mobile.chief.savedUnavailable", defaultValue: "Saved model unavailable", bundle: .module))
+                    .tag(selection).disabled(true)
+            }
+        }
+        .accessibilityIdentifier("chief.settings.memorySummaries")
+        .task(id: saving ? nil : pendingSummary) {
+            guard !saving, pendingSummary == selection, let control = session.control else { return }
+            let store = session.store
+            let options = await current.refreshedSummaryOptions(clock: session.clock) { try await control.engine() }
+            guard !Task.isCancelled, !saving, session.store === store, let options,
+                  var latest = session.engineReport, latest.summarySelection == selection,
+                  report?.summarySelection == selection else { return }
+            latest.offered.compactors = options
+            report = latest
+            session.adopt(latest)
+        }
+    }
+
     private func stop() async {
         guard let control = session.control else { return }
         stopping = true
@@ -469,6 +519,18 @@ public struct ChiefSettingsView: View {
         if let name = report.resolvedDefaultName { return name }
         guard let model = report.engine.model, model != "default" else { return nil }
         return report.modelName(model) ?? model
+    }
+
+    /// The Model picker's selection: the chosen model, else the model the default runs, else "default"
+    /// (an older Mac that names none, the only case with a "Default" item).
+    static func modelSelection(_ report: ChiefEngineReport) -> String {
+        if let chosen = report.choice.model, chosen != "default" { return chosen }
+        return report.standingModelID ?? "default"
+    }
+
+    /// The Effort picker's selection: the chosen level, else the one that runs, else "default".
+    static func effortSelection(_ report: ChiefEngineReport) -> String {
+        report.choice.effort ?? report.standingEffort ?? "default"
     }
 
     static func defaultLabel(_ current: String?) -> String {
@@ -704,7 +766,9 @@ struct WindowSafeTopReader: UIViewControllerRepresentable {
             while let current = ancestor, current !== top { ancestor = current.parent }
             guard ancestor != nil else { return }
             navigation.interactivePopGestureRecognizer?.isEnabled = true
-            navigation.interactiveContentPopGestureRecognizer?.isEnabled = true
+            if #available(iOS 26.0, *) {
+                navigation.interactiveContentPopGestureRecognizer?.isEnabled = true
+            }
         }
     }
 }

@@ -50,8 +50,12 @@ const BACKDROP_ART: &str = "appearance.backdropArt";
 /// The pinned tab bar buttons (Swift `PaneToolbarButtonsSetting.configPath`): an ordered list of
 /// what shows, so a choice it leaves out is hidden.
 const PANE_TOOLBAR_BUTTONS: &str = "tabs.toolbarButtons";
-/// Swift `AgentPaneDisplaySettingsSchema.minimapKey`: an old `true` reads as `full`.
+/// Swift `AgentPaneDisplaySettingsSchema.minimapKey`: an old `true` reads as the rail, and so does
+/// the removed Full Map (`full`, the row's alias in schemas/settings/source/agent-pane-display.json;
+/// Leo, 2026-12-08: "let's get rid of it for now as a setting").
 const MINIMAP: &str = "agentPane.display.minimap";
+/// Swift `AgentPaneDisplaySettingsSchema.minimapRail`: the Chat Minimap's rail.
+const MINIMAP_RAIL: &str = "compact";
 /// Swift `WorkspaceRowSetting.root` and `orderKey`; the per-kind orders follow the root's.
 const WORKSPACE_ROW: [&str; 2] = ["sidebar", "workspaceRow"];
 const SECOND_LINE_ORDER: &str = "secondLineOrder";
@@ -217,12 +221,13 @@ pub fn effective(row: &Row, root: &Value, arts: &Map<String, Value>) -> Read {
     }
 }
 
-/// Swift `AgentPaneDisplaySettingsSchema.pageValue`: the minimap's old switch, `true` as `full`
-/// and `false` as none.
+/// Swift `AgentPaneDisplaySettingsSchema.pageValue`: the minimap's old switch, `true` as the rail
+/// and `false` as none, and any row's old choice value as its replacement (`aliases`: the Chat
+/// Minimap's removed Full Map as the rail).
 fn page_value(row: &Row, value: Value) -> Option<Value> {
     match value {
-        Value::Bool(on) if row.key == MINIMAP => on.then(|| Value::String("full".to_owned())),
-        value => Some(value),
+        Value::Bool(on) if row.key == MINIMAP => on.then(|| Value::String(MINIMAP_RAIL.to_owned())),
+        value => Some(crate::schema::aliased(row, &value)),
     }
 }
 

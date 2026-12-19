@@ -1467,6 +1467,10 @@ async fn reassert_on_relay(session: &Arc<Session>, shared: &Arc<RelayShared>) {
     }
 }
 
+/// Debug and tests: the TCP or TLS stream of one side's TURN allocation
+/// (of `session_id`, or of every session) dies, as when a middlebox resets
+/// it. The session takes a new allocation. Returns how many sessions it hit.
+#[doc(hidden)]
 pub fn simulate_turn_loss(session_id: Option<&str>, dialer: bool) -> usize {
     let mut hit = 0;
     for session in live() {

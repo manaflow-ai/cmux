@@ -34,8 +34,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::cli::output::{PromptId, last_replies};
 use crate::client::Client;
+use crate::output::{PromptId, last_replies};
 use crate::rpc::method;
 use crate::secret_mcp::error_result;
 use anyhow::Result;
@@ -47,18 +47,7 @@ pub use crate::acpmux_mcp_names::{SERVER_NAME, SESSION_ENV};
 /// The daemon's outbox (`server/outbox.rs`) goes on delivering after that, retrying a peer that
 /// is down and across a restart; nothing in this server waits on it.
 const STATUS_WAIT: Duration = Duration::from_secs(5);
-/// What every chat with this server is told about background work: the Codex steer (its
-/// unified exec background terminals end when the agent hibernates, and only the whole feature
-/// can be turned off), and Claude Code's, behind the PreToolUse hook (`bg_hook.rs`).
-const BG_STEER: &str = "Start long-running commands (dev servers, watchers, long builds or tests) \
-with bg_start, not your own background shell, which ends when this chat hibernates after 2 idle \
-minutes; bg_output reads it later.";
-/// How every chat with the background tools is asked to pace its work: the reads and searches a
-/// task already needs go out as one batch, and a bg_start task runs while the agent goes on.
-/// Some chats did read early and concurrently and others went one call at a time on the same
-/// model (Leo, 2026-11-04); the harness prompts allow both, so cmux says which it wants.
-const PARALLEL_STEER: &str = "Run the reads and searches you know you need as one batch of \
-independent tool calls, and keep working while a bg_start task runs.";
+
 /// Most replies `last` returns.
 const MAX_LAST: u64 = 20;
 /// How many sessions `ls` lists unless asked for another `limit`, and the most it lists: a fleet
@@ -70,8 +59,18 @@ const LS_MAX_LIMIT: usize = 500;
 /// The fields of a session `ls` answers with in `structuredContent`; `info` has the rest, and
 /// `detail: true` adds [`LS_DETAIL_FIELDS`]. The folder and time were a third of each row and
 /// the rows come newest first already.
-const LS_FIELDS: &[&str] =
-    &["name", "status", "title", "peer", "sessionId", "harness", "asOfMs", "via"];
+const LS_FIELDS: &[&str] = &[
+    "name",
+    "status",
+    "title",
+    "peer",
+    "sessionId",
+    "harness",
+    "asOfMs",
+    "via",
+    "agent_link",
+    "tab_link",
+];
 const LS_DETAIL_FIELDS: &[&str] = &["cwd", "updatedAt"];
 
 #[path = "acpmux_mcp_artifacts.rs"]
@@ -115,11 +114,13 @@ mod send_status;
 #[path = "acpmux_mcp_settings_ask.rs"]
 mod settings_ask;
 #[path = "acpmux_mcp_start.rs"]
-mod start;
+pub(crate) mod start;
 #[path = "acpmux_mcp_watch.rs"]
 mod watch;
 #[path = "acpmux_mcp_who_else.rs"]
 mod who_else;
+#[path = "acpmux_mcp_workspace_roster.rs"]
+mod workspace_roster;
 #[path = "acpmux_mcp_worktree.rs"]
 mod worktree;
 #[path = "acpmux_mcp_wrap_up.rs"]
@@ -127,8 +128,6 @@ mod wrap_up;
 /// The box a wrap-up call draws, built from the call's own input (`code_mode.rs` records it as a
 /// folded call's `shown`; the call's answer echoes none of it).
 pub use wrap_up::box_of as wrap_up_box;
-/// The most facts a wrap-up offers, and the longest one (`memory_inbox.rs`).
-pub(crate) use wrap_up::{MAX_FACT as WRAP_UP_MAX_FACT, MAX_LEARNED as WRAP_UP_MAX_LEARNED};
 
 pub(crate) fn tools() -> Value {
     let mut all = base_tools();
@@ -139,6 +138,7 @@ pub(crate) fn tools() -> Value {
         list.push(wrap_up::tool());
         list.push(settings_ask::tool());
         list.push(who_else::tool());
+        list.push(workspace_roster::tool());
         list.push(look::tool());
         list.extend(goal::tools());
         list.push(history::tool());
@@ -339,25 +339,14 @@ fn allowed(all: Value, allow: Option<&str>) -> Value {
     Value::Array(all.as_array().into_iter().flatten().filter(|t| keep(t)).cloned().collect())
 }
 
-/// The server's instructions: the background and parallel steers where the background tools are
-/// listed, and the GitHub one where `github_status` is.
+/// The server's instructions for its discoverable tools.
 fn instructions(tools: &Value) -> Option<String> {
     let mut parts = Vec::new();
-    if crate::mcp_hint::names(tools).any(|n| bg::TOOLS.contains(&n)) {
-        parts.push(BG_STEER);
-        parts.push(PARALLEL_STEER);
-    }
     if crate::mcp_hint::names(tools).any(|n| n == crate::github_status::TOOL) {
         parts.push(crate::github_status::STEER);
     }
-    if crate::mcp_hint::names(tools).any(|n| n == wrap_up::NAME) {
-        parts.push(wrap_up::STEER);
-    }
     if crate::mcp_hint::names(tools).any(|n| n == settings_ask::NAME) {
         parts.push(settings_ask::STEER);
-    }
-    if crate::mcp_hint::names(tools).any(|n| n == who_else::NAME) {
-        parts.push(who_else::STEER);
     }
     if crate::mcp_hint::names(tools).any(|n| goal::TOOLS.contains(&n)) {
         parts.push(goal::STEER);
@@ -449,9 +438,7 @@ fn served_with(
                 // of its own env from a harness's, and the mark from the harness profile's env
                 // too (`agent/command.rs`), so only the runner's server can.
                 let sub = crate::subagent_call::of_call(&crate::config::home(), &session, &params)
-                    .or_else(|| {
-                        crate::cli::sender::subagent_of_this_process().map(|s| s.to_value())
-                    });
+                    .or_else(|| crate::sender::subagent_of_this_process().map(|s| s.to_value()));
                 if bg::TOOLS.contains(&name) {
                     let mut args = args;
                     // Every bg call names its caller: a start runs as it, and a list or stop
@@ -481,6 +468,9 @@ fn served_with(
                 }
                 if name == send_status::NAME {
                     return send_status::call(&daemon, &session, &args).await;
+                }
+                if name == workspace_roster::NAME {
+                    return workspace_roster::call(&daemon, &session, &args).await;
                 }
                 if name == who_else::NAME {
                     return who_else::call(&daemon, &session, &args).await;
@@ -610,7 +600,7 @@ async fn team_send(daemon: &Arc<Client>, args: &Value) -> Value {
     let params =
         json!({"to": to, "body": body, "idempotencyKey": uuid::Uuid::now_v7().to_string()});
     let deadline = tokio::time::Instant::now() + TEAM_SEND_RESTART_WAIT;
-    let sent = crate::cli::output::through_restart(daemon, deadline, |daemon, _resend| {
+    let sent = crate::output::through_restart(daemon, deadline, |daemon, _resend| {
         let params = params.clone();
         async move { daemon.request(method::MUX_TEAM_SEND, params).await }
     })
@@ -1060,14 +1050,14 @@ pub(crate) async fn ls_via(
         }
     };
     let (mut all, far) =
-        match tokio::try_join!(local, async { Ok(crate::cli::ls_far::relay_rows().await) }) {
+        match tokio::try_join!(local, async { Ok(crate::ls_far::relay_rows().await) }) {
             Ok(rows) => rows,
             Err(e) => return refusal(e),
         };
     if !far.is_empty()
         && let Some(rows) = all.get_mut("sessions").and_then(Value::as_array_mut)
     {
-        crate::cli::send_relay::merge_rows(rows, far);
+        crate::send_relay::merge_rows(rows, far);
     }
     ls_result(&all, args)
 }
@@ -1129,7 +1119,7 @@ fn ls_result(all: &Value, args: &Value) -> Value {
     let slim: Vec<Value> = rows
         .iter()
         .map(|s| {
-            let row: serde_json::Map<String, Value> = LS_FIELDS
+            let mut row: serde_json::Map<String, Value> = LS_FIELDS
                 .iter()
                 .chain(extra)
                 .filter_map(|k| {
@@ -1138,13 +1128,16 @@ fn ls_result(all: &Value, args: &Value) -> Value {
                         .map(|v| ((*k).to_owned(), v.clone()))
                 })
                 .collect();
+            if !row.contains_key("agent_link")
+                && let Some(link) = crate::workspace_roster::summary_agent_link(s)
+            {
+                row.insert("agent_link".into(), Value::String(link));
+            }
             Value::Object(row)
         })
         .collect();
     ok(lines.join("\n"), json!({"sessions": slim, "more": more}))
 }
-
-// The proxy stands in front of the daemon on a unix socket.
 #[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "acpmux_mcp_restart_tests.rs"]
 mod restart_tests;

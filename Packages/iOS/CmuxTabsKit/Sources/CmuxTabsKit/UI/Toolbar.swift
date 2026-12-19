@@ -119,7 +119,7 @@ struct ToolbarLayout: Equatable {
 
     /// The top bar's row: just under the status bar (20 pt where a screen reports none).
     static func topBarY(metrics m: TabsKitTheme.Metrics, safeTop: CGFloat) -> CGFloat {
-        max(safeTop, 20) + m.topBarGap
+        max(safeTop, m.minimumTopInset) + m.topBarGap
     }
 
     /// Where a top row's first control starts (`TabsKitTheme.Metrics.topLeading`).
@@ -161,6 +161,7 @@ struct ToolbarLayout: Equatable {
 struct TabsToolbar: View {
     @Bindable var chrome: ChromeState
     var tab: TabsKitTab?
+    var bandScheme: ColorScheme?
     var size: CGSize
     var safeTop: CGFloat = 0
     var safeBottom: CGFloat
@@ -218,20 +219,10 @@ struct TabsToolbar: View {
     static let defaultPlaceholder = "Search or enter website"
 
     private var showsStrip: Bool { strip != nil && !chrome.editing && theme.metrics.barEdge == .top }
+    /// Back and Tabs are the host bar's items (`TabsKitTheme.Metrics.hostBar`): the kit draws neither
+    /// (editing keeps its Cancel, which closes the field).
+    private var hostOwnsSides: Bool { theme.metrics.hostBar && theme.metrics.barEdge == .top }
     private var collapsed: Bool { chrome.bar == .collapsed && !chrome.editing }
-    /// Over the active page's top color the bar takes its light or dark, as the status bar does:
-    /// a black terminal in light mode reads white chip titles, not black ones. The kit draws no
-    /// band of that color: each page's own scroll edge effect (or, for a page with no scroll
-    /// view, its own top fill) is what shows under the bar (Aziz, 2026-12-03: a hand-made band
-    /// read as an artificial grey strip over a black chat).
-    private var bandScheme: ColorScheme? {
-        guard showsStrip, let color = tab?.pageColor else { return nil }
-        // Resolved for the screen's own appearance: `UITraitCollection.current` is not dark while
-        // SwiftUI draws, so an adaptive color (the chat's background) read as its light value and
-        // turned the bar light in dark mode: the neighbors' titles went black on black.
-        let trait = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
-        return TabsKitStatusBarStyle(over: UIColor(color).resolvedColor(with: trait)) == .lightContent ? .dark : .light
-    }
     private var historyState: BackForwardState { BackForwardState(tab: tab, sidesVisible: chrome.sidesVisible, editing: chrome.editing) }
     private var splitBack: Bool { historyStyle == .today && historyState.forwardShown }
     private var pageControls: PageHistoryControls {
@@ -285,34 +276,56 @@ struct TabsToolbar: View {
                 // Between Back and Tabs, as Conductor's: a chip is gone by the side buttons' edge.
                 let frame = layout.stripFrame(metrics: theme.metrics)
                 PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, drawerToken: strip.drawerToken,
-                              frame: frame, centerX: safeLeading + bandWidth / 2,
+                              frame: frame, centerX: layout.stripCenterX(idiom: UIDevice.current.userInterfaceIdiom,
+                                                                       bandCenter: safeLeading + bandWidth / 2),
                               onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: { capsule in
                                   // The tab's menu, never the address field: a web page's address
                                   // is edited from its own search field (Aziz, 2026-12-03).
                                   if features.contains(.pageMenu) { onTabDrawer(capsule) }
                               }, hidesActive: chrome.drawerOpen,
                               newTabIsPage: strip.newTabIsPage, newTabMenu: strip.newTabMenu,
-                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick,
+                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss,
+                              onNewTabUnavailable: strip.onNewTabUnavailable, quick: strip.quick,
                               follow: strip.follow)
                     .opacity(chrome.menuDim)
                     .position(x: frame.midX, y: frame.midY)
             }
-            backSlot(layout.back)
-                .scaleEffect(collapsed ? 0.8 : 1)
-                .opacity(features.contains(.history) ? sideOpacity : 0)
-                .position(x: layout.back.midX, y: layout.back.midY)
-                .allowsHitTesting(historyState.visible)
-                .accessibilityHidden(!historyState.visible)
+            if showsStrip, hostOwnsSides, let ids = m.stripButtonIDs {
+                // Match the 44-point inline row. The split sidebar already
+                // covers the leading gutter when it is visible. On iPhone the bar's own
+                // Back and Tabs sit 16 pt from the edges and 4 pt above the strip's middle
+                // (iOS 26.5), so the pair is in the same place whichever of them shows.
+                let circle = CGRect(x: 0, y: 0, width: 44, height: 44)
+                let phone = UIDevice.current.userInterfaceIdiom != .pad
+                let inset: CGFloat = phone ? 4 : 10
+                let y = row.midY - (phone ? 4 : 0)
+                exitCircle(circle)
+                    .accessibilityIdentifier(ids.exit)
+                    .position(x: layout.back.minX - (m.leadingInsetCovered ? 0 : inset) + circle.midX, y: y)
+                rightButton(circle)
+                    .accessibilityIdentifier(ids.tabs)
+                    .position(x: layout.right.maxX + inset - circle.midX, y: y)
+            }
+            if !hostOwnsSides {
+                backSlot(layout.back)
+                    .scaleEffect(collapsed ? 0.8 : 1)
+                    .opacity(features.contains(.history) ? sideOpacity : 0)
+                    .position(x: layout.back.midX, y: layout.back.midY)
+                    .allowsHitTesting(historyState.visible)
+                    .accessibilityHidden(!historyState.visible)
+            }
             if !showsStrip {
                 capsule(layout.capsule)
                     .position(x: layout.capsule.midX, y: layout.capsule.midY)
             }
-            rightButton(layout.right)
-                .scaleEffect(collapsed ? 0.8 : 1)
-                .opacity(chrome.editing ? 1 : sideOpacity)
-                .position(x: layout.right.midX, y: layout.right.midY)
-                .allowsHitTesting(chrome.editing || sideOpacity > 0)
-                .accessibilityHidden(!chrome.editing && sideOpacity == 0)
+            if !hostOwnsSides || chrome.editing {
+                rightButton(layout.right)
+                    .scaleEffect(collapsed ? 0.8 : 1)
+                    .opacity(chrome.editing ? 1 : sideOpacity)
+                    .position(x: layout.right.midX, y: layout.right.midY)
+                    .allowsHitTesting(chrome.editing || sideOpacity > 0)
+                    .accessibilityHidden(!chrome.editing && sideOpacity == 0)
+            }
             if pageControls.dock {
                 dock()
                     .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: theme.metrics.controlsAtTop ? .topLeading : .bottomLeading)))
@@ -357,7 +370,7 @@ struct TabsToolbar: View {
         .buttonStyle(.plain)
         .opacity(chrome.menuDim)
         .frame(width: r.width, height: r.height)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(theme.metrics.exitLabel)
         .accessibilityHint(theme.metrics.exitHint)
     }
@@ -370,7 +383,7 @@ struct TabsToolbar: View {
             exitCircle(CGRect(x: 0, y: 0, width: control, height: r.height))
             if pc.splitCapsule {
                 pageArrows(height: r.height, each: theme.metrics.forwardExtra, back: "arrow.left", forward: "arrow.right", size: 16)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
                     .transition(.opacity.combined(with: .offset(x: -24)).combined(with: .scale(scale: 0.8, anchor: .leading)))
             }
         }
@@ -417,7 +430,7 @@ struct TabsToolbar: View {
         .buttonStyle(.plain)
         .opacity(chrome.menuDim)
         .frame(width: control, height: r.height)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
         .frame(width: r.width, height: r.height, alignment: .leading)
         .accessibilityLabel("Back")
         .accessibilityHint(pageControls.holdDot ? "Leaves the tab. Touch and hold for the page's history." : "Leaves the tab")
@@ -465,7 +478,7 @@ struct TabsToolbar: View {
         let r = ToolbarLayout.dock(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard,
                                    leadingCorner: leadingCorner, safeLeading: safeLeading)
         pageArrows(height: r.height, each: r.width / 2, back: "chevron.left", forward: "chevron.right", size: 19)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
             .opacity(collapsed ? 0.0 : 1)
             .allowsHitTesting(!collapsed)
             .position(x: r.midX, y: r.midY)
@@ -515,7 +528,7 @@ struct TabsToolbar: View {
         .frame(width: r.width, height: r.height, alignment: .leading)
         .accessibilityElement(children: .contain)
         .clipShape(.capsule)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
     }
 
     /// A back or forward button; with history menus, a menu whose tap is
@@ -565,7 +578,7 @@ struct TabsToolbar: View {
         }
         .buttonStyle(.plain)
         .frame(width: r.width, height: r.height)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(chrome.editing ? "Cancel" : "Tabs")
     }
 
@@ -671,7 +684,7 @@ struct TabsToolbar: View {
                 .opacity(chrome.editing ? 0 : progressOpacity)
         }
         .clipShape(.capsule)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
         .contentShape(.capsule)
         .simultaneousGesture(swipe, including: chrome.editing || collapsed ? .subviews : .all)
         .onChange(of: swipeDown) { _, down in
@@ -858,6 +871,9 @@ struct ToolbarStrip {
     var newTabMenu: [TabsKitNewTabOption]? = nil
     var onNewTabPick: (TabsKitNewTabOption) -> Void = { _ in }
     var onNewTabMenuDismiss: () -> Void = {}
+    /// A tap on the New Tab chip asks it first: true when no tab can be made and the source said
+    /// why (`PagedTabStrip.onNewTabUnavailable`).
+    var onNewTabUnavailable: () -> Bool = { false }
     /// Bumped to send the strip back to the active chip (a New Tab that failed).
     var restToken: Int
     /// Bumped to open the active chip's drawer as a tap on it does (`PagedTabStrip.drawerToken`).
@@ -871,6 +887,11 @@ struct ToolbarStrip {
 }
 
 extension ToolbarLayout {
+    /// The leading window controls can leave the iPad strip with asymmetric margins.
+    func stripCenterX(idiom: UIUserInterfaceIdiom, bandCenter: CGFloat) -> CGFloat {
+        idiom == .pad ? (back.maxX + right.minX) / 2 : bandCenter
+    }
+
     /// The paged strip's frame: between Back and Tabs, as Conductor's (a chip is gone by the
     /// side buttons' edge).
     func stripFrame(metrics m: TabsKitTheme.Metrics) -> CGRect {

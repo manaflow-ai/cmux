@@ -545,7 +545,7 @@ fn noise_goes_raw_over_a_stream_and_text_as_zstd() {
 fn a_carrier_without_streams_gets_lines() {
     let (_dir, socket, seen) = streaming_machine(json!(ZSTD_MACHINE), true);
     let mut remote = Remote::connect_negotiated(&socket).unwrap();
-    let data = noise(super::PART_BYTES + (1 << 20));
+    let data = noise(PART_BYTES + (1 << 20));
     remote.write("/work/big.bin", &mut data.as_slice(), 0o600).unwrap();
     assert!(!remote.streams);
     let seen = seen.lock().unwrap();
@@ -562,7 +562,7 @@ fn a_carrier_without_streams_gets_lines() {
 fn a_file_in_parts_streams_each_part() {
     let (_dir, socket, seen) = streaming_machine(json!(ZSTD_MACHINE), false);
     let mut remote = Remote::connect_negotiated(&socket).unwrap();
-    let data = noise(super::PART_BYTES * 2 + super::STREAM_MIN_BYTES + 4096);
+    let data = noise(PART_BYTES * 2 + super::STREAM_MIN_BYTES + 4096);
     remote.write("/work/big.bin", &mut data.as_slice(), 0o600).unwrap();
     let seen = seen.lock().unwrap();
     let modes: Vec<_> = seen

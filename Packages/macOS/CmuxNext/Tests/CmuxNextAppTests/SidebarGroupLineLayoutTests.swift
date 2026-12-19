@@ -116,8 +116,10 @@ import Testing
             #expect(header.pill.frame.minX == 0 && header.pill.frame.width == head.width, "\(layout): the bar spans \(header.pill.frame)")
             switch layout {
             case .edge:
-                // Centred in its lane (Lawrence 2026-11-17: "slight padding on left as well").
-                #expect(head.minX + SidebarStyle.groupRailInset == line.minX, "\(layout): the bar starts at \(head.minX), the line at \(line.minX)")
+                // Centred in its lane, left of the bar's edge (Lawrence 2026-11-17: "slight padding on left as well").
+                #expect(head.minX - SidebarStyle.groupRailReach + SidebarStyle.groupRailInset == line.minX,
+                        "\(layout): the bar starts at \(head.minX), the line at \(line.minX)")
+                #expect(line.maxX + SidebarStyle.groupRailInset == head.minX, "\(layout): the line ends at \(line.maxX), the bar starts at \(head.minX)")
             case .joined:
                 #expect(head.minX == line.minX, "\(layout): the bar starts at \(head.minX), the line at \(line.minX)")
             case .inside:

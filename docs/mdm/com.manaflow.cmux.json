@@ -82,6 +82,12 @@
       "title" : "Chat Code Font",
       "type" : "string"
     },
+    "agentPane.display.code.harmonizedColor" : {
+      "default" : false,
+      "description" : "Tint inline code and prose hierarchy from the active theme's accent and terminal palette.",
+      "title" : "Harmonized Code Color",
+      "type" : "boolean"
+    },
     "agentPane.display.code.scale" : {
       "description" : "Code as a share of the chat's text size. Empty uses the Markdown viewer's.",
       "maximum" : 1.25,
@@ -258,17 +264,6 @@
       "title" : "Chat Header",
       "type" : "string"
     },
-    "agentPane.display.layout.messages" : {
-      "default" : "bubbles",
-      "description" : "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left.",
-      "enum" : [
-        "bubbles",
-        "flat",
-        "card"
-      ],
-      "title" : "Message Layout",
-      "type" : "string"
-    },
     "agentPane.display.liveLineTokens" : {
       "default" : "off",
       "description" : "Show how many tokens a running turn has written so far, after its time.",
@@ -285,7 +280,6 @@
       "description" : "What runs down the chat's edge.",
       "enum" : [
         "compact",
-        "full",
         "off"
       ],
       "title" : "Chat Minimap",
@@ -1159,19 +1153,19 @@
       "type" : "array"
     },
     "agents.guidance.claude" : {
-      "default" : true,
+      "default" : false,
       "description" : "Tells new Claude Code chats how cmux shows plans, side sessions and recaps.",
       "title" : "cmux Guidance for Claude Code",
       "type" : "boolean"
     },
     "agents.guidance.codex" : {
-      "default" : true,
+      "default" : false,
       "description" : "Tells new Codex chats how cmux shows plans, side sessions and recaps.",
       "title" : "cmux Guidance for Codex",
       "type" : "boolean"
     },
     "agents.guidance.otherAgents" : {
-      "default" : true,
+      "default" : false,
       "description" : "Gemini, OpenCode and agents you added get the same guidance.",
       "title" : "cmux Guidance for Other Agents",
       "type" : "boolean"
@@ -4004,22 +3998,16 @@
     },
     "browser.toolbarButtons" : {
       "default" : [
-        "media",
-        "zoom",
-        "downloads",
         "profile"
       ],
       "description" : "The rest are in the More menu.",
       "items" : {
         "enum" : [
           "media",
-          "zoom",
           "favorites",
           "downloads",
-          "designMode",
-          "profile",
-          "theme",
-          "devTools"
+          "devTools",
+          "profile"
         ],
         "type" : "string"
       },
@@ -4360,9 +4348,15 @@
       "title" : "Developer Tools for cmux Pages",
       "type" : "boolean"
     },
+    "developerTools.pointAtElement" : {
+      "default" : false,
+      "description" : "Adds Point at Element… to right-click menus.",
+      "title" : "Point at Element in Menus",
+      "type" : "boolean"
+    },
     "deviceHub.url" : {
       "default" : "",
-      "description" : "The device hub for Mac Screen sharing. Empty uses the built-in one.",
+      "description" : "The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only.",
       "title" : "Device Hub Address",
       "type" : "string"
     },
@@ -5018,6 +5012,12 @@
       "title" : "Feed",
       "type" : "boolean"
     },
+    "experiments.fileLanguageIcons" : {
+      "default" : false,
+      "description" : "Show crisp brand-colored language icons on inline file links in chat.",
+      "title" : "File Language Icons",
+      "type" : "boolean"
+    },
     "experiments.findGlass" : {
       "default" : false,
       "description" : "The find bar in chats sits on the same glass as the app's own find bar.",
@@ -5058,6 +5058,12 @@
       "default" : false,
       "description" : "Make cmux Yours becomes four short screens: a whole look, how you work, trust and notifications, then density and background.",
       "title" : "Intro Walk",
+      "type" : "boolean"
+    },
+    "experiments.jumpUp" : {
+      "default" : false,
+      "description" : "Chats show a Jump Up button beside Jump to latest. It goes back to the unread line or where you stopped.",
+      "title" : "Jump Up Button",
       "type" : "boolean"
     },
     "experiments.lookDescriptions" : {
@@ -5420,36 +5426,13 @@
       "title" : "Floating Chief Style",
       "type" : "string"
     },
-    "home.chiefPetEnabled" : {
-      "default" : false,
-      "description" : "A small Chief over every app shows agent events. ⌃⌥⌘C opens its reply box.",
-      "title" : "Show Chief Pet",
-      "type" : "boolean"
-    },
-    "home.chiefPetMascot" : {
-      "default" : "orb",
-      "description" : "Character",
-      "enum" : [
-        "fox",
-        "machine",
-        "machine-cyan",
-        "machine-blue",
-        "moon",
-        "moon-blue",
-        "mochi",
-        "captain",
-        "sprout",
-        "bolt",
-        "fox-arctic",
-        "machine-violet",
-        "machine-gold",
-        "moon-rose",
-        "orb",
-        "orb-spark",
-        "orb-hood"
-      ],
-      "title" : "Character",
-      "type" : "string"
+    "home.chiefZoom" : {
+      "default" : 1,
+      "description" : "The display size for the Chief chat. Cmd-0 resets it.",
+      "maximum" : 2,
+      "minimum" : 0.5,
+      "title" : "Chief Chat Zoom",
+      "type" : "number"
     },
     "home.clipboardHistory" : {
       "default" : true,
@@ -5458,7 +5441,7 @@
       "type" : "boolean"
     },
     "home.feedInChief" : {
-      "default" : true,
+      "default" : false,
       "description" : "Feed notices show among the Chief's messages. The Chief does not read them.",
       "title" : "Show the Feed in Chief",
       "type" : "boolean"
@@ -5530,12 +5513,6 @@
       "default" : false,
       "description" : "Lists Slack and Google in Connections before they can be connected.",
       "title" : "Upcoming Connections",
-      "type" : "boolean"
-    },
-    "labs.hostsSidebar" : {
-      "default" : false,
-      "description" : "Shows your machines in the sidebar with Add Host and per-host terminal actions.",
-      "title" : "Hosts Sidebar",
       "type" : "boolean"
     },
     "labs.liveCode" : {
@@ -5844,7 +5821,7 @@
     },
     "macScreen.debug.relayOnly" : {
       "default" : false,
-      "description" : "Mac Screen tabs connect only through the relay, to test it.",
+      "description" : "Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only.",
       "title" : "Relay Only",
       "type" : "boolean"
     },
@@ -7258,7 +7235,7 @@
     },
     "sidebar.profileMenu.style" : {
       "default" : "app",
-      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out.",
+      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out.",
       "enum" : [
         "app",
         "account"
@@ -8194,13 +8171,12 @@
     },
     "tabs.newTabTemplate" : {
       "default" : "minimal",
-      "description" : "The layout of the New Tab page. Terminal opens a terminal instead.",
+      "description" : "Choose whether ⌘N opens a New Tab page with a composer or a terminal.",
       "enum" : [
         "minimal",
-        "classic",
         "terminal"
       ],
-      "title" : "New Tab Template",
+      "title" : "Work Style",
       "type" : "string"
     },
     "tabs.overflow" : {

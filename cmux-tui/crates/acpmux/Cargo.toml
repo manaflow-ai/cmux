@@ -23,6 +23,13 @@ name = "pause-replay"
 path = "src/bin/pause_replay.rs"
 required-features = ["pause-replay"]
 
+# Dev only: prints or checks the protocol IR (src/bin/protocol_ir.rs) without the lib test target.
+# The landing check of a pull request that changes a protocol type runs it. Never in a shipped build.
+[[bin]]
+name = "acpmux-protocol-ir"
+path = "src/bin/protocol_ir.rs"
+required-features = ["protocol-ir"]
+
 [[bench]]
 name = "v2"
 harness = false
@@ -50,11 +57,14 @@ name = "log_volume"
 harness = false
 
 [features]
-default = ["build-id"]
-# The stamped build id (acpmux-build-id) as the default of `hub::build()`.
-# The cmux-tui binary and the shipped standalone acpmux (acpmux-standalone)
-# turn it off and install the same value at start, so a new stamp does not
-# recompile this crate (acpmux-build-id docs).
+default = []
+# Opt-in stamped build id (acpmux-build-id) as the default of `hub::build()`.
+# Off by default so `cargo test -p acpmux --lib` and dev/test builds do not
+# depend on the per-commit `acpmux-build-id` leaf crate and recompile the
+# acpmux lib on every unrelated commit. Shipped binaries (`cmux-tui`,
+# `acpmux-standalone`) depend on `acpmux-build-id` directly and install it at
+# start (`acpmux::hub::install_build`), keeping release/app/daemon build IDs
+# stamped without recompiling this crate (acpmux-build-id docs).
 build-id = ["dep:acpmux-build-id"]
 tailnet = ["dep:cmux-tailnet", "dep:cmux-tailnet-join", "dep:tokio-rustls", "cmux-tailnet-front/tsnet"]
 # The deterministic simulation's in-process agent seam (src/sim_agent.rs, tests/sim.rs). Never in
@@ -62,6 +72,8 @@ tailnet = ["dep:cmux-tailnet", "dep:cmux-tailnet-join", "dep:tokio-rustls", "cmu
 sim = []
 # Dev only: builds the pause-replay bin above. Never in a shipped build.
 pause-replay = []
+# Dev only: builds the acpmux-protocol-ir bin above. Never in a shipped build.
+protocol-ir = []
 # Another crate's tests' in-process daemon that serves the v2 list (src/test_support.rs; row 7c,
 # cmux-tui-core's list callers). Never in a shipped build: only a crate's dev-dependencies turn it
 # on. Its gates print and compare their rounds through `acpmux_book::gate_rounds`.
@@ -255,6 +267,8 @@ serde_json = { version = "1", features = ["raw_value"] }
 jsonschema.workspace = true
 sha1.workspace = true
 sha2.workspace = true
+# Content-addressed zstd blob offload digests (src/store/blob_offload.rs).
+blake3 = "1"
 ignore.workspace = true
 # Diffs of a proposed carried-memory change (src/agent_home.rs).
 diffy.workspace = true
@@ -291,6 +305,8 @@ glob.workspace = true
 base64 = "0.22"
 bytes.workspace = true
 tempfile = "3"
+# Online WAL-safe SQLite backup when cloning Antigravity Desktop conversations on adopt (`adopt_antigravity.rs`).
+rusqlite = { workspace = true, features = ["backup"] }
 # Model-sized copies of large PNG uploads (src/model_copies.rs).
 png.workspace = true
 jpeg-encoder.workspace = true
@@ -298,6 +314,8 @@ cmux-image-linear.workspace = true
 # NFC tool call paths on macOS, as git shows them (src/path_canon.rs).
 unicode-normalization.workspace = true
 wait-timeout.workspace = true
+# The Linux sandbox, the accept-error rules and the daemon prefix (the acpmux crate split, slice 1).
+acpmux-sandbox = { path = "../acpmux-sandbox" }
 zeroize.workspace = true
 regex = "1"
 # Agent session links (agent_link), shared with the web client's routes.
@@ -316,7 +334,7 @@ tar.workspace = true
 rustls.workspace = true
 # Codex over `codex app-server` as an ACP agent, in process
 # (src/codex_app_server.rs). Pinned to an exact commit.
-cmux-codex-acp = { git = "https://github.com/manaflow-ai/cmux-codex-acp", rev = "dfa59bc25deb4328b06c6a8a1ada74e86f447408", default-features = false }
+cmux-codex-acp = { git = "https://github.com/manaflow-ai/cmux-codex-acp", rev = "f8413d3ca02f7ac31e354b354ec1539378e78e33", default-features = false }
 cmux-host.workspace = true
 # Listening ports on macOS (src/listening_ports.rs); Linux reads /proc via cmux-host.
 cmux-tcp-listeners.workspace = true
@@ -375,6 +393,8 @@ rcgen = "0.14"
 # Paused time for the media handle sweeper's tests (`hub/media_handles_tests.rs`).
 tokio = { version = "1.52", features = ["test-util"] }
 cmux-unix-socket = { workspace = true, features = ["test-support"] }
+# Seeded-secret tests: gated clients send to a local capture server.
+aws-lc-rs.workspace = true
 # `read_timeout_or_ended`: a read timeout for a test socket whose peer can have closed first.
 cmux-tui-platform = { workspace = true, features = ["test-support"] }
 # The deterministic simulation's runtime (tests/sim.rs): hosts on one thread with simulated
@@ -391,8 +411,6 @@ cmux-fault.workspace = true
 cmux-composer-send.workspace = true
 # WireGuard's construction hash, which the hub carrier's Noise hash must equal (tests/hub_carrier.rs).
 blake2 = "0.10"
-# A Codex state database for the Codex desktop bridge's tests (`codex_desktop_tests.rs`).
-rusqlite.workspace = true
 # The test-hooks check over this crate's own sources (`src/test_hooks_tree.rs`, cmux#41350).
 cmux-source-scan = { path = "../cmux-source-scan" }
 # The crate's own sources, read by the detector of writes under the home by path

@@ -311,9 +311,31 @@ fn facts(global: &GlobalArgs, target: &str, from: Option<&str>) -> Facts {
     facts.chats = Some(chats_of(&topology));
     // `--to here` needs only the chat's machine (its title is a nicety the list may add).
     if let Ok(listed) = super::cloud_start_chat::app_machines(global) {
-        read_list(&listed, &mut facts);
+        read_list(&loaded_list(global, listed), &mut facts);
     }
     facts
+}
+
+/// `listed`, or while it says `loaded: false` for a signed-in app, the app's list read again as the
+/// Cloud start core's `list_wait` paces it (`cmux cloud start-chat` and the app's `CloudStartChat`
+/// wait the same way): an app just launched answered `cloud.list_unread` to a move asked at once
+/// (Chat move readback, run 48056119731). A read that fails keeps the last answer.
+fn loaded_list(global: &GlobalArgs, mut listed: Value) -> Value {
+    use cmux_cloud_start_core::list_wait::{ListWait, list_wait};
+    let began = Instant::now();
+    loop {
+        let loaded = listed.get("loaded").and_then(Value::as_bool) != Some(false);
+        let signed_in = listed.pointer("/account/signed_in") != Some(&Value::Bool(false));
+        match list_wait(began.elapsed(), None, loaded, signed_in) {
+            ListWait::Proceed | ListWait::Unread => return listed,
+            ListWait::Pause { pause_ms, read_after } => {
+                std::thread::sleep(Duration::from_millis(pause_ms));
+                if read_after && let Ok(now) = super::cloud_start_chat::app_machines(global) {
+                    listed = now;
+                }
+            }
+        }
+    }
 }
 
 /// The `cmux` words of an app route's action.
@@ -500,8 +522,28 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
     if let Some(why) = option {
         return Some(fail(global, &refuse("move.option_unsupported", why)));
     }
+    // The daemon places each move to Cloud as it places every other (`_acpmux/place`, `"to":
+    // "cloud"`): a hold, the fleet pause or the plan caps refuse it here, before the app moves.
+    let mut placed = Vec::with_capacity(routes.len());
+    for route in &routes {
+        let answer = broker(route);
+        if let Some(refusal) = answer.as_ref().and_then(broker_refusal) {
+            return Some(fail(global, &refusal));
+        }
+        placed.push(answer);
+    }
     let routed_ms = began.elapsed().as_millis() as u64;
-    let described: Vec<Value> = routes.iter().map(describe).collect();
+    let described: Vec<Value> = routes
+        .iter()
+        .zip(&placed)
+        .map(|(route, placed)| {
+            let mut described = describe(route);
+            if let Some(placed) = placed {
+                described.set("placement", placed.clone());
+            }
+            described
+        })
+        .collect();
     if ask.dry_run {
         let mut answer = json!({"dry_run": true, "moves": described});
         if ask.timings {
@@ -523,10 +565,10 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
         }
         let ran = super::cloud_start_chat::app_step(&route_global, &action_words(route));
         let app_ms = started.elapsed().as_millis() as u64;
-        if let Err(error) = &ran {
-            if has_not_run(error) || !still_running(error) {
-                return Some(super::wire::print_local_error(error, global.output, 1));
-            }
+        if let Err(error) = &ran
+            && (has_not_run(error) || !still_running(error))
+        {
+            return Some(super::wire::print_local_error(error, global.output, 1));
         }
         match arrive(&route_global, route) {
             Ok(()) => {}
@@ -550,6 +592,52 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
         );
     }
     Some(print(global, &answer, false))
+}
+
+/// The params of the daemon's placement of `route` when it is a move to Cloud.
+pub(super) fn broker_params(route: &Route) -> Option<Value> {
+    let Route::Cloud { machine, .. } = route else { return None };
+    Some(json!({"to": "cloud", "work": "agent", "hubHealth": false,
+                "machine": machine.id, "title": machine.title}))
+}
+
+/// The daemon's placement of a move to Cloud (acpmux `placement/move_place.rs`). `None`: not a
+/// move to Cloud, no daemon answered, or an older one that does not know the ask (no `to` in its
+/// answer); the move keeps its own pick, as before.
+fn broker(route: &Route) -> Option<Value> {
+    let params = broker_params(route)?;
+    let answer = place_request(params)?;
+    (answer.get("to").and_then(Value::as_str) == Some("cloud")).then_some(answer)
+}
+
+#[cfg(unix)]
+fn place_request(params: Value) -> Option<Value> {
+    crate::acp::configure_home();
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+    runtime.block_on(async {
+        let client = acpmux::deliver::connect().await.ok()?;
+        let asked = client.request("_acpmux/place", params);
+        // timeout: bound the local placement RPC so a missing daemon preserves the move fallback.
+        tokio::time::timeout(Duration::from_secs(10), asked).await.ok()?.ok()
+    })
+}
+
+#[cfg(not(unix))]
+fn place_request(_params: Value) -> Option<Value> {
+    None
+}
+
+/// The refusal a placement answer carries (`go: false`), with the daemon's reason.
+pub(super) fn broker_refusal(answer: &Value) -> Option<Refusal> {
+    if answer.get("go").and_then(Value::as_bool) != Some(false) {
+        return None;
+    }
+    let why = answer
+        .get("refused")
+        .or_else(|| answer.get("why"))
+        .and_then(Value::as_str)
+        .unwrap_or("the placement refused it");
+    Some(refuse("move.placement_refused", format!("the move to Cloud was not placed: {why}")))
 }
 
 /// Whether the app's answer is a move that goes on past the run's wait (the app bounds a waited

@@ -5,14 +5,15 @@ use std::time::Duration;
 
 const WAIT: Duration = Duration::from_secs(20);
 
-async fn unsent_steer_after_completion(steer_only: bool) {
+async fn codex_session(name: &str, version: &str) -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         // At normal CPU class (`cpu_class.rs`), as in the hermetic integration tests: at
         // background class a loaded fleet Mac did not end the stand-in's steer turn in 20 s.
         "harnesses": {"fake": {
-            "argv": ["/usr/bin/env", "FAKE_CODEX_STEER=1", "python3", fake],
+            "argv": ["/usr/bin/env", "FAKE_CODEX_STEER=1", format!("FAKE_AGENT_NAME={name}"),
+                     format!("FAKE_AGENT_VERSION={version}"), "python3", fake],
             "env": {"ACPMUX_SESSION_CPU_CLASS": "normal"},
         }},
         "defaultHarness": "fake",
@@ -25,6 +26,11 @@ async fn unsent_steer_after_completion(steer_only: bool) {
         .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
         .await
         .unwrap();
+    (hub, session)
+}
+
+async fn unsent_steer_after_completion(steer_only: bool) {
+    let (hub, session) = codex_session("fake", "0").await;
     let mut events = hub.subscribe();
     let running = {
         let (hub, session) = (hub.clone(), session.clone());
@@ -106,4 +112,184 @@ async fn an_unsent_steer_gets_its_own_turn_after_another_steer_finishes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_unsent_steer_only_refuses_the_completed_turns_answer() {
     unsent_steer_after_completion(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn extension_agents_never_get_a_second_prompt_or_own_the_idle_fallback() {
+    for (name, version) in [
+        ("OpenCode", "2.4.3"),
+        ("@agentclientprotocol/codex-acp", "1.10.0"),
+        ("@agentclientprotocol/codex-acp", "2.4.0"),
+    ] {
+        let (hub, session) = codex_session(name, version).await;
+        let mut events = hub.subscribe();
+        let blocks = |text: &str| vec![json!({"type": "text", "text": text})];
+        let running = {
+            let (hub, session) = (hub.clone(), session.clone());
+            tokio::spawn(async move {
+                hub.prompt(&session, blocks("external codex"), "test", false).await
+            })
+        };
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let event = events.recv().await.unwrap();
+                if event.record.msg["params"]["update"]["content"]["text"] == "turn: external codex"
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let original = session.turn().unwrap().turn_id;
+        for text in ["adjust", "too late"] {
+            let opts = PromptOptions { steer_only: true, ..Default::default() };
+            let result = tokio::time::timeout(
+                WAIT,
+                hub.prompt_with(&session, blocks(text), "test", true, opts),
+            )
+            .await
+            .unwrap();
+            if version == "1.10.0" {
+                assert!(result.unwrap_err().message.starts_with("steer.unavailable"));
+            } else if text == "adjust" {
+                assert_eq!(result.unwrap()["stopReason"], "steered");
+            } else {
+                assert!(
+                    result.unwrap_err().message.starts_with(crate::claude_stdio::STEER_NO_TURN)
+                );
+            }
+            assert_eq!(session.turn().unwrap().turn_id, original);
+        }
+        let legacy = version == "1.10.0";
+        if legacy {
+            hub.cancel(&session).await.unwrap();
+        } else {
+            // The first turn ends just before promptRequired. The fallback owns a fresh turn.
+            let answer = tokio::time::timeout(
+                WAIT,
+                hub.prompt(&session, blocks("ordinary follow-up"), "test", true),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(answer["stopReason"], "end_turn");
+            assert_ne!(answer["_meta"]["acpmux"]["turnId"], original);
+        }
+        let end = tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
+        assert_eq!(end["stopReason"], if legacy { "cancelled" } else { "end_turn" });
+        let records = hub.events(&session.id, 0, 100_000).unwrap();
+        let writes =
+            |kind: &str| records.iter().filter(|r| r.dir == "out" && r.kind == kind).count();
+        assert_eq!(writes("session/prompt"), if legacy { 1 } else { 2 });
+        assert_eq!(writes("_session/steering"), if legacy { 0 } else { 3 });
+    }
+}
+
+#[tokio::test]
+async fn antigravity_stop_after_handoff_survives_the_newer_request_being_dropped() {
+    let (_hub, session) = codex_session("fake", "0").await;
+    let earlier = HandoffSlot::new(&session, "turn");
+    earlier.enter(false);
+    let newer = HandoffSlot::new(&session, "turn");
+    newer.enter(true);
+    assert!(matches!(
+        earlier.finish(&Ok(json!({"stopReason":"end_turn"}))),
+        HandoffOutcome::WaitForNewer
+    ));
+    let stopped = super::super::cancel::forced_answer(false);
+    session.steer_end.send_replace(Some(("turn".to_owned(), stopped.clone())));
+    // The newer request sees the Stop first, and drops while the earlier waiter is asleep.
+    drop(newer);
+    assert_eq!(*session.steer_end.borrow(), Some(("turn".to_owned(), stopped)));
+}
+
+#[tokio::test]
+async fn antigravity_stale_handoff_cannot_overwrite_a_later_turns_stop() {
+    let (_hub, session) = codex_session("fake", "0").await;
+    let old = HandoffSlot::new(&session, "old");
+    old.enter(false);
+    let next = HandoffSlot::new(&session, "next");
+    next.enter(false);
+    let stopped = super::super::cancel::forced_answer(false);
+    session.steer_end.send_replace(Some(("next".to_owned(), stopped.clone())));
+    old.publish(json!({"stopReason":"end_turn"}));
+    assert_eq!(*session.steer_end.borrow(), Some(("next".to_owned(), stopped)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn external_codex_refusal_after_stop_does_not_start_a_fallback_turn() {
+    let (hub, session) = codex_session("@agentclientprotocol/codex-acp", "2.4.0").await;
+    let mut events = hub.subscribe();
+    let send = |text: &'static str, steer: bool| {
+        let (hub, session) = (hub.clone(), session.clone());
+        tokio::spawn(async move {
+            hub.prompt(&session, vec![json!({"type":"text","text": text})], "test", steer).await
+        })
+    };
+    let running = send("external codex", false);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.record.msg["params"]["update"]["content"]["text"] == "turn: external codex" {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let correction = send("reject after stop", true);
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.record.msg["params"]["update"]["content"]["text"] == "waiting for stop" {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    hub.cancel(&session).await.unwrap();
+    let corrected = tokio::time::timeout(WAIT, correction).await.unwrap().unwrap();
+    let original = tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
+    assert_eq!(original["stopReason"], "cancelled");
+    let records = hub.events(&session.id, 0, 100_000).unwrap();
+    assert_eq!(records.iter().filter(|r| r.kind == "turn_started").count(), 1);
+    assert!(records.iter().any(|r| r.kind == "steer_withdrawn"));
+    assert!(corrected.is_err() || corrected.unwrap()["stopReason"] == "cancelled");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn opencode_acknowledging_after_prompt_completion_does_not_confirm_consumption() {
+    let (hub, session) = codex_session("OpenCode", "2.4.3").await;
+    let mut events = hub.subscribe();
+    let prompt = |text: &str| vec![json!({"type":"text", "text": text})];
+    let running = {
+        let (hub, session) = (hub.clone(), session.clone());
+        tokio::spawn(
+            async move { hub.prompt(&session, prompt("external codex"), "test", false).await },
+        )
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.record.msg["params"]["update"]["content"]["text"] == "turn: external codex" {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let opts = PromptOptions { steer_only: true, ..Default::default() };
+    let got = tokio::time::timeout(
+        WAIT,
+        hub.prompt_with(&session, prompt("late injection"), "test", true, opts),
+    )
+    .await
+    .unwrap();
+    assert!(got.unwrap_err().message.starts_with("steer.receipt_unknown"));
+    tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
+    let records = hub.events(&session.id, 0, 1_000_000).unwrap();
+    assert!(!records.iter().any(|e| matches!(e.kind.as_str(), "steer_read" | "queued")));
+    assert_eq!(records.iter().filter(|e| e.dir == "out" && e.kind == "session/prompt").count(), 1);
 }

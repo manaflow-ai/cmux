@@ -26,6 +26,36 @@ fn cut_turn(delays: Option<Vec<u64>>, done: usize) -> (std::path::PathBuf, Arc<H
     (root, hub, session)
 }
 
+#[tokio::test]
+async fn only_the_chief_owns_restart_recovery_for_its_turns() {
+    for (home, role, expired, cut, expect_resume) in [
+        (true, "turn", false, Cut::Restart, false),
+        (true, "turn", false, Cut::Move, true),
+        (true, "turn", true, Cut::Restart, true),
+        (true, "compactor", false, Cut::Restart, true),
+        (false, "turn", false, Cut::Restart, true),
+    ] {
+        let (root, hub, session) = cut_turn(None, 0);
+        session.edit_meta_for_test(|meta| {
+            let tag = |text: &str| crate::store::Tag {
+                value: text.into(),
+                expires_at: expired.then_some(1),
+            };
+            if home {
+                meta.tags.insert("cmux.chief".into(), tag("home"));
+            }
+            meta.tags.insert("cmux.chief.role".into(), tag(role));
+        });
+        let next = hub.log_continuation(&session, "t1", cut);
+        let scheduled =
+            hub.events("c1", 0, 1000).unwrap().iter().any(|e| e.kind == "auto_resume_scheduled");
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(next.is_some(), expect_resume, "{home} {role} {expired}");
+        assert_eq!(scheduled, expect_resume);
+    }
+}
+
 /// Why the chat logged `auto_resume_exhausted`, if it did.
 fn exhausted(hub: &Hub) -> Vec<Value> {
     hub.events("c1", 0, 10_000)
@@ -784,4 +814,51 @@ fn replayed_terminal_tool_update_closes_the_call() {
     let (tools, omitted) = unfinished_tools(&records);
     assert!(tools.is_empty());
     assert_eq!(omitted, ToolOmission::None);
+}
+
+/// A restart's continuation of a Local turn keeps who sent it (`phone_sender.rs`): the phone
+/// served as the app its turn or a steer into it names, so the continuation runs as the app only
+/// while that phone's Full access holds; the Mac app's own turn stays the Mac app's. A phone
+/// removed since the record that named it, though paired again under its name, is not its sender.
+#[tokio::test]
+async fn a_restart_continuation_keeps_the_phone_that_sent_the_cut_turn() {
+    let cases = [
+        ("phone", json!("phone-iphone"), None, false),
+        ("mac", Value::Null, None, false),
+        ("steered", Value::Null, Some(json!("phone-iphone")), false),
+        ("repaired", json!("phone-iphone"), None, true),
+    ];
+    for (tag, device, steer, repaired) in cases {
+        let (root, hub, session) = cut_turn(Some(vec![10_000]), 0);
+        let (phone, _) = hub.pairing.issue_phone("phone-iphone").unwrap();
+        let started = json!({"turnId": "t2", "promptId": "p2", "control": "local",
+            "trustGate": false, "device": device});
+        hub.append(&session, "mux", "turn_started", started);
+        hub.append(&session, "in", "user_message", json!({"turnId": "t2", "text": "do it"}));
+        if let Some(phone) = steer {
+            let steered = json!({"turnId": "t2", "text": "and this", "steer": true,
+                "phoneAsApp": phone});
+            hub.append(&session, "in", "user_message", steered);
+        }
+        if repaired {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            hub.pairing.revoke(&phone.id).unwrap();
+            drop(hub.pairing.issue_phone("phone-iphone").unwrap());
+        }
+        let id = hub.log_restart_continuation(&session, "t2").expect(tag);
+        let events = hub.events("c1", 0, 10_000).unwrap();
+        let queued = events.iter().find(|e| e.kind == "queued" && e.msg["promptId"] == id);
+        let queued = queued.unwrap_or_else(|| panic!("{tag}: {events:?}"));
+        // As a restart reads the continuation back.
+        let sender = hub.restored_phone(&queued.msg, Control::Local, queued.at);
+        let ended = hub.phone_as_app_ended(Control::Local, sender.as_deref()).is_some();
+        let msg = &queued.msg;
+        match tag {
+            "mac" => assert_eq!((sender, ended), (None, false), "{tag}: {msg}"),
+            "repaired" => assert!(ended, "{tag}: the phone paired again sent it: {msg}"),
+            _ => assert_eq!((sender, ended), (Some(phone.id), false), "{tag}: {msg}"),
+        }
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

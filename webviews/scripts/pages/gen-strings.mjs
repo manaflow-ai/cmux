@@ -15,6 +15,9 @@
 //   node scripts/pages/gen-strings.mjs --if-stale     # only pages whose inputs are newer (test preload)
 //   node scripts/pages/gen-strings.mjs --check        # fail when a written table differs
 //   node scripts/pages/gen-strings.mjs settings       # only the named pages
+// What it reads outside webviews/, which the web bundle key hashes and the publish job checks out
+// (scripts/cmux-next/web-bundle-key.py build_generators):
+// web-bundle-inputs: schemas/settings :(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -214,7 +217,7 @@ export const PAGES = {
       // Settings > Accounts' device sign-in and account list (logins done right).
       { file: "webviews/src/pages/shared/signIn/Localizable.xcstrings" },
       {
-        // Connect Claude's one click and its progress line, the chat's connect card's own words.
+        // Share the chat connect card with Settings.
         file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
         keys: (all) => all.filter((key) => key.startsWith("connect.")),
       },
@@ -510,6 +513,25 @@ export const PAGES = {
               key.startsWith("inferenceConsent.") ||
               key.startsWith("cloudIncluded.settings.") ||
               CONNECT_CARD_KEYS.includes(key),
+          ),
+      },
+    ],
+  },
+  // The Cmd+Shift+P Cloud pricing sheet (cmux-page://cmux.cloud-pricing/) shares CloudPricingCards
+  // with the agent chat pane and reads the same pricing keys from acpmux/Localizable.xcstrings.d.
+  "cloud-pricing": {
+    out: "webviews/src/pages/cloud-pricing/generated/strings.json",
+    catalogs: [
+      {
+        file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d",
+        keys: (all) =>
+          all.filter(
+            (key) =>
+              key.startsWith("pricing.") ||
+              key.startsWith("cloudStart.pricing.") ||
+              key === "cloudStart.plans.title" ||
+              key === "cloudStart.plans.subscribeFailed" ||
+              key === "image.close",
           ),
       },
     ],

@@ -213,3 +213,18 @@ fn ready_pair_uses_the_latest_shared_activity_deadline() {
         100,
     ));
 }
+
+/// A circuit whose tickets a homed slot object minted reports its lease to that object, not to the
+/// slot's first object, which holds no lease (`crate::placement`).
+#[test]
+fn an_unjoined_lease_goes_back_to_the_slot_object_that_holds_it() {
+    let circuit = CircuitId(format!("{:064x}", 7));
+    let mut closing = joined("slot", &circuit);
+    closing.home = Some("wnam".into());
+    assert_eq!(
+        unjoined_lease_to_release(&closing, false),
+        Some(("slot@wnam".into(), circuit.clone()))
+    );
+    closing.home = None;
+    assert_eq!(unjoined_lease_to_release(&closing, false), Some(("slot".into(), circuit)));
+}

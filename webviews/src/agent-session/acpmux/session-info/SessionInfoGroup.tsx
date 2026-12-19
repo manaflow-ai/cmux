@@ -17,7 +17,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MOTION_EASE_OUT, MOTION_MS } from "../../../motion/scale.generated";
 import { isAgentMotionOff } from "../../shared/motion";
-import { DragReorderHaptics } from "../../../ui/dragReorderHaptics";
 import { watchPress } from "../../../ui/pressRelease";
 import { useT } from "../i18n";
 import { useFoldMotion } from "./foldMotion";
@@ -37,8 +36,6 @@ type Drag = {
   scroller: HTMLElement | null;
   /// The order when the drag began, for Escape.
   before: SessionInfoSectionId[];
-  /// The trackpad tick each time the sections slide aside for a new place (ui/dragReorderHaptics.ts).
-  haptics: DragReorderHaptics<number>;
 };
 
 function motionOn(): boolean {
@@ -250,7 +247,6 @@ export function SessionInfoSectionList({
       });
       const gap = Number.parseFloat(getComputedStyle(root).rowGap) || 0;
       const at = heldPlace(boxes, order.indexOf(held.id), held.grabTop + (held.y - held.startY) + scrolled, gap);
-      held.haptics.update(at);
       const next = moveTo(
         order.filter((id) => id !== held.id),
         held.id,
@@ -304,9 +300,7 @@ export function SessionInfoSectionList({
         startScroll: scroller?.scrollTop ?? 0,
         scroller,
         before: shown,
-        haptics: new DragReorderHaptics<number>(),
       };
-      drag.current.haptics.update(shown.indexOf(id)); // the lift's own place: quiet
       setDraft(shown);
       setDragging(id);
     },

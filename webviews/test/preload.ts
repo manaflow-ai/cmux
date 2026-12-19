@@ -5,6 +5,15 @@
 // test/preload-outside-bun-test.test.ts runs this file as a plain script and fails on any such hook.
 const underBunTest = process.env.NODE_ENV === "test";
 
+// githubRefsStore.ts imports its wasm from src/githubRefs.wasm.ts, build output ignored by git (RFD 0048):
+// built here when the crate changed (a hash of a few files when it did not).
+{
+  const { spawnSync } = await import("node:child_process");
+  const script = new URL("../scripts/gen-github-refs-wasm.mjs", import.meta.url).pathname;
+  const built = spawnSync(process.execPath, [script], { stdio: "inherit" });
+  if (built.status !== 0) throw new Error("gen-github-refs-wasm failed: the GitHub reference store has no wasm");
+}
+
 // A browser stamps each animation frame on the clock `performance.now()` reads. jsdom's
 // `requestAnimationFrame` (pretendToBeVisual) stamps it from the jsdom window's creation instead, so
 // a page that compares a frame's time with the global `performance.now()` (scrollMotion.ts's
@@ -176,6 +185,12 @@ if (!("Element" in scope)) {
   if (underBunTest) {
     const { installPerfBudgetGate } = await import("./support/perfBudgetGate");
     installPerfBudgetGate([chromium, webkit, firefox]);
+  }
+  // Under scripts/ci/run-webviews-tests.sh: a warm Chromium and Vite dev server lent by the run, in place of
+  // each file's own (support/sharedServers.ts says which launches and servers, and why).
+  if (underBunTest) {
+    const { installSharedServers } = await import("./support/sharedServers");
+    await installSharedServers(chromium as unknown as Parameters<typeof installSharedServers>[0]);
   }
 }
 

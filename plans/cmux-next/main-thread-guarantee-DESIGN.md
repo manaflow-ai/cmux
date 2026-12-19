@@ -73,9 +73,12 @@ lexical scope tracker (`main_actor_lines` in `check-main-actor-work.py`), and re
    can wait on a prompt), `SecTrustEvaluate*` (can fetch revocation over the network), Accessibility IPC
    (`AXUIElement*`: waits up to 6 s on an app that does not answer), `CGWindowList*` (window-server IPC),
    DNS (`getaddrinfo`), `waitpid`, `fsync`, SQLite statements, and synchronous file writes and file-system
-   changes through `FileManager`. A reviewed exception needs `// main-actor-ok(NSView): <what it does>`,
+   changes through `FileManager`. A reviewed exception is a row in
+   `scripts/cmux-next/main-actor-exemptions.toml` (RFD 0226 piece 3, owned in CODEOWNERS like Chrome's
+   `thread_restrictions.h` friend list): `file`, `site` (a piece of the code line), `reason`, `bound`, and `ui_type`
    naming the AppKit or Core Animation type it touches (Lawrence, 2026-11-27: "The comment should have to name the UI
-   type it touches, not how small the data is"). A bare `main-actor-ok:` is itself a hit, ratcheted down to none.
+   type it touches, not how small the data is"). A row without a `ui_type` is itself a hit, ratcheted down to none;
+   an inline `// main-actor-ok:` comment fails, and so does a row whose site no longer matches its line.
 3. **`guardrails.py` (pre-push only, under Lawrence's 2026-10-23 rule, since lifted): the diff gate.** Refuses new raw
    blocking primitives and new main-thread seam calls in the lines a push adds.
 
@@ -196,4 +199,4 @@ zero-tolerance list.
    closes layer 1 a, and is the closest thing to a static proof of P1 the toolchain allows.
 3. **All raw calls through seams** (`threading-model.md` slice (c)), so layer 2 sees every blocking call.
 4. **A stall gate on the fleet's end-to-end runs**: each run ends by reading `debug.hangs` and fails on a stall
-   over 100 ms that is not on a reviewed list. That needs Lawrence's OK, since it is a CI gate.
+   over 100 ms that is not on a reviewed list. It lands as its own PR, since it is a CI gate.

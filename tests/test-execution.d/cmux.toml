@@ -6,6 +6,11 @@ path = "tests/test_cmux_binaries_prune.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_browser_repl_guide.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_browser_repl_guide.py"
+
+[[test]]
 path = "tests/test_cmux_browser_skill.py"
 lane = "linux-guard"
 
@@ -23,6 +28,16 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_code_mode_packed.py"
 
 [[test]]
+path = "tests/test_cmux_dev_manifest.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_dev_manifest.py"
+
+[[test]]
+path = "tests/test_cmux_diagnostics_skill.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_diagnostics_skill.py"
+
+[[test]]
 path = "tests/test_cmux_duress_workflow.py"
 lane = "linux-guard"
 
@@ -38,6 +53,11 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that 
 [[test]]
 path = "tests/test_cmux_machine_channel_lane.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_machine_channel_mac_app_dev.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_machine_channel_mac_app_dev.py"
 
 [[test]]
 path = "tests/test_cmux_machine_channel_no_run_cancel.py"
@@ -62,9 +82,13 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). arch-layers.py is a report for the refactor lane, not a gate; run python3 tests/test_cmux_next_arch_layers.py yourself after changing it or architecture-layers.json (under 1 s, no build)."
 
 [[test]]
-path = "tests/test_cmux_next_autofix_cli_requests.py"
+path = "tests/test_cmux_next_at_land.py"
 lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_autofix_cli_requests.py"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_at_land.py"
+
+[[test]]
+path = "tests/test_cmux_next_autofix_cli_requests.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_base_autofix_finishes.py"
@@ -104,6 +128,10 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18); run python3 
 path = "tests/test_cmux_next_compile_trailer.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). The compile trailer rule runs only in the local pre-push hook; run python3 -I tests/test_cmux_next_compile_trailer.py yourself (about 25 s, git and loopback HTTP only, no build)."
+
+[[test]]
+path = "tests/test_cmux_next_daemon_test_products.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_deferred_terminate.py"
@@ -250,8 +278,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_instant_bench_warm_arm.py"
-lane = "manual"
-reason = "Unit test of a fleet bench's arm logic (no app): its owner runs it with python3 -I before a change to instant-new-surfaces-bench.py; no CI job runs it (kept manual under the 2026-10-23 no-new-CI rule, since lifted)."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_ios_test_notes_retry.py"
@@ -274,6 +301,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_cmux_next_media_base_build_keeps_afters.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_media_clip_clock_cap.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_media_clip_clock_cap.py"
 
 [[test]]
 path = "tests/test_cmux_next_media_defer_keeps_clips.py"
@@ -319,8 +351,7 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks scrip
 
 [[test]]
 path = "tests/test_cmux_next_perf_gate_summary.py"
-lane = "manual"
-reason = "Run the portable summary regression locally (kept manual under the 2026-10-23 no-new-CI rule, since lifted)."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_perf_gate_unlit.py"
@@ -364,6 +395,10 @@ path = "tests/test_cmux_next_pr_merge_tree.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_pr_swift_suites.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_prepush_gate.py"
 lane = "linux-guard"
 
@@ -379,10 +414,14 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). It pushes a 
 [[test]]
 path = "tests/test_cmux_next_push_roots_on_nightly_jit.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_cmux_next_push_roots_on_nightly_jit.py yourself after changing the workflow or script it reads."
+reason = "Fails at feat-cmux-next e1eab711ea78 (a macOS run; Linux not tried). Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_cmux_next_push_roots_on_nightly_jit.py"
 
 [[test]]
 path = "tests/test_cmux_next_reel.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_reel_clip_count.py"
 lane = "linux-guard"
 
 [[test]]
@@ -401,6 +440,10 @@ lane = "linux-guard"
 path = "tests/test_cmux_next_route_replay.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_next_route_replay.py"
+
+[[test]]
+path = "tests/test_cmux_next_safe_storage_keys.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_same_tree_failed.py"
@@ -509,20 +552,20 @@ path = "tests/test_cmux_tui_daemon_tests_gate.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_darwin_only_variant.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_dispatch_points_channel.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_election_budget.py"
 lane = "manual"
-reason = "Run by hand: python3 tests/test_cmux_tui_election_budget.py. It stayed manual under the 2026-10-23 no-new-CI rule (since lifted), and it asserts wall-clock bounds of tree-preflight's fallback owner election, so run it on an idle machine."
+reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_cmux_tui_election_budget.py"
 
 [[test]]
 path = "tests/test_cmux_tui_fallback_lost_leg.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_tui_linux_cross_clears.py"
 lane = "linux-guard"
 
 [[test]]
@@ -531,8 +574,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_feat_run_to_completion.py"
-lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_cmux_tui_feat_run_to_completion.py yourself after changing tree-preflight's concurrency group, the coalesce calls, base-coalesce.yml's queue_dispatch or next-feat-build."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_headless_debug_workflow.py"
@@ -540,6 +582,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_lane_daemon_tests.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_tui_linux_cross_clears.py"
 lane = "linux-guard"
 
 [[test]]
@@ -595,7 +641,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_cmux_tui_superseded_gate.py"
 lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_cmux_tui_superseded_gate.py yourself after changing the workflow steps it reads."
+reason = "Fails at feat-cmux-next e1eab711ea78 (a macOS run; Linux not tried). Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_cmux_tui_superseded_gate.py"
 
 [[test]]
 path = "tests/test_cmux_tui_superseded_push.py"
@@ -615,6 +661,14 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_tree_key_verb.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_tui_tree_loop_completion_gate.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_tui_tree_loop_waits_out_limit.py"
 lane = "linux-guard"
 
 [[test]]

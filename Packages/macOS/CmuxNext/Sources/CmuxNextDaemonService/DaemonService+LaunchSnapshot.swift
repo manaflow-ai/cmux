@@ -1,7 +1,9 @@
+import CmuxNextAgentPane
 import CmuxNextApps
 import CmuxNextCompat
 public import CmuxNextControl
 public import CmuxNextDaemon
+import CmuxNextFirstPartyPages
 public import Foundation
 import os
 
@@ -80,7 +82,7 @@ extension DaemonService {
     public nonisolated static func prestart(launch: LaunchIdentity, terminalEnvironment: [String: String],
                                      terminalEnvironmentProvider: @escaping @Sendable () async -> [String: String],
                                      resolvesShellIntegration: Bool = false,
-                                     echoesPlacementShift: Bool = false) -> Task<DaemonPrestart?, Never> {
+                                     echoesPlacementShift: Bool = false, secondCopy: Bool = false) -> Task<DaemonPrestart?, Never> {
         DevBuildReaper.current()?.start()
         // task-owner: AppDelegate.finishLaunching awaits this task and forwards cancellation from cloudBootstrap.
         return Task.detached(priority: .userInitiated) {
@@ -91,13 +93,17 @@ extension DaemonService {
             let health = DaemonHealthSink()
             guard let launcher = try? DaemonLauncher.forApp(build: launch.build,
                                                     terminalEnvironment: terminalEnvironment,
-                                                    daemonEnvironment: firstPartyAppsEnvironment,
-                                                    webSocketPageOrigins: pageOrigins, health: health), !Task.isCancelled else { return nil }
+                                                    daemonEnvironment: daemonEnvironment(build: launch.build),
+                                                    webSocketPageOrigins: pageOrigins, health: health, secondCopy: secondCopy), !Task.isCancelled else { return nil }
             return DaemonPrestart(launcher: launcher, configuration: launcher.handingOffIncompatibleOwners(localConfiguration(
                 terminalEnvironment: terminalEnvironmentProvider, resolvesShellIntegration: resolvesShellIntegration,
                 installKey: launcher.configuration.installKey, echoesPlacementShift: echoesPlacementShift,
                 requestLatency: newRequestLatency(), slowRequestLog: SlowRequestLog(), health: health)))
         }
+    }
+
+    nonisolated static func daemonEnvironment(build: BuildIdentity) -> [String: String] {
+        firstPartyAppsEnvironment.merging(AcpmuxEnvironment.daemonRouteEnvironment(build: build)) { _, route in route }
     }
 
     /// What the local daemon's supervisor needs from this app at launch: the

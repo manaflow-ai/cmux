@@ -17,6 +17,7 @@ fn circuit_attachment_round_trips_for_hibernation() {
         expires_at: 1_000,
         idle_deadline_ms: 2_000,
         outbound: OutboundQueue::default(),
+        home: Some("wnam".into()),
     };
 
     let encoded = serde_json::to_vec(&attachment).unwrap();

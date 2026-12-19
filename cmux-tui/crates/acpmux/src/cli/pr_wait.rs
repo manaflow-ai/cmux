@@ -235,7 +235,7 @@ fn now_s() -> u64 {
 pub(crate) struct Ctx {
     pub dir: PathBuf,
     pub gh: std::ffi::OsString,
-    /// The land queue's client (`glaeda-gh`), or None to never look for a land row.
+    /// The land queue's client (`cmux-gh`), or None to never look for a land row.
     pub land: Option<std::ffi::OsString>,
 }
 
@@ -495,7 +495,7 @@ fn wait_blocking(ctx: &Ctx, args: &PrWaitArgs, json_out: bool) -> Result<()> {
             match judge(answer, until, args.sha.as_deref(), shared.at.saturating_sub(started)) {
                 Some(Outcome::Done { code: 0, summary, structured }) => {
                     if json_out {
-                        crate::cli::output::print_json(&structured);
+                        crate::output::print_json(&structured);
                     } else {
                         println!("{summary}");
                     }
@@ -586,7 +586,8 @@ fn wait_blocking(ctx: &Ctx, args: &PrWaitArgs, json_out: bool) -> Result<()> {
 
 pub async fn run(args: PrWaitArgs, json_out: bool) -> Result<()> {
     tokio::task::spawn_blocking(move || {
-        let land = std::env::var_os("ACPMUX_PR_WAIT_LAND").unwrap_or_else(|| "glaeda-gh".into());
+        let land = std::env::var_os("ACPMUX_PR_WAIT_LAND")
+            .unwrap_or_else(|| crate::rearm::wait_client().into());
         let land = (!land.is_empty()).then_some(land);
         wait_blocking(&Ctx { dir: state_dir()?, gh: "gh".into(), land }, &args, json_out)
     })

@@ -88,6 +88,10 @@ extension AgentPaneRequest {
             self = AgentPaneCloudRepositoryRequest(method: method, params: params).map(Self.cloudRepository) ?? .unsupported(method)
             return
         }
+        if AgentPaneCloudHybridKeepCountRequest.methods.contains(method) {
+            self = AgentPaneCloudHybridKeepCountRequest(method: method, params: params).map(Self.cloudHybridKeepCount) ?? .unsupported(method)
+            return
+        }
         if AgentPaneGitHubRequest.methods.contains(method) {
             self = AgentPaneGitHubRequest(method: method, params: params).map(Self.gitHub) ?? .unsupported(method)
             return
@@ -102,7 +106,7 @@ extension AgentPaneRequest {
              "newTab.context", "newTab.cloudPick", "newTab.warm", "newTab.setTemplate", "tab.jump", "project.browse",
              "sandbox.state", "cloud.signInCancel", "cloud.signIn", "sandbox.run", "workspace.chooseFolder",
              "chat.folder.choose", "machine.share.self", "chat.attach.choose", "chat.attach.external", "workspace.useFolder",
-             "project.list", "agent.avatar", "agent.avatar.set", "agent.avatar.remove", "agent.mini", "agent.mini.show",
+             "project.list", "agent.avatar", "agent.avatar.set", "agent.avatar.remove",
              "chief.face", "project.icon", "chats.open", "chats.openInTerminal", "chats.watch", "chats.resume", "app.action",
              "pane.moveToMachine", "pane.tabState", "pane.tabRowTools", "pane.toast", "pane.copyText", "customizations.menu",
              "pane.tabRowTools.openMenu", "chat.btw.inline", "chat.sideChat", "chat.offer.open", "cloud.preview.open",
@@ -212,7 +216,7 @@ extension AgentPaneRequest {
                                             keep: params?["keep"] as? Bool == true,
                                             profile: kind == .browser ? AgentPaneOpenTabProfile(params: params) : nil,
                                             inPlace: params?["inPlace"] as? Bool == true, picked: params?["pick"] as? Bool == true,
-                                            beside: kind == .browser && params?["beside"] as? Bool == true)
+                                            beside: AgentPaneOpenTab.opensBeside(kind, params: params))
                 // A machine that does not parse is refused, never opened as a tab of this Mac's localhost.
                 if kind == .browser, params?["machine"] != nil {
                     guard let machine = AgentPaneOpenTabMachine(params: params) else { self = .unsupported(method); return }
@@ -282,6 +286,11 @@ extension AgentPaneRequest {
                 var pick = AgentPaneRememberedPick(agent: "")
                 pick.dismissesHarnessHint = true
                 self = .rememberNewTab(pick)
+            } else if params?["postOnboardingAgents"] as? String == "dismissed" {
+                // Post-onboarding one-time agent list consumed or dismissed on New Tab.
+                var pick = AgentPaneRememberedPick(agent: "")
+                pick.dismissesPostOnboardingAgents = true
+                self = .rememberNewTab(pick)
             } else {
                 self = .unsupported(method)
             }
@@ -327,6 +336,7 @@ extension AgentPaneRequest {
                 self = .unsupported(method)
             }
         case "cloud.inference.consent": self = AgentPaneInferenceConsent(params: params).map(Self.cloudInferenceConsent) ?? .unsupported(method)
+        case "cloud.limit.ask": self = AgentPaneCloudLimitAsk(params: params).map(Self.cloudLimitAsk) ?? .unsupported(method)
         case "share.op":
             // As `action.run`: a `session` that is there must be a usable id, never dropped.
             let session = params?["session"].map { $0 as? String }
@@ -358,6 +368,7 @@ extension AgentPaneRequest {
         case "attachment.sourceIcon":
             if let bundleId = params?["bundleId"] as? String, AttachmentSource.isBundleId(bundleId) { self = .attachmentSourceIcon(bundleId) }
             else { self = .unsupported(method) }
+        case "pane.tabRowTools.popupClosed": self = AgentPaneTabRowPopups.request(params) ?? .unsupported(method)
         case "harness.symbol":
             if let name = params?["name"] as? String, HarnessSymbolImages.isSymbolName(name) { self = .harnessSymbol(name) }
             else { self = .unsupported(method) }
@@ -451,6 +462,8 @@ extension AgentPaneRequest {
             } else {
                 self = .unsupported(method)
             }
+        case AgentPaneRenderActionRequest.runCommandMethod, AgentPaneRenderActionRequest.openUrlMethod:
+            self = AgentPaneRenderActionRequest(method: method, params: params).map(AgentPaneRequest.renderAction) ?? .unsupported(method)
         case "browser.open":
             if let text = params?["url"] as? String, text.count <= Self.maximumOpenTabText,
                let url = URL(string: text), url.isAgentPanePreview {

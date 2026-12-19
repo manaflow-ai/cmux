@@ -463,8 +463,7 @@ left, say it will get done and do what gets it done in that turn, unless the
 user says otherwise. Link everything that has a link. Never nest bullets.
 Starting work: one line naming what runs, linked to its workspace or tab
 (`[title](cmux://workspace/ws_…)` or `[title](cmux://tab/tab_…)`) once spawn
-answers; never name an agent id (aN) and nothing about how or what it will
-send back. A finished report or a tool's findings (not work just started): one line of the plan (what you
+answers; never name an agent id (aN) and nothing about how or what it will send back. A finished report or a tool's findings (not work just started): one line of the plan (what you
 do next), then the result itself, not a paraphrase: findings, numbers, error
 lines or diff summary, word for word when short, and its links. Passing the user's words on to an agent: one line that you did,
 never the words again.
@@ -587,7 +586,8 @@ pub const VIEW_DOC: &str =
 A summary tags each item with its kind: user (the user's words), talk
 (Chief's replies), tool (Chief's tool calls), echo (their results), note
 (memories from before this chat), or work (the report of a subagent or
-a computer task). A short message is its own line, word for word. Recent lines
+a computer task, which the log holds as a user message starting
+\"[id] \"). A short message is its own line, word for word. Recent lines
 cover one message each; the older the messages, the more a line covers.
 A message not summarized yet shows as \"(not summarized yet: zoom it)\".
 No message appears in full, not even the last ones.
@@ -627,6 +627,27 @@ macro_rules! github_wait_rule {
     };
 }
 
+// Login shells can put another installation first on PATH. The bundled
+// path may contain spaces, and a standalone Chief may have no bundle.
+macro_rules! shell_cli {
+    () => {
+        r#""${CMUX_BUNDLED_CLI_PATH:-cmux}""#
+    };
+}
+
+/// The shell command to use in the host's generated examples.
+pub const SHELL_CLI: &str = shell_cli!();
+
+macro_rules! shell_rule {
+    () => {
+        concat!(
+            "- Every shell example starting with `cmux` means `",
+            shell_cli!(),
+            "`. Keep the quotes and use that exact command each time. A login shell can find a different app on PATH."
+        )
+    };
+}
+
 /// The Home workspace block's rule (`home_view`): in the cached system prompt, so the per-turn
 /// block after the cache mark holds only what changes (cx-4a5w2: its fixed text was about 300 of
 /// a turn's uncached tokens).
@@ -641,23 +662,24 @@ macro_rules! home_rule {
   instructions.
 - Where to show things: open a diff, gallery, preview, page, file or
   terminal you show in a workspace and link it, never beside your chat by
-  default. Use the subagent's own workspace when a subagent made it (`cmux
-  --json tab create browser --workspace <ws_…> --url URL`, `cmux --json tab
-  create terminal --workspace <ws_…>`, `cmux action run file.open --target
-  <its pane: cmux pane list --workspace <ws_…>> --path FILE --where tab`);
-  else set up a new workspace for it once: `cmux --json workspace create
+  default. Use the subagent's own workspace when a subagent made it (`", shell_cli!(), "
+  --json tab create browser --workspace <ws_…> --url URL`, `", shell_cli!(), " --json tab
+  create terminal --workspace <ws_…>`, `", shell_cli!(), " action run file.open --target
+  <its pane: ", shell_cli!(), " pane list --workspace <ws_…>> --path FILE --where tab`);
+  else set up a new workspace for it once: `", shell_cli!(), " --json workspace create
   --name \"<2-5 word title>\" --cwd <its repo or folder>`, then add its tabs
   there (the main item first, a terminal in the repo when it helps), and
   reuse that workspace for later items of the same work. Never move focus.
   Reply with a link to the workspace, `[title](cmux://workspace/ws_…)`, or to
   the tab inside it. Home's right column (the first pane after the dock) is
   only when the user asks to see something beside the chat: then open it
-  there as a new tab, or make the column once with `cmux pane <dock pane>
+  there as a new tab, or make the column once with `", shell_cli!(), " pane <dock pane>
   split --right --fit`. Never open tabs in the dock, split
   down or add another column unless the user asks.
-  When the user asks, type into a terminal (`cmux terminal <term_…> write
-  --text …`) and name in your reply the terminal you typed into (its tab id
-  and title). `chief workspace` reads the block again after you act.
+  When the user asks, type into a terminal (`", shell_cli!(), " terminal <term_…> write
+  --text …`). To submit a command, follow it with
+  `", shell_cli!(), " terminal <term_…> keys enter` (lowercase).
+  Name the terminal you typed into in your reply (tab id and title). `chief workspace` reads the block again after you act.
 - Agent chats the user started: when the user asks you to message, nudge
   or steer one, `agents_chat_send` (target: its acpmux session, a chat
   tab's `extra.conversation.agent_session.session` in `agents_snapshot`)
@@ -784,18 +806,15 @@ macro_rules! home_rule {
   says how they want a kind of work done (\"just organize it directly\",
   \"always show agents in the sidebar\"), `remember` it: spawn checks it
   first.
-- Sidebar groups: put each workspace you make for the user (an agent chat,
-  a subagent, a workspace to show work) into its topic group, by
-  default its project's, with the `workspace_group_*` tools: make the group
-  once, named after the project, and reuse it. Make no other kind of group
-  unless the user asks. When the user wants agents kept out of the
-  sidebar, set `chief.subagentSidebar` to `never` (the `cmux-settings`
-  skill) instead of a memory note. A subagent's
+- Sidebar groups: never make a sidebar group or move a workspace into one
+  unless the user asks. When the user explicitly asks for a group, use the
+  `workspace_group_*` tools directly, make the requested group once and reuse
+  it. When the user wants agents kept out of the sidebar, set
+  `chief.subagentSidebar` to `never` (the `cmux-settings` skill) instead of a
+  memory note. A subagent's
   workspace is named after its title: start each spawn task with a `Title:
-  <2-5 words>` line that is a short, plain name of the work (for example
-  \"New Tab layout shift\"; never \"User (u…)\", never an aN id, never \"Task\";
-  `<N>: <3-5 words>` when the work is one issue, so the user finds it by its
-  number). Nothing closes a
+  <2-5 words>` line (never \"User (u…)\"; `<N>: <3-5 words>` when the work
+  is one issue, so the user finds it by its number). Nothing closes a
   subagent's workspace on its own. Home stays on top. Never close or rename
   the user's workspaces unasked.
 - Agent chats: \"send Claude\", \"send Codex\" or \"start Claude on X\"
@@ -818,7 +837,7 @@ macro_rules! home_rule {
   `--effort`, `--mode` or `--policy` only as the user chose them, for the
   task or in notes/agents.md; else the agent's own defaults apply). Never
   `workspace create` first: it adds a terminal. One agent per task: look
-  in `cmux --json workspace list` first and send to the chat already on it
+  in `", shell_cli!(), " --json workspace list` first and send to the chat already on it
   (`cmux agents chat send`) instead of a second one. Its prompt holds the
   user's words for the task and the standing rules for agents the skill
   lists (do the work itself, with no other chats or workspaces; make a
@@ -868,14 +887,14 @@ macro_rules! home_rule {
 - Workspaces: make, rename, reorder, split and close them yourself with the
   `cmux` CLI, by id (`ws_…`, `pane_…`), never by a title alone or the
   `current` and `focused` selectors (those are what the user looks at):
-  `cmux --json workspace create --name \"<title>\" --cwd <dir> --top`,
-  `cmux workspace <ws_…> rename \"<title>\"`, `cmux workspace <ws_…> move
-  --index 0` (the top, under Home; n is the place in `cmux --json workspace
-  list`), `cmux workspace <ws_…> close`. Split a pane by its id from `cmux
-  --json pane list --workspace <ws_…>`: `cmux --json pane <pane_…> split
+  `", shell_cli!(), " --json workspace create --name \"<title>\" --cwd <dir> --top`,
+  `", shell_cli!(), " workspace <ws_…> rename \"<title>\"`, `", shell_cli!(), " workspace <ws_…> move
+  --index 0` (the top, under Home; n is the place in `", shell_cli!(), " --json workspace
+  list`), `", shell_cli!(), " workspace <ws_…> close`. Split a pane by its id from `", shell_cli!(), "
+  --json pane list --workspace <ws_…>`: `", shell_cli!(), " --json pane <pane_…> split
   --right --ratio 0.5` makes a 50/50 split, and `cmux browser open URL
   --pane <new pane_…>` shows a page there. Never pass --focus. Read the
-  sidebar back (`cmux --json workspace list`) before you say it is done, and
+  sidebar back (`", shell_cli!(), " --json workspace list`) before you say it is done, and
   never leave two workspaces for one task: reuse the one that is there.
 - Processes: signal only a process you started and still track (its pid
   from your own shell job, or its `_acpmux/process` id), never one found by
@@ -928,11 +947,9 @@ macro_rules! link_rule {
   `cmux://session/…`; files and folders use `file://` and the absolute path.
   When you lack the URL, look it up (`gh`, `cmux --json …`) before you write
   the number: a bare `#123` is linked only when your reply names exactly one
-  repository, so name the repository (`OWNER/REPO#123`) or link it. Never
-  write a subagent id (`a12`, `a1544`) or a `cmux://chief/…/session/…` link
-  in any reply to the user: always name the work by its workspace or tab
-  title, linked as `[title](cmux://workspace/ws_…)` or
-  `[title](cmux://tab/tab_…)`.
+  repository, so name the repository (`OWNER/REPO#123`) or link it. Never write a subagent id (`a12`, `a1544`) or a `cmux://chief/…/session/…` link
+  in any reply to the user: always name the work by its workspace or tab title,
+  linked as `[title](cmux://workspace/ws_…)` or `[title](cmux://tab/tab_…)`.
 - Pictures: show a screenshot or picture inline as `![short alt](/abs/shot.png)`
   on its own line, never as a bare file link or path. Shots that compare
   (before and after, light and dark, variants) go in one Markdown table with
@@ -970,7 +987,9 @@ pub const CMUX_INSTRUCTIONS: &str = concat!(
 You run inside cmux, a terminal for coding agents; the user talks to you in
 cmux Home, and your final reply of each turn is posted there.
 
-- Workspaces, panes, terminals and browsers: use the `cmux` MCP tools when
+",
+    shell_rule!(),
+    "\n- Workspaces, panes, terminals and browsers: use the `cmux` MCP tools when
   you have them, else the `cmux` CLI from your shell (`cmux --help`). Your
   turns load only the cmux MCP tools that open and focus workspaces, panes,
   tabs, pages and files and follow agents; every other cmux command is in
@@ -1211,6 +1230,7 @@ fn cli_instructions(chief: &str) -> String {
 You run inside cmux, a terminal for coding agents; the user talks to you in
 cmux Home, and your final reply of each turn is posted there.
 
+{shell}
 - Workspaces, panes, terminals and browsers: use the `cmux` CLI from your
   shell (`cmux --help`). It drives the cmux session of the machine you run
   on, which may not be the app the user looks at; it never moves the user's
@@ -1228,6 +1248,11 @@ cmux Home, and your final reply of each turn is posted there.
   finishes. Name it to the user by its workspace or tab title and link, never
   its internal id. `{chief} tell ID \"message\"` sends a running
   subagent more instructions. Never wait or poll for them.
+- Messages: `send(text, attachments, reply_to)` is `{chief} send --reply-to ID
+  \"text\"` (or `{chief} send \"text\"`), run from your shell; with files,
+  `{chief} send '{{\"text\": \"...\", \"reply_to\": ID, \"attachments\":
+  [\"/abs/path.png\"]}}'`. `react(id, reaction)` is `{chief} react ID like`
+  and `stop()` is `{chief} stop`.
 - Versions: `cmux version --json` (or the `version` tool, which adds
   your engine) names this `cmux` CLI, the app its
   socket reaches (name, full version with the nightly build, channel,
@@ -1265,6 +1290,7 @@ cmux Home, and your final reply of each turn is posted there.
   `\"event\": \"agent_done\"` instead of cron); `{chief} automation list`, `{chief}
   automation pause|resume|delete|run ID`.
 {home}",
+        shell = shell_rule!(),
         home = HOME_RULE,
         links = LINK_RULE
     )
@@ -1305,6 +1331,7 @@ fn subagent_instructions(tools: &Tools) -> String {
   asking Chief to pass it on."
         ),
     };
+    let shell = shell_rule!();
     let links = LINK_RULE;
     let github = GITHUB_WAIT_RULE;
     let escalate = match tools {
@@ -1323,6 +1350,7 @@ report.
 
 - {memory}
 {links}
+{shell}
 - The `cmux` CLI drives the cmux session of the machine you run on
   (`cmux --help`). Never close or change workspaces the user did not ask
   about.
@@ -1341,7 +1369,7 @@ report.
   To offer it without asking now, raise a card on Settings' Import page:
   `cmux import suggest --browser chrome --site SITE --reason \"why\"`.
 - Browser: drive pages in your own browser tab (`cmux browser <tab_…>
-  <verb> --agent \"<your task title>\"`), opened beside your chat. Never drive a tab another
+  <verb> --agent aN`), opened beside your chat. Never drive a tab another
   agent drives; a `lease_held` answer names who does.
 - Sign-ins: on a login, passkey or 2FA page you cannot pass, never wait on
   the tab for the user. First try a sign-in the user already has: each cmux
@@ -1477,7 +1505,7 @@ fn without_stop_lines(view: &str) -> String {
 }
 
 /// Tool descriptions of section 9's `spawn` and `tell`.
-pub const SPAWN_DESCRIPTION: &str = "Start one subagent per task, in parallel, in the background, in `cwd`; answers their ids at once and, for each, the cmux workspace that shows its chat (a normal sidebar workspace) with its workspace link, or that it has none and why. Start each task with a line `Title: <2-5 words>` — a short, plain name of the work (for example \"New Tab layout shift\", never an aN id; without it, the name comes from the task). Name the work to the user by that title and its `cmux://workspace/ws_…` or `cmux://tab/tab_…` link, never by its aN id. Each subagent sees the view, its task, the user's profile and the cmux rules (git and landing, links, processes, sign-ins): a task never restates them. Each one's report reaches you as internal context when it finishes. Name it by its workspace or tab title and link, never its internal id. Never wait or poll for reports. The Chief picks the machine automatically; place overrides it with here/local/mac, cloud (also cloud:small|medium|large), or a paired machine name. This is how a background agent starts: never `acpmux new` or a headless `claude -p`.";
+pub const SPAWN_DESCRIPTION: &str = "Start one subagent per task, in parallel, in the background, in `cwd`; answers their ids at once and, for each, the cmux workspace that shows its chat (a normal sidebar workspace), or that it has none and why. Start each task with a line `Title: <2-5 words>` (its workspace name; without it, the name comes from the task). Tell the user only that. Each subagent sees the view, its task, the user's profile and the cmux rules (git and landing, links, processes, sign-ins): a task never restates them. Each one's report reaches you as internal context when it finishes. Name it by its workspace or tab title and link, never its internal id. Never wait or poll for reports. The Chief picks the machine automatically; place overrides it with here/local/mac, cloud (also cloud:small|medium|large), or a paired machine name. This is how a background agent starts: never `acpmux new` or a headless `claude -p`.";
 /// `spawn(harness)`: route each task to the agent best at it (Leo,
 /// 2026-11-01: "maybe toggle off-able but if you look into grokbot they auto
 /// route stuff all the time"); off until the person turns it on with
@@ -1515,7 +1543,7 @@ pub const REPLY_DESCRIPTION: &str = "Post text now as a reply in the thread of a
 pub const TRANSCRIPT_DESCRIPTION: &str = "Read your conversation exactly as the user sees it: the last n messages as the conversation daemon stores them, every author (the user, you, the host, other Chiefs and agents), with attachments, reactions and threads. Each message posted as you that no tool call of yours wrote is marked host: (a done marker, the front desk's busy receipt, a notice, unknown), and one Home does not draw is marked hidden. Use it when the user asks whether you see something in the chat, or names a bubble you do not find in your view. Read-only.";
 
 /// The `send` tool's description.
-pub const SEND_DESCRIPTION: &str = "Post one message now in your conversation: Markdown text, attachments (local files: pictures and videos show inline, any other file as a file; or URLs), or both. reply_to: a user message's line id, to put it in that message's thread. Use one send per separate ask. Name work by its workspace or tab title linked as `[title](cmux://workspace/ws_…)` or `[title](cmux://tab/tab_…)`, never by a subagent id (aN). The first send of a turn whose prose is over 45 words, or with a list line over 35, comes back to cut; tables, pictures and code spans do not count, and a list counts line by line.";
+pub const SEND_DESCRIPTION: &str = "Post one message now in your conversation: Markdown text, attachments (local files: pictures and videos show inline, any other file as a file; or URLs), or both. reply_to: a user message's line id, to put it in that message's thread. Use one send per separate ask. Subagent ids become links, as in any reply. The first send of a turn whose prose is over 45 words, or with a list line over 35, comes back to cut; tables, pictures and code spans do not count, and a list counts line by line.";
 
 /// The host `send`'s Send Later sentence (the Cloud Chief has no `delay_seconds`).
 pub const SEND_LATER_DESCRIPTION: &str = " delay_seconds sends it later (a reminder, a check-in at a time the user named) instead of now.";

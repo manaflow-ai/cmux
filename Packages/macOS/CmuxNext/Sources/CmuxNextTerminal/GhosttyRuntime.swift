@@ -4,7 +4,7 @@ public import CmuxNextDesign
 import CmuxNextWakeups
 import GhosttyNextKit
 import os
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// Process-wide libghostty app (`ghostty_app_t`) plus the user's Ghostty
 /// configuration.
@@ -18,6 +18,9 @@ import CmuxNextCompat
 /// Created lazily; the first access to ``shared`` runs `ghostty_init`.
 public final class GhosttyRuntime {
     public static let shared = GhosttyRuntime()
+
+    /// Where a BEL's audio file loads and plays, off the main thread (``GhosttyBellSettings/ring(on:)``, #79960).
+    public let bellSounds = SoundLane()
 
     /// Nil when libghostty failed to initialize; surfaces then stay blank.
     private(set) var app: ghostty_app_t?
@@ -65,8 +68,8 @@ public final class GhosttyRuntime {
     let hostKeybindCache = HostKeybindCache()
     private var observers: [any NSObjectProtocol] = []
     private var appearanceObservation: NSKeyValueObservation?
-    private var paddingObservation: Task<Void, Never>?
-    private var loadedDefaultPaddingInset: Int?
+    var paddingObservation: Task<Void, Never>?
+    var loadedChromePaddingFloor: Int?
 
     private init() {
         var phase = ContinuousClock.now
@@ -87,9 +90,9 @@ public final class GhosttyRuntime {
             return
         }
         mark("ghostty_init")
-        let initialPadding = Int(Metrics.terminalDefaultPadding)
+        let initialPaddingFloor = Int(Metrics.terminalChromePaddingFloor)
         guard let config = Self.loadConfig(diagnostics: &configDiagnostics, opacity: &configuredBackgroundOpacity) else { return }
-        loadedDefaultPaddingInset = initialPadding
+        loadedChromePaddingFloor = initialPaddingFloor
         mark("config_load")
         self.config = config
         refreshConfiguredWorkingDirectory()
@@ -126,9 +129,9 @@ public final class GhosttyRuntime {
         guard let app else { return }
         var diagnostics: [String] = []
         var opacity: Double = 1
-        let nextPadding = Int(Metrics.terminalDefaultPadding)
+        let nextPaddingFloor = Int(Metrics.terminalChromePaddingFloor)
         guard let fresh = Self.loadConfig(diagnostics: &diagnostics, opacity: &opacity) else { return }
-        loadedDefaultPaddingInset = nextPadding
+        loadedChromePaddingFloor = nextPaddingFloor
         configuredBackgroundOpacity = opacity
         adoptedDuringReload = false
         applyColorTransitionToSurfaces()
@@ -222,6 +225,7 @@ public final class GhosttyRuntime {
         loadThemeDefault(into: config)
         loadKeybindDefaults(into: config)
         GhosttyUnfocusedSplit.loadDefault(into: config)
+        loadPasteProtectionDefault(into: config)
         if let path = configFile ?? ProcessInfo.processInfo.environment[configOverrideKey], !path.isEmpty {
             ghostty_config_load_file(config, path)
         } else {
@@ -285,6 +289,7 @@ public final class GhosttyRuntime {
                                                                     ownerPaintsBackground: ownerPaintsBackground) {
             line.withCString { ghostty_config_load_string(config, $0, UInt(line.utf8.count), "cmux-next") }
         }
+        applyChromePaddingFloor(to: config)
         ghostty_config_finalize(config)
         loadImageStorageDefaultIfUnset(into: config)
         let count = ghostty_config_diagnostics_count(config)
@@ -368,13 +373,7 @@ public final class GhosttyRuntime {
                 MainDelivery().run { self?.applyColorScheme(application.effectiveAppearance) }
             }
         }
-        // task-owner: process-wide singleton (`GhosttyRuntime.shared`), lives for the process lifetime.
-        paddingObservation = Task { [weak self] in
-            for await inset in ObservationStream({ Int(Metrics.terminalDefaultPadding) }) {
-                guard let self, self.loadedDefaultPaddingInset != inset else { continue }
-                self.reloadConfig()
-            }
-        }
+        installPaddingObserver()
     }
 
     /// Forward app activation so Ghostty can dim unfocused cursors.

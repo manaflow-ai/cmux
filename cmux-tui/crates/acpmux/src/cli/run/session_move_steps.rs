@@ -41,7 +41,7 @@ pub(super) async fn move_steps(
     } else if let Source::Peer { name, .. } = source {
         // That machine's own path, as its daemon reports it; its checkout is read there.
         let path = cwd.to_string_lossy();
-        if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
+        if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
             bail!("its folder {path:?} on {name} is not a plain absolute path: pass --cwd");
         }
         cwd
@@ -191,9 +191,20 @@ pub(super) async fn move_steps(
             Folder::Worktree { repo, branch, subdir, snapshot: false, .. } => {
                 format!("a worktree of {repo} {branch}{}", sub_text(subdir))
             }
+            Folder::Worktree { repo, branch, subdir, snapshot: true, .. } if branch.is_empty() => {
+                format!(
+                    "a detached checkout of {repo} at HEAD{} (detached HEAD: pushed under \
+                     {SNAPSHOT_REFS}, outside refs/heads)",
+                    sub_text(subdir)
+                )
+            }
             Folder::Worktree { repo, branch, subdir, snapshot: true, .. } => format!(
                 "a detached checkout of {repo} at this {branch}'s HEAD{} ({branch} is shared: \
                  never pushed; the commit goes under {SNAPSHOT_REFS}, outside refs/heads)",
+                sub_text(subdir)
+            ),
+            Folder::Bundle { top, branch, subdir, .. } if branch.is_empty() => format!(
+                "{top} at detached HEAD{} (no owner/name origin to push to: its commits go as a git bundle)",
                 sub_text(subdir)
             ),
             Folder::Bundle { top, branch, subdir, .. } => format!(
@@ -280,10 +291,10 @@ pub(super) async fn move_steps(
         match begin_waiting(&mut src_end, &id, &name, watch, args, staged.as_ref()).await {
             Ok(begun) => begun,
             Err(e) => {
-                if let Some(data) = &mut lane_data {
-                    if let Err(e) = data.cleanup(&target.ssh).await {
-                        tracing::warn!(error = %e, "lane-data stage cleanup failed");
-                    }
+                if let Some(data) = &mut lane_data
+                    && let Err(e) = data.cleanup(&target.ssh).await
+                {
+                    tracing::warn!(error = %e, "lane-data stage cleanup failed");
                 }
                 return Err(e);
             }
@@ -299,10 +310,10 @@ pub(super) async fn move_steps(
         Ok(record) => record,
         Err(e) => {
             super::transfer::abort_move(&mut src_end, &id, &begun).await;
-            if let Some(data) = &mut lane_data {
-                if let Err(e) = data.cleanup(&target.ssh).await {
-                    tracing::warn!(error = %e, "lane-data stage cleanup failed");
-                }
+            if let Some(data) = &mut lane_data
+                && let Err(e) = data.cleanup(&target.ssh).await
+            {
+                tracing::warn!(error = %e, "lane-data stage cleanup failed");
             }
             o.stages.thawed();
             return Err(e);

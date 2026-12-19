@@ -22,7 +22,7 @@ use super::children::ended_within;
 /// The keeper's starter: `acpmux codex-pool-start SOCKET -- PROGRAM ARGS`.
 pub const START_ARG: &str = "codex-pool-start";
 /// The longest the relay waits for the starter to name the keeper it started.
-const STARTER_WAIT: Duration = Duration::from_secs(5);
+const STARTER_WAIT: Duration = Duration::from_secs(5); // timeout: starter must report the keeper or release the launch
 /// Why the keeper outlives the [`cmux_process::Child`] of the starter that started it.
 const KEEPER_OUTLIVES: &str =
     "the pool's keeper serves every chat of its launch and outlives the relay that asked for it";
@@ -44,6 +44,16 @@ pub(super) fn start_keeper(
         .create(true)
         .append(true)
         .open(socket.with_extension("log"))?;
+    // The keeper is shared by every chat of the host: a lane chat's HOME and LANE_* env are not its own.
+    let mut server_env = server_env.clone();
+    let (lane_keys, real_home) = crate::config::lane_env_reset(|k| server_env.get(k).cloned());
+    if let Some(home) = real_home {
+        server_env.insert("HOME".into(), home.to_string_lossy().into_owned());
+    }
+    for k in lane_keys {
+        server_env.remove(*k);
+    }
+    let server_env = &server_env;
     let home = server_env.get("HOME").map(PathBuf::from).filter(|h| h.is_dir());
     let build = |argv: Vec<OsString>| -> Result<cmux_process::Command> {
         let (first, rest) = argv.split_first().ok_or_else(|| anyhow!("empty command"))?;
@@ -108,12 +118,9 @@ pub(super) fn started(cmd: &mut cmux_process::Command) -> Result<u32> {
 
 /// Whether the keeper `pid` still runs (signal 0). The keeper is no child of the relay, so the
 /// relay cannot wait on it: this is how it hears that a keeper ended before it listened. One
-/// that ended and was not reaped yet still reads as running; the relay then waits out its
-/// start deadline, as for a keeper that never listens.
+/// that ended and was not reaped yet (a zombie) reads as ended too.
 pub(super) fn runs(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
-    // SAFETY: signal 0 sends nothing; it only asks whether the process exists.
-    (unsafe { libc::kill(pid, 0) }) == 0
+    cmux_process::pid::running(pid)
 }
 
 /// `acpmux codex-pool-start SOCKET -- PROGRAM ARGS`: start `acpmux codex-pool-serve` with the

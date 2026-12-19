@@ -9,7 +9,7 @@ import type { PageClient } from "../../pages/shared/pageClient";
 import { PaneViewContext, viewStore } from "./paneViewStore";
 import { paneNotices, setPaneNotices, usePaneNotices } from "./paneNoticeStore";
 import { headerState, resetHeaderStateForTests } from "./header/headerState";
-import { currentToolCards } from "./toolCards/toolCardStore";
+import { currentToolCards, setToolCards, useToolCards, type ToolCard } from "./toolCards/toolCardStore";
 import { floatingState } from "./floatingState";
 import {
   currentComputerUsePreview,
@@ -47,6 +47,9 @@ afterEach(async () => {
   setPaneNotices([]);
   setPaneNotices([], "a");
   setPaneNotices([], "b");
+  setToolCards([]);
+  setToolCards([], "a");
+  setToolCards([], "b");
   resetHeaderStateForTests();
   await settleReact();
   dom?.window.close();
@@ -103,6 +106,140 @@ test("a component reads the view its context names", async () => {
   expect(text("b")).toBe("For b");
   expect(text("page")).toBe("");
   expect(paneNotices()).toEqual([]);
+});
+
+test("equivalent pane notice pushes keep their snapshot and render no view", async () => {
+  const container = installDom();
+  const renders = { a: 0, b: 0 };
+  const Notices = ({ label }: { label: "a" | "b" }) => {
+    const notices = usePaneNotices();
+    renders[label] += 1;
+    return createElement("p", { "data-label": label }, JSON.stringify(notices));
+  };
+  const notice = { id: "n", title: "Check", detail: "Details", button: "Open", enabled: true };
+  const second = { id: "other", title: "Other" };
+  setPaneNotices([notice, second], "a");
+  root = createRoot(container);
+  await act(async () =>
+    root!.render(
+      createElement(
+        "div",
+        null,
+        createElement(PaneViewContext.Provider, { value: "a" }, createElement(Notices, { label: "a" })),
+        createElement(PaneViewContext.Provider, { value: "b" }, createElement(Notices, { label: "b" })),
+      ),
+    ),
+  );
+  const before = { ...renders };
+  const snapshot = paneNotices("a");
+  for (let i = 0; i < 20; i += 1) {
+    // The parser normalizes the default enabled value and ignores malformed entries.
+    await act(async () => setPaneNotices([{ ...notice, enabled: undefined }, { ...second, detail: "" }, null], "a"));
+  }
+  expect(paneNotices("a")).toBe(snapshot);
+  expect(renders).toEqual(before);
+
+  const changes = [
+    [{ ...notice, enabled: false }, second],
+    [{ ...notice, detail: "New detail" }, second],
+    [{ ...notice, button: "Retry" }, second],
+    [{ ...notice, title: "New title" }, second],
+    [{ ...notice, id: "new-id" }, second],
+    [second, notice],
+    [],
+  ];
+  for (const [index, next] of changes.entries()) {
+    await act(async () => setPaneNotices(next, "a"));
+    expect(paneNotices("a")).toEqual(next);
+    expect(container.querySelector("[data-label=a]")?.textContent).toBe(JSON.stringify(next));
+    expect(renders.a).toBe(before.a + index + 1);
+    expect(renders.b).toBe(before.b);
+  }
+  await act(async () => setPaneNotices([], "a"));
+  expect(renders.a).toBe(before.a + changes.length);
+});
+
+test("equivalent tool card pushes keep their snapshot and render no view", async () => {
+  const container = installDom();
+  const renders = { a: 0, b: 0 };
+  const Cards = ({ label }: { label: "a" | "b" }) => {
+    const cards = useToolCards();
+    renders[label] += 1;
+    return createElement("p", { "data-label": label }, JSON.stringify(cards));
+  };
+  const submit = { id: "submit", title: "Submit", hint: "Hint", submitsInput: true };
+  const check = { id: "check", title: "Ask", check: false };
+  const input = { placeholder: "Value", secure: true, maxBytes: 32 };
+  const card: ToolCard = { id: "card", state: "ask", text: "Prompt", actions: [submit, check], input };
+  const other: ToolCard = { id: "other", state: "done", text: "Done", actions: [] };
+  setToolCards([card, other], "a");
+  setToolCards([other], "b");
+  root = createRoot(container);
+  await act(async () =>
+    root!.render(
+      createElement(
+        "div",
+        null,
+        createElement(PaneViewContext.Provider, { value: "a" }, createElement(Cards, { label: "a" })),
+        createElement(PaneViewContext.Provider, { value: "b" }, createElement(Cards, { label: "b" })),
+      ),
+    ),
+  );
+  const before = { ...renders };
+  const snapshot = currentToolCards("a");
+  const otherSnapshot = currentToolCards("b");
+  for (let i = 0; i < 20; i += 1) {
+    // Compare normalized cards, including ignored malformed entries and default action fields.
+    await act(async () =>
+      setToolCards(
+        [
+          { ...card, actions: [{ ...submit }, { ...check, submitsInput: false }, null], input: { ...input } },
+          { ...other, actions: [] },
+          null,
+        ],
+        "a",
+      ),
+    );
+  }
+  expect(currentToolCards("a")).toBe(snapshot);
+  expect(renders).toEqual(before);
+
+  const changes: ToolCard[][] = [
+    [{ ...card, state: "working" }, other],
+    [{ ...card, text: "New prompt" }, other],
+    [{ ...card, id: "new-id" }, other],
+    [{ ...card, actions: [{ ...submit, id: "send" }, check] }, other],
+    [{ ...card, actions: [{ ...submit, title: "Send" }, check] }, other],
+    [{ ...card, actions: [{ ...submit, hint: "New hint" }, check] }, other],
+    [{ ...card, actions: [{ id: submit.id, title: submit.title, hint: submit.hint }, check] }, other],
+    [{ ...card, actions: [submit, { ...check, check: true }] }, other],
+    [{ ...card, actions: [check, submit] }, other],
+    [{ ...card, actions: [submit] }, other],
+    [{ ...card, input: { ...input, placeholder: "New value" } }, other],
+    [{ ...card, input: { ...input, secure: false } }, other],
+    [{ ...card, input: { ...input, maxBytes: 64 } }, other],
+    [{ id: card.id, state: card.state, text: card.text, actions: card.actions }, other],
+    [other, card],
+    [],
+  ];
+  for (const [index, next] of changes.entries()) {
+    await act(async () => setToolCards(next, "a"));
+    expect(currentToolCards("a")).toEqual(next);
+    expect(JSON.parse(container.querySelector("[data-label=a]")!.textContent!)).toEqual(next);
+    expect(renders.a).toBe(before.a + index * 2 + 1);
+    expect(renders.b).toBe(before.b);
+    expect(currentToolCards("b")).toBe(otherSnapshot);
+    // Reset to the baseline so every individual changed field must publish on its own.
+    await act(async () => setToolCards([card, other], "a"));
+    expect(currentToolCards("a")).toEqual([card, other]);
+    expect(renders.a).toBe(before.a + index * 2 + 2);
+  }
+  await act(async () => setToolCards([], "a"));
+  const empty = currentToolCards("a");
+  await act(async () => setToolCards([], "a"));
+  expect(currentToolCards("a")).toBe(empty);
+  expect(renders.a).toBe(before.a + changes.length * 2 + 1);
+  expect(renders.b).toBe(before.b);
 });
 
 test("a per-chat host event lands in the view whose subscription brought it", () => {

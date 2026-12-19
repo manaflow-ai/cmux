@@ -357,6 +357,8 @@ class FromSourceArtifactReachesTheBuildRootCache(unittest.TestCase):
             raise AssertionError(f'downloaded {url}: the release does not exist (404)')
 
         build_root_cache = self.root / 'build-root/.spm-cache/.package-cache/artifacts'
+        # seed() skips a directory with no Package.swift; `collect` stands in for reading this one's graph.
+        (self.root / 'Package.swift').write_text('')
         missed = prefetch.seed([self.root], store, build_root_cache, download=no_release,
                                collect=lambda *_args: [(self.URL, self.checksum)])
         self.assertEqual(missed, 0)
@@ -374,14 +376,20 @@ class FromSourceArtifactReachesTheBuildRootCache(unittest.TestCase):
 
     def test_the_release_build_seeds_its_own_package_cache_before_the_resolve(self):
         text = BUILD_STEP.read_text()
-        seed_call = text.find('\nseed_build_root_package_cache')
+        # The call, not the definition (which also starts a line with the name).
+        seed_call = text.find('\nseed_build_root_package_cache', text.find('seed_build_root_package_cache() {') + 1)
         self.assertGreater(seed_call, text.find('source scripts/ci/nightly-steps/app-host-build-root.sh'))
         self.assertLess(seed_call, text.find('spm_artifact_preflight 2>&1'))
         body = text[text.find('seed_build_root_package_cache() {'):seed_call]
-        # The cache it seeds is the one -packageCachePath names, under the build root.
-        self.assertIn('--cache "$build_root/.spm-cache/.package-cache/artifacts"', body)
+        # The cache it seeds is the one -packageCachePath names, under the build root. #80049 moved the seed into
+        # scripts/ci/lib/swiftpm-seed.sh, which seeds PACKAGE_CACHE/artifacts and never fails the step.
+        self.assertIn('swiftpm_seed_package_cache "$build_root" "$build_root/.spm-cache/.package-cache"', body)
+        lib = (ROOT / 'scripts/ci/lib/swiftpm-seed.sh').read_text()
+        self.assertIn('--cache "$package_cache/artifacts"', lib)
         self.assertIn('-packageCachePath "$PWD/.spm-cache/.package-cache"', text)
-        self.assertIn('|| true', body)
+        seed_fn = lib[lib.index('swiftpm_seed_package_cache() {'):]
+        self.assertIn('|| echo "::warning', seed_fn)
+        self.assertEqual(seed_fn.rstrip().splitlines()[-2:], ['  return 0', '}'])
 
 
 if __name__ == '__main__':

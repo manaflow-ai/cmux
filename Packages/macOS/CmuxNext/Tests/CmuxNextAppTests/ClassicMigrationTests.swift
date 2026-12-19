@@ -1,11 +1,14 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextAppCore
 @testable import CmuxNextApp
+import CmuxNextBridge
 import CmuxNextDaemon
 @testable import CmuxNextImportCards
 import CmuxNextImportSuggestions
 import CmuxNextOnboarding
+import CmuxNextSidebar
 import CmuxNextTestSupport
 import Foundation
 import Testing
@@ -75,7 +78,9 @@ struct ClassicMigrationTests {
     }
 
     /// The first app launch on `mac`: restore and the launch's migration, then `after`.
-    private func launch(_ mac: Mac, state: String = "state", answer: ClassicImportAnswer = .accepted,
+    /// `verified: false` connects without the install key, so the daemon refuses `classic_import.*` as it refuses an
+    /// app it cannot verify.
+    private func launch(_ mac: Mac, state: String = "state", answer: ClassicImportAnswer = .accepted, verified: Bool = true,
                         after: @MainActor (AppServices) async throws -> Void = { _ in }) async throws -> Tree {
         let binary = try #require(SameTreeDaemonBinary.url)
         // `classic_import.*` is the verified app's only: the daemon gets an install key and the
@@ -96,9 +101,9 @@ struct ClassicMigrationTests {
             return answer
         }
         services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
-        services.onboarding.classicChatPlan = { _, _ in nil }
+        services.onboarding.classicSessionsDirectory = mac.home.classic
         services.daemon.start {
-            DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, clientHello: .init(installKey: key)),
+            DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, clientHello: .init(installKey: verified ? key : nil)),
                              endpointProvider: launcher.endpointProvider)
         }
         services.windows.restoreWhenLoaded()
@@ -164,9 +169,9 @@ struct ClassicMigrationTests {
 
     private static let classicNames = ["split api", "pinned one", "second window"]
 
-    /// Cancel on the launch's preview makes nothing and is kept: a relaunch does not ask again, even after
-    /// classic saved again. Import Workspaces from Classic cmux still brings everything, and clears the No.
-    @Test func aCancelledLaunchPreviewIsKeptAndTheActionStillImports() async throws {
+    /// A No an earlier build kept from the launch's preview does not hold classic's save back: the launch
+    /// imports without asking, so the next automatic run brings every workspace and clears the No.
+    @Test func aRecordedNoDoesNotHoldTheLaunchsImportBack() async throws {
         let mac = try Mac()
         let tree = try await launch(mac, answer: .declined) { services in
             #expect(Self.read(services).names.allSatisfy { !Self.classicNames.contains($0) })
@@ -176,16 +181,12 @@ struct ClassicMigrationTests {
             // Declining records no session metadata derived from its contents.
             #expect(declined.source == nil && declined.workspaces.isEmpty, "\(declined.workspaces)")
             #expect(!FileManager.default.fileExists(atPath: mac.migration.appendingPathComponent("backups").path))
-            #expect(services.onboarding.classicImportNotice == ClassicImportPreviewStrings.notImported)
-            try mac.write { root in root["createdAt"] = 1_891_728_605.0 }
-            let again = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.automatic) { _ in
-                Issue.record("a declined preview was asked again")
-                return .accepted
-            }
-            #expect(again.decision == .skip("declined") && again.opened.isEmpty, "\(again)")
-            let manual = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.manual) { _ in .accepted }
+            let again = try await Self.relaunch(services)
+            #expect(again.decision == .merge && again.opened.count >= Self.classicNames.count, "\(again)")
             #expect(mac.settingsImportCalls == 1)
-            #expect(manual.opened.count >= Self.classicNames.count, "\(manual)")
+            // A launch after that makes nothing again.
+            let after = try await Self.relaunch(services)
+            #expect(after.decision == .skip("unchanged") && after.opened.isEmpty, "\(after)")
         }
         for name in Self.classicNames { #expect(tree.names.contains(name), "\(tree.names)") }
         let imported = try mac.readLedger()
@@ -261,6 +262,55 @@ struct ClassicMigrationTests {
         // The classic session file is never written; a copy is kept in the migration's folder.
         #expect(try Data(contentsOf: mac.session) == before)
         #expect(FileManager.default.fileExists(atPath: mac.migration.appendingPathComponent("backups").path))
+    }
+
+    /// A person who already set NEXT up by hand (classic's workspaces never came over, so they made their own) still
+    /// gets every classic workspace at the next launch, without being asked (Aziz, 2026-12-17: "we migrate their
+    /// workspaces regardless"). Their own keep their place on top; classic's join the bottom of the sidebar, its pin
+    /// kept, classic's selected workspace shown, and the toast says where they went. Before, the upgrade feedback of
+    /// 2026-12-16 found a tree with a workspace of its own recorded classic's save as a baseline and never imported it.
+    @Test func aSettledNextSetupGetsClassicsWorkspacesBelowItsOwn() async throws {
+        let mac = try Mac()
+        var own: [String] = []
+        var shownAfter: String?
+        var order: [String] = []
+        var ids: [String: String] = [:]
+        let tree = try await launch(mac, answer: .unanswered) { services in
+            // Two workspaces of the person's own, and a tree the migration never saw (no ledger), as on a 2.0 Mac.
+            let window = services.windows.active?.state.id
+            for name in ["mine one", "mine two"] {
+                own.append(try await services.windows.createWorkspace(WorkspaceSpawn(cwd: mac.root.path, name: name), into: window))
+            }
+            try FileManager.default.removeItem(at: mac.ledger)
+            let first = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.automatic, firstWorkspace: nil) { _ in .accepted }
+            #expect(first.decision != .skip("in_use_before") && first.opened.count >= Self.classicNames.count, "\(first)")
+            #expect(services.onboarding.classicImportNotice?.hasPrefix(ClassicImportStrings.importedBelow) == true,
+                    "\(services.onboarding.classicImportNotice ?? "no toast")")
+            let again = try await Self.relaunch(services)
+            #expect(again.opened.isEmpty, "\(again)")
+            await services.placementsSettled()
+            shownAfter = services.windows.active?.state.workspaceID
+            ids = Dictionary(services.daemon.store.workspaces.map { ($0.name, $0.id) }, uniquingKeysWith: { first, _ in first })
+            // The first window's sidebar rows in the order shown (groups in place, the Pinned band left out).
+            if let state = services.windows.active?.state, let members = services.windows.registry.value.window(state.id)?.ownedIDs {
+                let top = SidebarTopProjection.make(services.sidebarLayout, machines: services.machines, room: ProfileID.defaultProfile.rawValue)
+                order = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: members, profile: .defaultProfile, top: top)
+                    .flatMap(\.nodes).flatMap { node -> [String] in
+                        switch node {
+                        case .workspace(let workspace): [workspace.id.rawValue]
+                        case .group(let group): group.workspaces.map(\.id.rawValue)
+                        case .item: []
+                        }
+                    }
+            }
+        }
+        for name in Self.classicNames + ["mine one", "mine two"] { #expect(tree.names.filter { $0 == name }.count == 1, "\(tree.names)") }
+        #expect(tree.pinned.contains("pinned one"), "\(tree.pinned)")
+        let imported = order.filter { !own.contains($0) }
+        let lastOwn = own.compactMap { order.firstIndex(of: $0) }.max()
+        #expect(lastOwn != nil && !imported.isEmpty && imported.allSatisfy { order.firstIndex(of: $0)! > lastOwn! },
+                "the person's own workspaces are not all above classic's: \(order) own \(own)")
+        #expect(shownAfter != nil && shownAfter == ids["split api"], "classic's selected workspace is not shown: \(String(describing: shownAfter))")
     }
 
     /// Relaunching makes nothing again, and Import Workspaces from Classic
@@ -385,6 +435,25 @@ struct ClassicMigrationTests {
         #expect(tree.names.filter { $0 == "pinned one" }.count == 1, "\(tree.names)")
         let resumed = try mac.readLedger()
         #expect(resumed.state == "completed" && resumed.workspaces[key]?.stage == "done" && resumed.runs == 2)
+    }
+
+    /// The launch's import failing (here the daemon refuses an app it cannot verify, as it refused an ad-hoc signed
+    /// upgrade) says so with Import Again when classic left a session, where before only the log knew and the person
+    /// met an empty window; a Mac with no classic session hears nothing.
+    @Test func aFailedLaunchImportSaysSoOnlyWhenClassicLeftASession() async throws {
+        for saved in [true, false] {
+            let mac = try Mac()
+            if !saved { try FileManager.default.removeItem(at: mac.session) }
+            let tree = try await launch(mac, verified: false) { services in
+                // The run fails at its first daemon call; the session check after it reads the folder off the main thread.
+                let deadline = ContinuousClock.now + .seconds(saved ? 10 : 2)
+                while services.onboarding.classicImportNotice == nil, ContinuousClock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            }
+            #expect(tree.notice == (saved ? ClassicImportStrings.failed : nil), "saved=\(saved): \(String(describing: tree.notice))")
+            #expect(tree.names.allSatisfy { !Self.classicNames.contains($0) }, "\(tree.names)")
+        }
     }
 
     /// A damaged session file migrates nothing and breaks no launch; once

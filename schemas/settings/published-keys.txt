@@ -12,6 +12,7 @@ agentPane.dictationSource
 agentPane.display.changesPill
 agentPane.display.chatListStatusPills
 agentPane.display.code.family
+agentPane.display.code.harmonizedColor
 agentPane.display.code.scale
 agentPane.display.commandLabels
 agentPane.display.compactShortTurns
@@ -474,6 +475,7 @@ customize.doctorNotice
 customize.fromTheApp
 developerTools.appPages
 developerTools.overloadNotice
+developerTools.pointAtElement
 deviceHub.url
 diagnostics.hangReports
 diagnostics.shareInstallCounts
@@ -556,6 +558,7 @@ experiments.composerV2
 experiments.eventsAsToolCalls
 experiments.expandedEditsEstimate
 experiments.feed
+experiments.fileLanguageIcons
 experiments.findGlass
 experiments.foldSummaryCounts
 experiments.forum
@@ -563,6 +566,7 @@ experiments.forumCallCard
 experiments.glassToolbarGroups
 experiments.hoverLook
 experiments.introWalk
+experiments.jumpUp
 experiments.lookDescriptions
 experiments.menuRowStates
 experiments.menuStyleV2
@@ -616,6 +620,7 @@ home.chiefPanel.seesScreen
 home.chiefPanel.style
 home.chiefPetEnabled
 home.chiefPetMascot
+home.chiefZoom
 home.clipboardHistory
 home.feedInChief
 home.server

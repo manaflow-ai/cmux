@@ -101,26 +101,39 @@ impl GatedList {
 }
 
 impl AcpmuxLink {
-    /// The capability ids this acpmux serves (its `initialize` reply's
-    /// `_meta.acpmux.capabilities`), asked once per link; `meta` goes in that request's
-    /// `_meta` (a teammate's link names its author on every call). An acpmux that refuses or
-    /// answers without the list serves none, so every gated filter is applied here instead.
-    pub(crate) fn capabilities(&self, meta: Option<&Value>, timeout: Duration) -> &[String] {
-        self.capabilities.get_or_init(|| {
+    /// This acpmux's `initialize` reply, asked once per link; `meta` goes in that request's
+    /// `_meta` (a teammate's link names its author on every call). An acpmux that refuses
+    /// answers `null`.
+    pub(crate) fn hello(&self, meta: Option<&Value>, timeout: Duration) -> &Value {
+        self.hello.get_or_init(|| {
             let mut hello = json!({"protocolVersion": 1,
                 "clientInfo": {"name": "cmux-agent-session", "version": "1"}, "clientCapabilities": {}});
             if let (Some(meta), Some(fields)) = (meta, hello.as_object_mut()) {
                 fields.insert("_meta".into(), meta.clone());
             }
             let reply: Result<Value, LinkError> = self.call("initialize", hello, timeout);
-            reply
-                .ok()
-                .and_then(|reply| {
-                    let ids = reply.pointer("/_meta/acpmux/capabilities")?.as_array()?;
-                    Some(ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-                })
+            reply.unwrap_or(Value::Null)
+        })
+    }
+
+    /// The capability ids this acpmux serves (its `initialize` reply's
+    /// `_meta.acpmux.capabilities`, [`AcpmuxLink::hello`]). An acpmux that refuses or answers
+    /// without the list serves none, so every gated filter is applied here instead.
+    pub(crate) fn capabilities(&self, meta: Option<&Value>, timeout: Duration) -> &[String] {
+        self.capabilities.get_or_init(|| {
+            self.hello(meta, timeout)
+                .pointer("/_meta/acpmux/capabilities")
+                .and_then(Value::as_array)
+                .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                 .unwrap_or_default()
         })
+    }
+
+    /// The host sender token to present to this acpmux (`acpmux_client::sender_token::
+    /// for_initialize`): the one in the home it named at `initialize`, to a local link of an
+    /// acpmux that takes it out of every request. `None` for any other.
+    pub(crate) fn sender_token(&self, timeout: Duration) -> Option<String> {
+        acpmux_client::sender_token::for_initialize(self.hello(None, timeout))
     }
 }
 

@@ -7,9 +7,11 @@ import { lazy, Suspense, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { applyDiffViewerAppearance, followHostTerminalTheme, resolveDiffViewerAppearance } from "../../appearance";
 import { createPageClient, type PageClient } from "../shared/pageClient";
+import { holdFirstPaint } from "../shared/paintGate";
 import { createStrings, type Strings } from "../shared/i18n";
 import { subscribePageStreams } from "../shared/pageStreams";
 import { DiagramLibraries, renderDiagram } from "./diagrams";
+import { DiagramLightboxStore } from "./diagramLightboxStore";
 import { parseComments } from "./comments";
 import { MarkdownEditor, markdownRemoteImagePlaceholder, type EditorLabel, type MarkdownEditorHost } from "./editor";
 import table from "./generated/strings.json";
@@ -123,6 +125,7 @@ function editorHost(
   strings: Strings,
   resolver: LinkResolver,
   follow: (href: string) => void,
+  diagramLightbox: DiagramLightboxStore,
 ): MarkdownEditorHost & { setCodeThemes(themes: Promise<ThemeRegistrationAny[]>): Promise<void> | undefined } {
   // One highlighter; its themes follow `markdown.code.theme` and the terminal appearance.
   let highlighter: CodeHighlighter | null = null;
@@ -187,6 +190,10 @@ function editorHost(
     },
     renderDiagram(language, source, target) {
       renderDiagram(libraries, language, source, target, strings.t(L.diagramFailed), strings.t(L.diagramUnavailable));
+    },
+    diagramZoom: {
+      label: strings.t(L.diagramExpand),
+      open: (language, svg) => diagramLightbox.open(language, svg),
     },
     label: (key) => strings.t(LABELS[key]),
     // A Run button's click sends its block to a new terminal in the file's repository.
@@ -291,7 +298,8 @@ export function mountMarkdownPage(root: HTMLElement, client: PageClient | null =
     scroll: { get: () => scroller()?.scrollTop ?? 0, set: (top) => scroller()?.scrollTo({ top }) },
     afterShow: (run) => requestAnimationFrame(() => run()),
   });
-  const host = editorHost(store, client, strings, resolver, (href) => void router.follow(href));
+  const diagramLightbox = new DiagramLightboxStore();
+  const host = editorHost(store, client, strings, resolver, (href) => void router.follow(href), diagramLightbox);
   // The outline rail: a heading there scrolls through the router's `#heading` path, as an anchor link.
   const outline = new Outline({
     element: (pos) => editor?.headingElement(pos) ?? null,
@@ -426,6 +434,7 @@ export function mountMarkdownPage(root: HTMLElement, client: PageClient | null =
         find={find}
         outline={outline}
         onPrint={printDocument}
+        diagramLightbox={diagramLightbox}
       />
       <MarkdownAnnotations host={annotationHost} strings={strings} />
     </UiProvider>,
@@ -436,7 +445,9 @@ export function mountMarkdownPage(root: HTMLElement, client: PageClient | null =
 }
 
 const root = document.getElementById("root");
-if (root && document.documentElement.dataset.cmuxPage === "markdown") mountMarkdownPage(root);
+// The frame the pane shows the page with is the file, not an empty editor or "Loading…" (perceived speed).
+if (root && document.documentElement.dataset.cmuxPage === "markdown")
+  void holdFirstPaint(mountMarkdownPage(root).firstScreen());
 
 /**
  * Find over the page (markdownFind.ts) in the code editor's find state. While the pill shows, an

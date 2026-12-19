@@ -221,7 +221,7 @@ public final class DaemonService {
     public func start(launch: LaunchIdentity, terminalEnvironment: [String: String],
                terminalEnvironmentProvider: @escaping @Sendable () async -> [String: String],
                resolvesShellIntegration: Bool = false,
-               prestart: DaemonPrestart? = nil, launchSnapshot: LaunchSnapshot? = nil) {
+               prestart: DaemonPrestart? = nil, launchSnapshot: LaunchSnapshot? = nil, secondCopy: Bool = false) {
         guard runTask == nil else { return }
         let launcher: DaemonLauncher
         if let prestart {
@@ -232,8 +232,9 @@ public final class DaemonService {
             do {
                 launcher = try DaemonLauncher.forApp(build: launch.build,
                                                 terminalEnvironment: terminalEnvironment,
-                                                daemonEnvironment: Self.firstPartyAppsEnvironment, webSocketPageOrigins: Self.pageOrigins,
-                                                health: health)
+                                                daemonEnvironment: Self.daemonEnvironment(build: launch.build),
+                                                webSocketPageOrigins: Self.pageOrigins,
+                                                health: health, secondCopy: secondCopy)
             } catch {
                 noteStartupFailure((error as? DaemonError) ?? .launchFailed(String(describing: error)), retries: false)
                 return
@@ -574,10 +575,10 @@ public final class DaemonService {
             Task { @MainActor in
                 guard let connection else { return }
                 let now = connection.daemonAnswering
-                if now == answering || now { recovery.noteDaemonAnswering(now) }
+                if now == answering || now { recovery.noteDaemonAnswering(now, connection: connection) }
             }
         }
-        recovery.noteDaemonAnswering(connection.daemonAnswering)
+        recovery.noteDaemonAnswering(connection.daemonAnswering, connection: connection)
         rememberLaunchSnapshot(identity)
         resumeConnectionWaiters()
         store.noteHandshake(identity)

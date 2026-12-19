@@ -2,6 +2,8 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { fileURLToPath } from "node:url";
+import { cleanFiles } from "./clean-files.mjs";
+import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
 /**
  * Visible-only ratchet: a list draws the rows near its viewport, never every row it holds. Leo, 2026-11-28: "we draw
@@ -192,7 +194,10 @@ export function compareToBaseline(
 }
 
 /** Every .tsx under src/ that is product code (not a test, gallery, prototype, experiment or generated file). */
-export function scanSources(directory = path.join(root, "src")): Map<string, string[]> {
+export function scanSources(
+  directory = path.join(root, "src"),
+  cache?: ReturnType<typeof cleanFiles>,
+): Map<string, string[]> {
   const found = new Map<string, string[]>();
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name);
@@ -210,13 +215,15 @@ export function scanSources(directory = path.join(root, "src")): Map<string, str
           "__tests__",
         ].includes(entry.name)
       )
-        for (const [k, v] of scanSources(file)) found.set(k, v);
+        for (const [k, v] of scanSources(file, cache)) found.set(k, v);
     } else if (
       entry.name.endsWith(".tsx") &&
       !/[._](?:test|spec|gallery|stories|experiment|designs?|demo)\.tsx$/i.test(entry.name) &&
       !/Designs?\.tsx$/.test(entry.name)
     ) {
-      const maps = findUnboundedListMaps(file, readFileSync(file, "utf8"));
+      const source = readFileSync(file, "utf8");
+      const check = () => findUnboundedListMaps(file, source);
+      const maps = cache ? cache.run(path.relative(root, file), source, check) : check();
       if (maps.length) found.set(path.relative(root, file), maps);
     }
   }
@@ -224,7 +231,28 @@ export function scanSources(directory = path.join(root, "src")): Map<string, str
 }
 
 if (import.meta.main) {
-  const found = scanSources();
+  // createSourceFile parses one TSX buffer without resolving imports. Share clean
+  // parses with the comparison checkout, but always apply each tree's own ratchet.
+  const receipt = process.env.CMUX_LIST_MAPS_RECEIPT;
+  const cache = receipt
+    ? cleanFiles(
+        receipt,
+        [
+          process.version,
+          process.versions.bun ?? "",
+          process.platform,
+          process.arch,
+          ts.version,
+          readFileSync(fileURLToPath(import.meta.url), "utf8"),
+          ...["scripts/clean-files.mjs", "package.json", "bun.lock"].map((file) =>
+            readFileSync(path.join(root, file), "utf8"),
+          ),
+        ],
+        process.env.CMUX_WEB_RULE_SHADOW !== "false",
+      )
+    : undefined;
+  const found = scanSources(path.join(root, "src"), cache);
+  cache?.finish();
   const counts = new Map([...found].map(([file, maps]) => [file, maps.length]));
   const { grew, shrank } = compareToBaseline(found, readBaseline(), (file) => existsSync(path.join(root, file)));
   if (process.argv.includes("--list")) {
@@ -253,6 +281,6 @@ if (import.meta.main) {
     );
     console.error(shrank.join("\n"));
   }
-  if (grew.length || shrank.length) process.exitCode = 1;
+  if (grew.length || shrinkVerdict("check-unbounded-list-maps", shrank)) process.exitCode = 1;
   else console.log(`Unbounded list maps checked (${[...counts.values()].reduce((a, b) => a + b, 0)} on the baseline).`);
 }

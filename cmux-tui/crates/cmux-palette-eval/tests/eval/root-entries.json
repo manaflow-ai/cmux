@@ -14289,7 +14289,11 @@
     {
       "entry": {
         "accessory": "Ghostty",
-        "demoted": true,
+        "aliases": [
+          "set theme",
+          "color theme"
+        ],
+        "demoted": false,
         "entersScope": false,
         "frecencyKey": "setting:appearance.theme",
         "hasShortcut": false,
@@ -14298,6 +14302,13 @@
         "isVisibleWhenQueryEmpty": false,
         "keywords": [
           "theme",
+          "default",
+          "global",
+          "change",
+          "switch",
+          "choose",
+          "pick",
+          "select",
           "color",
           "colors",
           "color scheme",
