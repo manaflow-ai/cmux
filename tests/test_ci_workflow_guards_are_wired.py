@@ -291,12 +291,15 @@ UNWIRED: set[str] = {
     "tests/test_no_new_fixed_tmp_cmux_paths.py",
     "tests/test_rc_packaging_reuse.py",
     "tests/test_rc_tested_dmg.py",
+    "tests/test_webviews_pr_shards_files_out.py",
 }
 
 
 def tracked_tests() -> list[str]:
+    # Untracked too: the ci-stable overlay lays cmux-infra's guards (the RFD 0284 block of UNWIRED) into a cmux
+    # checkout without adding them to its index, and a guard only the index named looked like it read no workflow.
     out = subprocess.run(
-        ["git", "ls-files", "tests", "tests_v2"],
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "tests", "tests_v2"],
         cwd=ROOT,
         capture_output=True,
         text=True,
