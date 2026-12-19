@@ -8,7 +8,7 @@
 //! - fixed flags (literal keys and values);
 //! - cache keys derived from the name (`optchat-<home id>-<role>`);
 //! - codex paths derived from this daemon's own Chief home
-//!   (`ACPMUX_CHIEF_MUX_HOME` in its own environment) and bundle, the same
+//!   (`ACPMUX_CHIEF_MUX_HOME` at launch or a matching daemon handoff) and bundle, the same
 //!   paths optchat-chief's `Paths` uses (`$MUX_HOME/optchat/...`);
 //! - a subagent's cmux sockets from this daemon's own environment (what
 //!   launchd, the app or the Chief host started it with) and PATH = the
@@ -25,6 +25,9 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+#[cfg(unix)]
+pub(crate) mod handoff;
 
 /// The daemon's own environment key that names the Chief home whose codex
 /// homes built-in codex presets use.
@@ -165,6 +168,16 @@ fn home_id(text: &str) -> Option<String> {
         .then(|| text.to_owned())
 }
 
+pub(super) const CODEX_SUGGESTIONS_ENV: &str = "CODEX_ACP_PROMPT_SUGGESTIONS";
+
+/// Match the per-role key issued here and by older Chief hosts.
+pub(super) fn is_chief_codex_cache_key(key: &str) -> bool {
+    let Some((id, role)) = key.strip_prefix("optchat-").and_then(|s| s.split_once('-')) else {
+        return false;
+    };
+    matches!(role, "turn" | "compact" | "sub") && home_id(id).is_some()
+}
+
 impl Builtin {
     /// A subagent preset (`optchat-sub-<id>`, `-claude`, `-codex`, `-other`): its chats start at
     /// the person's start level, as a plain chat does (`hub/start_mode.rs`, cmux#27847).
@@ -218,9 +231,20 @@ pub fn parse(name: &str) -> Option<Builtin> {
     None
 }
 
+/// Use only our launch configuration or this daemon home's restart binding.
+fn chief_home() -> Option<PathBuf> {
+    if let Some(value) = std::env::var_os(CHIEF_MUX_HOME_ENV) {
+        return value.into_string().ok().map(PathBuf::from).filter(|p| p.is_absolute());
+    }
+    #[cfg(unix)]
+    return handoff::restored();
+    #[cfg(not(unix))]
+    None
+}
+
 /// What the definition reads from this daemon (never from a client).
 pub struct Context {
-    /// `ACPMUX_CHIEF_MUX_HOME` of this daemon's own environment.
+    /// The Chief home this daemon was launched for.
     pub chief_home: Option<PathBuf>,
     /// The directory this daemon's binary is in (the app's or the brain's bin).
     pub bundle: Option<PathBuf>,
@@ -235,7 +259,7 @@ impl Context {
     pub fn current() -> Self {
         let own = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
         Self {
-            chief_home: own(CHIEF_MUX_HOME_ENV).map(PathBuf::from).filter(|p| p.is_absolute()),
+            chief_home: chief_home(),
             bundle: std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.parent().map(Path::to_path_buf)),
@@ -340,6 +364,11 @@ pub fn env(b: &Builtin, family: &str, ctx: &Context) -> Result<BTreeMap<String, 
     let claude = !other_preset && !codex && !brain && family == "claude";
     let key = |role: &str| format!("optchat-{}-{role}", b.home_id);
     let mut env = BTreeMap::new();
+    if codex {
+        // External codex-acp can sample the whole thread again after a turn to
+        // suggest the next prompt. Chief never displays those predictions.
+        env.insert(CODEX_SUGGESTIONS_ENV.into(), "false".into());
+    }
     // The Chief the name's home id names: an id of no Chief of this
     // daemon's Chief home refuses the preset (fail closed).
     let home = ctx.home_of(&b.home_id).transpose()?;

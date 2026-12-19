@@ -14,6 +14,9 @@ use serde_json::{Value, json};
 
 use crate::rpc::{Notification, RpcClient, RpcError};
 
+mod models;
+pub use models::ModelCatalog;
+
 /// Longest wait for one steer withdraw (`withdraw_steer`).
 const WITHDRAW_WAIT: Duration = Duration::from_secs(5);
 
@@ -227,6 +230,8 @@ pub enum TurnSignal {
     /// prompt or steer we sent, its status), or a timer: fetch them, but
     /// they are no progress of the turn (the idle watchdog, `turn.rs`).
     Noted,
+    /// The Chief's prompt is following its receipt across a lost connection.
+    Handoff,
     /// The prompt's answer: the turn ended (or never started, on an error).
     Done(Result<Value, String>),
     /// The acpmux connection ended during the turn.
@@ -288,6 +293,17 @@ pub trait AgentPort: Send + Sync {
         prompt_id: &str,
         signals: Sender<TurnSignal>,
     ) -> Result<(), String>;
+    /// The Chief's own turn can follow its prompt through a daemon restart.
+    /// Subagents and summaries have separate recovery paths.
+    fn start_turn_prompt(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        signals: Sender<TurnSignal>,
+    ) -> Result<(), String> {
+        self.start_prompt(session, blocks, prompt_id, signals)
+    }
     /// The session's recorded events after `after`, oldest first.
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String>;
     /// The daemon this port talks to (its socket), recorded with each
@@ -361,25 +377,15 @@ pub trait AgentPort: Send + Sync {
     fn set_mode(&self, _session: &str, _mode: &str) -> Result<(), String> {
         Err("set_mode is not supported".into())
     }
-    /// Asks acpmux to probe `harness`'s models now (`_acpmux/models
-    /// {"probe": [harness]}`): a harness outside the start-time probe list
-    /// (`ACPMUX_PROBE_HARNESSES`) the Chief now uses. Does not wait.
-    fn probe_models(&self, _harness: &str) -> Result<(), String> {
-        Ok(())
+    /// One catalog read for the conversation, its default, and memory
+    /// summaries. Only a conversation on a peer asks for the peers' models.
+    /// `probe` allows background discovery for a newly selected harness.
+    fn model_catalog(&self, _harness: &str, _probe: &[String]) -> Result<ModelCatalog, String> {
+        Ok(ModelCatalog::default())
     }
 
-    /// The models acpmux offers for `harness` (`_acpmux/models`), each
-    /// `{"id", "name"}` with the picker's catalog fields, in its order: what
-    /// an engine set may pick.
-    fn offered_models(&self, _harness: &str) -> Result<Vec<Value>, String> {
-        Ok(Vec::new())
-    }
-
-    /// The model `harness` runs while a Chief chooses none: acpmux's catalog
-    /// `defaultModel` for it (Codex: `gpt-6.2-sol`), else None. The engine
-    /// answer names it so the Chief card selects what runs, not its first row.
-    fn default_model(&self, _harness: &str) -> Option<String> {
-        None
+    fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
+        Ok(self.model_catalog(harness, &[])?.offered(harness))
     }
 
     /// The daemon's `_acpmux/harnesses` answer: every profile with its kind,
@@ -391,6 +397,10 @@ pub trait AgentPort: Send + Sync {
 
     /// Only the local daemon can confirm that a text request using this
     /// global config would respect its current harness and account settings.
+    fn allows_pi_compaction(&self, _home: &Path) -> Result<bool, String> {
+        Ok(false)
+    }
+
     fn allows_opencode_compaction(
         &self,
         _home: &Path,
@@ -538,11 +548,65 @@ pub struct Preset {
     pub system_prompt: Option<String>,
 }
 
+/// The original prompt may finish before an independently acknowledged
+/// steer. The turn worker must not kill its agent before the receipt can
+/// reach the other waiter. This only holds teardown for the same session.
+#[derive(Default)]
+struct Receipts {
+    pending: Mutex<HashMap<String, usize>>,
+    changed: std::sync::Condvar,
+}
+
+struct Receipt(Arc<Receipts>, String);
+
+impl Receipts {
+    fn register(self: &Arc<Self>, session: &str) -> Receipt {
+        let mut counts = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *counts.entry(session.to_owned()).or_default() += 1;
+        Receipt(self.clone(), session.to_owned())
+    }
+
+    fn drain(&self, session: &str) {
+        let counts = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A lost or permanently unanswered receipt cannot hold teardown.
+        drop(
+            self.changed
+                .wait_timeout_while(counts, Duration::from_secs(3), |counts| {
+                    counts.contains_key(session)
+                }),
+        );
+    }
+}
+
+impl Drop for Receipt {
+    fn drop(&mut self) {
+        let mut counts = self
+            .0
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(n) = counts.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                counts.remove(&self.1);
+                self.0.changed.notify_all();
+            }
+        }
+    }
+}
+
 /// The real port: one connection at a time to the acpmux daemon.
 pub struct Acpmux {
     socket: PathBuf,
     client: Mutex<Option<Arc<RpcClient>>>,
     turns: Arc<Mutex<HashMap<String, TurnRoute>>>,
+    receipts: Arc<Receipts>,
     /// The turn sessions' preset, used when installed (else a turn runs with
     /// the harness's own configuration, and host.log says so).
     preset: Option<Preset>,
@@ -581,6 +645,7 @@ impl Acpmux {
             socket,
             client: Mutex::new(None),
             turns: Arc::new(Mutex::new(HashMap::new())),
+            receipts: Arc::default(),
             preset,
             required,
             ready: Mutex::new(HashSet::new()),
@@ -724,21 +789,6 @@ impl Acpmux {
         store(&self.with_prompt, with_prompt);
     }
 
-    /// `harness`'s entry of this acpmux's `_acpmux/models` answer (Null when it lists none).
-    fn models_entry(&self, harness: &str) -> Result<Value, String> {
-        let catalog = self
-            .client()?
-            .request("_acpmux/models", models_params(harness))
-            .map_err(|e| format!("models: {e}"))?;
-        Ok(catalog["harnesses"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|h| h["harness"] == harness)
-            .cloned()
-            .unwrap_or(Value::Null))
-    }
-
     fn client(&self) -> Result<Arc<RpcClient>, String> {
         self.client
             .lock()
@@ -762,22 +812,40 @@ impl Acpmux {
             mux["steerNow"] = json!(true);
         }
         // Written now, on the caller's thread: steers keep their order.
+        let receipt = self.receipts.register(session);
         let answer = self.client()?.start(
             "session/prompt",
             json!({"sessionId": session, "prompt": blocks, "_meta": {"acpmux": mux}}),
         );
         // No timeout: acpmux answers when the harness took the message,
         // however long the running tool (or the codex turn) takes.
-        Ok(Box::new(move || match answer.recv() {
-            // Taken back unread (the person's X in the pane, or the Chief's
-            // own withdraw): not delivered.
-            Ok(Ok(v)) if v.get("stopReason").and_then(Value::as_str) == Some("withdrawn") => {
-                Err("steer: withdrawn before the agent read it".into())
+        Ok(Box::new(move || {
+            let _receipt = receipt;
+            match answer.recv() {
+                // Taken back unread (the person's X in the pane, or the Chief's
+                // own withdraw): not delivered.
+                Ok(Ok(v)) if v.get("stopReason").and_then(Value::as_str) == Some("withdrawn") => {
+                    Err("steer: withdrawn before the agent read it".into())
+                }
+                // Claude Code: `steered` at its echo; codex-acp: its own answer.
+                Ok(Ok(_)) => Ok(()),
+                // Only an admission refusal proves non-delivery. A daemon
+                // error can be synthesised after the agent already ran the
+                // request (a lost journal write or an oversized answer).
+                Ok(Err(RpcError::Remote {
+                    code: Some(INVALID_PARAMS),
+                    kind,
+                    message,
+                })) if !matches!(
+                    kind.as_deref(),
+                    Some(DAEMON_RESTARTING | "steer.receipt_unknown")
+                ) =>
+                {
+                    Err(format!("steer: {message}"))
+                }
+                Ok(Err(e)) => Err(format!("steer.receipt_unknown: {e}")),
+                Err(_) => Err("steer.receipt_unknown: the acpmux connection closed".into()),
             }
-            // Claude Code: `steered` at its echo; codex-acp: its own answer.
-            Ok(Ok(_)) => Ok(()),
-            Ok(Err(e)) => Err(format!("steer: {e}")),
-            Err(_) => Err("steer: the acpmux connection closed".into()),
         }))
     }
 
@@ -812,18 +880,17 @@ impl Acpmux {
                             last_error = e;
                         }
                     }
-                    *this
+                    let disconnected = this
                         .client
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                    for (_, turn) in this
-                        .turns
-                        .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .drain()
-                    {
-                        let _ = turn.tx.send(TurnSignal::Lost);
-                    }
+                        .take()
+                        .is_some();
+                    let wait = if disconnected && this.link_down() {
+                        crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT
+                    } else {
+                        crate::acpmux_daemon::HANDOFF_WAIT
+                    };
                     sink(AgentEvent::Down);
                     // A joining link (Acpmux::joining) owns no sessions: a
                     // daemon that went away may come back, so it retries.
@@ -831,10 +898,7 @@ impl Acpmux {
                         // A handoff, not an end (cx-ebm.54): the next daemon,
                         // started by the client that handed this one off,
                         // adopted the sessions. Join it; never start one.
-                        if crate::acpmux_daemon::await_next(
-                            &this.socket,
-                            crate::acpmux_daemon::HANDOFF_WAIT,
-                        ) {
+                        if crate::acpmux_daemon::await_next(&this.socket, wait) {
                             log("acpmux daemon was handed off; joining the next one");
                             continue;
                         }
@@ -900,10 +964,7 @@ impl Acpmux {
                 self.builtins
                     .store(builtins, std::sync::atomic::Ordering::SeqCst);
                 self.install_presets(&client, log, builtins, None);
-                *self
-                    .client
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(client);
+                self.link_up(client);
                 log(&format!("acpmux connected at {}", self.socket.display()));
                 sink(AgentEvent::Up(list));
                 Ok(closed_rx)
@@ -976,12 +1037,15 @@ pub fn without_tools_list(args: &[Value]) -> Option<Vec<Value>> {
     dropped.then_some(kept)
 }
 
-/// Sends a notification to the turn that owns its session, or to the brain.
+mod prompt;
+pub use prompt::UNCONFIRMED;
+
 /// A running prompt's signals.
 struct TurnRoute {
     tx: Sender<TurnSignal>,
     /// The harness streamed output in this prompt already.
     spoke: bool,
+    follow: Option<Sender<prompt::Link>>,
 }
 
 /// The first streamed output of a prompt: its response has started (the
@@ -1537,7 +1601,7 @@ pub fn new_session_watching(
     if spec.fast
         && let Err(e) = client.request(
             "session/set_config_option",
-            json!({"sessionId": id, "configId": FAST_MODE_OPTION, "value": "on"}),
+            json!({"sessionId": id, "configId": FAST_MODE_OPTION, "value": models::fast_value(&result)}),
         )
     {
         let _ = client.request("_acpmux/kill", json!({"sessionId": id, "purge": true}));
@@ -1550,53 +1614,6 @@ pub fn new_session_watching(
 }
 
 impl Acpmux {
-    /// Sends `session/prompt` with `_meta.acpmux` = `meta`; the session's
-    /// signals and the answer go to `signals`.
-    fn prompt_with_meta(
-        &self,
-        session: &str,
-        blocks: Vec<Value>,
-        meta: Value,
-        signals: Sender<TurnSignal>,
-    ) -> Result<(), String> {
-        let client = self.client()?;
-        self.turns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(
-                session.to_owned(),
-                TurnRoute {
-                    tx: signals.clone(),
-                    spoke: false,
-                },
-            );
-        let answer = client.start(
-            "session/prompt",
-            json!({"sessionId": session, "prompt": blocks, "_meta": {"acpmux": meta}}),
-        );
-        std::thread::Builder::new()
-            .name("acpmux-prompt".into())
-            .spawn(move || {
-                let done = match answer.recv() {
-                    Ok(Ok(value)) => TurnSignal::Done(Ok(value)),
-                    // The daemon's stop answers a prompt still running as
-                    // restarting (acpmux `shutdown_drain.rs`, #50947): the
-                    // turn is the session's and the next daemon continues
-                    // it, so this is the link's end, never the turn's answer.
-                    // As a failure it ended subagents acpmux went on running
-                    // (a1381-a1383, 2026-12-01 18:30).
-                    Ok(Err(RpcError::Remote {
-                        kind: Some(kind), ..
-                    })) if kind == DAEMON_RESTARTING => TurnSignal::Lost,
-                    Ok(Err(RpcError::Remote { message, .. })) => TurnSignal::Done(Err(message)),
-                    Ok(Err(RpcError::Closed | RpcError::Timeout(_) | RpcError::Stopped))
-                    | Err(_) => TurnSignal::Lost,
-                };
-                let _ = signals.send(done);
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
     /// Whether this port's default turn preset (`self.preset`) can be applied
     /// to a session on `harness` when the caller passed `preset: None`.
     ///
@@ -1663,7 +1680,17 @@ impl AgentPort for Acpmux {
         prompt_id: &str,
         signals: Sender<TurnSignal>,
     ) -> Result<(), String> {
-        self.prompt_with_meta(session, blocks, json!({"promptId": prompt_id}), signals)
+        self.prompt(session, blocks, prompt_id, signals, false)
+    }
+
+    fn start_turn_prompt(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        signals: Sender<TurnSignal>,
+    ) -> Result<(), String> {
+        self.prompt(session, blocks, prompt_id, signals, true)
     }
 
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
@@ -1721,6 +1748,7 @@ impl AgentPort for Acpmux {
     }
 
     fn end_session(&self, session: &str) -> Result<(), String> {
+        self.receipts.drain(session);
         self.turns
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1816,49 +1844,31 @@ impl AgentPort for Acpmux {
             .map_err(|e| format!("set_mode {mode}: {e}"))
     }
 
-    fn probe_models(&self, harness: &str) -> Result<(), String> {
+    fn model_catalog(&self, harness: &str, probe: &[String]) -> Result<ModelCatalog, String> {
         let mut params = models_params(harness);
-        params["probe"] = json!([harness]);
+        if !probe.is_empty() {
+            params["probe"] = json!(probe);
+        }
         self.client()?
             .request("_acpmux/models", params)
-            .map(|_| ())
-            .map_err(|e| format!("models probe: {e}"))
-    }
-
-    fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
-        let entry = self.models_entry(harness)?;
-        Ok(entry["models"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|m| {
-                let id = m["id"].as_str()?;
-                let name = m["name"].as_str().unwrap_or(id);
-                let mut offered = json!({"id": id, "name": name});
-                // The picker's metadata (family sections, alias dedupe, the
-                // efforts and fast tier a model takes); prices and curation
-                // flags stay acpmux's.
-                for key in PICKER_FIELDS {
-                    if let Some(value) = m.get(*key).filter(|v| !v.is_null()) {
-                        offered[*key] = value.clone();
-                    }
-                }
-                Some(offered)
-            })
-            .collect())
-    }
-
-    fn default_model(&self, harness: &str) -> Option<String> {
-        let entry = self.models_entry(harness).ok()?;
-        entry["catalog"]["defaultModel"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned)
+            .map(ModelCatalog)
+            .map_err(|e| format!("models: {e}"))
     }
 
     fn harness_catalog(&self) -> Result<Value, String> {
         self.client()?
             .request("_acpmux/harnesses", json!({}))
+            .map_err(|e| format!("harnesses: {e}"))
+    }
+
+    fn allows_pi_compaction(&self, home: &Path) -> Result<bool, String> {
+        self.client()?
+            .request_within(
+                "_acpmux/harnesses",
+                json!({"piCompaction": {"home": home}}),
+                Duration::from_millis(500),
+            )
+            .map(|reply| reply["piCompaction"] == true)
             .map_err(|e| format!("harnesses: {e}"))
     }
 
@@ -1869,9 +1879,10 @@ impl AgentPort for Acpmux {
         data: &Path,
     ) -> Result<bool, String> {
         self.client()?
-            .request(
+            .request_within(
                 "_acpmux/harnesses",
                 json!({"opencodeCompaction": {"home": home, "config": config, "data": data}}),
+                Duration::from_millis(500),
             )
             .map(|reply| reply["opencodeCompaction"] == true)
             .map_err(|e| format!("harnesses: {e}"))
@@ -2075,23 +2086,6 @@ fn models_params(harness: &str) -> Value {
         json!({"localOnly": true})
     }
 }
-
-/// The catalog fields of an `_acpmux/models` entry the Chief's model picker
-/// reads (Home's Chief card: family sections, alias dedupe, per-model efforts,
-/// the fast tier, context variants).
-const PICKER_FIELDS: &[&str] = &[
-    "family",
-    "provider",
-    "shortName",
-    "efforts",
-    "defaultEffort",
-    "fast",
-    "aliases",
-    "resolvedModel",
-    "contextWindow",
-    "releaseDate",
-    "description",
-];
 
 #[cfg(test)]
 mod whole_list_tests {

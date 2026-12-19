@@ -766,8 +766,9 @@ manaflow-ai/cmux#13742 (comment 6534420678).
 
 ## `site-data`: a Mac's sign-in for a page on the iPhone (2026-12-04; on by default since T45)
 
-A Mac's browser page that opens in the phone's own browser (Open New Pages: On
-iPhone, the default since 2026-12-04, or Open on iPhone) can bring the Mac
+A Mac's browser page that opens in the phone's own browser (Open New Pages:
+Automatic for a public page, the default since 2026-12-17; Always on iPhone, the
+default from 2026-12-04; or Open on iPhone) can bring the Mac
 browser tab's cookies and local storage for that page's site, so it loads
 signed in as it is on the Mac (`site_data.rs`, PROTOCOL.md `site-data`; hq RFD
 0089). It hands the person's own session cookies to the person's own approved
@@ -1464,6 +1465,30 @@ another to the daemon. A refusal is a v2 failure response
   {pinned: true}`). A Mac whose sidebar has pinned tiles turns a flagged
   workspace into its tile and clears the flag
   (`SidebarLayoutService.migrateLegacyPins`).
+
+## Workspace archive (`feat-cmux-next-ios-archive-pin`)
+
+The phone follows the Mac's archived workspaces and members pinned inside their group, and offers the Mac's
+Archive Workspace / Unarchive Workspace. It reads both marks from the sidebar document it already reads
+(`sidebar.get`, each item's `extra.archived` and `extra.pinned`), and sends the line the Mac's own row menu sends
+(`SidebarDocStore.setArchived`): `sidebar.apply {ops: [{op: "archive" | "unarchive", items: [item]}]}`.
+
+hostd forwards a phone's `sidebar.apply` only with exactly one op, `archive` or `unarchive`, of exactly one
+workspace item (`itm_w_<session>_ws_…`), with no other field and with its idempotency key
+(`machine_policy::archive_item`). Like `sidebar.pin`, the item is checked against the Mac's live workspaces of
+this session first (`Ownership::DocumentWorkspaceItem`). Every other reducer op (`move`, `item.remove`,
+`machine.forget`, a reset, a group or section) stays refused. Pin on a grouped workspace is the existing
+`sidebar.pin`: the Mac's reducer pins a group member inside its group.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | No. Archive only marks the item and moves it to the end of its own list; the workspace stays open on the Mac. |
+| Mutates or destroys objects the session does not own? | Only the person's own sidebar organization, one live workspace of this Mac at a time, as the Mac's row menu does. Unarchive puts it back. |
+| Reads local state the remote should not see? | Nothing new: the marks are in the `sidebar.get` reply the phone already reads. |
+| Origin | The phone's lane has origin `agent`; `sidebar.apply` is not user-only (`USER_ONLY_OPERATIONS`), and a phone's line carries no origin claim. |
+
+- Tests: `machine_policy_tests::a_phone_archives_and_unarchives_one_workspace_and_nothing_else` (Rust),
+  `SidebarDocumentMarksTests`, `WorkspaceArchiveCreatorTests` (kit).
 
 ## Workspace groups (`feat-cnx-ios-parity3`)
 

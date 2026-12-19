@@ -125,8 +125,6 @@ public struct ChiefConversationScreen: View {
                         .ignoresSafeArea(edges: .top)
                 }
             }
-            // A failed turn: the app's top toast with Try Again, under the header as above.
-            .modifier(ChiefFailureToast(session: session))
             .navigationBarOwned(.visible)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { barItems }
@@ -154,7 +152,7 @@ extension ChiefConversationScreen {
                 .accessibilityIdentifier("chief.teams")
             }
         }
-        ToolbarItem(placement: .principal) {
+        cmuxMobileToolbarItem(placement: .principal, hidden: true) {
             // In the title's place, so the tab's title ("Chief") never shows over the avatar.
             Color.clear
                 .frame(width: 80, height: 44)
@@ -162,7 +160,6 @@ extension ChiefConversationScreen {
                 .onTapGesture { link.container?.presentSettings() }
                 .accessibilityHidden(true)
         }
-        .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {
             // The bar puts a custom item on glass 4 pt wider on each side than the item: 36 pt makes
             // that glass a 44 pt circle, as Teams' (44 pt drew an oval, 52 by 44).
@@ -630,7 +627,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     // MARK: Chief's questions
 
-    /// The bar under the header: the Mac away (``ChiefQuestionBar``). A failed turn is the app's top toast (``ChiefFailureToast``).
+    /// The bar under the header: the Mac away (``ChiefQuestionBar``). A failed turn offers Try Again under its reply in the transcript.
     lazy var questionBar: UIHostingController<ChiefQuestionBar> = {
         var bar = ChiefQuestionBar(session: session)
         bar.resized = { [weak self] in self?.view.setNeedsLayout() }

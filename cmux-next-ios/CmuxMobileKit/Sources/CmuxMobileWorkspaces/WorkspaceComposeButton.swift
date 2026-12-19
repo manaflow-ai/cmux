@@ -129,6 +129,7 @@ struct WorkspaceComposeButton: View, Equatable {
             switch note.object as? WorkspaceComposeDemo {
             case .open: setOpen(true)
             case .close: setOpen(false)
+            case .toggleRecent: toggle(.recent)
             case .primary:
                 guard isOpen, let mac = target else { return }
                 let current = creator.tapStart(on: mac.id)
@@ -194,7 +195,7 @@ struct WorkspaceComposeButton: View, Equatable {
         }
         .frame(width: open ? panelWidth : Self.size, height: open ? panelHeight : Self.size, alignment: .bottomTrailing)
         .clipShape(shape)
-        .glassEffect(.regular.interactive(!open), in: shape)
+        .cmuxMobileGlassEffect(.regular.interactive(!open), in: shape)
         // Its touch area is its shape, said outright: on iOS 26.5 the dimmed pill (its opacity below)
         // lost its own, and the tap fell to the workspace row under it.
         .contentShape(shape)
@@ -256,30 +257,44 @@ struct WorkspaceComposeButton: View, Equatable {
     /// The options at their natural height, measured so the panel grows to it; past its tallest (a
     /// row opened in place, a short screen, Accessibility sizes) they scroll, with no indicator (Aziz,
     /// 2026-12-10: "ideally no scroll knob"), and a row that opens scrolls up to show its choices.
-    @ViewBuilder private func optionsList(scrolls: Bool, height: CGFloat) -> some View {
-        let options = optionsStack
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                // A row opening in place grows the panel with it; the first measure (closed) lands at once.
-                if isOpen {
-                    withAnimation(Self.openAnimation.unlessReduceMotion) { optionsHeight = height }
-                } else {
-                    optionsHeight = height
-                }
-            }
-        if scrolls {
-            ScrollViewReader { reader in
-                ScrollView { options }
-                    .scrollIndicators(.hidden)
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(height: height)
-                    .onChange(of: expanded) { _, section in
-                        guard let section else { return }
-                        withAnimation(Self.openAnimation.unlessReduceMotion) { reader.scrollTo(section, anchor: .top) }
+    ///
+    /// Always one scroll view, scrolling or not. It used to be the bare stack until the options passed
+    /// the panel's tallest and a scroll view after, two views: opening Open Recent crossed that line
+    /// mid-animation, so SwiftUI faded the bare stack (pinned to the panel's bottom) out and a new
+    /// copy in the scroll view (pinned to its top) in, then scrolled that copy up. For a moment the
+    /// panel showed two halves of its options, one sliding up (Aziz, 2026-12-17); closing the row
+    /// crossed back the same way.
+    private func optionsList(scrolls: Bool, height: CGFloat) -> some View {
+        #if DEBUG
+        WorkspaceComposeProbe.scrolled = WorkspaceComposeProbe.scrolled || scrolls
+        #endif
+        return ScrollViewReader { reader in
+            ScrollView {
+                optionsStack
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        // A row opening in place grows the panel with it; the first measure (closed) lands at once.
+                        if isOpen {
+                            withAnimation(Self.openAnimation.unlessReduceMotion) { optionsHeight = height }
+                        } else {
+                            optionsHeight = height
+                        }
                     }
+                    #if DEBUG
+                    .onAppear { WorkspaceComposeProbe.optionsAppeared += 1 }
+                    #endif
             }
-        } else {
-            options
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            // Until the options pass the panel's tallest there is nothing to scroll, the frame of a
+            // row opening in place before the panel has grown to it included.
+            .scrollDisabled(!scrolls)
+            .frame(height: height)
+            // A row that opened scrolls up to show its choices, once its height is known and only
+            // when the options scroll; otherwise the panel grows to show them.
+            .onChange(of: optionsHeight) {
+                guard scrolls, let section = expanded else { return }
+                withAnimation(Self.openAnimation.unlessReduceMotion) { reader.scrollTo(section, anchor: .top) }
+            }
         }
     }
 
@@ -451,7 +466,12 @@ struct WorkspaceComposeButton: View, Equatable {
     }
 
     /// A row's choices come in under it: they fade and drop from the row as the panel grows to them.
-    private static let expandTransition = AnyTransition.opacity.combined(with: .offset(y: -8))
+    /// Closing, they fade out in about five frames: the rows under them slide up over the room they
+    /// leave, and a slower fade drew those rows over the choices' words.
+    private static let expandTransition = AnyTransition.asymmetric(
+        insertion: .opacity.combined(with: .offset(y: -8)),
+        removal: .opacity.animation(.easeOut(duration: 0.08))
+    )
 
     private func toggle(_ section: ComposeSection) {
         withAnimation(Self.openAnimation.unlessReduceMotion) { expanded = expanded == section ? nil : section }
@@ -910,13 +930,23 @@ private struct ComposeOptionDivider: View {
 /// The `workspace-new` demo's hand on the compose button (DemoDriver): open its panel, close it,
 /// or tap the panel's New Workspace.
 public enum WorkspaceComposeDemo: Sendable {
-    case open, close, primary
+    /// `toggleRecent` opens or closes the Open Recent row in place, as a tap on it does.
+    case open, close, primary, toggleRecent
 
     static let name = Notification.Name("cmuxMobile.demo.workspaceCompose")
 
     @MainActor public static func post(_ request: WorkspaceComposeDemo) {
         NotificationCenter.default.post(name: name, object: request)
     }
+}
+
+/// How many times the panel's options were put on screen: once, when the button is first laid out
+/// (they sit unseen behind the closed button); opening the panel or a row in it adds none
+/// (`WorkspaceComposeOpenRecentTests`).
+@MainActor enum WorkspaceComposeProbe {
+    static var optionsAppeared = 0
+    /// The options went past the panel's tallest and scrolled.
+    static var scrolled = false
 }
 #endif
 

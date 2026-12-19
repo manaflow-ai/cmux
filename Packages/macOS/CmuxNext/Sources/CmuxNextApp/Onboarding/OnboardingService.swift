@@ -18,6 +18,8 @@ import CmuxNextImportCards
 import CmuxNextOnboarding
 import CmuxNextPages
 import CmuxNextSettings
+import CmuxNextSidebar
+import CmuxNextUpdater
 import os
 
 /// Owns the tool window (Import from Browser, Computer Use setup), the
@@ -35,6 +37,9 @@ final class OnboardingService {
     private let presenter: OnboardingWindowPresenter
     var controller: OnboardingWindowController? { presenter.controller }
     private(set) var immersiveController: ImmersiveOnboardingController?
+    let setupNotice: WorkStyleNotice
+    private let setupModal = SetupModalPresenter()
+    var setupModalController: SetupModalController? { setupModal.controller }
     private var immersiveHost: ImmersiveOnboardingHostImpl?; private var immersivePostRestoreTask: Task<Void, Never>?
     private var immersiveFlagsUnsubscribe: (@MainActor () -> Void)?
     /// Whether the launch's immersive onboarding already finished or was skipped during this process.
@@ -63,7 +68,7 @@ final class OnboardingService {
     private var madeCookieSyncGate: OnboardingCookieSyncGate?
     var cookieSyncGate: OnboardingCookieSyncGate {
         if let gate = madeCookieSyncGate { return gate }
-        let gate = OnboardingCookieSyncGate(heldForImmersive: services.environment.immersiveOnboarding) { [weak self] in await self?.historySync.cookies?.setPaused($0) }
+        let gate = OnboardingCookieSyncGate(heldForImmersive: services.environment.immersiveOnboarding || services.environment.setupModalOnboarding) { [weak self] in await self?.historySync.cookies?.setPaused($0) }
         madeCookieSyncGate = gate
         return gate
     }
@@ -106,6 +111,7 @@ final class OnboardingService {
 
     init(services: AppServices) {
         self.services = services
+        setupNotice = WorkStyleNotice(offered: services.environment.offersWorkStyle)
         presenter = OnboardingWindowPresenter(activeLook: services.activeLook)
         let environment = ProcessInfo.processInfo.environment
         // Test launches never change the Mac's real default browser.
@@ -258,6 +264,54 @@ final class OnboardingService {
 
     func closeImmersiveOnboarding(completed: Bool = false) { immersiveController?.dismiss(completed: completed) }
 
+    func noteQuitDuringDemo() { setupModal.noteQuitDuringDemo(immersivePresented: immersiveController?.isPresented == true, defaults: firstLaunchDefaults) }
+
+    func showSetupModal(in targetWindow: NSWindow? = nil, upgradingClassic: Bool = false) {
+        let window = targetWindow ?? services.windows.active?.window ?? services.windows.controllers.first(where: { !services.windows.isIncognito(window: $0.state.id) })?.window ?? NSApp.mainWindow
+        guard let window else { cookieSyncGate.setHeldForImmersive(false); return }
+        let updater = services.updater
+        let canSwitch = AppEnvironment.isDebugCompile || (updater.switchesBuilds && ClassicRelease.offered(to: updater.identity) != nil)
+        var restore: (@MainActor () async -> String?)?
+        if upgradingClassic && canSwitch {
+            restore = { [weak self, weak window] in
+                guard let self, let window else { return nil }
+                return await self.requestClassic(in: window)
+            }
+        }
+        setupModal.show(in: window, defaults: firstLaunchDefaults,
+                        mobileQRURL: services.featureFlags.peekString(.onboardingMobileQRURL),
+                        cookieSyncGate: cookieSyncGate, upgradingClassic: upgradingClassic,
+                        onSwitchToClassic: restore, prepareClassicSetup: { [weak self] in
+                            // An immediate Set up can precede the end of workspace restore.
+                            guard let self else { return }
+                            await services.settings?.applyClassicUpgradeDefaults(marker: firstLaunchDefaults, log: services.daemon.logger)
+                        }, makeModel: { makeOnboardingModel() })
+        if setupModal.controller?.isPresented == true {
+            setupNotice.dismiss()
+            // The welcome already offers the switch. Do not ask again underneath it.
+            if upgradingClassic { updater.classicSidebar.dismiss() }
+        }
+    }
+
+    private func requestClassic(in window: NSWindow) async -> String? {
+        #if DEBUG
+        // Exercise confirmation in Onboarding Paths without downloading or replacing an app.
+        let spec = CmuxDialogSpec(usesTransientMaterial: false, title: "Switch back to cmux Classic?",
+                                  lines: ["This preview keeps your workspaces open. No app will be installed."],
+                                  buttons: [.cancel("Cancel"), CmuxDialogButton(id: "preview", title: "Preview switch", role: .default)],
+                                  identifier: "cmux.onboarding.preview-classic")
+        let result = await CmuxDialogCenter.shared.present(spec, in: .window(window))
+        return result.button == "preview" ? "Preview complete. You’re still in cmux v2." : nil
+        #else
+        switch await services.updater.switchToClassic() {
+        case .cancelled, .quitting: return nil
+        case .refused(let reason): return reason
+        }
+        #endif
+    }
+
+    func closeSetupModal(completed: Bool = false) { setupModal.close(completed: completed) }
+
     /// Reads and clears any leftover immersive-onboarding demo workspace IDs from a crashed/quit launch.
     func consumeCrashedDemoWorkspaces() -> [String] { ImmersiveDemoWorkspaceTracker.consumeCrashed(firstLaunchDefaults) }
 
@@ -283,8 +337,9 @@ final class OnboardingService {
     }
 
     func immersiveOnboardingDidFinish(completed: Bool) {
-        FirstLaunchOnboarding(defaults: firstLaunchDefaults).markFinished(); immersiveFinishedThisLaunch = true
-        cookieSyncGate.setHeldForImmersive(false); immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil
+        let store = FirstLaunchOnboarding(defaults: firstLaunchDefaults); store.markDemoFinished(); immersiveFinishedThisLaunch = true
+        cookieSyncGate.setHeldForImmersive(false)
+        immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil
         let cleanupSpace = immersiveDedicatedSpaceID
         immersiveDedicatedWindowID = nil; immersiveDedicatedSpaceID = nil; immersivePinnedController = nil; immersivePreviousUserWindow = nil
         immersiveController = nil; immersiveHost = nil

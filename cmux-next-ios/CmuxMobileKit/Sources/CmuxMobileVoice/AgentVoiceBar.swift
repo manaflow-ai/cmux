@@ -53,7 +53,7 @@ public struct AgentVoiceBar: View {
         .padding(.leading, 14)
         .padding(.trailing, 8)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+        .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
         .padding(.horizontal, 12)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("voiceMode.bar")
@@ -98,10 +98,10 @@ public struct AgentVoiceBar: View {
                     mode.stop()
                     mode.openKeySettings?()
                 }
-                .buttonStyle(.glass)
+                .cmuxMobileGlassButtonStyle()
             } else if failure.retries {
                 Button(LiveCallText.tryAgain) { mode.retry() }
-                    .buttonStyle(.glass)
+                    .cmuxMobileGlassButtonStyle()
             }
             closeButton
         } else {

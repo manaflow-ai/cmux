@@ -310,10 +310,17 @@ class IOSSimRuntimeTest(unittest.TestCase):
     def test_step_script_names_the_primary_display_for_screens_and_recordings(self):
         text = SCRIPT.read_text()
         self.assertIn("(primary)", text)
-        # Every screenshot and recording goes through the wrapper, or passes sim_display itself.
-        for line in text.splitlines():
+        # A background recorder needs the flag computed in the foreground so SIGINT reaches xcrun.
+        # Accept the saved flag only for the same simulator and device set, immediately after lookup.
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
             if "xcrun simctl" in line and ("screenshot" in line or "recordVideo" in line):
-                self.assertTrue("sim_display" in line or "--display" in line or "$probe" in line, line)
+                if 'recordVideo ${rec_display:+"$rec_display"}' in line:
+                    self.assertIn('xcrun simctl --set "$sims" io "$udid" recordVideo', line)
+                    self.assertGreater(index, 0)
+                    self.assertEqual(lines[index - 1].strip(), 'rec_display="$(sim_display "$udid" "$sims")"')
+                else:
+                    self.assertTrue("sim_display" in line or "--display" in line or "$probe" in line, line)
 
     def test_step_script_selects_through_the_helper(self):
         text = SCRIPT.read_text()

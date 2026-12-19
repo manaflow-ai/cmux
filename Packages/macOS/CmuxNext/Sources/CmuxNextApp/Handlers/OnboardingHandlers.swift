@@ -17,7 +17,11 @@ import CmuxNextPalette
 /// classic's last saved session.
 enum OnboardingHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
-        let services = context.services; registry.bindEffect("home.showSetup") { invocation in services.onboarding.setup.reopen(); _ = registry.perform("home.show", invocation: invocation); _ = registry.perform("home.openChief", invocation: invocation); return .done }
+        let services = context.services
+        registry.bindEffect("home.showSetup") { _ in
+            services.onboarding.showSetupModal()
+            return .done
+        }
         registry.bind("importFromBrowser", run: { _ in services.onboarding.show(step: .importData) }); registry.bindEffect("home.makeItYours") { _ in services.onboarding.show(step: .makeItYours); return .done }
         services.palette.sources.extraProviders.append(AsyncPaletteProvider(id: "onboarding.immersive", showsItemsForEmptyQuery: false) { [weak services] in
             guard let services else { return [] }
@@ -25,7 +29,8 @@ enum OnboardingHandlers {
                 keywords: ["onboarding", "immersive", "welcome", "tour", "intro", "replay", "getting started", "first run", "splash"],
                 primary: PaletteCommand(id: "run", title: "Immersive Onboarding", symbol: "return", effect: .perform { [weak services] in services?.onboarding.showImmersiveOnboarding() }),
                 frecencyKey: "onboarding.immersive")
-            item.aliases = ["replay immersive onboarding", "start immersive onboarding", "welcome tour", "onboarding tour"]; return [item]
+            item.aliases = ["replay immersive onboarding", "start immersive onboarding", "welcome tour", "onboarding tour"]
+            return [item]
         })
         BrowserImportGate(host: services).install(into: registry) { BrowserImportOfferStrings.turnedOff }
         registry.bind("browserProfile.removeImportedData", run: { invocation in
@@ -160,6 +165,9 @@ enum ClassicImportStrings {
 
     @MainActor static func restoringToast(in window: NSWindow?, progress: ClassicImportProgress? = nil) -> ClassicRestoreProgressHandle? {
         guard let host = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
+        // A floating progress panel would cover the welcome's footer.
+        if let controller = host.windowController as? WindowController,
+           controller.services.onboarding.setupModalController?.isPresented == true { return nil }
         let handle = ClassicRestoreProgressHandle(host: host)
         handle.update(progress ?? ClassicImportProgress(fraction: 0, handled: 0, total: 0))
         handle.show()

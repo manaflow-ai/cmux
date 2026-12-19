@@ -10,7 +10,7 @@ import SwiftUI
 
 /// Sign-ins from Macs, end to end on synthetic data: a Mac lists a new browser tab at its dev
 /// server's sign-in-only page (`http://localhost:38617/dashboard`), the real rule puts it on the
-/// phone (Open New Pages: On iPhone), the real `NativeBrowserTabs` asks (the production alert on
+/// phone (the demo pins Open New Pages to Always on iPhone), the real `NativeBrowserTabs` asks (the production alert on
 /// the production tab page), takes the Mac's `site-data` frame and sets it in the Mac's own data
 /// store, and the page loads through the real `localhost` forwarder from an in-process server that
 /// shows whether the request carried the sign-in cookie. Nothing leaves the simulator.
@@ -32,7 +32,7 @@ public struct BrowserSignInDemoRoot: View {
     @AppStorage("cmuxMobile.settings.appearance") private var appearance = AppearanceMode.system.rawValue
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
-        _fixture = State(initialValue: BrowserSignInDemoFixture(arguments: arguments))
+        _fixture = State(initialValue: DemoFixtures.once { BrowserSignInDemoFixture(arguments: arguments) })
     }
 
     private var colorScheme: ColorScheme? {
@@ -96,7 +96,7 @@ public struct BrowserSignInDemoRoot: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .frame(minHeight: 40)
-            .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+            .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("browser.signin.toast")
             .padding(.horizontal, 20)

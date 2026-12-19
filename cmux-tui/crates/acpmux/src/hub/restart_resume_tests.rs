@@ -26,6 +26,36 @@ fn cut_turn(delays: Option<Vec<u64>>, done: usize) -> (std::path::PathBuf, Arc<H
     (root, hub, session)
 }
 
+#[tokio::test]
+async fn only_the_chief_owns_restart_recovery_for_its_turns() {
+    for (home, role, expired, cut, expect_resume) in [
+        (true, "turn", false, Cut::Restart, false),
+        (true, "turn", false, Cut::Move, true),
+        (true, "turn", true, Cut::Restart, true),
+        (true, "compactor", false, Cut::Restart, true),
+        (false, "turn", false, Cut::Restart, true),
+    ] {
+        let (root, hub, session) = cut_turn(None, 0);
+        session.edit_meta_for_test(|meta| {
+            let tag = |text: &str| crate::store::Tag {
+                value: text.into(),
+                expires_at: expired.then_some(1),
+            };
+            if home {
+                meta.tags.insert("cmux.chief".into(), tag("home"));
+            }
+            meta.tags.insert("cmux.chief.role".into(), tag(role));
+        });
+        let next = hub.log_continuation(&session, "t1", cut);
+        let scheduled =
+            hub.events("c1", 0, 1000).unwrap().iter().any(|e| e.kind == "auto_resume_scheduled");
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(next.is_some(), expect_resume, "{home} {role} {expired}");
+        assert_eq!(scheduled, expect_resume);
+    }
+}
+
 /// Why the chat logged `auto_resume_exhausted`, if it did.
 fn exhausted(hub: &Hub) -> Vec<Value> {
     hub.events("c1", 0, 10_000)

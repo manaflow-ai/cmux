@@ -15,7 +15,7 @@ use optchat_host::{NewMessage, OptChat};
 use serde_json::Value;
 
 use crate::acpmux::{AgentPort, SessionSpec, TurnSignal};
-use crate::fold::{Entry, TurnFold, Usage, answer_usage, is_cancelled, stop_error};
+use crate::fold::{Entry, TurnFold, Usage, answer_usage, is_cancelled};
 use crate::harness_gate::Admitted;
 use crate::trace::Trace;
 
@@ -259,23 +259,8 @@ impl Interrupt {
     }
 }
 
-/// Whether a prompt's answer ended its turn while Claude Code runs on into
-/// a carried turn with a message steered in after its last answer
-/// (`_meta.claude.carried`, acpmux `carried_turn.rs`).
-fn carried(answer: &Value) -> bool {
-    answer
-        .pointer("/_meta/claude/carried")
-        .is_some_and(|c| !c.is_null())
-}
-
-/// Whether a prompt's answer is the end acpmux gave a turn itself
-/// (`hub/cancel.rs` `forced_answer`: `cancelForced`, `restarted`).
-fn acpmux_forced_end(answer: &Value) -> bool {
-    let mux = answer.pointer("/_meta/acpmux");
-    ["cancelForced", "restarted"]
-        .iter()
-        .any(|k| mux.and_then(|m| m.get(*k)) == Some(&Value::Bool(true)))
-}
+mod receipt;
+use receipt::{acpmux_forced_end, carried};
 
 /// Everything a turn needs, decided by the brain.
 #[derive(Clone, Debug, Default)]
@@ -448,6 +433,9 @@ pub struct Orphan {
     pub session: String,
     /// The last event seq already folded.
     pub after: u64,
+    /// A confirmed Stop takes precedence over adopting a busy session.
+    #[serde(default)]
+    pub owner_stopped: bool,
 }
 
 /// What a turn used, for the trace's `turn.end`.
@@ -938,7 +926,7 @@ pub fn run_with_drafts(
     let (tx, rx) = channel();
     interrupt.wake_with(Some(tx.clone()));
     let blocks = reused.map_or_else(|| start.blocks.clone(), |r| r.blocks.clone());
-    let started = agents.start_prompt(&session, blocks, &start.prompt_id, tx);
+    let started = agents.start_turn_prompt(&session, blocks, &start.prompt_id, tx);
     // Before the old session's end, which overlaps the model's first byte.
     let start_ms = Some(began.elapsed().as_millis() as u64);
     retire.end();
@@ -1009,6 +997,9 @@ pub fn run_with_drafts(
     // The prompt's answer was an error (even one after the fold ended on
     // `turn_end`): the session is not kept.
     let mut answer_failed = false;
+    let mut unconfirmed = false;
+    let mut handoff_until = None;
+    let mut carry_by = None;
     // When the fold ended on `turn_end` with the prompt's answer still to
     // come: the answer says whether Claude Code runs on into a carried turn
     // (a message steered in after its last answer), which this turn folds.
@@ -1055,19 +1046,21 @@ pub fn run_with_drafts(
                     && last_cancel.is_none()
                     && fold.ended().is_none()
             })
-            .map(|limit| last_event + limit);
+            .map(|limit| (last_event + limit).max(handoff_until.unwrap_or(last_event)));
         if idle_at.is_some_and(|at| Instant::now() >= at) {
-            answered = true;
-            let _ = agents.cancel(&session);
-            let _ = fetch(&mut fold);
+            let cancelled = agents.cancel(&session);
+            let fetched = fetch(&mut fold);
+            // An idle retry gets a fresh prompt id. Never issue it after
+            // a handoff, or if cancellation or the final read was lost.
+            unconfirmed = handoff_until.is_some() || cancelled.is_err() || fetched.is_err();
             let limit = start.idle_limit.unwrap_or_default();
             log(&format!("turn {}: {}", start.key, idle_error(limit)));
             let seq = fold.seq();
             append_at(fold.finish(Some(idle_error(limit))), seq);
             break;
         }
-        let answer_by = ended_at.map(|t| t + ANSWER_WAIT);
-        let wake = [deadline, resend, stream_due, idle_at, answer_by]
+        let answer_by = ended_at.map(|t| (t + ANSWER_WAIT).max(handoff_until.unwrap_or(t)));
+        let wake = [deadline, resend, stream_due, idle_at, answer_by, carry_by]
             .into_iter()
             .flatten()
             .min();
@@ -1080,19 +1073,21 @@ pub fn run_with_drafts(
                 {
                     TurnSignal::Noted
                 }
-                // The fold ended and no answer came: the wait below has
-                // used its time already.
+                // Do not fall back to a retryable turn_error when the
+                // authoritative answer never arrives.
                 Err(RecvTimeoutError::Timeout)
-                    if answer_by.is_some_and(|by| Instant::now() >= by) =>
+                    if answer_by.is_some_and(|by| Instant::now() >= by)
+                        || carry_by.is_some_and(|by| Instant::now() >= by) =>
                 {
-                    break;
+                    TurnSignal::Done(Err(crate::acpmux::UNCONFIRMED.into()))
                 }
                 Err(RecvTimeoutError::Timeout) if deadline.is_none_or(|d| Instant::now() < d) => {
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    answered = true;
-                    let _ = fetch(&mut fold);
+                    let fetched = fetch(&mut fold);
+                    unconfirmed =
+                        fetched.is_err() || handoff_until.is_some() || fold.ended().is_some();
                     let limit = start.limit.unwrap_or_default();
                     let seq = fold.seq();
                     append_at(
@@ -1147,15 +1142,29 @@ pub fn run_with_drafts(
             other => other,
         };
         match signal {
+            TurnSignal::Handoff => {
+                // A new daemon has a full handoff window for each real
+                // disconnect. Failed dial attempts cannot extend the wait.
+                handoff_until = Some(receipt::deadline());
+                // A carried Claude turn no longer has a prompt waiter.
+                // Bound recovery even if a tool or Stop disables idle.
+                if answered {
+                    carry_by = handoff_until;
+                }
+            }
             TurnSignal::Streamed => {}
             TurnSignal::Changed | TurnSignal::Noted => {
                 stream_due = None;
                 last_fetch = Instant::now();
-                if let Err(e) = fetch(&mut fold) {
+                let fetched = fetch(&mut fold);
+                if let Err(e) = &fetched {
                     log(&format!("turn {}: {e}", start.key));
                 }
                 if fold.settled(answered) {
                     break;
+                }
+                if let Some(by) = carry_by {
+                    carry_by = receipt::carry_deadline(agents, &session, fetched.is_ok(), by);
                 }
                 if fold.ended().is_some() {
                     ended_at.get_or_insert_with(Instant::now);
@@ -1167,38 +1176,39 @@ pub fn run_with_drafts(
                 answered = true;
                 answer_failed = answer.is_err();
                 forced_end |= answer.as_ref().is_ok_and(acpmux_forced_end);
+                totals = answer.as_ref().ok().and_then(answer_usage);
+                cost = answer.as_ref().ok().and_then(answer_cost);
+                let fetched = fetch(&mut fold);
                 if answer.as_ref().is_ok_and(carried) {
-                    // The prompt's answer came at the end of its first turn;
-                    // the carried turn sends none: its own `turn_end` (and
-                    // `turn_result`) end this. Also under a stop: acpmux moves
-                    // the stop to the carried turn, which ends cancelled.
-                    totals = answer.as_ref().ok().and_then(answer_usage);
-                    cost = answer.as_ref().ok().and_then(answer_cost);
-                    if let Err(e) = fetch(&mut fold) {
-                        log(&format!("turn {}: {e}", start.key));
-                    }
                     fold.expect_carry();
-                    if fold.settled(answered) {
-                        break;
-                    }
+                }
+                // A saved outcome may omit Claude's carried metadata. Its
+                // turn_result and the carried turn_started are durable too.
+                if answer.is_ok()
+                    && fetched.is_ok()
+                    && (fold.expects_carry() || fold.carries() > 0)
+                    && !fold.settled(true)
+                {
                     // Bounded: a carried turn that never starts or ends.
                     ended_at = fold.ended().map(|_| Instant::now());
+                    // The handoff can precede the receipt. An idle session
+                    // may have only a failed turn_result for its carry.
+                    if handoff_until.is_some() {
+                        carry_by =
+                            receipt::carry_deadline(agents, &session, true, receipt::deadline());
+                    }
                     log(&format!(
                         "turn {}: Claude Code runs on with a message steered in late; following it",
                         start.key
                     ));
                     continue;
                 }
-                totals = answer.as_ref().ok().and_then(answer_usage);
-                cost = answer.as_ref().ok().and_then(answer_cost);
-                let stopped = answer
-                    .as_ref()
-                    .ok()
-                    .and_then(|v| v.get("stopReason"))
-                    .and_then(Value::as_str)
-                    .and_then(stop_error);
-                let fetched = fetch(&mut fold);
-                let error = answer.err().or_else(|| fetched.err()).or(stopped);
+                if let Err(e) = &fetched {
+                    log(&format!("turn {}: {e}", start.key));
+                }
+                let error = receipt::error(answer, fetched);
+                unconfirmed = error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
+                answer_failed |= unconfirmed;
                 let seq = fold.seq();
                 append_at(fold.finish(error), seq);
                 break;
@@ -1206,12 +1216,10 @@ pub fn run_with_drafts(
             // The connection closed after the turn ended: as before, only
             // its answer is missing.
             TurnSignal::Lost if fold.settled(true) => {
-                answered = true;
                 answer_failed = true;
                 break;
             }
             TurnSignal::Lost => {
-                answered = true;
                 // The session may still run and act: it cannot be ended now
                 // (no connection), so the brain keeps it as an orphan. What
                 // can still be read is folded now (a fetch fails harmlessly
@@ -1220,6 +1228,7 @@ pub fn run_with_drafts(
                 orphan = Some(Orphan {
                     session: session.clone(),
                     after: fold.seq(),
+                    owner_stopped: false,
                 });
                 let seq = fold.seq();
                 append_at(fold.finish(Some(CONNECTION_LOST.into())), seq);
@@ -1234,24 +1243,6 @@ pub fn run_with_drafts(
     fold.close_run_steps();
     publish(&mut fold);
     let done_draft = Some(drafter.borrow_mut().done());
-    // The fold ended on `turn_end`: the answer with the token use follows.
-    let until = ended_at.unwrap_or_else(Instant::now) + ANSWER_WAIT;
-    while !answered {
-        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(TurnSignal::Changed | TurnSignal::Noted | TurnSignal::Streamed) => {}
-            Ok(TurnSignal::Done(answer)) => {
-                forced_end |= answer.as_ref().is_ok_and(acpmux_forced_end);
-                totals = answer.as_ref().ok().and_then(answer_usage);
-                cost = answer.as_ref().ok().and_then(answer_cost);
-                answer_failed = answer.is_err();
-                answered = true;
-            }
-            Ok(TurnSignal::Lost) | Err(_) => {
-                answer_failed = true;
-                answered = true;
-            }
-        }
-    }
     interrupt.wake_with(None);
     log(&usage_line(&start.key, fold.first_usage(), totals));
     crate::trace::tools(trace, &scope, fold.take_tool_traces());
@@ -1282,7 +1273,13 @@ pub fn run_with_drafts(
             }
         },
     };
-    let error = fold.ended().and_then(|e| e.error.clone());
+    // finish() preserves an earlier turn_error. That diagnostic can be
+    // retryable, but a missing receipt takes precedence over it.
+    let error = if unconfirmed {
+        Some(crate::acpmux::UNCONFIRMED.to_owned())
+    } else {
+        fold.ended().and_then(|e| e.error.clone())
+    };
     let cancelled = is_cancelled(error.as_deref());
     // A clean end keeps the session, and so does a cancel at a point the
     // next turn goes on from (the Chief's own stop or sleep, a person's newer
@@ -1348,13 +1345,16 @@ pub fn run_with_drafts(
     );
     let refused = moved.is_some();
     let error = match (error, moved) {
+        (Some(e), _) if unconfirmed => Some(e),
         (Some(e), Some(m)) => Some(format!("{e}; {m}")),
         (e, m) => e.or(m),
     };
     // Keep the cancellation for session retirement and supersession. A
     // restricted Codex turn can end at a denial without a final answer.
     // Its earlier progress text is not a reply and must not be replayed.
-    let (reply, error) = if !refused && orphan.is_none() {
+    let (reply, error) = if unconfirmed {
+        ((!refused).then(|| fold.final_text()).flatten(), error)
+    } else if !refused && orphan.is_none() {
         turn_reply(&fold, admitted.family, interrupt, error)
     } else {
         (fold.final_text(), error)
@@ -1565,7 +1565,21 @@ pub fn adopt_orphan(
         .max(crate::state::folded(chat, &orphan.session));
     let mut fold = TurnFold::after(after);
     let mut entries = Vec::new();
-    for event in agents.events(&orphan.session, after)? {
+    // On a restart we may be the first host to actually deliver Stop.
+    // Cancel before reading history. Even a failed history read must not
+    // leave this particular session running.
+    if orphan.owner_stopped {
+        let _ = agents.cancel(&orphan.session);
+    }
+    let events = match agents.events(&orphan.session, after) {
+        Ok(events) => events,
+        Err(e) if orphan.owner_stopped => {
+            log(&format!("reading stopped session {}: {e}", orphan.session));
+            Vec::new()
+        }
+        Err(e) => return Err(e),
+    };
+    for event in events {
         entries.extend(fold.apply(&event));
     }
     // Whatever it was still saying when it was removed.
