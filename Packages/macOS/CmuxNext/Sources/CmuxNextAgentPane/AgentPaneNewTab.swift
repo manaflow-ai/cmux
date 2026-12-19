@@ -109,6 +109,8 @@ public nonisolated struct AgentPaneNewTab: Codable, Sendable, Equatable {
     public var parked: Bool?
     /// true: one-time post-onboarding inline agent setup rows below the New Tab composer.
     public var postOnboardingAgents: Bool?
+    /// Known permission & effort Settings defaults for synchronous frame-0 New Tab hydration.
+    public var startDefaults: AgentPaneNewTabStartDefaults?
 
     public init(kind: AgentPaneTabKind, hotkeys: [AgentPaneTabKind: String] = [:], cwd: String? = nil,
                 location: String? = nil, omnibar: AgentPaneOmnibar = AgentPaneOmnibar(), projects: [String] = [],
@@ -148,11 +150,7 @@ extension AgentPaneNewTab {
     }
 
     /// The page with Integrate a harness off when it was dismissed for good.
-    public func dismissingHarnessHint(_ dismissed: Bool) -> AgentPaneNewTab {
-        var page = self
-        page.harnessHintDismissed = dismissed ? true : nil
-        return page
-    }
+    public func dismissingHarnessHint(_ dismissed: Bool) -> AgentPaneNewTab { var page = self; page.harnessHintDismissed = dismissed ? true : nil; return page }
 
     /// The page with the project of the chat the person last picked and started, if any.
     public func startingIn(_ startedProject: String?, cloud cloudStartedProject: String? = nil) -> AgentPaneNewTab {

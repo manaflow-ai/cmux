@@ -58,6 +58,9 @@ import { CLAUDE_STDIO_KIND, pickerFaceHarness } from "./modelPickerModel";
 import { AgentOptionsMenu } from "./AgentOptionsMenu";
 import { OnNewTab } from "./newTabComposer";
 import { listedNoDefault } from "./newtab/chipDefaults";
+import { writeBootChromeCache } from "./newtab/bootChromeCache";
+import { bootModeIconFor } from "./newtab/bootStartChips";
+import { seededStartAllowsFullAccess, seededStartEffort, seededStartPermissionAsk } from "./startDefaults";
 import { extraConfigOptions } from "./agentOptions";
 import type { CatalogRefreshState, ModelCombo, ModelPickerProps, SetupRequest } from "./modelPickerLayout";
 import type { QuickSetup } from "./quickModelMenuModel";
@@ -1261,13 +1264,17 @@ export function ComposerPickers({
     onNewTab && tabStart?.model && tabStart.model === shown && (tabStart.effort || tabStart.effortUnfit)
       ? tabStart
       : start;
+  const seededEffort =
+    effortAwaited && !opensListed && snapshot.catalog.length === 0 && !onCloud
+      ? seededStartEffort(summary?.family, chipHarness)
+      : undefined;
   const startEffort =
     summary?.pendingEffort ??
     (!effortAwaited
       ? undefined
       : opensListed
         ? (openingEntry?.effort ?? (keptModel && listedModel === keptModel ? keptChips?.effort : undefined))
-        : effortStart?.effort);
+        : (effortStart?.effort ?? seededEffort));
   const startEffortKey = startEffort ? LEVEL_KEYS[startEffort] : undefined;
   const pendingEffort = lastChips?.effort ?? (startEffortKey ? t(startEffortKey) : undefined);
   // The button names a level, never the word Reasoning (Leo 2026-10-20): the listed level, else the
@@ -1463,11 +1470,21 @@ export function ComposerPickers({
   );
   // Full access managed off bounds only chats this Mac's daemon runs (review 37).
   const fullAccessManaged = useFullAccessManaged() && onThisMac;
-  // Before acpmux has answered for this harness (first New Tab), the chip names the harness's highest
-  // permission level, which acpmux starts a chat in when none was chosen (hub/start_mode.rs).
+  // Before acpmux has answered for this harness (first New Tab), honor Swift-seeded Settings
+  // (`agents.defaultPermissionMode` / `sessions.allowFullAccess`) on frame 0 instead of flashing
+  // highest-access then shifting when `_acpmux/start_mode` answers.
+  const seededFullAccessBlocked = seededStartAllowsFullAccess() === false;
   const highest =
     asksStart && startAnswer === undefined
-      ? highestMode(summary?.family ?? snapshot.catalog.find((entry) => entry.id === chipHarness)?.family, chipHarness)
+      ? seededStartPermissionAsk()
+        ? remoteStartMode(
+            summary?.family ?? snapshot.catalog.find((entry) => entry.id === chipHarness)?.family,
+            chipHarness,
+          )
+        : highestMode(
+            summary?.family ?? snapshot.catalog.find((entry) => entry.id === chipHarness)?.family,
+            chipHarness,
+          )
       : undefined;
   // The access chip holds its place from the first frame of a chat that has not reported its modes
   // (Leo 2026-10-23, the New Tab: "why is this thing still not showing on the very beginning ... It
@@ -1535,7 +1552,11 @@ export function ComposerPickers({
       )
     : undefined;
   const rememberedStart: KeptStartMode | undefined =
-    rememberedRow && asksStart && !startsCloud && onThisMac
+    rememberedRow &&
+    asksStart &&
+    !startsCloud &&
+    onThisMac &&
+    !(seededFullAccessBlocked && unrestricted(rememberedRow.id))
       ? { modeId: rememberedRow.id, ...(rememberedRow.name ? { name: rememberedRow.name } : {}) }
       : undefined;
   // A chat that has not reported its modes names the mode it last reported or started in here
@@ -1850,6 +1871,70 @@ export function ComposerPickers({
         : effortAwaited
           ? heldShort
           : undefined;
+  // Cache the exact rendered New Tab permission chip and reasoning effort for `nt-boot.js` so the
+  // next cold New Tab paints identical labels and icons synchronously on frame 0 (0px layout shift).
+  const bootAccessLabel =
+    startsChat &&
+    chipHarness &&
+    !startsCloud &&
+    onThisMac &&
+    pendingModeLabel &&
+    pendingModeLabel !== t(PICKER_LABELS.mode)
+      ? pendingModeLabel
+      : undefined;
+  const bootAccessModeId = bootAccessLabel ? pendingModeId : undefined;
+  const bootAccessIcon = bootAccessLabel
+    ? bootModeIconFor(chipFamily, chipHarness, pendingModeId, pendingModeIcon)
+    : undefined;
+  const bootEffortLabel = startsChat && chipHarness && quickDetail && !unfitName ? quickDetail : undefined;
+  const bootEffortId = bootEffortLabel
+    ? (heldValue ?? (effortValue !== "default" ? effortValue : undefined))
+    : undefined;
+  useEffect(() => {
+    if (!startsChat || !chipHarness) return;
+    if (!bootAccessLabel && !bootEffortLabel) return;
+    const accessKey = `${chipHarness}\u0000${folder ?? summary?.cwd ?? ""}`;
+    const effortKey = chipPlace === "cloud" ? `cloud:${chipHarness}` : chipHarness;
+    writeBootChromeCache({
+      ...(bootAccessLabel && bootAccessIcon
+        ? {
+            accessChips: {
+              [accessKey]: {
+                ...(bootAccessModeId ? { modeId: bootAccessModeId } : {}),
+                label: bootAccessLabel,
+                icon: bootAccessIcon,
+              },
+              [chipHarness]: {
+                ...(bootAccessModeId ? { modeId: bootAccessModeId } : {}),
+                label: bootAccessLabel,
+                icon: bootAccessIcon,
+              },
+            },
+          }
+        : {}),
+      ...(bootEffortLabel
+        ? {
+            effortChips: {
+              [effortKey]: {
+                ...(bootEffortId ? { id: bootEffortId } : {}),
+                label: bootEffortLabel,
+              },
+            },
+          }
+        : {}),
+    });
+  }, [
+    startsChat,
+    chipHarness,
+    folder,
+    summary?.cwd,
+    chipPlace,
+    bootAccessLabel,
+    bootAccessModeId,
+    bootAccessIcon,
+    bootEffortLabel,
+    bootEffortId,
+  ]);
   const usageNote =
     showContextUsage && contextPercent !== undefined
       ? t(PICKER_LABELS.context, { percent: contextPercent })
