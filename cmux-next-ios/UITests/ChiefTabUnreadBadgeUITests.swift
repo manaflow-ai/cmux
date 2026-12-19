@@ -34,7 +34,7 @@ final class ChiefTabUnreadBadgeUITests: XCTestCase {
         pause(1)
         print("CHIEF-BADGE \(look) start chief=[\(Self.describe(chief))] workspaces=[\(Self.describe(workspaces))]")
         attach(app, "\(look)-1-chief-read")
-        XCTAssertNil(Self.badge(chief), "\(look): no badge on Chief with nothing unread (\(Self.describe(chief)))")
+        XCTAssertNil(Self.badge(chief, app), "\(look): no badge on Chief with nothing unread (\(Self.describe(chief)))")
 
         // Ask Chief something, then go to Workspaces before it answers.
         field.tap()
@@ -50,7 +50,9 @@ final class ChiefTabUnreadBadgeUITests: XCTestCase {
         XCTAssertTrue(workspaces.isSelected, "\(look): on Workspaces")
 
         // Chief answers while the person is on Workspaces: the Chief tab shows the count.
-        let badged = wait(timeout: 75) { Self.badge(chief) == "1" }
+        let badged = wait(timeout: 75) {
+            Self.badge(chief, app).map { [Self.badgeCount(1), Self.drawnBadge].contains($0) } ?? false
+        }
         pause(1)
         print("CHIEF-BADGE \(look) after-reply chief=[\(Self.describe(chief))]")
         attach(app, "\(look)-2-badge-on-workspaces")
@@ -60,7 +62,7 @@ final class ChiefTabUnreadBadgeUITests: XCTestCase {
         chief.tap()
         let reply = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@", "conversation.message.")).element(boundBy: 0)
         _ = reply.waitForExistence(timeout: 5)
-        let cleared = wait(timeout: 10) { Self.badge(chief) == nil }
+        let cleared = wait(timeout: 10) { Self.badge(chief, app) == nil }
         pause(1)
         print("CHIEF-BADGE \(look) opened chief=[\(Self.describe(chief))]")
         attach(app, "\(look)-3-chief-opened")
@@ -70,22 +72,53 @@ final class ChiefTabUnreadBadgeUITests: XCTestCase {
         workspaces.tap()
         pause(2.5)
         attach(app, "\(look)-4-back-on-workspaces")
-        XCTAssertNil(Self.badge(chief), "\(look): a read reply stays read (\(Self.describe(chief)))")
+        XCTAssertNil(Self.badge(chief, app), "\(look): a read reply stays read (\(Self.describe(chief)))")
     }
 
-    /// The tab's badge as the bar speaks it: the item's value (UIKit puts `badgeValue` there), nil
-    /// when it has none. A number in the value is the badge; the title is "Chief".
-    static func badge(_ tab: XCUIElement) -> String? {
+    static func badgeCount(_ count: Int) -> String { String(count) }
+    /// A badge drawn on the tab that the bar does not speak (iOS 26.5 gives a tab no value).
+    static let drawnBadge = "drawn"
+
+    /// The tab's badge: its count as the bar speaks it (iOS 27 puts `badgeValue` in the item's
+    /// value, "1 item"), else ``drawnBadge`` when the badge's red is drawn on the tab's upper half
+    /// (iOS 26.5 speaks no badge), else nil.
+    @MainActor
+    static func badge(_ tab: XCUIElement, _ app: XCUIApplication) -> String? {
         guard tab.exists else { return nil }
         let value = (tab.value as? String) ?? ""
-        let digits = value.split(whereSeparator: { !$0.isNumber }).first.map(String.init)
-        if let digits { return digits }
-        let label = tab.label
-        return label.split(whereSeparator: { !$0.isNumber }).first.map(String.init)
+        if let digits = value.split(whereSeparator: { !$0.isNumber }).first { return String(digits) }
+        return redPixels(in: tab.frame, app) >= 40 ? drawnBadge : nil
+    }
+
+    /// How many pixels of the system red badge are in the upper half of `frame` (points) on screen.
+    @MainActor
+    static func redPixels(in frame: CGRect, _ app: XCUIApplication) -> Int {
+        guard let image = app.screenshot().image.cgImage, app.frame.width > 0 else { return 0 }
+        let scale = CGFloat(image.width) / app.frame.width
+        let area = CGRect(x: frame.minX * scale, y: frame.minY * scale,
+                          width: frame.width * scale, height: frame.height * scale / 2).integral
+            .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard !area.isEmpty, let crop = image.cropping(to: area) else { return 0 }
+        let width = crop.width, height = crop.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return 0 }
+        var count = 0
+        for index in stride(from: 0, to: pixels.count, by: 4)
+        where pixels[index] > 200 && pixels[index + 1] < 110 && pixels[index + 2] < 110 {
+            count += 1
+        }
+        return count
     }
 
     static func describe(_ tab: XCUIElement) -> String {
-        tab.exists ? "label=\(tab.label) value=\(tab.value as? String ?? "-") selected=\(tab.isSelected)" : "missing"
+        tab.exists ? "label=\(tab.label) value=\(tab.value as? String ?? "-") selected=\(tab.isSelected) frame=\(tab.frame)" : "missing"
     }
 
     @MainActor
