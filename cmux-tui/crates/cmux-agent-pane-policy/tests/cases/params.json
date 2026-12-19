@@ -1,5 +1,32 @@
 [
  {
+  "name": "start folders takes the selected peer",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "_acpmux/start_folders",
+   "params": {
+    "peer": "studio"
+   }
+  },
+  "mode_fields": null,
+  "breaks": false
+ },
+ {
+  "name": "start folders cannot take a directory to list",
+  "frame": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "_acpmux/start_folders",
+   "params": {
+    "peer": "studio",
+    "cwd": "/srv/projects"
+   }
+  },
+  "mode_fields": null,
+  "breaks": true
+ },
+ {
   "name": "known params pass",
   "frame": {
    "jsonrpc": "2.0",

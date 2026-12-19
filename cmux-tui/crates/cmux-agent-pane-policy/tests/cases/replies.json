@@ -1,5 +1,30 @@
 [
  {
+  "name": "start folders keeps only checkout strings",
+  "method": "_acpmux/start_folders",
+  "page_id": "7",
+  "reply": {
+   "jsonrpc": "2.0",
+   "id": 99,
+   "result": {
+    "folders": [
+     "/srv/projects/atlas",
+     4
+    ],
+    "extra": "drop"
+   }
+  },
+  "expected": {
+   "jsonrpc": "2.0",
+   "id": 7,
+   "result": {
+    "folders": [
+     "/srv/projects/atlas"
+    ]
+   }
+  }
+ },
+ {
   "name": "status keeps peer names",
   "method": "_acpmux/status",
   "page_id": "7",
