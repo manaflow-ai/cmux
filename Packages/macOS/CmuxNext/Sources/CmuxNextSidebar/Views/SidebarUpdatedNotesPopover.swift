@@ -2,8 +2,8 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextWakeups
 
-/// The "cmux Updated!" card's changes beside the sidebar (``UpdatedCardPreviewMode/beside``, the
-/// shipped look): resting on the card opens the update's changes in the app's one hover card window,
+/// The "cmux Updated!" card's changes beside the sidebar (``UpdatedCardPreviewMode/beside``, a
+/// Debug look): resting on the card opens the update's changes in the app's one hover card window,
 /// to the side of the sidebar, as the staged update card's highlights open.
 ///
 /// Lawrence 2026-11-07, on the list that grew up out of the bottom card over the sidebar's rows: "i
