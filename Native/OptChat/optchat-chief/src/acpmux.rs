@@ -313,10 +313,14 @@ pub trait AgentPort: Send + Sync {
         session: &str,
         after: u64,
         until: Option<std::time::Instant>,
+        keep_reading: &dyn Fn() -> bool,
         visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
     ) -> Result<(), String> {
         if until.is_some_and(|by| by <= std::time::Instant::now()) {
             return Err("events: read deadline elapsed".into());
+        }
+        if !keep_reading() {
+            return Err("events: stopped".into());
         }
         visit(self.events(session, after)?);
         Ok(())
@@ -1396,7 +1400,9 @@ pub fn find_named(client: &RpcClient, name: &str) -> Result<Option<String>, Stri
 /// `_acpmux/events` after `after`, every page (`hasMore`: a page ends at the daemon's byte limit).
 pub fn events(client: &RpcClient, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
     let mut all: Vec<AcpmuxEvent> = Vec::new();
-    visit_event_pages(client, session, after, None, &mut |page| all.extend(page))?;
+    visit_event_pages(client, session, after, None, &|| true, &mut |page| {
+        all.extend(page)
+    })?;
     Ok(all)
 }
 
@@ -1405,6 +1411,7 @@ fn visit_event_pages(
     session: &str,
     after: u64,
     until: Option<std::time::Instant>,
+    keep_reading: &dyn Fn() -> bool,
     visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
 ) -> Result<(), String> {
     const LIMIT: u64 = 10_000;
@@ -1417,11 +1424,17 @@ fn visit_event_pages(
                 .ok_or("events: read deadline elapsed")?,
             None => crate::rpc::CONTROL_DEADLINE,
         };
+        // The previous page may have delivered Stop itself. During a
+        // slow reply, the RPC watcher can also yield to a new Stop.
+        if !keep_reading() {
+            return Err("events: stopped".into());
+        }
         let result = client
-            .request_within(
+            .request_watching(
                 "_acpmux/events",
                 json!({"sessionId": session, "afterSeq": cursor, "limit": LIMIT}),
                 wait,
+                &mut |_| keep_reading(),
             )
             .map_err(|e| format!("events: {e}"))?;
         let page: Vec<AcpmuxEvent> = result
@@ -1434,8 +1447,11 @@ fn visit_event_pages(
         let more = result.get("hasMore") == Some(&json!(true)) || page.len() as u64 >= LIMIT;
         let last = page.iter().map(|e| e.seq).max().unwrap_or(cursor);
         visit(page);
-        if !more || last <= cursor {
+        if !more {
             return Ok(());
+        }
+        if last <= cursor {
+            return Err("events: page advertised a successor but made no progress".into());
         }
         cursor = last;
     }
@@ -1736,9 +1752,10 @@ impl AgentPort for Acpmux {
         session: &str,
         after: u64,
         until: Option<std::time::Instant>,
+        keep_reading: &dyn Fn() -> bool,
         visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
     ) -> Result<(), String> {
-        visit_event_pages(&*self.client()?, session, after, until, visit)
+        visit_event_pages(&*self.client()?, session, after, until, keep_reading, visit)
     }
 
     fn daemon(&self) -> Option<String> {

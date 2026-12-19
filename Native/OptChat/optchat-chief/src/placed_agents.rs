@@ -228,10 +228,11 @@ impl AgentPort for PlacedPort {
         session: &str,
         after: u64,
         until: Option<std::time::Instant>,
+        keep_reading: &dyn Fn() -> bool,
         visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
     ) -> Result<(), String> {
         self.port(session)
-            .visit_event_pages(session, after, until, visit)
+            .visit_event_pages(session, after, until, keep_reading, visit)
     }
     fn daemon(&self) -> Option<String> {
         self.home.daemon()

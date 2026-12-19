@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use cmux_chief::acp::AcpmuxEvent;
 use optchat_core::Kind;
-use optchat_host::{NewMessage, OptChat};
+use optchat_host::OptChat;
 use serde_json::Value;
 
 use crate::acpmux::{AgentPort, SessionSpec, TurnSignal};
@@ -263,7 +263,10 @@ impl Interrupt {
     }
 }
 
+mod history;
 mod receipt;
+pub use history::adopt_orphan;
+use history::{Pending, append_folded};
 use receipt::{acpmux_forced_end, carried};
 
 /// Everything a turn needs, decided by the brain.
@@ -972,62 +975,70 @@ pub fn run_with_drafts(
     let over_budget: std::cell::Cell<Option<f64>> = std::cell::Cell::new(None);
     let last_event = std::cell::Cell::new(Instant::now());
     let missing_page = std::cell::Cell::new(None::<Instant>);
+    let history_gap = std::cell::Cell::new(false);
     let fetch_before = |fold: &mut TurnFold, until: Option<Instant>| -> Result<(), String> {
-        let initial = fold.seq();
+        let was_hard = interrupt.is_hard();
+        let keep_reading = || was_hard || !interrupt.is_hard();
+        let until = if was_hard {
+            let end = Instant::now() + Duration::from_secs(2);
+            Some(until.or(deadline).map_or(end, |by| by.min(end)))
+        } else {
+            until.or(deadline)
+        };
         // Publish and commit each page before requesting another. If the
         // next request fails, the next fetch resumes after the last commit.
-        let read = agents.visit_event_pages(&session, fold.seq(), until, &mut |page| {
-            let before = fold.seq();
-            let pending = Pending::of(fold);
-            let mut entries = Vec::new();
-            for event in page {
-                // A timer or a safety read can be the only way we learn
-                // about new work. A replay or a steer echo is not progress.
-                if event.valid && event.dir == "in" && event.seq > fold.seq() {
-                    last_event.set(Instant::now());
+        let read =
+            agents.visit_event_pages(&session, fold.seq(), until, &keep_reading, &mut |page| {
+                let before = fold.seq();
+                let pending = Pending::of(fold);
+                let mut entries = Vec::new();
+                for event in page {
+                    // A timer or a safety read can be the only way we learn
+                    // about new work. A replay or a steer echo is not progress.
+                    if event.valid && event.dir == "in" && event.seq > fold.seq() {
+                        last_event.set(Instant::now());
+                    }
+                    entries.extend(fold.apply(&event));
                 }
-                entries.extend(fold.apply(&event));
-            }
-            // A tool can begin on the very next page. Tell the steer timer
-            // about starts at once, but clear the flag only after a full read.
-            if fold.tool_running() {
-                interrupt.set_tool_running(true);
-            }
-            crate::trace::tools(trace, &scope, fold.take_tool_traces());
-            if fold.seq() != before {
-                // The entries and the position they reach, in one transaction.
-                // Store offsets only on changes. The chunks themselves
-                // are already durable in acpmux.
-                if commit(&entries, fold.seq(), pending.changes(&session, fold)) {
-                    optchat_host::fault("turn:after-fold");
-                    progress(&session, fold.seq());
+                // A tool can begin on the very next page. Tell the steer timer
+                // about starts at once, but clear the flag only after a full read.
+                if fold.tool_running() {
+                    interrupt.set_tool_running(true);
                 }
-                publish(fold);
-                // A wake run past its cost limit stops now (check_in.rs).
-                if let Some(budget) = &start.budget
-                    && over_budget.get().is_none()
-                    && !interrupt.budget_lifted()
-                {
-                    let spent = budget.spent(fold.requests());
-                    if spent >= budget.limit_usd {
-                        over_budget.set(Some(spent));
-                        log(&format!(
-                            "turn {}: about ${spent:.3} reached its ${:.2} limit; stopping it",
-                            start.key, budget.limit_usd
-                        ));
-                        interrupt.request_hard();
+                crate::trace::tools(trace, &scope, fold.take_tool_traces());
+                if fold.seq() != before {
+                    // The entries and the position they reach, in one transaction.
+                    // Store offsets only on changes. The chunks themselves
+                    // are already durable in acpmux.
+                    if commit(&entries, fold.seq(), pending.changes(&session, fold)) {
+                        optchat_host::fault("turn:after-fold");
+                        progress(&session, fold.seq());
+                    }
+                    publish(fold);
+                    // A wake run past its cost limit stops now (check_in.rs).
+                    if let Some(budget) = &start.budget
+                        && over_budget.get().is_none()
+                        && !interrupt.budget_lifted()
+                    {
+                        let spent = budget.spent(fold.requests());
+                        if spent >= budget.limit_usd {
+                            over_budget.set(Some(spent));
+                            log(&format!(
+                                "turn {}: about ${spent:.3} reached its ${:.2} limit; stopping it",
+                                start.key, budget.limit_usd
+                            ));
+                            interrupt.request_hard();
+                        }
                     }
                 }
-            }
-        });
+            });
         if read.is_ok() {
             missing_page.set(None);
             interrupt.set_tool_running(fold.tool_running());
-        } else if until.is_none() || fold.seq() != initial || missing_page.get().is_some() {
-            // Even a failed first live read may hide a tool start,
-            // completion or permission decision. Until
-            // we have it, neither the steer timer nor the idle watchdog
-            // knows the tool is done. A handoff may send no more signals.
+        } else {
+            // Even the first page could hide work or an approval.
+            // Only a complete read proves that it is safe to interrupt.
+            history_gap.set(true);
             interrupt.set_tool_running(true);
             missing_page.set(Some(Instant::now() + CANCEL_RESEND));
         }
@@ -1184,7 +1195,7 @@ pub fn run_with_drafts(
         let signal = match signal {
             // Stop can itself wake a quiet reader. Go straight to cancel
             // instead of issuing a status read first.
-            TurnSignal::Noted
+            TurnSignal::Changed | TurnSignal::Streamed | TurnSignal::Noted
                 if interrupt.is_hard()
                     && last_cancel.is_none()
                     && (fold.ended().is_none() || missing_page.get().is_some()) =>
@@ -1251,15 +1262,13 @@ pub fn run_with_drafts(
                 cost = answer.as_ref().ok().and_then(answer_cost);
                 // The receipt can be the very first signal. Share the
                 // deadline across the first read and all retries.
-                let end = Instant::now() + Duration::from_secs(2);
+                let end = Instant::now() + ANSWER_WAIT;
                 let by = deadline.map_or(end, |at| at.min(end));
                 let mut fetched = fetch_before(&mut fold, Some(by));
                 // Done may be the only notification. Keep the original
                 // receipt and retry just the unread tail, never the prompt.
                 // Bound the whole catch-up, even when a page stops replying.
-                if fetched.is_err()
-                    && (missing_page.get().is_some() || fold.terminal_after().is_some())
-                {
+                if fetched.is_err() {
                     for pause in [50, 150, 400].map(Duration::from_millis) {
                         if interrupt.is_hard() || Instant::now() + pause >= by {
                             break;
@@ -1309,6 +1318,17 @@ pub fn run_with_drafts(
                 if let Err(e) = &fetched {
                     log(&format!("turn {}: {e}", start.key));
                 }
+                // The recovered history may prove that a tool ran
+                // without proving how its turn ended. A transport error
+                // must not resubmit the original prompt in that case.
+                if history_gap.get()
+                    && answer.is_err()
+                    && fold.saw_tool()
+                    && fold.ended().is_none()
+                    && !interrupt.is_set()
+                {
+                    unconfirmed = true;
+                }
                 let error = receipt::error(answer, fetched);
                 unconfirmed |= error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
                 answer_failed |= unconfirmed;
@@ -1336,6 +1356,22 @@ pub fn run_with_drafts(
                 break;
             }
         }
+    }
+    // When no exit can be recovered, save the output we did see
+    // before retiring the session. A live orphan can still complete,
+    // so it keeps its cursor instead.
+    if orphan.is_none() && fold.terminal_after().is_some() {
+        let before = Pending::of(&fold);
+        let entries: Vec<_> = fold
+            .take_incomplete_terminals()
+            .into_iter()
+            .map(|text| Entry {
+                kind: Kind::Echo,
+                text,
+            })
+            .collect();
+        commit(&entries, fold.seq(), before.changes(&session, &fold));
+        answer_failed = true;
     }
     // Do not purge the only copy of a receipt when SQLite refused
     // its transaction. The next host can continue from the last commit.
@@ -1548,88 +1584,6 @@ pub fn usage_line(
     )
 }
 
-#[derive(Clone, Copy)]
-struct Pending {
-    terminal: Option<u64>,
-    reply: Option<u64>,
-}
-
-impl Pending {
-    fn of(fold: &TurnFold) -> Self {
-        Self {
-            terminal: fold.terminal_after(),
-            reply: fold.reply_after(),
-        }
-    }
-
-    fn read(chat: &OptChat, session: &str, after: u64) -> Result<Self, String> {
-        let read = |key: String| -> Result<Option<u64>, String> {
-            chat.state(&key)
-                .map_err(|e| format!("reading pending cursor {key}: {e}"))?
-                .map(|s| {
-                    s.parse::<u64>()
-                        .ok()
-                        .filter(|&n| n < after)
-                        .ok_or_else(|| format!("invalid pending cursor {key}"))
-                })
-                .transpose()
-        };
-        Ok(Self {
-            terminal: read(crate::state::terminal_key(session))?,
-            reply: read(crate::state::reply_key(session))?,
-        })
-    }
-
-    fn changes(self, session: &str, fold: &TurnFold) -> Vec<optchat_host::StateWrite> {
-        let mut writes = Vec::new();
-        if self.terminal != fold.terminal_after() {
-            writes.push((
-                crate::state::terminal_key(session),
-                fold.terminal_after().map(|n| n.to_string()),
-            ));
-        }
-        if self.reply != fold.reply_after() {
-            writes.push((
-                crate::state::reply_key(session),
-                fold.reply_after().map(|n| n.to_string()),
-            ));
-        }
-        writes
-    }
-}
-
-/// Logs folded entries; the session's fold position `seq` commits in
-/// the same transaction (a restart resumes after it, so no entry is logged
-/// twice and none is skipped).
-fn append_folded(
-    chat: &OptChat,
-    session: &str,
-    entries: &[Entry],
-    seq: u64,
-    mut cursors: Vec<optchat_host::StateWrite>,
-    log: &dyn Fn(&str),
-) -> Result<(), String> {
-    let messages: Vec<NewMessage<'_>> = entries
-        .iter()
-        .map(|e| NewMessage::new(e.kind, &e.text))
-        .collect();
-    let result = chat.append_with(&messages, |_| {
-        cursors.push(crate::state::fold_write(session, seq));
-        cursors
-    });
-    if let Err(e) = result {
-        let kinds: Vec<&str> = entries.iter().map(|e| e.kind.as_str()).collect();
-        let message = format!(
-            "logging {} entries ({}) failed: {e}",
-            entries.len(),
-            kinds.join(", ")
-        );
-        log(&message);
-        return Err(message);
-    }
-    Ok(())
-}
-
 /// Logs what a kept turn session did after its turn's last folded event
 /// `after` and before the next turn's prompt; the seq the next turn folds
 /// after. acpmux prompts a session with a message for it while no Chief turn
@@ -1713,96 +1667,6 @@ pub fn between_turn_entries(events: &[AcpmuxEvent], after: u64) -> Vec<Entry> {
     let entries = fold.finish(None);
     push(&mut out, entries);
     out
-}
-
-/// Folds the rest of an orphaned turn into the log, then removes its
-/// session. Err leaves the orphan for the next connect. It resumes after
-/// the later of the orphan's saved position and the stored fold position.
-pub fn adopt_orphan(
-    agents: &dyn AgentPort,
-    chat: &OptChat,
-    orphan: &Orphan,
-    log: &dyn Fn(&str),
-) -> Result<(), String> {
-    // On a restart we may be the first host to actually deliver Stop.
-    // Cancel before reading history. Even a failed history read must not
-    // leave this particular session running.
-    if orphan.owner_stopped {
-        let _ = agents.cancel(&orphan.session);
-    }
-    if let Err(e) = fold_orphan(agents, chat, orphan, log) {
-        if !orphan.owner_stopped {
-            return Err(e);
-        }
-        // Stop still has to end the session. Do not commit a partial page
-        // sequence or discard the cursor needed if that cleanup fails.
-        log(&format!("reading stopped session {}: {e}", orphan.session));
-    }
-    agents.end_session(&orphan.session)?;
-    if let Err(e) = chat.put_state(&crate::state::forget_fold(&orphan.session)) {
-        log(&format!(
-            "forgetting orphan {}'s fold position: {e}",
-            orphan.session
-        ));
-    }
-    Ok(())
-}
-
-fn fold_orphan(
-    agents: &dyn AgentPort,
-    chat: &OptChat,
-    orphan: &Orphan,
-    log: &dyn Fn(&str),
-) -> Result<(), String> {
-    let after = orphan
-        .after
-        .max(crate::state::folded(chat, &orphan.session));
-    let mut fold = TurnFold::after(after);
-    let mut entries = Vec::new();
-    let pending = Pending::read(chat, &orphan.session, after)?;
-    let replay = pending.terminal.into_iter().chain(pending.reply).min();
-    let mut prefix = replay.map(TurnFold::after);
-    agents.visit_event_pages(
-        &orphan.session,
-        replay.unwrap_or(after),
-        None,
-        &mut |page| {
-            for event in page {
-                if event.seq <= after {
-                    if let Some(prior) = &mut prefix {
-                        prior.apply(&event);
-                    }
-                    continue;
-                }
-                if let Some(prior) = prefix.take() {
-                    fold.restore_pending(prior, pending.reply.is_some());
-                }
-                entries.extend(fold.apply(&event));
-            }
-        },
-    )?;
-    if let Some(prior) = prefix {
-        fold.restore_pending(prior, pending.reply.is_some());
-    }
-    entries.extend(fold.finish(None));
-    // A failed end_session can leave this turn running. Keep the first
-    // pending chunk recoverable even when this adoption saw it first.
-    let seq = fold.seq();
-    let mut cursors = pending.changes(&orphan.session, &fold);
-    if fold.terminal_after().is_some() {
-        // An owner message can require immediate adoption. Commit the
-        // incomplete output before closing the only session that has it.
-        // A failed close with no new events must not log that output twice.
-        let key = crate::state::partial_key(&orphan.session);
-        let last = chat
-            .state(&key)
-            .map_err(|e| format!("reading partial cursor: {e}"))?;
-        if last.as_deref().and_then(|v| v.parse::<u64>().ok()) != Some(seq) {
-            entries.extend(fold.incomplete_terminals());
-            cursors.push((key, Some(seq.to_string())));
-        }
-    }
-    append_folded(chat, &orphan.session, &entries, seq, cursors, log)
 }
 
 /// The wait before a capacity refusal names no retry-after.

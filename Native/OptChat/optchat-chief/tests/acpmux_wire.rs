@@ -145,6 +145,7 @@ fn serve_with(
                 let mut deferred_answer = None;
                 let mut hidden_tool = 0;
                 let mut final_failures = 0;
+                let mut first_failures = 0;
                 let mut page_ready_at = None;
                 let mut carried_page_lost = false;
                 let mut send = |v: Value| writeln!(out, "{v}").unwrap();
@@ -237,7 +238,20 @@ fn serve_with(
                             // signal can rescue a missed interrupt retry.
                             let notify = if prompt_id.starts_with("exit-") {
                                 streamed_exit(&mut events);
+                                if prompt_id == "exit-reset" {
+                                    // The tool ran, but the connection failed
+                                    // before the model could finish its answer.
+                                    events[2]["kind"] = json!("agent_thought_chunk");
+                                    events.truncate(7);
+                                }
+                                first_failures = match prompt_id.as_str() {
+                                    "exit-first" | "exit-stalled" | "exit-reset" => 1,
+                                    "exit-unknown" => usize::MAX,
+                                    _ => 0,
+                                };
                                 final_failures = match prompt_id.as_str() {
+                                    "exit-first" | "exit-stalled" | "exit-unknown"
+                                    | "exit-reset" => 0,
                                     "exit-twice" => 2,
                                     "exit-never" => usize::MAX,
                                     _ => 1,
@@ -293,7 +307,14 @@ fn serve_with(
                                     );
                                 }
                             }
-                            let answer = reply(json!({"stopReason":"end_turn"}));
+                            let answer = if matches!(
+                                prompt_id.as_str(),
+                                "exit-unknown" | "exit-reset"
+                            ) {
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"API Error: 503"}})
+                            } else {
+                                reply(json!({"stopReason":"end_turn"}))
+                            };
                             if matches!(prompt_id.as_str(), "paged-live" | "exit-twice")
                                 || hidden_tool > 0
                             {
@@ -327,7 +348,20 @@ fn serve_with(
                                 }
                                 continue;
                             }
-                            if after == 6 && prompt.is_some_and(|p| p == "exit-late") {
+                            if after == 0 && first_failures > 0 {
+                                first_failures -= 1;
+                                if prompt.is_some_and(|p| p == "exit-stalled") {
+                                    send(reply(json!({"events":[],"hasMore":true})));
+                                } else {
+                                    send(
+                                        json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"first page unavailable"}}),
+                                    );
+                                }
+                                continue;
+                            }
+                            if after == 6
+                                && prompt.is_some_and(|p| p == "exit-late" || p == "exit-slow")
+                            {
                                 let mut late = conn.try_clone().unwrap();
                                 let result = reply(json!({"events": &events[6..]}));
                                 std::thread::spawn(move || {
@@ -441,7 +475,7 @@ fn recovery_consumes_each_acpmux_page_before_requesting_the_next() {
     let port = Acpmux::new(socket, None, Vec::new());
     connect(&port);
     let mut seqs = Vec::new();
-    port.visit_event_pages("paged", 0, None, &mut |page| {
+    port.visit_event_pages("paged", 0, None, &|| true, &mut |page| {
         seqs.extend(page.into_iter().map(|event| event.seq));
         let requested = requests
             .lock()
@@ -554,8 +588,14 @@ fn a_safety_read_can_deliver_the_last_carried_result_without_another_signal() {
     assert!(!requests.iter().any(|r| r["method"] == "session/cancel"));
 }
 
+#[test]
+fn explicit_stop_is_delivered_before_fetching_another_page() {
+    interrupt_during_a_gap(GapAction::StopBetweenPages, None);
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum GapAction {
+    StopBetweenPages,
     Approved,
     Progress,
     Watch,
@@ -579,6 +619,7 @@ fn interrupt_during_a_gap(action: GapAction, idle_limit: Option<Duration>) {
     let chat = common::open_chat(&dir.path().join("chat"));
     let interrupt = Interrupt::new();
     let prompt = match action {
+        GapAction::StopBetweenPages => "stop-page-gap",
         GapAction::Approved => "quiet-permission-gap",
         GapAction::Progress => "progress-gap",
         GapAction::Watch => "watch-gap",
@@ -607,7 +648,7 @@ fn interrupt_during_a_gap(action: GapAction, idle_limit: Option<Duration>) {
                     | GapAction::Approval
                     | GapAction::Progress
                     | GapAction::Approved => {}
-                    GapAction::Stop => interrupt.request_hard(),
+                    GapAction::Stop | GapAction::StopBetweenPages => interrupt.request_hard(),
                     GapAction::Correct | GapAction::Escalate => interrupt.request_resumable(),
                 }
             }
@@ -639,7 +680,14 @@ fn interrupt_during_a_gap(action: GapAction, idle_limit: Option<Duration>) {
         .filter(|(_, r)| r["method"] == "_acpmux/events" && r["params"]["afterSeq"] == 6)
         .map(|(i, _)| i)
         .collect();
-    if action == GapAction::Stop {
+    if action == GapAction::StopBetweenPages {
+        let sent = cancel.expect("Stop reaches the harness");
+        assert!(
+            requests[..sent]
+                .iter()
+                .all(|r| r["method"] != "_acpmux/events" || r["params"]["afterSeq"] == 0)
+        );
+    } else if action == GapAction::Stop {
         assert!(cancel.is_some() && reads.is_empty());
     } else if action == GapAction::Escalate {
         // The prompt response can cause another read after cancellation.
@@ -728,6 +776,31 @@ fn the_exit_page_in_the_first_final_read_respects_the_turn_deadline() {
     check_exit_page("exit-late");
 }
 
+#[test]
+fn the_first_exit_page_can_be_the_only_read_that_fails() {
+    check_exit_page("exit-first");
+}
+
+#[test]
+fn an_empty_exit_page_with_more_history_is_not_success() {
+    check_exit_page("exit-stalled");
+}
+
+#[test]
+fn an_unreadable_first_exit_page_never_replays_a_retryable_error() {
+    check_exit_page("exit-unknown");
+}
+
+#[test]
+fn a_slow_exit_page_within_the_receipt_budget_is_recovered() {
+    check_exit_page("exit-slow");
+}
+
+#[test]
+fn a_retryable_error_after_exit_page_recovery_must_not_repeat_the_tool() {
+    check_exit_page("exit-reset");
+}
+
 fn check_exit_page(prompt: &str) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
@@ -772,6 +845,39 @@ fn check_exit_page(prompt: &str) {
         .filter(|r| r["method"] == "_acpmux/events")
         .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
         .collect();
+    if prompt == "exit-reset" {
+        assert_eq!(reads, [0, 0]);
+        assert_eq!(chat.message(1).unwrap().1, "receipt QZ-318");
+        assert_eq!(
+            outcome.error.as_deref(),
+            Some(optchat_chief::acpmux::UNCONFIRMED)
+        );
+        return;
+    }
+    if prompt == "exit-unknown" {
+        assert_eq!(
+            outcome.error.as_deref(),
+            Some(optchat_chief::acpmux::UNCONFIRMED)
+        );
+        assert_eq!(reads, [0, 0, 0, 0]);
+        return;
+    }
+    if matches!(prompt, "exit-first" | "exit-stalled") {
+        assert_eq!(outcome.error, None);
+        assert_eq!(outcome.reply.as_deref(), Some("x is 1."));
+        assert_eq!(chat.message(2).unwrap().1, "receipt QZ-318");
+        assert_eq!(reads, [0, 0]);
+        return;
+    }
+    if matches!(prompt, "exit-never" | "exit-late") {
+        assert_eq!(chat.status().messages, 3);
+        let (kind, text) = chat.message(2).unwrap();
+        assert_eq!(kind.as_str(), "echo");
+        assert!(
+            text.starts_with("receipt QZ-318") && text.contains("incomplete"),
+            "{text}"
+        );
+    }
     if prompt == "exit-late" {
         assert!(before.elapsed() < std::time::Duration::from_millis(2500));
         assert_eq!(
@@ -779,20 +885,20 @@ fn check_exit_page(prompt: &str) {
             Some(optchat_chief::acpmux::UNCONFIRMED)
         );
         assert_eq!(reads, [0, 6]);
-        assert_eq!(chat.status().messages, 2);
     } else if prompt == "exit-never" {
         assert_eq!(
             outcome.error.as_deref(),
             Some(optchat_chief::acpmux::UNCONFIRMED)
         );
         assert!((3..=5).contains(&reads.len()), "{reads:?}");
-        assert_eq!(chat.status().messages, 2);
     } else {
         assert_eq!(outcome.error, None);
         assert_eq!(outcome.reply.as_deref(), Some("x is 1."));
         assert_eq!(chat.status().messages, 4);
         assert_eq!(chat.message(2).unwrap().1, "receipt QZ-318");
-        if prompt == "exit-steer" {
+        if prompt == "exit-slow" {
+            assert_eq!(reads, [0, 6]);
+        } else if prompt == "exit-steer" {
             assert!((3..=5).contains(&reads.len()), "{reads:?}");
         } else {
             assert_eq!(reads.len(), if prompt == "exit-twice" { 4 } else { 3 });

@@ -249,19 +249,18 @@ impl TurnFold {
 
     /// An orphan must sometimes end before the adapter reports an exit.
     /// Preserve receipts already printed without claiming the call succeeded.
-    pub(crate) fn incomplete_terminals(self) -> Vec<Entry> {
+    pub(crate) fn take_incomplete_terminals(&mut self) -> Vec<String> {
+        self.terminal_cursors.clear();
         let mut pending: Vec<_> = self
             .tools
-            .into_values()
+            .values_mut()
             .filter(|tool| !tool.done && tool.terminal.has_output())
+            .map(|tool| std::mem::take(&mut tool.terminal))
             .collect();
-        pending.sort_by_key(|t| t.terminal.after);
+        pending.sort_by_key(|t| t.after);
         pending
             .into_iter()
-            .map(|tool| Entry {
-                kind: Kind::Echo,
-                text: tool.terminal.incomplete(),
-            })
+            .map(TerminalOutput::incomplete)
             .collect()
     }
 
@@ -272,6 +271,10 @@ impl TurnFold {
     /// The turn's model requests so far (Claude Code's assistant messages).
     pub fn requests(&self) -> &[Request] {
         &self.requests
+    }
+
+    pub(crate) fn saw_tool(&self) -> bool {
+        !self.tools.is_empty()
     }
 
     /// Tool calls finished in this fold, and how many failed.

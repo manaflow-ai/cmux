@@ -497,6 +497,11 @@ fn terminal_output_first_seen_during_a_failed_adoption_survives_the_retry() {
     h.agents.inner.lock().unwrap().end_error = None;
     adopt().unwrap();
     let log = h.log();
+    assert_eq!(
+        log.iter().filter(|(_, t)| t.contains("first-part")).count(),
+        1,
+        "{log:?}"
+    );
     assert_eq!(log.iter().filter(|(k, _)| k == "tool").count(), 1);
     assert_eq!(
         log.iter()
@@ -985,6 +990,10 @@ fn forced_adoption_preserves_partial_output_without_claiming_success() {
     let adopt = || adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {});
     h.agents.inner.lock().unwrap().end_error = Some("temporary failure".into());
     assert!(adopt().is_err());
+    h.agents.append_events(
+        &orphan.session,
+        vec![json!({"dir":"mux","kind":"status","msg":{}})],
+    );
     assert!(adopt().is_err());
     h.agents.inner.lock().unwrap().end_error = None;
     adopt().unwrap();
@@ -998,4 +1007,43 @@ fn forced_adoption_preserves_partial_output_without_claiming_success() {
     assert_eq!(k, "echo");
     assert!(text.contains("incomplete"), "{text}");
     assert!(h.chat.state_prefix("fold-terminal/").unwrap().is_empty());
+}
+
+#[test]
+fn staged_terminal_output_survives_a_crash_between_close_and_publication() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    let dir = tempfile::tempdir().unwrap();
+    let agents = FakeAgents::new(default_script());
+    let orphan = Orphan {
+        session: "pi-staged".into(),
+        after: 0,
+        owner_stopped: false,
+    };
+    agents.append_events(
+        &orphan.session,
+        vec![update(
+            "tool_call_update",
+            json!({"toolCallId":"x","status":"in_progress",
+                "_meta":{"terminal_output":{"terminal_id":"x","data":"tracked-33"}}}),
+        )],
+    );
+    {
+        let chat = open_chat(dir.path());
+        let db = rusqlite::Connection::open(chat.db_path()).unwrap();
+        db.execute_batch("CREATE TRIGGER fail_publish BEFORE INSERT ON messages BEGIN SELECT RAISE(FAIL, 'interrupted'); END;").unwrap();
+        assert!(adopt_orphan(&*agents, &chat, &orphan, &|_| {}).is_err());
+        assert_eq!(agents.inner.lock().unwrap().ended, ["pi-staged"]);
+        db.execute_batch("DROP TRIGGER fail_publish;").unwrap();
+    }
+    agents.inner.lock().unwrap().events_error = Some("events: no session matches pi-staged".into());
+    let chat = open_chat(dir.path());
+    for _ in 0..2 {
+        adopt_orphan(&*agents, &chat, &orphan, &|_| {}).unwrap();
+    }
+    assert_eq!(chat.status().messages, 1);
+    let (kind, echo) = chat.message(0).unwrap();
+    assert_eq!(kind.as_str(), "echo");
+    assert!(echo.contains("tracked-33") && echo.contains("incomplete"));
+    assert!(chat.state_prefix("fold-partial/").unwrap().is_empty());
+    assert!(chat.state_prefix("fold-terminal/").unwrap().is_empty());
 }
