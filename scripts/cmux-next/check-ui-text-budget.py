@@ -39,6 +39,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
 from typing import Callable
 
@@ -243,6 +244,7 @@ def collect(root: str) -> list[Text]:
     workers = min(os.cpu_count() or 1, 16)
     try:
         if (len(all_tables) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+                and threading.active_count() == 1
                 and getattr(sys.modules.get(__name__), "_collect_table_chunk", None) is _collect_table_chunk):
             import multiprocessing
             from concurrent.futures import ProcessPoolExecutor

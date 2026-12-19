@@ -19,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -86,15 +87,19 @@ def main() -> int:
     global _XC_ROOT
     _XC_ROOT = root
     workers = min(os.cpu_count() or 1, 16)
-    if (len(paths) >= 128 and workers >= 2 and sys.platform.startswith("linux")
-            and getattr(sys.modules.get(__name__), "_check_catalog_chunk", None) is _check_catalog_chunk):
-        import multiprocessing
-        from concurrent.futures import ProcessPoolExecutor
-        chunks = [paths[i:i + 128] for i in range(0, len(paths), 128)]
-        with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
-            findings = [item for group in pool.map(_check_catalog_chunk, chunks) for item in group]
-    else:
-        findings = _check_catalog_chunk(paths)
+    try:
+        if (len(paths) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+                and threading.active_count() == 1
+                and getattr(sys.modules.get(__name__), "_check_catalog_chunk", None) is _check_catalog_chunk):
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+            chunks = [paths[i:i + 128] for i in range(0, len(paths), 128)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                findings = [item for group in pool.map(_check_catalog_chunk, chunks) for item in group]
+        else:
+            findings = _check_catalog_chunk(paths)
+    finally:
+        _XC_ROOT = ""
     for finding in findings:
         print(finding)
     if findings:

@@ -57,6 +57,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import threading
 
 SCOPE = "Packages/macOS"
 ALLOWLIST = "scripts/cmux-next/no-swiftui-allowlist.txt"
@@ -91,6 +92,8 @@ def imports_swiftui(path: pathlib.Path) -> bool:
     if b"SwiftUI" not in raw:
         return False
     text = raw.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
     # Ignore block and line comments that mention an import.
     if "/*" in text:
         text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
@@ -216,6 +219,7 @@ def main() -> int:
     workers = min(os.cpu_count() or 1, 16)
     try:
         if (len(all_swift) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+                and threading.active_count() == 1
                 and getattr(sys.modules.get(__name__), "_swiftui_chunk", None) is _swiftui_chunk):
             import multiprocessing
             from concurrent.futures import ProcessPoolExecutor

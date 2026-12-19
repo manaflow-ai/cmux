@@ -57,6 +57,7 @@ import json
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -508,6 +509,8 @@ def _scan_import_chunk(items: list[tuple[str, str]]) -> list[tuple[str, str]]:
         elif not any(mod in raw_b for mod in want_b):
             continue
         raw = raw_b.decode("utf-8", errors="replace")
+        if "\r" in raw:
+            raw = raw.replace("\r\n", "\n").replace("\r", "\n")
         # Comments and string contents masked: a test's golden source that says `import X` imports nothing.
         for line in mask_swift_source(raw).split("\n"):
             match = IMPORT.match(line)
@@ -543,6 +546,7 @@ def _scan_targets_imports(
     workers = min(os.cpu_count() or 1, 16)
     try:
         if (len(items) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+                and threading.active_count() == 1
                 and getattr(sys.modules.get(__name__), "_scan_import_chunk", None) is _scan_import_chunk):
             import multiprocessing
             from concurrent.futures import ProcessPoolExecutor

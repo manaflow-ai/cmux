@@ -37,6 +37,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import threading
 
 BASELINE = "scripts/cmux-next/focus-routes-baseline.tsv"
 SWIFT_ROOT = "Packages/macOS/CmuxNext/Sources"
@@ -100,7 +101,10 @@ def _scan_focus_chunk(items: list[tuple[str, str, bool]]) -> list[tuple[str, lis
         triggers_b = _SWIFT_TRIGGERS_B if is_swift else _WEB_TRIGGERS_B
         if not any(word in raw for word in triggers_b):
             continue
-        found = direct_calls(rel, raw.decode("utf-8", errors="replace"))
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        found = direct_calls(rel, text)
         if found:
             out.append((rel, found))
     return out
@@ -124,6 +128,7 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
                 items.append((path, rel, is_swift))
     workers = min(os.cpu_count() or 1, 16)
     if (len(items) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+            and threading.active_count() == 1
             and getattr(sys.modules.get(__name__), "_scan_focus_chunk", None) is _scan_focus_chunk):
         import multiprocessing
         from concurrent.futures import ProcessPoolExecutor
