@@ -1171,7 +1171,7 @@ final class ComposerLinePitch: NSObject, NSLayoutManagerDelegate {
     }
 }
 
-final class ComposerTextView: UITextView {
+final class ComposerTextView: ComposerScrollingTextView {
     /// The layout manager's delegate (it holds it weakly).
     let linePitch = ComposerLinePitch()
 
@@ -1243,13 +1243,12 @@ final class ComposerTextView: UITextView {
     /// to the frame: a line laid out before the frame grew to hold it did not fit, and it stayed
     /// undrawn (with the caret on it) after the field grew a line (iOS 26, a draft that wrapped under
     /// an attachment). While the text fits, the view is held at its top, so the offset the
-    /// keyboard's own caret scroll set in a frame that had not grown yet never shows.
+    /// keyboard's own caret scroll set in a frame that had not grown yet never shows. No scroll
+    /// indicator shows at any height (`ComposerScrollingTextView`).
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
         isScrollEnabled = true
         alwaysBounceVertical = false
-        showsHorizontalScrollIndicator = false
-        showsVerticalScrollIndicator = false
     }
 
     @available(*, unavailable)
@@ -1277,11 +1276,9 @@ final class ComposerTextView: UITextView {
         super.layoutSubviews()
         let overflows = textOverflows
         if !overflows { pinToTop() }
-        // A drag scrolls the draft, and its indicator shows, only when there is more of it: otherwise
-        // the drag goes on to the views under the field (the transcript's keyboard drag), as with
-        // scrolling off.
+        // A drag scrolls the draft only when there is more of it: otherwise the drag goes on to the
+        // views under the field (the transcript's keyboard drag), as with scrolling off.
         if panGestureRecognizer.isEnabled != overflows { panGestureRecognizer.isEnabled = overflows }
-        if showsVerticalScrollIndicator != overflows { showsVerticalScrollIndicator = overflows }
         refreshEffects()
     }
 
