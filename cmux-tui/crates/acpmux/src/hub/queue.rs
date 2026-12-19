@@ -225,6 +225,8 @@ pub(super) struct Slot<'a> {
     pub(super) no_queue: bool,
     /// `PromptOptions::admitted`.
     pub(super) admitted: bool,
+    /// Only until accepted: a Stop after queueing deliberately starts the queue.
+    pub(super) steer_epoch: Option<u64>,
     /// An automatic continuation (`PromptOptions::after_turn`, `auto_resume.rs`): it never
     /// queues, so a prompt about to start its turn (`Session::turn_claimed`) does not make it
     /// queue; it waits for the lock, and `check_cut` decides after.
@@ -788,13 +790,7 @@ impl Hub {
     ) -> Answer {
         let (control, trust_gate) = (run.control, run.trust_gate);
         let digest = super::digest::inbox_digest::is_digest(run.provenance.as_ref());
-        // The person's Send now (`queue_edit.rs`) marks it in `steer_now.step` until it steers.
-        let persons = session
-            .steer_now
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .step
-            .contains(prompt_id);
+        let persons = session.clicked_steer(prompt_id);
         let (prompt_id, provenance) = (Some(prompt_id.to_owned()), run.provenance.clone());
         let opts = PromptOptions {
             prompt_id,
@@ -998,6 +994,10 @@ impl Hub {
         let refused = |_: &RpcError| {
             session.queued.fetch_sub(1, Ordering::SeqCst);
         };
+        if p.steer_epoch.is_some_and(|epoch| epoch != session.cancels.load(Ordering::SeqCst)) {
+            session.queued.fetch_sub(1, Ordering::SeqCst);
+            return Err(super::turns::stopped_before_prompt());
+        }
         if awaiting_owner {
             queue_approve::held_cap(&queue, p.provenance).inspect_err(refused)?;
         }
@@ -1424,8 +1424,9 @@ impl Hub {
             let Some(i) = queue.iter().position(|q| q.turn_id == turn_id) else {
                 return Err(withdrawn_reply(prompt_id, turn_id));
             };
-            if let Some(q) = queue.get_mut(i).filter(|q| q.awaiting_owner) {
-                // Its steer flag goes: once approved it runs in its place, never as a steer.
+            if let Some(q) = queue.get_mut(i).filter(|q| q.awaiting_owner || (q.held && !q.steer)) {
+                // Stop or owner review can intervene after Wait::Steer.
+                // Only an explicit new click can release a held message.
                 q.steer = false;
                 return Ok(None);
             }
@@ -1769,22 +1770,10 @@ impl Hub {
                 let hub = self.clone();
                 let session = session.clone();
                 tokio::spawn(async move {
-                    // After the login env and the catalog reload: its harness may need them.
-                    hub.wait_startup().await;
-                    let opts = PromptOptions {
-                        prompt_id: Some(q.prompt_id.clone()),
-                        message_id: q.run.message_id.clone(),
-                        control: q.run.control,
-                        cloud_mobile: q.run.cloud_mobile,
-                        trust_gate: q.run.trust_gate,
-                        // Who sent it: a queued agent message stays that agent's after a restart.
-                        provenance: q.run.provenance.clone(),
-                        message_sender: q.run.message_sender.clone(),
-                        agent: q.run.agent.clone(),
-                        class: q.run.class,
-                        display_parts: q.run.display_parts.clone(),
-                        ..PromptOptions::default()
-                    };
+                    if !hub.restored_ready(&session, &q).await {
+                        return;
+                    }
+                    let opts = q.restored_options();
                     let blocks = q.run.blocks.clone();
                     let result = hub.run_prompt(&session, blocks, &q.client, false, opts).await;
                     // A client that resent this prompt id waits on the entry `restore_queues` made.

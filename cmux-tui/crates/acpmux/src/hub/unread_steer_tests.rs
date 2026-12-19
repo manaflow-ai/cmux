@@ -63,6 +63,45 @@ async fn a_cancelled_watch_leaves_the_steer_for_the_next_daemon() {
 }
 
 #[tokio::test]
+async fn a_text_interrupt_requeues_a_refused_steer_once_after_recovery() {
+    for logged in [false, true] {
+        for (cause, yielded, stop, expected) in [
+            ("requested", true, None, 1),
+            ("requested", true, Some("t-1"), 0),
+            ("requested", true, Some("t-other"), 1),
+            ("person", true, None, 0),
+            ("requested", false, None, 0),
+            ("agent", false, None, 0),
+        ] {
+            let (hub, session) = hub_with_a_steer();
+            let (agent, answer) = tokio::sync::oneshot::channel();
+            let watched = (!logged)
+                .then(|| hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, true));
+            if let Some(id) = stop {
+                hub.append(&session, "mux", "stopping", json!({"turnId":id}));
+            }
+            hub.append(
+                &session,
+                "mux",
+                "turn_result",
+                json!({"turnId":"t-1","stopReason":"cancelled","status":"cancelled",
+                       "stopCause":cause,"textYield":yielded}),
+            );
+            let result = json!({"outcome":"promptRequired"});
+            if let Some(watched) = watched {
+                agent.send(Ok(result.clone())).unwrap();
+                assert!(watched.await.unwrap().is_err());
+            }
+            let log = json!({"jsonrpc":"2.0","id":7,"result":result});
+            for _ in 0..2 {
+                hub.steer_answered_unread(&session, Some("p-1"), &log, true);
+                assert_eq!(queued(&hub, &session), expected, "{logged} {cause} {yielded}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn codex_recovery_restores_a_logged_prompt_required_once() {
     let (hub, session) = hub_with_a_steer();
     let logged = json!({"jsonrpc":"2.0","id":7,"result":{"outcome":"promptRequired"}});
@@ -124,7 +163,42 @@ async fn codex_recovery_keeps_an_unread_agent_message_held_on_stop() {
         agent.send(refusal).unwrap();
         assert!(watched.await.unwrap().is_err());
         assert_eq!(queued(&hub, &session), 1);
-        assert!(session.queue().iter().any(|q| q.prompt_id == "p-1" && q.held));
+        // Give a restored task time to reach preflight. The missing
+        // work directory must not discard a paused message before Resume.
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        let queue = session.queue();
+        assert!(
+            queue.iter().any(|q| q.prompt_id == "p-1" && q.held),
+            "codex={codex} held={:?} epoch={} events={:?}",
+            queue.iter().map(|q| (&q.prompt_id, q.held)).collect::<Vec<_>>(),
+            session.stop_hold.load(std::sync::atomic::Ordering::SeqCst),
+            hub.events(&session.id, 0, 1000)
+                .unwrap()
+                .iter()
+                .map(|e| (&e.kind, &e.msg))
+                .collect::<Vec<_>>()
+        );
+        if codex {
+            assert!(hub.resume_queue(&session));
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                loop {
+                    let records = hub.events(&session.id, 0, 1_000_000).unwrap();
+                    if records.iter().any(|e| e.kind == "prompt_refused") {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("Resume must wake preflight, which reports the missing directory");
+        } else {
+            assert!(hub.remove_queued(&session, "p-1"));
+            assert!(!hub.resume_queue(&session));
+            tokio::task::yield_now().await;
+            let records = hub.events(&session.id, 0, 1_000_000).unwrap();
+            assert!(!records.iter().any(|e| e.kind == "prompt_refused"));
+        }
+        assert!(!session.queue().iter().any(|q| q.prompt_id == "p-1"));
     }
 }
 
@@ -144,4 +218,125 @@ async fn a_live_restore_checks_the_stop_hold_even_when_the_scan_saw_no_pause() {
     assert!(session.queue().iter().any(|q| q.prompt_id == "p-1" && q.held));
     let records = hub.events(&session.id, 0, 1_000_000).unwrap();
     assert!(records.iter().any(|e| e.kind == "queue_paused" && e.msg["held"] == json!(["p-1"])));
+}
+
+#[tokio::test]
+async fn a_text_interrupt_honors_stop_while_ending_and_after_the_result() {
+    for timing in ["ending", "after", "unrelated"] {
+        let (hub, session) = hub_with_a_steer();
+        let marker = |turn: &str| {
+            hub.set_ending_for_test(&session, Some(turn));
+            hub.stop_auto_resume(&session);
+            hub.set_ending_for_test(&session, None);
+        };
+        if timing == "ending" {
+            marker("t-1");
+        } else if timing == "unrelated" {
+            marker("older");
+        }
+        hub.append(
+            &session,
+            "mux",
+            "turn_result",
+            json!({"turnId":"t-1","stopReason":"cancelled","status":"cancelled",
+                   "stopCause":"requested","textYield":true}),
+        );
+        if timing == "after" {
+            let _ = hub.cancel(&session).await;
+        }
+        // Adoption has only the journal, not the old cancel epoch.
+        let log = json!({"jsonrpc":"2.0","id":7,"result":{"outcome":"promptRequired"}});
+        for _ in 0..2 {
+            hub.steer_answered_unread(&session, Some("p-1"), &log, true);
+            assert_eq!(queued(&hub, &session), usize::from(timing == "unrelated"), "{timing}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_person_stop_while_rebuilding_an_unread_correction_wins() {
+    for epoch in [Some(0), None] {
+        let (hub, session) = hub_with_a_steer();
+        hub.requeue_unread_steer(&session, "p-1", epoch, |e, id| {
+            let copy = hub.queued_copy_of(&session, e, id).unwrap();
+            // Stop has fenced the turn after the scan, before the queued record.
+            session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            hub.stop_auto_resume(&session);
+            Some(copy)
+        });
+        assert_eq!(queued(&hub, &session), 0, "refusal with epoch {epoch:?}");
+        assert!(hub.events(&session.id, 0, 1_000_000).unwrap().iter().any(|e| {
+            e.kind == "steer_withdrawn"
+                && e.msg.get("promptId").and_then(Value::as_str) == Some("p-1")
+        }));
+    }
+}
+
+#[tokio::test]
+async fn a_logged_refusal_cannot_repeat_a_live_correction_while_rebuilding() {
+    let (hub, session) = hub_with_a_steer();
+    hub.requeue_unread_steer(&session, "p-1", None, |e, id| {
+        let copy = hub.queued_copy_of(&session, e, id).unwrap();
+        let log = json!({"jsonrpc":"2.0","id":7,"result":{"outcome":"promptRequired"}});
+        hub.steer_answered_unread(&session, Some("p-1"), &log, true);
+        Some(copy)
+    });
+    assert_eq!(queued(&hub, &session), 1);
+}
+
+#[tokio::test]
+async fn an_unread_scan_cannot_skip_a_reserved_but_unpublished_stop_boundary() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (hub, session) = hub_with_a_steer();
+    // Simulate the interval between the append reserving N and the store
+    // making that record visible. Scan must wait for this append.
+    let order = session.append_lock.lock().unwrap();
+    let reserved = session.seq.fetch_add(1, SeqCst) + 1;
+    let other = session.clone();
+    let (tx, started) = std::sync::mpsc::channel();
+    let (sent, rx) = std::sync::mpsc::channel();
+    let task = std::thread::spawn(move || {
+        tx.send(()).unwrap();
+        sent.send(hub.steer_scan_boundary(&other)).unwrap();
+    });
+    started.recv().unwrap();
+    let early = rx.recv_timeout(std::time::Duration::from_millis(150));
+    drop(order);
+    task.join().unwrap();
+    assert!(early.is_err(), "used an unpublished append: {early:?}");
+    assert_eq!(rx.recv().unwrap(), reserved);
+}
+
+#[tokio::test]
+async fn a_send_now_on_a_restored_agent_steer_can_be_stopped_again() {
+    let (hub, session) = hub_with_a_steer();
+    hub.append(
+        &session,
+        "mux",
+        "queued",
+        json!({"promptId":"p-1", "turnId":"t-new", "text":"task",
+        "control":"local", "fromAgent":"other", "trustGate":false,
+        "_meta":{"provenance":{"kind":"session_message","from":"other"}}}),
+    );
+    hub.hold_agent_messages(&session, "t-1");
+    hub.restore_queue_only(&session, Some("p-1"));
+    let q = session.queue().into_iter().find(|q| q.prompt_id == "p-1").unwrap();
+    assert!(q.held && q.goes_in_by_itself());
+    // send_queued_now sets steer on a held agent message for a live
+    // turn, and wakes the waiter without resuming the rest of the queue.
+    session.queue.lock().unwrap().iter_mut().find(|q| q.prompt_id == "p-1").unwrap().steer = true;
+    session.steer_now.lock().unwrap().step.insert("p-1".into());
+    let ready = tokio::time::timeout(
+        std::time::Duration::from_millis(150),
+        hub.restored_ready(&session, &q),
+    )
+    .await;
+    assert_eq!(ready.ok(), Some(true));
+    hub.hold_agent_messages(&session, "t-2");
+    assert!(session.queue().iter().any(|q| q.prompt_id == "p-1" && q.held && !q.steer));
+    // The waiter selected Steer before Stop, but now has to claim
+    // the queued row under the same lock that Stop used to hold it.
+    let stale = session.steer_now.lock().unwrap().step.contains("p-1");
+    let claimed = hub.take_queued(&session, "p-1", "t-new").is_ok_and(|r| r.is_some());
+    assert!(!claimed && !stale, "dequeued after Stop={claimed}, click still armed={stale}");
 }

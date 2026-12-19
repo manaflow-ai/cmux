@@ -1093,13 +1093,19 @@ def handle_prompt(rid, params):
         return
     # "net-fail-on-cancel" runs until session/cancel, then fails with that transport error, as
     # an agent stopped mid-stream may.
-    if text == "net-fail-on-cancel":
+    if text == "auth-fail-on-cancel" and os.environ.get("FAKE_FALLBACK") == "1":
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text in ("net-fail-on-cancel", "auth-fail-on-cancel"):
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "running"}})
         for _ in range(600):
             if sid in cancelled:
                 cancelled.discard(sid)
                 break
             time.sleep(0.05)
+        if text == "auth-fail-on-cancel":
+            send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "Not logged in"}})
+            return
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": "stream disconnected before completion: error sending request for url (https://relay.invalid/responses)"}})
         return
     # "net-flaky: X" streams a moment, then fails with that transport error; the session's next
@@ -1344,6 +1350,17 @@ def handle_prompt(rid, params):
     # tool call (TITLE, else "Run cargo test"), then blocks on the FIFO at PATH
     # (as "gate:") and ends: "worked" and end_turn, or cancelled when a
     # session/cancel came while it was blocked.
+    if text.startswith("hidden-call:"):
+        # This call and its updates are intentionally filtered before
+        # journal append. The text after it still advances hostSeq.
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "hidden-id",
+                     "title": "write_todos", "status": "in_progress"})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "after-hidden"}})
+        with open(text[len("hidden-call:"):].split("<", 1)[0].strip()) as gate:
+            gate.read()
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "hidden-id", "status": "completed"})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     if text.startswith("tool-then-cancel:"):
         update(sid, {"sessionUpdate": "tool_call", "toolCallId": "tc-1", "title": "Run the build",
                      "kind": "execute", "status": "in_progress"})
@@ -1442,8 +1459,19 @@ def handle_prompt(rid, params):
         return
     # "gate: PATH" streams "before-gate", blocks until the test writes to
     # the FIFO at PATH (no timers), then streams "after-gate" and ends.
-    if text.startswith("gate:"):
+    if text.startswith(("gate:", "plan-gate:")):
+        skip_plan = text.startswith("plan-gate:")
+        if skip_plan:
+            text = text[len("plan-"):]
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "before-gate"}})
+        if skip_plan:
+            # Only the fixture controller, after shutdown, receives this plan.
+            with open(text[5:].split("<", 1)[0].strip() + ".plan") as plan:
+                plan.read()
+            update(sid, {"sessionUpdate": "plan", "entries": []})
+            with open(text[5:].split("<", 1)[0].strip() + ".resume") as resume:
+                resume.read()
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "after-plan"}})
         # The path ends where a hidden context block (`<cmux-rules-context>`) starts.
         with open(text[5:].split("<", 1)[0].strip()) as gate:
             gate.read()
@@ -2478,6 +2506,23 @@ def handle_prompt(rid, params):
             time.sleep(max(0.0, min(1.0, deadline - time.monotonic())))
         update(sid, {"sessionUpdate": "agent_message_chunk",
                      "content": {"type": "text", "text": f"worked {seconds:g} s"}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    # Hold an acknowledged interrupt across controller replacement, until the test opens its gate.
+    if text.startswith("hold-yield:"):
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "running"}})
+        for _ in range(600):
+            if sid in cancelled:
+                cancelled.discard(sid)
+                update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "received-yield"}})
+                with open(text[len("hold-yield:"):].strip()) as gate:
+                    action = gate.read()
+                if action == "disconnect":
+                    send({"jsonrpc":"2.0","id":rid,"error":{"code":-32603,"message":"stream disconnected before completion: error sending request for url (https://relay.invalid/responses)"}})
+                else:
+                    send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
+                return
+            time.sleep(0.05)
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     # "until-cancel" streams "running" and ends only on session/cancel (bounded at 30 s).

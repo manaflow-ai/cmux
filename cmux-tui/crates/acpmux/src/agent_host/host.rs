@@ -12,6 +12,9 @@ use tokio::net::UnixListener;
 use tokio::sync::mpsc;
 
 /// A host's own end once no daemon controls it ([`OrphanExit`]).
+mod input;
+mod output;
+type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
 mod orphan;
 use orphan::Orphan;
 
@@ -438,6 +441,16 @@ struct State {
     /// Unbounded: a harness that stops reading never blocks the loop; what
     /// waits here is bounded by the controller, which waits for answers.
     stdin_tx: mpsc::UnboundedSender<Stdin>,
+    /// Includes unfenced lines. A failed write leaves its count set.
+    writing: Arc<std::sync::atomic::AtomicUsize>,
+    interrupt_writer: std::sync::Weak<tokio::sync::Mutex<Writer>>,
+    interrupt_reader: output::Fence,
+    codex_turns: input::CodexTurns,
+    /// Keep these at the harness, across controller changes and retries
+    /// that already include the outbound interrupt tap.
+    yielded_turn: Option<String>,
+    interrupt_tools: input::InterruptTools,
+    uncertain_output: bool,
     translator: Option<Arc<Translator>>,
     /// `codex app-server` bridged in process (`codex_app_server.rs`).
     codex: Option<Arc<crate::codex_app_server::Translator>>,
@@ -591,10 +604,9 @@ impl Started {
         // after a host crash as well as on orderly shutdown.
         let _broker_relay = crate::codex_app_server::broker_cache::start_session_relay(&spec);
         let (events_tx, mut events) = mpsc::channel::<Event>(1024);
-        type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
         type Reader = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
         // With the agent holder, stdout is read through its ring (`custody.rs`).
-        let ring_reader = |pipe: OwnedFd, holder: &Holder| -> Result<Reader> {
+        let ring_reader = |pipe: OwnedFd, holder: &Holder| -> Result<output::Pipe> {
             let ring = holder.fds.ring.clone();
             Ok(Box::new(super::custody::RingPipe::new(pipe, ring, holder.replay_from)?))
         };
@@ -606,7 +618,7 @@ impl Started {
         };
         let (stdin, stdout, stderr, pgid, exit): (
             Writer,
-            Reader,
+            output::Pipe,
             Reader,
             Option<i32>,
             HarnessExit,
@@ -616,7 +628,7 @@ impl Started {
                 let stderr = child.stderr.take().context("harness stderr")?;
                 let stdin = child.stdin.take().context("harness stdin")?;
                 let pgid = child.id().map(|p| p as i32);
-                let stdout: Reader = match &holder {
+                let stdout: output::Pipe = match &holder {
                     Some(h) => ring_reader(stdout.into_owned_fd()?, h)?,
                     None => Box::new(stdout),
                 };
@@ -646,18 +658,24 @@ impl Started {
 
         // stdin writer: a full pipe never blocks the event loop.
         let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<Stdin>();
+        let writing = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let flushing = writing.clone();
+        let stdin = Arc::new(tokio::sync::Mutex::new(stdin));
+        let interrupt_writer = Arc::downgrade(&stdin);
         let written = events_tx.clone();
         // task-owner: ends with the queue (the host's state) or the harness's stdin.
         tokio::spawn(async move {
-            let mut stdin = stdin;
             while let Some(item) = stdin_rx.recv().await {
                 match item {
                     Stdin::Line(line) => {
+                        let mut stdin = stdin.lock().await;
                         if stdin.write_all(line.as_bytes()).await.is_err()
                             || stdin.flush().await.is_err()
                         {
                             break;
                         }
+                        drop(stdin);
+                        flushing.fetch_sub(1, std::sync::atomic::Ordering::Release);
                     }
                     // Every line queued before it is written.
                     Stdin::Receipt(receipt) => {
@@ -677,6 +695,7 @@ impl Started {
                 }
             }
         });
+        let (stdout, interrupt_reader) = output::track(stdout, replay_base);
         // stdout reader: one line per permit, so the loop stops reading (and
         // the harness blocks on its pipe) while the buffer is over its cap.
         let (pace_tx, mut pace_rx) = mpsc::channel::<()>(1);
@@ -856,6 +875,15 @@ impl Started {
             pending_conns: Vec::new(),
             controller: None,
             stdin_tx,
+            writing,
+            interrupt_writer,
+            interrupt_reader,
+            codex_turns: Default::default(),
+            yielded_turn: None,
+            interrupt_tools: input::InterruptTools::default(),
+            // A replacement inherits a live pipe and only its unread
+            // suffix. A preceding yield or dropped tool is unknowable.
+            uncertain_output: resumed_at.is_some(),
             translator,
             codex,
             pgid,
@@ -917,6 +945,9 @@ impl Started {
                 Event::Stdout(Some(_)) if state.exit_h.is_some() => {}
                 Event::Stderr(Some(_)) if state.exit_h.is_some() => {}
                 Event::Stdout(Some(line)) => {
+                    // The event loop processes this line before it can
+                    // take a controller request. A carry keeps it held.
+                    state.interrupt_reader.handled = line.1;
                     permit_out = false;
                     drain_gen += 1;
                     drain_armed = false;
@@ -1093,17 +1124,28 @@ impl Started {
 /// None only if even the note cannot be encoded.
 #[cfg(test)]
 fn encode_entry(h: u64, entry: &Entry, max: usize) -> Option<(Arc<[u8]>, bool)> {
-    encode_entry_at(h, entry, None, max)
+    encode_entry_at(h, entry, None, max, &mut false)
 }
 
 /// [`encode_entry`], carrying ring offset `o` (`custody.rs`).
-fn encode_entry_at(h: u64, entry: &Entry, o: Option<u64>, max: usize) -> Option<(Arc<[u8]>, bool)> {
+fn encode_entry_at(
+    h: u64,
+    entry: &Entry,
+    o: Option<u64>,
+    max: usize,
+    uncertain: &mut bool,
+) -> Option<(Arc<[u8]>, bool)> {
     let encode = |e: &Entry| {
         super::encode_frame_within(&super::EntryFrame::Entry { h, e, o }, max)
             .map(|bytes| (bytes, orphan::needs_a_daemon(e)))
     };
     encode(entry)
-        .or_else(|| encode(&over_frame_limit(h, entry)))
+        .or_else(|| {
+            if matches!(entry, Entry::In { .. } | Entry::Tap { dir: TapDir::In, .. }) {
+                *uncertain = true;
+            }
+            encode(&over_frame_limit(h, entry))
+        })
         .or_else(|| encode(&over_frame_limit_note(h)))
 }
 
@@ -1195,11 +1237,16 @@ impl State {
         if let Some(key) = self.spec.launch_key(self.launch_key_index) {
             redact_launch_key(&mut entry, key);
         }
+        if !self.uncertain_output {
+            self.uncertain_output = !self.interrupt_tools.observe(&entry);
+        }
         self.orphan.note_entry(&entry, self.translator.is_none());
         let h = self.next_h + 1;
         // One serialization per entry: the bytes are sent and kept (perf100: the entry was
         // serialized to weigh it, copied to send it and serialized again to write it).
-        let Some((bytes, needed)) = encode_entry_at(h, &entry, o, super::MAX_FRAME) else {
+        let Some((bytes, needed)) =
+            encode_entry_at(h, &entry, o, super::MAX_FRAME, &mut self.uncertain_output)
+        else {
             // Not even a one-line note fits a frame: nothing to number, send or keep.
             tracing::warn!(h, "an agent host entry and its note are over the frame limit");
             return;
@@ -1327,12 +1374,18 @@ impl State {
         !self.hold.1
     }
 
+    fn unreadable_stdout(&mut self, line: String) {
+        self.uncertain_output = true;
+        self.push(Entry::Err { line: format!("[non-json stdout] {line}") });
+    }
+
     async fn on_stdout(&mut self, line: String) {
         if line.trim().is_empty() {
             return;
         }
         // A line no frame can carry would wedge every replay.
         if line.len() > MAX_FRAME - 4096 {
+            self.uncertain_output = true;
             self.push(Entry::Err {
                 line: format!(
                     "[stdout line of {} bytes dropped: over the frame limit]",
@@ -1374,10 +1427,11 @@ impl State {
             let raw: Value = match serde_json::from_str(&line) {
                 Ok(v) => v,
                 Err(_) => {
-                    self.push(Entry::Err { line: format!("[non-json stdout] {line}") });
+                    self.unreadable_stdout(line);
                     return;
                 }
             };
+            self.codex_turns.observe(&raw);
             if let Some(kind) = crate::codex_app_server::tap_kind(&raw) {
                 self.push(Entry::Tap {
                     dir: TapDir::In,
@@ -1397,14 +1451,14 @@ impl State {
         let Some(tr) = self.translator.clone() else {
             match Message::parse(&line) {
                 Ok(m) => self.push(Entry::In { msg: m.into_value() }),
-                Err(_) => self.push(Entry::Err { line: format!("[non-json stdout] {line}") }),
+                Err(_) => self.unreadable_stdout(line),
             }
             return;
         };
         let raw: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
             Err(_) => {
-                self.push(Entry::Err { line: format!("[non-json stdout] {line}") });
+                self.unreadable_stdout(line);
                 return;
             }
         };
@@ -1453,6 +1507,7 @@ impl State {
     /// so the agent and its turn go on; ending the host would cut the turn, since a translated
     /// harness gets no custody (`custody.rs`).
     fn translator_panicked(&mut self, which: &str, why: &str) {
+        self.uncertain_output = true;
         self.push(Entry::Err {
             line: format!(
                 "[the {which} translator panicked on a line and dropped it: {why}; the agent and its turn go on]"
@@ -1518,6 +1573,7 @@ impl State {
     }
 
     fn write_codex_line(&mut self, line: Value) {
+        self.codex_turns.sent(&line);
         self.push(Entry::Tap {
             dir: TapDir::Out,
             msg: Message::notification(
@@ -1526,91 +1582,7 @@ impl State {
             )
             .to_value(),
         });
-        let _ = self.stdin_tx.send(Stdin::Line(crate::codex_app_server::line(&line)));
-    }
-
-    /// Logs a line's receipt (`WRITTEN_METHOD`) as an entry, which reaches this controller or
-    /// the next one exactly once.
-    fn receipt(&mut self, receipt: u64, written: bool) {
-        self.orphan.unwritten = self.orphan.unwritten.saturating_sub(1);
-        let note = serde_json::json!({"receipt": receipt, "written": written});
-        self.push(Entry::Tap {
-            dir: TapDir::Out,
-            msg: Message::notification(super::WRITTEN_METHOD, note).to_value(),
-        });
-    }
-
-    /// The translator's stdin replies worked out off the stdout reader ([`Event::ClaudeReplies`]).
-    async fn write_late_claude_replies(&mut self) {
-        let Some(tr) = self.translator.clone() else { return };
-        match contained(tr.take_stdin_replies()).await {
-            Ok(replies) => replies.into_iter().for_each(|l| self.write_claude_line(l)),
-            Err(why) => self.translator_panicked("Claude", &why),
-        }
-    }
-
-    fn write_claude_line(&mut self, line: Value) {
-        self.push(Entry::Tap {
-            dir: TapDir::Out,
-            msg: Message::notification("claude.stdin", line.clone()).to_value(),
-        });
-        let mut s = line.to_string();
-        s.push('\n');
-        let _ = self.stdin_tx.send(Stdin::Line(s));
-    }
-
-    async fn on_line(&mut self, msg: Value) {
-        let Ok(message) = Message::from_value(msg) else { return };
-        if let Message::Request { id, .. } = &message
-            && let Some(n) = id.as_i64()
-        {
-            self.max_out_id = self.max_out_id.max(n);
-        }
-        self.orphan.note_request(&message);
-        if let Some(cx) = self.codex.clone() {
-            self.push(Entry::Tap {
-                dir: TapDir::Out,
-                msg: crate::codex_app_server::redact(&message.to_value()),
-            });
-            // Answers and updates the translator gives itself go out as if Codex sent them.
-            match contained_sync(|| cx.from_client(&message.to_value())) {
-                Ok(outs) => self.codex_out(outs),
-                Err(why) => {
-                    self.translator_panicked("Codex", &why);
-                    self.request_failed(&message);
-                }
-            }
-            return;
-        }
-        let Some(tr) = self.translator.clone() else {
-            self.push(Entry::Tap { dir: TapDir::Out, msg: message.to_value() });
-            let _ = self.stdin_tx.send(Stdin::Line(message.to_line()));
-            return;
-        };
-        self.push(Entry::Tap { dir: TapDir::Out, msg: message.to_value() });
-        let outbound = match contained(tr.outbound(&message)).await {
-            Ok(outbound) => outbound,
-            Err(why) => {
-                self.translator_panicked("Claude", &why);
-                return self.request_failed(&message);
-            }
-        };
-        match outbound {
-            Outbound::Lines(lines) => {
-                for l in lines {
-                    self.write_claude_line(l);
-                }
-            }
-            // An immediate local answer, as if Claude replied.
-            Outbound::Reply(reply) => self.push(Entry::In { msg: reply.to_value() }),
-            // Written first, so Claude Code reads them; then answered without it.
-            Outbound::LinesThenReply(lines, reply) => {
-                for l in lines {
-                    self.write_claude_line(l);
-                }
-                self.push(Entry::In { msg: reply.to_value() });
-            }
-        }
+        self.send_line(crate::codex_app_server::line(&line));
     }
 
     async fn on_frame(&mut self, id: u64, frame: Option<ControllerFrame>) {
@@ -1702,6 +1674,10 @@ impl State {
         match frame {
             ControllerFrame::Hello { .. } | ControllerFrame::Custody { .. } => {}
             ControllerFrame::Resume { after } => {
+                // An earlier owner acknowledged something the journal
+                // cannot prove. Keep the hole even after newer text and
+                // another adoption make the high-water mark look intact.
+                self.uncertain_output |= after < self.acked_h;
                 // The controller logged everything through `after`.
                 self.drop_through(after);
                 let backlog: Vec<Arc<[u8]>> =
@@ -1744,7 +1720,19 @@ impl State {
                 }
             }
             ControllerFrame::Query { .. } if claim_query_stall(&self.spec.env) => {}
-            ControllerFrame::Query { id } => {
+            ControllerFrame::Query { id, interrupt_text: Some(check) } => {
+                let accepted = self.interrupt_text(check).await;
+                if let Some(c) = self.controller.as_ref() {
+                    let _ = c.tx.send(HostFrame::QueryReply {
+                        id,
+                        interrupted: Some(accepted),
+                        claude_session_id: None,
+                        modes: None,
+                        config_options: None,
+                    });
+                }
+            }
+            ControllerFrame::Query { id, interrupt_text: None } => {
                 let (claude_session_id, modes, config_options) = match self.translator.clone() {
                     Some(tr) => (
                         tr.session_id.lock().await.clone(),
@@ -1756,6 +1744,7 @@ impl State {
                 if let Some(c) = self.controller.as_ref() {
                     let _ = c.tx.send(HostFrame::QueryReply {
                         id,
+                        interrupted: None,
                         claude_session_id,
                         modes,
                         config_options,

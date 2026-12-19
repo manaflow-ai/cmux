@@ -961,6 +961,7 @@ async fn a_queued_family_prompt_marks_once_per_wait_edge() {
         replaced: &replaced,
         no_queue: false,
         admitted: false,
+        steer_epoch: None,
         after_turn: false,
         steer_on_start: false,
         agent_steer: false,

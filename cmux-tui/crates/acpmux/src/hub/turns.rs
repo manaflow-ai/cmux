@@ -75,6 +75,9 @@ impl Hub {
         // Stop can arrive during dispatch setup, before session.turn is installed. Keep
         // that epoch through the write checks instead of sampling it after startup.
         let mut cancels = session.cancels.load(Ordering::SeqCst);
+        if admission.steer_epoch.is_some_and(|epoch| epoch != cancels) {
+            return Err(stopped_before_prompt());
+        }
         let prompt_id = opts.prompt_id.take().unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
         // A held agent message released, or a queued one sent now, may still name its uploads.
         let mut blocks = blocks;
@@ -276,7 +279,12 @@ impl Hub {
         {
             return Err(super::turn_cap::steer_unavailable(capped));
         }
+        let correction = running
+            .as_ref()
+            .filter(|_| steer && !opts.steer_only)
+            .and_then(|t| session.begin_correction(&t.turn_id));
         let steer_now = steer
+            && (opts.steer_only || correction.is_some())
             && !trigger_held
             && session.steering.load(Ordering::SeqCst)
             && running.is_some()
@@ -317,6 +325,7 @@ impl Hub {
             return Box::pin(self.steer_turn(session, blocks, client, &turn_id, opts, &mut accept))
                 .await;
         }
+        drop(correction);
         // An automatic continuation runs only while its chat still ends on the cut turn.
         let after_turn = opts.after_turn.clone();
         let fired = opts.fired;
@@ -469,6 +478,7 @@ impl Hub {
             replaced: &replaced,
             no_queue: opts.no_queue,
             admitted: opts.admitted,
+            steer_epoch: admission.steer_epoch,
             after_turn: after_turn.is_some(),
             steer_on_start,
             agent_steer,
@@ -1240,15 +1250,11 @@ impl Hub {
             Self::drain_inbound(session).await;
             let stderr =
                 session.stderr_tail.lock().unwrap().iter().cloned().collect::<Vec<_>>().join("\n");
-            let dead_limit = e.message.starts_with("agent process closed")
-                && is_limit_error(&stderr)
-                && !super::turn_errors::is_usage_limit_error(&stderr)
-                && !super::turn_errors::is_gateway_error(&stderr);
-            let mut target = if ((is_limit_error(&e.message)
-                && !super::turn_errors::is_usage_limit_error(&e.message)
-                && !super::turn_errors::is_gateway_error(&e.message))
-                || dead_limit)
+            let mut target = if super::turn_errors::auth_fallback(&e.message, &stderr)
                 && session.stops.load(Ordering::SeqCst) == stops
+                // A guarded yield ends this prompt without advancing the ordinary
+                // Stop counter. It must not be sent to another account either.
+                && !super::stop_cause::settles(session, &turn_id)
                 && !child.ended_on_purpose()
             {
                 self.fallback_profile(session).await
@@ -1263,7 +1269,9 @@ impl Hub {
                 unstartable = Some((to.clone(), why.message));
                 target = None;
             }
-            if let Some(to) = target {
+            if let Some(to) = target
+                && !super::stop_cause::settles(session, &turn_id)
+            {
                 let from = session.read_meta(|m| m.harness.clone());
                 // Before the failover is logged: a /context answer the old agent sends from here
                 // on is not logged after it as the fallback's.
@@ -1379,7 +1387,8 @@ impl Hub {
                                     .map_or(Ok(w), Err)
                             });
                             let stopped = session.cancels.load(Ordering::SeqCst) != cancels
-                                || session.stops.load(Ordering::SeqCst) != stops;
+                                || session.stops.load(Ordering::SeqCst) != stops
+                                || super::stop_cause::settles(session, &turn_id);
                             let fence = family_gate
                                 .take()
                                 .map(|hold| self.hold_until_written(session, hold));
@@ -1581,17 +1590,6 @@ impl EndUnderWay<'_> {
 impl Drop for EndUnderWay<'_> {
     fn drop(&mut self) {
         self.clear();
-    }
-}
-
-/// Clears `slot` when it names `turn_id`; whether it did.
-fn take_if_turn(slot: &StdMutex<Option<String>>, turn_id: &str) -> bool {
-    let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.as_deref() == Some(turn_id) {
-        *slot = None;
-        true
-    } else {
-        false
     }
 }
 

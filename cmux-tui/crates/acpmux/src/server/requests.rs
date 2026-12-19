@@ -65,54 +65,10 @@ mod disallowed_tools;
 #[path = "watches.rs"]
 mod watches;
 
-/// Validate the read-free `_acpmux/attach {hold:true}` shape and return its exact-kind filter.
-fn hold_attach_filter(params: &Value) -> Result<crate::hub::EventFilter, RpcError> {
-    if params.get("eventStream") != Some(&Value::Bool(true)) {
-        return Err(RpcError::invalid_params("hold attach requires eventStream: true"));
-    }
-    let kinds = params.get("kinds").and_then(Value::as_array).ok_or_else(|| {
-        RpcError::invalid_params("hold attach requires kinds to be an array of exact kinds")
-    })?;
-    if kinds.len() > 16
-        || kinds.iter().any(|kind| {
-            kind.as_str().is_none_or(|kind| {
-                kind.is_empty() || matches!(kind, "transcript" | "mux" | "wire" | "all")
-            })
-        })
-    {
-        return Err(RpcError::invalid_params(
-            "hold attach kinds must contain at most 16 non-empty exact kinds",
-        ));
-    }
-    for name in [
-        "limit",
-        "afterSeq",
-        "beforeSeq",
-        "maxBytes",
-        "toolOutputMaxBytes",
-        "joinChunks",
-        "settled",
-    ] {
-        if params.get(name).is_some() {
-            return Err(RpcError::invalid_params(format!("hold attach does not accept {name}")));
-        }
-    }
-    crate::hub::EventFilter::parse(Some(&Value::Array(kinds.clone())))
-}
-
-/// Whether an `_acpmux/attach` opens the chat on someone's screen, so a hibernated agent wakes
-/// for it (`hub/idle.rs` `wake_for`, cause `click`): it says `visible: true`, or it says nothing
-/// and is no acpmux CLI (the app's pages say; cmux-tui's and the phone's opens say nothing and
-/// were always opens). An acpmux CLI that says nothing is a read (`session tail`, `wait
-/// --match`, a send's reply stream), not an open: on cmux NIGHTLY (2026-11-15) the tools that
-/// tail lanes every few minutes woke 11 idle Chief sub-sessions and about 20 other chats each
-/// pass, a Claude process each for two minutes. `acpmux attach` says `visible: true`.
-fn attach_shows(conn: &Conn, params: &Value) -> bool {
-    match params.get("visible") {
-        Some(Value::Bool(visible)) => *visible,
-        _ => conn.declared().is_none(),
-    }
-}
+mod targets;
+use targets::{resolved_session, route_ask_below, route_bare_key};
+mod attach_options;
+use attach_options::{attach_shows, hold_attach_filter};
 
 /// A create's admission ask (`hub/admission.rs`): `forceAdmit`, the Chief's tag
 /// (`chief_asked`), whether the person asks (proven, or this app's pane).
@@ -251,22 +207,14 @@ pub(super) fn attach(hub: &Hub, conn: &Conn, id: &str) {
     }
 }
 
-fn resolved_session(
-    hub: &Hub,
-    resolved: Option<&Arc<crate::hub::Session>>,
-    params: &Value,
-) -> Result<Arc<crate::hub::Session>, RpcError> {
-    match resolved {
-        Some(session) => Ok(session.clone()),
-        None => hub.resolve(session_key(params)?),
-    }
-}
-
 /// The part of a cancel that belongs to the connection it came on: the turn preparations made
 /// there end. The repeat of a cancel sent on two paths (`dual_requests.rs`) runs this, and
 /// takes the first copy's Stop.
 pub(super) fn cancel_on_connection(hub: &Hub, conn: &Conn, params: Option<&Value>) {
     let Some(params) = params else { return };
+    if params.pointer(crate::hub::cancel::TEXT_CONDITION).is_some() {
+        return;
+    }
     if let Ok(key) = session_key(params)
         && let Ok(s) = hub.resolve(key)
     {
@@ -292,6 +240,11 @@ pub(super) async fn handle_notification(
     }
     match m {
         method::SESSION_CANCEL => {
+            // Guarded cancels require a local request and reply. Never
+            // forward them as plain Stop notifications to an older peer.
+            if params.pointer(crate::hub::cancel::TEXT_CONDITION).is_some() {
+                return;
+            }
             // Notifications have no response channel, but they still cross
             // the same origin/ownership boundary as request-form cancels,
             // the VM boundary's owner rule included (`hub/vm_boundary.rs`).
@@ -846,63 +799,6 @@ fn caller_sends_no_files(
 /// `request.sessionId`) for the route [`Hub::key_route`] finds. A method that names no session
 /// or answers itself for a peer's session (`peer_forward.rs`) keeps its params as they are, and
 /// so does `keep`, whose `sessionId` is an exact id this connection owns (`ephemeral.rs`).
-/// A permission answer sent to a chat for an ask pending in an open sub-session below it (the
-/// parent's page draws its children's asks, `hub/asks_below.rs`) names that sub-session from here
-/// on, so every check below is the child's own, as if it had been sent there. Only on this
-/// machine's socket and the app's own pane (`Origin::LocalApp`): the answer still needs what an
-/// answer to the child needs (the person, or a proof); a key that does not resolve, or an ask
-/// pending in the named chat, stays as it was.
-fn route_ask_below(hub: &Arc<Hub>, m: &str, params: &mut Value) {
-    if m != method::MUX_PERMISSION_RESPOND {
-        return;
-    }
-    let Some(field) = ["sessionId", "session"].into_iter().find(|f| params[*f].is_string()) else {
-        return;
-    };
-    let (Some(key), Some(pid)) = (params[field].as_str(), params["permissionId"].as_str()) else {
-        return;
-    };
-    if let Ok(session) = hub.resolve(key)
-        && let Some(child) = hub.asking_below(&session, pid)
-    {
-        params[field] = Value::String(child);
-    }
-}
-
-fn route_bare_key(hub: &Arc<Hub>, m: &str, params: &mut Value) -> Result<(), RpcError> {
-    // A machine named in another case or by a prefix (`new --host`, `dispatch --host`) reads as
-    // the one peer it names, by the same rule (`Hub::host_route`).
-    let host = match m {
-        method::SESSION_NEW | method::MUX_HARNESSES | method::MUX_HARNESS_HEALTH => {
-            params.pointer_mut("/_meta/acpmux/peer")
-        }
-        method::MUX_DISPATCH => {
-            let field = ["host", "target"].into_iter().find(|f| params[*f].is_string());
-            field.and_then(|f| params.get_mut(f))
-        }
-        _ => None,
-    };
-    if let Some(slot) = host
-        && let Some(peer) = slot.as_str().map(|h| hub.host_route(h)).transpose()?.flatten()
-    {
-        *slot = Value::String(peer);
-    }
-    let slot = if m == method::MUX_SEND_QUEUE {
-        params.pointer_mut("/request/sessionId")
-    } else if m != method::MUX_KEEP && super::peer_forward::names_a_session(m) {
-        let field = ["sessionId", "session"].into_iter().find(|f| params[*f].is_string());
-        field.and_then(|f| params.get_mut(f))
-    } else {
-        None
-    };
-    let Some(slot) = slot else { return Ok(()) };
-    let Some(key) = slot.as_str() else { return Ok(()) };
-    if let Some(route) = hub.key_route(key)? {
-        *slot = Value::String(route);
-    }
-    Ok(())
-}
-
 /// Whether a `session/new` starts a sub-session: it names a parent, or omits one
 /// and comes from an agent's own session (`ParentAsk::Caller` resolves to it).
 fn starts_sub_session(ask: Option<crate::hub::lineage::ParentAsk>, agent_caller: bool) -> bool {
@@ -1167,7 +1063,22 @@ async fn prepare_request<'m>(
 > {
     // A bare name or prefix on this machine's socket names the one live session here or on a
     // peer; every check below reads the route it found (`hub/key_route.rs`).
-    if conn.origin == Origin::Local {
+    // The revision belongs to an exact id, never to a recyclable alias
+    // or prefix. Leave the original key for the local ownership checks
+    // and exact-id check below. Never ignore a misplaced guard on kill.
+    if params.pointer(crate::hub::cancel::TEXT_CONDITION).is_some() {
+        if m != method::SESSION_CANCEL || !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
+            return Err(RpcError::invalid_params("ifTextAtRevision requires local session/cancel"));
+        }
+        // The VM boundary can rewrite aliases even for a local device.
+        // A revision belongs to the caller's original, exact session id.
+        let key = session_key(&params)?;
+        if hub.resolve(key)?.id != key {
+            return Err(RpcError::invalid_params(
+                "conditional text interrupt requires an exact id",
+            ));
+        }
+    } else if conn.origin == Origin::Local {
         route_bare_key(hub, m, &mut params)?;
     }
     // The app's pane answers as `LocalApp`; a Web or peer connection never reaches a child so.
@@ -1478,6 +1389,31 @@ async fn dispatch_request_with_identity(
             ));
         }
         return hub.search_history(&params, conn.origin != Origin::Peer).await;
+    }
+    // After the usual request and ownership checks, before any peer or
+    // mesh forward. An older peer could treat this as plain Stop.
+    if m == method::SESSION_CANCEL
+        && let Some(condition) = params.pointer(crate::hub::cancel::TEXT_CONDITION)
+    {
+        let revision = condition.as_u64().ok_or_else(|| {
+            RpcError::invalid_params("ifTextAtRevision needs an unsigned revision")
+        })?;
+        let key = session_key(&params)?;
+        if !matches!(conn.origin, Origin::Local | Origin::LocalApp)
+            || hub.moved_forward(key).is_some()
+        {
+            return Err(RpcError::invalid_params(
+                "conditional text interrupt requires a local session",
+            ));
+        }
+        let session = hub.resolve(key)?;
+        if session.id != key {
+            return Err(RpcError::invalid_params(
+                "conditional text interrupt requires an exact id",
+            ));
+        }
+        heap(|| hub.interrupt_text(&session, revision)).await?;
+        return Ok(json!({"accepted":true}));
     }
     // Rows by key (`info.rs`) are answered here, a peer's from its mirror: never forwarded, and
     // refused when they name one session beside them.

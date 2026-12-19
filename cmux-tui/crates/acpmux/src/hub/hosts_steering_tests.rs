@@ -44,9 +44,11 @@ async fn codex_recovery_tracks_prompt_required_after_the_turn_result() {
         let work = hub.open_work(&session, "inc");
         hub.shutdown_all().await;
         let _ = std::fs::remove_dir_all(&root);
-        let pending = work.late_extensions.get("78");
+        let pending = work.late_steers.get("78");
         assert_eq!(pending.is_some(), stage != 2);
-        if let Some((_, prompt, answer)) = pending {
+        if let Some(receipt) = pending {
+            let (prompt, answer) = (&receipt.1, &receipt.2);
+            assert!(!receipt.3);
             assert_eq!(prompt, "p-late");
             assert_eq!(answer.is_some(), stage == 1);
         }
@@ -85,5 +87,167 @@ async fn antigravity_stale_handoff_on_adoption_keeps_the_last_prompt_in_charge()
         }
         hub.shutdown_all().await;
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[tokio::test]
+async fn a_text_interrupt_adopts_a_stop_before_the_cancel_reached_the_host() {
+    for turn in ["t0", "other"] {
+        let mut log = hosted_log_of(0, 0);
+        log.push("mux", "turn_stop_requested", json!({"turnId":turn}), false);
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let work = hub.open_work(&session, "inc");
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(work.stopped, turn == "t0");
+    }
+}
+
+#[tokio::test]
+async fn a_text_interrupt_adopts_the_receipt_across_internal_cancels() {
+    use crate::hub::stop_cause::{StopCause, settles};
+    for bare_first in [false, true] {
+        for explicit in [false, true] {
+            let mut log = hosted_log_of(0, 0);
+            for bare in [bare_first, !bare_first] {
+                let params = if bare {
+                    json!({"sessionId":"own"})
+                } else {
+                    json!({"sessionId":"own","_meta":{"acpmux":{"yieldedTurn":"t0"}}})
+                };
+                log.push(
+                    "out",
+                    "session/cancel",
+                    json!({"jsonrpc":"2.0","method":"session/cancel","params":params}),
+                    true,
+                );
+            }
+            if explicit {
+                log.push("mux", "turn_stop_requested", json!({"turnId":"t0"}), false);
+            }
+            let (hub, root) = hub_with(1, &log).await;
+            let session = hub.resolve("chat0").unwrap();
+            let work = hub.open_work(&session, "inc");
+            // Adoption installs the exact live turn before restoring
+            // its cause. Stale receipts do not apply to another turn.
+            *session.turn.lock().unwrap() = Some(crate::hub::TurnInfo {
+                trigger: false,
+                started_at: 1,
+                client: "cli".into(),
+                prompt_preview: "go".into(),
+                masked_preview: "go".into(),
+                turn_id: "t0".into(),
+                prompt_id: "p0".into(),
+                turn_seq: work.turn.as_ref().unwrap().0,
+                control: crate::hub::Control::Web,
+                doing: Default::default(),
+                notice: false,
+                persons: false,
+                accepted: true,
+                device: None,
+            });
+            work.restore_interrupt(&session, "t0");
+            let settled = settles(&session, "t0");
+            let cause = hub.take_stop_cause(&session, "t0", false);
+            *session.turn.lock().unwrap() = None;
+            hub.shutdown_all().await;
+            let _ = std::fs::remove_dir_all(&root);
+            assert!(settled, "{cause:?}, bare_first={bare_first}, explicit={explicit}");
+            assert_eq!(
+                cause,
+                if explicit { StopCause::RestoredStop } else { StopCause::TextYield }
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_delayed_yield_during_recovery_survives_installation_and_a_retryable_cut() {
+    use crate::hub::stop_cause::{StopCause, note_interrupt, settles};
+    for (receipt, explicit) in [("t0", false), ("t0", true), ("stale", false)] {
+        let mut log = hosted_log_of(0, 0);
+        if explicit {
+            log.push("mux", "turn_stop_requested", json!({"turnId":"t0"}), false);
+        }
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let _restoring = ToolGap::begin(&session);
+        let s = session.clone();
+        crate::hub::hosts::journal::AFTER_RECOVERY_FOLD.with(|hook| {
+            hook.set(Some(Box::new(move || {
+                assert!(s.turn().is_none());
+                note_interrupt(&s, receipt, StopCause::TextYield);
+            })))
+        });
+        let mut work = hub.recovery_work(&session, "inc", log.host_seq);
+        session.restoring_tools.lock().unwrap().take().unwrap().apply(&mut work);
+        *session.turn.lock().unwrap() = Some(crate::hub::TurnInfo {
+            trigger: false,
+            started_at: 1,
+            client: "cli".into(),
+            prompt_preview: "go".into(),
+            masked_preview: "go".into(),
+            turn_id: "t0".into(),
+            prompt_id: "p0".into(),
+            turn_seq: work.turn.as_ref().unwrap().0,
+            control: crate::hub::Control::Web,
+            doing: Default::default(),
+            notice: false,
+            persons: false,
+            accepted: true,
+            device: None,
+        });
+
+        work.restore_interrupt(&session, "t0");
+        let retry_fenced = settles(&session, "t0");
+        let cause = hub.take_stop_cause(&session, "t0", false);
+        *session.turn.lock().unwrap() = None;
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(retry_fenced, receipt == "t0");
+        if explicit {
+            assert_eq!(cause, StopCause::RestoredStop);
+        } else if receipt == "t0" {
+            assert_eq!(cause, StopCause::TextYield);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_native_steer_refusal_survives_a_yielded_result_before_fallback_admission() {
+    for before in [true, false] {
+        let mut log = hosted_log_of(0, 0);
+        log.push(
+            "out",
+            "session/prompt",
+            json!({"jsonrpc":"2.0","id":78,"method":"session/prompt",
+            "params":{"sessionId":"own","_meta":{"steer":true,"promptId":"p-native"}}}),
+            true,
+        );
+        for first in [true, false] {
+            if first == before {
+                log.push("in","response",json!({"jsonrpc":"2.0","id":78,"error":{"code":-32602,"message":crate::claude_stdio::STEER_NO_TURN}}),true);
+            } else {
+                log.push("mux","turn_result",json!({"turnId":"t0","status":"cancelled","stopReason":"cancelled","textYield":true,"stopCause":"requested"}),false);
+            }
+        }
+        for settled in [false, true] {
+            if settled {
+                log.push("mux", "queued", json!({"turnId":"t2","promptId":"p-native"}), false);
+            }
+            let (hub, root) = hub_with(1, &log).await;
+            let session = hub.resolve("chat0").unwrap();
+            let work = hub.open_work(&session, "inc");
+            hub.shutdown_all().await;
+            let _ = std::fs::remove_dir_all(&root);
+            assert_eq!(
+                work.late_steers.get("78").is_some_and(|receipt| receipt.1 == "p-native"
+                    && receipt.2.is_some()
+                    && receipt.3),
+                !settled,
+                "native refusal before end={before}"
+            );
+        }
     }
 }

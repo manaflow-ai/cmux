@@ -862,3 +862,23 @@ async fn a_restart_continuation_keeps_the_phone_that_sent_the_cut_turn() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[tokio::test]
+async fn a_delivered_text_yield_cannot_replay_after_losing_both_host_and_daemon() {
+    for (target, seq, expect) in
+        [("t1", Some(9), false), ("other", Some(9), true), ("t1", None, true)]
+    {
+        let (root, hub, session) = cut_turn(None, 0);
+        hub.append_logged(
+            &session,
+            "out",
+            "session/cancel",
+            json!({"params":{"_meta":{"acpmux":{"yieldedTurn":target}}}}),
+            seq,
+        );
+        let next = hub.log_continuation(&session, "t1", Cut::Restart);
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(next.is_some(), expect, "{target} {seq:?}");
+    }
+}

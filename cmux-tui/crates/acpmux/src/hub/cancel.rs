@@ -74,6 +74,10 @@ use std::sync::atomic::AtomicU64;
 /// person's (`server/requests/person_stop.rs`).
 pub(crate) const PERSON_STOP_FEATURE: &str = "personStop";
 
+#[path = "cancel_text.rs"]
+mod text;
+pub(crate) use text::{TEXT_CONDITION, TEXT_FEATURE};
+
 /// How long a cancelled turn waits for its agent's answer before acpmux ends it.
 const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -228,7 +232,13 @@ impl Hub {
             .filter(|q| q.goes_in_by_itself())
             .map(|q| {
                 // One sent now waits too: the Stop came after it.
-                (q.held, q.sent_now) = (true, false);
+                (q.held, q.sent_now, q.steer) = (true, false, false);
+                session
+                    .steer_now
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .step
+                    .remove(&q.prompt_id);
                 q.prompt_id.clone()
             })
             .collect();

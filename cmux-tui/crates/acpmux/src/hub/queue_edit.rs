@@ -597,11 +597,12 @@ impl Hub {
                     message_sender: q.run.message_sender.clone(),
                 };
                 (q.run, q.steer) = (Arc::new(run), true);
+                // Stop and dequeue both sample the click while holding
+                // the row lock. They must never see half of a Send now.
+                let mut now =
+                    session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                now.step.insert(prompt_id.to_owned());
             }
-            let mut now =
-                session.steer_now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            now.step.insert(prompt_id.to_owned());
-            drop(now);
             session.queue_moved.notify_waiters();
             return Ok(Some("steer"));
         }

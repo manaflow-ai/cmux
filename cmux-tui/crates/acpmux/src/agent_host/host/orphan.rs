@@ -168,7 +168,7 @@ pub(super) struct Orphan {
     pub(super) unwritten: usize,
     /// The ACP `mcpServers` the controller last opened a session with: the census counts them as
     /// the harness's own.
-    given_servers: Option<Value>,
+    pub(super) given_servers: Option<Value>,
 }
 
 impl Orphan {

@@ -16,6 +16,8 @@ mod claude_record;
 mod codex_pool_keeper;
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
+#[path = "agent_host/interrupt_text.rs"]
+mod interrupt_text;
 #[path = "agent_host/managed_suggestions.rs"]
 mod managed_suggestions;
 #[path = "agent_host/orphan_exit.rs"]
@@ -71,6 +73,7 @@ fn spec(dir: &Path, session: &str) -> SpawnSpec {
         buffer_cap: agent_host::DEFAULT_BUFFER_CAP,
         cwd_pin: None,
         orphan_exit: None,
+        interrupt_servers: Vec::new(),
         prompt_suggestions_managed: None,
         holder: None,
         copilot_scratch: None,

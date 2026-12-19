@@ -29,6 +29,8 @@ const STEER_KINDS: &[&str] = &[
     "queue_removed",
     "prompt_refused",
     "turn_result",
+    "stopping",
+    "turn_stop_requested",
 ];
 
 impl Hub {
@@ -65,7 +67,9 @@ impl Hub {
             if let Some(prompt_id) = prompt_id
                 && matches!(&answer, Err(e) if e.message.starts_with(crate::claude_stdio::STEER_NO_TURN))
             {
-                hub.requeue_unread_steer(&session, &prompt_id, Some(cancels));
+                hub.requeue_unread_steer(&session, &prompt_id, Some(cancels), |e, id| {
+                    hub.queued_copy_of(&session, e, id)
+                });
             }
             let _ = tx.send(answer);
         });
@@ -84,8 +88,16 @@ impl Hub {
     ) {
         let Some(prompt_id) = prompt_id.filter(|id| !id.is_empty()) else { return };
         if refused(logged, codex) {
-            self.requeue_unread_steer(session, prompt_id, None);
+            self.requeue_unread_steer(session, prompt_id, None, |e, id| {
+                self.queued_copy_of(session, e, id)
+            });
         }
+    }
+
+    fn steer_scan_boundary(&self, session: &Session) -> u64 {
+        // An allocated sequence can still be inside append. Wait until the
+        // record at the high-water mark is actually visible to the first scan.
+        self.settled_seq(session)
     }
 
     /// Puts steer `prompt_id` back at the head of the queue and runs it after the turn, when its
@@ -95,23 +107,29 @@ impl Hub {
         session: &Arc<Session>,
         prompt_id: &str,
         cancels: Option<u64>,
+        rebuild: impl FnOnce(&EventRecord, &str) -> Option<Value>,
     ) {
         if session.read_meta(|m| m.status) == SessionStatus::Closed {
             return;
         }
+        use std::sync::atomic::Ordering::SeqCst;
+        // A recovered answer has no epoch from the old daemon. It must
+        // still observe a Stop that races this daemon's scan or rebuild.
+        let epoch = cancels.unwrap_or_else(|| session.cancels.load(SeqCst));
+        let before = self.steer_scan_boundary(session);
         let mut steer: Option<EventRecord> = None;
         let mut stopped = false;
         // Unindexed kinds: the whole log, off the runtime's workers (`qos::off_worker`).
         let scanned = crate::qos::off_worker(|| {
             self.scan_for_rebuild(session, STEER_KINDS, &mut |e: EventRecord| {
-                if e.dir == "mux" && e.kind == "turn_result" {
+                if e.dir == "mux"
+                    && matches!(e.kind.as_str(), "turn_result" | "stopping" | "turn_stop_requested")
+                {
                     if let Some(active) = &steer
                         && active.msg.get("turnId").is_some()
                         && active.msg.get("turnId") == e.msg.get("turnId")
                     {
-                        stopped |= e.msg.get("stopReason").and_then(Value::as_str)
-                            == Some("cancelled")
-                            || e.msg.get("status").and_then(Value::as_str) == Some("cancelled");
+                        stopped |= stops_steer(&e);
                     }
                 } else if e.dir == "mux"
                     && e.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id)
@@ -130,9 +148,7 @@ impl Hub {
         let declared = steer.msg.get("fromAgent").and_then(Value::as_str);
         let agent = steer.msg.get("sendNow") != Some(&Value::Bool(true))
             && super::digest::agent_sender(provenance.as_ref(), declared).is_some();
-        stopped |= cancels.is_some_and(|before| {
-            before != session.cancels.load(std::sync::atomic::Ordering::SeqCst)
-        });
+        stopped |= epoch != session.cancels.load(SeqCst);
         if !runs_next(&steer.msg) || (stopped && !agent) {
             self.append(
                 session,
@@ -143,14 +159,66 @@ impl Hub {
             return;
         }
         let turn_id = uuid::Uuid::now_v7().to_string();
-        let Some(mut queued) = self.queued_copy_of(session, &steer, &turn_id) else {
+        let Some(mut queued) = rebuild(&steer, &turn_id) else {
             tracing::warn!(session = %session.id, prompt = %prompt_id, "an unread steer cannot be rebuilt; a resend runs it");
             return;
         };
         if let Some(name) = declared.filter(|_| agent) {
             crate::no_panic::JsonExt::set(&mut queued, "fromAgent", json!(name));
         }
-        let (_, stored) = self.append_logged(session, "mux", "queued", queued, None);
+        // Rebuilding may read files. Keep it outside the journal lock.
+        // Serialize only the final check and publication with Stop and
+        // with a second refusal receipt from the same adopted host.
+        let stored = {
+            let _order =
+                session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.catch_up_locked(session, false);
+            let mut settled = false;
+            if before < session.seq.load(SeqCst) {
+                let result = self.store.scan_back(
+                    &session.id,
+                    before,
+                    u64::MAX,
+                    &|_, kind| !STEER_KINDS.iter().any(|k| k.as_bytes() == kind),
+                    &mut |e| {
+                        if e.dir != "mux" || e.seq <= steer.seq {
+                            return true;
+                        }
+                        if matches!(
+                            e.kind.as_str(),
+                            "turn_result" | "stopping" | "turn_stop_requested"
+                        ) {
+                            if e.msg.get("turnId").is_some()
+                                && e.msg.get("turnId") == steer.msg.get("turnId")
+                            {
+                                stopped |= stops_steer(&e);
+                            }
+                        } else if e.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id) {
+                            settled = true;
+                            return false;
+                        }
+                        true
+                    },
+                );
+                if result.is_err() || settled {
+                    return;
+                }
+            }
+            if !agent && (stopped || epoch != session.cancels.load(SeqCst)) {
+                self.append_at_locked(
+                    session,
+                    "mux",
+                    "steer_withdrawn",
+                    json!({"promptId":prompt_id, "turnId":steer.msg.get("turnId")}),
+                    None,
+                    None,
+                    false,
+                    true,
+                );
+                return;
+            }
+            self.append_at_locked(session, "mux", "queued", queued, None, None, false, true).1
+        };
         if !stored {
             return;
         }
@@ -170,6 +238,17 @@ impl Hub {
             self.start_restored(session);
         }
     }
+}
+
+/// A conditional text yield cancels the old response without retracting
+/// an accepted correction. A real Stop still wins.
+fn stops_steer(e: &EventRecord) -> bool {
+    let yielded = e.msg.get("textYield") == Some(&Value::Bool(true))
+        && e.msg.get("stopCause").and_then(Value::as_str) == Some("requested");
+    e.kind != "turn_result"
+        || (!yielded
+            && (e.msg.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+                || e.msg.get("status").and_then(Value::as_str) == Some("cancelled")))
 }
 
 pub(super) fn refused(logged: &Value, codex: bool) -> bool {

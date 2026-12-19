@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 mod journal_fold;
 
 mod recovery;
+mod sequence;
 
 impl Hub {
     /// `checkpoint` with the chat's process table through its record, from the one the resumed
@@ -151,55 +152,6 @@ impl Hub {
             true
         });
         fold.current
-    }
-
-    /// Largest `hostSeq` logged under host `incarnation`.
-    pub(super) fn last_host_seq(&self, session: &Session, incarnation: &str) -> u64 {
-        let (from, mut fold) = self.resume_fold(session, incarnation, |f| f.host_seq);
-        let _ = self.scan_adoption(session, from, &mut |head| {
-            fold.step(head, incarnation);
-            true
-        });
-        // And the `seq` of the record that holds it.
-        let (last, at) = (fold.last, fold.at);
-        if last > 0 && !self.logs_host_seq(session, at, last) {
-            return self.last_host_seq_parsed(session, incarnation);
-        }
-        last
-    }
-
-    /// `last_host_seq` from whole records only: the largest `hostSeq` of the records that follow
-    /// the log's last `host_started` of `incarnation` and come before the next `host_started`.
-    /// Read back from the end, so it costs the records since that start, not the whole log
-    /// (`last_host_seq_parsed_forward` in the tests is the same fold from the start).
-    pub(super) fn last_host_seq_parsed(&self, session: &Session, incarnation: &str) -> u64 {
-        // The largest `hostSeq` of the records read since (newer than) the start last passed.
-        let mut segment = 0;
-        let mut last = 0;
-        let _ = self.store.scan_back(&session.id, 0, u64::MAX, &|_, _| false, &mut |e| {
-            if e.dir == "mux" && e.kind == "host_started" {
-                if e.msg.get("incarnation").and_then(Value::as_str) == Some(incarnation) {
-                    last = segment;
-                    return false;
-                }
-                segment = 0;
-            } else if host_seq_matches(&e, incarnation)
-                && let Some(h) = e.host_seq
-            {
-                segment = segment.max(h);
-            }
-            true
-        });
-        last
-    }
-
-    /// Whether record `seq` is whole and logs host entry `host_seq`. A head is read from the
-    /// line's bytes; a line a crash cut short reads none of its own, or another record's
-    /// `hostSeq`, which a whole-record read skips. Reads back from the end of the records
-    /// through `seq` (`record_at`), not `seq`'s segment from its start: a resumed adoption reads
-    /// what follows its checkpoint, and up to a segment more here.
-    pub(super) fn logs_host_seq(&self, session: &Session, seq: u64, host_seq: u64) -> bool {
-        seq > 0 && self.record_at(session, seq).is_some_and(|e| e.host_seq == Some(host_seq))
     }
 
     /// The subagents `session`'s log started and which of them still run, as the tap followed
@@ -462,6 +414,22 @@ fn always(request: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
+impl OpenWork {
+    pub(super) fn restore_interrupt(&self, session: &Session, turn: &str) {
+        if self.yielded || self.stopped {
+            use super::super::stop_cause::{StopCause, note_installed};
+            let cause = if self.stop_requested {
+                StopCause::RestoredStop
+            } else if self.yielded {
+                StopCause::TextYield
+            } else {
+                StopCause::Requested
+            };
+            note_installed(session, turn, cause);
+        }
+    }
+}
+
 impl WorkFold {
     pub(super) fn new(inputs: &FoldInputs) -> Self {
         let mut fold = Self::default();
@@ -487,11 +455,13 @@ impl WorkFold {
         let work = &mut self.work;
         // A record the fold would leave as it is counts by its head's `hostSeq` alone.
         let last_turn_open = work.turn.as_ref().is_some_and(|t| t.0 >= last_turn);
-        // A Codex extension receipt can follow turn_result. Limit the
-        // extra journal work to its own responses and settlement records.
+        // A refusal on either wire can follow turn_result. Skip the
+        // bodies of ordinary prompts from earlier turns.
         let extension = self.current
-            && ((head.dir == "out" && head.kind == crate::protocol::SESSION_STEERING)
-                || (!work.late_extensions.is_empty()
+            && ((head.dir == "out"
+                && (head.kind == crate::protocol::SESSION_STEERING
+                    || (head.kind == method::SESSION_PROMPT && head.may_contain(&STEER_KEY))))
+                || (!work.late_steers.is_empty()
                     && ((head.dir == "in" && head.kind == "response")
                         || (head.dir == "mux"
                             && matches!(
@@ -597,7 +567,7 @@ impl WorkFold {
                 work.steers.clear();
                 work.steer_prompts.clear();
                 work.extension_steers.clear();
-                work.late_extensions.clear();
+                work.late_steers.clear();
                 // A new harness runs no carried turn of the old one's.
                 work.carry_next = None;
                 work.turn_carried = false;
@@ -640,6 +610,10 @@ impl WorkFold {
                 work.next_raised = false;
                 work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
+                work.doing_sources.clear();
+                work.yielded = false;
+                work.stopped = false;
+                work.stop_requested = false;
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
@@ -671,7 +645,7 @@ impl WorkFold {
                 | "prompt_refused" | "user_message",
             ) if current => {
                 if let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str) {
-                    work.late_extensions.retain(|_, (_, id, _)| id != prompt);
+                    work.late_steers.retain(|_, steer| steer.1 != prompt);
                 }
             }
             ("mux", "turn_result") => {
@@ -694,6 +668,10 @@ impl WorkFold {
                 // (`open_work_reads`), so none of them may outlive it here.
                 work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
+                work.doing_sources.clear();
+                work.yielded = false;
+                work.stopped = false;
+                work.stop_requested = false;
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
@@ -705,7 +683,17 @@ impl WorkFold {
             ("in", "tool_call" | "tool_call_update" | "plan")
                 if current && work.turn.is_some() && !subagents_own =>
             {
-                work.doing.note(e.msg.pointer("/params/update").unwrap_or(&Value::Null), e.at);
+                let update = e.msg.pointer("/params/update").unwrap_or(&Value::Null);
+                work.doing.note(update, e.at);
+                if let Some(id) = update.get("toolCallId").and_then(Value::as_str) {
+                    if !work.doing.open_tools.contains(id) {
+                        work.doing_sources.remove(id);
+                    } else if let Some(owner) =
+                        e.msg.pointer("/params/sessionId").and_then(Value::as_str)
+                    {
+                        work.doing_sources.insert(id.to_owned(), owner.to_owned());
+                    }
+                }
             }
             ("in", "compaction") if current && work.turn.is_some() && !subagents_own => {
                 match e.msg.pointer("/params/update/state").and_then(Value::as_str) {
@@ -774,6 +762,26 @@ impl WorkFold {
                     }
                 }
             }
+            ("mux", "stopping" | "turn_stop_requested") => {
+                work.stop_requested |= work.turn.as_ref().is_some_and(|t| {
+                    e.msg.get("turnId").and_then(Value::as_str) == Some(t.1.as_str())
+                });
+                work.stopped |= work.stop_requested;
+            }
+            ("out", kind)
+                if current
+                    && work.turn.is_some()
+                    && crate::hub::stop_cause::is_session_cancel(kind) =>
+            {
+                // An internal retry may write another bare cancel.
+                // Only a durable person Stop supersedes the yield receipt.
+                work.yielded |= e.host_seq.is_some()
+                    && work.turn.as_ref().is_some_and(|t| {
+                        e.msg.pointer("/params/_meta/acpmux/yieldedTurn").and_then(Value::as_str)
+                            == Some(t.1.as_str())
+                    });
+                work.stopped |= !work.yielded;
+            }
             ("out", method::SESSION_PROMPT | crate::protocol::SESSION_STEERING)
                 if current && work.turn.is_some() =>
             {
@@ -782,21 +790,15 @@ impl WorkFold {
                 // answer (Claude Code's `steered`) does not end the turn.
                 let steer =
                     e.msg.pointer("/params/_meta/steer").and_then(Value::as_bool) == Some(true);
-                if e.kind == crate::protocol::SESSION_STEERING
-                    || (steer && (work.prompt_request.is_some() || work.turn_carried))
-                {
-                    if e.kind == crate::protocol::SESSION_STEERING
-                        && let Some(id) = &id
-                    {
+                let extension = e.kind == crate::protocol::SESSION_STEERING;
+                if extension || steer {
+                    if extension && let Some(id) = &id {
                         work.extension_steers.insert(id.to_string());
                     }
                     let prompt = e.msg.pointer("/params/_meta/promptId").and_then(Value::as_str);
                     if let (Some(id), Some(prompt)) = (&id, prompt) {
                         work.steer_prompts.insert(id.to_string(), prompt.to_owned());
-                        if e.kind == crate::protocol::SESSION_STEERING {
-                            work.late_extensions
-                                .insert(id.to_string(), (id.clone(), prompt.to_owned(), None));
-                        }
+                        work.pending_steer(id, prompt, !extension);
                     }
                     work.steers.extend(id.map(|id| (id, None)));
                 } else {
@@ -811,18 +813,7 @@ impl WorkFold {
             }
             ("in", "response") if current => {
                 let id = e.msg.get("id");
-                if !work.late_extensions.is_empty()
-                    && let Some(wire) = id
-                {
-                    let key = wire.to_string();
-                    if let Some((_, _, answer)) = work.late_extensions.get_mut(&key) {
-                        if super::super::unread_steer::refused(&e.msg, true) {
-                            *answer = Some(e.msg.clone());
-                        } else {
-                            work.late_extensions.remove(&key);
-                        }
-                    }
-                }
+                work.late_answer(id, &e.msg);
                 if work.prompt_request.is_some() && id == work.prompt_request.as_ref() {
                     work.prompt_response = Some(e.msg.clone());
                 } else if let Some(steer) =
@@ -914,7 +905,9 @@ impl WorkFold {
 }
 
 /// The `mux` kinds `open_work` folds.
-const OPEN_WORK_MUX_KINDS: [&str; 10] = [
+const OPEN_WORK_MUX_KINDS: [&str; 12] = [
+    "stopping",
+    "turn_stop_requested",
     "host_started",
     "remote_sandbox",
     "permission_request",
@@ -955,10 +948,10 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
                     head.kind,
                     "response" | agent_host::QUEUED_METHOD | agent_host::WRITTEN_METHOD
                 ) || (turn_open
-                    && matches!(
+                    && (matches!(
                         head.kind,
                         method::SESSION_PROMPT | crate::protocol::SESSION_STEERING
-                    )))
+                    ) || crate::hub::stop_cause::is_session_cancel(head.kind))))
         }
         "in" => {
             // An open turn's records: the model's signs of work, its tools, steers' answers.
@@ -973,6 +966,8 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
 }
 
 /// An agent request's keys, each searcher built once (`crate::store::Needle`).
+static STEER_KEY: std::sync::LazyLock<crate::store::Needle> =
+    std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"steer\":"));
 static ID_KEY: std::sync::LazyLock<crate::store::Needle> =
     std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"id\":"));
 static METHOD_KEY: std::sync::LazyLock<crate::store::Needle> =
