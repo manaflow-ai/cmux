@@ -142,8 +142,15 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
     /// drag; where it can scroll, the swipe fails at once (`gestureRecognizerShouldBegin`) and the
     /// scroll view has it.
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-        guard recognizer === pan, let scroll = other.view as? UIScrollView, other === scroll.panGestureRecognizer else { return false }
-        return Self.isAncestor(scroll, of: touchedView, below: pan.view) && Self.scrollsSideways(scroll)
+        guard recognizer === pan else { return false }
+        return Self.scrollerWaits(other, touchedView: touchedView, host: pan.view)
+    }
+
+    /// Whether `other` is the pan of a scroll view under the finger that scrolls sideways, so it
+    /// waits for the page swipe to fail (`gestureRecognizer(_:shouldBeRequiredToFailBy:)`).
+    static func scrollerWaits(_ other: UIGestureRecognizer, touchedView: UIView?, host: UIView?) -> Bool {
+        guard let scroll = other.view as? UIScrollView, other === scroll.panGestureRecognizer else { return false }
+        return isAncestor(scroll, of: touchedView, below: host) && scrollsSideways(scroll)
     }
 
     /// A UIKit pan of the page's own under the finger (a wide terminal app's sideways pan, a
@@ -152,10 +159,17 @@ final class ContentPager: NSObject, UIGestureRecognizerDelegate {
     /// view's own pan (judged by where it can scroll, above) nor SwiftUI's gesture recognizers
     /// (a `simultaneousGesture` drag never fails while the finger is down).
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
-        guard recognizer === pan, other !== pan, other is UIPanGestureRecognizer, other.isEnabled, let view = other.view else { return false }
+        guard recognizer === pan, other !== pan else { return false }
+        return Self.waits(for: other, touchedView: touchedView, host: pan.view, fingers: pan.maximumNumberOfTouches)
+    }
+
+    /// Whether the page swipe, `fingers` at most, waits for `other` to fail
+    /// (`gestureRecognizer(_:shouldRequireFailureOf:)`).
+    static func waits(for other: UIGestureRecognizer, touchedView: UIView?, host: UIView?, fingers: Int) -> Bool {
+        guard other is UIPanGestureRecognizer, other.isEnabled, let view = other.view else { return false }
         if let scroll = view as? UIScrollView, scroll.panGestureRecognizer === other { return false }
         guard !String(reflecting: type(of: other)).hasPrefix("SwiftUI.") else { return false }
-        return Self.isAncestor(view, of: touchedView, below: pan.view)
+        return isAncestor(view, of: touchedView, below: host)
     }
 
     // MARK: Moves

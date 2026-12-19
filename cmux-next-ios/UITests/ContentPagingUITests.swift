@@ -20,6 +20,10 @@ import XCTest
 ///    tab it bands and springs back, never onto the New Tab chip.
 /// 8. `edge-back`: a swipe from the left edge still goes back to the Workspaces list.
 ///
+/// `terminalDock` (T122): on a terminal tab, a swipe on the composer's field, on its row and below
+/// it pages, as a web page's bottom row and a chat's composer do; the key row keeps its scroll and
+/// a field being edited keeps its caret.
+///
 /// Also: the keyboard stays through a swipe that springs back and goes down when the swipe moves
 /// to another tab (T2's rule); the address bar (strip off) pages too; the switch off pages nothing.
 ///
@@ -48,6 +52,8 @@ final class ContentPagingUITests: XCTestCase {
     @MainActor func testAddressBarPagesLight() { addressBar(look: "light") }
     @MainActor func testAddressBarPagesDark() { addressBar(look: "dark") }
     @MainActor func testSwitchOffPagesNothing() { switchOff(look: "dark") }
+    @MainActor func testTerminalDockPagesLight() { terminalDock(look: "light") }
+    @MainActor func testTerminalDockPagesDark() { terminalDock(look: "dark") }
 
     // MARK: The strip
 
@@ -233,6 +239,100 @@ final class ContentPagingUITests: XCTestCase {
         let down = waitForKeyboard(app, up: false, timeout: 3)
         pause(0.8)
         check(look, "kbd-commit", isActive(app, "t-strip-greeting", title: "Say hey") && down, state(app) + " keyboard-down=\(down)", app)
+        app.terminate()
+    }
+
+    // MARK: The terminal's dock
+
+    /// Aziz, 2026-12-19: "terminal page swipe only works with the terminal surface itself." A
+    /// sideways swipe on a terminal tab's composer (its field and the row around it) and on the
+    /// strip below it pages, as a web page's bottom row and a chat's composer do; the key row keeps
+    /// its own scroll (`keyRow`), and a field being edited keeps its caret and selection.
+    @MainActor
+    private func terminalDock(look: String) {
+        let app = open(look: look, strip: true)
+        guard app.descendants(matching: .any)["tabs.strip"].waitForExistence(timeout: 20) else { return XCTFail("strip") }
+        pause(1.5)
+        let y = contentY(app)
+        // Chat, chat, terminal: to the terminal by page swipes.
+        for _ in 0..<3 {
+            fling(app, left: true, y: y)
+            pause(1.0)
+        }
+        let field = app.textViews["terminal.composer.field"]
+        guard field.waitForExistence(timeout: 8), isActive(app, "t-strip-zsh", title: "zsh") else {
+            return check(look, "dock-ready", false, state(app), app)
+        }
+        pause(0.8)
+        let window = app.windows.firstMatch.frame
+        let fieldY = field.frame.midY
+        // The web page's bottom row: the control, and the way back to the terminal.
+        func backFromBrowser(_ step: String) {
+            let label = app.descendants(matching: .any)["browser.addressLabel"]
+            let row = app.descendants(matching: .any)["browser.bottomSearch"]
+            _ = row.waitForExistence(timeout: 6)
+            let rowY = label.exists ? label.frame.midY : (row.exists ? row.frame.midY : y)
+            mark(look, step)
+            fling(app, left: false, y: rowY)
+            pause(1.2)
+            check(look, step, isActive(app, "t-strip-zsh", title: "zsh"), state(app), app)
+        }
+
+        // 1. On the composer's field (not editing): to the web page beside it, and back.
+        mark(look, "dock-field")
+        fling(app, left: true, y: fieldY)
+        pause(1.2)
+        check(look, "dock-field", isActive(app, "t-strip-docs", title: nil), state(app) + " y=\(Int(fieldY))", app)
+        backFromBrowser("dock-field-browser-back")
+        mark(look, "dock-field-back")
+        fling(app, left: false, y: fieldY)
+        pause(1.2)
+        check(look, "dock-field-back", isActive(app, "t-strip-greeting", title: "Say hey"), state(app), app)
+        // A chat's composer pages too (the control): back to the terminal.
+        let chatField = app.textViews["conversation.composer.text"]
+        let chatY = chatField.waitForExistence(timeout: 6) ? chatField.frame.midY : y
+        mark(look, "chat-composer")
+        fling(app, left: true, y: chatY)
+        pause(1.2)
+        check(look, "chat-composer", isActive(app, "t-strip-zsh", title: "zsh"), state(app) + " y=\(Int(chatY))", app)
+
+        // 2. On the composer's row, from its attach button: back to the chat, and on again.
+        let attach = app.buttons["terminal.composer.attach"]
+        if attach.waitForExistence(timeout: 4) {
+            mark(look, "dock-row")
+            drag(app, from: attach.frame.midX / window.width, to: 0.8, y: attach.frame.midY, velocity: 1500, hold: 0)
+            pause(1.2)
+            check(look, "dock-row", isActive(app, "t-strip-greeting", title: "Say hey"), state(app), app)
+            fling(app, left: true, y: y)
+            pause(1.2)
+        }
+
+        // 3. Below the composer, the page's bottom edge (the bar's place on a web page).
+        let bottomY = min(window.maxY - 8, field.frame.maxY + (window.maxY - field.frame.maxY) / 2)
+        mark(look, "dock-bottom")
+        fling(app, left: true, y: bottomY)
+        pause(1.2)
+        check(look, "dock-bottom", isActive(app, "t-strip-docs", title: nil), state(app) + " y=\(Int(bottomY))", app)
+        backFromBrowser("dock-bottom-browser-back")
+
+        // 4. The key row still scrolls and stays on the terminal.
+        keyRow(app, look: look)
+
+        // 5. Editing: a sideways drag in the field moves its caret, never the page.
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let showKeyboard = app.buttons["terminal.key.keyboard"]
+        if !waitForKeyboard(app, up: true, timeout: 4), showKeyboard.exists { showKeyboard.tap() }
+        dismissKeyboardTip(app)
+        let draft = "echo page swipe stays in the field"
+        field.typeText(draft)
+        pause(0.6)
+        let editY = field.frame.midY
+        mark(look, "dock-editing")
+        drag(app, from: 0.7, to: 0.3, y: editY, velocity: 600, hold: 0.2)
+        pause(1.0)
+        let text = field.value as? String ?? ""
+        check(look, "dock-editing", isActive(app, "t-strip-zsh", title: "zsh") && keyboardUp(app) && text == draft,
+              state(app) + " keyboard=\(keyboardUp(app)) text=\(text == draft)", app)
         app.terminate()
     }
 
