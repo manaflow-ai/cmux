@@ -11,6 +11,7 @@ import { arrivalKey, type BackgroundCommand } from "../session-info/processes";
 import { nestAgents } from "./agentsPillModel";
 import { isRunGroup, isSubagentGroup, SUBAGENT_DONE, WORKFLOW_CARD, SUBAGENT_STARTED } from "./subagentRows";
 import { awaitsOwnWork, type Subagent } from "./subagentFold";
+import type { SubagentReply } from "./subagent";
 import { subagentNamed } from "./subsessions";
 import { retrying, retryKey, sessionRetry, type RetryState } from "./retryState";
 import { resumedRun } from "./resumeState";
@@ -303,6 +304,8 @@ function doneLine(
     agent.startedAt,
     endedAt,
     agent.stopReason ?? "",
+    agent.result ?? "",
+    agent.lastMessage ?? "",
     retryKey(agent),
     inBackground ?? "",
     // The chat's reaction to its end (ReactionMark.tsx): its new mark comes and goes.
@@ -317,6 +320,47 @@ function doneLine(
     at: endedAt,
     kind: SUBAGENT_DONE,
     subagents: [{ ...agent, endedAt }],
+    ...(inBackground !== undefined && { inBackground }),
+  };
+  cache.set(id, { key, row });
+  return row;
+}
+
+/// One reply a subagent sent back to its parent, rendered as a received message inside the turn's
+/// Worked for fold alongside outgoing `send_message` calls.
+function replyLine(
+  agent: Subagent,
+  reply: SubagentReply,
+  at: number,
+  cache: DoneLineCache,
+  made: Set<string>,
+  inBackground?: string,
+): AcpmuxRow {
+  const id = `subagentReply:${reply.id}`;
+  const name = agent.task?.trim() || agent.name?.trim() || agent.id;
+  const key = [name, agent.id, agent.harness ?? "", at, reply.text, inBackground ?? ""].join("\u0000");
+  made.add(id);
+  const kept = cache.get(id);
+  if (kept?.key === key) return kept.row;
+  const row: AcpmuxRow = {
+    id,
+    version: versionOf(key),
+    at,
+    kind: "user",
+    text: reply.text,
+    continues: true,
+    untyped: true,
+    incoming: {
+      kind: "message",
+      message: {
+        name,
+        sessionId: agent.id,
+        ...(agent.harness ? { harness: agent.harness } : {}),
+        text: reply.text,
+        raw: reply.text,
+        lineOrigin: "subagent",
+      },
+    },
     ...(inBackground !== undefined && { inBackground }),
   };
   cache.set(id, { key, row });
@@ -495,8 +539,18 @@ export function withSubagentLines(
         workflows.map((node) => workflowCard(row, node, cache, made)),
       );
     for (const agent of subagents) {
+      const skipWorkflow = workflowCards && isWorkflow(agent);
+      if (!skipWorkflow && agent.replies?.length) {
+        for (const reply of agent.replies) {
+          const replyAt = Math.max(row.at, reply.at || (agent.endedAt ?? agent.startedAt));
+          let at = index + 1;
+          while (at < rows.length && (isSubagentGroup(rows[at]!) || rows[at]!.at <= replyAt)) at += 1;
+          const line = replyLine(agent, reply, replyAt, cache, made, inBackground);
+          before.set(at, [...(before.get(at) ?? []), line]);
+        }
+      }
       // One waiting on background work of its own has not finished: its line waits for its report.
-      if (agent.state === "running" || awaitsOwnWork(agent) || (workflowCards && isWorkflow(agent))) continue;
+      if (agent.state === "running" || awaitsOwnWork(agent) || skipWorkflow) continue;
       const endedAt = agent.endedAt ?? agent.startedAt;
       let at = index + 1;
       while (at < rows.length && (isSubagentGroup(rows[at]!) || rows[at]!.at <= endedAt)) at += 1;
@@ -520,7 +574,15 @@ export function withSubagentLines(
   const marks = [...new Set([...changed.keys(), ...before.keys()])].sort((a, b) => a - b);
   // What each mark draws: the done lines that go before it, then its row as drawn (or as it is).
   const drawn = marks.map((mark): readonly AcpmuxRow[] => {
-    const lines = before.get(mark)?.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)) ?? NO_ROWS;
+    const lines =
+      before
+        .get(mark)
+        ?.sort(
+          (a, b) =>
+            a.at - b.at ||
+            (a.kind === SUBAGENT_DONE ? 1 : 0) - (b.kind === SUBAGENT_DONE ? 1 : 0) ||
+            a.id.localeCompare(b.id),
+        ) ?? NO_ROWS;
     if (mark >= rows.length) return lines;
     const draw = changed.get(mark);
     return [...lines, ...(draw ? draw(rows[mark]!) : [rows[mark]!])];

@@ -38,6 +38,9 @@ Heuristic and line based: tests, vendored code, ghostty and the classic app are 
 from __future__ import annotations
 
 import argparse
+import bisect
+import multiprocessing
+import threading
 import hashlib
 import os
 import re
@@ -140,14 +143,24 @@ TOKENS = {
 NOT_NEWLINE = re.compile(r"[^\n]")
 
 
+_BRACKET_RE = re.compile(r"[()\[\]{}]")
+_BRACE_OR_SEMI_RE = re.compile(r"[{;]")
+
+
+def _blank_keep_nl(chunk: str) -> str:
+    if "\n" not in chunk:
+        return " " * len(chunk)
+    return "\n".join(" " * len(part) for part in chunk.split("\n"))
+
+
 def mask(text: str, lang: str) -> str:
     """Comments and string contents become spaces (line breaks stay), so code patterns never match inside them."""
 
     def blank(m: "re.Match[str]") -> str:
         token = m.group(0)
         if token.startswith("/"):
-            return NOT_NEWLINE.sub(" ", token)
-        return token[0] + NOT_NEWLINE.sub(" ", token[1:-1]) + token[-1]
+            return _blank_keep_nl(token)
+        return token[0] + _blank_keep_nl(token[1:-1]) + token[-1]
 
     return TOKENS[lang].sub(blank, text)
 
@@ -157,20 +170,28 @@ CFG_TEST = re.compile(r"^[ \t]*#\[cfg\((?:all\()?test\b[^\n]*\n", re.MULTILINE)
 
 def mask_rust_tests(masked: str) -> str:
     """Blank `#[cfg(test)]` items: the item after it, to its closing brace or its `;`."""
-    out = masked
+    if "#[cfg(" not in masked:
+        return masked
+    parts: List[str] = []
     pos = 0
+    n = len(masked)
     while True:
-        m = CFG_TEST.search(out, pos)
+        m = CFG_TEST.search(masked, pos)
         if not m:
-            return out
+            if not parts:
+                return masked
+            parts.append(masked[pos:])
+            return "".join(parts)
+        parts.append(masked[pos : m.start()])
         # The item: through its first `;` or its block's closing brace, whichever comes first.
-        i = m.end()
-        while i < len(out) and out[i] not in "{;":
-            i += 1
-        end = match_close(out, i) + 1 if i < len(out) and out[i] == "{" else i + 1
-        end = min(end, len(out))
-        segment = "".join(ch if ch == "\n" else " " for ch in out[m.start() : end])
-        out = out[: m.start()] + segment + out[end:]
+        bm = _BRACE_OR_SEMI_RE.search(masked, m.end())
+        if bm is None:
+            end = n
+        elif bm.group(0) == "{":
+            end = min(match_close(masked, bm.start()) + 1, n)
+        else:
+            end = min(bm.start() + 1, n)
+        parts.append(_blank_keep_nl(masked[m.start() : end]))
         pos = end
 
 
@@ -187,29 +208,25 @@ def offsets(text: str) -> List[int]:
 
 
 def line_of(starts: Sequence[int], offset: int) -> int:
-    lo, hi = 0, len(starts) - 1
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if starts[mid] <= offset:
-            lo = mid
-        else:
-            hi = mid - 1
-    return lo + 1
+    return bisect.bisect_right(starts, offset)
+
+
+_PAIRS = {"(": ")", "[": "]", "{": "}"}
 
 
 def match_close(text: str, open_at: int) -> int:
     """Index of the bracket closing the one at open_at, or len(text)."""
-    pairs = {"(": ")", "[": "]", "{": "}"}
-    stack = [pairs[text[open_at]]]
-    i = open_at + 1
-    while i < len(text) and stack:
-        ch = text[i]
-        if ch in pairs:
-            stack.append(pairs[ch])
-        elif stack and ch == stack[-1]:
+    stack = [_PAIRS[text[open_at]]]
+    for m in _BRACKET_RE.finditer(text, open_at + 1):
+        ch = m.group(0)
+        close = _PAIRS.get(ch)
+        if close is not None:
+            stack.append(close)
+        elif ch == stack[-1]:
             stack.pop()
-        i += 1
-    return i - 1 if not stack else len(text)
+            if not stack:
+                return m.start()
+    return len(text)
 
 
 def statement_end(text: str, start: int, limit: int = 4000) -> int:
@@ -370,6 +387,8 @@ R5_EXIT = re.compile(r"\bbreak\b|\breturn\b")
 
 
 def rust_r5(path: str, masked: str, lines: List[str], starts: List[int], raw: str) -> Iterable[Tuple[int, str]]:
+    if "loop" not in masked and "while" not in masked:
+        return
     for m in LOOP_HEAD.finditer(masked):
         head = m.group(0)
         if head.startswith("while") and re.match(r"while\s+let\b", head) and ".recv()" in head:
@@ -527,9 +546,9 @@ def language(path: str) -> Optional[str]:
 # that skips every rule is never masked), which keeps the whole tree's scan to a few seconds.
 RULES = {
     "rust": (
-        ("R1", rust_r1, ("connect", "Client")),
+        ("R1", rust_r1, ("TcpStream::connect", "UnixStream::connect", "connect_async", "Client::new", "Client::builder", "ClientBuilder::new")),
         ("R2", rust_r2, ("Command::new",)),
-        ("R3", rust_r3, ("spawn",)),
+        ("R3", rust_r3, ("tokio::",)),
         ("R5", rust_r5, ("sleep", "tick()")),
     ),
     "ts": (
@@ -574,16 +593,51 @@ def tracked_files(root: Path) -> List[str]:
     return sorted(path for path in listed.split("\0") if path and language(path))
 
 
+_LANG_NEEDLES_B = {
+    lang: tuple(word.encode("ascii") for _, _, needs in rules for word in needs)
+    for lang, rules in RULES.items()
+}
+
+
+def _scan_one_file(item: Tuple[str, str, str]) -> List[Hit]:
+    root_str, path, lang = item
+    try:
+        with open(os.path.join(root_str, path), "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        return []
+    if not any(word in raw for word in _LANG_NEEDLES_B[lang]):
+        return []
+    text = raw.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return scan_text(path, text, lang)
+
+
 def scan_repo(root: Path, paths: Optional[Sequence[str]] = None) -> List[Hit]:
-    hits: List[Hit] = []
+    root_str = str(root)
+    work: List[Tuple[str, str, str]] = []
     for path in paths if paths is not None else tracked_files(root):
-        if language(path) is None:
-            continue
-        try:
-            text = (root / path).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        hits.extend(scan_text(path, text))
+        lang = language(path)
+        if lang is not None:
+            work.append((root_str, path, lang))
+    if (
+        len(work) >= 256
+        and sys.modules.get(__name__) is not None
+        and len(threading.enumerate()) == 1
+    ):
+        workers = min(os.cpu_count() or 1, 8)
+        if workers > 1:
+            try:
+                ctx = multiprocessing.get_context("fork")
+                chunk = max(32, min(128, len(work) // (workers * 4)))
+                with ctx.Pool(processes=workers) as pool:
+                    return [hit for group in pool.map(_scan_one_file, work, chunksize=chunk) for hit in group]
+            except Exception:
+                pass
+    hits: List[Hit] = []
+    for item in work:
+        hits.extend(_scan_one_file(item))
     return hits
 
 

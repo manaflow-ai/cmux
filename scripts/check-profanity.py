@@ -75,6 +75,55 @@ MASK_SEEDS = tuple({lead + sym for lead in ("f", "fu", "sh", "b") for sym in MAS
                    | {codecs.decode(seed, "rot13") for seed in ("shx", "shpx")})
 
 
+_MASKED_LOWER = [re.compile(p.pattern) for p in MASKED]
+_MASKED_F_SEEDS = tuple(
+    {lead + sym for lead in ("f", "fu") for sym in MASK_SYMBOLS}
+    | {codecs.decode(seed, "rot13") for seed in ("shx", "shpx")}
+)
+_MASKED_F1_SEEDS = tuple("f" + sym for sym in MASK_SYMBOLS)
+_MASKED_SH_SEEDS = tuple("sh" + sym for sym in MASK_SYMBOLS)
+_MASKED_B_SEEDS = tuple("b" + sym for sym in MASK_SYMBOLS)
+_MASKED_A_SEEDS = ("a**", "a$$", "a*$", "a$*")
+
+
+def _has_boundary_seed(lowered: str, seeds: tuple[str, ...]) -> bool:
+    for seed in seeds:
+        pos = lowered.find(seed)
+        while pos >= 0:
+            if pos == 0:
+                return True
+            prev = lowered[pos - 1]
+            if not ("a" <= prev <= "z" or "0" <= prev <= "9"):
+                return True
+            pos = lowered.find(seed, pos + 1)
+    return False
+
+
+def _has_masked(text: str, lowered: str) -> bool:
+    """Exact equivalent of MASKED_ANY.search(text) is not None, guarding each pattern by its required seed."""
+    if not text.isascii():
+        return maybe_masked(lowered) and MASKED_ANY.search(text) is not None
+    if "k" in lowered and _has_boundary_seed(lowered, _MASKED_F_SEEDS):
+        if _MASKED_LOWER[0].search(lowered) is not None:
+            return True
+    if ("in" in lowered or "ed" in lowered) and _has_boundary_seed(lowered, _MASKED_F1_SEEDS):
+        if _MASKED_LOWER[1].search(lowered) is not None:
+            return True
+    if "f**" in lowered and _MASKED_LOWER[2].search(lowered) is not None:
+        return True
+    if any(s in lowered for s in _MASKED_SH_SEEDS) and _MASKED_LOWER[3].search(lowered) is not None:
+        return True
+    if "s**" in lowered and _MASKED_LOWER[4].search(lowered) is not None:
+        return True
+    if "tch" in lowered and _has_boundary_seed(lowered, _MASKED_B_SEEDS) and _MASKED_LOWER[5].search(lowered) is not None:
+        return True
+    if "hole" in lowered and any(s in lowered for s in _MASKED_A_SEEDS) and _MASKED_LOWER[6].search(lowered) is not None:
+        return True
+    if "c*n" in lowered and _MASKED_LOWER[7].search(lowered) is not None:
+        return True
+    return False
+
+
 def maybe_masked(lowered: str) -> bool:
     return any(seed in lowered for seed in MASK_SEEDS)
 # A long run with digits is an id, hash or encoded blob: its letters are noise.
@@ -82,6 +131,7 @@ BLOB = re.compile(r"[A-Za-z0-9+/_-]{24,}={0,2}")
 # Words are Unicode-aware, so `retardée` or `assíncrona` stay one (non-English) word.
 WORD = re.compile(r"[\w@$!]+")
 ALNUM = re.compile(r"[^\W_]+")
+_LEET_CHARS = "0134579@$!"
 CAMEL = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 MAX_LINE = 4000
 MAX_OVERLAP = 64  # longer than any word or phrase, so a piece boundary never splits one unread
@@ -99,6 +149,15 @@ class Lexicon:
     tok: dict[str, str]
     phrases: list[tuple[re.Pattern[str], tuple[str, ...], str]]
     memo: dict[str, tuple[str, str] | None] = field(default_factory=dict)
+    _sub_items: tuple[tuple[str, str], ...] = field(init=False, repr=False)
+    _min_len: int = field(init=False, repr=False)
+    _ascii_word_re: re.Pattern[str] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._sub_items = tuple(self.sub.items())
+        all_words = list(self.sub) + list(self.tok)
+        self._min_len = min((len(w) for w in all_words), default=1)
+        self._ascii_word_re = re.compile(rf"[A-Za-z0-9_@$!]{{{max(1, self._min_len)},}}")
 
     @classmethod
     def load(cls, path: Path = WORDS_FILE) -> "Lexicon":
@@ -121,20 +180,56 @@ class Lexicon:
         return cls(sub, tok, phrases)
 
     def _stem(self, lower: str) -> str | None:
-        return next((severity for stem, severity in self.sub.items() if stem in lower), None)
+        for stem, severity in self._sub_items:
+            if stem in lower:
+                return severity
+        return None
 
     def judge_word(self, raw: str) -> tuple[str, str] | None:
         """Judge one run of word characters (`fooBarBaz`, `foo_bar`, a leetspeak word); memoized."""
-        if raw in self.memo:
-            return self.memo[raw]
+        if len(raw) < self._min_len:
+            return None
+        memo = self.memo
+        if raw in memo:
+            return memo[raw]
         found = None
+        if raw.isascii():
+            if raw.isalpha():
+                low = raw.lower()
+                severity = self._stem(low)
+                if severity:
+                    found = (raw, severity)
+                elif raw.islower() or raw.isupper() or (raw[0].isupper() and raw[1:].islower()):
+                    severity = self.tok.get(low)
+                    if severity:
+                        found = (raw, severity)
+                else:
+                    parts = CAMEL.findall(raw)
+                    for part in parts:
+                        severity = self.tok.get(part.lower())
+                        if severity and (len(parts) == 1 or len(part) > 3
+                                         or all(len(p) >= 3 and p.isalpha() for p in parts)):
+                            found = (part, severity)
+                            break
+                memo[raw] = found
+                return found
+            if raw.isdigit():
+                memo[raw] = None
+                return None
         for word in ALNUM.findall(raw):
             if not word.isascii():
                 continue
-            severity = self._stem(word.lower())
+            low = word.lower()
+            severity = self._stem(low)
             if severity:
                 found = (word, severity)
                 break
+            if word.isalpha() and (word.islower() or word.isupper() or (word[0].isupper() and word[1:].islower())):
+                severity = self.tok.get(low)
+                if severity:
+                    found = (word, severity)
+                    break
+                continue
             parts = CAMEL.findall(word)
             for part in parts:
                 severity = self.tok.get(part.lower())
@@ -146,7 +241,7 @@ class Lexicon:
                     break
             if found:
                 break
-        if found is None:
+        if found is None and any(c in raw for c in _LEET_CHARS):
             for piece in raw.split("_"):
                 if piece and _leet_candidate(piece):
                     decoded = piece.rstrip("!$").translate(LEET).lower()
@@ -154,15 +249,18 @@ class Lexicon:
                     if severity:
                         found = (piece, severity)
                         break
-        self.memo[raw] = found
+        memo[raw] = found
         return found
 
     def may_match(self, text: str) -> bool:
         """A cheap whole-file test: False means find() flags no line of the text."""
-        if any(self.judge_word(raw) for raw in set(WORD.findall(text))):
-            return True
+        words_found = self._ascii_word_re.findall(text) if text.isascii() else WORD.findall(text)
+        judge = self.judge_word
+        for raw in set(words_found):
+            if judge(raw):
+                return True
         lowered = text.lower()
-        if maybe_masked(lowered) and MASKED_ANY.search(text):
+        if _has_masked(text, lowered):
             return True
         return any(all(word in lowered for word in words) and pattern.search(lowered)
                    for pattern, words, _ in self.phrases)
@@ -180,7 +278,7 @@ class Lexicon:
         return hits
 
     def _find(self, line: str) -> list[tuple[str, str]]:
-        masked = list(MASKED_ANY.finditer(line)) if maybe_masked(line.lower()) else []
+        masked = list(MASKED_ANY.finditer(line)) if _has_masked(line, line.lower()) else []
         hits = [(m.group(0), "strong") for m in masked]
         clean = BLOB.sub(lambda m: " " if sum(c.isdigit() for c in m.group(0)) >= 3 or len(m.group(0)) >= 64
                          else m.group(0), line)
@@ -205,6 +303,11 @@ class Lexicon:
 class Allowlist:
     paths: tuple[str, ...]
     matches: tuple[tuple[str, str], ...]
+    _skip_re: re.Pattern[str] | None = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        skip_re = re.compile("|".join(fnmatch.translate(g) for g in self.paths)) if self.paths else None
+        object.__setattr__(self, "_skip_re", skip_re)
 
     @classmethod
     def load(cls, path: Path = ALLOWLIST_FILE) -> "Allowlist":
@@ -240,7 +343,7 @@ class Allowlist:
 
     def skips_path(self, path: str) -> bool:
         # The allowlist names the words it allows; its entries are read by a reviewer, not judged.
-        return path == ALLOWLIST_PATH or any(fnmatch.fnmatchcase(path, glob) for glob in self.paths)
+        return path == ALLOWLIST_PATH or (self._skip_re is not None and self._skip_re.match(path) is not None)
 
     def allows(self, path: str, line: str) -> bool:
         return any(fnmatch.fnmatchcase(path, glob) and text in line for glob, text in self.matches)
@@ -289,13 +392,15 @@ def _init_worker(repo: Path, words: Path, allowlist: Path) -> None:
 def _scan_files(paths: list[str]) -> list[dict]:
     assert _WORKER is not None
     repo, lex, allow = _WORKER
+    repo_str = str(repo)
     hits: list[dict] = []
     for path in paths:
-        full = repo / path
-        if full.is_symlink() or not full.is_file():
+        full = os.path.join(repo_str, path)
+        if os.path.islink(full) or not os.path.isfile(full):
             continue  # a submodule (gitlink) or a symlink to another tracked file
         try:
-            data = full.read_bytes()
+            with open(full, "rb") as handle:
+                data = handle.read()
         except OSError:
             continue
         if b"\0" in data[:8000]:

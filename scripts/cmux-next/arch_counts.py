@@ -173,12 +173,14 @@ import datetime
 import hashlib
 import importlib.util
 import json
+import multiprocessing
 import os
 import posixpath
 import re
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -364,6 +366,8 @@ def strip(text: str, keep_strings: bool = False) -> str:
 
     A blanked literal keeps its delimiters, so the next `"` after an opening one closes it.
     """
+    if "//" not in text and "/*" not in text and '"' not in text:
+        return text
     out: list[str] = []
     i = 0
     n = len(text)
@@ -404,6 +408,10 @@ def strip(text: str, keep_strings: bool = False) -> str:
 # Brace structure
 
 
+_BRACE_RE = re.compile(r"[{}]")
+_NL_RE = re.compile(r"\n")
+
+
 class Braces:
     """The `{` `}` pairs of blanked code: each open's close and parent, and the scopes around an offset."""
 
@@ -413,8 +421,10 @@ class Braces:
         self.close: dict[int, int] = {}
         self.parent: dict[int, int] = {}
         self.all: list[int] = []
+        if "{" not in code and "}" not in code:
+            return
         stack: list[int] = []
-        for m in re.finditer(r"[{}]", code):
+        for m in _BRACE_RE.finditer(code):
             p = m.start()
             self.all.append(p)
             if code[p] == "{":
@@ -601,6 +611,23 @@ class FileFacts:
 
 
 _MODULE_DIR = re.compile(r"(?:^|/)Sources/([^/]+)/")
+_MODULE_TOP = re.compile(r"(?:^|/)Sources/[^/]+$")
+_TYPE_NAME_RE = re.compile(r"\s*(?:any\s+|some\s+)?([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:<.*>)?\s*[?!]?\s*$")
+_INIT_SELF_RE = re.compile(r"\.init\s*\(|Self\s*[.(]")
+_IDENT_PART_RE = re.compile(r"\s*([A-Za-z_]\w*)")
+_DOT_PART_RE = re.compile(r"\s*\.\s*")
+_COMMENT_LINE_RE = re.compile(r"^\s*(?://|\*|/\*)")
+_STATIC_OR_CLASS_RE = re.compile(r"\b(?:static|class)\b")
+_SELF_RET_RE = re.compile(r"Self\s*[?!]?")
+_STATIC_CLASS_WEAK_UNOWNED_RE = re.compile(r"\b(?:static|class|weak|unowned)\b")
+_DIDSET_WILLSET_RE = re.compile(r"\b(?:didSet|willSet)\b")
+_MEMBER_COLON_RE = re.compile(r"\s*:\s*([^=]+?)\s*(?:=\s*(.*))?$")
+_MEMBER_ASSIGN_RE = re.compile(r"\s*=\s*(.*)$")
+_KEY_LITERAL_RE = re.compile(r"\s*(?:-?\d+|true|false)\s*")
+_COND_LINE_RE = re.compile(r"\s*(?:\}\s*else\s+)?(?:if|guard|while)\b")
+_STATIC_WORD_RE = re.compile(r"\bstatic\b")
+_TYPE_DECL_KEYWORDS = ("class", "actor", "struct", "enum", "protocol", "extension")
+_CONTAINER_WORDS = tuple(CONTAINERS)
 
 
 def package_of(path: str) -> str:
@@ -611,7 +638,7 @@ def package_of(path: str) -> str:
     m = _MODULE_DIR.search(path)
     if m:
         return m.group(1)
-    if re.search(r"(?:^|/)Sources/[^/]+$", path):
+    if _MODULE_TOP.search(path):
         return "(top)"
     return path.split("/", 1)[0] if "/" in path else "(top)"
 
@@ -621,7 +648,7 @@ def _line_of(code: str, pos: int, starts: list[int]) -> int:
 
 
 def _type_name(text: str) -> str | None:
-    m = re.match(r"\s*(?:any\s+|some\s+)?([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:<.*>)?\s*[?!]?\s*$", text)
+    m = _TYPE_NAME_RE.match(text)
     if not m:
         return None
     return m.group(1).split(".")[-1]
@@ -656,17 +683,17 @@ def _init_type(expr: str, owner: str | None) -> str | None:
     expr = expr.strip()
     if not expr:
         return None
-    if re.match(r"\.init\s*\(|Self\s*[.(]", expr):
+    if _INIT_SELF_RE.match(expr):
         return owner
     parts: list[str] = []
     i = 0
     while True:
-        m = re.compile(r"\s*([A-Za-z_]\w*)").match(expr, i)
+        m = _IDENT_PART_RE.match(expr, i)
         if not m:
             return None
         parts.append(m.group(1))
         i = _skip_generic(expr, m.end())
-        dot = re.compile(r"\s*\.\s*").match(expr, i)
+        dot = _DOT_PART_RE.match(expr, i)
         if not dot:
             break
         i = dot.end()
@@ -692,7 +719,7 @@ def _is_proved(raw_lines: list[str], i: int) -> bool:
     if "main-proof:" in raw_lines[i]:
         return True
     j = i - 1
-    while j >= 0 and re.match(r"^\s*(?://|\*|/\*)", raw_lines[j]):
+    while j >= 0 and _COMMENT_LINE_RE.match(raw_lines[j]):
         if "main-proof:" in raw_lines[j]:
             return True
         j -= 1
@@ -810,6 +837,8 @@ def _initializer_types(code: str, braces: Braces, eq_pos: int, owner: str | None
 
 def _owners(code: str, braces: Braces) -> tuple[list[tuple[int, str, str, str]], dict[int, tuple[str, str]]]:
     """([(body open, kind, name, text between name and body)], body open -> (kind, name))."""
+    if not braces.opens or not any(k in code for k in _TYPE_DECL_KEYWORDS):
+        return [], {}
     entries: list[tuple[int, str, str, str]] = []
     owners: dict[int, tuple[str, str]] = {}
     for m in TYPE_DECL.finditer(code):
@@ -872,11 +901,13 @@ def _funcs(code: str, braces: Braces, owners: dict[int, tuple[str, str]]) -> dic
     A file-scope func is written at column 0 (its `func` line is not indented), as every one in the sources
     is: DECL_INDEX then finds it without matching the indented instance methods of the same name.
     """
+    if "func" not in code:
+        return {}
     out: dict[str, list[str]] = collections.defaultdict(list)
     for m in FUNC_DECL.finditer(code):
         mods, name = m.group(1) or "", m.group(2)
         scopes = braces.enclosing(m.start())
-        if re.search(r"\b(?:static|class)\b", mods):
+        if mods and _STATIC_OR_CLASS_RE.search(mods):
             if not scopes or scopes[0] not in owners:
                 continue
             owner = owners[scopes[0]][1]
@@ -891,7 +922,7 @@ def _funcs(code: str, braces: Braces, owners: dict[int, tuple[str, str]]) -> dic
         if not result:
             continue
         text = result.group(1).strip()
-        t = owner if re.fullmatch(r"Self\s*[?!]?", text) else _type_name(text)
+        t = owner if _SELF_RET_RE.fullmatch(text) else _type_name(text)
         if t and t not in out[name]:
             out[name].append(t)
     return {k: v for k, v in out.items() if v}
@@ -905,9 +936,10 @@ def _decls(code: str, braces: Braces, entries: list[tuple[int, str, str, str]],
     target): they shadow a same-named type of another file or package in the scoped lookup.
     """
     decls: list[Decl] = []
-    for m in TYPEALIAS.finditer(code):
-        target = _type_name(m.group(2))
-        decls.append(Decl(m.group(1), "typealias", False, None, (target,) if target and target != m.group(1) else ()))
+    if "typealias" in code:
+        for m in TYPEALIAS.finditer(code):
+            target = _type_name(m.group(2))
+            decls.append(Decl(m.group(1), "typealias", False, None, (target,) if target and target != m.group(1) else ()))
     for brace, kind, name, between in entries:
         if kind == "extension":
             continue
@@ -961,33 +993,37 @@ def _own_state(code: str, braces: Braces, open_pos: int, kind: str, owner: str,
     own = False
     for s, e, child in segments:
         text = code[s:e]
-        for m in LOCK_MEMBER.finditer(text):
-            if not re.search(r"\b(?:static|class)\b", m.group(1)):
-                return True, ()
-        for m in HELD_LET.finditer(text):
-            if re.search(r"\b(?:static|class|weak|unowned)\b", m.group(1)):
-                continue
-            held += _member_types(m.group(2), m.group(3), owner, funcs)
-        for m in VAR_MEMBER.finditer(text):
-            if re.search(r"\b(?:static|class)\b", m.group(1)):
-                continue
-            rest = m.group(2)
-            followed_by_block = child is not None and "\n" not in text[m.end():]
-            stored = "=" in rest or not followed_by_block
-            if not stored:
-                block = code[child + 1:braces.close.get(child, len(code))]
-                stored = bool(re.search(r"\b(?:didSet|willSet)\b", block))
-            if not stored:
-                continue
-            if kind == "class":
-                own = True
-                continue
-            member = re.match(r"\s*:\s*([^=]+?)\s*(?:=\s*(.*))?$", rest)
-            if member:
-                held += _member_types(member.group(1), member.group(2), owner, funcs)
-            else:
-                assigned = re.match(r"\s*=\s*(.*)$", rest)
-                held += _member_types(None, assigned.group(1) if assigned else None, owner, funcs)
+        has_let = "let" in text
+        if has_let:
+            if any(k in text for k in _CONTAINER_WORDS):
+                for m in LOCK_MEMBER.finditer(text):
+                    if not (m.group(1) and _STATIC_OR_CLASS_RE.search(m.group(1))):
+                        return True, ()
+            for m in HELD_LET.finditer(text):
+                if m.group(1) and _STATIC_CLASS_WEAK_UNOWNED_RE.search(m.group(1)):
+                    continue
+                held += _member_types(m.group(2), m.group(3), owner, funcs)
+        if "var" in text:
+            for m in VAR_MEMBER.finditer(text):
+                if m.group(1) and _STATIC_OR_CLASS_RE.search(m.group(1)):
+                    continue
+                rest = m.group(2)
+                followed_by_block = child is not None and "\n" not in text[m.end():]
+                stored = "=" in rest or not followed_by_block
+                if not stored:
+                    block = code[child + 1:braces.close.get(child, len(code))]
+                    stored = bool(_DIDSET_WILLSET_RE.search(block))
+                if not stored:
+                    continue
+                if kind == "class":
+                    own = True
+                    continue
+                member = _MEMBER_COLON_RE.match(rest)
+                if member:
+                    held += _member_types(member.group(1), member.group(2), owner, funcs)
+                else:
+                    assigned = _MEMBER_ASSIGN_RE.match(rest)
+                    held += _member_types(None, assigned.group(1) if assigned else None, owner, funcs)
     return own, (() if own else tuple(dict.fromkeys(held)))
 
 
@@ -998,7 +1034,7 @@ def _key_shaped(code: str, m: re.Match, ann: str | None, types: tuple[str, ...])
         return bool(types) and all(t in KEY_TYPES for t in types)
     if types:
         return all(t in KEY_TYPES for t in types)
-    return m.group(5) is not None and bool(re.fullmatch(r"\s*(?:-?\d+|true|false)\s*", _statement(code, m.start(5) + 1)))
+    return m.group(5) is not None and bool(_KEY_LITERAL_RE.fullmatch(_statement(code, m.start(5) + 1)))
 
 
 def _in_condition_list(code_lines: list[str], index: int) -> bool:
@@ -1007,7 +1043,7 @@ def _in_condition_list(code_lines: list[str], index: int) -> bool:
     such statements at file scope only in main.swift; there they bind the entry point's locals, not globals."""
     i = index - 1
     while i >= 0 and code_lines[i].rstrip().endswith(","):
-        if re.match(r"\s*(?:\}\s*else\s+)?(?:if|guard|while)\b", code_lines[i]):
+        if _COND_LINE_RE.match(code_lines[i]):
             return True
         i -= 1
     return False
@@ -1017,9 +1053,28 @@ def analyze(path: str, raw: str) -> FileFacts:
     """The per-file facts of PATH with content RAW."""
     code = strip(raw)
     braces = Braces(code)
-    starts = [0] + [m.end() for m in re.finditer(r"\n", code)]
-    raw_lines = raw.split("\n")
-    code_lines = code.split("\n")
+    starts: list[int] | None = None
+    raw_lines: list[str] | None = None
+    code_lines: list[str] | None = None
+
+    def get_starts() -> list[int]:
+        nonlocal starts
+        if starts is None:
+            starts = [0] + [m.end() for m in _NL_RE.finditer(code)]
+        return starts
+
+    def get_raw_lines() -> list[str]:
+        nonlocal raw_lines
+        if raw_lines is None:
+            raw_lines = raw.split("\n")
+        return raw_lines
+
+    def get_code_lines() -> list[str]:
+        nonlocal code_lines
+        if code_lines is None:
+            code_lines = code.split("\n")
+        return code_lines
+
     entries, owners = _owners(code, braces)
     funcs = _funcs(code, braces, owners)
     package = package_of(path)
@@ -1029,76 +1084,84 @@ def analyze(path: str, raw: str) -> FileFacts:
     sites: list[Site] = []
 
     def site(row: str, pos: int, keys: tuple[str, ...] = ()) -> None:
-        line = _line_of(code, pos, starts)
-        sites.append(Site(row, path, line, raw_lines[line - 1].strip() if line - 1 < len(raw_lines) else "", keys))
+        line = _line_of(code, pos, get_starts())
+        rl = get_raw_lines()
+        sites.append(Site(row, path, line, rl[line - 1].strip() if line - 1 < len(rl) else "", keys))
 
     statics: list[Static] = []
-    assoc_names = set(ASSOC_USE.findall(code))
-    for m in STATIC.finditer(code):
-        mods, keyword, name, ann, assign = m.groups()
-        scopes = braces.enclosing(m.start())
-        if re.search(r"\bstatic\b", mods or ""):
-            if not scopes or scopes[0] not in owners:
+    if "let" in code or "var" in code:
+        assoc_names = set(ASSOC_USE.findall(code)) if "AssociatedObject" in code else set()
+        for m in STATIC.finditer(code):
+            mods, keyword, name, ann, assign = m.groups()
+            scopes = braces.enclosing(m.start())
+            if mods and _STATIC_WORD_RE.search(mods):
+                if not scopes or scopes[0] not in owners:
+                    continue
+                kind, owner = owners[scopes[0]]
+                if kind == "protocol":
+                    continue
+            elif scopes:
+                continue  # a local or an instance property
+            elif _in_condition_list(get_code_lines(), _line_of(code, m.start(2), get_starts()) - 1):
+                continue  # `guard let a = x,\n      let b = y else {`: a binding of main.swift's top-level code
+            else:
+                owner = None  # a file-scope global (main.swift's too): the same debt as a static
+            line = _line_of(code, m.start(2), get_starts())  # the `let`/`var` line, not an attribute line above it
+            if assign is None:
+                # `static var x: T?` is stored (nil); without `=` anything else is computed or a requirement
+                # (a `{` after the annotation, on its line or the next).
+                eol = code.find("\n", m.end())
+                after = code[m.end():len(code) if eol < 0 else eol].strip()
+                cl = get_code_lines()
+                nxt = cl[line].strip() if line < len(cl) else ""
+                if keyword != "var" or not ann or after.startswith("{") or (not after and nxt.startswith("{")):
+                    continue
+            rl = get_raw_lines()
+            raw_line = rl[line - 1] if line - 1 < len(rl) else ""
+            head_attrs = raw_line + (rl[line - 2] if line >= 2 else "")
+            if "@TaskLocal" in head_attrs:
                 continue
-            kind, owner = owners[scopes[0]]
-            if kind == "protocol":
-                continue
-        elif scopes:
-            continue  # a local or an instance property
-        elif _in_condition_list(code_lines, _line_of(code, m.start(2), starts) - 1):
-            continue  # `guard let a = x,\n      let b = y else {`: a binding of main.swift's top-level code
-        else:
-            owner = None  # a file-scope global (main.swift's too): the same debt as a static
-        line = _line_of(code, m.start(2), starts)  # the `let`/`var` line, not an attribute line above it
-        if assign is None:
-            # `static var x: T?` is stored (nil); without `=` anything else is computed or a requirement
-            # (a `{` after the annotation, on its line or the next).
-            eol = code.find("\n", m.end())
-            after = code[m.end():len(code) if eol < 0 else eol].strip()
-            nxt = code_lines[line].strip() if line < len(code_lines) else ""
-            if keyword != "var" or not ann or after.startswith("{") or (not after and nxt.startswith("{")):
-                continue
-        raw_line = raw_lines[line - 1] if line - 1 < len(raw_lines) else ""
-        head_attrs = raw_line + (raw_lines[line - 2] if line >= 2 else "")
-        if "@TaskLocal" in head_attrs:
-            continue
-        bare = name.strip("`")
-        annotated = _type_name(ann) if ann else None
-        built = _initializer_types(code, braces, m.start(5), owner, funcs) if assign is not None else []
-        types = tuple(dict.fromkeys(t for t in ([annotated] if annotated else []) + built if t))
-        if bare in assoc_names and _key_shaped(code, m, ann, types):
-            continue  # an association key of this file: only its address is used
-        container = annotated in CONTAINERS or bool(built and built[0] in CONTAINERS)
-        statics.append(Static(line, raw_line.strip(), keyword, types, container, bare, owner or ""))
+            bare = name.strip("`")
+            annotated = _type_name(ann) if ann else None
+            built = _initializer_types(code, braces, m.start(5), owner, funcs) if assign is not None else []
+            types = tuple(dict.fromkeys(t for t in ([annotated] if annotated else []) + built if t))
+            if bare in assoc_names and _key_shaped(code, m, ann, types):
+                continue  # an association key of this file: only its address is used
+            container = annotated in CONTAINERS or bool(built and built[0] in CONTAINERS)
+            statics.append(Static(line, raw_line.strip(), keyword, types, container, bare, owner or ""))
 
-    for m in ASSUME.finditer(code):
-        site("assume_isolated_total", m.start())
-        scopes = braces.enclosing(m.start())
-        heads = [braces.head(p) for p in scopes]
-        in_deinit = any(DEINIT.search(h) for h in heads)
-        in_nc_main = any(NC_MAIN.search(h) for h in heads)
-        line = _line_of(code, m.start(), starts)
-        adapter = (not in_deinit and not in_nc_main and _in_adapter_type(code, braces, owners, scopes)
-                   and _is_proved(raw_lines, line - 1))
-        if not adapter:
-            site("assume_isolated_outside_adapters", m.start(), (_scope_key(path, braces, owners, scopes),))
+    if "assumeIsolated" in code:
+        for m in ASSUME.finditer(code):
+            site("assume_isolated_total", m.start())
+            scopes = braces.enclosing(m.start())
+            heads = [braces.head(p) for p in scopes]
+            in_deinit = any(DEINIT.search(h) for h in heads)
+            in_nc_main = any(NC_MAIN.search(h) for h in heads)
+            line = _line_of(code, m.start(), get_starts())
+            adapter = (not in_deinit and not in_nc_main and _in_adapter_type(code, braces, owners, scopes)
+                       and _is_proved(get_raw_lines(), line - 1))
+            if not adapter:
+                site("assume_isolated_outside_adapters", m.start(), (_scope_key(path, braces, owners, scopes),))
 
-    if BLOCKING_ALLOW_COMMENT.search(raw):
+    if "blocking-allow:" in raw and BLOCKING_ALLOW_COMMENT.search(raw):
         commented = strip(raw, keep_strings=True)  # comments blanked, strings kept: a match there is a comment
         for m in BLOCKING_ALLOW_COMMENT.finditer(raw):
             if commented[m.start()] == " ":
                 site("blocking_allow_escapes", m.start())
-    for m in BLOCKING_ALLOW_CALL.finditer(code):
-        if not BLOCKING_ALLOW_DECL.search(code[max(0, m.start() - 40):m.start()]):
-            site("blocking_allow_escapes", m.start())
+    if "allowBlocking" in code:
+        for m in BLOCKING_ALLOW_CALL.finditer(code):
+            if not BLOCKING_ALLOW_DECL.search(code[max(0, m.start() - 40):m.start()]):
+                site("blocking_allow_escapes", m.start())
 
     parens: set[int] = set()
-    for m in BROADCAST.finditer(code):
-        parens.add(next(m.start(g) for g in range(1, 5) if m.group(g)))
-    for m in INIT_CALL.finditer(code):
-        scopes = braces.enclosing(m.start())
-        if any(EXT_NAME.search(braces.head(p)) for p in scopes[:3]):
-            parens.add(m.start(1))
+    if "Name" in code or "post" in code:
+        for m in BROADCAST.finditer(code):
+            parens.add(next(m.start(g) for g in range(1, 5) if m.group(g)))
+    if "Notification" in code and "extension" in code and EXT_NAME.search(code):
+        for m in INIT_CALL.finditer(code):
+            scopes = braces.enclosing(m.start())
+            if any(EXT_NAME.search(braces.head(p)) for p in scopes[:3]):
+                parens.add(m.start(1))
     for p in sorted(parens):
         q = code.find('"', p)
         close = code.find(")", p)
@@ -1110,12 +1173,37 @@ def analyze(path: str, raw: str) -> FileFacts:
             continue
         site("app_broadcast_names", p, (f"literal:{literal}",) if literal else ())
     for brace, _, name, between in entries:
-        conformance = MESSAGE_CONFORMANCE.search(between)
-        if conformance:
-            site("app_broadcast_names", brace - len(between) + conformance.start(), (f"message:{name}",))
+        if "MainActorMessage" in between or "AsyncMessage" in between:
+            conformance = MESSAGE_CONFORMANCE.search(between)
+            if conformance:
+                site("app_broadcast_names", brace - len(between) + conformance.start(), (f"message:{name}",))
 
     lines = raw.count("\n")
     return FileFacts(path, package, decls, statics, sites, lines)
+
+
+def _analyze_worker(item: tuple[str, str]) -> FileFacts:
+    return analyze(item[0], item[1])
+
+
+def _analyze_many(work: list[tuple[str, str]]) -> list[FileFacts]:
+    """Analyze many (path, raw) pairs in order, fanning out across forked workers on large cold batches."""
+    if (
+        len(work) >= 128
+        and os.environ.get("ARCH_COUNTS_SERIAL") != "1"
+        and sys.modules.get(__name__) is not None
+        and len(threading.enumerate()) == 1
+    ):
+        workers = min(os.cpu_count() or 1, 8)
+        if workers > 1:
+            try:
+                ctx = multiprocessing.get_context("fork")
+                chunk = max(16, min(64, len(work) // (workers * 4)))
+                with ctx.Pool(processes=workers) as pool:
+                    return pool.map(_analyze_worker, work, chunksize=chunk)
+            except Exception:
+                pass
+    return [analyze(p, t) for p, t in work]
 
 
 # ---------------------------------------------------------------------------------------------------
@@ -3814,11 +3902,9 @@ class FactsCache:
         missing = [item for item in dict.fromkeys(items) if item not in found]
         if missing:
             texts = read(missing)
-            for item in missing:
-                text = texts.get(item)
-                if text is None:
-                    continue
-                facts = analyze(item[1], text)
+            work = [(item, texts[item]) for item in missing if texts.get(item) is not None]
+            analyzed = _analyze_many([(item[1], text) for item, text in work])
+            for (item, _), facts in zip(work, analyzed):
                 self.analyzed += 1
                 self.put(item[0], facts)
                 found[item] = facts
@@ -3892,7 +3978,7 @@ def count_texts(texts: dict[str, str], manifest_raw: str | dict[str, str | None]
     observer_registrations(TEXTS) when the caller already has it (codebase-health.py's section 2 reads its
     per-statement hits).
     """
-    facts = [analyze(p, t) for p, t in sorted(texts.items()) if is_source(p, scope)]
+    facts = _analyze_many([(p, t) for p, t in sorted(texts.items()) if is_source(p, scope)])
     counts, lay = count_file_facts(facts, manifest_raw, layers_raw)
     count_observers(counts, observers if observers is not None else observer_registrations(texts, scope))
     return counts, lay

@@ -8,6 +8,7 @@ import sys
 from swift_source_mask import mask_swift_source
 
 import argparse
+import bisect
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
@@ -189,30 +190,66 @@ def write_fixes():
     rewrite_kind_imports()
 
 
+_BRACE_RE = re.compile(r"[{}]")
+_PRIV_INIT_RE = re.compile(r"\b(private|fileprivate)\b")
+_STATIC_CLASS_RE = re.compile(r"\b(static|class)\b")
+_ENUM_RE = re.compile(r"\benum\s+(\w+)[^{]*\{")
+_CASE_LINE_RE = re.compile(r"(^|\n)\s*(indirect\s+)?case\s")
+_CLASS_MEMBER_B = re.compile(rb"\bclass\b[^\n]*\b(?:func|var|let|subscript)\b")
+
+
 def body_and_end(src, brace):
-    depth, i = 1, brace + 1
-    while i < len(src) and depth:
-        if src[i] == "{":
+    depth = 1
+    for m in _BRACE_RE.finditer(src, brace + 1):
+        if m.group(0) == "{":
             depth += 1
-        elif src[i] == "}":
+        else:
             depth -= 1
-        i += 1
-    return src[brace + 1:i - 1]
+            if depth == 0:
+                return src[brace + 1:m.start()]
+    return src[brace + 1:max(brace + 1, len(src) - 1)]
 
 
-def depth_prefix(s):
-    d, out = 0, []
-    for ch in s:
-        out.append(d)
-        d += (ch == "{") - (ch == "}")
-    return out
+def _top_level_spaces(body):
+    if "{" not in body and "}" not in body:
+        return body
+    out = []
+    depth = 0
+    pos = 0
+    for m in _BRACE_RE.finditer(body):
+        s = m.start()
+        if depth == 0:
+            out.append(body[pos:s])
+        else:
+            out.append(" " * (s - pos))
+        ch = m.group(0)
+        if depth == 0:
+            out.append(ch)
+        else:
+            out.append(" ")
+        depth += 1 if ch == "{" else -1
+        pos = m.end()
+    if depth == 0:
+        out.append(body[pos:])
+    else:
+        out.append(" " * (len(body) - pos))
+    return "".join(out)
 
 
 def tally(body, counts):
-    dp = depth_prefix(body)
+    brace_pos = []
+    depths_after = []
+    if "{" in body or "}" in body:
+        d = 0
+        for m in _BRACE_RE.finditer(body):
+            d += 1 if m.group(0) == "{" else -1
+            brace_pos.append(m.start())
+            depths_after.append(d)
     for mm in MEMBER.finditer(body):
-        if dp[mm.start()] != 0:
-            continue
+        if brace_pos:
+            idx = bisect.bisect_left(brace_pos, mm.start())
+            if idx > 0 and depths_after[idx - 1] != 0:
+                continue
         kw = mm.group(0)
         line_start = body.rfind("\n", 0, mm.start()) + 1
         prefix = body[line_start:mm.start()]
@@ -225,11 +262,11 @@ def tally(body, counts):
         if kw == "case":
             counts["cases"] += 1
         elif kw == "init":
-            if re.search(r"\b(private|fileprivate)\b", prefix):
+            if _PRIV_INIT_RE.search(prefix):
                 counts["private_inits"] += 1
             else:
                 counts["open_inits"] += 1
-        elif re.search(r"\b(static|class)\b", prefix):
+        elif _STATIC_CLASS_RE.search(prefix):
             counts["statics"] += 1
         else:
             counts["instances"] += 1
@@ -245,30 +282,41 @@ for root in roots:
             path = os.path.join(dirpath, fn)
             if requested_files is not None and os.path.normpath(path) not in requested_files:
                 continue
-            original = open(path, encoding="utf-8", errors="replace").read()
+            with open(path, "rb") as handle:
+                raw_b = handle.read()
+            if b"static" not in raw_b and (b"class" not in raw_b or _CLASS_MEMBER_B.search(raw_b) is None):
+                continue
+            in_enum_root = any(Path(path).is_relative_to(er) for er in enum_roots)
+            if not in_enum_root and b"public" not in raw_b and b"package" not in raw_b:
+                continue
+            original = raw_b.decode("utf-8", errors="replace")
+            if "\r" in original:
+                original = original.replace("\r\n", "\n").replace("\r", "\n")
             src = mask_swift_source(original)
             lines = original.split("\n")
 
             ext_counts = {}
-            for em in EXT.finditer(src):
-                brace = src.find("{", em.end())
-                if brace < 0:
-                    continue
-                name = em.group("name").split(".")[-1]
-                counts = ext_counts.setdefault(
-                    name,
-                    {"cases": 0, "private_inits": 0, "open_inits": 0,
-                     "statics": 0, "instances": 0},
-                )
-                tally(body_and_end(src, brace), counts)
+            if "extension" in src:
+                for em in EXT.finditer(src):
+                    brace = src.find("{", em.end())
+                    if brace < 0:
+                        continue
+                    name = em.group("name").split(".")[-1]
+                    counts = ext_counts.setdefault(
+                        name,
+                        {"cases": 0, "private_inits": 0, "open_inits": 0,
+                         "statics": 0, "instances": 0},
+                    )
+                    tally(body_and_end(src, brace), counts)
 
-            if any(Path(path).is_relative_to(root) for root in enum_roots):
-                for enum in re.finditer(r'\benum\s+(\w+)[^{]*\{', src):
+            if in_enum_root and "enum" in src and "static" in src:
+                for enum in _ENUM_RE.finditer(src):
                     name = enum.group(1)
                     body = body_and_end(src, enum.end() - 1)
-                    depths = depth_prefix(body)
-                    top = ''.join(ch if depths[i] == 0 else ' ' for i, ch in enumerate(body))
-                    if re.search(r'(^|\n)\s*(indirect\s+)?case\s', top) or 'static' not in body:
+                    if "static" not in body:
+                        continue
+                    top = _top_level_spaces(body)
+                    if _CASE_LINE_RE.search(top):
                         continue
                     line = src.count('\n', 0, enum.start()) + 1
                     context = '\n'.join(lines[max(0, line - 3):line])
