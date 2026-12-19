@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "family": "local.text_stats",
+  "owner": "app:local/text-stats",
+  "operations": [
+    {
+      "name": "local.text_stats.count",
+      "owner": "app:local/text-stats",
+      "class": "read",
+      "risk": "read",
+      "idempotency": "forbidden",
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 100000,
+            "description": "The text to count."
+          }
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "words": {
+            "type": "integer"
+          },
+          "lines": {
+            "type": "integer"
+          },
+          "characters": {
+            "type": "integer"
+          }
+        }
+      },
+      "cli": {
+        "path": "count",
+        "positional": [
+          "text"
+        ],
+        "visible": true
+      },
+      "mcp": {
+        "expose": "default"
+      },
+      "docs": "Count the words, lines and characters of a text.",
+      "since": "local.text_stats/1",
+      "export": "tool_count"
+    },
+    {
+      "name": "local.text_stats.workspace_words",
+      "owner": "app:local/text-stats",
+      "class": "mutation",
+      "risk": "mutate-own",
+      "idempotency": "required",
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "cli": {
+        "path": "workspace-words",
+        "visible": true
+      },
+      "mcp": {
+        "expose": "opt_in"
+      },
+      "palette": {
+        "title": "Text Stats: Count Words in Workspace Titles"
+      },
+      "docs": "Count the words in the titles of your workspaces and show the result as a notification.",
+      "since": "local.text_stats/1",
+      "export": "tool_workspace_words"
+    }
+  ]
+}
