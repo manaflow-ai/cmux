@@ -710,7 +710,7 @@ if [[ "$mode" == land-gates ]]; then
   lg_run() {
     local rc=0
     (cd "$tree" && CMUX_LAND_GATE_CI_OVERLAY="$overlay_dir" CMUX_LAND_GATE_WORKTREE="$(pwd -P)" \
-      python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps") || rc=$?
+      python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps" --fail-fast) || rc=$?
     # ci/run exits 1 for a blocking step's red; any other code is the runner's own fault, not a verdict.
     [[ "$rc" -eq 0 || "$rc" -eq 1 ]] || rc=3
     return "$rc"

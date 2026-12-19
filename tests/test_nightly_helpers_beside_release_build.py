@@ -351,6 +351,9 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn('target_dir="$state/fast-cmux-tui-target"', script)
         self.assertIn('export CARGO_TARGET_DIR="$target_dir" CMUX_TUI_FAST_TARGET_DIR="$target_dir"', script)
         self.assertIn('binary="$target_dir/aarch64-apple-darwin/release/cmux-tui"', script)
+        self.assertIn("-p cmux-tui --bin cmux-tui --bin cmux-tui-host -p cmux-holder --bin cmux-holder", script)
+        self.assertIn("screen_detect_target_dir="$target_dir-screen-detection"", script)
+        self.assertIn("wait "$screen_detect_pid"", script)
 
     def test_fast_tui_bundle_records_the_local_build_commit(self):
         bundle = self.step(FAST_TUI_BUNDLE)

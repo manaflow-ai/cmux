@@ -21,6 +21,7 @@ def load(table): return table
 def controller_land_gates(table, changed): return ["registered"]
 if __name__ == "__main__":
     from pathlib import Path
+    print("ci_steps argv:", " ".join(sys.argv[1:]))
     gone = [n for n in Path("listed.txt").read_text().split() if not Path(n).exists()]
     print("registered: gone from the tree:", gone)
     sys.exit(1 if gone else 0)
@@ -89,6 +90,7 @@ class LandGatesReadAtTheTip(unittest.TestCase):
         got = self.gates()
         self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
         self.assertNotIn("judged once, at the tip", got.stdout)
+        self.assertIn("--fail-fast", got.stdout)
 
 
 if __name__ == "__main__":
