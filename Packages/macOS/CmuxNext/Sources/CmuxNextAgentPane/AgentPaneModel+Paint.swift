@@ -16,6 +16,16 @@
 @MainActor
 final class AgentPaneBootPaint {
     private(set) var painted = false
+    var contentPaintRevision = 0
+    var awaitingChatPaint = false
+    func noteContentPainted(isNewTab: Bool) {
+        if !isNewTab { awaitingChatPaint = false }
+        contentPaintRevision += 1
+    }
+    func noteChatTransition() {
+        awaitingChatPaint = true
+        contentPaintRevision += 1
+    }
     /// A complete picture stands under the page and its boot frame has not shown: that frame is not put over it.
     private(set) var covered = false
     private var waiters: [(shown: Bool, body: () -> Void)] = []
@@ -97,7 +107,7 @@ extension AgentPaneModel {
 
     func markPainted() {
         guard !hasPainted else { return }
-        hasPainted = true
+        hasPainted = true; bootPaint.noteContentPainted(isNewTab: newTab != nil)
         bootPaint.markWhole()
         openWaits.paint(chat: sessionId != nil, fromKeptTail: paintedFromKeptTail)
         let waiters = paintWaiters; paintWaiters = []

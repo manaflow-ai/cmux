@@ -101,4 +101,29 @@ struct AgentPaneLastPageTests {
         let asked = pictures.willHide(workspace, chats: [("a", inside), ("b", elsewhere)])
         #expect(asked == ["a"], "the hiding workspace's chat was not pictured, or another one was")
     }
+
+    @Test func newTabPagesAreCapturableAndPromotionWaitsForChatPaint() throws {
+        _ = NSApplication.shared
+        let source = AgentPaneSource.bundled(URL(filePath: "/dev/null"))
+        let model = AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent))
+        let view = try #require(AgentPaneView(model: model, source: source))
+        #expect(!AgentPanePictures.isCapturable(view), "unpainted New Tab is not capturable yet")
+        model.bootPaint.mark()
+        #expect(AgentPanePictures.isCapturable(view), "boot-painted New Tab page is capturable")
+        model.markPainted()
+        #expect(AgentPanePictures.isCapturable(view), "hydrated New Tab page is capturable")
+
+        // Held off-screen during a paint hold: must not capture a blank/unshown view.
+        view.holdsPageAway = true
+        #expect(!AgentPanePictures.isCapturable(view))
+        view.holdsPageAway = false
+
+        // Promoting in-place to a chat bumps contentPaintRevision and holds capture until the chat paints.
+        let before = model.bootPaint.contentPaintRevision
+        model.leaveNewTab()
+        #expect(model.bootPaint.contentPaintRevision > before)
+        #expect(!AgentPanePictures.isCapturable(view), "promoted chat must wait for its own paint")
+        model.bootPaint.awaitingChatPaint = false
+        #expect(AgentPanePictures.isCapturable(view))
+    }
 }

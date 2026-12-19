@@ -54,6 +54,15 @@ public nonisolated enum BrowserNewTabPage {
         (answer as? Bool) ?? addresses.contains(text.lowercased())
     }
 
+    /// Whether a browser tab at `url` may show a hover preview captured from `capturedURL`.
+    /// `about:blank` never has visual content; `chrome://newtab/` shows its preview only when the
+    /// picture was actually captured for a New Tab URL (never a stale thumbnail from a prior site).
+    public static func showsPreview(for url: URL?, capturedURL: String?) -> Bool {
+        guard let url, isNewTabPage(url) else { return true }
+        guard url.absoluteString.lowercased() != blankURL, let capturedURL else { return false }
+        return isNewTabPage(capturedURL)
+    }
+
     /// The addresses a new tab opens at (``initialURL(for:)``), lowercased.
     static let addresses: Set<String> = [chromiumURL, "chrome://newtab", blankURL]
 }

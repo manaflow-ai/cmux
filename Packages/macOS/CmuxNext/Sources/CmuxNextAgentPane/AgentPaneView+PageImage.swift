@@ -41,10 +41,7 @@ extension AgentPaneView {
             shot = await pageSnapshot()?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         }
         guard let shot else { return nil }
-        if let under, let background = await under.value {
-            return await Task.detached(priority: .userInitiated) { PageImageBackground.laid(shot, over: background) }.value
-        }
-        return PageImageBackground.flattened(shot, over: ground)
+        return await PageImageBackground.card(shot, ground: ground, under: under)
     }
 
     /// What this pane's window shows under the page, captured off the main actor (the window alone: Chromium draws

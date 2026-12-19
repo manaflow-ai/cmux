@@ -58,6 +58,29 @@ import Testing
         #expect(await previews.previewImage(for: TabID("terminal"), maxPixelSize: size) == nil, "a flat terminal capture was the preview")
     }
 
+    @Test func aRenderedChromiumNewTabShowsItsPreviewWithoutLeakingAPriorSite() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let tab = DeferredBrowserTab(id: BrowserTabID(rawValue: "ntp"), engine: .cef, profile: .default,
+                                     url: try #require(URL(string: BrowserNewTabPage.chromiumURL)),
+                                     title: "New Tab", restoresPage: false,
+                                     siteZoom: services.cache.cef.stores.siteZoom,
+                                     siteChrome: services.cache.cef.stores.siteChrome)
+        services.cache.install(tab, for: "ntp")
+        defer { services.cache.browsers["ntp"] = nil }
+        let striped = try Self.striped()
+        let flat = try Self.flat()
+
+        // Stale picture from a prior site must never leak onto chrome://newtab/.
+        services.cache.pageThumbnailURLs["ntp"] = "https://example.com/"
+        #expect(await TabPreviewSource.shown(striped, key: "ntp", cache: services.cache) == nil)
+
+        // A real rendered New Tab page picture (captured for chrome://newtab/) is shown; a flat one is not.
+        services.cache.pageThumbnailURLs["ntp"] = BrowserNewTabPage.chromiumURL
+        #expect(await TabPreviewSource.shown(striped, key: "ntp", cache: services.cache) != nil)
+        #expect(await TabPreviewSource.shown(flat, key: "ntp", cache: services.cache) == nil)
+    }
+
     /// macOS 27 CI (#20342): a New Tab load that replaces a page still loading showed the page
     /// before. WebKit reports the New Tab address (the URL KVO) while the old load is provisional,
     /// then the old load's cancellation, which put the committed address back until the New Tab

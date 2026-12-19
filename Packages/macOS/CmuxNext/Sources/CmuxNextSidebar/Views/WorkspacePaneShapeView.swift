@@ -131,13 +131,14 @@ final class WorkspacePaneShapeView: NSView {
                 let path = NSBezierPath(roundedRect: frame, xRadius: Self.cornerRadius, yRadius: Self.cornerRadius)
                 fill.setFill()
                 path.fill()
+                let label = pane.tab.flatMap { labels[$0] }
                 let picture = pane.tab.flatMap { thumbnails.image(for: $0) }
-                if let picture { Self.draw(picture, filling: frame, clippedTo: path) }
+                if let picture { Self.draw(picture, filling: frame, alignment: Self.alignment(for: pane, label: label), clippedTo: path) }
                 (pane.focused ? focus : edge).setStroke()
                 path.lineWidth = pane.focused ? 1.5 : 1
                 path.stroke()
                 guard picture == nil else { continue }
-                if let label = pane.tab.flatMap({ labels[$0] }), !label.title.isEmpty, frame.width >= Self.labelMinWidth,
+                if let label, !label.title.isEmpty, frame.width >= Self.labelMinWidth,
                    frame.height >= Self.labelMinHeight {
                     drawLabel(label, in: frame, clippedTo: path, tint: markTint)
                 } else if let kind = pane.kind {
@@ -192,11 +193,26 @@ final class WorkspacePaneShapeView: NSView {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    /// Draws `image` over `frame`, scaled to fill it and kept to its top (a page's head, a chat's header), clipped to
-    /// the tile's rounded `path`. The view is flipped; a CGImage draws bottom-up.
-    private static func draw(_ image: CGImage, filling frame: CGRect, clippedTo path: NSBezierPath) {
+    /// Vertical crop anchor when a picture is taller than its tile.
+    enum VerticalAlignment: Equatable {
+        case top
+        case center
+        case bottom
+    }
+
+    /// Agent chats and New Tab pages carry their main content (transcript body; greeting, composer and cards)
+    /// across the middle of the pane rather than at the top hairline, whereas browser pages and terminals read
+    /// from the top.
+    static func alignment(for pane: SidebarPaneShape.Pane, label: Label?) -> VerticalAlignment {
+        if pane.kind == .harness || label?.icon == .tabNew { return .center }
+        return .top
+    }
+
+    /// Draws `image` over `frame`, scaled to fill it with `alignment`, clipped to the tile's rounded `path`.
+    /// The view is flipped; a CGImage draws bottom-up.
+    private static func draw(_ image: CGImage, filling frame: CGRect, alignment: VerticalAlignment = .top, clippedTo path: NSBezierPath) {
         guard let context = NSGraphicsContext.current?.cgContext, image.width > 0, image.height > 0 else { return }
-        let rect = fillRect(for: CGSize(width: image.width, height: image.height), in: frame)
+        let rect = fillRect(for: CGSize(width: image.width, height: image.height), in: frame, alignment: alignment)
         context.saveGState()
         path.addClip()
         context.interpolationQuality = .high
@@ -206,13 +222,18 @@ final class WorkspacePaneShapeView: NSView {
         context.restoreGState()
     }
 
-    /// Where a picture of `size` draws to fill `frame` (flipped space): scaled to cover it, centered across, top on
-    /// the frame's top.
-    static func fillRect(for size: CGSize, in frame: CGRect) -> CGRect {
+    /// Where a picture of `size` draws to fill `frame` (flipped space): scaled to cover it, centered across,
+    /// anchored vertically by `alignment`.
+    static func fillRect(for size: CGSize, in frame: CGRect, alignment: VerticalAlignment = .top) -> CGRect {
         guard size.width > 0, size.height > 0 else { return frame }
         let scale = max(frame.width / size.width, frame.height / size.height)
         let drawn = CGSize(width: size.width * scale, height: size.height * scale)
-        return CGRect(x: frame.midX - drawn.width / 2, y: frame.minY, width: drawn.width, height: drawn.height)
+        let y: CGFloat = switch alignment {
+        case .top: frame.minY
+        case .center: frame.midY - drawn.height / 2
+        case .bottom: frame.maxY - drawn.height
+        }
+        return CGRect(x: frame.midX - drawn.width / 2, y: y, width: drawn.width, height: drawn.height)
     }
 
     func applyColors() { needsDisplay = true }
