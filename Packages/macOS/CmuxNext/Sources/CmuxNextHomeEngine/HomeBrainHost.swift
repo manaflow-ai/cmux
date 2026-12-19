@@ -127,8 +127,7 @@ public nonisolated struct HomeBrainHost: Sendable {
         acpmuxEnvironment.merge(plan.acpmuxSet) { $1 }
         for key in plan.acpmuxRemove { acpmuxEnvironment.removeValue(forKey: key) }
         var host = HomeBrainHost(executable: URL(fileURLWithPath: path), muxHome: home.muxHome, daemonSocket: daemonSocket, controlSocket: controlSocket,
-                                 acpmux: AcpmuxEnvironment.resolve(build: usesAppAcpmux ? appBuild : nil, bundledBinDirectory: bundledBinDirectory,
-                                                                   environment: acpmuxEnvironment))
+                                 acpmux: home.agentBus(appBuild: appBuild, bin: bundledBinDirectory, appEnvironment: environment, chiefEnvironment: acpmuxEnvironment))
         host.usesAppAcpmux = usesAppAcpmux
         host.filesHost = filesHost(environment)
         return host

@@ -475,6 +475,8 @@ fn build_harness_command(
     // Codex thread, not to a shared app-server (`codex_pool::THREAD_ENV`).
     let before_session = pooled.is_some().then(|| explicit_env(cmd.as_std()));
     if let Some((id, sname)) = session {
+        // Daemon-only routes. A tool starting another daemon never inherits this pairing.
+        cmd.env_remove("ACPMUX_CHIEF_BUS_SOCKET").env_remove("ACPMUX_APP_BUS_SOCKET");
         cmd.env("ACPMUX_ENV", "1")
             .env("ACPMUX_SESSION_ID", id)
             .env("ACPMUX_SESSION_NAME", sname)
