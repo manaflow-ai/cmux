@@ -40,6 +40,12 @@ assert list(yaml.safe_load_all("a: 1\\n---\\nb: 2\\n")) == [{"a": 1}, {"b": 2}]
 class Sub(yaml.SafeLoader):
     pass
 assert yaml.load("k: v", Loader=Sub) == {"k": "v"}
+assert yaml.load("on: true\\nn: 1\\n", Loader=yaml.BaseLoader) == {"on": "true", "n": "1"}
+class BaseSub(yaml.BaseLoader):
+    pass
+assert yaml.load("on: true\\n", Loader=BaseSub) == {"on": "true"}
+node = yaml.compose("k: v\\n", Loader=yaml.SafeLoader)
+assert node is not None and node.start_mark.line == 0
 print("OK")
 """,
             extra_pythonpath=[str(FAST_YAML_DIR)],
