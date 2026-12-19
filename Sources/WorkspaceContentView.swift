@@ -621,10 +621,7 @@ struct WorkspaceContentView: View {
             let paneRect = pane.frame.cgRect
             let rect: CGRect
             if includeContainerOffset {
-                rect = paneRect.offsetBy(
-                    dx: 0,
-                    dy: -CGFloat(layoutSnapshot.containerFrame.y)
-                )
+                rect = paneRect
             } else {
                 rect = paneRect.offsetBy(
                     dx: -CGFloat(layoutSnapshot.containerFrame.x),
