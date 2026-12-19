@@ -366,6 +366,11 @@ pub trait AgentPort: Send + Sync {
     fn session(&self, _id: &str) -> Result<Option<SessionSummary>, String> {
         Ok(None)
     }
+    /// One bounded liveness probe during a turn. Unlike session(), never
+    /// wait for a paced full session list if the daemon refuses detail.
+    fn recovery_session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
+        self.session(id)
+    }
     /// Stops the session's running turn (`session/cancel`; Claude Code gets an
     /// interrupt). The turn then ends with stop reason `cancelled`.
     fn cancel(&self, _session: &str) -> Result<(), String> {
@@ -1308,7 +1313,14 @@ enum InfoError {
 /// `waitLogs: false`: only the summary is read, so a daemon still loading chat
 /// logs answers at once.
 fn info(client: &RpcClient, key: &str) -> Result<Resolved, InfoError> {
-    match client.request("_acpmux/info", json!({"sessionId": key, "waitLogs": false})) {
+    resolve_info(
+        key,
+        client.request("_acpmux/info", json!({"sessionId": key, "waitLogs": false})),
+    )
+}
+
+fn resolve_info(key: &str, reply: Result<Value, RpcError>) -> Result<Resolved, InfoError> {
+    match reply {
         Ok(detail) => SessionSummary::deserialize(&detail)
             .map(|s| Resolved::One(Box::new(s)))
             .map_err(|e| InfoError::Refused(format!("info: unreadable answer for {key:?}: {e}"))),
@@ -1842,6 +1854,19 @@ impl AgentPort for Acpmux {
 
     fn session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
         session_info(&*self.client()?, id)
+    }
+
+    fn recovery_session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
+        let reply = self.client()?.request_within(
+            "_acpmux/info",
+            json!({"sessionId": id, "waitLogs": false}),
+            Duration::from_secs(1),
+        );
+        match resolve_info(id, reply) {
+            Ok(Resolved::One(s)) => Ok((s.session_id == id).then_some(*s)),
+            Ok(Resolved::None | Resolved::Several) => Ok(None),
+            Err(InfoError::Refused(e) | InfoError::Unanswered(e)) => Err(e),
+        }
     }
 
     fn cancel(&self, session: &str) -> Result<(), String> {

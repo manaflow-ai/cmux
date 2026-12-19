@@ -295,3 +295,79 @@ fn missing_carry(restart_first: bool, stop: bool) {
         assert!(all[0].contains("confirm"), "{all:?}");
     }
 }
+
+#[test]
+fn a_live_carry_survives_missing_history_after_the_receipt() {
+    let (h, later) = pending_carry(false);
+    live_during_gap(h, later, "waiting");
+}
+
+#[test]
+fn a_live_carry_hidden_by_a_receipt_gap_survives_handoff() {
+    let mut h = Harness::new(default_script());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "what is 19 times 21?");
+    let first_end = loop {
+        h.poll_step();
+        let inner = h.agents.inner.lock().unwrap();
+        if let Some(e) = inner
+            .events
+            .get("s1")
+            .and_then(|v| v.iter().find(|e| e.kind == "turn_end"))
+        {
+            break e.seq;
+        }
+    };
+    h.agents.push_events("s1", vec![]);
+    while optchat_chief::state::folded(&h.chat, "s1") < first_end {
+        h.poll_step();
+    }
+    // The saved answer is for T1. Neither the carry flag nor the
+    // start of T2 has reached Chief when the daemon changes.
+    h.agents.inner.lock().unwrap().answer =
+        Some(json!({"stopReason":"end_turn","_meta":{"acpmux":{"duplicate":true}}}));
+    live_during_gap(h, carried_events(), "running");
+}
+
+fn live_during_gap(mut h: Harness, later: Vec<serde_json::Value>, status: &str) {
+    use optchat_chief::acpmux::TurnSignal;
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.session_status.insert("s1".into(), status.into());
+        a.events_error = Some("history temporarily unavailable".into());
+        a.signals["s1"].send(TurnSignal::Handoff).unwrap();
+        a.signals["s1"].send(TurnSignal::Noted).unwrap();
+    }
+    h.agents.hold(false);
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < end && !h.brain.is_idle() {
+        h.poll_step();
+    }
+    assert!(
+        !h.brain.is_idle(),
+        "lost a {status} carry with inaccessible history"
+    );
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        assert!(a.ended.is_empty());
+        a.events_error = None;
+    }
+    // The first readable response may still stop at T1's turn_end.
+    // While T2 is running, an empty tail is no proof of completion.
+    h.agents.push_events("s1", vec![]);
+    let end = std::time::Instant::now() + Duration::from_millis(1250);
+    while std::time::Instant::now() < end && !h.brain.is_idle() {
+        h.poll_step();
+    }
+    assert!(!h.brain.is_idle(), "an empty page retired the live carry");
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.session_status.insert("s1".into(), "idle".into());
+    }
+    h.agents.push_events("s1", later);
+    h.settle_posts();
+    let text = posts(&h).join(" ");
+    assert_eq!(text.matches("Corrected: 418.").count(), 1, "{text}");
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+}

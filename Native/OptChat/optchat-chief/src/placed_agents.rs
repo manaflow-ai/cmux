@@ -263,6 +263,9 @@ impl AgentPort for PlacedPort {
     fn session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
         self.port(id).session(id)
     }
+    fn recovery_session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
+        self.port(id).recovery_session(id)
+    }
     fn cancel(&self, session: &str) -> Result<(), String> {
         self.port(session).cancel(session)
     }

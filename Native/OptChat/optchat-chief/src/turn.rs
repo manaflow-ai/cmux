@@ -1111,10 +1111,32 @@ pub fn run_with_drafts(
             log(&format!("turn {}: {e}", start.key));
         }
         if fetched.is_ok() && fold.settled(answered) {
+            // After an active session outlived its receipt, a successful
+            // but still empty read can end at the previous turn. Wait for
+            // the new result or a positive idle observation. In particular,
+            // don't send a soft cancel into a tool in the unpublished tail.
+            if let Some(by) = *carry_by
+                && !interrupt.is_hard()
+                && Instant::now() < by
+            {
+                match receipt::active(agents, &session) {
+                    Ok(false) => return true,
+                    Ok(true) => *carry_by = Some(receipt::deadline()),
+                    Err(_) => {}
+                }
+                *ended_at = None;
+                interrupt.set_tool_running(true);
+                missing_page.set(Some(Instant::now() + CANCEL_RESEND));
+                return false;
+            }
             return true;
         }
         if let Some(by) = *carry_by {
-            *carry_by = receipt::carry_deadline(agents, &session, fetched.is_ok(), by);
+            *carry_by = if interrupt.is_hard() {
+                Some(by.min(Instant::now() + LIVE_READ))
+            } else {
+                receipt::carry_deadline(agents, &session, fetched.is_ok(), by)
+            };
         }
         if fold.ended().is_some() && fetched.is_ok() {
             ended_at.get_or_insert_with(Instant::now);
@@ -1309,7 +1331,9 @@ pub fn run_with_drafts(
                 // Keep listening for Done and Stop. The wall limit and
                 // the individual read deadlines still apply.
                 if recover_by.get().is_some_and(|by| Instant::now() >= by)
-                    && (fold.saw_tool() || interrupt.is_set())
+                    && (fold.saw_tool()
+                        || interrupt.is_set()
+                        || (answered && carry_by.is_some_and(|by| Instant::now() < by)))
                     && !interrupt.is_hard()
                     && last_cancel.is_none()
                     && deadline.is_none_or(|by| Instant::now() < by)
@@ -1378,6 +1402,22 @@ pub fn run_with_drafts(
                 }
                 if answer.as_ref().is_ok_and(carried) {
                     fold.expect_carry();
+                }
+                // The saved T1 answer may precede both the carry marker
+                // and T2's first event. Never retire a live T2 just
+                // because those events are on an unreadable page.
+                if fetched.is_err()
+                    && !forced_end
+                    && !interrupt.is_hard()
+                    && deadline.is_none_or(|at| Instant::now() < at)
+                    && answer.as_ref().is_ok_and(|v| {
+                        v.get("stopReason").and_then(Value::as_str) == Some("end_turn")
+                    })
+                    && receipt::active(agents, &session) == Ok(true)
+                {
+                    ended_at = None;
+                    carry_by = Some(receipt::deadline());
+                    continue;
                 }
                 // A saved outcome may omit Claude's carried metadata. Its
                 // turn_result and the carried turn_started are durable too.
