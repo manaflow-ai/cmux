@@ -15,7 +15,7 @@ extension WorkspaceTabsSource {
         return WorkspaceGridMenu.Facts(
             title: workspace.title, canManage: creator.canManage(workspace), canArrange: creator.canArrange(workspace), canGroup: creator.canGroup(workspace),
             canDuplicate: creator.canDuplicate(workspace), isPinned: workspace.isPinnedAnywhere, isGrouped: workspace.group != nil,
-            groupChoices: creator.groupChoices(for: workspace).map { .init(id: $0.id, name: $0.displayName) },
+            groupChoices: creator.groupChoices(for: workspace).map(WorkspaceGridMenu.Facts.Group.init),
             newTabOptions: newTabOptions.map { .init(id: $0.id, title: $0.title, systemImage: $0.systemImage) },
             tabCount: workspace.tabs.count, color: WorkspaceColor(stored: workspace.colorHex), hasColor: workspace.colorHex != nil,
             hasUnread: store.showsUnread(workspace), hasLink: workspace.copyLinkText != nil,
@@ -77,13 +77,8 @@ extension WorkspaceTabsSource {
             withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setArchived(workspace, archived) }
         case let .setUnread(unread):
             creator.setUnread(workspace, unread)
-        case let .moveToGroup(id):
-            guard let group = creator.groupChoices(for: workspace).first(where: { $0.id == id }) else { return }
-            withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(workspace, in: group) }
-        case .moveToNewGroup:
-            groupingWorkspace = workspace
-        case .removeFromGroup:
-            withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.place(workspace, in: nil) }
+        case .moveToGroup, .moveToNewGroup, .removeFromGroup:
+            creator.runGroupRow(action, on: workspace) { groupingWorkspace = workspace }
         case .duplicate:
             creator.duplicate(workspace)
         case .copyLink:
@@ -118,6 +113,26 @@ extension WorkspaceTabsSource {
         exitOnce()
         let theme = CmuxMobileTheme.standard
         withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.close(workspace) }
+    }
+}
+
+extension WorkspaceCreator {
+    /// A row of `WorkspaceGridMenu.groupRows` was chosen, from the tab grid's More or the
+    /// workspace's row menu in Workspaces: into one of the Mac's groups or out of its own at once
+    /// (undone if the Mac refuses), or `askNewGroupName` for Move Workspace to New Group.
+    func runGroupRow(_ action: WorkspaceGridMenu.Action, on workspace: Workspace, askNewGroupName: () -> Void) {
+        let theme = CmuxMobileTheme.standard
+        switch action {
+        case let .moveToGroup(id):
+            guard let group = groupChoices(for: workspace).first(where: { $0.id == id }) else { return }
+            withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { place(workspace, in: group) }
+        case .moveToNewGroup:
+            askNewGroupName()
+        case .removeFromGroup:
+            withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { place(workspace, in: nil) }
+        default:
+            break
+        }
     }
 }
 #endif
