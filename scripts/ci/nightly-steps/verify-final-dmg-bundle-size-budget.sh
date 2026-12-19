@@ -86,6 +86,7 @@ b = json.load(open(sys.argv[1]))
 keep = {k: b.get(k) for k in ("schema", "version", "app_bytes", "dmg_bytes", "symbols_bytes", "debug_files_bytes",
                               "unwind_bytes", "duplicate_extra_bytes")}
 keep["categories"] = {c["key"]: c["bytes"] for c in b["categories"]}
+keep.update({k: b[k] for k in ("deferred_downloads", "dmg_plus_tools_bytes", "dmg_plus_all_packs_bytes") if k in b})
 print("::notice title=Bundle size breakdown::" + json.dumps(keep, separators=(",", ":")).replace("%", "%25"))
 ' "$RUNNER_TEMP/bundle-size-breakdown.json" || true
 fi
