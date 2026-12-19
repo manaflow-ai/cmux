@@ -110,8 +110,9 @@ public final class DictationSession {
         case .listening:
             set(.finalizing)
             let session = generation
-            deadline.schedule(after: stopDeadline) { @MainActor [weak self] in
-                self?.finish(session)
+            let wait = transcriber?.flushDeadline ?? stopDeadline
+            deadline.schedule(after: wait) { @MainActor [weak self] in
+                self?.finish(session, timedOut: true)
             }
             finishEngine()
         default:
@@ -127,7 +128,7 @@ public final class DictationSession {
         listening?.cancel()
         listening = nil
         endLevels()
-        finishEngine()
+        cancelEngine()
         transcriber = nil
         recording?.discard()
         recording = nil
@@ -167,7 +168,7 @@ public final class DictationSession {
         guard session == generation, phase == .starting else {
             // Cancelled while starting: the engine may have opened the
             // microphone after the cancel reached it.
-            await engine.finishTranscribing()
+            await engine.cancelTranscribing()
             return
         }
         set(.listening)
@@ -198,8 +199,12 @@ public final class DictationSession {
     }
 
     /// The stream ended or the stop deadline passed: keep what was heard.
-    private func finish(_ session: Int) {
+    private func finish(_ session: Int, timedOut: Bool = false) {
         guard session == generation, phase == .listening || phase == .finalizing else { return }
+        if timedOut, committed.isEmpty, transcript.volatileDelta.isEmpty, transcriber?.flushDeadline != nil {
+            fail(session, DictationFailure.cloudTranscriptionFailed(.timedOut, "cloud transcription timed out"))
+            return
+        }
         generation += 1
         deadline.cancel()
         listening?.cancel()
@@ -210,8 +215,8 @@ public final class DictationSession {
             onFinalText?(delta)
         }
         // The engine ended its stream itself (or missed the deadline); make
-        // sure it let go of the microphone.
-        finishEngine()
+        // sure it let go of the microphone (and aborts any stuck cloud upload).
+        if timedOut { cancelEngine() } else { finishEngine() }
         transcriber = nil
         let text = committed
         guard let recording else {
@@ -242,7 +247,7 @@ public final class DictationSession {
         deadline.cancel()
         listening = nil
         endLevels()
-        finishEngine()
+        cancelEngine()
         transcriber = nil
         recording?.discard()
         recording = nil
@@ -274,6 +279,13 @@ public final class DictationSession {
         guard let engine = transcriber else { return }
         // task-owner: one-shot teardown; the engine's finish is idempotent and bounded
         Task { await engine.finishTranscribing() }
+    }
+
+    /// Cancels the engine without waiting: drops any pending cloud upload and releases the mic.
+    private func cancelEngine() {
+        guard let engine = transcriber else { return }
+        // task-owner: one-shot teardown; the engine's cancel is idempotent and bounded
+        Task { await engine.cancelTranscribing() }
     }
 
     private func endLevels() {

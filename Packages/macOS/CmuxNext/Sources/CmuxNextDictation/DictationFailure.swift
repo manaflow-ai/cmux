@@ -16,4 +16,16 @@ public enum DictationFailure: Error, Equatable, Sendable {
     case audioCaptureFailed(String)
     /// The recognizer failed mid-session.
     case transcriptionFailed(String)
+    /// Cloud transcription failed with a user-actionable category and sanitized detail.
+    case cloudTranscriptionFailed(CloudDictationFailureKind, String)
+}
+
+/// Structured category for a cloud dictation failure so the UI shows actionable guidance.
+public enum CloudDictationFailureKind: String, Equatable, Sendable {
+    case invalidAPIKey
+    case rateLimited
+    case audioTooLong
+    case timedOut
+    case contentBlocked
+    case requestFailed
 }
