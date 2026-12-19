@@ -15,6 +15,7 @@ extension TabCell {
         isMultiSelected = false
         showsSeparator = false
         isClosing = true
+        backgroundLayer.removeAnimation(forKey: "backgroundColor")
     }
 
     /// A closing tab keeps the content it showed when the close began while its width goes to 0 (`TabClosingForm`):

@@ -8,9 +8,9 @@ public nonisolated enum MotionFade: String, Sendable, CaseIterable {
     /// pointer (Lawrence 2026-10-19, u2397): opacity only, ease-out. Instant
     /// under Reduce Motion, as both hover tokens are.
     case hoverReveal
-    /// Hover and pressed fills clearing (`ChromeHover.fade(to:)`). 0, so
-    /// instant, by default, as in Edge: a fast sweep down a list leaves no
-    /// trail. Under Reduce Motion both hover tokens are instant.
+    /// Hover fills and hover-revealed buttons clearing (`ChromeHover.fade(to:)`).
+    /// Matches `hover` (`MotionScale.quick`) for symmetric entry and exit opacity
+    /// transitions. Under Reduce Motion both hover tokens are instant.
     case hoverOut
     /// Focus ring.
     case focus

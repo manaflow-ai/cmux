@@ -27,7 +27,7 @@ extension TabCell {
         guard audioLayer == nil else { return }
         let fill = CALayer()
         fill.cornerCurve = .continuous
-        fill.actions = ["backgroundColor": Self.fade, "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
+        fill.actions = Self.noActions
         layer.insertSublayer(fill, below: titleLayer)
         audioBackgroundLayer = fill
         let icon = CALayer()
@@ -39,7 +39,7 @@ extension TabCell {
     }
 
     /// theme-scoped: callers run it inside `themeScope.perform`.
-    func applyAudioIcon() {
+    func applyAudioIcon(animated: Bool = false) {
         guard let icon = audioLayer else { return }
         let name: IconName = item.audio == .muted ? .browserTabMuted : .browserTabAudio
         icon.contentsScale = scale
@@ -53,7 +53,10 @@ extension TabCell {
         }
         let tint = isAudioHovered || isAudioPressed ? Palette.textPrimary : Palette.textSecondary
         icon.contents = TabPackIconCache.shared.image(name: name, tint: tint, size: Self.audioIconSize, scale: scale)
-        audioBackgroundLayer?.backgroundColor = ChromeHover.fillColor(.init(hovering: isAudioHovered, pressed: isAudioPressed))?.cgColor
+        if let audioBackgroundLayer {
+            let fill = ChromeHover.fillColor(.init(hovering: isAudioHovered, pressed: isAudioPressed))
+            ChromeHover.paint(audioBackgroundLayer, fill, animated: animated, pressed: isAudioPressed, gate: Motion.tabs)
+        }
     }
 
     /// The speaker's frame in this cell's coordinates while it shows (the

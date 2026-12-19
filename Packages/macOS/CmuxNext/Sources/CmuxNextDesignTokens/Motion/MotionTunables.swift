@@ -87,7 +87,7 @@ public nonisolated enum MotionTunables {
     package static let fadeDefaults: [MotionFade: (TimeInterval, String)] = [
         .hover: (MotionScale.quick, "Hover and pressed fills easing in, hover-revealed buttons, divider hover."),
         .hoverReveal: (MotionScale.micro, "A group header's + and more fading in and out with the pointer (opacity only)."),
-        .hoverOut: (0, "Hover and pressed fills clearing: 0 is instant (as in Edge); about 0.12 leaves a short trail on a sweep."),
+        .hoverOut: (MotionScale.quick, "Hover fills and hover-revealed buttons clearing, symmetric with hover entry."),
         .focus: (MotionScale.quick, "Pane focus ring."),
         .paneDim: (MotionScale.micro, "The dim over an unfocused pane easing in and out when focus moves."),
         .focusFlash: (0.5, "The focus ring flashed on a pane focus moved to without a click, fading out (focus.flashOnMove)."),
