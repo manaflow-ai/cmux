@@ -569,7 +569,7 @@ mod tests {
         crate::test_exec::write_executable(
             &saved,
             r#"#!/bin/sh
-[ "$*" = "--app-socket /owned/state/app.sock --json auth token" ] || exit 21
+[ "$*" = "--app-socket $CMUX_CHIEF_HOME/state/app.sock --json auth token" ] || exit 21
 printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","expires_in":540,"api_origin":"https://cmux-api-development.debussy.workers.dev"}'
 "#,
         );
@@ -580,9 +580,9 @@ printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","
                 .unwrap();
         let specs = json!([{"name":"cmux-hosted","args":["hosted-mcp"],"env":{"CMUX_BIN":bin},"shared":{"env":{"CMUX_BIN":bin}}}]);
         let route = std::collections::BTreeMap::from([
-            ("CMUX_CHIEF_HOME".to_owned(), "/owned".to_owned()),
+            ("CMUX_CHIEF_HOME".to_owned(), home.display().to_string()),
             ("CMUX_CHIEF_OWNER_SOCKET".to_owned(), "/direct/owner.sock".to_owned()),
-            ("CMUX_SOCKET_PATH".to_owned(), "/owned/state/app.sock".to_owned()),
+            ("CMUX_SOCKET_PATH".to_owned(), home.join("state/app.sock").display().to_string()),
             ("CMUX_BIN".to_owned(), String::new()),
         ]);
         let mut launch = Launch {
@@ -603,6 +603,16 @@ printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","
         .unwrap();
         assert_eq!(specs[0]["shared"]["env"]["CMUX_BIN"], bin);
         crate::tool_env::scope(env, async {
+            assert_eq!(
+                crate::tool_env::var("CMUX_CHIEF_HOME").as_deref().map(std::path::Path::new),
+                Some(home)
+            );
+            assert!(
+                crate::hosted_mcp::Bridge::from_env().is_err(),
+                "unknown deployment must not mint"
+            );
+            std::fs::create_dir_all(home.join("tui")).unwrap();
+            std::fs::write(home.join("tui/build-space"), "dev:running").unwrap();
             let bridge = crate::hosted_mcp::Bridge::from_env().unwrap();
             let _ = bridge;
             let command = crate::login_env::cmux_cli_or(crate::tool_env::var("CMUX_BIN"));

@@ -422,6 +422,24 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
     std::fs::create_dir_all(&state).unwrap();
     let control = state.join("app.sock");
     let daemon = state.join("app-daemon.sock");
+    // A discovered bridge beside the daemon has no profile file.
+    // Its account must survive a restart without the launcher's token.
+    let bundled = !nightly && direct;
+    let binary = user.join("acpmux-under-test");
+    if bundled {
+        std::fs::hard_link(daemon_env::bin(), &binary)
+            .or_else(|_| std::fs::copy(daemon_env::bin(), &binary).map(|_| ()))
+            .unwrap();
+        let bridge = user.join("cmux-cloud-v2-bridge");
+        std::fs::write(
+            &bridge,
+            format!("#!/bin/sh\nexec python3 {}\n", daemon_env::sh_quote(FAKE)),
+        )
+        .unwrap();
+        std::fs::set_permissions(&bridge, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::create_dir_all(mux.join("tui")).unwrap();
+        std::fs::write(mux.join("tui/build-space"), "dev:desk").unwrap();
+    }
     let listeners = [user.join("cc"), user.join("cd")].map(|path| {
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         (path, listener)
@@ -433,7 +451,21 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
     for (explicit, end_agents, allowed) in
         [(true, false, true), (false, true, true), (false, false, false)]
     {
-        let mut cmd = daemon_env::command(&user, daemon_env::Agents::StandIn, &[]);
+        let mut cmd = daemon_env::command_at(
+            if bundled { &binary } else { daemon_env::bin() },
+            &user,
+            daemon_env::Agents::StandIn,
+            &[],
+        );
+        if bundled {
+            cmd.env("CMUX_CLOUD_V2_TOKEN_COMMAND", r#"["wrong-account"]"#)
+                .env("CMUX_CLOUD_V2_TEAM", "wrong-team")
+                .env("CMUX_CLOUD_V2_URL", "https://other.invalid")
+                .env("CMUX_BUILD_SPACE", "dev:other");
+            if !explicit {
+                cmd.env("CMUX_CLOUD_V2_TOKEN", "wrong-secret");
+            }
+        }
         cmd.args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "warn"])
             .env("HOME", &user)
             .env("ACPMUX_HOME", &home)
@@ -493,6 +525,33 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
             let install =
                 chief.call("_acpmux/presets", json!({"name":sub,"set":{"harness":"fother"}})).await;
             assert!(install.get("error").is_none(), "{install}");
+            if bundled {
+                let made=chief.call("session/new",json!({"cwd":user,"mcpServers":[],"_meta":{"acpmux":{"harness":"cloud-v2","preset":other}}})).await;
+                let session =
+                    made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
+                let command = json!([
+                    tool_bin.join("cmux"),
+                    "--app-socket",
+                    control,
+                    "--json",
+                    "auth",
+                    "token"
+                ]);
+                assert_eq!(
+                    chief.prompt_text(session, "env: CMUX_CLOUD_V2_TOKEN_COMMAND").await,
+                    format!("CMUX_CLOUD_V2_TOKEN_COMMAND={command}")
+                );
+                for key in ["CMUX_CLOUD_V2_TOKEN", "CMUX_CLOUD_V2_TEAM", "CMUX_CLOUD_V2_URL"] {
+                    assert_eq!(
+                        chief.prompt_text(session, &format!("env: {key}")).await,
+                        format!("{key}=")
+                    );
+                }
+                assert_eq!(
+                    chief.prompt_text(session, "env: CMUX_BUILD_SPACE").await,
+                    "CMUX_BUILD_SPACE=dev:desk"
+                );
+            }
             for (profile, preset) in [
                 ("fother", Some(&sub)),
                 ("fother", Some(&other)),

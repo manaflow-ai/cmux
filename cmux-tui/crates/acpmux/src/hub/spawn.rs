@@ -203,8 +203,16 @@ impl Hub {
             p.env.entry(k.clone()).or_insert_with(|| v.clone());
         }
         let mut prompt_file = None;
+        #[cfg(unix)]
+        let discovered_bridge;
         {
             let cfg = self.config.read().await;
+            #[cfg(unix)]
+            {
+                discovered_bridge = meta.harness == crate::config::CLOUD_V2_PROFILE
+                    && cfg.discovered.contains(&meta.harness)
+                    && crate::config::bundled_cloud_v2(&profile.argv);
+            }
             // The built-in Claude Code's or Codex's program, home, args and env from cmux
             // Settings (`agents.providers.*`, provider_settings.rs), read at each start; a
             // person's own profile keeps its own. Before the preset and the remote checks, so
@@ -292,23 +300,12 @@ impl Hub {
             }
             p.env.insert(k.clone(), v.clone());
         }
-        p.env.remove(crate::config::chief_builtins::APP_ROUTE);
         #[cfg(unix)]
-        if !meta.remote_origin
-            && let Some(name) = &meta.preset
-        {
-            crate::config::chief_builtins::restore_app_route(name, &mut p.env);
-            // A built-in subagent preset snapshots the launching
-            // daemon's PATH. The live app's CLI goes first at exec.
-            // Retain tools configured on the actual harness too.
-            if p.env.contains_key(crate::config::chief_builtins::APP_ROUTE)
-                && p.env.contains_key("OPTCHAT_SUBAGENT")
-                && let Some(path) = profile.env.get("PATH")
-            {
-                let path = expand_env_value(path, &meta.cwd, &home, &model);
-                p.env.insert("PATH".into(), path);
-            }
-        }
+        requirements::restore_chief(meta, &mut p, profile, discovered_bridge, |path| {
+            expand_env_value(path, &meta.cwd, &home, &model)
+        })?;
+        #[cfg(not(unix))]
+        p.env.remove(crate::config::chief_builtins::APP_ROUTE);
         // A chat a person started asks sr2 for its person reserve (`sr2_priority.rs`), decided
         // here from who created it, after the session env: never a profile's or request's.
         crate::sr2_priority::mark(&mut p.env, super::host_level::sr2_person(meta));

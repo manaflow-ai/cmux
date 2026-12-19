@@ -35,6 +35,17 @@ impl App {
     }
 }
 
+/// Match the CLI's legacy Nightly account rule. Tagged builds have a
+/// dotted bundle or build key, with an optional account suffix. Explicit
+/// or isolated homes need an owner record, even an empty one.
+fn shared_account(home: &Path, user: &Path) -> bool {
+    home.parent() == Some(cmux_agent_pane_policy::build_identity::chief_homes_root(user).as_path())
+        && home
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|name| name != "isolated" && !name.contains('.'))
+}
+
 /// The Swift owner writes this atomically when it starts. A missing
 /// record is compatible only with older untagged homes.
 pub(super) fn recorded_space(home: &Path) -> Result<Option<BuildSpace>, String> {
@@ -51,7 +62,7 @@ pub(super) fn recorded_space(home: &Path) -> Result<Option<BuildSpace>, String> 
         Ok(file) => file,
         Err(e)
             if e.kind() == ErrorKind::NotFound
-                && !home.parent().is_some_and(|p| p.ends_with("isolated")) =>
+                && dirs::home_dir().is_some_and(|user| shared_account(home, &user)) =>
         {
             return Ok(None);
         }
@@ -68,4 +79,37 @@ pub(super) fn recorded_space(home: &Path) -> Result<Option<BuildSpace>, String> 
         return Ok(None);
     }
     BuildSpace::parse(&value).map(Some).ok_or_else(|| "invalid Chief build space".into())
+}
+
+/// Only the bridge shipped beside this daemon receives an account
+/// command. Reconstruct it after the app route replaces launcher env.
+pub(crate) fn sign_in_bridge(
+    env: &mut std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    let get = |k: &str| env.get(k).cloned();
+    let app = App::from_env(get).ok_or("no app link for the Chief Cloud bridge")?;
+    let cli = get("CMUX_BIN")
+        .filter(|s| !s.is_empty())
+        .ok_or("no bundled cmux CLI for the Chief Cloud bridge")?;
+    if env.get(cmux_build_space::ENV).map(String::as_str)
+        != app.space()?.as_ref().map(BuildSpace::as_str)
+    {
+        return Err("the Chief owner's build space changed during launch".into());
+    }
+    let argv = serde_json::json!([cli, "--app-socket", app.control, "--json", "auth", "token"]);
+    env.insert("CMUX_CLOUD_V2_TOKEN_COMMAND".into(), argv.to_string());
+    Ok(())
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[test]
+fn a_chief_route_distinguishes_legacy_accounts_from_tagged_owners() {
+    let user = Path::new("/Users/april");
+    let base = user.join(".cmux/chief");
+    assert!(shared_account(&base.join("default"), user));
+    assert!(shared_account(&base.join("other-account"), user));
+    assert!(!shared_account(&base.join("com.cmuxterm.app.debug.build"), user));
+    assert!(!shared_account(&base.join("com.cmuxterm.app.debug.build.person"), user));
+    assert!(!shared_account(&base.join("isolated/desk"), user));
+    assert!(!shared_account(Path::new("/elsewhere/default"), user));
 }

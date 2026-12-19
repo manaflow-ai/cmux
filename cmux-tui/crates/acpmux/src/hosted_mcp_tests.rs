@@ -394,7 +394,7 @@ fn a_chief_gateway_has_its_own_team_space_and_issuer() {
     std::fs::write(&record, "bad space").unwrap();
     assert!(run().is_err());
     std::fs::remove_file(&record).unwrap();
-    assert!(run().unwrap().space.is_none());
+    assert!(run().is_err(), "missing record on an arbitrary home");
     #[cfg(unix)]
     {
         let other = root.join("other");
@@ -416,4 +416,31 @@ fn a_chief_route_in_an_isolated_home_needs_its_space_record() {
     };
     let owner = crate::config::chief_builtins::cloud::App::from_env(get).unwrap();
     assert!(owner.space().is_err());
+}
+
+#[test]
+fn a_chief_route_without_a_record_must_be_a_known_shared_home() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in [
+        "com.cmuxterm.app.debug.desk",
+        "com.cmuxterm.app.debug.desk.lia",
+        "com.cmuxterm.app.staging.probe",
+        "isolated/desk",
+        "arbitrary/shared",
+    ] {
+        let root = dir.path().join(".cmux/chief").join(name);
+        std::fs::create_dir_all(root.join("tui")).unwrap();
+        let get = |key: &str| match key {
+            "CMUX_CHIEF_HOME" => Some(root.display().to_string()),
+            "CMUX_SOCKET_PATH" => Some(root.join("state/app.sock").display().to_string()),
+            "CMUX_CHIEF_OWNER_SOCKET" => {
+                Some(root.join("optchat/owner.sock").display().to_string())
+            }
+            _ => None,
+        };
+        let app = crate::config::chief_builtins::cloud::App::from_env(get).unwrap();
+        assert!(app.space().is_err(), "{name} must never inherit the unscoped Cloud");
+        std::fs::write(root.join("tui/build-space"), "dev:verified").unwrap();
+        assert_eq!(app.space().unwrap().unwrap().as_str(), "dev:verified");
+    }
 }

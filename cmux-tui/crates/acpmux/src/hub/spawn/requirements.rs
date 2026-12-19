@@ -28,3 +28,39 @@ pub(super) fn require_launch_credential(
     }
     Ok(())
 }
+
+/// Bind the approved profile to its owner after applying all session
+/// overrides. Neither a preset nor a caller can set the private marker.
+#[cfg(unix)]
+pub(super) fn restore_chief(
+    meta: &SessionMeta,
+    p: &mut HarnessProfile,
+    profile: &HarnessProfile,
+    discovered_bridge: bool,
+    expand: impl FnOnce(&str) -> String,
+) -> Result<(), RpcError> {
+    p.env.remove(crate::config::chief_builtins::APP_ROUTE);
+    if !meta.remote_origin
+        && let Some(name) = &meta.preset
+    {
+        crate::config::chief_builtins::restore_app_route(name, &mut p.env);
+        if discovered_bridge
+            && p.env.contains_key(crate::config::chief_builtins::APP_ROUTE)
+            && p.argv == profile.argv
+        {
+            crate::config::chief_builtins::cloud::sign_in_bridge(&mut p.env)
+                .map_err(RpcError::invalid_params)?;
+        }
+        // A built-in subagent preset snapshots the launching
+        // daemon's PATH. The live app's CLI goes first at exec.
+        // Retain tools configured on the actual harness too.
+        if p.env.contains_key(crate::config::chief_builtins::APP_ROUTE)
+            && p.env.contains_key("OPTCHAT_SUBAGENT")
+            && let Some(path) = profile.env.get("PATH")
+        {
+            let path = expand(path);
+            p.env.insert("PATH".into(), path);
+        }
+    }
+    Ok(())
+}
