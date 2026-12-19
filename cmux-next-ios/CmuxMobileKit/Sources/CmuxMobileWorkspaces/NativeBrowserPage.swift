@@ -26,7 +26,7 @@ struct NativeBrowserPage: View {
             BrowserPage(model: model, insets: insets, isZoomGestureActive: isZoomGestureActive, reportScroll: reportScroll)
                 .browserPageSideInsets(insets)
                 .accessibilityIdentifier("browser.native")
-            HeldBrowserFrame(model: model, insets: insets)
+            if !T130Experiment.off("held") { HeldBrowserFrame(model: model, insets: insets) }
             if let problem = model.problem {
                 NativeBrowserProblem(problem: problem, macName: macName, canMirror: canMirror,
                                      retry: { model.reloadOrStop() }, mirror: mirror)
@@ -35,7 +35,7 @@ struct NativeBrowserPage: View {
                     .padding(.leading, insets.leading)
                     .padding(.trailing, insets.trailing)
                     .background(Color(uiColor: .systemBackground))
-            } else if canMirror {
+            } else if canMirror, !T130Experiment.off("mirror") {
                 // Where the mirrored page has its keyboard button.
                 Button(action: mirror) {
                     Image(systemName: "macbook")

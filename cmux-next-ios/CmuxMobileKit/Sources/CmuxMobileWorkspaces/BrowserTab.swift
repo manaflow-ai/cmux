@@ -575,6 +575,19 @@ extension View {
     }
 }
 
+/// T130 experiment: `-cmux-t130-off kvo,edge,mirror,held` turns those pieces of the page off.
+enum T130Experiment {
+    static func off(_ name: String) -> Bool {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "-cmux-t130-off"), arguments.indices.contains(index + 1) else { return false }
+        return arguments[index + 1].split(separator: ",").contains { $0 == name }
+        #else
+        return false
+        #endif
+    }
+}
+
 /// The live page: the tab's web view, inset under the status bar and the tab
 /// toolbar, reporting finger scrolls to collapse the toolbar. Its side insets are
 /// the frame's (`browserPageSideInsets`), not the scroll view's.
@@ -598,15 +611,17 @@ struct BrowserPage: UIViewRepresentable {
         model.pageHomes.claim(container)
         Self.move(web, into: container)
         context.coordinator.model = model
-        context.coordinator.attach(web.scrollView)
+        if !T130Experiment.off("kvo") { context.coordinator.attach(web.scrollView) }
         // The page runs up under the top bar and fades into it through the web view's own scroll
         // edge effect: the strip of the container under the bar is the edge's element container
         // (no drawn band; Aziz, 2026-12-03), which on iOS 27 gives the edge the automatic style.
+        if !T130Experiment.off("edge") {
         if #available(iOS 26, *) { web.scrollView.topEdgeEffect.style = .soft }
         context.coordinator.shelf.scrollView = web.scrollView
         context.coordinator.shelf.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: insets.top)
         context.coordinator.shelf.autoresizingMask = [.flexibleWidth]
         container.addSubview(context.coordinator.shelf)
+        }
         #if DEBUG
         // `-cmux-edge-probe`: the page's own back swipe through its history, as
         // WorkspaceEdgeBackSwipeUITests reads it (`webSwipe*`), and each time the page is put in

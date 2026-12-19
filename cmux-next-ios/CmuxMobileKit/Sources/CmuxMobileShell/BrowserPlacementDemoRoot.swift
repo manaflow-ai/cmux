@@ -7,6 +7,7 @@ import CmuxMobileWorkspaces
 import CmuxTabsKit
 import SwiftUI
 import UIKit
+import WebKit
 
 /// Settings → Browser → Open New Pages, end to end on synthetic data: a Mac (the
 /// browser-events demo transport) lists a new browser tab, the real rule
@@ -59,6 +60,18 @@ public struct BrowserPlacementDemoRoot: View {
     }
 
     public var body: some View {
+        if fixture.kind == "imagereport-bare" {
+            // The control: the same report in a plain full-screen web view, none of the tab's chrome.
+            BareReportPage()
+                .ignoresSafeArea()
+                .overlay(alignment: .topLeading) { BrowserScrollFrameProbeView().frame(width: 2, height: 2) }
+                .preferredColorScheme(.dark)
+        } else {
+            tabs
+        }
+    }
+
+    private var tabs: some View {
         TabsView(source: fixture.source, isShowingOverview: $showingOverview)
             .tabsKitTheme(theme)
             .tint(CmuxMobileTheme.standard.colors.label.color)
@@ -66,6 +79,10 @@ public struct BrowserPlacementDemoRoot: View {
             // A `nav-*` frame is the row over the page alone; so is the scrolled `imagereport`.
             .overlay(alignment: .top) { if !fixture.kind.hasPrefix("nav-"), fixture.kind != "imagereport" { caption } }
             .task { await fixture.walkHistory() }
+            .task { await fixture.watchScroll() }
+            .overlay(alignment: .topLeading) {
+                if fixture.kind.hasPrefix("imagereport") { BrowserScrollFrameProbeView().frame(width: 2, height: 2) }
+            }
             // Again once a page went back to the mirror: the Mac's page shows behind the stream.
             .task(id: fixture.isOnPhone) {
                 // At once, then again while the stream page comes (or is made again) after the
@@ -150,6 +167,7 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         // An agent's self-contained report (BrowserImageReportScrollUITests): a dark page of large
         // inline PNG screenshots, a video placeholder and a table, read from the Mac as `html` is.
         "imagereport": "file:///Users/aziz/artifacts/mac-app-icon-setting/report.html",
+        "imagereport-bare": "file:///Users/aziz/artifacts/mac-app-icon-setting/report.html",
     ]
 
     /// The Mac a `localhost-*` page belongs to: named as Aziz's (a long name the page's copy carries).
@@ -342,6 +360,12 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         }
     }
 
+    /// `imagereport`: the probe follows the page's scroll view (BrowserImageReportScrollUITests).
+    func watchScroll() async {
+        guard kind == "imagereport", let model = await pageModel() else { return }
+        BrowserScrollFrameProbe.shared.watch(model.webView.scrollView)
+    }
+
     private func pageModel() async -> BrowserTabModel? {
         for _ in 0..<150 {
             if let model = native.model(tab: "placement-tab", macID: "demo") { return model }
@@ -460,5 +484,19 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
       style="width:100%;box-sizing:border-box;font-size:17px;padding:12px 14px;border-radius:12px;border:1px solid #c7c7cc;margin-top:6px">
     </body></html>
     """
+}
+/// `imagereport-bare`: the image report in a plain web view filling the screen.
+private struct BareReportPage: UIViewRepresentable {
+    func makeUIView(context: Context) -> WKWebView {
+        let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        web.isOpaque = false
+        web.backgroundColor = .black
+        BrowserScrollFrameProbe.shared.watch(web.scrollView)
+        // task-owner: the demo page's one load; the page lives as long as the launch
+        Task { @MainActor in web.loadHTMLString(await BrowserPlacementDemoFixture.imageReportHTML(), baseURL: nil) }
+        return web
+    }
+
+    func updateUIView(_ web: WKWebView, context: Context) {}
 }
 #endif
