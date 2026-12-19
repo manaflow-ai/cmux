@@ -225,14 +225,12 @@ impl Brain {
         // Sonnet while acpmux's catalog guesses Opus). A pick since then names no served model
         // until a turn runs on it.
         let family = self.family_of(&engine.harness);
-        let profile = s
-            .codex_default_model
-            .as_ref()
-            .filter(|_| family == crate::acpmux::Family::Codex && engine.model.is_none());
+        let codex_default = family == crate::acpmux::Family::Codex && engine.model.is_none();
+        let profile = s.codex_default_model.as_ref().filter(|_| codex_default);
         // Each host installs a fresh private profile. A previous host's
         // receipt or one before a model-less answer cannot name its default.
         // Keep the full turn history in the recent list above.
-        let receipts = if profile.is_some() {
+        let receipts = if codex_default {
             ends.iter()
                 .rev()
                 .find(|end| {

@@ -203,6 +203,26 @@ fn engine(brain: &mut Brain, request: EngineRequest) -> Value {
 }
 
 #[test]
+fn clearing_the_codex_profile_does_not_revive_a_previous_hosts_receipt() {
+    use optchat_chief::acpmux::Family;
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("user-codex");
+    std::fs::create_dir(&profile).unwrap();
+    std::fs::write(profile.join("config.toml"), "").unwrap();
+    std::fs::write(dir.path().join("engine.json"), r#"{"harness":"codex"}"#).unwrap();
+    let traces = dir.path().join("traces");
+    std::fs::create_dir_all(&traces).unwrap();
+    let old = json!({"ev": "turn.end", "ts": 1, "harness": "codex", "model": null,
+                     "turn": "old", "served_model": "gpt-6-sol"});
+    std::fs::write(traces.join("2026-12-19.jsonl"), format!("{old}\n")).unwrap();
+    let mut brain = brain(dir.path(), &[("codex", Family::Codex)]);
+    let reset = engine(&mut brain, EngineRequest::Show);
+    assert!(reset["engine"]["served_model"].is_null());
+    assert!(reset["engine"]["model"].is_null());
+    assert_eq!(reset["recent"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn the_codex_default_follows_the_private_turn_profile_without_becoming_a_pick() {
     use optchat_chief::acpmux::Family;
     let dir = tempfile::tempdir().unwrap();
