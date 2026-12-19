@@ -162,7 +162,7 @@ pub(crate) fn is_changed_while(error: &str, rel: &str) -> bool {
 
 /// What a file was when it was read: [`replace_beneath`] replaces it only while it still is.
 #[cfg(unix)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Stamp {
     meta: Meta,
     /// The bytes read, hashed. An edit of the same size saved in place within one tick of the
@@ -181,7 +181,7 @@ impl Stamp {
 
 /// A file's identity, size and modification time.
 #[cfg(unix)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Meta {
     dev: libc::dev_t,
     ino: libc::ino_t,
@@ -213,10 +213,13 @@ pub(crate) struct Stamp;
 /// including bytes past the fallback cap. Unreadable, linked or unusually
 /// large files skip the pool and leave loading entirely to Pi.
 #[cfg(unix)]
-pub(crate) fn pi_spare_context(cwd: &Path) -> Result<Option<(&'static str, [u8; 32])>, String> {
+pub(crate) type PiContext = Option<(&'static str, Stamp)>;
+
+#[cfg(unix)]
+pub(crate) fn pi_spare_context(cwd: &Path) -> Result<PiContext, String> {
     for &name in native("pi") {
         if let Some((_, stamp)) = read_whole_beneath(cwd, name, 1024 * 1024)? {
-            return Ok(Some((name, stamp.sha256)));
+            return Ok(Some((name, stamp)));
         }
     }
     Ok(None)

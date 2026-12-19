@@ -115,6 +115,7 @@ async fn pool_evict_harness_drops_only_that_harness_and_blocks_in_flight_starts(
         remote: false,
     });
     let stale_spec = PoolSpec {
+        pi_context: None,
         key: claude_key,
         spawn,
         draft,
@@ -210,9 +211,17 @@ async fn pi_spares_match_the_folder_instructions_loaded_at_session_start() {
     let file = root.path().join("AGENTS.md");
     let prefix = "a".repeat(48_000);
     std::fs::write(&file, format!("{prefix}1")).unwrap();
-    let first = spec().await.unwrap().key;
+    let warmed = spec().await.unwrap();
+    let first = warmed.key.clone();
+    assert!(warmed.context_current().await);
     assert_ne!(before, first, "a new instruction file needs a new Pi process");
     assert_eq!(first, spec().await.unwrap().key);
+    std::fs::rename(&file, root.path().join("original")).unwrap();
+    assert!(!warmed.context_current().await);
+    std::fs::write(&file, format!("{prefix}1")).unwrap();
+    assert!(!warmed.context_current().await);
+    assert_ne!(first, spec().await.unwrap().key, "replaced file during startup");
+    let first = spec().await.unwrap().key;
     std::fs::write(&file, format!("{prefix}2")).unwrap();
     assert_ne!(first, spec().await.unwrap().key, "same size edit beyond the fallback cap");
     let personal = root.path().join("AGENTS.override.md");
@@ -225,4 +234,25 @@ async fn pi_spares_match_the_folder_instructions_loaded_at_session_start() {
     assert_eq!(before, spec().await.unwrap().key);
     std::os::unix::fs::symlink("missing", &file).unwrap();
     assert!(spec().await.is_err(), "a linked file cannot prove it is the same folder");
+}
+
+#[tokio::test]
+async fn pi_release_uses_the_original_folder_after_it_becomes_unpoolable() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
+    let cfg = serde_json::from_value(json!({"harnesses":{"pi":{"argv":["pi-acp"]}}})).unwrap();
+    let hub = Hub::new(cfg, Box::new(store));
+    let cwd = root.path().to_path_buf();
+    let key = hub.pool_spec(Some("pi".into()), None, cwd.clone()).await.unwrap().key;
+    assert!(lock(&hub.pool.pool).want(Role::Hinted, key, Duration::ZERO).start.is_some());
+    std::os::unix::fs::symlink("gone", cwd.join("AGENTS.md")).unwrap();
+    let release = hub
+        .pool_release(PrewarmRequest {
+            harness: Some("pi".into()),
+            cwd: Some(cwd),
+            ..Default::default()
+        })
+        .await;
+    assert_eq!(release["released"], 1, "{release}");
+    assert!(lock(&hub.pool.pool).view().is_empty());
 }

@@ -257,12 +257,38 @@ impl Pooled {
 /// What a pooled session is started from, and the key it is served under.
 struct PoolSpec {
     key: PoolKey,
+    #[cfg(unix)]
+    pi_context: Option<crate::folder_instructions::PiContext>,
     spawn: HarnessProfile,
     draft: SessionMeta,
     /// Codex's answer for the person's own `cmux` entry, asked once for this spec off the runtime:
     /// its key (`tool_servers`), the spare it starts (`session/new`, prewarm and refill) and the
     /// chat that claims with it read this one.
     answer: crate::agent_tools::CodexAnswer,
+}
+
+impl PoolSpec {
+    // Pi loads project instructions during session/new. Validate again
+    // both when the session starts and when a waiting claim takes it.
+    async fn context_current(&self) -> bool {
+        #[cfg(unix)]
+        if let Some(expected) = self.pi_context {
+            return Self::read_pi_context(self.key.cwd.clone())
+                .await
+                .is_ok_and(|now| now == expected);
+        }
+        true
+    }
+
+    #[cfg(unix)]
+    async fn read_pi_context(
+        cwd: PathBuf,
+    ) -> Result<crate::folder_instructions::PiContext, RpcError> {
+        tokio::task::spawn_blocking(move || crate::folder_instructions::pi_spare_context(&cwd))
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?
+            .map_err(RpcError::internal)
+    }
 }
 
 /// `_acpmux/prewarm`: the harness (and preset) the pane is about to use.
@@ -552,16 +578,15 @@ impl Hub {
         // The start's Claude auth choice keys it even where the spawn env drops it (a team route).
         draft.session_env.get(crate::claude_cloud_auth::AUTH).hash(&mut h);
         #[cfg(unix)]
-        if !draft.remote_origin && crate::config::store_family(&draft.harness, profile) == "pi" {
-            let cwd = draft.cwd.clone();
-            tokio::task::spawn_blocking(move || crate::folder_instructions::pi_spare_context(&cwd))
-                .await
-                .map_err(|e| RpcError::internal(e.to_string()))?
-                .map_err(RpcError::internal)?
-                .hash(&mut h);
-        }
-        // Codex's answer for the person's own `cmux` entry, asked once for this spec, off the
-        // runtime.
+        let pi_context = if !draft.remote_origin
+            && crate::config::store_family(&draft.harness, profile) == "pi"
+        {
+            let context = PoolSpec::read_pi_context(draft.cwd.clone()).await?;
+            context.hash(&mut h);
+            Some(context)
+        } else {
+            None
+        };
         let answer = crate::agent_tools::CodexAnswer::default();
         let codex = crate::agent_tools::is_codex(draft, Some(profile));
         let family = crate::agent_tools::harness_family(draft, Some(&spawn));
@@ -600,7 +625,14 @@ impl Hub {
             binding: credential.and_then(|c| c.connection()).map(str::to_owned),
             session_rules: crate::context_inventory::new_session_rules(draft, &spawn),
         };
-        Ok(PoolSpec { key, spawn, draft: draft.clone(), answer })
+        Ok(PoolSpec {
+            key,
+            spawn,
+            draft: draft.clone(),
+            answer,
+            #[cfg(unix)]
+            pi_context,
+        })
     }
 
     /// The spec for a new local session of `harness`/`preset` in `cwd`.
@@ -800,13 +832,19 @@ impl Hub {
     /// another new chat's, in another folder.
     async fn pool_release(&self, req: PrewarmRequest) -> Value {
         let Some(cwd) = req.cwd else { return json!({"released": 0}) };
-        // The key a hint for this harness and folder was pooled under (resolved harness name,
-        // the session folder as a session/new would get it). No key: nothing was pooled.
-        let Ok(spec) = self.pool_spec(req.harness, req.preset, cwd).await else {
-            return json!({"released": 0});
+        // Resolve only the hint identity. Closing a draft must also
+        // tear down a spare when its instructions are no longer readable.
+        self.rediscover_head(req.harness.as_deref(), req.preset.as_deref()).await;
+        let resolved = {
+            let cfg = self.config.read().await;
+            self.resolve_new(&cfg, req.harness, &req.preset, None, false, None)
         };
-        let (released, ended) =
-            lock(&self.pool.pool).release(&spec.key.cwd, Some(&spec.key.harness));
+        let Ok(r) = resolved else { return json!({"released":0}) };
+        let family = crate::config::derive_family(&r.agent, &r.profile);
+        let Ok((cwd, _)) = super::adoption::session_cwd(Some(cwd), None, &family, &[]) else {
+            return json!({"released":0});
+        };
+        let (released, ended) = lock(&self.pool.pool).release(&cwd, Some(&r.agent));
         self.pool_end_unused(ended);
         json!({"released": released})
     }
@@ -1156,6 +1194,11 @@ impl Hub {
                         );
                         self.pool_discard(vec![p]);
                         *missed = Some("host_not_live".into());
+                        return None;
+                    }
+                    if !spec.context_current().await {
+                        self.pool_discard(vec![p]);
+                        *missed = Some("folder_context_changed".into());
                         return None;
                     }
                     // A delivery or revocation since its key was made (also
