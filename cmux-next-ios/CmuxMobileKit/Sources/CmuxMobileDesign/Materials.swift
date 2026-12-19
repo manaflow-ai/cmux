@@ -24,7 +24,7 @@ public struct CmuxMobileGlassStyle: Sendable {
 }
 
 @ToolbarContentBuilder
-func cmuxMobileToolbarItem<Content: View>(placement: ToolbarItemPlacement, hidden: Bool, @ViewBuilder content: () -> Content) -> some ToolbarContent {
+package func cmuxMobileToolbarItem<Content: View>(placement: ToolbarItemPlacement, hidden: Bool, @ViewBuilder content: () -> Content) -> some ToolbarContent {
     let item = ToolbarItem(placement: placement) { content() }
     if #available(iOS 26, *) {
         item.sharedBackgroundVisibility(hidden ? .hidden : .automatic)
