@@ -3315,6 +3315,7 @@ jobs:
             --sha "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Fetch reused targets from R2 and verify source attestations
+        id: rc-sources
         if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && (needs.tree-preflight.outputs.rc_build_mode == 'x86_64-only' || needs.tree-preflight.outputs.rc_build_mode == 'reuse-universal' || steps.rc-publish-mode.outputs.supplement == 'true' || steps.rc-publish-mode.outputs.repair_prefixes != '')
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -3366,13 +3367,19 @@ jobs:
               echo "Verified reused source manifest of $commit (GitHub attestations API)."
             fi
           }
+          arm_source=""
+          intel_source=""
           if [[ -n "$base_commit" || -z "$RC_REPAIR_PREFIXES" ]]; then
             fetch_reused --base-commit "$base_commit" --base-manifest "$base_manifest" \
               ${x86_args[@]+"${x86_args[@]}"} ${extra_args[@]+"${extra_args[@]}"} \
               --manifests-out "$manifests_dir"
             verify_source_manifest "$manifests_dir/base-cmux-tui-manifest.json" "$base_commit"
-            if [[ -f "$manifests_dir/x86-cmux-tui-manifest.json" && -n "$RC_REUSE_X86_COMMIT" && "$RC_REUSE_X86_COMMIT" != "$base_commit" ]]; then
-              verify_source_manifest "$manifests_dir/x86-cmux-tui-manifest.json" "$RC_REUSE_X86_COMMIT"
+            arm_source="base:$base_commit"
+            if [[ ${#x86_args[@]} -gt 0 ]]; then
+              intel_source="x86:$RC_REUSE_X86_COMMIT"
+              if ! cmp -s "$manifests_dir/base-cmux-tui-manifest.json" "$manifests_dir/x86-cmux-tui-manifest.json" || [[ "$RC_REUSE_X86_COMMIT" != "$base_commit" ]]; then
+                verify_source_manifest "$manifests_dir/x86-cmux-tui-manifest.json" "$RC_REUSE_X86_COMMIT"
+              fi
             fi
           fi
           if [[ -n "$RC_REPAIR_PREFIXES" ]]; then
@@ -3381,8 +3388,11 @@ jobs:
               --manifests-out "$manifests_dir/repair"
             for prefix in "${prefixes[@]}"; do
               verify_source_manifest "$manifests_dir/repair/base-$prefix-manifest.json" "$GITHUB_SHA"
+              if [[ "$prefix" == cmux-tui ]]; then arm_source="repair/base:$GITHUB_SHA"; fi
             done
           fi
+          echo "arm=$arm_source" >> "${GITHUB_OUTPUT:-/dev/null}"
+          echo "intel=$intel_source" >> "${GITHUB_OUTPUT:-/dev/null}"
 
       # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
       - name: Restore the Linux gnu-named copies
@@ -3400,6 +3410,9 @@ jobs:
 
       - name: Build manifest and checksums
         env:
+          RC_ARM_SOURCE: ${{ steps.rc-sources.outputs.arm }}
+          RC_INTEL_SOURCE: ${{ steps.rc-sources.outputs.intel }}
+          RC_TREE_KEY: ${{ needs.tree-preflight.outputs.key }}
           MANIFEST_FILENAME: ${{ steps.rc-publish-mode.outputs.manifest_name || 'manifest.json' }}
         run: |
           set -euo pipefail
@@ -3636,6 +3649,11 @@ jobs:
             checksums_suffix="-universal-checksums.txt"
           fi
           build_manifest assets/cmux-tui cmux-tui- "cmux-tui${checksums_suffix}"
+          if [[ "${CMUX_TUI_DARWIN_X86_64:-}" == 1 && "${CMUX_TUI_PUBLISH_PASS:-}" == unix ]]; then
+            python3 scripts/cmux-next/rc_tui_reuse.py record-producers \
+              --manifest "assets/cmux-tui/$MANIFEST_FILENAME" --tree-key "$RC_TREE_KEY" \
+              --sources "$RUNNER_TEMP/rc-reused-manifests" --arm "$RC_ARM_SOURCE" --intel "$RC_INTEL_SOURCE"
+          fi
           if [[ -d assets/cmux-tui-windows ]]; then
             MANIFEST_FILENAME=manifest.json build_manifest assets/cmux-tui-windows cmux-tui- cmux-tui-windows-checksums.txt
           fi

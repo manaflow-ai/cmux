@@ -176,6 +176,59 @@ def commit_has_targets(
     return _manifests_have_targets(get, targets)
 
 
+def slice_producer(source: dict, commit: str, tree: str, binary: str, digest: str) -> str:
+    """Read only after verifying this source manifest's attestation against commit."""
+    if not _is_hex40(commit) or source.get("commit") != commit or source.get("sourceCommit") != commit:
+        raise ValueError(f"wrong source commit for {binary}")
+    if not _is_hex64(digest) or source["binaries"].get(binary) != digest:
+        raise ValueError(f"wrong source digest for {binary}")
+    if "producerByBinary" in source and source.get("producerTreeKey") != tree:
+        raise ValueError(f"wrong producer tree for {binary}")
+    producer = source.get("producerByBinary", {binary: commit}).get(binary)
+    if "adoptedFrom" in source:
+        adoption = source["adoptedFrom"]
+        if adoption.get("treeKey") != tree or not _is_hex40(tree):
+            raise ValueError(f"wrong adoption tree for {binary}")
+        if "producerByBinary" in source and producer != adoption.get("commit"):
+            raise ValueError(f"conflicting producers for {binary}")
+        producer = adoption.get("commit")
+    if not _is_hex40(producer):
+        raise ValueError(f"missing producer for {binary}")
+    return producer
+
+
+def record_producers(path: Path, tree: str, root: Path, arm: str, intel: str) -> None:
+    """Bind verified sources to the final Mac client digests before signing."""
+    if not _is_hex40(tree):
+        raise ValueError("invalid TUI tree key")
+    manifest = json.loads(path.read_text())
+    producers = {}
+    for target in (BASE_TARGETS[0], INTEL_TARGET):
+        binary = f"cmux-tui-{target}"
+        digest = manifest["binaries"][binary]
+        selected = intel if target == INTEL_TARGET else arm
+        if not selected:
+            producers[binary] = manifest["commit"]
+            continue
+        prefix, commit = selected.split(":")
+        source = json.loads((root / f"{prefix}-cmux-tui-manifest.json").read_text())
+        # A repair overwrites any Intel file already present in manifest.json.
+        if prefix in ("repair/base", "base") and commit == manifest["commit"] and f"cmux-tui-{INTEL_TARGET}" in source["binaries"]:
+            intel = selected
+        producer = slice_producer(source, commit, tree, binary, digest)
+        # Older RC publications could themselves be silent reuses, even at
+        # manifest.json. Never promote their signer to producer on faith.
+        if producer.encode() not in (path.parent / binary).read_bytes():
+            raise ValueError(f"{binary} lacks the verified producer commit {producer}")
+        producers[binary] = producer
+    manifest["producerByBinary"] = producers
+    manifest["producerTreeKey"] = tree
+    unique = set(producers.values())
+    if len(unique) == 1 and manifest["commit"] not in unique:
+        manifest["adoptedFrom"] = {"commit": unique.pop(), "treeKey": tree}
+    path.write_text(json.dumps(manifest, indent=2))
+
+
 def inspect_rc_reuse(
     *,
     tree_key: str,
@@ -238,6 +291,16 @@ def inspect_rc_reuse(
         ):
             univ_commit = univ["commit"]
             univ_manifest = univ["manifest"]
+
+    # A legacy supplement can contain repaired bytes from another publisher
+    # on either architecture (RC5 run 49842845393). Its signer alone cannot
+    # identify those builds. Fall through to the ordinary tree or a build.
+    if univ_manifest == "manifest-universal.json":
+        url = f"{base}/cmux-tui/{univ_commit}/{univ_manifest}?rc-reuse={run_id}"
+        donor = fetch_json(url)
+        cache[("cmux-tui", univ_commit, univ_manifest)] = donor
+        if not donor or donor.get("producerTreeKey") != tree_key or not donor.get("producerByBinary"):
+            univ_commit = ""
 
     if out["rc_supplement_manifest"] == "true":
         # When supplementing an existing arm64-only commit prefix, base (arm64 + Linux) MUST come
@@ -561,6 +624,13 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    p_record = sub.add_parser("record-producers")
+    p_record.add_argument("--manifest", required=True, type=Path)
+    p_record.add_argument("--tree-key", required=True)
+    p_record.add_argument("--sources", required=True, type=Path)
+    p_record.add_argument("--arm", required=True)
+    p_record.add_argument("--intel", required=True)
+
     p_inspect = sub.add_parser("inspect")
     p_inspect.add_argument("--tree-key", required=True)
     p_inspect.add_argument("--sha", required=True)
@@ -597,6 +667,9 @@ def main(argv: list[str]) -> int:
     p_mark.add_argument("--manifest-file", required=True, type=Path)
 
     args = parser.parse_args(argv)
+    if args.cmd == "record-producers":
+        record_producers(args.manifest, args.tree_key, args.sources, args.arm, args.intel)
+        return 0
     if args.cmd == "inspect":
         result = inspect_rc_reuse(
             tree_key=args.tree_key,
