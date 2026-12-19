@@ -51,6 +51,7 @@ public struct RootView: View {
     /// The review demo account's Cloud Chief is running (started here, since that
     /// account has no live coordinator to start it).
     @State private var reviewDemoChief = false
+    @State private var ondeviceLinux = OnDeviceLinuxLauncher.shared
     /// The launch handed off straight to Welcome: Welcome is cut in (it
     /// redraws the launch mark and plays its intro) instead of crossfading.
     /// Fixed for the session, so a Welcome rebuilt mid-intro keeps playing;
@@ -170,7 +171,10 @@ public struct RootView: View {
                             askMacs: { askSetupMacs() },
                             askAgain: { live?.retry(macID: $0) },
                             useAllowedMac: { live?.focusAllowedMac() },
-                            planPage: setupPlanPage
+                            planPage: setupPlanPage,
+                            linuxPage: SetupFlow.LinuxPage { next in
+                                AnyView(OnboardingLinuxPage(auth: auth, accountStore: store, next: next))
+                            }
                         ) {
                             setupComplete = true
                             setupFinished = true
@@ -221,6 +225,15 @@ public struct RootView: View {
         .onChange(of: billingOn) { _, _ in
             syncBilling(signedIn: auth.isResolved ? auth.isSignedIn : nil)
         }
+        // Linux on this iPhone (DevSwitch `onboarding.ondeviceLinux`) outside setup (setup has its own page): the empty
+        // Workspaces list and Settings > Developer > Switches, over every screen.
+        .fullScreenCover(isPresented: $ondeviceLinux.isPresented) {
+            OnDeviceLinuxScreen(auth: auth, accountStore: store)
+        }
+        #if DEBUG
+        // `-cmux-mobile-ondevice-linux-open`: opens it at launch (captures, UI tests).
+        .task { if CommandLine.arguments.contains("-cmux-mobile-ondevice-linux-open") { ondeviceLinux.open() } }
+        #endif
         // Settings → Require Face ID (audit B11).
         .cmuxMobileAppLock(enabled: settings.requireFaceID)
         .task {
@@ -426,14 +439,20 @@ public struct RootView: View {
         // The plans page only with a billing model (BillingDemo in captures), as in a real plan.
         if let step = options.setupStep {
             return SetupFlow.captureSteps(sellsPlans: offeredBilling != nil,
-                                          permissions: PermissionsOnboardingVariant.current() != nil || step == SetupFlow.Step.permissions.rawValue)
+                                          permissions: PermissionsOnboardingVariant.current() != nil || step == SetupFlow.Step.permissions.rawValue,
+                                          linux: Self.offersLinux || step == SetupFlow.Step.linux.rawValue)
         }
         #endif
         // Until the team list loads, the team step shows its loading state
         // (and a failed list still lets the user choose Personal). The intro
         // is the root from the first frame, so the plan never swaps it.
         return setupPlan ?? SetupFlow.plan(teamCount: 0, macReady: false, asksNotifications: asksNotifications == true,
-                                           permissions: PermissionsOnboardingVariant.current())
+                                           permissions: PermissionsOnboardingVariant.current(), linux: Self.offersLinux)
+    }
+
+    /// Linux on this iPhone's setup page (`devswitch.onboarding.ondeviceLinux`, DEV builds), read when the plan is made.
+    private static var offersLinux: Bool {
+        OnDeviceLinuxLauncher.offers(UserDefaults.standard.string(forKey: DevSwitch.ondeviceLinux.key) ?? DevSwitch.ondeviceLinux.defaultValue)
     }
 
     /// Setup's plans page over this account's billing model; none (and no page) without one
@@ -538,7 +557,8 @@ public struct RootView: View {
                                    macReady: !auth.isReviewDemo && MacApproval.anyAllowed(setupApprovals()),
                                    asksNotifications: asksNotifications,
                                    sellsPlans: offeredBilling != nil,
-                                   permissions: PermissionsOnboardingVariant.current())
+                                   permissions: PermissionsOnboardingVariant.current(),
+                                   linux: Self.offersLinux)
         setupPlan = steps
         log.info("setup plan: \(String(describing: steps), privacy: .public)")
         // Nothing to set up (one team, a Mac online, notifications decided).

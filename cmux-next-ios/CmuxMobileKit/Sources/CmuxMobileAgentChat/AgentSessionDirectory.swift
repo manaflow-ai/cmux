@@ -29,6 +29,10 @@ public final class AgentSessionDirectory {
         return DisconnectedAgentSource(summary: summary)
     }
 
+    /// A device's own chats, by its id (the tabs' `macID`), over ``makeSource``: Linux on this iPhone's agent
+    /// (`OnDeviceLinuxLauncher.deviceID`). Live data replaces `makeSource` and never these.
+    @ObservationIgnored public var deviceSources: [String: @MainActor (AgentSessionSummary) -> any AgentSessionSource] = [:]
+
     /// New Agent Chat from Shortcuts with a prompt: the message waits for the chat of the
     /// workspace it made (`workspaceID`, the placeholder's id until the Mac names it) and goes
     /// into that chat's composer, unsent, once. One left over (the person went elsewhere) is
@@ -96,7 +100,8 @@ public final class AgentSessionDirectory {
         _ = generation
         let key = Self.key(id: summary.id, macID: summary.macID)
         if let store = stores[key] { return store }
-        let store = AgentChatStore(source: makeSource(summary))
+        let source = deviceSources[summary.macID]?(summary) ?? makeSource(summary)
+        let store = AgentChatStore(source: source)
         wireReconnect(store, macID: summary.macID)
         // Kept for the tab while the person is elsewhere: it spills and answers memory warnings
         // on its own, as the chat on screen does.

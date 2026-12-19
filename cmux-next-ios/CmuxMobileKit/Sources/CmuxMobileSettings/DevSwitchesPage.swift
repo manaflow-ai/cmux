@@ -16,6 +16,16 @@ struct DevSwitchesPage: View {
     var body: some View {
         List {
             Section {
+                // The onboarding.ondeviceLinux experiment is offered only before a Mac is paired; a paired
+                // phone (every review.sh build) opens it here, at the top of the page.
+                Button {
+                    OnDeviceLinuxLauncher.shared.open()
+                } label: {
+                    SettingsLabel(verbatim: "Open Linux on This iPhone", action: "terminal")
+                }
+                .accessibilityIdentifier("settings.devswitch.openOndeviceLinux")
+            }
+            Section {
                 ForEach(DevSwitches.all) { entry in
                     DevSwitchRow(entry: entry)
                 }
