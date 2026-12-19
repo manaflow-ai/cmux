@@ -1,36 +1,22 @@
-import CmuxSidebar
 import CmuxNotifications
-import CmuxSwiftRender
 import Foundation
 
+/// Shares one semantic snapshot among this window's sidebar mounts.
 @MainActor
 final class CustomSidebarPaneDataContextCache {
-    static let shared = CustomSidebarPaneDataContextCache()
+    private final class Entry {
+        weak var store: CustomSidebarDataContextStore?
+        init(_ store: CustomSidebarDataContextStore) { self.store = store }
+    }
 
-    private var cachedKey: String?
-    private var cachedContext: [String: SwiftValue]?
+    private var entries: [ObjectIdentifier: Entry] = [:]
 
-    func dataContext(
-        now: Date,
-        tabManager: TabManager,
-        sidebarUnread: SidebarUnreadModel,
-        build: () -> [String: SwiftValue]
-    ) -> [String: SwiftValue] {
-        let key = [
-            String(Int(now.timeIntervalSince1970)),
-            ObjectIdentifier(tabManager).debugDescription,
-            tabManager.selectedTabId?.uuidString ?? "",
-            tabManager.tabs.map { $0.id.uuidString }.joined(separator: ","),
-            tabManager.tabs.map { $0.groupId?.uuidString ?? "-" }.joined(separator: ","),
-            tabManager.workspaceGroups.map { "\($0.id.uuidString):\($0.name):\($0.isCollapsed)" }.joined(separator: ","),
-            String(sidebarUnread.totalUnreadCount)
-        ].joined(separator: "|")
-        if key == cachedKey, let cachedContext {
-            return cachedContext
-        }
-        let context = build()
-        cachedKey = key
-        cachedContext = context
-        return context
+    func store(tabManager: TabManager, sidebarUnread: SidebarUnreadModel) -> CustomSidebarDataContextStore {
+        let identity = ObjectIdentifier(sidebarUnread)
+        if let store = entries[identity]?.store { return store }
+        entries = entries.filter { $0.value.store != nil }
+        let store = CustomSidebarDataContextStore(tabManager: tabManager, sidebarUnread: sidebarUnread)
+        entries[identity] = Entry(store)
+        return store
     }
 }
