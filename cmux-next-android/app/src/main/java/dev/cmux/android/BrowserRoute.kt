@@ -56,7 +56,7 @@ fun BrowserRoute(start: String, tabId: String, open: (String) -> Unit) {
     key(tabId, mac, demo) {
         var mirror by rememberSaveable {
             mutableStateOf(start.startsWith("stream-browser") ||
-                (!demo && BrowserUrlPolicy.mirror(initial, prefs.getString("browserOpenDefault", "phone"))))
+                (!demo && BrowserUrlPolicy.mirror(initial, prefs.getString("browserOpenDefault", DEFAULT_BROWSER_OPEN_PLACEMENT))))
         }
         var mirrorUrl by remember { mutableStateOf(initial) }
         var signInPrompt by remember { mutableStateOf(demo && scene == "browser-signin") }

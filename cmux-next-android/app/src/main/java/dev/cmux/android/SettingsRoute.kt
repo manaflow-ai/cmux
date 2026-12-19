@@ -356,7 +356,7 @@ private fun SettingsRootGroup(
                     else -> "Automatic"
                 }
                 "terminal" -> "${prefs.getInt("terminalFontSize", 12)} pt"
-                "browser" -> when (prefs.getString("browserOpenDefault", "phone")) {
+                "browser" -> when (prefs.getString("browserOpenDefault", DEFAULT_BROWSER_OPEN_PLACEMENT)) {
                     "stream" -> "Stream"
                     "automatic" -> "Automatic"
                     else -> "On Android"

@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BrowserUrlPolicyTest {
+    @Test fun iosDefaultOpenPagesPlacementIsAutomatic() {
+        assertEquals("automatic", DEFAULT_BROWSER_OPEN_PLACEMENT)
+        assertTrue(BrowserUrlPolicy.mirror("https://accounts.example.com", DEFAULT_BROWSER_OPEN_PLACEMENT))
+        assertFalse(BrowserUrlPolicy.mirror("https://example.com", DEFAULT_BROWSER_OPEN_PLACEMENT))
+    }
+
     @Test fun preservesDeepLinksAndSearchTerms() {
         assertEquals("https://cmux.app", BrowserUrlPolicy.normalize(" cmux.app "))
         assertEquals("https://example.com/p?x=1#frag", BrowserUrlPolicy.normalize("https://example.com/p?x=1#frag"))

@@ -8,6 +8,8 @@ import java.util.Locale
  * Boundaries around Android's WebView. Never hand it a Mac file, a local server
  * address, an intent or a URL with credentials. Those aren't phone resources.
  */
+internal const val DEFAULT_BROWSER_OPEN_PLACEMENT = "automatic"
+
 internal object BrowserUrlPolicy {
     private val scheme = Regex("^[a-zA-Z][a-zA-Z0-9.+-]*:")
     private val hostPort = Regex("^[A-Za-z0-9.-]+:[0-9]{1,5}([/?#].*)?$")

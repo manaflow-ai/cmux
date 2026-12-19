@@ -26,7 +26,7 @@ internal fun SettingsBrowser(selectMac: (IdentityMac) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val identity = LocalIdentity.current
     val demo = LocalDemo.current
-    val placement = prefs.getString("browserOpenDefault", "phone")
+    val placement = prefs.getString("browserOpenDefault", DEFAULT_BROWSER_OPEN_PLACEMENT)
     val options = listOf(
         Triple("automatic", "Automatic", "Public web pages and HTML files open here. Signed-in sites and private hosts stream from your Mac."),
         Triple("phone", "Always on Android", "Open every page this device can load here. Mac-only pages still stream."),

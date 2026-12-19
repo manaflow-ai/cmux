@@ -67,7 +67,7 @@ internal fun WorkspaceNewTab(
             problem = "Enter a valid web address or search."
             return
         }
-        val mirror = BrowserUrlPolicy.mirror(url, prefs.getString("browserOpenDefault", "phone"))
+        val mirror = BrowserUrlPolicy.mirror(url, prefs.getString("browserOpenDefault", DEFAULT_BROWSER_OPEN_PLACEMENT))
         open(if (mirror) "stream-browser" else "browser", "New Tab", url, null)
     }
     val blocked = workspaceNewTabBlockReason(workspace, demo = demo, status = connection)
@@ -122,7 +122,7 @@ internal fun WorkspaceNewTab(
                                     problem = requireNotNull(workspaceNewTabBlockReason(workspace, kind, demo, connection))
                                 } else {
                                     val target = if (kind == "browser" &&
-                                        prefs.getString("browserOpenDefault", "phone") == "stream") "stream-browser" else kind
+                                        prefs.getString("browserOpenDefault", DEFAULT_BROWSER_OPEN_PLACEMENT) == "stream") "stream-browser" else kind
                                     open(target, label, null, null)
                                 }
                             }
