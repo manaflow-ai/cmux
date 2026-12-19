@@ -335,6 +335,10 @@
       "fallback": "another runner pool",
       "after_minutes": 25
     },
+    "CI_IOS_SIM_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
     "CI_BLACKSMITH_MACOS": {
       "fallback": "another runner pool",
       "after_minutes": 5
