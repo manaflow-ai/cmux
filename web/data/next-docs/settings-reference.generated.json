@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 901,
+  "count": 900,
   "sections": [
     {
       "id": "general",
@@ -8377,19 +8377,6 @@
           "help": "When an agent's status turns Blocked without its own approval or question alert, as screen detection and plugins report it.",
           "kind": "choice",
           "default": "off",
-          "group": "Delivery by Event",
-          "values": [
-            "off",
-            "badge",
-            "banner"
-          ]
-        },
-        {
-          "key": "notifications.delivery.error",
-          "title": "Agent Error",
-          "help": "",
-          "kind": "choice",
-          "default": "banner",
           "group": "Delivery by Event",
           "values": [
             "off",

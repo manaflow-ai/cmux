@@ -858,7 +858,6 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `notifications.delivery.permissionRequest` | string | `"banner"` | `off`, `badge`, `banner` | Permission Request |
 | `notifications.delivery.question` | string | `"banner"` | `off`, `badge`, `banner` | Question |
 | `notifications.delivery.blocked` | string | `"off"` | `off`, `badge`, `banner` | Agent Blocked. When an agent's status turns Blocked without its own approval or question alert, as screen detection and plugins report it. |
-| `notifications.delivery.error` | string | `"banner"` | `off`, `badge`, `banner` | Agent Error |
 | `notifications.delivery.taskComplete` | string | `"banner"` | `off`, `banner` | Task Complete |
 | `labs.previewFeatures` | boolean | `false` |  | Show Preview Features. Unfinished surfaces, such as the agent session's coverage label and Pull requests view. |
 | `labs.appStore` | boolean | `false` |  | Show App Store. Browse, install and update apps for cmux. Still being shaped. |

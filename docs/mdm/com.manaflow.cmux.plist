@@ -12606,22 +12606,6 @@
 			<key>pfm_default</key>
 			<string>banner</string>
 			<key>pfm_name</key>
-			<string>notifications.delivery.error</string>
-			<key>pfm_range_list</key>
-			<array>
-				<string>off</string>
-				<string>badge</string>
-				<string>banner</string>
-			</array>
-			<key>pfm_title</key>
-			<string>Agent Error</string>
-			<key>pfm_type</key>
-			<string>string</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<string>banner</string>
-			<key>pfm_name</key>
 			<string>notifications.delivery.taskComplete</string>
 			<key>pfm_range_list</key>
 			<array>
