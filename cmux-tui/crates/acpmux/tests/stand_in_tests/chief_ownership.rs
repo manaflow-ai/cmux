@@ -122,7 +122,12 @@ async fn a_restart_keeps_standalone_socket_pins_out_of_app_handoffs() {
                 let sid = made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
                 assert_eq!(
                     client.prompt_text(sid, "env: CMUX_CHIEF_OWNER_SOCKET").await,
-                    "CMUX_CHIEF_OWNER_SOCKET=/tmp/solo-owner.sock"
+                    "CMUX_CHIEF_OWNER_SOCKET=/tmp/solo-owner.sock",
+                    "first={first} preset={preset}"
+                );
+                assert_eq!(
+                    client.prompt_text(sid, "env: CMUX_CHIEF_HOME").await,
+                    format!("CMUX_CHIEF_HOME={}", root.display())
                 );
                 assert_eq!(
                     client.prompt_text(sid, "env: CMUX_TUI_SOCKET").await,

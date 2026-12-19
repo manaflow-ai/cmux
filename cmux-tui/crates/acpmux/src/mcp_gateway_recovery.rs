@@ -32,6 +32,7 @@ pub(crate) fn server_env(
 ) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     let mut env: Vec<_> = inherited
         .into_iter()
+        .filter(|(key, _)| key != "CMUX_CHIEF_OWNER_SOCKET" && key != "CMUX_CHIEF_HOME")
         .filter(|(key, _)| !DAEMON_ONLY_SERVER_ENV.iter().any(|only| key == *only))
         .filter(|(key, _)| !own.iter().any(|(k, _)| key == k.as_str()))
         .collect();
@@ -670,4 +671,25 @@ printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","
         })
         .await;
     }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[test]
+fn a_sibling_gateway_never_runs_as_the_chief_that_started_the_daemon() {
+    let inherited = || {
+        vec![
+            ("CMUX_CHIEF_OWNER_SOCKET".into(), "/other/owner.sock".into()),
+            ("CMUX_CHIEF_HOME".into(), "/other".into()),
+        ]
+    };
+    assert!(server_env(inherited(), &[]).is_empty());
+    let env =
+        server_env(inherited(), &[("CMUX_CHIEF_OWNER_SOCKET".into(), "/own/owner.sock".into())]);
+    assert_eq!(
+        env,
+        vec![(
+            std::ffi::OsString::from("CMUX_CHIEF_OWNER_SOCKET"),
+            std::ffi::OsString::from("/own/owner.sock")
+        )]
+    );
 }

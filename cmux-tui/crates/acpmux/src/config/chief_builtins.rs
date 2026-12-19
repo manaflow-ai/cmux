@@ -309,6 +309,31 @@ pub(crate) fn restore_app_route(
         env.insert("ACPMUX_AGENT_TOOLS".into(), "0".into());
         return Ok(());
     }
+    restore_owner_link(name, &builtin, env)
+}
+
+/// An account-backed summarizer needs the same model issuer as the
+/// owner. This temporary map remains in the daemon: the compactor
+/// never gets the app, tools or turn environment.
+#[cfg(unix)]
+pub(crate) fn compactor_route(name: &str) -> Result<BTreeMap<String, String>, String> {
+    let builtin = parse(name)
+        .filter(|b| matches!(b.role, Role::Compact(_)))
+        .ok_or("missing Chief compactor binding")?;
+    let mut env = BTreeMap::new();
+    restore_owner_link(name, &builtin, &mut env)?;
+    if !env.contains_key(APP_ROUTE) {
+        return Err("no owning app for the Chief cmux model".into());
+    }
+    Ok(env)
+}
+
+#[cfg(unix)]
+fn restore_owner_link(
+    name: &str,
+    builtin: &Builtin,
+    env: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
     let ctx = Context::current();
     let Some(root) = &ctx.chief_home else {
         // A standalone non-Codex preset can be installed without a
@@ -330,11 +355,15 @@ pub(crate) fn restore_app_route(
     let links = cmux_home_rules::chief_home::acpmux::links(&root.to_string_lossy());
     handoff::check_owner()?;
     let restored = handoff::restored().is_some();
-    if !restored && !app_launch(root, &ctx.pinned, &links) {
+    // Apply an explicit standalone owner's pins on the first launch
+    // as well as after a handoff. A daemon's own environment is never
+    // passed implicitly to other agents sharing this daemon.
+    let direct = !restored && !app_launch(root, &ctx.pinned, &links);
+    if direct && !ctx.pinned.contains_key("CMUX_CHIEF_OWNER_SOCKET") {
         return Ok(());
     }
     env.insert(APP_ROUTE.into(), "1".into());
-    if let Some(pins) = handoff::standalone() {
+    if let Some(pins) = handoff::standalone().or(direct.then_some(&ctx.pinned)) {
         restore_standalone(pins, &home, env)?;
     } else {
         env.extend(links.host_environment);

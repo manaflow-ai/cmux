@@ -128,7 +128,8 @@ pub(crate) async fn prepare_bridge(
     if !bundled {
         return Ok(());
     }
-    let (cli, app, origin) = owner_issuer(env).await?;
+    let (cli, app, origin) =
+        owner_issuer(env).await.map_err(|why| format!("Cloud bridge: {why}"))?;
     env.insert("CMUX_CLOUD_V2_URL".into(), format!("{origin}/v1/cloud/v2"));
     let argv = serde_json::json!([
         cli,
@@ -173,6 +174,43 @@ async fn owner_issuer(
     Ok((cli, app, origin))
 }
 
+/// The preset supplies tools and a system prompt. The sandbox can
+/// also merge fields into Claude's inline settings. Preserve those
+/// fields and replace only the original built-in account helper.
+#[cfg(unix)]
+fn model_settings(
+    argv: &[String],
+    profile: &[String],
+) -> Result<(usize, &'static str, serde_json::Value), String> {
+    let problem = "Chief cmux model arguments changed";
+    let [exe, flag, original] = profile else {
+        return Err(problem.into());
+    };
+    if flag != "--settings" || argv.first() != Some(exe) {
+        return Err(problem.into());
+    }
+    let expected: serde_json::Value = serde_json::from_str(original).map_err(|_| problem)?;
+    let mut found = None;
+    for (i, word) in argv.iter().enumerate().skip(1).take_while(|(_, s)| *s != "--") {
+        let (index, prefix, raw) = if word == "--settings" {
+            (i + 1, "", argv.get(i + 1).ok_or(problem)?.as_str())
+        } else if let Some(raw) = word.strip_prefix("--settings=") {
+            (i, "--settings=", raw)
+        } else {
+            continue;
+        };
+        let value: serde_json::Value = serde_json::from_str(raw).map_err(|_| problem)?;
+        if found.is_some()
+            || !expected["apiKeyHelper"].is_string()
+            || value.get("apiKeyHelper") != expected.get("apiKeyHelper")
+        {
+            return Err(problem.into());
+        }
+        found = Some((index, prefix, value));
+    }
+    found.ok_or_else(|| problem.into())
+}
+
 /// Discovery captures the launcher's platform and helper before the
 /// parent app is known. Replace both for this built-in profile only.
 #[cfg(unix)]
@@ -182,12 +220,7 @@ pub(crate) async fn prepare_models(
 ) -> Result<(), String> {
     use crate::run_elsewhere::shell_quote;
     use cmux_cloud_client::backend::Backend;
-    let [_, settings, _] = profile.argv.as_slice() else {
-        return Err("unrecognized cmux models launcher".into());
-    };
-    if settings != "--settings" || launch.argv != profile.argv {
-        return Err("Chief cmux model arguments changed".into());
-    }
+    let (index, prefix, mut settings) = model_settings(&launch.argv, &profile.argv)?;
     let (cli, app, origin) = owner_issuer(&launch.env).await?;
     let backend =
         Backend::of_owner_api(&origin).ok_or("no known cmux model backend for the owning app")?;
@@ -199,8 +232,8 @@ pub(crate) async fn prepare_models(
         shell_quote(socket),
         shell_quote(&origin)
     );
-    let settings = launch.argv.last_mut().ok_or("missing cmux model settings")?;
-    *settings = crate::byo_endpoint::cmux_models_settings(&helper);
+    settings["apiKeyHelper"] = helper.into();
+    launch.argv[index] = format!("{prefix}{settings}");
     let exclude = launch
         .env
         .get(crate::agent_env::EXCLUDE_MARKER)

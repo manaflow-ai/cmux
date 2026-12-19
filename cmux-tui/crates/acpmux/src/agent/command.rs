@@ -393,6 +393,8 @@ fn build_harness_command(
     for k in crate::config::inherited_caller_scoped_keys() {
         cmd.env_remove(k);
     }
+    // The owner is a per-Chief permission marker, never the shared daemon's.
+    cmd.env_remove("CMUX_CHIEF_OWNER_SOCKET").env_remove("CMUX_CHIEF_HOME");
     // Startup files changed since the last read: refresh in the background.
     crate::login_env::refresh_if_changed();
     // The login shell's allow-list for this harness's family (login_env.rs).

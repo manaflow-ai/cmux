@@ -99,7 +99,27 @@ pub(super) async fn prepare_chief_route(
     profile: &HarnessProfile,
     discovered: bool,
 ) -> Result<(), RpcError> {
-    use crate::config::chief_builtins::{APP_ROUTE, cloud};
+    use crate::config::chief_builtins::{APP_ROUTE, COMPACTOR, cloud, compactor_route};
+    let model = discovered
+        && meta.harness == crate::config::CMUX_MODELS_PROFILE
+        && profile.kind == crate::config::HarnessKind::ClaudeStdio
+        && profile.env.contains_key(crate::byo_endpoint::CMUX_HELPER_TTL_ENV)
+        && profile.env.contains_key(crate::byo_endpoint::OWN_ENDPOINT_KEY);
+    if model && p.env.contains_key(COMPACTOR) {
+        let mut launch = p.clone();
+        launch.env = compactor_route(meta.preset.as_deref().unwrap_or_default())
+            .map_err(RpcError::invalid_params)?;
+        if let Some(exclude) = p.env.get(crate::agent_env::EXCLUDE_MARKER) {
+            launch.env.insert(crate::agent_env::EXCLUDE_MARKER.into(), exclude.clone());
+        }
+        cloud::prepare_models(&mut launch, profile).await.map_err(RpcError::invalid_params)?;
+        p.argv = launch.argv;
+        let key = "ANTHROPIC_BASE_URL";
+        if let Some(base) = launch.env.remove(key) {
+            p.env.insert(key.into(), base);
+        }
+        return Ok(());
+    }
     if !p.env.contains_key(APP_ROUTE) {
         return Ok(());
     }
@@ -108,7 +128,7 @@ pub(super) async fn prepare_chief_route(
     // discovered built-in may ask the app for a credential.
     let bundled = bridge && discovered && crate::config::bundled_cloud_v2(&profile.argv);
     cloud::check_exclusions(&p.env, bundled).map_err(RpcError::invalid_params)?;
-    if discovered && meta.harness == crate::config::CMUX_MODELS_PROFILE {
+    if model {
         cloud::prepare_models(p, profile).await.map_err(RpcError::invalid_params)?;
     }
     if bridge || profile.family.as_deref() == Some(crate::config::CLOUD_V2_PROFILE) {

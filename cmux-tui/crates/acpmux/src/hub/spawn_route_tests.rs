@@ -1124,3 +1124,182 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
     let mut absent = custom;
     assert!(requirements::prepare_chief_route(&meta, &mut absent, profile, true).await.is_err());
 }
+
+#[tokio::test]
+async fn a_discovered_cmux_model_preserves_isolation_in_real_chief_launches() {
+    owner_models_fixture(false).await;
+}
+
+#[tokio::test]
+async fn a_discovered_cmux_model_uses_the_owner_for_the_compactor_without_exporting_app_access() {
+    owner_models_fixture(true).await;
+}
+
+async fn owner_models_fixture(compact: bool) {
+    use crate::config::{CMUX_MODELS_PROFILE, add_cmux_models};
+    use cmux_cloud_client::backend::Backend;
+    // Each simulated app gets its own home and environment. No global
+    // environment mutation, even under the parallel libtest runner.
+    const CASE: &str = "ACPMUX_TEST_MODELS_OWNER";
+    let Some(home) = std::env::var_os(CASE) else {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let links = cmux_home_rules::chief_home::acpmux::links(home.to_str().unwrap());
+        std::fs::create_dir_all(home.join("tui")).unwrap();
+        std::fs::write(home.join("tui/build-space"), "").unwrap();
+        crate::test_exec::write_executable(
+            &home.join("cmux"),
+            &format!(
+                r#"#!/bin/sh
+test "$1 $2" = "help mcp" && exit 0
+test "$1" = --app-socket && test "$2" = "{}" || exit 1
+printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
+"#,
+                links.control_link,
+                Backend::Production.owner_api()
+            ),
+        );
+        let name = if compact {
+            "a_discovered_cmux_model_uses_the_owner_for_the_compactor_without_exporting_app_access"
+        } else {
+            "a_discovered_cmux_model_preserves_isolation_in_real_chief_launches"
+        };
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--nocapture", "--test-threads=1"])
+            .envs(links.host_environment)
+            .env(CASE, home)
+            .env("ACPMUX_HOME", home.join("acpmux"))
+            .env("ACPMUX_CHIEF_MUX_HOME", home)
+            .env("CMUX_AGENT_TOOLS_BIN_DIR", home)
+            .env("HOME", home)
+            .output()
+            .unwrap();
+        assert!(
+            child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{} {}",
+            String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    };
+    let home = std::path::PathBuf::from(home);
+    let mut config: crate::config::Config =
+        serde_json::from_value(json!({"store":{"mode":"memory"},"harnesses":{}})).unwrap();
+    config.path = Some(home.join("config.json"));
+    config.profile_sources = crate::config::ProfileSources::none();
+    add_cmux_models(
+        &mut config.harnesses,
+        Some("claude".into()),
+        "/launcher/cmux",
+        Some(Backend::Development.platform().into()),
+    );
+    config.discovered.insert(CMUX_MODELS_PROFILE.to_owned());
+    let hash = home
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .fold(0x811c9dc5u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x01000193));
+    let name = if compact {
+        format!("optchat-compact-{hash:08x}-slot-1")
+    } else {
+        format!("optchat-chief-{hash:08x}")
+    };
+    let checksum = crate::config::write_system_prompt(
+        &config.presets_dir().unwrap(),
+        &name,
+        "Chief test prompt",
+    )
+    .unwrap();
+    config.presets.insert(name.clone(),serde_json::from_value(json!({"harness":CMUX_MODELS_PROFILE,"args":["--tools","","--setting-sources","project,local"],"systemPromptSha256":checksum})).unwrap());
+    let profile = config.harnesses.get(CMUX_MODELS_PROFILE).unwrap().clone();
+    let store = crate::store::open(&config.store, &home).unwrap();
+    let hub = Hub::new(config, store);
+    let meta:SessionMeta=serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":"chief-model","name":"model","harness":CMUX_MODELS_PROFILE,"cwd":home,"status":"idle","createdAt":1,"updatedAt":1,"preset":name})).unwrap();
+    let launch = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await.unwrap();
+    assert!(launch.argv.iter().any(|s| s == "--system-prompt-file"));
+    assert!(launch.argv.windows(2).any(|w| w[0] == "--tools" && w[1].is_empty()));
+    let (_, settings) = crate::claude_cloud_auth::settings_args(&launch.argv);
+    let settings: Value = serde_json::from_str(&settings.unwrap()).unwrap();
+    let helper = settings.get("apiKeyHelper").and_then(Value::as_str).unwrap();
+    assert!(
+        !helper.contains("launcher")
+            && helper.contains("--app-socket")
+            && helper.contains(Backend::Production.owner_api()),
+        "{helper}"
+    );
+    if compact {
+        assert_eq!(launch.env.get("ACPMUX_AGENT_TOOLS").map(String::as_str), Some("0"));
+        assert!(!launch.env.contains_key("CMUX_CHIEF_OWNER_SOCKET"));
+    }
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn a_discovered_cmux_model_does_not_rewrite_a_custom_acp_adapter_named_cmux() {
+    let meta: SessionMeta=serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":"custom","name":"model","harness":"cmux","cwd":"/tmp","status":"idle","createdAt":1,"updatedAt":1})).unwrap();
+    let profile: HarnessProfile =
+        serde_json::from_value(json!({"argv":["my-acp","--settings","custom"]})).unwrap();
+    let mut launch = profile.clone();
+    launch.env.insert(crate::config::chief_builtins::APP_ROUTE.into(), "1".into());
+    requirements::prepare_chief_route(&meta, &mut launch, &profile, true).await.unwrap();
+    assert_eq!(launch.argv, profile.argv);
+}
+
+#[tokio::test]
+async fn a_discovered_cmux_model_merges_the_helper_with_claude_sandbox_settings() {
+    use crate::config::{CMUX_MODELS_PROFILE, add_cmux_models};
+    use cmux_cloud_client::backend::Backend;
+    let mut profiles = BTreeMap::new();
+    add_cmux_models(
+        &mut profiles,
+        Some("claude".into()),
+        "/launcher/cmux",
+        Some(Backend::Development.platform().into()),
+    );
+    let profile = profiles.get(CMUX_MODELS_PROFILE).unwrap();
+    let mut launch = profile.clone();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("tui")).unwrap();
+    std::fs::write(root.path().join("tui/build-space"), "").unwrap();
+    let cli = root.path().join("owner");
+    crate::test_exec::write_executable(
+        &cli,
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' '{{\"api_origin\":\"{}\",\"access_token\":\"fixture\"}}'\n",
+            Backend::Production.owner_api()
+        ),
+    );
+    for (key, value) in [
+        ("CMUX_BIN", cli),
+        ("CMUX_CHIEF_OWNER_SOCKET", root.path().join("owner.sock")),
+        ("CMUX_CHIEF_HOME", root.path().to_owned()),
+        ("CMUX_SOCKET_PATH", root.path().join("app.sock")),
+    ] {
+        launch.env.insert(key.to_owned(), value.display().to_string());
+    }
+    launch.argv.extend(["--tools".into(), "Read".into()]);
+    crate::agent_sandbox::claude_argv(
+        crate::agent_sandbox::Sandbox {
+            mode: crate::agent_sandbox::Mode::WorkspaceWrite,
+            ..Default::default()
+        },
+        &mut launch.argv,
+        root.path(),
+        &[],
+    );
+    crate::config::chief_builtins::cloud::prepare_models(&mut launch, profile).await.unwrap();
+    let (_, settings) = crate::claude_cloud_auth::settings_args(&launch.argv);
+    let settings: Value = serde_json::from_str(&settings.unwrap()).unwrap();
+    assert_eq!(settings.pointer("/sandbox/enabled"), Some(&json!(true)));
+    assert!(
+        settings
+            .get("apiKeyHelper")
+            .and_then(Value::as_str)
+            .unwrap()
+            .contains("--expect-api-origin=")
+    );
+    launch.argv.extend(["--settings".into(), profile.argv.last().unwrap().clone()]);
+    assert!(
+        crate::config::chief_builtins::cloud::prepare_models(&mut launch, profile).await.is_err()
+    );
+}
