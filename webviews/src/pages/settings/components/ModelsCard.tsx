@@ -36,7 +36,7 @@ import {
   type SetupSelection,
 } from "./modelConnections";
 import { rememberAccountEmails } from "../../shared/accountLabels";
-import { buildProviderStacks, stackRouteForCatalogId, type StackItem, type StackLoginMethodId } from "./modelStacks";
+import { buildProviderStacks, stackRouteForCatalogId, stackItemSignedIn, type StackLoginMethodId } from "./modelStacks";
 import { ProviderUsageOverview } from "./ProviderUsageOverview";
 
 type Selection = (SetupSelection | RowAction) & { returnTo?: HTMLElement };
@@ -483,7 +483,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const stacks = !cloud ? buildProviderStacks(displayed, harnesses?.accounts, harnesses?.nativeUsage) : [];
   // A provider with an account here adds more from its stack's +, so Connect providers leaves it out.
   const connectedProviders = new Set(
-    stacks.flatMap((stack) => (stack.catalogId && stack.items.some(signedIn) ? [stack.catalogId] : [])),
+    stacks.flatMap((stack) => (stack.catalogId && stack.items.some(stackItemSignedIn) ? [stack.catalogId] : [])),
   );
   const agents = pickerAgents(picker.data, stacks);
   const setUpAgent = useAgentSetup(harnesses);
@@ -544,7 +544,9 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               />
             </div>
           )}
-          {available && !cloud && stacks.length > 0 && <ProviderUsageOverview stacks={stacks} nowMs={now} />}
+          {available && !cloud && stacks.length > 0 && (
+            <ProviderUsageOverview stacks={stacks} nowMs={now} loading={harnesses?.loading ?? !harnesses} />
+          )}
           {available &&
             !cloud &&
             stacks.map((stack) => (
@@ -702,12 +704,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       {!cloud && particleOn && <IncludedModelsSection />}
     </div>
   );
-}
-
-/** A stack row that is a working account: signed in, not a sign-in still running or a failed one. */
-function signedIn(item: StackItem): boolean {
-  if (item.mergedSignedIn !== undefined) return item.mergedSignedIn;
-  return item.kind === "connection" ? item.connection.signedIn : item.account.signedIn;
 }
 
 function ConnectionsSkeleton() {

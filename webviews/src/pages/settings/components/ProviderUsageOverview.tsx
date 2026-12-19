@@ -1,115 +1,115 @@
-// l10n-allow-file: the overview labels are intentionally short UI copy while the settings catalog catches up.
-import type { AcpmuxUsageLimits } from "../../../agent-session/acpmux/model";
-import { timeLeft, type UsageWindow } from "../../shared/accountUsage";
-import { ModelProviderMark } from "./ModelProviderMark";
-import type { ProviderStack, StackItem } from "./modelStacks";
+import type { CSSProperties } from "react";
+import { VirtualList } from "../../../ui/VirtualList";
+import { resolveAccountLabel, stackAccountLabel, useAccountLabels } from "../../shared/accountLabels";
+import { timeLeft, usageCells, type UsageWindow } from "../../shared/accountUsage";
 import { t } from "../strings";
+import { ModelProviderMark } from "./ModelProviderMark";
+import { stackItemSignedIn, type ProviderStack, type StackItem } from "./modelStacks";
 
-type UsageEntry = {
-  stack: ProviderStack;
-  id: string;
-  name: string;
-  email?: string | null;
-  usage?: AcpmuxUsageLimits | null;
-};
-
-function signedIn(item: StackItem): boolean {
-  if (item.mergedSignedIn !== undefined) return item.mergedSignedIn;
-  return item.kind === "connection" ? item.connection.signedIn : item.account.signedIn;
+// usageCells fills an omitted meter with zero. Here we need to distinguish a missing
+// week from an unused one. A model-specific window is not the whole account's quota.
+function weeklyUsage(windows: readonly UsageWindow[] = [], now: number) {
+  const plan = windows.filter((w) => !w.group && !w.id.includes("_") && Number.isFinite(w.usedPercent));
+  const week = plan.find((w) => w.id === "weekly") ?? plan.find((w) => w.windowMins === 10080);
+  return week && usageCells([{ ...week, id: "weekly" }], now).find((cell) => cell.id === "weekly");
 }
 
-function entryFor(stack: ProviderStack, item: StackItem): UsageEntry | null {
-  if (!signedIn(item)) return null;
-  if (item.kind === "connection") {
-    return {
-      stack,
-      id: item.connection.id,
-      name: item.harnessAccount?.name ?? item.connection.label,
-      email: item.harnessAccount?.email ?? item.connection.email,
-      usage: item.usage,
-    };
-  }
-  return {
-    stack,
-    id: item.account.id,
-    name: item.account.name,
-    email: item.account.email,
-    usage: item.usage,
-  };
+function accountLabel(item: StackItem, number: number, labels: Record<string, string>) {
+  const account = item.kind === "connection" ? item.connection : item.account;
+  const email = account.email ?? (item.kind === "connection" ? item.harnessAccount?.email : null);
+  const name = item.kind === "connection" ? item.connection.label : item.account.name;
+  const suffix = email && item.kind === "connection" && item.connection.kind === "chatgpt-plan" ? ` (${email})` : "";
+  const raw = suffix && name.endsWith(suffix) ? name.slice(0, -suffix.length) : name;
+  const fallback = stackAccountLabel(account.id, raw, email, number, (n) =>
+    t("settingsWindow.models.account.numbered", n),
+  );
+  return resolveAccountLabel(account.id, fallback, labels);
 }
 
-function weeklyWindow(usage: AcpmuxUsageLimits | null | undefined, nowSeconds: number): UsageWindow | null {
-  const window = usage?.windows.find((candidate) => candidate.id === "weekly");
-  if (!window) return null;
-  const passed = window.resetsAt !== undefined && window.resetsAt <= nowSeconds;
-  return {
-    ...window,
-    usedPercent: passed ? 0 : Math.round(Math.min(100, Math.max(0, window.usedPercent))),
-  };
-}
+const INLINE_ROWS = 6;
 
-export function ProviderUsageOverview({ stacks, nowMs }: { stacks: readonly ProviderStack[]; nowMs: number }) {
-  const nowSeconds = Math.floor(nowMs / 1000);
-  const entries = stacks.flatMap(
-    (stack) => stack.items.map((item) => entryFor(stack, item)).filter(Boolean) as UsageEntry[],
+export function ProviderUsageOverview({
+  stacks,
+  nowMs,
+  loading,
+}: {
+  stacks: readonly ProviderStack[];
+  nowMs: number;
+  loading: boolean;
+}) {
+  const labels = useAccountLabels();
+  const now = Math.floor(nowMs / 1000);
+  const entries = stacks.flatMap((stack) =>
+    stack.items.flatMap((item, index) => {
+      if (!stackItemSignedIn(item)) return [];
+      const id = item.kind === "connection" ? item.connection.id : item.account.id;
+      return [{ stack, item, id, number: index + 1, key: `${stack.id}:${item.kind}:${id}` }];
+    }),
   );
   if (!entries.length) return null;
 
-  return (
-    <section className="models-usage-overview" data-models-usage-overview aria-labelledby="models-usage-overview-title">
-      <div className="models-usage-overview-header">
-        <div>
-          <h2 id="models-usage-overview-title" className="models-usage-overview-title">
-            Weekly usage
-          </h2>
-          <p className="models-usage-overview-subtitle">Across connected providers</p>
+  const title = t("settingsWindow.models.usage.overview");
+  const renderRow = (index: number, style?: CSSProperties, measure?: (element: Element | null) => void) => {
+    const { stack, item, id, number, key } = entries[index]!;
+    const weekly = weeklyUsage(item.usage?.windows, now);
+    return (
+      <div
+        key={key}
+        ref={measure}
+        style={style}
+        data-index={index}
+        role="listitem"
+        aria-posinset={index + 1}
+        aria-setsize={entries.length}
+        className="models-usage-overview-row"
+        data-models-usage-account={id}
+      >
+        <div className="models-usage-overview-account">
+          <ModelProviderMark mark={stack.mark} />
+          <div className="models-usage-overview-account-copy">
+            <strong>{stack.name}</strong>
+            <span>{accountLabel(item, number, labels)}</span>
+          </div>
         </div>
-        <span className="models-usage-overview-count">
-          {entries.length} account{entries.length === 1 ? "" : "s"}
-        </span>
+        {weekly ? (
+          <span className="models-usage-cell" data-tone={weekly.tone}>
+            <span className="models-usage-head">
+              <span className="models-usage-name">
+                {weekly.resetsAt === undefined
+                  ? t("settingsWindow.models.usage.weekly")
+                  : t("settingsWindow.models.usage.resetsIn", timeLeft(weekly.resetsAt, now))}
+              </span>
+              <span className="models-usage-value">{weekly.used}%</span>
+            </span>
+            <span className="models-usage-bar" aria-hidden="true">
+              <span className="models-usage-bar-fill" style={{ inlineSize: `${weekly.used}%` }} />
+            </span>
+          </span>
+        ) : (
+          <span className="models-usage-overview-unavailable">
+            {loading ? t("page.loading") : t("settingsWindow.models.usage.unavailable")}
+          </span>
+        )}
       </div>
-      <div className="models-usage-overview-list">
-        {entries.map((entry) => {
-          const weekly = weeklyWindow(entry.usage, nowSeconds);
-          const reset = weekly?.resetsAt === undefined ? undefined : timeLeft(weekly.resetsAt, nowSeconds);
-          const used = weekly?.usedPercent ?? 0;
-          const tone = used >= 90 ? "critical" : used >= 80 ? "warn" : "normal";
-          return (
-            <div
-              className="models-usage-overview-row"
-              data-models-usage-account={entry.id}
-              key={`${entry.stack.id}:${entry.id}`}
-            >
-              <div className="models-usage-overview-account">
-                <ModelProviderMark mark={entry.stack.mark} />
-                <div className="models-usage-overview-account-copy">
-                  <strong>{entry.stack.name}</strong>
-                  <span>
-                    {entry.name}
-                    {entry.email && entry.email.toLowerCase() !== entry.name.toLowerCase() ? ` · ${entry.email}` : ""}
-                  </span>
-                </div>
-              </div>
-              {weekly ? (
-                <div className="models-usage-overview-meter" data-tone={tone}>
-                  <div className="models-usage-overview-meter-head">
-                    <span>
-                      {t("settingsWindow.models.usage.weekly")}
-                      {reset ? ` · ${reset}` : ""}
-                    </span>
-                    <span>{used}%</span>
-                  </div>
-                  <div className="models-usage-overview-bar" aria-hidden="true">
-                    <span style={{ inlineSize: `${used}%` }} />
-                  </div>
-                </div>
-              ) : (
-                <span className="models-usage-overview-unavailable">Usage unavailable</span>
-              )}
-            </div>
-          );
-        })}
-      </div>
+    );
+  };
+  return (
+    <section className="models-usage-overview" data-models-usage-overview aria-label={title}>
+      <h2 className="models-usage-overview-title">{title}</h2>
+      {entries.length <= INLINE_ROWS ? (
+        <div role="list">{entries.slice(0, INLINE_ROWS).map((_, i) => renderRow(i))}</div>
+      ) : (
+        <VirtualList
+          role="list"
+          label={title}
+          count={entries.length}
+          scrollParent=".content"
+          measureRows
+          estimateSize={() => 50}
+          itemKey={(i) => entries[i]!.key}
+          renderRow={renderRow}
+        />
+      )}
     </section>
   );
 }

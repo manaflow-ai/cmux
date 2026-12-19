@@ -147,7 +147,62 @@ test("weekly usage overview groups provider accounts and labels missing quota da
   expect(overview.querySelector('[data-models-usage-account="claude-login"]')?.textContent).toContain("84%");
   expect(overview.querySelector('[data-models-usage-account="claude-login"] [data-tone="warn"]')).not.toBeNull();
   expect(overview.querySelectorAll(".models-usage-overview-unavailable")).toHaveLength(3);
-  rendered.unmount();
+  expect(overview.textContent).toContain("Resets in ");
+  expect(
+    overview.querySelector('[data-models-usage-account="chatgpt"] .models-usage-overview-account-copy span')
+      ?.textContent,
+  ).toBe("alex@work.example.com");
+});
+
+test("weekly usage overview respects missing, grouped, expired and seven-day provider windows", async () => {
+  const rendered = await render(mockModels.macOnly);
+  const overview = () => card(rendered).querySelector<HTMLElement>("[data-models-usage-overview]")!;
+  const update = async (state: Partial<typeof rendered.provider.harnesses>) => {
+    await act(async () => rendered.provider.setHarnesses({ ...rendered.provider.harnesses, accounts: [], ...state }));
+    await settle();
+  };
+  await update({ loading: true });
+  expect(overview().textContent).toContain("Loading…");
+  await update({ loading: false, problem: "unreachable" });
+  expect(overview().textContent).toContain("Usage unavailable");
+  await update({
+    problem: null,
+    nativeUsage: {
+      "codex-login": {
+        windows: [
+          { id: "session", usedPercent: 60 },
+          { id: "weekly_opus", windowMins: 10080, usedPercent: 100 },
+        ],
+      },
+      "claude-login": { windows: [{ id: "weekly", usedPercent: 98, resetsAt: 1 }] },
+    },
+  });
+  expect(overview().querySelectorAll(".models-usage-overview-unavailable")).toHaveLength(1);
+  expect(overview().querySelector(".models-usage-value")?.textContent).toBe("0%");
+  expect(overview().textContent).not.toContain("Resets in");
+  await update({
+    nativeUsage: {
+      "codex-login": { windows: [{ id: "secondary", windowMins: 10080, usedPercent: 80 }] },
+      "claude-login": { windows: [{ id: "weekly", usedPercent: 130 }] },
+    },
+  });
+  expect(overview().querySelector('[data-tone="warn"] .models-usage-value')?.textContent).toBe("80%");
+  expect(overview().querySelector('[data-tone="critical"] .models-usage-value')?.textContent).toBe("100%");
+});
+
+test.each([mockModels.empty, mockModels.signedOut])(
+  "weekly usage overview hides without signed-in accounts",
+  async (models) => {
+    expect(card(await render(models)).querySelector("[data-models-usage-overview]")).toBeNull();
+  },
+);
+
+test("weekly usage overview is local to Models, including Settings search", async () => {
+  const rendered = await render(mockModels.macOnly, "/settings/cloud");
+  expect(card(rendered).querySelector("[data-models-usage-overview]")).toBeNull();
+  const { exactSettingsDestination, modelSettingsMatches } = await import("./search");
+  expect(modelSettingsMatches("weekly usage")).toEqual({ models: true, cloud: false });
+  expect(exactSettingsDestination("weekly usage", false)).toEqual({ section: "models" });
 });
 
 test("OpenRouter stack child row omits Move up / Move down across stacks", async () => {

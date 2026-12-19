@@ -56,6 +56,12 @@ export type StackHarnessAccountItem = {
 
 export type StackItem = StackConnectionItem | StackHarnessAccountItem;
 
+/** A stack row that is a working account: signed in, not a sign-in still running or a failed one. */
+export function stackItemSignedIn(item: StackItem): boolean {
+  if (item.mergedSignedIn !== undefined) return item.mergedSignedIn;
+  return item.kind === "connection" ? item.connection.signedIn : item.account.signedIn;
+}
+
 export type ProviderStack = {
   id: string;
   name: string;

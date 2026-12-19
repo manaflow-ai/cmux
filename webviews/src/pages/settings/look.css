@@ -3741,44 +3741,26 @@
 }
 
 :root[data-settings-look="refined"] .settings .models-usage-overview {
-  padding: var(--ds-space-4) var(--look-row-pad-x);
+  padding: var(--ds-space-4) var(--look-row-pad-x) var(--ds-space-2);
   border-bottom: 1px solid var(--look-line);
-  background: color-mix(in srgb, var(--look-card-fill) 88%, var(--polish-ink));
-}
-
-:root[data-settings-look="refined"] .settings .models-usage-overview-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--ds-space-3);
-  margin-block-end: var(--ds-space-3);
+  container-type: inline-size;
 }
 
 :root[data-settings-look="refined"] .settings .models-usage-overview-title {
-  margin: 0;
+  margin: 0 0 var(--ds-space-2);
   font-size: var(--text-body);
   font-weight: var(--weight-semibold);
   color: var(--polish-ink);
-}
-
-:root[data-settings-look="refined"] .settings .models-usage-overview-subtitle,
-:root[data-settings-look="refined"] .settings .models-usage-overview-count {
-  margin: 2px 0 0;
-  font-size: var(--text-detail);
-  color: var(--polish-placeholder);
-}
-
-:root[data-settings-look="refined"] .settings .models-usage-overview-list {
-  display: grid;
-  gap: var(--ds-space-2);
 }
 
 :root[data-settings-look="refined"] .settings .models-usage-overview-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(150px, 0.9fr);
   align-items: center;
-  gap: var(--ds-space-4);
-  min-block-size: 38px;
+  column-gap: var(--ds-space-4);
+  row-gap: var(--ds-space-2);
+  padding-block: var(--ds-space-2);
+  font-variant-numeric: tabular-nums;
 }
 
 :root[data-settings-look="refined"] .settings .models-usage-overview-account {
@@ -3794,81 +3776,41 @@
 }
 
 :root[data-settings-look="refined"] .settings .models-usage-overview-account-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  gap: var(--grid-half-step);
   min-width: 0;
-}
-
-:root[data-settings-look="refined"] .settings .models-usage-overview-account-copy strong,
-:root[data-settings-look="refined"] .settings .models-usage-overview-account-copy span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--text-detail);
 }
 
 :root[data-settings-look="refined"] .settings .models-usage-overview-account-copy strong {
-  font-size: var(--text-detail);
-  font-weight: var(--weight-medium);
   color: var(--polish-ink);
+  font-weight: var(--weight-medium);
 }
 
-:root[data-settings-look="refined"] .settings .models-usage-overview-account-copy span {
-  font-size: var(--text-caption);
-  color: var(--polish-placeholder);
+:root[data-settings-look="refined"] .settings .models-usage-overview-account-copy > *,
+:root[data-settings-look="refined"] .settings .models-usage-overview-unavailable {
+  overflow-wrap: anywhere;
 }
 
-:root[data-settings-look="refined"] .settings .models-usage-overview-meter {
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-:root[data-settings-look="refined"] .settings .models-usage-overview-meter-head {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--ds-space-2);
-  margin-block-end: 5px;
+:root[data-settings-look="refined"] .settings .models-usage-overview-account-copy span,
+:root[data-settings-look="refined"] .settings .models-usage-overview-unavailable,
+:root[data-settings-look="refined"] .settings .models-usage-overview .models-usage-name {
   font-size: var(--text-caption);
   color: var(--polish-muted);
-  white-space: nowrap;
-}
-
-:root[data-settings-look="refined"] .settings .models-usage-overview-bar {
-  display: block;
-  block-size: 5px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--polish-ink) 10%, transparent);
-}
-
-:root[data-settings-look="refined"] .settings .models-usage-overview-bar > span {
-  display: block;
-  block-size: 100%;
-  border-radius: inherit;
-  background: color-mix(in srgb, var(--polish-ink) 60%, transparent);
-}
-
-:root[data-settings-look="refined"] .settings .models-usage-overview-meter[data-tone="warn"] .models-usage-overview-meter-head {
-  color: var(--warning);
-}
-
-:root[data-settings-look="refined"] .settings .models-usage-overview-meter[data-tone="warn"] .models-usage-overview-bar > span {
-  background: var(--warning);
-}
-
-:root[data-settings-look="refined"] .settings .models-usage-overview-meter[data-tone="critical"] .models-usage-overview-meter-head {
-  color: var(--danger);
-}
-
-:root[data-settings-look="refined"] .settings .models-usage-overview-meter[data-tone="critical"] .models-usage-overview-bar > span {
-  background: var(--danger);
 }
 
 :root[data-settings-look="refined"] .settings .models-usage-overview-unavailable {
   justify-self: end;
-  font-size: var(--text-caption);
-  color: var(--polish-placeholder);
-  white-space: nowrap;
+}
+
+@container (max-width: 350px) {
+  :root[data-settings-look="refined"] .settings .models-usage-overview-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :root[data-settings-look="refined"] .settings .models-usage-overview-unavailable {
+    justify-self: start;
+  }
 }
 
 :root[data-settings-look="refined"] .settings .models-connection .models-provider-mark {
