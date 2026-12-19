@@ -57,12 +57,8 @@ public final class PersonalStore {
     public internal(set) var workspaces: [PersonalWorkspace] = [] {
         didSet {
             workspaceIndex = personalWorkspaceIndex(workspaces)
-            // Keep the daemon's input order for equal positions. Swift's sort is not stable, and
-            // `PersonalSidebar.order` uses this projection to avoid sorting every workspace on
-            // every sidebar pass.
-            workspaceOrder = workspaces.enumerated().sorted {
-                $0.element.index == $1.element.index ? $0.offset < $1.offset : $0.element.index < $1.element.index
-            }.map(\.element)
+            // Swift's stable sort preserves daemon input order for equal positions (SE-0372).
+            workspaceOrder = workspaces.sorted { $0.index < $1.index }
             var bySession: [String: [PersonalWorkspace]] = [:]
             var positions: [String: [Int]] = [:]
             for (position, row) in workspaceOrder.enumerated() {
@@ -254,8 +250,13 @@ public final class PersonalStore {
     /// state lands in the sidebar document right after its neighbor in this order, so it is placed after the group's
     /// last member rather than after whatever row it followed.
     public func index(afterLastMemberOf group: WorkspaceGroupID, moving key: String, session: String) -> Int? {
-        let others = workspacesInOrder.filter { $0.sessionID != session || $0.workspaceKey.rawValue != key }
-        return others.lastIndex { $0.group == group }.map { $0 + 1 }
+        var retained = 0
+        var last: Int?
+        for row in workspacesInOrder where row.sessionID != session || row.workspaceKey.rawValue != key {
+            retained += 1
+            if row.group == group { last = retained }
+        }
+        return last
     }
 }
 
