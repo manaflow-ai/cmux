@@ -2632,6 +2632,12 @@ def live_build_run(p, state) -> str:
     return app
 
 
+# A real diagnostic: `path:line:col: error:` (clang, swiftc), a leading `error:` (xcodebuild) or cargo's `error[E0599]:`.
+# Not any line that merely contains "error": xcodebuild echoes run-script source, so an `echo "error: ... needs
+# Python 3.10+"` line filled the whole cap and read as the cause of a build that failed in clang.
+DIAGNOSTIC = re.compile(r"^(?:\S[^\n]*?:\d+(?::\d+)?: error:|error(?:\[E\d+\])?:)")
+
+
 def debug_build(p, state) -> str:
     """The slot's incremental Debug build (reload.sh build-only, app kept) in its own seat's DerivedData; the app's path."""
     env = build_env(p, state)
@@ -2648,7 +2654,7 @@ def debug_build(p, state) -> str:
     if not app and keep.is_dir() and res.returncode == 0:
         app = str(keep)
     if not app or not Path(app).is_dir():
-        raise RuntimeError("Debug build failed:\n" + "\n".join(l for l in lines if "error" in l.lower())[-3000:])
+        raise RuntimeError("Debug build failed:\n" + "\n".join(l for l in lines if DIAGNOSTIC.match(l))[-3000:])
     log = next((l[len("==> log: "):].strip() for l in lines if l.startswith("==> log: ")), "") or next(
         (m.group(1).strip() for l in lines if (m := RELOAD_LOG.match(l))), "")
     if log:
