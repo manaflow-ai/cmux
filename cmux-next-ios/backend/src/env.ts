@@ -131,7 +131,27 @@ export interface Env {
   readonly TELEMETRY_LIMIT?: RateLimit
   /** Anonymous telemetry batches per IP per minute. */
   readonly TELEMETRY_IP_LIMIT?: RateLimit
+  /** Support chat (src/support.ts, PROTOCOL.md "Support chat"): `true` turns it on; absent or anything else is off (404 support_disabled). */
+  readonly SUPPORT_CHAT_ENABLED?: string
+  /** `send_email` binding that tells the support agent about a new user message; absent: nothing is sent (logged). */
+  readonly SUPPORT_EMAIL?: SendEmail
+  /** The notification's From address (a verified sender of the zone); a secret or var, never in the repo. */
+  readonly SUPPORT_FROM_ADDRESS?: string
+  /** Where the notification goes (the support agent's inbox); a secret, never in the repo. */
+  readonly SUPPORT_AGENT_ADDRESS?: string
+  /** The domain of the Reply-To address `support+<token>@<domain>`, routed to this Worker's `email` handler. */
+  readonly SUPPORT_REPLY_DOMAIN?: string
+  /** HMAC key of the reply token (src/support-mail.ts); without it no notification is sent and every reply is refused. */
+  readonly SUPPORT_REPLY_SECRET?: string
+  /** Comma list of envelope senders whose replies are accepted (the agent's own addresses). */
+  readonly SUPPORT_AGENT_SENDERS?: string
+  /** Bearer secret of `POST /v1/support/agent/replies` (the iMessage bridge); unset: the route refuses every call. */
+  readonly SUPPORT_BRIDGE_SECRET?: string
+  /** Support messages a user may post per minute. */
+  readonly SUPPORT_LIMIT?: RateLimit
   // Test only (ENVIRONMENT=test).
+  /** JSON {userId: displayName}: the Stack display name a support notification names (src/stack.ts userDisplayName). */
+  readonly STACK_TEST_NAMES?: string
   /** JSON {userId: {email, verified}} (primary project), {"<projectId>:<userId>": ...} for the others. */
   readonly STACK_TEST_EMAILS?: string
   readonly STACK_TEST_JWKS?: string

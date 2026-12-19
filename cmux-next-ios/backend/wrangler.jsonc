@@ -50,6 +50,9 @@
         // #cmux-next-ios-alerts. Channel ids are not secret; the bot token (SLACK_BOT_TOKEN) is.
         "CONNECTIVITY_ALERT_CHANNEL": "C0CHDSZJYU9",
         "CONNECTIVITY_ALERT_TEST_CHANNEL": "C0CHDSZJYU9",
+        // Support chat (PROTOCOL.md "Support chat"): on in dev only; production leaves it unset (off). Its addresses,
+        // reply domain and secrets are Worker secrets, never here (README.md "Support chat").
+        "SUPPORT_CHAT_ENABLED": "true",
         // Dev (primary) and production Stack users: production mobile builds use this dev Worker too.
         "STACK_PROJECTS": "[{\"id\":\"454ecd03-1db2-4050-845e-4ce5b0cd9895\",\"label\":\"dev\",\"publishableClientKey\":\"pck_xb63160bwe9699vtxfzfj6emmxpafg5mkjrtp6ehzxv5g\",\"inviteCallbackUrl\":\"http://localhost:8102/handler/team-invitation\"},{\"id\":\"9790718f-14cd-4f7e-824d-eaf527a82b82\",\"label\":\"prod\",\"publishableClientKey\":\"\",\"inviteCallbackUrl\":\"https://cmux.com/handler/team-invitation\"}]"
       },
@@ -71,8 +74,14 @@
         { "name": "INCIDENT_LIMIT", "namespace_id": "4107", "simple": { "limit": 10, "period": 60 } },
         // Telemetry batches: per install id (and signed-in user), and per IP for anonymous batches.
         { "name": "TELEMETRY_LIMIT", "namespace_id": "4108", "simple": { "limit": 30, "period": 60 } },
-        { "name": "TELEMETRY_IP_LIMIT", "namespace_id": "4109", "simple": { "limit": 30, "period": 60 } }
+        { "name": "TELEMETRY_IP_LIMIT", "namespace_id": "4109", "simple": { "limit": 30, "period": 60 } },
+        // Support chat posts per user (PROTOCOL.md "Support chat").
+        { "name": "SUPPORT_LIMIT", "namespace_id": "4110", "simple": { "limit": 20, "period": 60 } }
       ],
+      // Support chat's agent notification (src/support.ts). Off until Email Routing is set up for the reply domain and
+      // the sender is verified (README.md "Support chat"); uncomment then. Unbound, a user message is stored and no
+      // email goes out.
+      // "send_email": [{ "name": "SUPPORT_EMAIL" }],
       // PS_MYSQL: cmux-next-vitess development (readwriter) through Hyperdrive cmux-next-vitess-development, tables
       // mobile_* (backend/db/drizzle-mysql/0002_mobile). The old Postgres cmux-mobile-dev is no longer bound
       // (kept read-only until its deletion is approved; vitess-migration-DESIGN.md 2.3).
@@ -118,7 +127,9 @@
         { "name": "INCIDENT_LIMIT", "namespace_id": "4207", "simple": { "limit": 10, "period": 60 } },
         // Telemetry batches: per install id (and signed-in user), and per IP for anonymous batches.
         { "name": "TELEMETRY_LIMIT", "namespace_id": "4208", "simple": { "limit": 30, "period": 60 } },
-        { "name": "TELEMETRY_IP_LIMIT", "namespace_id": "4209", "simple": { "limit": 30, "period": 60 } }
+        { "name": "TELEMETRY_IP_LIMIT", "namespace_id": "4209", "simple": { "limit": 30, "period": 60 } },
+        // Support chat posts per user; the chat itself is off here (no SUPPORT_CHAT_ENABLED).
+        { "name": "SUPPORT_LIMIT", "namespace_id": "4210", "simple": { "limit": 20, "period": 60 } }
       ],
       // PS_MYSQL: cmux-next-vitess main (readwriter) through Hyperdrive cmux-next-vitess-production, tables mobile_*.
       // The old Postgres cmux-mobile-prod is no longer bound (kept read-only until its deletion is approved).

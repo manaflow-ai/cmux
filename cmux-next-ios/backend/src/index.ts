@@ -51,6 +51,7 @@ import {
 import { Timing, timingFor } from "./timing.ts"
 import { importStandbyKey, parseStandbyHeader, parseWake, STANDBY_HEADER, STANDBY_PUBLIC_KEY } from "./standby.ts"
 import { mailboxLimits } from "./mailbox-limits.ts"
+import { deleteSupportOwner, SUPPORT_CAPABILITY, supportBridge, supportEmail, supportEnabled, supportRoutes } from "./support.ts"
 import { WorkerEntrypoint } from "cloudflare:workers"
 
 export { TeamHub } from "./team-hub.ts"
@@ -463,11 +464,14 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   const space = spaceOf(req, env)
 
   if (path === "/v1/health" && method === "GET")
-    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1", "timeline-v1"], telemetry: telemetrySwitch(env), stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
+    return json({ ok: true, version: env.API_VERSION, capabilities: ["sealed-chunk-cache-v1", "mailbox-withdraw-v1", "mac-standby-v1", "telemetry-v1", "mac-liveness-v1", "timeline-v1", ...(supportEnabled(env) ? [SUPPORT_CAPABILITY] : [])], telemetry: telemetrySwitch(env), stackProjects: stackProjects(env).map((p) => p.id), colo: colo(req) })
 
   // The Mac helper's standby socket carries no Stack token: its standby key signs it (PROTOCOL.md "Starting cmux
   // from a phone"). Every refusal is the same 401 so nothing tells a prober which part failed.
   if (path === "/v1/standby" && method === "GET") return standbySocket(req, env, ctx, url, space)
+
+  // The support agent's bridge carries its own bearer secret, not a Stack token (PROTOCOL.md "Support chat").
+  if (path === "/v1/support/agent/replies") return supportBridge(req, env, ctx)
 
   const bearer = bearerOf(req)
   if (path === "/v1/diagnostics/telemetry" && method === "POST") {
@@ -510,6 +514,10 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   const me = ownerKey(env, caller)
   const who = hubOwner(env, caller)
   await t.span("limit", limit(env.USER_LIMIT, me, "requests"))
+
+  // PROTOCOL.md "Support chat": the caller's own thread in this build space.
+  const support = supportRoutes(req, env, ctx, path, { caller, owner: me, space })
+  if (support) return support
 
   if (path === "/v1/ice" && method === "GET") {
     await limit(env.ICE_LIMIT, me, "ICE requests")
@@ -750,6 +758,7 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     // stable app's deletion takes every build space with it (it is the person's account); a dev build's
     // purges only its own space, never stable data.
     const gone = await withStore(env, ctx, (s) => s.deleteOwner(me, space ? { space } : "all"))
+    await deleteSupportOwner(env, ctx, me, space ? { space } : "all")
     const spaces = new Set([space, ...gone.map((d) => d.space)])
     await Promise.all([...spaces].map((sp) => userHub(env, { ...caller, space: sp }).purge(hubOwner(env, { ...caller, space: sp }))))
     console.log(JSON.stringify({ msg: "account data deleted", devices: gone.length }))
@@ -1175,6 +1184,10 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
 export default {
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
     await retireAllTeamHubs(env).catch((e) => console.log(JSON.stringify({ msg: "team hub sweep failed", error: String(e) })))
+  },
+  /** Email Routing: the support agent's replies (src/support.ts supportEmail). */
+  async email(message: ForwardableEmailMessage, env: Env, _ctx: ExecutionContext): Promise<void> {
+    await supportEmail(message, env)
   },
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const t = timingFor(ctx)

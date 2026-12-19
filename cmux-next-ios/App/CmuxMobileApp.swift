@@ -143,6 +143,9 @@ struct CmuxMobileApp: App {
                 PermissionsOnboardingDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
+            } else if SupportChatGalleryRoot.isRequested {
+                // `-cmux-mobile-support-chat-gallery STATE`: the support chat's states on fixtures.
+                SupportChatGalleryRoot()
             } else if AgentChatGalleryRoot.isRequested {
                 AgentChatGalleryRoot(records: { AcpmuxGalleryRecords.events($0) })
             } else if PagedScreensGalleryRoot.isRequested {

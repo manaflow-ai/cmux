@@ -21,6 +21,7 @@ parts of [`../PROTOCOL.md`](../PROTOCOL.md), which is the contract.
 - `src/ice.ts`: Cloudflare Realtime TURN credentials (1 h TTL; `turn:false` in the answer when none could be included).
 - `src/telemetry.ts`, `src/telemetry-dedupe.ts`: `POST /v1/diagnostics/telemetry`, validated from `contract/telemetry/*.json`, exported to Axiom (PROTOCOL.md "Telemetry"; secret `AXIOM_TOKEN`).
 - `src/push.ts`: APNs sender for `POST /v1/devices/:deviceId/notify` (fixed text per event kind; never agent output).
+- `src/support.ts`, `src/support-store.ts`, `src/support-mail.ts`: the support chat (PROTOCOL.md "Support chat", below).
 - Rate limits: Workers rate limiting bindings per env (`ratelimits` in `wrangler.jsonc`), keyed by the caller's owner key (the Mac for notify). Tests run without them.
 
 ## Environments
@@ -183,3 +184,51 @@ CMUX_MOBILE_TOKEN_FILE=/private/path/token bun scripts/smoke.ts
 `STACK_PUBLISHABLE_CLIENT_KEY` (empty for production) select the Stack project
 of the test account; `CMUX_MOBILE_TEAM=personal` runs against
 the caller's personal space (`personal-<userId>`) instead of their first Stack team.
+
+## Support chat
+
+PROTOCOL.md "Support chat" is the contract. A prototype: on in dev (`SUPPORT_CHAT_ENABLED` in `wrangler.jsonc`),
+unset (off) in production. Nothing about the agent (addresses, domain, secrets) is in this repo: each is a Worker
+secret of the environment.
+
+| Name | What | Needed for |
+| --- | --- | --- |
+| `SUPPORT_FROM_ADDRESS` | the notification's From, a sender address on the zone with Email Routing | the agent's email |
+| `SUPPORT_AGENT_ADDRESS` | the agent's inbox (a verified Email Routing destination) | the agent's email |
+| `SUPPORT_REPLY_DOMAIN` | the domain of `support+<token>@<domain>` | the agent's email and replies |
+| `SUPPORT_REPLY_SECRET` | HMAC key of the reply token (`openssl rand -hex 32`); rotating it voids every earlier Reply-To | the agent's email and replies |
+| `SUPPORT_AGENT_SENDERS` | comma list of the envelope senders whose replies are accepted | replies |
+| `SUPPORT_BRIDGE_SECRET` | bearer of `POST /v1/support/agent/replies` (`openssl rand -hex 32`) | the bridge |
+
+To turn the email path on for an environment: enable Email Routing on the reply domain's zone with subaddressing
+(so `support+<token>@` keeps its `+detail`), route `support@<domain>` to this Worker (Email Workers), verify the
+agent's inbox as a destination, set the secrets above, and uncomment the `send_email` binding `SUPPORT_EMAIL` in
+that environment of `wrangler.jsonc`. Without the binding a user message is stored and logged `support email not
+configured`.
+
+Attachments are stored in the database (`mediumblob` / `bytea`, at most 3 x 1.5 MiB per message): the Worker has no
+blob store. Move them to R2 before this leaves the prototype.
+
+### Tables
+
+The deployed Worker reads cmux-next-vitess: the tables are
+`backend/db/drizzle-mysql/0007_mobile_support_chat.sql` (expand only; hand-written SQL like the other `mobile_*`
+migrations, which are not in `schema-mysql/index.ts` or the drizzle journal). An operator applies it to
+`development` with `backend/db/migrate-mysql.ts` (and to production through a deploy request) before the switch is
+turned on for that database; until then every support route fails. `drizzle/0007_support_chat.sql` is the Postgres
+twin (attachments as `bytea`).
+
+### The iMessage bridge (not built)
+
+A watcher on the agent's Mac can turn iMessage answers into replies: it reads new messages from the agent's own
+chat (for example with the `imsg` CLI's watch stream), maps each to a thread id (from the notification's Reply-To:
+the 32 hex digits after `support+`, dashes put back 8-4-4-4-12), and posts
+
+```bash
+curl -sS https://<worker>/v1/support/agent/replies \
+  -H "authorization: Bearer $SUPPORT_BRIDGE_SECRET" -H 'content-type: application/json' \
+  -d '{"threadId":"<thread id>","body":"<the answer>","clientId":"imsg-<message guid>"}'
+```
+
+The iMessage guid as `clientId` makes a repeated post harmless (`200`, stored once). The reply is pushed to the
+user's phones like an emailed one. Keep the secret in the Mac's keychain or 1Password, never in a script.

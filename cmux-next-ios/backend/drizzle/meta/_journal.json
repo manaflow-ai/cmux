@@ -50,6 +50,13 @@
       "when": 1795770000000,
       "tag": "0006_device_model_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797705943940,
+      "tag": "0007_support_chat",
+      "breakpoints": true
     }
   ]
 }

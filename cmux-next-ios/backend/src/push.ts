@@ -809,3 +809,67 @@ export const sendApns = async (
     "notify"
   )
 }
+
+/** The support chat's reply push (PROTOCOL.md "Support chat"): fixed text, never the reply itself. */
+export const SUPPORT_REPLY_KIND = "support_reply"
+export const SUPPORT_REPLY_TITLE = "cmux Support"
+export const SUPPORT_REPLY_BODY = "You have a new reply"
+
+/** The APNs body of a support reply: the fixed banner and, under `cmuxSupport`, what the app opens. */
+export const supportReplyPayload = (e: { threadId: string; messageId: string }) => ({
+  aps: {
+    alert: { title: SUPPORT_REPLY_TITLE, body: SUPPORT_REPLY_BODY },
+    sound: "default",
+    "thread-id": "cmux-support",
+    category: "CMUX_SUPPORT_REPLY"
+  },
+  cmuxSupport: { kind: SUPPORT_REPLY_KIND, threadId: e.threadId, messageId: e.messageId }
+})
+
+/**
+ * Sends a support reply's push to every phone of the thread's owner in the thread's build space. It is not one of
+ * PUSH_KINDS (a phone does not opt in to it: it answers the person's own message). Newer replies replace the
+ * older banner (one collapse id per thread). Never throws.
+ */
+export const sendSupportReply = async (
+  config: ApnsConfig,
+  targets: ReadonlyArray<PushRegistration>,
+  e: { threadId: string; messageId: string },
+  now: number,
+  fetcher: typeof fetch = fetch
+): Promise<Array<ApnsSendResult>> => {
+  if (targets.length === 0) return []
+  const tokens = await tokensByEnvironment(config, targets, now)
+  const body = JSON.stringify(supportReplyPayload(e))
+  return sendEachApns(
+    targets,
+    async (t): Promise<ApnsSendResult> => {
+      const host = t.environment === "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com"
+      try {
+        const res = await fetcher(
+          new Request(`https://${host}/3/device/${t.token}`, {
+            method: "POST",
+            headers: {
+              authorization: `bearer ${tokens.get(t.environment)!}`,
+              "apns-topic": t.topic,
+              "apns-push-type": "alert",
+              "apns-priority": "10",
+              "apns-expiration": String(Math.floor((now + 24 * 3600_000) / 1000)),
+              "apns-collapse-id": `support-${e.threadId.replace(/-/g, "")}`,
+              "content-type": "application/json"
+            },
+            body
+          })
+        )
+        const raw = res.status === 200 ? undefined : ((await res.json().catch(() => ({}))) as { reason?: unknown } | null)?.reason
+        const reason = typeof raw === "string" ? raw : undefined
+        if (res.status === 403 && (reason === "ExpiredProviderToken" || reason === "InvalidProviderToken")) forgetProviderToken(signingConfig(config, t.environment))
+        return { token: t.token, environment: t.environment, outcome: classifyApns(res.status, reason), status: res.status, ...(reason ? { reason } : {}) }
+      } catch (err) {
+        return { token: t.token, environment: t.environment, outcome: "failed" as const, status: 0, reason: String(err).slice(0, 120) }
+      }
+    },
+    (t, by) => ({ token: t.token, environment: t.environment, outcome: "skipped", status: by.status, ...(by.reason ? { reason: by.reason } : {}) }),
+    "support reply"
+  )
+}

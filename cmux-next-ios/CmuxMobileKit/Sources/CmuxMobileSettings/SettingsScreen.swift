@@ -42,6 +42,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     let screenSharing: ScreenSharingService?
     /// The account's Cloud pages (Cloud Machines, Automations) and Connect GitHub (nil: no Cloud rows).
     let cloudPages: SettingsCloudPages?
+    /// The support chat (CmuxMobileAgentChat `SupportChatScreen`, built by the shell); nil: no row.
+    /// Shown only while the `support.chat` developer switch is on.
+    let supportChat: (() -> AnyView)?
     private let callKeys = OpenAIKeyModel.shared
     private let callPreferences = VoiceCallPreferences.shared
     private let accentTheme = CmuxMobileAccentTheme.shared
@@ -58,12 +61,14 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @AppStorage(UnfinishedFeature.voice.switchKey) private var voiceSwitch = ""
     @AppStorage(UnfinishedFeature.matchMacTheme.switchKey) private var matchMacThemeSwitch = ""
     @AppStorage(UnfinishedFeature.longPressMenus.switchKey) private var longPressMenusSwitch = ""
+    @AppStorage(DevSwitch.supportChat.key) private var supportChatSwitch = ""
 
-    public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
+    public init(auth: CmuxMobileAuthModel, store: AppStore, settings: SettingsStore, path: Binding<[SettingsRoute]>, scrollRequest: String? = nil, directory: (any SettingsDeviceDirectory)? = nil, sizing: (any TerminalSizingService)? = nil, callChief: (() -> Void)? = nil, screenSharing: ScreenSharingService? = nil, cloudPages: SettingsCloudPages? = nil, supportChat: (() -> AnyView)? = nil, inviteToTeam: @escaping (Team) -> Void, saveAppearance: @escaping (TeamAppearance, Team) -> Void, @ToolbarContentBuilder leading: @escaping () -> Leading) {
         self.scrollRequest = scrollRequest
         self.callChief = callChief
         self.screenSharing = screenSharing
         self.cloudPages = cloudPages
+        self.supportChat = supportChat
         self.directory = directory
         self.sizing = sizing
         self.auth = auth
@@ -206,6 +211,13 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         tileLabel("Help", SettingsSearchIndex.help)
                     }
                     .accessibilityIdentifier("settings.help")
+                    if showsSupportChat {
+                        NavigationLink(value: SettingsRoute.supportChat) {
+                            SettingsTileLabel(verbatim: String(localized: "mobile.settings.contactSupport", defaultValue: "Contact Support", bundle: .module),
+                                              symbol: "bubble.left.and.text.bubble.right.fill", tint: .blue)
+                        }
+                        .accessibilityIdentifier("settings.supportChat")
+                    }
                     NavigationLink(value: SettingsRoute.about) {
                         tileLabel("About", SettingsSearchIndex.about, value: VersionFooter.version)
                     }
@@ -264,6 +276,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             .onChange(of: showsLongPressMenus) { _, shows in
                 if !shows { path.removeAll { $0 == .longPressMenus } }
             }
+            .onChange(of: showsSupportChat) { _, shows in
+                if !shows { path.removeAll { $0 == .supportChat } }
+            }
             .onAppear { Task { notificationPermission = await NotificationPermission.current() } }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
@@ -283,6 +298,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     private var showsMatchMacTheme: Bool { UnfinishedFeature.matchMacTheme.isEnabled(stored: matchMacThemeSwitch) }
     /// Settings > Long-Press Menus (UnfinishedFeature.longPressMenus, hidden for v1).
     private var showsLongPressMenus: Bool { UnfinishedFeature.longPressMenus.isEnabled(stored: longPressMenusSwitch) }
+
+    /// Settings > Contact Support: the shell gave a chat and the `support.chat` switch is on.
+    private var showsSupportChat: Bool {
+        supportChat != nil && (DevSwitch.supportChat.allows(supportChatSwitch) ? supportChatSwitch : DevSwitch.supportChat.defaultValue) == "on"
+    }
 
     /// The query, trimmed: empty draws the root, anything else the results.
     private var searchText: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -386,6 +406,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             cloudPages?.automations()
         case .longPressMenus:
             LongPressMenusPage()
+        case .supportChat:
+            if showsSupportChat { supportChat?() }
         case .general: GeneralPage(settings: settings, context: rowContext)
         case .appearance: AppearancePage(settings: settings, accents: accentTheme)
         case .privacy: PrivacyPage(settings: settings, store: store)
@@ -451,6 +473,8 @@ public enum SettingsRoute: Hashable, Sendable {
     case internalSettings
     /// A registered feature's own page (``SettingsFeatureRows/destination``), by its id.
     case feature(String)
+    /// Contact Support: the in-app support chat (`support.chat` developer switch).
+    case supportChat
 
     /// The route named by its case name (DEBUG launch arguments). The old
     /// name "pairedMacs" opens Devices.
@@ -466,7 +490,7 @@ public enum SettingsRoute: Hashable, Sendable {
         }
         let all: [SettingsRoute] = [.account, .team, .transport, .devices, .terminal, .terminalSizing, .composer, .browser, .notifications,
                                     .folderAccess, .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .appIcon, .cloudMachines, .automations,
-                                    .longPressMenus, .devSwitches, .help, .internalSettings,
+                                    .longPressMenus, .devSwitches, .help, .internalSettings, .supportChat,
                                     .general, .appearance, .privacy, .developer, .about]
         guard let route = all.first(where: { "\($0)" == name }) else {
             // A registered feature's page, by its id (SettingsFeatureRows).
