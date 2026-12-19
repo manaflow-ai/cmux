@@ -458,7 +458,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // previous owner's end is settled (a death counted) once.
     supervision::start(&home());
     #[cfg(unix)]
-    crate::config::chief_builtins::handoff::restore(&home(), &socket_path());
+    crate::config::chief_builtins::handoff::restore(&home(), &socket_path(), &config);
     // Its progress for a waiter to read: a holder that stops beating and accepting is replaced.
     #[cfg(unix)]
     hung_holder::arm(&home());

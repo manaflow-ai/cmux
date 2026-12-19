@@ -5,6 +5,7 @@
 //! Other layouts still require their launcher to name the Chief home.
 use super::CHIEF_MUX_HOME_ENV;
 use crate::home_fs;
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -14,10 +15,57 @@ use std::time::Duration;
 const FILE: &str = "chief-handoff.v1";
 // A local Chief waits 20 s for the next daemon (optchat-chief acpmux_daemon::HANDOFF_WAIT).
 const MAX_AGE: Duration = Duration::from_secs(30);
-static RESTORED: OnceLock<PathBuf> = OnceLock::new();
+type Pins = BTreeMap<String, String>;
+type Digest = [u8; blake3::OUT_LEN];
+
+struct Restored {
+    root: PathBuf,
+    // Some even if no saved preset matched. Never import replacement
+    // launcher sockets for a standalone Chief.
+    standalone: Option<(Digest, Pins)>,
+}
+
+static RESTORED: OnceLock<Restored> = OnceLock::new();
 
 pub(super) fn restored() -> Option<PathBuf> {
-    RESTORED.get().cloned()
+    RESTORED.get().map(|r| r.root.clone())
+}
+
+pub(super) fn standalone() -> Option<&'static Pins> {
+    RESTORED.get()?.standalone.as_ref().map(|(_, pins)| pins)
+}
+
+fn app_marker() -> Digest {
+    *blake3::hash(b"chief/app-links/v1").as_bytes()
+}
+
+// A private home identifies the account, not who owns its terminals.
+// Bind only the exact pins of the previous launcher. A saved subagent
+// preset is a candidate, never by itself authority to retarget the CLI.
+fn direct_marker(env: &Pins) -> Digest {
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"chief/standalone/v1");
+    for key in super::SUBAGENT_PINNED_KEYS {
+        if let Some(value) = env.get(key) {
+            hash.update(key.as_bytes()).update(&[0]);
+            hash.update(&(value.len() as u64).to_le_bytes()).update(value.as_bytes());
+        }
+    }
+    *hash.finalize().as_bytes()
+}
+
+fn matching_pins(cfg: &crate::config::Config, marker: Digest) -> Pins {
+    for (name, preset) in &cfg.presets {
+        if super::parse(name).is_some_and(|b| b.is_subagent())
+            && direct_marker(&preset.env) == marker
+        {
+            return super::SUBAGENT_PINNED_KEYS
+                .into_iter()
+                .filter_map(|k| preset.env.get(k).map(|v| (k.to_owned(), v.clone())))
+                .collect();
+        }
+    }
+    Pins::new()
 }
 
 /// The private daemon lives in <Chief>/acpmux. NIGHTLY uses the app's ~/.acpmux
@@ -73,39 +121,59 @@ pub(crate) fn leave(home: &Path, socket: &Path) {
     if candidate(home, &user).as_ref() != Some(&root) {
         return;
     }
-    // A standalone daemon may use the same directory layout while
-    // pinning its own sockets. Its stored routes remain authoritative.
-    if restored().is_none() {
+    let Some(key) = binding(home, socket, &root) else { return };
+    let marker = if let Some(previous) = RESTORED.get() {
+        previous.standalone.as_ref().map_or_else(app_marker, |(mark, _)| *mark)
+    } else {
         let links = cmux_home_rules::chief_home::acpmux::links(&root.to_string_lossy());
-        if !super::app_launch(&root, &super::Context::current().pinned, &links) {
-            return;
-        }
-    }
-    if let Some(key) = binding(home, socket, &root)
-        && let Err(e) = home_fs::write(home.join(FILE), key.as_bytes())
-    {
+        let pins = super::Context::current().pinned;
+        if super::app_launch(&root, &pins, &links) { app_marker() } else { direct_marker(&pins) }
+    };
+    let mut bytes = key.as_bytes().to_vec();
+    bytes.extend_from_slice(&marker);
+    if let Err(e) = home_fs::write(home.join(FILE), &bytes) {
         tracing::warn!("could not leave Chief restart binding: {e}");
     }
 }
 
 /// Consume once while holding daemon.lock. Even an invalid explicit setting
 /// supersedes a predecessor. Only a matching, recent binding can fill an omission.
-pub(crate) fn restore(home: &Path, socket: &Path) {
+pub(crate) fn restore(home: &Path, socket: &Path, cfg: &crate::config::Config) {
     let Some(user) = dirs::home_dir() else { return };
     let configured = std::env::var_os(CHIEF_MUX_HOME_ENV).is_some();
-    if let Some(root) = take(home, socket, &user, configured) {
-        let _ = RESTORED.set(root);
+    if let Some((root, marker)) = take(home, socket, &user, configured) {
+        // Old records prove only the home. Require the app's two
+        // published links before inferring ownership from one.
+        let app = marker.map_or_else(
+            || {
+                ["state/app.sock", "state/app-daemon.sock"]
+                    .iter()
+                    .all(|p| root.join(p).is_symlink())
+            },
+            |m| m == app_marker(),
+        );
+        let standalone = (!app).then(|| {
+            let mark = marker.unwrap_or_else(|| direct_marker(&Pins::new()));
+            (mark, matching_pins(cfg, mark))
+        });
+        let _ = RESTORED.set(Restored { root, standalone });
     }
 }
 
-fn take(home: &Path, socket: &Path, user: &Path, configured: bool) -> Option<PathBuf> {
+fn take(
+    home: &Path,
+    socket: &Path,
+    user: &Path,
+    configured: bool,
+) -> Option<(PathBuf, Option<Digest>)> {
     let path = home.join(FILE);
     let mut file = home_fs::private_state_file(&path).ok()?;
     home_fs::remove_file(&path).ok()?;
     let meta = file.metadata().ok()?;
     let mut bytes = [0; blake3::OUT_LEN];
+    let tagged = meta.len() == (2 * blake3::OUT_LEN) as u64;
     if configured
-        || meta.len() != blake3::OUT_LEN as u64
+        || (!tagged && meta.len() != blake3::OUT_LEN as u64)
         || meta.modified().ok()?.elapsed().ok()? > MAX_AGE
     {
         return None;
@@ -113,7 +181,16 @@ fn take(home: &Path, socket: &Path, user: &Path, configured: bool) -> Option<Pat
     let root = candidate(home, user)?;
     let expected = binding(home, socket, &root)?;
     file.read_exact(&mut bytes).ok()?;
-    (expected.as_bytes() == &bytes).then_some(root)
+    if expected.as_bytes() != &bytes {
+        return None;
+    }
+    let marker = if tagged {
+        file.read_exact(&mut bytes).ok()?;
+        Some(bytes)
+    } else {
+        None
+    };
+    Some((root, marker))
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

@@ -23,7 +23,7 @@ fn consumes_a_recent_binding_once_and_defers_to_any_explicit_setting() {
         let put =
             || home_fs::write(&record, binding(home, socket, root).unwrap().as_bytes()).unwrap();
         put();
-        assert_eq!(take(home, socket, user, false).as_deref(), Some(root));
+        assert_eq!(take(home, socket, user, false), Some((root.to_owned(), None)));
         assert_eq!(take(home, socket, user, false), None);
         put();
         assert_eq!(take(home, socket, user, true), None);
@@ -91,4 +91,14 @@ fn refuses_redirects_a_writable_parent_and_nonprivate_data() {
         symlink(root.join("older"), root.join("optchat")).unwrap();
         assert!(binding(home, socket, root).is_none());
     });
+}
+
+#[test]
+fn a_saved_pin_cannot_encode_a_second_key() {
+    let together = Pins::from([("CMUX_TUI_SOCKET".into(), "a\0CMUX_MUX_SOCKET\0b".into())]);
+    let separate = Pins::from([
+        ("CMUX_TUI_SOCKET".into(), "a".into()),
+        ("CMUX_MUX_SOCKET".into(), "b".into()),
+    ]);
+    assert_ne!(direct_marker(&together), direct_marker(&separate));
 }

@@ -304,6 +304,9 @@ pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) 
         return;
     }
     let links = cmux_home_rules::chief_home::acpmux::links(&root.to_string_lossy());
+    if handoff::standalone().is_some() {
+        return;
+    }
     let restored = handoff::restored().is_some();
     if !restored && !app_launch(root, &ctx.pinned, &links) {
         return;
@@ -397,7 +400,13 @@ pub struct Context {
 impl Context {
     /// This daemon's own context.
     pub fn current() -> Self {
-        let own = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
+        let own = |key: &str| {
+            #[cfg(unix)]
+            if let Some(pins) = handoff::standalone() {
+                return pins.get(key).cloned();
+            }
+            std::env::var(key).ok().filter(|v| !v.is_empty())
+        };
         Self {
             chief_home: chief_home(),
             bundle: std::env::current_exe()

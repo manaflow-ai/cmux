@@ -160,11 +160,9 @@ impl Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(None)) {
-            // SAFETY: the pid of the child this test spawned and still owns.
-            unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
-            let _ = self.child.wait();
-        }
+        // SAFETY: the pid of the child this test spawned and still owns.
+        unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        let _ = self.child.wait();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -391,6 +389,9 @@ fn home_id(home: &Path) -> String {
     format!("{hash:08x}")
 }
 
+#[path = "chief_captures.rs"]
+mod captures;
+
 /// A neutral launcher replaces the daemon mid-turn. Only the first daemon gets the
 /// Chief home in its environment. Neither client supplies a path.
 async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
@@ -488,6 +489,7 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
             .env("ACPMUX_HOME", &home)
             .env("ACPMUX_SOCKET", &socket)
             .env("CMUX_NEXT_CONFIG_FILE", &settings)
+            .env("ACPMUX_XCRUN", "/usr/bin/false")
             .env("CMUX_AGENT_TOOLS_BIN_DIR", &tool_bin)
             .env("ACPMUX_AGENT_TOOLS", "1")
             .env_remove("ACPMUX_CHIEF_MUX_HOME")
@@ -641,6 +643,9 @@ printf '%s\n' '{{"access_token":"short-lived-fixture","api_origin":"https://owne
                     "CMUX_BUILD_SPACE=dev:desk"
                 );
             }
+            if !explicit && custom {
+                captures::check(&mut chief, &user, &sub, &listeners[1].0, &control).await;
+            }
             for (profile, preset) in [
                 ("fother", Some(&sub)),
                 ("fother", Some(&other)),
@@ -763,23 +768,88 @@ printf '%s\n' '{{"access_token":"short-lived-fixture","api_origin":"https://owne
     }
 }
 
-/// A directory layout alone does not make a standalone daemon
-/// app-owned. Only an app launch may grant the next daemon its links.
+/// The successor still needs the home for Codex. A standalone
+/// launch must never turn into an app launch by directory layout.
 #[tokio::test]
 async fn a_restart_keeps_standalone_socket_pins_out_of_app_handoffs() {
     use std::os::unix::fs::PermissionsExt;
-    let mut d = Daemon::start_with("solo", &[("ACPMUX_HOME", "mux/acpmux")]);
-    let root = d.dir.join("mux");
+    let temp = cmux_unix_socket::short_test_dir("solo");
+    let user = temp.path().canonicalize().unwrap();
+    let root = user.join("chief");
     let home = root.join("acpmux");
-    std::fs::create_dir_all(root.join("optchat")).unwrap();
-    for dir in [&home, &root, &root.join("optchat")] {
+    let socket = home.join("acpmux.sock");
+    for dir in [&root, &home, &root.join("optchat")] {
+        std::fs::create_dir_all(dir).unwrap();
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let mut chief = Rpc::connect(&d.socket).await;
-    let stop = chief.call("_acpmux/shutdown", json!({"endAgents":false})).await;
-    assert!(stop.get("error").is_none(), "{stop}");
-    assert!(d.child.wait().unwrap().success());
-    assert!(!home.join("chief-handoff.v1").exists(), "granted a standalone daemon app ownership");
+    std::fs::write(
+        home.join("config.json"),
+        json!({"harnesses":{"fcodex":{"argv":["python3",FAKE],"family":"codex"}}}).to_string(),
+    )
+    .unwrap();
+    let id = home_id(&root);
+    let sub = format!("optchat-sub-{id}-codex");
+    let turn = format!("optchat-chief-codex-{id}");
+    for first in [true, false, false] {
+        let mut cmd = daemon_env::command(&user, daemon_env::Agents::StandIn, &[]);
+        cmd.args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "warn"])
+            .env("HOME", &user)
+            .env("ACPMUX_HOME", &home)
+            .env("ACPMUX_SOCKET", &socket)
+            .env_remove("ACPMUX_CHIEF_MUX_HOME")
+            .env_remove("CMUX_APP_DAEMON_SOCKET")
+            .env_remove("CMUX_SOCKET_PATH")
+            .env("CMUX_TUI_SOCKET", "/tmp/wrong-tui.sock")
+            .env("CMUX_CHIEF_OWNER_SOCKET", "/tmp/wrong-owner.sock")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        if first {
+            cmd.env("ACPMUX_CHIEF_MUX_HOME", &root)
+                .env("CMUX_TUI_SOCKET", "/tmp/solo-tui.sock")
+                .env("CMUX_CHIEF_OWNER_SOCKET", "/tmp/solo-owner.sock");
+        }
+        let mut child = tokio::process::Command::from(cmd).kill_on_drop(true).spawn().unwrap();
+        let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while let Some(line) = stdout.next_line().await.unwrap() {
+                if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["ready"] == true) {
+                    return;
+                }
+            }
+            panic!("standalone daemon exited before ready");
+        })
+        .await
+        .unwrap();
+        let mut client = Rpc::connect(&socket).await;
+        for name in [&turn, &sub] {
+            let set = client
+                .call("_acpmux/presets", json!({"name":name,"set":{"harness":"fcodex"}}))
+                .await;
+            assert!(set.get("error").is_none(), "standalone first={first}: {set}");
+        }
+        let env = stored_env(&mut client, &turn).await;
+        assert_eq!(env["CODEX_HOME"], json!(root.join("optchat/turn-codex")));
+        let env = stored_env(&mut client, &sub).await;
+        assert_eq!(env["CMUX_TUI_SOCKET"], "/tmp/solo-tui.sock");
+        assert_eq!(env["CMUX_CHIEF_OWNER_SOCKET"], "/tmp/solo-owner.sock");
+        let made = client.call("session/new",json!({"cwd":user,"mcpServers":[],"_meta":{"acpmux":{"harness":"fcodex","preset":sub}}})).await;
+        let sid = made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
+        assert_eq!(
+            client.prompt_text(sid, "env: CMUX_CHIEF_OWNER_SOCKET").await,
+            "CMUX_CHIEF_OWNER_SOCKET=/tmp/solo-owner.sock"
+        );
+        client.call("_acpmux/kill", json!({"sessionId":sid})).await;
+        let stop = client.call("_acpmux/shutdown", json!({"endAgents":false})).await;
+        assert!(stop.get("error").is_none(), "{stop}");
+        assert!(
+            tokio::time::timeout(Duration::from_secs(30), child.wait())
+                .await
+                .unwrap()
+                .unwrap()
+                .success()
+        );
+    }
 }
 
 #[tokio::test]
