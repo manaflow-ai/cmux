@@ -59,6 +59,17 @@ fn var_in(key: &str, process: impl Fn(&str) -> Option<String>) -> Option<String>
     }
 }
 
+/// Explicit app selection is honored by older cmux CLIs as well.
+/// A Chief tool call must never pick the build that launched acpmux.
+pub(crate) fn chief_app_args() -> impl Iterator<Item = String> {
+    var("CMUX_CHIEF_OWNER_SOCKET")
+        .filter(|v| !v.is_empty())
+        .and_then(|_| var("CMUX_SOCKET_PATH").filter(|v| !v.is_empty()))
+        .map(|control| ["--app-socket".to_owned(), control])
+        .into_iter()
+        .flatten()
+}
+
 /// The [`scope`]'s env, empty outside one: what a child this request starts must carry, since
 /// it inherits only the process env, never the scope (a gateway chat's caller token among it).
 pub fn scoped() -> Vec<(String, String)> {

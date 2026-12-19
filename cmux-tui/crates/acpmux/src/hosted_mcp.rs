@@ -311,11 +311,7 @@ async fn mint(cmux: &std::ffi::OsStr, origin: Option<&str>) -> Result<Minted, St
     let mut command = tokio::process::Command::new(cmux);
     // The selected CLI can predate Chief's fail-closed socket routing.
     // Pass the pin it already supports when the app is relaunching.
-    if crate::tool_env::var("CMUX_CHIEF_OWNER_SOCKET").is_some_and(|v| !v.is_empty())
-        && let Some(control) = crate::tool_env::var("CMUX_SOCKET_PATH").filter(|v| !v.is_empty())
-    {
-        command.arg("--app-socket").arg(control);
-    }
+    command.args(crate::tool_env::chief_app_args());
     let mut child =
         command
             .args(["--json", "auth", "token"])

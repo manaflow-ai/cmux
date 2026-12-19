@@ -541,6 +541,8 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
                         .find(|s| s["name"] == "cmux")
                         .expect("Chief's cmux server");
                     assert_eq!(mcp["command"], json!(tool_bin.join("cmux")));
+                    assert_eq!(mcp["args"][0], "--app-socket");
+                    assert_eq!(mcp["args"][1], json!(control));
                     let route = mcp["env"].as_array().unwrap();
                     if preset == Some(&sub) {
                         let upstreams = route
@@ -580,7 +582,13 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
                         );
                         let value =
                             route.iter().find(|e| e["name"] == k).and_then(|e| e["value"].as_str());
-                        assert_eq!(value, Some(v.as_str()), "MCP {k}");
+                        let expected = if k == "CMUX_BROWSER_HOST_SOCKET" {
+                            use cmux_tui_platform::browser_host_socket as host;
+                            host::for_daemon(&host::daemon_target(&daemon)).display().to_string()
+                        } else {
+                            v
+                        };
+                        assert_eq!(value, Some(expected.as_str()), "MCP {k}");
                     }
                 }
             }
@@ -1137,7 +1145,15 @@ for line in sys.stdin:
             json!({"protocolVersion":"2025-06-18","clientInfo":{"name":"old","version":"0"},"capabilities":{}}),
         ),
         (2, "tools/call", json!({"name":"pr_state","arguments":{}})),
+        (3, "tools/call", json!({"name":"pr_state","arguments":{}})),
     ] {
+        if id == 3 {
+            std::os::unix::fs::symlink(
+                user.join("reopened.sock"),
+                mux.join("state/app-daemon.sock"),
+            )
+            .unwrap();
+        }
         let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let body = json!({"id":id,"jsonrpc":"2.0","method":method,"params":params}).to_string();
         stream.write_all(format!("POST /mcp/{session} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",authorization,body.len()).as_bytes()).await.unwrap();
@@ -1162,9 +1178,11 @@ for line in sys.stdin:
         assert_eq!(env["resolved"], json!(mux.join("state/app.sock")));
         assert_eq!(
             env["browser"],
-            json!(cmux_tui_platform::browser_host_socket::for_daemon(
-                &mux.join("state/app-daemon.sock")
-            ))
+            json!(cmux_tui_platform::browser_host_socket::for_daemon(&if id == 3 {
+                user.join("reopened.sock")
+            } else {
+                mux.join("state/app-daemon.sock")
+            }))
         );
         assert_eq!(env["CMUX_TUI_SOCKET"], json!(mux.join("state/app-daemon.sock")));
         assert_eq!(env["ACPMUX_SOCKET"], json!(socket));

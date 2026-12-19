@@ -20,6 +20,20 @@ pub(in crate::cli::agents) enum ChatTarget {
     NewChat { in_existing_workspace: bool },
 }
 
+/// Only the CLI carrier registered for this home can reinterpret
+/// its own compatibility pin as the inherited route. An explicit
+/// --app-socket still overrides the normal owner-daemon fallback.
+fn inherited_chief_pin(global: &GlobalArgs) -> bool {
+    let Some(app) = global.app_socket.as_deref() else { return false };
+    let Some(home) = std::env::var_os("CMUX_CHIEF_HOME").filter(|v| !v.is_empty()) else {
+        return false;
+    };
+    app == Path::new(&home).join("state/app.sock")
+        && ["CMUX_CHIEF_MCP_APP_PIN", chief_target::APP_CONTROL_KEY]
+            .iter()
+            .all(|key| std::env::var_os(key).is_some_and(|v| Path::new(&v) == app))
+}
+
 impl ChatRoute {
     pub(in crate::cli::agents) fn resolve(
         global: &GlobalArgs,
@@ -27,7 +41,7 @@ impl ChatRoute {
     ) -> Result<Self, CallFailure> {
         let mut route = Self { global: global.clone(), acpmux: None };
         let daemon = wire::resolve_socket_with_origin(global);
-        let chief_owner_fallback = global.app_socket.is_none()
+        let chief_owner_fallback = (global.app_socket.is_none() || inherited_chief_pin(global))
             && global.socket.is_none()
             && global.session.is_none()
             && matches!(&daemon, Ok((path, _))

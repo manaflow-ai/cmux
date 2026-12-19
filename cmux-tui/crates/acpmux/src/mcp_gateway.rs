@@ -416,6 +416,8 @@ pub const NO_CLIENT_NOTICES_ENV: &str = "CMUX_MCP_NO_CLIENT_NOTICES";
 
 /// One running `cmux mcp serve`.
 struct Server {
+    /// Owner link and the browser pin given to a compatible Chief CLI.
+    browser_route: Option<(PathBuf, PathBuf)>,
     child: Mutex<Option<Child>>,
     stdin: tokio::sync::Mutex<Option<ChildStdin>>,
     waiting: Arc<Mutex<HashMap<String, Waiter>>>,
@@ -1355,7 +1357,12 @@ impl Chat {
     async fn server(self: &Arc<Self>, for_initialize: bool) -> Result<Arc<Server>> {
         let mut slot = self.server.lock().await;
         if let Some(server) = slot.as_ref().filter(|s| s.live()) {
-            return Ok(server.clone());
+            // Do not discard a server that another in-flight request
+            // still owns. The next idle request will reopen it and replay
+            // initialize after the app republishes its daemon link.
+            if Arc::strong_count(server) > 1 || !server.browser_changed() {
+                return Ok(server.clone());
+            }
         }
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let chat = Arc::downgrade(self);
@@ -1414,6 +1421,14 @@ impl Server {
             .stdin(cmux_process::Stdio::piped())
             .stdout(cmux_process::Stdio::piped())
             .stderr(cmux_process::Stdio::null());
+        let browser_route = launch
+            .args
+            .first()
+            .filter(|arg| *arg == "--app-socket")
+            .and_then(|_| crate::agent_tools::chief_browser_route(&launch.env));
+        if let Some((_, socket)) = &browser_route {
+            command.env("CMUX_BROWSER_HOST_SOCKET", socket);
+        }
         // As the harness's own stdio launch: a chat folder that is gone fails the start, never
         // runs the tools in the daemon's folder.
         if let Some(cwd) = &launch.cwd {
@@ -1434,11 +1449,19 @@ impl Server {
             read_answers(stdout, waiting.clone(), alive.clone(), list_changed),
         );
         Ok(Server {
+            browser_route,
             child: Mutex::new(Some(child)),
             stdin: tokio::sync::Mutex::new(Some(stdin)),
             waiting,
             alive,
         })
+    }
+
+    fn browser_changed(&self) -> bool {
+        use cmux_tui_platform::browser_host_socket as host;
+        self.browser_route
+            .as_ref()
+            .is_some_and(|(daemon, pin)| host::for_daemon(&host::daemon_target(daemon)) != *pin)
     }
 
     fn live(&self) -> bool {

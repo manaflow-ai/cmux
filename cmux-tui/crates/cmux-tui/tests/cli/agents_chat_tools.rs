@@ -197,12 +197,16 @@ fn error_of(value: &Value) -> &Value {
 /// `serve` is code mode, which lists only `cmux_docs` and `cmux_exec`;
 /// `--all-tools` lists each tool with its schema and annotations.
 fn mcp(daemon: &Daemon, caller: &str, calls: &[(&str, Value)]) -> (Vec<Value>, Vec<Value>) {
-    let mut child = cmux(daemon, Some(caller))
+    let mut command = cmux(daemon, Some(caller));
+    command.arg("--app-socket").arg(daemon.dir.join("no-app.sock"));
+    mcp_command(command, calls)
+}
+
+fn mcp_command(mut command: Command, calls: &[(&str, Value)]) -> (Vec<Value>, Vec<Value>) {
+    let mut child = command
         // The person said yes to cmux's tools for the agents cmux starts (`agents.cmuxMcp` on), as
         // acpmux tells a chat it starts; without it `serve` is the off server (mcp.rs `refusal`).
         .env("CMUX_AGENT_TOOLS_ANSWER", "on")
-        .arg("--app-socket")
-        .arg(daemon.dir.join("no-app.sock"))
         .args(["mcp", "serve", "--all-tools"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1067,6 +1071,39 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     let (code, state) = chat_json(chief_restarting(), &["state", &owner_chat]);
     assert_eq!(code, Some(0), "{state}");
     assert_eq!(state["result"]["chat"], owner_chat.as_str(), "{state}");
+
+    // The MCP launcher pins even an unpublished link so an older CLI
+    // cannot fall through to a different build. A real explicit socket
+    // must still win over a session's inherited owner daemon.
+    let home = shell.dir.join("chief");
+    let control = home.join("state/app.sock");
+    for internal in [false, true] {
+        let mut cmd = cmux_with_home(&shell, Some(&owner_chat));
+        cmd.env("CMUX_CHIEF_HOME", &home)
+            .env("CMUX_CHIEF_OWNER_SOCKET", &shell.socket)
+            .env("CMUX_APP_DAEMON_SOCKET", home.join("state/app-daemon.sock"))
+            .env("CMUX_TUI_SOCKET", home.join("state/app-daemon.sock"))
+            .env("CMUX_SOCKET_PATH", &control)
+            .env_remove("CMUX_CHIEF_MCP_APP_PIN")
+            .arg("--app-socket")
+            .arg(&control);
+        if internal {
+            cmd.env("CMUX_CHIEF_MCP_APP_PIN", &control);
+        }
+        let (_, results) = mcp_command(cmd, &[("agents_chat_state", json!({"target":owner_chat}))]);
+        let result = &results[0];
+        if internal {
+            assert_eq!(result["isError"], false, "{result}");
+            assert_eq!(
+                result["structuredContent"]["result"]["chat"],
+                owner_chat.as_str(),
+                "{result}"
+            );
+        } else {
+            assert_eq!(result["isError"], true, "{result}");
+            assert!(result.to_string().contains("app.unreachable"), "{result}");
+        }
+    }
 
     // The GUI can accept new chats before Chief's daemon link is published.
     for args in [&["new"][..], &["new", "--workspace", &app_workspace][..]] {

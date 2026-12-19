@@ -586,21 +586,43 @@ pub fn cmux_cli() -> Option<PathBuf> {
 /// explicit global --app-socket and a non-default browser host pin.
 /// Current CLIs additionally follow the daemon link on every call.
 pub(crate) fn pin_chief_mcp(args: &mut Vec<String>, env: &mut Vec<(String, String)>) {
+    if !args.first().is_some_and(|arg| arg == "mcp") {
+        return;
+    }
     let get = |name: &str| {
-        env.iter().rev().find(|(key, _)| key == name).map(|(_, v)| v).filter(|v| !v.is_empty())
+        env.iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, v)| v.clone())
+            .filter(|v| !v.is_empty())
     };
-    if get("CMUX_CHIEF_OWNER_SOCKET").is_none() || !args.first().is_some_and(|arg| arg == "mcp") {
+    if get("CMUX_CHIEF_OWNER_SOCKET").is_none() {
         return;
     }
     if let Some(control) = get("CMUX_SOCKET_PATH") {
         args.splice(0..0, ["--app-socket".to_owned(), control.clone()]);
+        // Distinguish this compatibility pin from an explicit app the
+        // person named when the CLI resolves an existing owner chat.
+        env.retain(|(key, _)| key != "CMUX_CHIEF_MCP_APP_PIN");
+        env.push(("CMUX_CHIEF_MCP_APP_PIN".into(), control));
     }
-    if let Some(daemon) = get("CMUX_TUI_SOCKET") {
-        use cmux_tui_platform::browser_host_socket as host;
-        let socket = host::for_daemon(&host::daemon_target(Path::new(daemon)));
+    if let Some((_, socket)) = chief_browser_route(env) {
         env.retain(|(key, _)| key != "CMUX_BROWSER_HOST_SOCKET");
         env.push(("CMUX_BROWSER_HOST_SOCKET".into(), socket.display().to_string()));
     }
+}
+
+/// Re-evaluate the owning daemon link at each gateway launch. The old
+/// CLI reads only this resolved browser socket from its environment.
+pub(crate) fn chief_browser_route(env: &[(String, String)]) -> Option<(PathBuf, PathBuf)> {
+    use cmux_tui_platform::browser_host_socket as host;
+    let get = |name: &str| {
+        env.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v).filter(|v| !v.is_empty())
+    };
+    get("CMUX_CHIEF_OWNER_SOCKET")?;
+    let daemon = PathBuf::from(get("CMUX_TUI_SOCKET")?);
+    let socket = host::for_daemon(&host::daemon_target(&daemon));
+    Some((daemon, socket))
 }
 
 /// Use the same bounded, per-binary probe for a kept gateway

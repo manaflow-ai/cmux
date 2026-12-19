@@ -40,7 +40,7 @@ async fn a_chief_route_reaches_a_move_even_in_a_gateway_scope() {
     crate::test_exec::write_executable(
         &cli,
         r#"#!/bin/sh
-[ "$*" = "move adopted-123 --to here --json" ] || exit 1
+[ "$*" = "--app-socket /owned/state/app.sock move adopted-123 --to here --json" ] || exit 1
 [ "$CMUX_SOCKET_PATH" = "/owned/state/app.sock" ] || exit 2
 [ "$ACPMUX_SOCKET" = "/owned/acpmux.sock" ] || exit 3
 [ "$CMUX_CHIEF_OWNER_SOCKET" = "/owned/optchat/owner.sock" ] || exit 4
