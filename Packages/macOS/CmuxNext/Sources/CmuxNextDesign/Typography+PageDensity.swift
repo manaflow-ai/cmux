@@ -49,6 +49,6 @@ public extension Typography {
         return body / drawn * interfaceScale
     }
     /// The Home (iMessage-style) chat's size from the density: 1 at every built-in, which never scales it, or a custom
-    /// density's `homeTextScale` (the Density Playground). The Chief chat's transcript zooms by it with Agent Chat Zoom.
+    /// density's `homeTextScale` (the Density Playground). The Chief transcript combines it with Chief Chat Zoom.
     static var homeChatDensityScale: CGFloat { Metrics.tokens.tokens["homeTextScale"].map { CGFloat($0) } ?? 1 }
 }

@@ -59,7 +59,7 @@ extension HomeNativeTranscriptView {
     func layoutFind() {
         guard let pill = findPill, !pill.isHidden else { return }
         let fitting = pill.fittingSize
-        let inset = 12 * Self.chatScale
+        let inset = 12 * transcript.zoom
         let width = max(0, min(fitting.width, bounds.width - 2 * inset))
         let frame = CGRect(x: bounds.width - width - inset, y: transcript.headerHeight + pinnedSectionClearance + 8,
                            width: width, height: fitting.height).integral
