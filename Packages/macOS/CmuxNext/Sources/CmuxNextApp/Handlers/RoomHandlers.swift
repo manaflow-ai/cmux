@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextSettings
 import CmuxNextSidebar
 import CmuxNextWindowRules
 
@@ -20,13 +21,13 @@ enum RoomHandlers {
         }
         bind("space.new") { try create(invocation: $0, context) }
         bind("space.newIncognito") {
-            guard ChromeBrowserPolicy.incognitoMode(context.services.settings.managedPolicy) != .disabled else {
+            guard ChromeBrowserPolicy.incognitoMode(context.services.settings?.managedPolicy ?? [:]) != .disabled else {
                 return context.refuse("Incognito mode is disabled by your organization.")
             }
             try create(invocation: $0, context, action: "space.newIncognito", incognito: true)
         }
         context.setTargetReason("space.newIncognito") { _ in
-            ChromeBrowserPolicy.incognitoMode(context.services.settings.managedPolicy) == .disabled
+            ChromeBrowserPolicy.incognitoMode(context.services.settings?.managedPolicy ?? [:]) == .disabled
                 ? "Incognito mode is disabled by your organization."
                 : nil
         }
