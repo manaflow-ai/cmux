@@ -26,7 +26,7 @@ pub use adapters::{
     session_folders,
 };
 pub use entry::{AdapterKind, ChatEntry, ChatKey, Resume, TitleSource};
-pub use index::{ChatChange, ChatIndex, IndexedChat};
+pub use index::{ChatChange, ChatIndex, IndexedChat, Place};
 pub use roots::{
     ChatRoot, Discovery, DiscoveryInput, Platform, RecordedRoots, RefusedRoot, RootSource,
     RootSpec, default_roots, discover, discover_on,

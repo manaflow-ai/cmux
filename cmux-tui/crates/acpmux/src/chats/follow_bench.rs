@@ -32,6 +32,8 @@ fn chat(id: usize, path: &Path, updated_ms: i64) -> IndexedChat {
         },
         accounts: Vec::new(),
         roots: Vec::new(),
+        place: cmux_chat_index::Place::Here,
+        home: None,
     }
 }
 
