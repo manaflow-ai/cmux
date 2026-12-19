@@ -133,7 +133,7 @@ pub fn adopt_orphan(
 /// Publish only after the session has actually ended. While a close
 /// fails an unfinished command can still deliver an authoritative exit.
 /// This commit is idempotent if the host dies between close and cleanup.
-fn finish_orphan(chat: &OptChat, session: &str) -> Result<(), String> {
+pub(super) fn finish_orphan(chat: &OptChat, session: &str) -> Result<(), String> {
     let staged = chat
         .state(&crate::state::partial_key(session))
         .map_err(|e| format!("reading interrupted terminal results: {e}"))?;
@@ -151,6 +151,21 @@ fn finish_orphan(chat: &OptChat, session: &str) -> Result<(), String> {
     chat.append_with(&messages, |_| crate::state::forget_fold(session).into())
         .map(|_| ())
         .map_err(|e| format!("saving interrupted terminal results: {e}"))
+}
+
+/// Stage bounded previews without clearing the replay cursor. A
+/// successful exit on the next read supersedes the preview.
+pub(super) fn stage_terminal(
+    fold: &mut TurnFold,
+    session: &str,
+) -> Result<optchat_host::StateWrite, String> {
+    let preview = fold.take_incomplete_terminals();
+    let staged = if preview.is_empty() {
+        None
+    } else {
+        Some(serde_json::to_string(&preview).map_err(|e| e.to_string())?)
+    };
+    Ok((crate::state::partial_key(session), staged))
 }
 
 fn fold_orphan(
@@ -205,17 +220,7 @@ fn fold_orphan(
     let seq = fold.seq();
     let mut cursors = pending.changes(&orphan.session, &fold);
     if fold.terminal_after().is_some() || pending.terminal.is_some() {
-        // Only at close, stage bounded previews atomically with the
-        // cursors. A failed close leaves no provisional transcript echo.
-        // A successful exit on the next read supersedes the preview.
-        let key = crate::state::partial_key(&orphan.session);
-        let preview = fold.take_incomplete_terminals();
-        let staged = if preview.is_empty() {
-            None
-        } else {
-            Some(serde_json::to_string(&preview).map_err(|e| e.to_string())?)
-        };
-        cursors.push((key, staged));
+        cursors.push(stage_terminal(&mut fold, &orphan.session)?);
     }
     append_folded(chat, &orphan.session, &entries, seq, cursors, log)
 }

@@ -295,7 +295,11 @@ fn serve_with_history(
                                 }
                             } else if matches!(
                                 prompt_id.as_str(),
-                                "carry-last" | "carry-error" | "carry-gapped"
+                                "carry-last"
+                                    | "carry-error"
+                                    | "carry-gapped"
+                                    | "carry-final-gap"
+                                    | "carry-late-final-gap"
                             ) {
                                 if prompt_id == "carry-gapped" {
                                     first_failures = 7;
@@ -315,6 +319,15 @@ fn serve_with_history(
                                     json!({"carried":["optchat-steer:x:1"]}),
                                 ));
                                 events.extend(tool);
+                                if matches!(
+                                    prompt_id.as_str(),
+                                    "carry-final-gap" | "carry-late-final-gap"
+                                ) {
+                                    let mut answer = events[6].clone();
+                                    answer["msg"]["params"]["update"]["content"]["text"] =
+                                        json!("Complete in T2.");
+                                    events.push(answer);
+                                }
                                 if prompt_id == "carry-error" {
                                     for e in &mut events {
                                         if e["kind"] == "agent_message_chunk" {
@@ -406,9 +419,42 @@ fn serve_with_history(
                             send(reply(json!({})));
                             send(deferred_answer.take().unwrap());
                         }
+                        "_acpmux/info"
+                            if events.first().is_some_and(|e| {
+                                e["msg"]["promptId"]
+                                    .as_str()
+                                    .is_some_and(|id| id.ends_with("final-gap"))
+                            }) =>
+                        {
+                            send(reply(
+                                json!({"sessionId":"s-1","name":"x","status":"waiting"}),
+                            ));
+                        }
                         "_acpmux/events" => {
                             let after = req["params"]["afterSeq"].as_u64().unwrap();
                             let prompt = events.first().map(|e| &e["msg"]["promptId"]);
+                            if prompt.is_some_and(|p| {
+                                p == "carry-final-gap" || p == "carry-late-final-gap"
+                            }) {
+                                if after == 0 && prompt.is_some_and(|p| p == "carry-late-final-gap")
+                                {
+                                    send(reply(json!({"events": &events[..11]})));
+                                    let mut params = events[11]["msg"]["params"].clone();
+                                    params["sessionId"] = json!("s-1");
+                                    send(
+                                        json!({"jsonrpc":"2.0","method":"session/update","params":params}),
+                                    );
+                                } else if (after as usize) < events.len() {
+                                    send(reply(
+                                        json!({"events":&events[after as usize..],"hasMore":true}),
+                                    ));
+                                } else {
+                                    send(
+                                        json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"unrelated tail unavailable"}}),
+                                    );
+                                }
+                                continue;
+                            }
                             if prompt.is_some_and(|p| p == "live-outage") {
                                 send(
                                     json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"history unavailable"}}),
@@ -778,6 +824,16 @@ fn a_receipt_gap_cannot_kill_a_running_carried_command() {
     check_carry("carry-gapped");
 }
 
+#[test]
+fn a_final_carried_result_precedes_an_unreadable_background_page() {
+    check_carry("carry-final-gap");
+}
+
+#[test]
+fn a_final_carried_result_after_the_prompt_answer_precedes_an_unreadable_background_page() {
+    check_carry("carry-late-final-gap");
+}
+
 fn check_carry(prompt: &str) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
@@ -794,7 +850,11 @@ fn check_carry(prompt: &str) {
     let mut start = paged_start(dir.path(), prompt);
     start.limit = Some(Duration::from_secs(12));
     // An eligible warm session must survive the gap and the correction.
-    start.keep = prompt == "carry-gapped";
+    start.keep = prompt == "carry-gapped" || prompt.ends_with("final-gap");
+    let began = std::time::Instant::now();
+    if prompt.ends_with("final-gap") {
+        start.limit = Some(Duration::from_secs(6));
+    }
     let outcome = turn::run(
         &*port,
         &chat,
@@ -808,6 +868,23 @@ fn check_carry(prompt: &str) {
         },
         &optchat_chief::trace::Trace::off(),
     );
+    if prompt.ends_with("final-gap") {
+        assert!(
+            began.elapsed() < Duration::from_secs(4),
+            "final result held until timeout: {:?}",
+            outcome.error
+        );
+        assert!(outcome.kept.is_none());
+        assert!(
+            outcome
+                .reply
+                .as_deref()
+                .unwrap_or_default()
+                .ends_with("Complete in T2."),
+            "{:?}",
+            outcome.reply
+        );
+    }
     if prompt == "carry-error" {
         assert_eq!(outcome.stats.tools, 2);
         assert_eq!(
@@ -823,7 +900,16 @@ fn check_carry(prompt: &str) {
         .filter(|r| r["method"] == "_acpmux/events")
         .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
         .collect();
-    if prompt == "carry-error" {
+    if prompt.ends_with("final-gap") {
+        assert!(reads.contains(&15), "{reads:?}");
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r["method"] == "session/prompt")
+                .count(),
+            1
+        );
+    } else if prompt == "carry-error" {
         assert_eq!(reads, [0, 10, 12, 12]);
     } else if prompt == "carry-gapped" {
         assert_eq!(reads, [0, 11, 11, 11, 11, 11, 11, 11, 11]);
@@ -1971,6 +2057,15 @@ fn codex_fast_uses_the_value_the_session_offers() {
 
 #[test]
 fn completed_exit_replay_cannot_republish_a_flushed_partial() {
+    close_mixed_results(false);
+}
+
+#[test]
+fn a_late_exit_supersedes_a_preview_when_a_live_close_fails() {
+    close_mixed_results(true);
+}
+
+fn close_mixed_results(late_exit: bool) {
     let dir = tempfile::tempdir().unwrap();
     let chat = common::open_chat(&dir.path().join("chat"));
     let agents = common::FakeAgents::new(Box::new(|_, _| {
@@ -1997,7 +2092,7 @@ fn completed_exit_replay_cannot_republish_a_flushed_partial() {
         ]
     }));
     agents.inner.lock().unwrap().end_error = Some("simulated failed close".into());
-    let _ = turn::run(
+    let outcome = turn::run(
         &*agents,
         &chat,
         &paged_start(dir.path(), "mixed"),
@@ -2007,16 +2102,37 @@ fn completed_exit_replay_cannot_republish_a_flushed_partial() {
         &optchat_chief::trace::Trace::off(),
     );
     let before = chat.status().messages;
-    assert!(chat.message(before - 1).unwrap().1.contains("beta-82"));
-    assert!(chat.state("fold-terminal/s1").unwrap().is_none());
+    assert!(!chat.message(before - 1).unwrap().1.contains("beta-82"));
+    assert!(chat.state("fold-terminal/s1").unwrap().is_some());
+    assert!(
+        chat.state("fold-partial/s1")
+            .unwrap()
+            .unwrap()
+            .contains("beta-82")
+    );
+    if late_exit {
+        agents.append_events(
+            "s1",
+            vec![common::update(
+                "tool_call_update",
+                json!({"toolCallId":"b","status":"completed","rawOutput":{"exit_code":0}}),
+            )],
+        );
+    }
     agents.inner.lock().unwrap().end_error = None;
-    let orphan = turn::Orphan {
-        session: "s1".into(),
-        after: 0,
-        owner_stopped: false,
-    };
+    let orphan = outcome.orphan.expect("lost the failed close");
     turn::adopt_orphan(&*agents, &chat, &orphan, &|_| {}).unwrap();
-    assert_eq!(chat.status().messages, before);
+    assert_eq!(chat.status().messages, before + 1);
+    let all = (0..chat.status().messages)
+        .map(|i| chat.message(i).unwrap().1)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!all.contains("exit_code"), "{all}");
+    assert_eq!(all.contains("incomplete"), !late_exit, "{all}");
+    assert_eq!(all.matches("beta-82").count(), 1, "{all}");
+    assert_eq!(all.matches("alpha-81").count(), 1, "{all}");
+    assert!(chat.state("fold-terminal/s1").unwrap().is_none());
+    assert!(chat.state("fold-partial/s1").unwrap().is_none());
 }
 
 #[test]
@@ -2078,4 +2194,52 @@ fn a_queued_successor_invalidates_the_cancellation_read() {
     assert_eq!(*seen.lock().unwrap(), Some(0), "cancelled before folding B");
     assert!(outcome.cancelled, "{:?}", outcome.error);
     assert_eq!(agents.inner.lock().unwrap().prompts.len(), 1);
+}
+
+#[test]
+fn streaming_prose_cannot_starve_a_correction() {
+    use optchat_chief::acpmux::TurnSignal;
+    let dir = tempfile::tempdir().unwrap();
+    let chunk = || {
+        common::update(
+            "agent_message_chunk",
+            json!({"content":{"type":"text","text":"a"}}),
+        )
+    };
+    let agents = common::FakeAgents::new(Box::new(move |_, _| {
+        vec![json!({"dir":"mux","kind":"turn_started","msg":{}}), chunk()]
+    }));
+    agents.hold(true);
+    let interrupt = Interrupt::new();
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let outcome = turn::run(
+        &*agents,
+        &chat,
+        &paged_start(dir.path(), "stream"),
+        &interrupt,
+        &|_| {},
+        &|id, seq| {
+            if seq == 0 {
+                interrupt.request_resumable();
+            } else if agents.inner.lock().unwrap().cancels.is_empty() {
+                if seq < 20 {
+                    // Every history response commits just as another token arrives.
+                    agents.append_events(id, vec![chunk()]);
+                    agents.inner.lock().unwrap().signals[id]
+                        .send(TurnSignal::Streamed)
+                        .unwrap();
+                } else {
+                    agents.hold(false);
+                }
+            }
+        },
+        &optchat_chief::trace::Trace::off(),
+    );
+    let a = agents.inner.lock().unwrap();
+    assert!(
+        a.events["s1"].len() < 20,
+        "correction waited for the whole reply"
+    );
+    assert!(outcome.cancelled, "{:?}", outcome.error);
+    assert_eq!(a.prompts.len(), 1);
 }

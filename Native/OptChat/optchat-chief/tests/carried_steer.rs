@@ -433,3 +433,58 @@ fn an_idle_carried_session_is_bounded_even_without_a_socket_restart() {
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
     assert!(posts(&h).join(" ").contains("confirm"));
 }
+
+#[test]
+fn explicit_stop_survives_failed_retirement_during_a_carry_disconnect() {
+    use optchat_chief::acpmux::{AgentEvent, TurnSignal};
+    use optchat_chief::brain::Input;
+    let (mut h, _) = pending_carry(false);
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.events_error = Some("disconnected".into());
+        a.cancel_errors_once
+            .extend((0..12).map(|_| "disconnected".to_owned()));
+        a.end_error = Some("disconnected".into());
+        a.signals["s1"].send(TurnSignal::Handoff).unwrap();
+        a.signals["s1"].send(TurnSignal::Noted).unwrap();
+    }
+    let end = std::time::Instant::now() + Duration::from_millis(200);
+    while std::time::Instant::now() < end {
+        h.poll_step();
+    }
+    let (reply, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    assert_eq!(rx.try_recv().unwrap()["stopped"], true);
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while h.brain.state().turn.is_some() && std::time::Instant::now() < end {
+        h.poll_step();
+    }
+    assert!(h.brain.state().turn.is_none());
+    assert!(
+        h.brain
+            .state()
+            .orphans
+            .iter()
+            .any(|o| o.session == "s1" && o.owner_stopped),
+        "forgot the undelivered Stop"
+    );
+    h.brain.step(Input::from(AgentEvent::Down));
+    let cancelled = {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.end_error = None;
+        a.events_error = None;
+        a.cancel_errors_once.clear();
+        a.session_status.insert("s1".into(), "running".into());
+        a.cancels.len()
+    };
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    let end = std::time::Instant::now() + Duration::from_secs(3);
+    while !h.brain.state().orphans.is_empty() && std::time::Instant::now() < end {
+        h.poll_step();
+    }
+    assert!(h.brain.state().orphans.is_empty());
+    let a = h.agents.inner.lock().unwrap();
+    assert!(a.cancels.len() > cancelled);
+    assert!(a.ended.iter().any(|id| id == "s1"));
+    assert_eq!(a.prompts.len(), 1);
+}

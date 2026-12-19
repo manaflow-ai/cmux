@@ -1111,13 +1111,18 @@ pub fn run_with_drafts(
         if let Err(e) = &fetched {
             log(&format!("turn {}: {e}", start.key));
         }
+        // A committed final turn_result wins over the state of a
+        // different (background) job in the same session. An unread
+        // tail still makes this session ineligible for reuse.
+        if answered && fold.final_result() {
+            return true;
+        }
         if fetched.is_ok() && fold.settled(answered) {
             // After an active session outlived its receipt, a successful
             // but still empty read can end at the previous turn. Wait for
             // the new result or a positive idle observation. In particular,
             // don't send a soft cancel into a tool in the unpublished tail.
-            if !fold.final_result()
-                && let Some(by) = *carry_by
+            if let Some(by) = *carry_by
                 && !interrupt.is_hard()
                 && Instant::now() < by
             {
@@ -1180,7 +1185,18 @@ pub fn run_with_drafts(
         // already in the queue. Process that notification before using
         // the snapshot as permission to cancel. Stop always wins.
         let queued = if stopping && due && !interrupt.is_hard() {
-            rx.try_recv().ok()
+            // Streamed is only a subsequent assistant text chunk. It
+            // cannot announce a new tool. A draft produced during every
+            // read must not indefinitely postpone the requested cancel.
+            loop {
+                match rx.try_recv() {
+                    Ok(TurnSignal::Streamed) => {
+                        last_event.set(Instant::now());
+                        stream_due.get_or_insert(last_fetch + crate::draft::STREAM_GAP);
+                    }
+                    next => break next.ok(),
+                }
+            }
         } else {
             None
         };
@@ -1420,6 +1436,17 @@ pub fn run_with_drafts(
                 if answer.as_ref().is_ok_and(carried) {
                     fold.expect_carry();
                 }
+                // The foreground receipt can be on the last committed
+                // page, followed only by unrelated background events.
+                // Preserve that outcome and retire the unread session.
+                if fetched.is_err()
+                    && fold.final_result()
+                    && answer.as_ref().is_ok_and(|v| {
+                        v.get("stopReason").and_then(Value::as_str) == Some("end_turn")
+                    })
+                {
+                    break;
+                }
                 // The saved T1 answer may precede both the carry marker
                 // and T2's first event. Never retire a live T2 just
                 // because those events are on an unreadable page.
@@ -1556,20 +1583,20 @@ pub fn run_with_drafts(
             Some(_) => false,
         };
     }
-    // When no exit can be recovered, save the output we did see
-    // before retiring the session. A live orphan can still complete,
-    // so it keeps its cursor instead.
-    if orphan.is_none() && fold.terminal_after().is_some() {
-        let before = Pending::of(&fold);
-        let entries: Vec<_> = fold
-            .take_incomplete_terminals()
-            .into_iter()
-            .map(|text| Entry {
-                kind: Kind::Echo,
-                text,
-            })
-            .collect();
-        commit(&entries, fold.seq(), before.changes(&session, &fold));
+    // Keep both a preview and its replay cursor until the daemon
+    // confirms close. An exit arriving after a failed close supersedes
+    // the preview. A crash after close still publishes it exactly once.
+    let partial = orphan.is_none() && fold.terminal_after().is_some();
+    if partial {
+        match history::stage_terminal(&mut fold, &session) {
+            Ok(write) => {
+                commit(&[], fold.seq(), vec![write]);
+            }
+            Err(e) => {
+                log(&format!("staging terminal output: {e}"));
+                failed_write.set(true);
+            }
+        }
         answer_failed = true;
     }
     // A session kept for a storage retry can still be reached. Only
@@ -1654,6 +1681,7 @@ pub fn run_with_drafts(
     let kept = ((start.keep || moved_work)
         && !interrupt.ends_session()
         && !fold.expects_carry()
+        && missing_page.get().is_none()
         && orphan.is_none()
         && moved.is_none()
         && (error.is_none() || resumable)
@@ -1670,11 +1698,36 @@ pub fn run_with_drafts(
             .last()
             .map(|r| r.usage.input + r.usage.cache_read + r.usage.cache_write + r.usage.output),
     });
-    if orphan.is_none()
-        && kept.is_none()
-        && let Err(e) = agents.end_session(&session)
-    {
-        log(&format!("ending turn session {}: {e}", start.session.name));
+    if orphan.is_none() && kept.is_none() {
+        let closed = match agents.end_session(&session) {
+            Ok(()) => true,
+            Err(e) if e.contains("no session matches") => true,
+            Err(e) => {
+                log(&format!("ending turn session {}: {e}", start.session.name));
+                false
+            }
+        };
+        // In particular an owner's Stop can race a link handoff. A
+        // failed cancel and kill must leave a durable instruction to
+        // cancel again when acpmux reconnects, even for a busy carry.
+        let pending = if closed && partial {
+            history::finish_orphan(chat, &session)
+                .inspect_err(|e| log(e))
+                .is_err()
+        } else {
+            !closed
+                && (partial
+                    || interrupt.ends_session()
+                    || unconfirmed
+                    || missing_page.get().is_some())
+        };
+        if pending {
+            orphan = Some(Orphan {
+                session: session.clone(),
+                after: durable.get(),
+                owner_stopped: interrupt.ends_session(),
+            });
+        }
     }
     // From here on the cost is this turn's own (the session's total less
     // what it was when this turn took the kept session).
