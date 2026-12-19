@@ -8,7 +8,7 @@ import { useState } from "react";
 import { setChipHost } from "../../agent-session/acpmux/chips/host";
 import { LinkHoverCard } from "../../agent-session/acpmux/chips/LinkHoverCard";
 import { pullRequestRef } from "../../agent-session/acpmux/chips/pullRequestCardModel";
-import { useHoverCard } from "../../agent-session/acpmux/chips/useHoverCard";
+import { useLinkHoverCard } from "../../agent-session/acpmux/chips/useHoverCard";
 import { GitHubMark } from "../../agent-session/acpmux/conversation/icons";
 import type { PageClient } from "../shared/pageClient";
 import "./paneStrings";
@@ -56,7 +56,7 @@ function ValidChangePullRequest({
   ref: { href: string; repo: string; number: number };
   title: string;
 }) {
-  const hover = useHoverCard();
+  const hover = useLinkHoverCard();
   const [anchor, setAnchor] = useState<HTMLAnchorElement | null>(null);
   const href = ref.href;
   const mark = <GitHubMark size={14} className="cv-chip__icon cv-chip__icon--gh" />;
