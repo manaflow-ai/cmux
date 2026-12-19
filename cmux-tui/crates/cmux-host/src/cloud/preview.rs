@@ -23,6 +23,7 @@ pub enum ShareAudience {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+// skew: strict the work user may not name a machine, team, origin or token (preview_asks_cannot_select_identity_or_api)
 #[serde(deny_unknown_fields)]
 pub struct PreviewAsk {
     pub operation: PreviewOperation,
