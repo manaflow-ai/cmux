@@ -3648,6 +3648,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         } else if page.failed {
             earlierFailures += 1
             earlierRetryAt = ContinuousClock.now + Self.retryDelay(afterFailures: earlierFailures)
+            // The link went down under the read and stayed down past the hub's grace: the reader is
+            // given the page when the link is back (the catch-up reads it), not on its next scroll.
+            // Before, the spinner ended with nothing and the page above stayed missing (2026-12-19).
+            if earlierWanted, hub?.isReady != true { earlierWaitsForLink = true }
         } else {
             earlierFailures = 0
             earlierRetryAt = nil
