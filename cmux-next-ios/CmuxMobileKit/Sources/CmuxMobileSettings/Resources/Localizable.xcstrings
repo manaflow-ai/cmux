@@ -714,6 +714,20 @@
         "ko": {"stringUnit": {"state": "translated", "value": "취소"}},
         "ja": {"stringUnit": {"state": "translated", "value": "キャンセル"}}
       }
+    },
+    "mobile.settings.browser.openDefaultFooter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "For every browser tab, here or on the Mac, the ones already open too. A tab you switch with Open on %@ or Mirror from Mac on its menu keeps your choice."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Für jeden Browser-Tab, hier oder auf dem Mac, auch für bereits geöffnete. Ein Tab, den du in seinem Menü mit „Open on %@“ oder „Mirror from Mac“ umstellst, behält deine Wahl."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Pour chaque onglet du navigateur, ici ou sur le Mac, y compris ceux déjà ouverts. Un onglet que vous basculez avec « Open on %@ » ou « Mirror from Mac » dans son menu garde votre choix."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "لكل علامة تبويب في المتصفح، هنا أو على الـMac، بما فيها المفتوحة بالفعل. علامة التبويب التي تنقلها من قائمتها بـ«Open on %@» أو «Mirror from Mac» تحتفظ باختيارك."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Para cada pestaña del navegador, aquí o en el Mac, también las que ya están abiertas. Una pestaña que cambies con «Open on %@» o «Mirror from Mac» en su menú conserva tu elección."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "適用於每個瀏覽器分頁，無論在這裡或 Mac 上，包括已開啟的分頁。你透過分頁選單的「Open on %@」或「Mirror from Mac」切換的分頁會保留你的選擇。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "适用于每个浏览器标签页，无论在这里还是 Mac 上，包括已打开的标签页。你通过标签页菜单中的“Open on %@”或“Mirror from Mac”切换的标签页会保留你的选择。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "여기나 Mac의 모든 브라우저 탭에 적용되며, 이미 열린 탭도 포함됩니다. 탭 메뉴의 \"Open on %@\" 또는 \"Mirror from Mac\"으로 바꾼 탭은 선택한 대로 유지됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ここでも Mac でも、すでに開いているものを含むすべてのブラウザタブに適用されます。タブのメニューの「Open on %@」または「Mirror from Mac」で切り替えたタブは、その選択を保ちます。"}}
+      }
     }
   },
   "version": "1.0"

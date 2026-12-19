@@ -46,6 +46,8 @@ public final class NativeBrowserTabs {
     /// The `localhost` ports each tab opened: they stay forwarded until the tab
     /// mirrors or closes (a sign-in round trip through another site comes back).
     @ObservationIgnored private var tabPorts: [String: Set<UInt16>] = [:]
+    /// A change of Open New Pages is placing every tab: ports are cleaned up once, after.
+    @ObservationIgnored private var placingAll = false
     /// Port cleanups run (tests: a change of the choice cleans up once, not once per tab).
     @ObservationIgnored var portCleanups = 0
     /// Where they are kept between launches, with the placed tabs and the Macs listed
@@ -202,9 +204,13 @@ public final class NativeBrowserTabs {
         placedUnder = now
         placedUnderUnsaved = true
         placed.removeAll { key in chosen[key] != nil }
+        // Every tab moves first; the forwarded ports are cleaned up once for them all.
+        placingAll = true
         for (macID, tabs) in macTabs {
             for (tab, url) in tabs { place(tab: tab, macID: macID, url: url) }
         }
+        placingAll = false
+        retainPorts()
         setNeedsSave()
     }
 
@@ -240,9 +246,14 @@ public final class NativeBrowserTabs {
             backToMirrorByRule(key)
             return decision
         }
-        guard !nativeKeys.contains(key) else { return decision }
         // Automatic's pick, not the person's: a page that can't load here goes back to the Mac's.
         let byRule: Bool? = preference() == .automatic ? true : nil
+        guard !nativeKeys.contains(key) else {
+            // Already here and no page has shown yet: a failure follows the choice of now (Always
+            // on iPhone keeps the page and says why), not the one it was placed under.
+            if entries[key]?.byRule == true, byRule == nil { entries[key]?.byRule = nil }
+            return decision
+        }
         let start = url.flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
         entries[key] = Entry(url: start?.absoluteString, byRule: byRule, handOff: start == nil ? nil : true)
         nativeKeys.insert(key)
@@ -250,13 +261,14 @@ public final class NativeBrowserTabs {
         return decision
     }
 
-    /// A page the rule had on the phone goes back to the Mac's. The web view stays for a later
-    /// Open on iPhone, paused.
+    /// A page the rule had on the phone goes back to the Mac's. Its web view goes too: when the
+    /// rule or the person brings the tab back, the page opens fresh at the Mac's address of then
+    /// (and its Mac's sign-in may come with it), never the old page or a stopped load.
     private func backToMirrorByRule(_ key: String) {
         guard nativeKeys.contains(key) else { return }
         entries.removeValue(forKey: key)
         nativeKeys.remove(key)
-        models[key]?.pause()
+        models.removeValue(forKey: key)?.pause()
         retainPorts()
     }
 
@@ -372,7 +384,7 @@ public final class NativeBrowserTabs {
 
     /// Stops forwarding ports no tab on this iPhone shows any more.
     private func retainPorts() {
-        guard let forwarder else { return }
+        guard let forwarder, !placingAll else { return }
         portCleanups += 1
         tabPorts = tabPorts.filter { nativeKeys.contains($0.key) }
         let shown = nativeKeys.compactMap { entries[$0]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) }
