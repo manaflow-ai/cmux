@@ -89,7 +89,7 @@ Themed glass, never unthemed neutral gray (Leo 2026-12-19 on the Now Playing med
 player thingy is unthemed glass! this should've been warned/arguably blocked!"):
   unthemed-glass   a floating or card glass surface that drops the theme tint:
                    - disabling `takesThemeTint` (`takesThemeTint = false` or default `= false`);
-                   - raw `NSGlassEffectView(` or SwiftUI `.glassEffect(` outside CmuxNextDesign's
+                   - raw `NSGlassEffectView(`, `NSVisualEffectView(`, or SwiftUI `.glassEffect(` outside CmuxNextDesign's
                      glass builders (use `Glass.makeOverlayPanel` / `Glass.makeSurface` /
                      `CardSurfaceView`);
                    - painting a raw neutral gray veil from `.look(...).veil` instead of
@@ -256,7 +256,7 @@ COMMENT = re.compile(r"^\s*(//|\*|/\*)")
 
 # Themed glass rule ([unthemed-glass], see docstring).
 UNTHEMED_CARD = re.compile(r"\btakesThemeTint\b(?:\s*:\s*Bool)?\s*=\s*false\b")
-RAW_GLASS_VIEW = re.compile(r"\bNSGlassEffectView\s*\(|\.\s*glassEffect\s*\(")
+RAW_GLASS_VIEW = re.compile(r"\b(?:NSGlassEffectView|NSVisualEffectView)\s*\(|\.\s*glassEffect\s*\(")
 RAW_NEUTRAL_VEIL = re.compile(r"\.look\([^)]*\)\.veil\b(?!\.alpha\b)")
 UNTHEMED_TONE = re.compile(
     r"\b(?:makeOverlayPanel|OverlaySurfaceView)\([^)]*\btone:\s*\.neutral\b(?!Glass\()"
@@ -747,7 +747,7 @@ def scan(root: str) -> list[str]:
                 raw_cache[path] = raw
             if rel in TEAMMATE_SURFACES:
                 continue
-            has_glass_word = "Glass." in raw or "SurfaceView(" in raw or "GlassPanelView(" in raw
+            has_glass_word = "Glass." in raw or "SurfaceView(" in raw or "GlassPanelView(" in raw or "makeMenuPanel(" in raw
             has_window_class = "class" in raw and ("NSPanel" in raw or "NSWindow" in raw)
             has_hover_body = rel not in HOVER_HOSTS and ("HoverCardBody(" in raw or "HoverCardTextReporting" in raw)
             has_floating_name = bool(FLOATING_FILE.search(name))

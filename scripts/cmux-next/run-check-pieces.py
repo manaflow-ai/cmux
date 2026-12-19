@@ -57,7 +57,9 @@ MUTATING_GENERATOR_TOKEN_RE = re.compile(
 VP_BUILD_RE = re.compile(r"^\s*vp\s+build\b")
 VP_FMT_RE = re.compile(r"^\s*vp\s+fmt\b")
 VP_HEAVY_RE = re.compile(r"(?:^|&&|;|\|\|)\s*vp\s+(?:lint|check)\b")
-TSC_HEAVY_RE = re.compile(r"(?:^|&&|;|\|\|)\s*(?:(?:bunx|npx|bun\s+x)\s+)?(?:tsc|tsgo)\b")
+TSC_HEAVY_RE = re.compile(
+    r"(?:^|&&|;|\|\|)\s*(?:(?:bunx|npx|bun\s+x)\s+)?(?:tsc|tsgo|oxlint(?=\s[^\n&;|]*--type-(?:aware|check)\b))\b"
+)
 
 _UNSET = object()
 

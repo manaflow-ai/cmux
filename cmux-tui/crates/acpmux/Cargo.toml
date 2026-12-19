@@ -188,7 +188,7 @@ cmux-json.workspace = true
 cmux-deadline = { workspace = true, features = ["tokio"] }
 cmux-netwatch.workspace = true
 # The agent dot signature (`session/signature`, src/server/requests/signature.rs).
-cmux-wallpaper = { path = "../cmux-wallpaper", features = ["schema"] }
+cmux-wallpaper-signature = { path = "../cmux-wallpaper-signature", features = ["schema"] }
 # The settings file's path and JSONC reader (src/user_settings.rs), the settings owner's.
 cmux-config.workspace = true
 # Auto mode's shared core (src/auto_session/): the Cloud API's types, the holder's state machine
@@ -403,8 +403,6 @@ turmoil = "0.7.2"
 # The native relay the hub carrier's integration test runs in process (tests/hub_carrier.rs).
 cmux-relay = { path = "../cmux-relay" }
 axum.workspace = true
-# A ConPTY PowerShell behind the Windows session circuit test (tests/windows_session_circuit.rs).
-cmux-pty.workspace = true
 # The Remote and Cloud fault harness (tests/rc_faults.rs: disk-full mid-turn).
 cmux-fault.workspace = true
 # The one chat send queue the send bench's attachment leg sends through (tests/mobile_link_conditions.rs).
@@ -421,6 +419,10 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 [target.'cfg(unix)'.dev-dependencies]
 # The share host's device channel test seals a relay secret as a viewer does (`share_host/tests.rs`).
 hpke = { version = "0.13", default-features = false, features = ["alloc", "p256"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# A ConPTY PowerShell behind the Windows session circuit test (tests/windows_session_circuit.rs).
+cmux-pty.workspace = true
 
 # The deterministic simulation of the daemon (HQ#6740): `cargo test --features sim --test sim`.
 [[test]]

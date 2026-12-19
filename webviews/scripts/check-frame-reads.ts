@@ -76,12 +76,16 @@ function readsLayout(fn: ts.Node, after = -1): boolean {
  * such a frame inline and then reads layout. A frame callback
  * that has to read there says why in a `// raf-read: <reason>` comment on one of the two lines above.
  */
+const ASCII_UNICODE_ESCAPE = /\\u(?:00[0-7][0-9a-fA-F]|\{0*[0-7]?[0-9a-fA-F]\})/;
+
 export function checkFrameReadsSource(file: string, text: string): string[] {
   const name = path.relative(root, file);
   if (!/^import\b[^;]*\bfrom "playwright";/m.test(text)) return [];
+  if (!text.includes("requestAnimationFrame") && !ASCII_UNICODE_ESCAPE.test(text)) return [];
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  const lines = text.split("\n");
+  let lines: string[] | undefined;
   const excused = (node: ts.Node) => {
+    lines ??= text.split("\n");
     const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line;
     return lines.slice(Math.max(0, line - 2), line + 1).some((each) => /\/\/ raf-read: \S/.test(each));
   };

@@ -92,7 +92,7 @@ def strip(text):
             while j < n and text[j] != '"' and text[j] != "\n":
                 j += 2 if text[j] == "\\" else 1
             end = min(j + 1, n)
-            out.append(" " * (end - pos))
+            out.append(_blank_span(text[pos:end]))
             last = i = end
     if last == 0:
         return text
