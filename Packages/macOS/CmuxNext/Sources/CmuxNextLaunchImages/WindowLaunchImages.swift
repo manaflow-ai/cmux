@@ -13,7 +13,8 @@ import os
 /// the quit captures it and which captures are stale are the Rust schedule's
 /// (`cmux_launch_image_schedule_*`); naming, the atomic 0600 write, the size and count caps and the
 /// pruning are the store's (stub-decision.md 8). This type only reads the window state AppKit owns,
-/// runs the capture call and hands the bytes over. Incognito windows are never captured.
+/// runs the capture call and hands the bytes over. Incognito windows are never captured. Nor is a window in
+/// full screen (`shown`): the launch draws no saved image for it.
 @MainActor
 public final class WindowLaunchImages {
     /// The windows the store keeps: open and not incognito, by id (the app's window manager).
@@ -80,9 +81,18 @@ public final class WindowLaunchImages {
         return schedule
     }
 
+    /// Whether the window is captured now: on screen, and not in full screen. Stage 0 never draws the saved image
+    /// of a window that was full screen at the quit (cmux-launch-shell `plan`, `Reason::FullScreen`: no stage-0
+    /// window is made), and `inFullScreen` is the bit the record saves as `fullscreen` (`stamped`). So a capture
+    /// of such a window is work nobody sees: a Chromium PNG encode on the main thread for each page it shows, at
+    /// every change. To the schedule the window is hidden; when it leaves full screen it is shown, and its
+    /// changes since are due.
     private static func shown(_ window: NSWindow) -> Bool {
-        window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+        window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible) && !inFullScreen(window)
     }
+
+    /// The window is in full screen: what the launch record saves as `fullscreen`, and what keeps it from capture.
+    static func inFullScreen(_ window: NSWindow) -> Bool { window.styleMask.contains(.fullScreen) }
 
     /// A frame, theme, workspace, tab or visibility change (each record save, an occlusion change, the launch
     /// settle): every window notes it, and the timer waits for the first one due. A live resize or full screen
@@ -139,7 +149,7 @@ public final class WindowLaunchImages {
     }
 
     /// The quit: every shown window changed since its last capture (or never captured) is captured
-    /// now, before the launch record's last write.
+    /// now, before the launch record's last write. Not a window in full screen (`shown`).
     public func captureForQuit() async {
         guard directory != nil else { return }
         timer.cancel()
@@ -148,7 +158,7 @@ public final class WindowLaunchImages {
         for running in pending.values.map(\.task) { await running.value }
         var captures: [Task<Void, Never>] = []
         for (id, window) in windows {
-            guard window.isVisible, let schedule = schedules[id], cmux_launch_image_schedule_take_quit(schedule) else { continue }
+            guard window.isVisible, !Self.inFullScreen(window), let schedule = schedules[id], cmux_launch_image_schedule_take_quit(schedule) else { continue }
             captures.append(Task { await capture(id: id, window: window, schedule: schedule) })
         }
         for capture in captures { await capture.value }
@@ -252,7 +262,7 @@ public final class WindowLaunchImages {
         snapshot.screenFrame = screen?.frame ?? .zero
         snapshot.appearance = systemIsDark ? 1 : 0
         snapshot.appearanceFollowsSystem = true
-        snapshot.fullscreen = window.styleMask.contains(.fullScreen)
+        snapshot.fullscreen = inFullScreen(window)
         return snapshot
     }
 }
