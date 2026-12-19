@@ -256,3 +256,46 @@ async fn pi_release_uses_the_original_folder_after_it_becomes_unpoolable() {
     assert_eq!(release["released"], 1, "{release}");
     assert!(lock(&hub.pool.pool).view().is_empty());
 }
+
+// Occupy the sole blocking thread so the real filesystem read suspends
+// deterministically. Cancelling session/new there must leave the ready
+// entry owned by the pool, including after waiting for a warm start.
+#[test]
+fn cancelling_a_pi_context_check_keeps_the_spare_tracked() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let root = tempfile::tempdir().unwrap();
+        let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
+        let cfg = serde_json::from_value(json!({"harnesses":{"pi":{"argv":["pi-acp"]}}})).unwrap();
+        let hub = Hub::new(cfg, Box::new(store));
+        let cwd = root.path().to_path_buf();
+        let spec = hub.pool_spec(Some("pi".into()), None, cwd.clone()).await.unwrap();
+        let mut pool = policy::Pool::new(Duration::from_secs(30));
+        let gen_id = pool.want(Role::Hinted, spec.key.clone(), Duration::ZERO).start.unwrap();
+        let Take::Warming(mut wait) = pool.take(&spec.key) else { panic!("expected warm start") };
+        assert!(pool.complete(&spec.key, gen_id, 42, Duration::ZERO).is_none());
+        wait.changed().await.unwrap();
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let occupied = tokio::task::spawn_blocking(move || {
+            let _ = started.send(());
+            let _ = gate.recv();
+        });
+        ready.await.unwrap();
+        {
+            let claim = spec.take_if_current(|| pool.take(&spec.key));
+            tokio::pin!(claim);
+            assert!(futures::poll!(claim.as_mut()).is_pending());
+        }
+        drop(go);
+        occupied.await.unwrap();
+        assert_eq!(pool.ready_mut().count(), 1, "the cancelled claim lost a live host");
+        std::fs::write(cwd.join("AGENTS.md"), "changed").unwrap();
+        assert!(spec.take_if_current(|| pool.take(&spec.key)).await.is_none());
+        assert!(matches!(pool.take(&spec.key), Take::Ready(42)));
+    });
+}

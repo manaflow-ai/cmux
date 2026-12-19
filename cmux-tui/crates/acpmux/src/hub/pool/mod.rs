@@ -280,6 +280,13 @@ impl PoolSpec {
         true
     }
 
+    // Keep the spare owned by the pool through the last blocking
+    // read, including after a claim waited on session/new. Cancelling
+    // the request during that read must not strand a running host.
+    async fn take_if_current<T>(&self, take: impl FnOnce() -> T) -> Option<T> {
+        self.context_current().await.then(take)
+    }
+
     #[cfg(unix)]
     async fn read_pi_context(
         cwd: PathBuf,
@@ -1170,7 +1177,12 @@ impl Hub {
             // warmed with its own credential is its, and the folder's spare stays.
             // A Claude auth choice is the same: its entry is the hint's, never the plain spare.
             let plain = credential.is_none() && crate::session_env::bare(&meta.session_env);
-            let (took, harness_epoch) = self.pool_take_with_epoch(&spec.key, plain);
+            let Some((took, harness_epoch)) =
+                spec.take_if_current(|| self.pool_take_with_epoch(&spec.key, plain)).await
+            else {
+                *missed = Some("folder_context_changed".into());
+                return None;
+            };
             match took {
                 Take::Ready(mut p) => {
                     #[cfg(debug_assertions)]
@@ -1194,11 +1206,6 @@ impl Hub {
                         );
                         self.pool_discard(vec![p]);
                         *missed = Some("host_not_live".into());
-                        return None;
-                    }
-                    if !spec.context_current().await {
-                        self.pool_discard(vec![p]);
-                        *missed = Some("folder_context_changed".into());
                         return None;
                     }
                     // A delivery or revocation since its key was made (also
