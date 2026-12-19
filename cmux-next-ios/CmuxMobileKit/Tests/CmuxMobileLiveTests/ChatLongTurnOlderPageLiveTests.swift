@@ -159,7 +159,8 @@ import Testing
 
     /// A Mac that does not filter by kind answers the prompt read with records of every kind: the
     /// search gives up at once (it would page back through the turn a few records a read), and the
-    /// turn is read back page by page as before, still landing whole under its prompt.
+    /// turn is read back page by page as before: the page that reaches its prompt here reaches the
+    /// chat's start too, so the long turn and the one before it land together, in order.
     @Test func aMacThatIgnoresKindsStillLandsTheLongTurn() async throws {
         let reads = Reads()
         let hub = AcpmuxHub()
@@ -170,10 +171,12 @@ import Testing
         _ = try #require(await Ahead.firstBatch(&events))
 
         source.loadEarlierHistory()
-        let long = try #require(await Ahead.nextOlderPage(&events))
-        #expect(long.turns.first == "t1")
-        #expect(long.hasEarlier)
+        let page = try #require(await Ahead.nextOlderPage(&events))
+        let turns = page.turns.reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
+        #expect(turns == ["t0", "t1"])
+        #expect(!page.hasEarlier)
         #expect(reads.userMessageReads.count == 1, "the search stopped at the first answer of other kinds")
+        #expect(reads.pages.count > 2, "the turn was read back page by page, as before: \(reads.pages)")
     }
 
     /// The pages kept ahead read the long turn as the reader does: its newest page, its prompt,
