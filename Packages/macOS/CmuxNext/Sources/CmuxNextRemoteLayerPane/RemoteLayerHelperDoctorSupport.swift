@@ -34,6 +34,7 @@ nonisolated final class RemoteLayerHelperDoctorProbe: Sendable {
     @discardableResult func send(_ message: RemoteLayerMessage) -> Bool { channel.send(message) }
 
     func wait(_ predicate: @escaping @Sendable (RemoteLayerMessage) -> Bool, timeout: Duration, after: Int = 0) async -> Bool {
+        // concurrency-allow: Inbox.wait is a checked-continuation event wait with a DemandTimer, and callers run from the @concurrent doctor task.
         await inbox.wait({ $0.dropFirst(after).contains(where: predicate) }, timeout: timeout)
     }
 

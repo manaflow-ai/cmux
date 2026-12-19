@@ -191,6 +191,7 @@ public enum RemoteLayerHelperDoctor {
                             hint: statePassed ? nil : "Handle focus and activation on the helper's main run loop without blocking it."))
 
         let usageBefore = ProcessUsage.sample(handle.pid)
+        // concurrency-allow: run(path:) is @concurrent, so this one-shot deadline suspends a background task and never blocks the main actor.
         await RemoteLayerHelperDoctorDeadline(owner: "cmux.remote-layer.doctor.idle").wait(idleSampleDuration)
         let usageAfter = ProcessUsage.sample(handle.pid)
         if let usageBefore, let usageAfter {
@@ -207,9 +208,11 @@ public enum RemoteLayerHelperDoctor {
         }
 
         probe.send(.quit)
+        // concurrency-allow: run(path:) is @concurrent and launcherExit.wait is an async one-shot exit deadline off the main actor.
         var exited = await launcherExit.wait(timeout: responseTimeout)
         if exited == nil {
             if launcher.running.current.contains(handle.pid) { Darwin.kill(handle.pid, SIGKILL) }
+            // concurrency-allow: the retry is the same bounded async exit deadline on the @concurrent doctor task.
             exited = await launcherExit.wait(timeout: responseTimeout)
         }
         stopped = exited != nil
