@@ -88,12 +88,12 @@ public struct ConnectionBannerState: Sendable, Hashable {
     /// Settings → Mobile on a Mac with #20491, only a cmux dialog on an older
     /// one. "Look for cmux" is true for both.
     public static func waitingForPairing(on mac: String, identity: String? = nil) -> Self {
-        Self(symbol: "lock.shield", showsSpinner: true, text: String(localized: "Approve this iPhone on \(mac)"),
+        Self(symbol: "lock.shield", showsSpinner: true, text: String(localized: "Approve this \(CmuxMobileDevice.name) on \(mac)"),
              detail: String(localized: "Look for cmux on your Mac"), identity: identity ?? mac)
     }
     /// The same after the phone replaced an unreadable stored key.
     public static func waitingForPairingAfterNewKeys(on mac: String, identity: String? = nil) -> Self {
-        Self(symbol: "lock.shield", showsSpinner: true, text: String(localized: "Approve this iPhone again on \(mac)"),
+        Self(symbol: "lock.shield", showsSpinner: true, text: String(localized: "Approve this \(CmuxMobileDevice.name) again on \(mac)"),
              detail: String(localized: "Its keys were reset. Look for cmux on your Mac."), identity: identity ?? mac)
     }
 }
@@ -150,19 +150,23 @@ public struct ConnectionBanner: View {
     private var wrapped: some View {
         let stacked = typeSize.isAccessibilitySize
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                leading
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(state.text)
-                    if let detail = state.detail {
-                        // Two lines: what to do, then where (the Mac's notification).
-                        Text(detail)
-                            .font(theme.type.meta)
-                            .foregroundStyle(theme.colors.label2)
+            // The button centers against the whole text block, never pinned to its first line
+            // (Aziz, 2026-12-17); the symbol stays on the first line's baseline.
+            HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    leading
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(state.text)
+                        if let detail = state.detail {
+                            // Two lines: what to do, then where (the Mac's notification).
+                            Text(detail)
+                                .font(theme.type.meta)
+                                .foregroundStyle(theme.colors.label2)
+                        }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 if let action, !stacked {
                     Text("·").accessibilityHidden(true)
                     actionButton(action).fixedSize()

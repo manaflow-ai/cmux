@@ -238,6 +238,9 @@ export type DevicesJoinState = {
 };
 
 /** Lists the host shows beside schema rows; `rooms` is null when spaces are unsupported. */
+/** A browser.siteEngines site that opens in WebKit (host `browser_webkit_sites`). */
+export type WebKitRuleSite = { site: string; built_in: boolean };
+
 export type HostLists = {
   /** Existing Debug preference, forwarded unchanged for the picker placement fallback. */
   harness_placement?: string;
@@ -247,6 +250,9 @@ export type HostLists = {
   machines: HostListRow[];
   browser_profiles: BrowserProfile[];
   profile_colors: Array<{ name: string; swatch: string; fill: string }>;
+  /** Settings > Browser > Sites Moved to WebKit: the browser.siteEngines sites the router sends to
+   * WebKit, listed read-only above the person's own; `built_in` marks a default. */
+  browser_webkit_sites?: WebKitRuleSite[];
   /**
    * Theme levels of the active window (`room`, `workspace`) with each theme; a level's
    * theme overrides appearance.theme there (P4). `config` is the Ghostty config's own theme colors,
@@ -460,6 +466,19 @@ export type PreviousBuild = {
   action: string;
   detail: string;
   build_label: string;
+  refusal: string | null;
+};
+
+/**
+ * Updates > App Update's Switch to cmux Classic (`cmux.settings.app_update.classic`, read when the card shows):
+ * cmux NEXT took Classic's place, and this row puts Classic's last release back. Text is the host's;
+ * `refusal` is why it would not run (null: it would). Null when this app did not replace Classic.
+ */
+export type ClassicSwitch = {
+  version: string;
+  title: string;
+  detail: string;
+  action: string;
   refusal: string | null;
 };
 
@@ -2938,6 +2957,10 @@ export type SettingsOps = {
   "cmux.settings.app_update.previous": [Record<string, never>, PreviousBuild | null];
   /** Native: Go Back: restarts once into the kept build via the one rollback path (person's gesture only). */
   "cmux.settings.app_update.rollback": [{ build: string }, Record<string, never>];
+  /** Native: Switch to cmux Classic row, read on demand (null: this app did not replace Classic). */
+  "cmux.settings.app_update.classic": [Record<string, never>, ClassicSwitch | null];
+  /** Native: Switch to Classic: asks in a native dialog, then replaces the app and quits (person's gesture only). */
+  "cmux.settings.app_update.switch_classic": [Record<string, never>, { cancelled?: boolean }];
   /** Native: Updates > Web UI's Check Now (updates.web.check); host lists follow. */
   "cmux.settings.web_updates.check": [Record<string, never>, Record<string, never>];
   /** Native: Updates > Web UI's Roll Back (updates.web.rollback), from the next safe point. */

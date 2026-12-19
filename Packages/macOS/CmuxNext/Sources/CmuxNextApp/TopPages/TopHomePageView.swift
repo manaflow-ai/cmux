@@ -164,11 +164,7 @@ final class TopHomePageView: NSView {
             // The Chiefs listed when their engines (the rows' badges) were last read.
             var badgedChiefs: Set<String>?
             var listed: Set<ConversationID> = []
-            // The owner's rows when the Chiefs' pictures were last read: a chief-changed event
-            // (a picture set by a tool or the CLI) reads the rows again, and the pictures with them.
-            var picturedRows: [HomeInboxRequest.Response?]?
-            var picturedChiefs: Set<String>?
-            for await (all, _, _, _, _, _, owned, _, _, _, _, _, _) in ObservationStream({
+            for await (all, _, _, _, _, _, _, _, _, _, _, _, _) in ObservationStream({
                 (store.rows, home.directory.archivedChiefs, sidebar.query, sidebar.pins, sidebar.unreadMarks, home.chiefFaces,
                  sidebar.ownerRows, home.directory.chiefHarnesses, home.chiefRoster,
                  home.directory.teamMembers, home.chiefNames,
@@ -179,11 +175,6 @@ final class TopHomePageView: NSView {
                 if chiefs != badgedChiefs {
                     badgedChiefs = chiefs
                     home.refreshChiefHarnesses()
-                }
-                if owned != picturedRows || chiefs != picturedChiefs {
-                    picturedRows = owned
-                    picturedChiefs = chiefs
-                    home.refreshChiefAvatars()
                 }
                 rows = home.visibleHomeRows(all)
                 if !HomeTunables.peopleMessaging.value, newMessage != nil { endNewMessage() }

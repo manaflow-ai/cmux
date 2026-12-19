@@ -1443,6 +1443,9 @@ impl Brain {
                 "status": status,
                 "harness": self.turn_engine.as_ref().map(|e| e.harness.clone()),
                 "model": self.turn_engine.as_ref().and_then(|e| e.model.clone()),
+                // What actually answered (the harness's own report): the
+                // Chief card and the phone show this, never the guess above.
+                "served_model": s.served_model,
                 "effort": self.turn_engine.as_ref().and_then(|e| e.effort.clone()),
                 "tier": self.turn_route.as_ref().map(|r| r.tier),
                 "route": self.turn_route.as_ref().map(|r| r.reasons.join(",")),
@@ -1547,6 +1550,7 @@ impl Brain {
             self.settings.brains.mark_ran(&harness);
         }
         if outcome.cancelled
+            || outcome.error.as_deref() == Some(crate::acpmux::UNCONFIRMED)
             || outcome.reply.is_some()
             || outcome.orphan.is_some()
             || matches!(cut, Some(Cut::Link | Cut::Network))
@@ -1580,6 +1584,28 @@ impl Brain {
                 .and_then(|_| self.settings.brains.model.clone())
         });
         outcome.stats.cost = model.and_then(|m| crate::turn_price::price(&m, usage));
+    }
+
+    /// The host exits with its daemon. If the handoff expires before the
+    /// prompt waiter can report back, close the action in the durable reply
+    /// ledger now. A pending turn would be resubmitted on the next Home open.
+    pub(super) fn daemon_ended(&mut self) {
+        self.agents_up = false;
+        if self.phase == Phase::Running
+            && matches!(self.settings.engine, Engine::Acpmux)
+            && let Some(turn) = &self.state.turn
+            && turn.session_id.is_some()
+        {
+            let key = turn.key.clone();
+            self.turn_ended(
+                &key,
+                TurnOutcome {
+                    error: Some(crate::acpmux::UNCONFIRMED.into()),
+                    ..TurnOutcome::default()
+                },
+            );
+        }
+        self.fatal = Some("the acpmux daemon ended (sessions were ended); the host stops".into());
     }
 
     pub(super) fn turn_ended(&mut self, key: &str, mut outcome: TurnOutcome) {
@@ -1765,7 +1791,9 @@ impl Brain {
             ));
         }
         // A refused turn names the person's last message it answers and how many refused in a row.
-        let refused_post = outcome.refused && !(quiet || tool_stopped || unstarted);
+        let refused_post = outcome.refused
+            && outcome.error.as_deref() != Some(crate::acpmux::UNCONFIRMED)
+            && !(quiet || tool_stopped || unstarted);
         self.refused_in_row = if refused_post {
             self.refused_in_row.saturating_add(1)
         } else {
@@ -1790,9 +1818,7 @@ impl Brain {
                 outcome.reply,
                 outcome.error,
                 quiet || tool_stopped || unstarted,
-                outcome
-                    .refused
-                    .then_some((asked.as_deref(), self.refused_in_row)),
+                refused_post.then_some((asked.as_deref(), self.refused_in_row)),
                 &failed,
             )
         };
@@ -2081,7 +2107,7 @@ pub(super) fn cut_kind(outcome: &TurnOutcome) -> Option<Cut> {
     if outcome.orphan.is_some() {
         return (error == crate::turn::CONNECTION_LOST).then_some(Cut::Link);
     }
-    if outcome.refused || outcome.cancelled {
+    if outcome.refused || outcome.cancelled || error == crate::acpmux::UNCONFIRMED {
         return None;
     }
     // Its prompt never reached a harness (`TurnOutcome::unstarted`) and its
@@ -2504,11 +2530,8 @@ impl Brain {
     }
 }
 
-/// What an ended turn posts to the conversation (and so to every bridge,
-/// iMessage included). A quiet turn posts nothing: one superseded by a
-/// newer message (the next turn answers both) and one the owner stopped
-/// with chief.stop. The owner pressed stop and already knows; a
-/// "(turn stopped)" message only adds noise (Lawrence 2026-10-19).
+/// Home and bridges stay quiet after the owner stops a turn or a newer
+/// message supersedes it. The next turn answers both messages.
 fn ended_turn_text(
     reply: Option<String>,
     error: Option<String>,
@@ -2521,6 +2544,14 @@ fn ended_turn_text(
         (None, Some(error), Some((asked, in_row))) => {
             crate::harness_gate::refused_reply(&error, asked, in_row)
         }
+        (reply, Some(error), _) if error == crate::acpmux::UNCONFIRMED => {
+            match reply
+                .filter(|text| !text.trim().is_empty() && !crate::membership::is_no_reply(text))
+            {
+                Some(text) => format!("{text}\n\n{error}"),
+                None => error,
+            }
+        }
         (Some(reply), Some(error), _) => format!("{reply}\n\n({failed}: {error})"),
         (Some(reply), None, _) => reply,
         (None, Some(error), None) => format!("({failed}: {error})"),
@@ -2529,33 +2560,8 @@ fn ended_turn_text(
 }
 
 #[cfg(test)]
-mod cut_kind_tests {
-    use super::{Cut, cut_kind};
-    use crate::turn::TurnOutcome;
-
-    fn failed(error: &str) -> TurnOutcome {
-        TurnOutcome {
-            error: Some(error.to_owned()),
-            ..TurnOutcome::default()
-        }
-    }
-
-    /// Leo, 2026-11-03: "(turn failed on claude-sr2-pipe: session/new: no
-    /// answer within 200 s)" posted as the Chief's reply.
-    #[test]
-    fn session_new_timeout_runs_again() {
-        let outcome = failed("session/new: no answer within 200 s");
-        assert_eq!(cut_kind(&outcome), Some(Cut::Upstream));
-    }
-
-    #[test]
-    fn a_timeout_after_a_reply_or_elsewhere_still_fails() {
-        let mut replied = failed("session/new: no answer within 200 s");
-        replied.reply = Some("Let me check.".to_owned());
-        assert_eq!(cut_kind(&replied), None);
-        assert_eq!(cut_kind(&failed("session/new: env key refused")), None);
-    }
-}
+#[path = "cut_kind_tests.rs"]
+mod cut_kind_tests;
 
 #[cfg(test)]
 mod ended_turn_text_tests {
@@ -2855,6 +2861,10 @@ impl KeptTurn {
 /// most and the next wrote the whole input to the cache again; its reads stay
 /// at a tenth of the input price.
 const KEEP_MAX_TOKENS: u64 = 160_000;
+
+// A turn session must not compact below the size it is kept at
+// (`session_dir::TURN_COMPACT_WINDOW`, 200k).
+const _: () = assert!(KEEP_MAX_TOKENS < 200_000);
 
 /// A first request this large that read and wrote no cache ran with Claude
 /// Code's caching off (a pooled process started for our marks): not kept.

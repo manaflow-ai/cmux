@@ -35,25 +35,28 @@ const dom = new JSDOM("<!doctype html><div id=a></div><div id=b></div>", {
 const scope = globalThis as Record<string, unknown>;
 
 type ObservedEntry = { target: Element; cb: ResizeObserverCallback };
-const observedEntries: ObservedEntry[] = [];
+const observedEntries = new Set<ObservedEntry>();
 class MockResizeObserver {
   private cb: ResizeObserverCallback;
-  private targets = new Set<Element>();
+  private targets = new Map<Element, ObservedEntry>();
   constructor(cb: ResizeObserverCallback) {
     this.cb = cb;
   }
   observe(target: Element) {
     if (this.targets.has(target)) return;
-    this.targets.add(target);
-    observedEntries.push({ target, cb: this.cb });
+    const entry = { target, cb: this.cb };
+    this.targets.set(target, entry);
+    observedEntries.add(entry);
   }
   unobserve(target: Element) {
+    const entry = this.targets.get(target);
+    if (!entry) return;
+    observedEntries.delete(entry);
     this.targets.delete(target);
-    for (let i = observedEntries.length - 1; i >= 0; i -= 1)
-      if (observedEntries[i]!.target === target && observedEntries[i]!.cb === this.cb) observedEntries.splice(i, 1);
   }
   disconnect() {
-    for (const target of this.targets) this.unobserve(target);
+    for (const entry of this.targets.values()) observedEntries.delete(entry);
+    this.targets.clear();
   }
 }
 (dom.window as unknown as { ResizeObserver: typeof MockResizeObserver }).ResizeObserver = MockResizeObserver;
@@ -97,10 +100,18 @@ const px = (value: string | undefined) => Number.parseFloat(value ?? "") || 0;
 const rect = (top: number, height: number, width: number) =>
   ({ top, bottom: top + height, height, left: 0, right: width, width, x: 0, y: top, toJSON() {} }) as DOMRect;
 dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
-  const view = this.closest<HTMLElement>(".acpmux-scroll");
-  const row = this.classList.contains("acpmux-row") ? this : this.closest<HTMLElement>(".acpmux-row");
-  if (this.classList.contains("acpmux-scroll")) return rect(0, VIEW_HEIGHT, VIEW_WIDTH);
-  if (row && view) return rect(px(row.style.top) - view.scrollTop, ROW_HEIGHT, VIEW_WIDTH);
+  // Find both nearest ancestors in one walk. Re-read the live tree on every
+  // measurement: rows can move, change classes or leave the scroller.
+  let view: Element | null = null;
+  let row: HTMLElement | null = null;
+  for (let node: Element | null = this; node; node = node.parentElement) {
+    if (!view && node.classList.contains("acpmux-scroll")) {
+      if (node === this) return rect(0, VIEW_HEIGHT, VIEW_WIDTH);
+      view = node;
+    }
+    if (!row && node.classList.contains("acpmux-row")) row = node as HTMLElement;
+    if (row && view) return rect(px(row.style.top) - view.scrollTop, ROW_HEIGHT, VIEW_WIDTH);
+  }
   return rect(0, 0, 0);
 };
 

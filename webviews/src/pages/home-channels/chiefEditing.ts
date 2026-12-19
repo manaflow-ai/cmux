@@ -5,8 +5,13 @@
 // (`cmux.chief.backend.*`: acpmux's list, add, doctor). A bring-your-own key goes to the host in
 // the one add call and to the Keychain from there; the page keeps no copy.
 import { isDefaultChoice } from "../../agent-session/acpmux/defaultChoice";
-import { EFFORT_ORDER } from "../../agent-session/acpmux/modelCatalogData";
-import { BUNDLED_MODEL_CATALOG } from "../../agent-session/acpmux/bundledModelCatalog";
+import {
+  EFFORT_ORDER,
+  EMPTY_MODEL_CATALOG,
+  getBundledCatalogFallback,
+  type ModelCatalog,
+} from "../../agent-session/acpmux/modelCatalogData";
+import { lazyChunk } from "../../lazyChunk";
 import { isPickerHarness } from "../../agent-session/acpmux/routerKinds";
 import { parseHarnessIconSpec, rememberHarnessIcons } from "../../agent-session/shared/harnessIcons";
 import type { PageClient } from "../shared/pageClient";
@@ -168,15 +173,33 @@ function sortEfforts(efforts: readonly string[]): string[] {
   });
 }
 
-function catalogForHarness(id: string) {
+let bundledCatalogPromise: Promise<ModelCatalog> | undefined;
+
+const loadBundledCatalog = lazyChunk((): Promise<ModelCatalog> => {
+  const existing = getBundledCatalogFallback();
+  if (existing) return Promise.resolve(existing);
+  bundledCatalogPromise ??= import("../../agent-session/acpmux/bundledModelCatalog").then(
+    (module) => module.BUNDLED_MODEL_CATALOG,
+    (error: unknown) => {
+      bundledCatalogPromise = undefined;
+      throw error;
+    },
+  );
+  return bundledCatalogPromise;
+});
+
+function catalogForHarness(catalog: ModelCatalog, id: string) {
   const lower = id.toLowerCase();
-  return BUNDLED_MODEL_CATALOG.harnesses.find((entry) => entry.id === lower || entry.families.includes(lower));
+  return catalog.harnesses.find((entry) => entry.id === lower || entry.families.includes(lower));
 }
 
 /** `cmux.chief.backend.list` (`{harnesses: _acpmux/harnesses, models: _acpmux/models}`) as the
  * picker's rows: real user-facing chat harnesses (its default first, then by name), enriched with
  * bundled catalog display names, models, and per-model effort levels. */
-export function parseBackends(answer: unknown): HomeChiefBackend[] {
+export function parseBackends(
+  answer: unknown,
+  bundledCatalog: ModelCatalog = getBundledCatalogFallback() ?? EMPTY_MODEL_CATALOG,
+): HomeChiefBackend[] {
   const { map, listed } = listedHarnesses(answer);
   const fields = (answer ?? {}) as { harnesses?: unknown; models?: unknown };
   const models = new Map<string, HomeChiefBackend["models"]>();
@@ -207,7 +230,7 @@ export function parseBackends(answer: unknown): HomeChiefBackend[] {
     })
     .map((id) => {
       const entry = map[id] ?? {};
-      const catalog = catalogForHarness(id);
+      const catalog = catalogForHarness(bundledCatalog, id);
       const catalogModels = (catalog?.models ?? []).filter(
         (entryModel) => entryModel.status !== "deprecated" && entryModel.status !== "disabled",
       );
@@ -395,7 +418,11 @@ export class ChiefHost {
   }
 
   async backends(): Promise<HomeChiefBackend[]> {
-    return parseBackends(await this.host.call("cmux.chief.backend.list", {}));
+    const [answer, catalog] = await Promise.all([
+      this.host.call("cmux.chief.backend.list", {}),
+      loadBundledCatalog().catch(() => getBundledCatalogFallback() ?? EMPTY_MODEL_CATALOG),
+    ]);
+    return parseBackends(answer, catalog);
   }
 
   async harnessIds(): Promise<string[]> {

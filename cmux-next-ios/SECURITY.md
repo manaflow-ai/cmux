@@ -668,7 +668,11 @@ A phone browser tab streams from a CEF remote browser host the Mac app runs,
   `blob:`, web `view-source:` and `file:` inside the shared folders, at
   most 8 KiB.
 - **How many.** At most `CMUX_MOBILE_RB_MAX_TABS` hosts run at once (4 by
-  default): each is a browser process on the Mac.
+  default): each is a browser process on the Mac. A phone's preview host
+  (`browser {"preview": true}`, one hidden page for a tab card's picture) counts
+  among them, is refused when all are in use, runs one at a time (the next
+  starts after the last one's processes exited), and never outlives its
+  channel or 20 s.
 - **What it can touch.** Its CEF cache lives in a fresh work folder that is
   removed when it exits (`<state>/browser`), separate from the person's own
   cmux browser profiles. It runs as the person, like the app's own CEF.
@@ -762,8 +766,9 @@ manaflow-ai/cmux#13742 (comment 6534420678).
 
 ## `site-data`: a Mac's sign-in for a page on the iPhone (2026-12-04; on by default since T45)
 
-A Mac's browser page that opens in the phone's own browser (Open New Pages: On
-iPhone, the default since 2026-12-04, or Open on iPhone) can bring the Mac
+A Mac's browser page that opens in the phone's own browser (Open New Pages:
+Automatic for a public page, the default since 2026-12-17; Always on iPhone, the
+default from 2026-12-04; or Open on iPhone) can bring the Mac
 browser tab's cookies and local storage for that page's site, so it loads
 signed in as it is on the Mac (`site_data.rs`, PROTOCOL.md `site-data`; hq RFD
 0089). It hands the person's own session cookies to the person's own approved
@@ -2029,6 +2034,12 @@ bound to loopback, so its bounds are written here.
   read. There is no authentication beyond the above: anyone on the same private network can read
   the numbers and start the bench while the monitor is on. That is the reason it is off by default
   and absent from Release, TestFlight and App Store builds.
+- **Share Recording.** The same page's Share Recording row hands the monitor's measurements (what
+  `/api/samples` answers: samples, events and the causes of main-thread holds, each a stack of
+  function names) to the system's share sheet as a JSON file, written to the app's temporary
+  folder when the person shares it. It goes where the person sends it and nowhere else; nothing
+  is uploaded. It holds no message text, no account and no token: the numbers and the names of
+  functions only, as the dashboard shows them.
 
 ## Notification replies: the mailbox, sealed pushes and terminal input (`feat-cmux-next-ios-push-fallback`)
 

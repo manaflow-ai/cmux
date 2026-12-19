@@ -300,3 +300,114 @@ test("a SendMessage names the subagent the daemon named, with no Agent call on t
   );
   expect(reads(v2!.items![0]!.tool!)).toBe("Watch the cmux-ci run");
 });
+
+test("Antigravity send_message with Recipient/Message and daemon recipient name renders as an agent message", async () => {
+  const { mergeToolItem, withRecipient } = await import("../direct/toolItems");
+  const update = {
+    sessionUpdate: "tool_call",
+    toolCallId: "agy-send-1",
+    name: "send_message",
+    title: "send_message",
+    status: "in_progress",
+    rawInput: {
+      Recipient: "child-conv-abc123",
+      Message: "Check the workflow card elapsed timer",
+    },
+  };
+  const params = { _meta: { acpmux: { recipient: "UI Auditor" } } };
+  const item = mergeToolItem(undefined, withRecipient(update, params), "agy-send-1", "", 1);
+  expect(agentMessage(item.tool!)).toEqual({
+    channel: "agent",
+    to: "child-conv-abc123",
+    toName: "UI Auditor",
+    text: "Check the workflow card elapsed timer",
+  });
+  const gmail = mergeToolItem(
+    undefined,
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: "mcp-gmail-1",
+      title: "mcp__gmail__send_message",
+      status: "completed",
+      rawInput: { Recipient: "alice@example.com", Message: "Hi" },
+    },
+    "mcp-gmail-1",
+    "",
+    2,
+  );
+  expect(agentMessage(gmail.tool!)).toBeUndefined();
+
+  // Live Antigravity ACP emits `title: "Run send_message"` with `name: "send_message"` and args/rawInput.
+  const liveRun = mergeToolItem(
+    undefined,
+    withRecipient(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "agy-send-live",
+        name: "send_message",
+        title: "Run send_message",
+        kind: "other",
+        status: "completed",
+        args: {
+          Recipient: "f8219bfa-f2ca-4086-905d-beb38536b04a",
+          Message: "Pick Variant A with the gear glyph.",
+        },
+        rawInput: {
+          Recipient: "f8219bfa-f2ca-4086-905d-beb38536b04a",
+          Message: "Pick Variant A with the gear glyph.",
+        },
+      },
+      { _meta: { acpmux: { recipient: "Badge Designer" } } },
+    ),
+    "agy-send-live",
+    "",
+    3,
+  );
+  expect(agentMessage(liveRun.tool!)).toEqual({
+    channel: "agent",
+    to: "f8219bfa-f2ca-4086-905d-beb38536b04a",
+    toName: "Badge Designer",
+    text: "Pick Variant A with the gear glyph.",
+  });
+
+  // Args-only Antigravity update (without rawInput) still populates inputSummary and parses cleanly.
+  const argsOnly = mergeToolItem(
+    undefined,
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: "agy-send-args",
+      name: "send_message",
+      title: "Run send_message",
+      kind: "other",
+      status: "in_progress",
+      args: {
+        Recipient: "4c4a2a74-bab2-4489-b56f-a72b9e2e6f58",
+        Message: "Check the failing preflight.",
+      },
+    },
+    "agy-send-args",
+    "",
+    4,
+  );
+  expect(agentMessage(argsOnly.tool!)).toEqual({
+    channel: "agent",
+    to: "4c4a2a74-bab2-4489-b56f-a72b9e2e6f58",
+    text: "Check the failing preflight.",
+  });
+
+  // A "Run " prefix on an MCP tool of a similar name must still not match.
+  const runGmail = mergeToolItem(
+    undefined,
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: "mcp-gmail-2",
+      title: "Run mcp__gmail__send_message",
+      status: "completed",
+      rawInput: { Recipient: "alice@example.com", Message: "Hi" },
+    },
+    "mcp-gmail-2",
+    "",
+    5,
+  );
+  expect(agentMessage(runGmail.tool!)).toBeUndefined();
+});

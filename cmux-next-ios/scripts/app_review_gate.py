@@ -501,11 +501,10 @@ class Lint:
             self.add("metadata.support-url", "1.5", "blocker", "no supportUrl in the version metadata", METADATA_DIR)
         if not has_privacy:
             self.add("metadata.privacy-url", "5.1.1", "blocker", "no privacyPolicyUrl in the app-info metadata", METADATA_DIR)
-        # App Store Connect asks for iPad screenshots only when the app runs
-        # natively on iPad ("Required if app runs on iPad"). An iPhone-only app
-        # (TARGETED_DEVICE_FAMILY "1") runs on iPad in compatibility mode with
-        # no iPad screenshots listed, so the ipad folder is required only when
-        # the app target's device families include 2 (iPad).
+        # App Store Connect asks for iPad screenshots when the app targets iPad
+        # ("Required if app runs on iPad"). Keep this tied to the shipping
+        # target's device families so the package cannot claim native iPad
+        # support without its own screenshot set.
         families = ["iphone"]
         if "2" in app_device_families(self.root):
             families.append("ipad")
@@ -670,13 +669,13 @@ class Lint:
                 # Anthropic for Claude Code, Chief's default, and OpenAI for Codex.
                 self.add("ai.consent", "5.1.2(i)", "blocker",
                          "the AI sharing question does not name the providers (Anthropic (Claude), OpenAI (Codex))", APP_DIR)
-            elif not re.search(r"\.sendGate\s*=\s*\{[^}]*ChiefAIConsent\.isGranted\(for:", joined):
+            elif not re.search(r"\.sendGate\s*=\s*\{[^}]*ChiefAIConsent\.isGranted\b", joined):
                 # The Send button is one of several send paths (Return, the effect picker, voice,
-                # polls, Send Now); the conversation's sendGate sees them all. The agreement is
-                # checked for the services of Chief's current engine: another company asks again.
+                # polls, Send Now); the conversation's sendGate sees them all. The question names
+                # the services of Chief's current engine and is asked once per installation.
                 self.add("ai.consent", "5.1.2(i)", "blocker",
-                         "the AI sharing question is not asked on every send path, or not for Chief's engine "
-                         "(set ConversationViewController.sendGate to check ChiefAIConsent.isGranted(for:))", APP_DIR)
+                         "the AI sharing question is not asked on every send path "
+                         "(set ConversationViewController.sendGate to check ChiefAIConsent.isGranted)", APP_DIR)
             # 1.2 / 4.7.1: chatbots and user-generated content need a way to report content.
             if not re.search(r"ChiefReport\.open\(", joined):
                 self.add("ugc.report", "1.2", "blocker",
@@ -1501,9 +1500,7 @@ def app_device_families(root: Path, target: str = APP_TARGET) -> frozenset[str]:
         i += 1
 
     def shipped(block: list[str]) -> list[str]:
-        """The block without its Debug config: Debug builds also run on an
-        iPad mini simulator (an unfolded foldable's stand-in), and no Debug
-        build reaches App Review."""
+        """Only shipping configurations determine the required screenshots."""
         kept: list[str] = []
         skip_deeper: int | None = None
         for line in block:

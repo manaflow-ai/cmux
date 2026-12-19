@@ -17,7 +17,7 @@ upgrade again never duplicate or lose anything.
 | Import action | `workspace.importClassic` (palette, `cmux workspace import-classic`), `AppOnboardingServices+ClassicSessions.swift` | Manual only, never at launch (cx-rwlb). All workspaces into one window. No marker: a second run duplicated everything. |
 | Live move | `session.transfer.pull` / `classic-to-next-live.py` | Moves running classic terminals; ends the classic process. Unchanged. |
 | Script | `scripts/cmux-next/classic-to-next.py` | Agent-driven selection; unchanged. |
-| Settings | `CmuxConfigFile.prepareDefaultURL`, `ClassicSettingsMigration`, `ClassicShortcutImport`, `ClassicPreferenceImport` | Already one-time at launch: `cmux.json` → `cmux-next.json`, renamed keys, shortcuts (`classicShortcutsImported`), link routing. Unchanged. |
+| Settings | `CmuxConfigFile.prepareDefaultURL`, `ClassicSettingsMigration`, `ClassicShortcutImport`, `ClassicPreferenceImport` | Already one-time at launch: `cmux.json` → `cmux-next.json`, renamed keys, shortcuts (`classicShortcutsImported`), link routing. Since 2026-12-16 the renames and the preference table are Rust's and cover every classic Settings window choice with a same-effect next setting. |
 | Tests | `ClassicImportTests` (13, live daemon) | Not run by any CI job: `swift-test` has no cmux-tui; `daemon-test` filter left it out; fleet suite lane never fetched cmux-tui. |
 
 ### Classic on-disk state (origin/main)
@@ -63,7 +63,7 @@ upgrade again never duplicate or lose anything.
 | SSH workspace | Workspace on the SSH host's daemon | 20 s connect limit per host. |
 | Cloud VM workspace | Not migrated | Recorded as skipped; toast says so. |
 | Markdown / file preview / canvas | Dropped / tabs in one pane | Toast names dropped tabs. |
-| `cmux.json`, shortcuts, link prefs | `cmux-next.json`, bindings, prefs | Existing one-time imports. |
+| `cmux.json`, shortcuts, Settings window preferences | `cmux-next.json`, bindings | One-time imports after the person accepts. Every classic Settings choice with a next setting of the same effect comes over (Rust `migrations/classic.rs`: `RENAMES` for `cmux.json` keys, `PREFERENCES` for UserDefaults): appearance, language, placement, splits, titlebar, history scope, quit and close warnings, global hotkey, menu bar icon, Claude path, agent session resume, search engine (custom with its template), suggestions, hibernation, notification sound, dock badge, pane ring/flash/color, desktop suppression, pane border colors, sidebar row details, indicator style, predictive echo, Markdown font size, file editor options. Not carried: telemetry consent (next asks); settings whose next namesake differs in effect (classic's AI workspace naming, its editor shell command, its resume after errors); settings with no next setting (font magnification, accent, sidebar tint, classic-only betas). |
 | Selected workspace per window | Revealed in window 1 | |
 
 ## 3. The migration (implemented)
@@ -79,8 +79,9 @@ placement):
 3. Decide (`ClassicMigrationPlanner.decision`): first run, resume (ledger `inProgress`), merge
    (classic saved since the last run), or skip (same save, classic running, no session, ledger
    from a newer schema or unreadable, disabled).
-4. First contact with a tree already in use (launch made no first workspace): record classic's
-   workspaces as seen (baseline), make nothing. The action still brings them over.
+4. No question: the launch run imports by itself (no dialog, no Set Up card row). A No or a
+   baseline an earlier build recorded made nothing, so it does not hold classic's save back: the
+   next launch merges it. A baseline is recorded only when classic left nothing to import.
 5. Plan (`ClassicMigrationPlanner.plan`): per window, workspaces not done; duplicates and Cloud
    VMs skipped; half-made workspaces of a cut-off run listed for cleanup; groups reused while their
    cmux-next group exists.
@@ -119,7 +120,7 @@ staging). `CMUX_NEXT_CLASSIC_MIGRATION=0` turns it off, `=1` turns it on for dev
 | Sparkle update relaunch | Classic's quit save is seconds old; the first launch still migrates. (Before 2026-10-20 a save under 90 s old counted as "classic running", so the first launch after every update migrated nothing.) | `theFirstLaunchBringsEverythingOnce` (all profiles), `onlyAnotherProcessWithClassicsIDIsClassic` |
 | Classic crashed or was force quit | Its last save is an autosave without scrollback; each terminal's scrollback comes from classic's checkpoint (`session-<bundle>-scrollback/<panel>.json`). A quit save's own scrollback always wins. | `aCrashedClassicsScrollbackComesFromItsCheckpoints`, `aQuitSavesOwnScrollbackWins` |
 | Both running, same bundle ID (stable) | Cannot happen after Sparkle replaces the app; a second copy elsewhere counts as "classic running". | design only |
-| cmux-next in use before this build | Baseline: recorded, nothing made; later merges bring only new classic work. | `aBaselineRecordsWithoutMaking` |
+| cmux-next in use before this build | Classic's save still comes over at launch, without asking. An earlier build's baseline or No does not hold it back. | `a_baseline_or_a_no_does_not_hold_classics_save_back`, `a_recorded_no_does_not_hold_the_launchs_import_back` |
 | Damaged session file | Next copy (`-previous`, archive) is tried; if none reads, nothing is made, launch is fine, a later good save migrates. | `aDamagedSessionFileIsLeftAndRetriedOnceClassicSavesAgain`, `aFileThatIsNotASessionIsAnError` |
 | Damaged ledger | Moved aside; automatic runs stop (cannot dedupe); the action still works. | `aDamagedLedgerIsMovedAside` |
 | Ledger from a newer cmux-next (next downgraded) | Left alone; automatic and manual runs stop. | `aNewerLedgerIsLeftAlone` |

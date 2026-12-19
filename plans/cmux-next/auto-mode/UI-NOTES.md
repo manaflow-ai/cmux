@@ -3,7 +3,7 @@
 Slice D of [DESIGN.md](DESIGN.md). Every visual decision below reuses a component and tokens that
 already draw a Cloud chat's state; nothing here adds a color, a size or a motion. Each line names the
 reference it follows. Two decisions had a real alternative; the default is built and the alternative
-is described under [Alternatives](#alternatives) for Leo to pick from.
+is described under [Alternatives](#alternatives).
 
 ## Where things are
 

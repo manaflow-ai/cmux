@@ -14,17 +14,14 @@
     "ci-compile-attribution.yml": {
       "analyze": "main_compile_attribution.py reads git objects (rev-list, diff-tree, show), never the worktree"
     },
+    "ci-web.yml": {
+      "web-subarea-scope": "routes from git trees, web/tests/, cmux-tui/ and webviews/. Skip cmux-next-ios, Packages, plans, docs, examples, backend, art, workers, Native, ios, first-party-apps, Assets.xcassets, design, experiments, web except the web inputs below. Restore the standard tree before hashing early base bundles."
+    },
     "ci.yml": {
       "changes": "routing opens the worktree only under scripts/, tests/, .github/, config/, schemas/, webviews/, release-notes/, Resources/, clients/ts/cloud, examples/gallery, the Xcode project, every Package.swift and web/data/model-catalog (own_patterns drops the rest; Package.swift and the catalog are re-included); names, trees and the base's files come from git objects (ls-tree, diff, show, archive; build_input_fingerprint.py hashes `git ls-tree -r`); the change-area walk's `git grep` (ci_helper_areas) widens the checkout to `sparse_checkout` above before it searches, so it sees the same tree as the full lean checkout, verify/ files excepted as before. Measured 2026-11-23: checkout 78-80 s cold, 0-2 s warm"
     },
-    "cmux-web-layer-fork.yml": {
-      "layer": "builds the web bundles from webviews/, schemas/ and scripts/cmux-next; git diff/apply read objects, and the applied change lands in the sparse tree"
-    },
     "cmux-next-batch.yml": {
       "batch": "next_batch.py merges in a worktree that inherits the sparse patterns; regenerate() adds with `git add -A -- .`, which skips skip-worktree paths; touches_tree reads scripts/cmux-next/cmux-tui-tree-inputs.txt"
-    },
-    "cmux-vm.yml": {
-      "migrate-production": "works in scripts/cmux-next/release; the rails read workers/cmux-vm/migrations, the lock and schema-requirements.ts from git objects (git archive) and git grep a release tag, never cmux-next-ios/verify/"
     },
     "cmux-next-car-guards.yml": {
       "plan": "focused_tests.plan reads Package.swift files, webviews/ and tests/; verify/ holds none of them",
@@ -37,28 +34,36 @@
       "action-exports": "web-bundle-key.py inputs are webviews, schemas and CmuxNext xcstrings; nothing there imports cmux-next-ios",
       "repair": "repairs are scoped to Swift sources, Packages, cmux-tui and webviews; the patch diff and add are limited to the changed paths computed before read-tree"
     },
-    "cmux-next-web.yml": {
-      "web-bisect": "web-bisect-probe.sh checks out --force (keeps the patterns) and builds webviews; run-webviews-tests.sh lists tests from cwd=webviews"
-    },
     "cmux-next-tab-switch.yml": {
       "scope": "runs tests/test_cmux_next_tab_switch_gate.py and scripts/cmux-next/tab_switch_gate.py, and diffs HEAD^1 against HEAD for names only; none reads cmux-next-ios/verify/"
+    },
+    "cmux-next-web.yml": {
+      "web-bisect": "web-bisect-probe.sh checks out --force (keeps the patterns) and builds webviews; run-webviews-tests.sh lists tests from cwd=webviews"
     },
     "cmux-tui-testbox-warmup.yml": {
       "cmux-tui-rust": "builds cmux-tui; the source-mtimes helper walks only files that exist"
     },
-    "nightly.yml": {
-      "build-sign-notarize-nightly": "signs the prepared app from the artifact; from the build ref it runs scripts/ and reads the entitlements, ghostty-next (its own submodule init) and the notices inputs, never cmux-next-ios/verify/",
-      "publish-nightly": "runs .publish-tooling's scripts in the build checkout, which reads scripts/ (verify_remote_daemon_release.py, cmux-next/release-notes.py, release_thanks.py) and release-notes/, never cmux-next-ios/verify/",
-      "shadow-release-publisher": "runs scripts/ci/shadow_release_publisher.py, which reads git history (rev-list, app input digest) and the artifact store, never cmux-next-ios/verify/"
+    "cmux-vm.yml": {
+      "migrate-production": "works in scripts/cmux-next/release; the rails read workers/cmux-vm/migrations, the lock and schema-requirements.ts from git objects (git archive) and git grep a release tag, never cmux-next-ios/verify/"
+    },
+    "cmux-web-layer-fork.yml": {
+      "layer": "builds the web bundles from webviews/, schemas/ and scripts/cmux-next; git diff/apply read objects, and the applied change lands in the sparse tree"
     },
     "nightly-next-train.yml": {
       "drive": "object-level git only (merge-tree --write-tree, commit-tree, cat-file, diff-tree, push)"
     },
-    "whats-new-gallery.yml": {
-      "render": "reads release-notes/next/highlights, scripts/ and webviews/ only, here and in a worktree at an earlier commit with the same patterns"
+    "nightly-sim.yml": {
+      "simulate": "Simulates workflow YAML graphs and runs scripts/nightly-sim and nightly tests only; reads no cmux-next-ios/verify media."
+    },
+    "nightly.yml": {
+      "publish-nightly": "runs .publish-tooling's scripts in the build checkout, which reads scripts/ (verify_remote_daemon_release.py, cmux-next/release-notes.py, release_thanks.py) and release-notes/, never cmux-next-ios/verify/",
+      "shadow-release-publisher": "runs scripts/ci/shadow_release_publisher.py, which reads git history (rev-list, app input digest) and the artifact store, never cmux-next-ios/verify/"
     },
     "storage-maintenance.yml": {
       "r2-binaries": "git rev-list/log on three pin files and R2 listings"
+    },
+    "whats-new-gallery.yml": {
+      "render": "reads release-notes/next/highlights, scripts/ and webviews/ only, here and in a worktree at an earlier commit with the same patterns"
     }
   },
   "full": {
@@ -102,15 +107,33 @@
       ]
     },
     "nightly.yml": {
-      "build-sign-notarize-nightly": [
-        "/*",
-        "!/cmux-next-ios/verify/",
-        "/scripts/ci/"
-      ],
       "publish-nightly": [
         "/*",
         "!/cmux-next-ios/verify/",
         "/scripts/ci/"
+      ]
+    },
+    "ci-web.yml": {
+      "web-subarea-scope": [
+        "/*",
+        "!/cmux-next-ios/",
+        "!/Packages/",
+        "!/plans/",
+        "!/docs/",
+        "!/examples/",
+        "!/backend/",
+        "!/art/",
+        "!/workers/",
+        "!/Native/",
+        "!/ios/",
+        "!/first-party-apps/",
+        "!/Assets.xcassets/",
+        "!/design/",
+        "!/experiments/",
+        "!/web/",
+        "/web/tests/",
+        "/web/data/model-catalog/",
+        "/web/services/upstreamError.ts"
       ]
     }
   }

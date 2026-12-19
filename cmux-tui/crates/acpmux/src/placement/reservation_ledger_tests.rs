@@ -148,11 +148,11 @@ fn parse_takes_only_the_files_shape() {
 #[test]
 fn the_named_host_refusal_names_the_holder_and_the_next_host() {
     let why = ledger("mac-a").held(&["mac-a".into()], 0).unwrap();
-    let line = crate::cli::place::reserved_refusal("mac-a", &why, Some("mac-b"));
+    let line = super::reserved_refusal("mac-a", &why, Some("mac-b"));
     assert!(line.starts_with("not started: mac-a is reserved for holder@example.com"), "{line}");
     assert!(line.contains("the next host is mac-b (`acpmux new --machine mac-b`)"), "{line}");
     assert!(line.contains("--reserved-ok"), "{line}");
-    let line = crate::cli::place::reserved_refusal("mac-a", &why, None);
+    let line = super::reserved_refusal("mac-a", &why, None);
     assert!(line.contains("`acpmux machine pick` says why"), "{line}");
 }
 

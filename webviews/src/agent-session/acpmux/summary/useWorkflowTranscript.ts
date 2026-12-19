@@ -1,9 +1,15 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useAutoRetry } from "../autoRetry";
 import { useT } from "../i18n";
 import type { AcpmuxRow } from "../model";
+import type { Subagent } from "../subagents/subagent";
 import type { WorkflowAgent } from "./workflow";
-import { workflowPaneRequest, WorkflowTranscript, type TranscriptRead } from "./workflowTranscript";
+import {
+  workflowPaneRequest,
+  WorkflowTranscript,
+  type SubagentTranscriptRequest,
+  type TranscriptRead,
+} from "./workflowTranscript";
 
 /// Selection owns the reader lifetime; its run's progress and this agent's state request a refresh.
 export function useWorkflowTranscript(
@@ -75,8 +81,85 @@ export function useWorkflowTranscript(
   }, [reader, id, request, t, revision, enabled, sessionId, stillTrying]);
   return {
     rows,
+    loading: reader?.loading ?? false,
     canLoadOlder: reader?.canLoadOlder ?? false,
     historyFrom: reader?.historyFrom,
     loadOlder: () => reader?.loadOlder() ?? Promise.resolve(),
+  };
+}
+
+/// Pulled transcript for a non-workflow subagent whose child steps are served on demand through
+/// `_acpmux/subagent_transcript` (Antigravity `invoke_subagent` children). Refreshes whenever the
+/// subagent reports progress or settles; supports older-page paging and automatic retry.
+export function useSubagentTranscript(
+  paneId: string | undefined,
+  sessionId: string | undefined,
+  agentId: string | undefined,
+  agent: Pick<Subagent, "state" | "action" | "tokens" | "toolUses" | "lastMessage" | "progressVersion"> | undefined,
+  read: TranscriptRead | undefined,
+  connection: string,
+) {
+  const t = useT();
+  const [revision, redraw] = useReducer((n: number) => n + 1, 0);
+  const request = useMemo<SubagentTranscriptRequest | undefined>(
+    () => (paneId && sessionId && agentId && read ? { sessionId, agentId } : undefined),
+    [paneId, sessionId, agentId, read],
+  );
+  const [active, setActive] = useState<WorkflowTranscript>();
+  useEffect(() => {
+    if (!request || !paneId || !read) {
+      setActive(undefined);
+      return;
+    }
+    const next = new WorkflowTranscript(request, (params) => read(params), redraw, paneId);
+    setActive(next);
+    return () => next.dispose();
+  }, [request, paneId, read]);
+  const reader = active?.request === request ? active : undefined;
+  useEffect(() => {
+    void reader?.refresh();
+  }, [
+    reader,
+    agent?.state,
+    agent?.action,
+    agent?.tokens,
+    agent?.toolUses,
+    agent?.lastMessage,
+    agent?.progressVersion,
+    connection,
+  ]);
+  const { stillTrying } = useAutoRetry(reader?.failed, () => void reader?.refresh(), {
+    busy: reader?.loading ?? false,
+    shown: Boolean(request),
+  });
+  const rows = useMemo((): AcpmuxRow[] | undefined => {
+    if (!request || !paneId) return undefined;
+    const notice = stillTrying
+      ? t("workflow.stillLoadingTranscript")
+      : reader?.truncated
+        ? t("workflow.historyLimited")
+        : undefined;
+    return [
+      ...(reader?.rows ?? []),
+      ...(notice
+        ? [
+            {
+              id: `${paneId}:notice`,
+              version: revision,
+              at: 0,
+              kind: "notice",
+              text: notice,
+            },
+          ]
+        : []),
+    ];
+  }, [reader, paneId, request, t, revision, stillTrying]);
+  const loadOlder = useCallback(() => reader?.loadOlder() ?? Promise.resolve(), [reader]);
+  return {
+    rows,
+    loading: reader?.loading ?? false,
+    canLoadOlder: reader?.canLoadOlder ?? false,
+    historyFrom: reader?.historyFrom,
+    loadOlder,
   };
 }

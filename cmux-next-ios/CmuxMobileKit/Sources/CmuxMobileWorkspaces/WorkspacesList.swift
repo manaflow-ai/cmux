@@ -51,6 +51,14 @@ public struct WorkspacesList: View {
     /// Reloads the failed team/Mac discovery, not just already-connected workspaces.
     var retryLoad: (() async -> Void)?
     @State private var query = ""
+    /// Counts the bar's Search tab taps (``ShellModel``'s `openWorkspacesSearch`): each new count
+    /// opens the search field, focused, keyboard up (``openSearch()``).
+    var searchRequest = 0
+    /// The last ``searchRequest`` acted on, so a list built after the tap (its first visit) opens
+    /// the field once, and one shown again later does not.
+    @State private var handledSearchRequest = 0
+    @State private var searchPresented = false
+    @FocusState private var searchFocused: Bool
     /// Offline Macs whose rows are unfolded (this session).
     @State private var unfolded: Set<String> = []
     /// Holds "Updating…" until a refresh over the rows has run ``QuietStatusGate/threshold``
@@ -123,6 +131,7 @@ public struct WorkspacesList: View {
                 filter: MacFilter = MacFilter(),
                 selectedWorkspaceID: String? = nil,
                 updating: Binding<Bool>? = nil,
+                searchRequest: Int = 0,
                 open: @escaping (Workspace) -> Void) {
         self.store = store
         self.updatingNotice = updating
@@ -137,6 +146,7 @@ public struct WorkspacesList: View {
         self.terminal = terminal
         _filter = State(initialValue: filter)
         self.selectedWorkspaceID = selectedWorkspaceID
+        self.searchRequest = searchRequest
         self.open = open
     }
 
@@ -269,7 +279,7 @@ public struct WorkspacesList: View {
                                        startsAgents: { creator.options(on: $0).agentsInAnyFolder }) { path, macID, agent in
                 create(agent ? .agent("") : .terminal, directory: path, on: macID)
             })
-            .navigationTitle("Workspaces")
+            .navigationTitle(MobileNavigationText.workspaces)
             .background { WorkspacesToolbarHost(host: self) }
             // New Workspace: the compose button above the tab bar, and the room the rows leave under it.
             .environment(\.cmuxMobileFloatingBottomRoom, WorkspaceComposeButton.room)
@@ -291,33 +301,15 @@ public struct WorkspacesList: View {
             .sheet(item: $iconPicking) { ws in
                 WorkspaceIconPicker(workspace: ws) { icon in creator.setIcon(ws, icon) }
             }
-            .alert("Rename Workspace", isPresented: isPresented($renaming), presenting: renaming) { ws in
-                TextField("Name", text: $renameText)
-                    // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .submitLabel(.done)
-                Button("Cancel", role: .cancel) {}
-                Button("Rename") { creator.rename(ws, to: renameText) }
-                    .disabled(renameText.trimmingCharacters(in: .whitespaces).isEmpty)
-                    .keyboardShortcut(.defaultAction)
-            }
+            .modifier(WorkspaceRenameAlert(renaming: $renaming, text: $renameText) { ws, name in creator.rename(ws, to: name) })
     }
 
     /// Move Workspace to New Group, Rename Group… and Delete Group's questions.
     private func groupDialogs(_ view: some View) -> some View {
         view
-            .alert("Move Workspace to New Group", isPresented: isPresented($newGroupFor), presenting: newGroupFor) { (ws: Workspace) in
-                TextField(MacWorkspaceGroup.newGroupName, text: $groupNameText)
-                    // Names and prompts are code-like: no autocorrect, no capitals (full verify D5).
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                Button("Cancel", role: .cancel) {}
-                Button("Create") {
-                    withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.moveToNewGroup(ws, name: groupNameText) }
-                }
-                    .keyboardShortcut(.defaultAction)
-            }
+            .modifier(WorkspaceNewGroupAlert(workspace: $newGroupFor, name: $groupNameText) { ws, name in
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.moveToNewGroup(ws, name: name) }
+            })
             .alert("New Workspace Group", isPresented: isPresented($newGroupOnMac), presenting: newGroupOnMac) { (macID: String) in
                 TextField(MacWorkspaceGroup.newGroupName, text: $groupNameText)
                     .autocorrectionDisabled()
@@ -623,7 +615,7 @@ public struct WorkspacesList: View {
                 .navigationSubtitle(subtitle(nil))
         case .failed(let offline):
             EmptyState(symbol: offline ? "wifi.slash" : "cloud", title: "Couldn't load workspaces",
-                       message: offline ? "This iPhone is offline. Workspaces load when it's back online."
+                       message: offline ? "This \(CmuxMobileDevice.name) is offline. Workspaces load when it's back online."
                            : "cmux couldn't reach the service. It tries again on its own.",
                        // The offline pill is status only: Retry stays here (the one on screen).
                        retry: retryLoad == nil ? nil : retry)
@@ -668,8 +660,11 @@ public struct WorkspacesList: View {
     private func list(_ inbox: WorkspaceInbox) -> some View {
         WorkspacesCollection(model: listModel(inbox, pages: listPages), actions: collectionActions, control: listControl,
                              membershipKey: inboxMemo.workspaceIDsKey &* 31 &+ inboxMemo.needsYouKey)
-            // Under the bars, as the Feed's list: UIKit insets the content by them.
-            .ignoresSafeArea(.container, edges: .vertical)
+            // Under the bars, as the Feed's list: UIKit insets the content by them. Under the
+            // keyboard too: the list's bottom inset follows it (`WorkspacesListController.setBottomRoom`),
+            // so the keyboard never resizes the list (a resize in its spring drew the rows 164 pt up
+            // as search opened on iOS 27).
+            .ignoresSafeArea(edges: .vertical)
             .overlay(alignment: .topLeading) { closeAnchor }
             .overlay {
                 // Loading with no Mac line yet: the page's one skeleton (`content`) covers the list.
@@ -677,7 +672,9 @@ public struct WorkspacesList: View {
                     emptyState(inbox)
                 }
             }
-            .cmuxMobilePullDownSearch(text: $query)
+            .cmuxMobilePullDownSearch(text: $query, isPresented: $searchPresented)
+            .searchFocused($searchFocused)
+            .onChange(of: searchRequest) { _, _ in openSearch() }
             // A filter change is the person's: the list animates it.
             .animation(theme.motion.smooth.animation.unlessReduceMotion, value: inbox.scope)
             // verify/fast-connect.md: a Mac's rows turn live (one check for the list, not one per row).
@@ -692,6 +689,7 @@ public struct WorkspacesList: View {
             }
             .onAppear {
                 isShown = true
+                openSearch()
                 if let request = store.revealRequest, request.id != revealedRequest { reveal(request.workspaceID) }
             }
             .onDisappear { isShown = false }
@@ -872,7 +870,7 @@ public struct WorkspacesList: View {
             var entries: [(String, WorkspacesListItem)] = []
             if pages.header(inbox.recent.count), !inbox.needsYou.isEmpty || !inbox.pinned.isEmpty || !inbox.folds.isEmpty {
                 // The Mac's sidebar order when the phone knows it, else newest first.
-                entries.append(("title.recent", .title(inbox.isMacOrder ? "Workspaces" : "Recent")))
+                entries.append(("title.recent", .title(inbox.isMacOrder ? MobileNavigationText.workspaces : "Recent")))
             }
             var sections = WorkspaceListGrouping.arrange(inbox.recentSections, by: input.grouping)
             if inbox.isMacOrder {
@@ -1080,13 +1078,27 @@ public struct WorkspacesList: View {
     @ViewBuilder private func groupAccessibilityActions(_ group: MacWorkspaceGroup, macID: String, canEdit: Bool) -> some View {
         if canEdit {
             Button("Rename Group…") { startRenameGroup(group, macID: macID) }
-            Button("Delete Group") { deletingGroup = GroupTarget(group: group, macID: macID) }
+            Button("Delete Group", role: .destructive) { deletingGroup = GroupTarget(group: group, macID: macID) }
         }
     }
 
     func startRenameGroup(_ group: MacWorkspaceGroup, macID: String) {
         groupNameText = group.name
         renamingGroup = GroupTarget(group: group, macID: macID)
+    }
+
+    /// The bar's Search tab asked for the search (a ``searchRequest`` not yet acted on): the field
+    /// comes out of its tuck under the bar, takes focus, and the keyboard comes up. The query
+    /// stays as the person left it.
+    private func openSearch() {
+        guard searchRequest != handledSearchRequest else { return }
+        handledSearchRequest = searchRequest
+        searchPresented = true
+        Task { @MainActor in
+            // The field takes focus once the search controller is active, a turn later.
+            await Task.yield()
+            searchFocused = true
+        }
     }
 
     /// Brings a workspace's row into the middle of the list and flashes it (the Mac's Reveal
@@ -1164,16 +1176,9 @@ public struct WorkspacesList: View {
             } message: { bulk in
                 Text(bulk.message(macName: mac(bulk.workspace.macID).map(displayName) ?? "the Mac"))
             }
-            .confirmationDialog(closing.map { "Close \u{201C}\($0.title)\u{201D}?" } ?? "", isPresented: isPresented($closing),
-                                titleVisibility: .visible, presenting: closing) { ws in
-                Button("Close Workspace", role: .destructive) {
-                    theme.haptics.impactLight()
-                    withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.close(ws) }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { ws in
-                Text("Its tabs close on \(mac(ws.macID).map(displayName) ?? "the Mac").")
-            }
+            .modifier(WorkspaceCloseDialog(closing: $closing, macName: { ws in mac(ws.macID).map(displayName) }) { ws in
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.close(ws) }
+            })
     }
 
     /// Set Icon…: the symbol picker.
@@ -1442,7 +1447,7 @@ public struct WorkspacesList: View {
             EmptyState(
                 symbol: "bolt.horizontal.circle",
                 title: "Can't connect to \(displayName(mac))",
-                message: "\(displayName(mac)) is online, but this iPhone can't reach it.",
+                message: "\(displayName(mac)) is online, but this \(CmuxMobileDevice.name) can't reach it.",
                 primaryTitle: reconnect == nil ? nil : "Retry",
                 primary: reconnect.map { reconnect in { reconnect(mac.id) } }
             )
@@ -1739,7 +1744,7 @@ struct WorkspacesFilterMenu: View, Equatable {
     var body: some View {
         Menu {
             // The Mac sidebar's Group ▸ Group by None / Group by Folder, for this list.
-            Section("Group") {
+            Section(String(localized: "mobile.workspaces.group", defaultValue: "Group", bundle: .module)) {
                 ForEach(WorkspaceListGrouping.allCases, id: \.self) { value in
                     Toggle(isOn: Binding(get: { model.grouping == value }, set: { if $0 { host.setGrouping(value) } })) {
                         Label(value.title, systemImage: value.systemImage)
@@ -1750,9 +1755,11 @@ struct WorkspacesFilterMenu: View, Equatable {
             if model.showsFilter { macToggles }
         } label: {
             if model.showsFilter {
-                Label("Filter", systemImage: model.scope == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                Label(String(localized: "mobile.workspaces.filter", defaultValue: "Filter", bundle: .module),
+                      systemImage: model.scope == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
             } else {
-                Label("View Options", systemImage: model.grouping == .folder ? "folder.circle" : "line.3.horizontal.decrease")
+                Label(String(localized: "mobile.workspaces.options", defaultValue: "View Options", bundle: .module),
+                      systemImage: model.grouping == .folder ? "folder.circle" : "line.3.horizontal.decrease")
             }
         }
         // `workspaces.filter` only when it filters Macs (the rigs read it as the Mac filter).
@@ -2292,6 +2299,8 @@ struct WholeWordsText: View {
 /// "Codex is working · Fix pricing page" (shimmering), "**Done** · Claude:
 /// Audit runner labels", else the branch or directory.
 struct StatusLine: View {
+    private static let done = String(localized: "mobile.workspaces.done", defaultValue: "Done", bundle: .module)
+
     let workspace: Workspace
     let status: WorkspaceStatus
     var macName: String?
@@ -2305,7 +2314,7 @@ struct StatusLine: View {
                 // One text under the shimmer, so it truncates as one line.
                 ShimmerText(text: [working, task].compactMap(\.self).joined(separator: " · "))
             case .done:
-                if let task { Text("\(emphasis("Done")) · \(agentName ?? "Agent"): \(task)") } else { emphasis("Done") }
+                if let task { Text("\(emphasis(Self.done)) · \(agentName ?? "Agent"): \(task)") } else { emphasis(Self.done) }
             case .creating:
                 Text(workspace.directory.isEmpty ? "Creating…" : Self.directoryName(workspace.directory))
             case .idle, .offline:
@@ -2352,9 +2361,11 @@ struct StatusLine: View {
         switch status {
         case .needsYou: return [tab?.waitingPhrase ?? "Needs you", tab?.task].compactMap(\.self)
         case .working: return [tab.map { "\($0.agentName) is working" } ?? "Working", tab?.task].compactMap(\.self)
-        case .done: return ["Done", tab.map { "\($0.agentName)" }, tab?.task].compactMap(\.self)
+        case .done: return [done, tab.map { "\($0.agentName)" }, tab?.task].compactMap(\.self)
         case .creating: return ["Creating"]
-        case .idle: return ["idle", place(workspace, macName: macName)].filter { !$0.isEmpty }
+        case .idle:
+            let idle = String(localized: "mobile.workspaces.idle", defaultValue: "idle", bundle: .module)
+            return [idle, place(workspace, macName: macName)].filter { !$0.isEmpty }
         case .offline: return ["offline", place(workspace, macName: nil)].filter { !$0.isEmpty }
         }
     }

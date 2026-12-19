@@ -3,6 +3,7 @@ public import CmuxMobileDesign
 import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxMobileModel
+import CmuxMobileTransport
 import Foundation
 import Observation
 
@@ -222,6 +223,9 @@ public struct QueuedPrompt: Hashable, Sendable, Identifiable {
 @Observable
 public final class AgentChatStore {
     public let source: any AgentSessionSource
+    /// The composer's attachments' uploads to the Mac, started as each is added: one per chat,
+    /// so a draft's uploads go on while its composer is rebuilt (collapsed, the keyboard down).
+    public let uploads = AttachmentUploads()
     public private(set) var summary: AgentSessionSummary
     public private(set) var turns: [AgentTurn] = []
     public private(set) var queue: [QueuedPrompt] = []
@@ -473,6 +477,7 @@ public final class AgentChatStore {
     public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate(),
                 linkGrace: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
         self.source = source
+        uploads.uploader = source.attachmentUploader
         self.summary = source.summary
         self.isLoadingHistory = source.loadsHistory
         self.isStarting = source.isStarting
@@ -1417,9 +1422,6 @@ public final class AgentChatStore {
             if !earlier { dropFirstPage() }
             refreshEarlierHistory()
             if !earlier { assign(\.olderNeedsMac, false) }
-            // The newest page says older turns are on the Mac: the chat's first page is asked for beside it,
-            // at the open, so a jump to the top has it (a chosen jump route only; `pages` asks for nothing).
-            if earlier, Self.readsFirstPageAtOpen { readFirstPageAhead() }
         case .historyLoading(let loading):
             if isLoadingHistory != loading { isLoadingHistory = loading }
         case .earlierPage(let events, let hasEarlier):
@@ -1975,6 +1977,13 @@ public final class AgentChatStore {
         return turns[..<edge]
     }
 
+    /// The chat's newest turns, held in memory below the reader's window while newer turns are on disk
+    /// (what `collapseToNewest` makes the list); empty when the window reaches them.
+    public var newestTurns: ArraySlice<AgentTurn> {
+        guard let edge = newerEdge else { return [] }
+        return turns[edge...]
+    }
+
     /// Moves the turns more than `keeping` below `reader` (the last turn the reader sees) to
     /// disk, short of the newest ones. Scrolling down brings them back (`loadNewer`).
     @discardableResult
@@ -2111,14 +2120,16 @@ public final class AgentChatStore {
         return base
     }
 
-    /// The chat's first turns are on this phone's disk, and none is still on the Mac: a jump to
-    /// the top can show them at once (`collapseToOldest`).
-    public var oldestOnDisk: Bool { turnsOnDisk > 0 && !macEarlier && !onFirstPage }
+    /// The oldest turn this phone holds is on its disk: the reader paged up to it (from disk or from
+    /// the Mac) and it was spilled since. A jump to the top shows it at once (`collapseToOldest`),
+    /// whether or not the Mac has turns before it: those the reader has not reached stay there.
+    public var oldestOnDisk: Bool { turnsOnDisk > 0 && !onFirstPage }
 
-    /// The reader goes to the chat's first turn (Jump to top) while it is on disk: the older
-    /// history, then the turns the reader was on, all become newer history on disk in order, and
-    /// the first page comes back. Only that page is read (`joined` moves the smaller spill).
-    /// Whether it started.
+    /// The reader goes to the oldest turn this phone holds (Jump to top) while it is on disk: the
+    /// older history, then the turns the reader was on, all become newer history on disk in order,
+    /// and the oldest page held comes back. Only that page is read (`joined` moves the smaller
+    /// spill). Turns still on the Mac before it are not read: the reader's own paging up from there
+    /// reads them, as from any page. Whether it started.
     @discardableResult
     public func collapseToOldest() -> Bool {
         guard oldestOnDisk, let spill, !isLoadingEarlier, !isLoadingNewer, gapFiller == nil else { return false }
@@ -2154,10 +2165,15 @@ public final class AgentChatStore {
         return true
     }
 
-    // MARK: The chat's first page (Jump to top while older history is on the Mac)
+    // MARK: The chat's first page (read from the Mac on its own)
     //
-    // The first turns of the chat are read once per open, ahead of any jump (`readFirstPageAhead`),
-    // and kept here built. Jump to top then shows them at once (`showFirstPage`): the turns the
+    // Jump to top no longer asks for it (Aziz, 2026-12-15: it goes to the top of the pages the reader
+    // has been through, `collapseToOldest`, never to turns still on the Mac), and the open no longer
+    // reads it ahead. What follows is the page's reader as it was, for its source
+    // (`AgentSessionSource.loadFirstPage`) and its tests.
+    //
+    // The first turns of the chat are read on request (`readFirstPageAhead`),
+    // and kept here built. `showFirstPage` then shows them at once: the turns the
     // reader was on, and those on disk either side, all become newer history on disk in order, as
     // in `collapseToOldest`, and the window is the first page. The turns between the first page
     // and the ones held are still on the Mac: scrolling down reads them forward (`loadNewer`)
@@ -2194,19 +2210,6 @@ public final class AgentChatStore {
     public func readFirstPageAhead() {
         guard sourceHasEarlier, !startJoined, !firstPageHeld, gapFiller == nil else { return }
         source.loadFirstPage()
-    }
-
-    /// Whether the first page is asked for when the chat's newest page arrives: a chosen jump route
-    /// (`ChatJumpTop.swaps`), and not the bench's jump before any first page (`CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD=1`).
-    private static var readsFirstPageAtOpen: Bool {
-        #if os(iOS)
-        #if DEBUG
-        if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD"] == "1" { return false }
-        #endif
-        return ChatJumpTop.swaps
-        #else
-        return false
-        #endif
     }
 
     private func dropFirstPage() {
@@ -2374,6 +2377,9 @@ public final class AgentChatStore {
     public var turnsSeen: Int { turns.count + turnsOnDisk + newerOnDisk }
     /// A seek is moving turns between the two spills (`seek(toHeld:)`).
     public private(set) var isSeeking = false
+    /// The last seek's move and read-back: done once the page it lands on is in `turns`. A test awaits it rather
+    /// than polling `isSeeking` against a wall clock that a busy main actor runs out (AgentChatSeekTests).
+    @ObservationIgnored private(set) var seekTask: Task<Void, Never>?
 
     /// The reader went to a place far from the window, among the turns on this phone's disk (the
     /// scroll indicator dragged, a fling into the room a list keeps for them): the window becomes
@@ -2421,7 +2427,7 @@ public final class AgentChatStore {
             isSeeking = true
             revision &+= 1
             refreshDerived()
-            Task { @MainActor [weak self] in
+            seekTask = Task { @MainActor [weak self] in
                 let moved = await spill.moveTop(atLeast: older - place, toBottomOf: newer)
                 guard let self else { return }
                 let count = min(moved, self.spilledTurns.count)
@@ -2457,7 +2463,7 @@ public final class AgentChatStore {
         revision &+= 1
         refreshEarlierHistory()
         refreshDerived()
-        Task { @MainActor [weak self] in
+        seekTask = Task { @MainActor [weak self] in
             // Whole pages, short of the place: the page read back after them holds it.
             let moved = await newerSpill.moveBottom(atLeast: skip - newerSpill.pageSize + 1, toTopOf: spill)
             guard let self else { return }

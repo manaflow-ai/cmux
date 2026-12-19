@@ -663,7 +663,120 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
         kept: true,
         behind: true,
       });
+
+      await page.evaluate(() => {
+        const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+        scroller.scrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight - 40);
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+      await rest(page);
+      await page.locator(".acpmux-jump-latest[data-shown]").waitFor();
+      expect(await fromEnd(page)).toBeGreaterThan(20);
       await page.close();
+    },
+  );
+
+  test.each(engines.map(([name]) => name))(
+    "%s: returning to the latest row after tool calls arrive preserves the painted scroll range",
+    async (name) => {
+      const page = await open(name);
+      const turn = events.length;
+      const marker = `Return marker ${turn}`;
+      const box = (await page.locator(".acpmux-scroll").boundingBox())!;
+      try {
+        enqueue(`q-${turn}`, "then write the changelog line for it");
+        await page.locator(".acpmux-queued").first().waitFor();
+        await rest(page);
+        await page.mouse.move(box.x + box.width / 2, box.y + 120);
+        await page.mouse.wheel(0, -400);
+        const away = await settledScrollTop(page);
+        expect(await fromEnd(page)).toBeGreaterThan(200);
+
+        await stream(`p-${turn}`, `Return turn ${turn}`, marker, 50, (index) => {
+          if (index === 10) toolCall(`return-${turn}-first`);
+          if (index === 15) toolDone(`return-${turn}-first`);
+          if (index === 20) toolCall(`return-${turn}-second`);
+          if (index === 25) toolDone(`return-${turn}-second`);
+          if (index === 30) unqueue("queue_removed", `q-${turn}`);
+        });
+        endTurn();
+        await rest(page);
+        const held = await scrollTop(page);
+        expect(Math.abs(held - away)).toBeLessThanOrEqual(1);
+
+        await page.evaluate(() => {
+          const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+          const w = window as unknown as { __returnFrames: [offset: number, end: number][] };
+          w.__returnFrames = [];
+          window.cmuxAfterPaint(() => {
+            const thread = scroller.querySelector<HTMLElement>(".acpmux-thread");
+            const lag = thread ? Number.parseFloat(getComputedStyle(thread).translate.split(" ")[1] ?? "") || 0 : 0;
+            w.__returnFrames.push([scroller.scrollTop - lag, scroller.scrollHeight - scroller.clientHeight]);
+          });
+        });
+        await painted(page, 2);
+        for (let step = 0; step < 24 && (await fromEnd(page)) > 4; step += 1) {
+          await page.mouse.wheel(0, 80);
+          await settledScrollTop(page);
+        }
+        // The footer may be outside the rendered range while the reader is scrolled up.
+        await ended(page, marker);
+        await page.locator(".acpmux-scroll .acpmux-row").filter({ hasText: marker }).first().waitFor();
+        await rest(page);
+        const frames = await page.evaluate(
+          () => (window as unknown as { __returnFrames: [offset: number, end: number][] }).__returnFrames,
+        );
+        const backward = Math.max(0, ...frames.slice(1).map(([offset], i) => frames[i]![0] - offset));
+        const start = frames[0]!;
+        const end = frames.at(-1)!;
+        console.log(
+          `${name}: return scroll ${start[0]} -> ${end[0]}px, range ${start[1]} -> ${end[1]}px, backward ${backward}px`,
+        );
+        expect({ backward, rangeLost: start[1] - end[1], fromEnd: await fromEnd(page) }).toEqual({
+          backward: expect.closeTo(0, 0),
+          rangeLost: expect.closeTo(0, 0),
+          fromEnd: expect.closeTo(0, 0),
+        });
+      } finally {
+        if (queue.some((entry) => entry.promptId === `q-${turn}`)) unqueue("queue_removed", `q-${turn}`);
+        if (status === "running") endTurn();
+        await page.close();
+      }
+    },
+  );
+
+  // Leo, 2026-12-11: "I scroll down and there's like an extra bit of scroll that I maybe need to do,
+  // maybe not. And then like we cut it out." A reader who wheels back and stops just above the end
+  // keeps that last stretch: following resumes only at the end itself, never by snapping the view
+  // the rest of the way on its own.
+  test.each(engines.map(([name]) => name))(
+    "%s: stopping just above the latest row holds the view there",
+    async (name) => {
+      const page = await open(name);
+      const turn = events.length;
+      const marker = `Near end marker ${turn}`;
+      const box = (await page.locator(".acpmux-scroll").boundingBox())!;
+      try {
+        await stream(`p-${turn}`, `Near end turn ${turn}`, marker, 40, () => {});
+        endTurn();
+        await ended(page, marker);
+        await rest(page);
+        await page.mouse.move(box.x + box.width / 2, box.y + 120);
+        await page.mouse.wheel(0, -400);
+        await settledScrollTop(page);
+        expect(await fromEnd(page)).toBeGreaterThan(200);
+        await page.mouse.wheel(0, (await fromEnd(page)) - 12);
+        const stopped = await settledScrollTop(page);
+        await rest(page);
+        await painted(page, 30);
+        const held = await scrollTop(page);
+        const left = await fromEnd(page);
+        console.log(`${name}: near end stopped at ${stopped}px, held ${held}px, ${left}px from the end`);
+        expect({ moved: Math.round(held - stopped), leftAbove: left > 4 }).toEqual({ moved: 0, leftAbove: true });
+      } finally {
+        if (status === "running") endTurn();
+        await page.close();
+      }
     },
   );
 

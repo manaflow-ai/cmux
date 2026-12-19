@@ -396,6 +396,12 @@ export class SubagentFold {
       if (call) this.collabCalls.add(call);
       return true;
     }
+    // Antigravity `send_message` updates the target subagent (waking it) while still rendering its
+    // own message row in the transcript via MessageCard.
+    const isAntigravitySend =
+      update?.name === "send_message" ||
+      (typeof update?.title === "string" && /^(?:run\s+)?send_message$/i.test(update.title.trim()));
+    if (isAntigravitySend && (!call || !this.spawnCalls.has(call))) return false;
     return events.length > 0;
   }
 
@@ -826,6 +832,11 @@ export class SubagentFold {
     let changed = false;
     for (const agent of this.agents.values()) {
       if (agent.state !== "running") continue;
+      // An `acpmux run --parent` child is its own acpmux session on its own harness: this chat's
+      // harness going away, or the daemon losing this chat's turn (a restart, which continues the
+      // child in its own session), ends none of it, and its own `turn_ended` says when it ends
+      // (``reduceChild``). Marked lost, it read "stopped" in the hat while it ran on (cmux#85070).
+      if (agent.child && left.state === "disconnected") continue;
       if (left.turn && (!this.turn.has(agent.id) || agent.background)) continue;
       if (left.state === "completed" && !this.called.has(agent.id)) continue;
       agent.state = left.state;
@@ -1235,9 +1246,10 @@ export class SubagentFold {
     const agent = id ? this.agents.get(id) : undefined;
     if (!agent) return;
     let changed = false;
-    const input = update?.rawInput;
+    const input = update?.rawInput ?? update?.args;
     if (input && typeof input === "object") {
-      if (input.isolation === "worktree" && !agent.isolated) {
+      const workspace = text(input.Workspace ?? input.workspace)?.toLowerCase();
+      if ((input.isolation === "worktree" || workspace === "branch" || workspace === "share") && !agent.isolated) {
         agent.isolated = true;
         changed = true;
       }
@@ -1246,10 +1258,10 @@ export class SubagentFold {
         agent.cwd = cwd;
         changed = true;
       }
-      // The model the call asked for (Claude's Agent `model`: alias or release); none or `inherit`
-      // runs on the chat's (SubagentForkChips.tsx).
-      const spawnModel = text(input.model);
-      if (spawnModel && spawnModel !== "inherit" && agent.spawnModel !== spawnModel) {
+      // The model the call asked for (Claude's Agent `model` or Antigravity `Model`: alias or
+      // release); none or `inherit` runs on the chat's (SubagentForkChips.tsx).
+      const spawnModel = text(input.model ?? input.Model);
+      if (spawnModel && spawnModel.toLowerCase() !== "inherit" && agent.spawnModel !== spawnModel) {
         agent.spawnModel = spawnModel;
         changed = true;
       }
@@ -1257,7 +1269,7 @@ export class SubagentFold {
     for (const part of Array.isArray(update?.content) ? update.content : []) {
       const said = part?.content?.text;
       if (typeof said !== "string") continue;
-      const found = agent.agentId ? undefined : agentIdIn(said);
+      const found = agent.agentId ? undefined : (agentIdIn(said) ?? conversationIdIn(said));
       if (found) {
         agent.agentId = found;
         changed = true;
@@ -1265,6 +1277,17 @@ export class SubagentFold {
       const worktree = worktreeIn(said);
       if (worktree && (worktree.path !== agent.worktree?.path || worktree.branch !== agent.worktree?.branch)) {
         agent.worktree = worktree;
+        changed = true;
+      }
+    }
+    if (!agent.agentId && update?.rawOutput !== undefined) {
+      const raw = update.rawOutput;
+      const fromRaw =
+        typeof raw === "string"
+          ? (agentIdIn(raw) ?? conversationIdIn(raw))
+          : text(raw?.conversationId ?? raw?.conversation_id);
+      if (fromRaw) {
+        agent.agentId = fromRaw;
         changed = true;
       }
     }
@@ -1332,6 +1355,13 @@ export class SubagentFold {
 /// last, as Claude appends it after the report, which may itself say `agentId:`.
 export function agentIdIn(text: string): string | undefined {
   return [...text.matchAll(/\bagentId:\s*([A-Za-z0-9_-]+)/g)].at(-1)?.[1];
+}
+
+/// The child conversationId an Antigravity `invoke_subagent` result names (`"conversationId": "..."`
+/// or `conversationId: ...`), so `AgentNamesContext` and `AgentOpenContext` map a `send_message`
+/// recipient UUID back to the subagent's role and view even when daemon metadata omitted `agentId`.
+export function conversationIdIn(text: string): string | undefined {
+  return [...text.matchAll(/"?conversationId"?\s*:\s*"?([A-Za-z0-9_-]+)"?/g)].at(-1)?.[1];
 }
 
 /// The worktree a Claude Code Agent call's result reports for a subagent that ran in one and

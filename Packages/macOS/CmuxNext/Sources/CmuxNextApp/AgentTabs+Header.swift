@@ -79,7 +79,7 @@ extension AgentTabStore {
             else { toggles.open(id, cwd: cwd, extra: extra, chat: chat, store: store, actions: actions) }
         }
         model.header?.shown = { watch.current }; model.header?.revealInSession = { [weak self] session, reveal in guard let self, let shown = tab(showing: session, host: record(for: resolvedKey(scoped))?.record.host, where: { key, _ in self.subagentTabIsBeside(self.resolve(provisional, machine: scoped.machine), key, machine: scoped.machine) }) ?? tab(showing: session, host: record(for: resolvedKey(scoped))?.record.host) else { return false }; revealTurn(reveal, in: shown, machine: scoped.machine); return true }; model.header?.openRightRevealing = { [weak self] session, reveal in guard let self else { return false }; return openRightScoped?(resolvedKey(scoped), session, nil, reveal) ?? false } // the palette's switches: the page's last state, no watch armed; Needs you's another chat's ask (AgentPaneAskOpen): the tab Show Session (else Jump to workspace) shows, else the one opened on the right, scrolls to the asking turn and asks about it
-        model.chatMenuItems = actions.menuItems
+        model.chatMenuItems = actions.menuItems; model.chatMoveItems = actions.moveItems
         model.sessionMenuItems = actions.sessionMenuItems
         model.onSearchWeb = actions.searchWeb
     }
@@ -104,7 +104,7 @@ extension AgentTabStore {
                 guard let self else { throw CancellationError() }
                 return try open(in: pane, of: daemon, session: session, split: split, revealTurn: AgentSubagentPanes.reveal(agent))
             },
-                created: { [weak self] key, decision in let scoped = AgentTabKey(machine: machine ?? "", key: key); created(key); SubagentTabTitles.shared.bindIfUnbound(agent, of: session, toTab: key) { [weak self] in self?.locateScoped(AgentTabKey(machine: scoped.machine, key: $0)) != nil }; if case .tab(.some) = decision, !focus { self?.selectInPaneScoped(scoped) } }, finished: finished) ?? false },
+                created: { [weak self] key, decision in guard let self else { return }; let scoped = AgentTabKey(machine: machine ?? "", key: key); created(key); SubagentTabTitles.shared.bindIfUnbound(agent, of: session, toTab: key) { [weak self] in self?.locateScoped(AgentTabKey(machine: scoped.machine, key: $0)) != nil }; let turn = AgentSubagentPanes.reveal(agent); if views[scoped]?.model.shownSubagent?.subagent(of: session) != agent && pendingTurns[scoped] != turn { revealTurn(turn, in: key, machine: machine) }; if case .tab(.some) = decision, !focus { selectInPaneScoped(scoped) } }, finished: finished) ?? false },
             column: { [weak self] in self?.rightColumnScoped(self?.tabKey($0, machine: machine) ?? AgentTabKey(machine: "", key: $0)) ?? .init() }, again: { [weak self] request in _ = self?.openSubagent(request.agent, of: session, focus: request.focus, asked: request.asked, beside: request.chat, machine: machine) }, watchUser: AgentSubagentPanes.watchUser)) }
 
     private func subagentTabIsBeside(_ source: String, _ candidate: String, machine: String? = nil) -> Bool { // AgentSubagentPanes.isBeside

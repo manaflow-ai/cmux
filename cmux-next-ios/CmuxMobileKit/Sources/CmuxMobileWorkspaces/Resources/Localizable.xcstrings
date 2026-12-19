@@ -1,6 +1,141 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mobile.workspaces.done": {
+      "comment": "Workspace status for a completed task.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Done"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Erledigt"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Terminé"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تم"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Listo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已完成"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已完成"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "완료"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "完了"}}
+      }
+    },
+    "mobile.workspaces.idle": {
+      "comment": "VoiceOver status of a workspace with no activity.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "idle"}},
+        "de": {"stringUnit": {"state": "translated", "value": "inaktiv"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "inactif"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "خامل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "inactivo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "閒置"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "空闲"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "대기 중"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "待機中"}}
+      }
+    },
+    "mobile.workspaces.filter": {
+      "comment": "Toolbar button to filter workspaces by Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Filter"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Filtern"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Filtrer"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تصفية"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Filtrar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "篩選"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "筛选"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "필터"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "フィルタ"}}
+      }
+    },
+    "mobile.workspaces.options": {
+      "comment": "Toolbar menu for workspace grouping.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "View Options"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ansichtsoptionen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Options d’affichage"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "خيارات العرض"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Opciones de visualización"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "顯示選項"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "显示选项"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "보기 옵션"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "表示オプション"}}
+      }
+    },
+    "mobile.workspaces.group": {
+      "comment": "Workspace grouping menu section.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Group"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gruppieren"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Regrouper"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تجميع"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Agrupar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "分組"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "分组"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "그룹화"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "グループ化"}}
+      }
+    },
+    "mobile.workspaces.group.none": {
+      "comment": "Workspace grouping option.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Group by None"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nicht gruppieren"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Ne pas regrouper"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "بلا تجميع"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Sin agrupar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "不分組"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "不分组"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "그룹화 안 함"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "グループ化しない"}}
+      }
+    },
+    "mobile.workspaces.group.folder": {
+      "comment": "Workspace grouping option.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Group by Folder"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nach Ordner gruppieren"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Regrouper par dossier"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تجميع حسب المجلد"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Agrupar por carpeta"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "依檔案夾分組"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "按文件夹分组"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "폴더별 그룹화"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "フォルダ別にグループ化"}}
+      }
+    },
+    "mobile.workspaces.new": {
+      "comment": "Button for creating a workspace.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "New Workspace"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Neuer Arbeitsbereich"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Nouvel espace de travail"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مساحة عمل جديدة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Nuevo espacio de trabajo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "新增工作區"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "新建工作区"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "새 워크스페이스"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "新規ワークスペース"}}
+      }
+    },
+    "mobile.workspaces.new.hint": {
+      "comment": "VoiceOver hint while the new workspace menu is closed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Shows the ways to start a workspace"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Zeigt Möglichkeiten zum Erstellen eines Arbeitsbereichs"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Affiche les options de création d’un espace de travail"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "يعرض طرق بدء مساحة عمل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Muestra las opciones para crear un espacio de trabajo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "顯示建立工作區的方式"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "显示创建工作区的方式"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "워크스페이스를 만드는 방법을 표시합니다"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ワークスペースの作成方法を表示します"}}
+      }
+    },
     "mobile.folders.newAgentChat": {
       "comment": "Browse Folders… bottom bar: starts an agent chat in a new workspace in the folder on screen.",
       "localizations": {
@@ -240,60 +375,15 @@
     "mobile.workspaces.new.refusal.phoneOffline": {
       "comment": "New Workspace's + tapped while this iPhone has no network.",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This iPhone is offline. New workspaces open once it's back online."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dieses iPhone ist offline. Neue Workspaces lassen sich öffnen, sobald es wieder online ist."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cet iPhone est hors ligne. Vous pourrez ouvrir de nouveaux espaces de travail une fois la connexion rétablie."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "هذا الـ iPhone غير متصل بالإنترنت. يمكن فتح مساحات عمل جديدة بعد عودة الاتصال."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Este iPhone no tiene conexión. Podrás abrir espacios de trabajo nuevos cuando vuelva a estar en línea."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此 iPhone 目前離線。恢復連線後即可開啟新的工作區。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此 iPhone 处于离线状态。恢复联网后即可打开新的工作区。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 iPhone이 오프라인 상태입니다. 다시 온라인이 되면 새 작업 공간을 열 수 있습니다."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このiPhoneはオフラインです。オンラインに戻ると新しいワークスペースを開けます。"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "This iPad is offline. New workspaces open once it's back online."}}, "other": {"stringUnit": {"state": "translated", "value": "This iPhone is offline. New workspaces open once it's back online."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Dieses iPad ist offline. Neue Workspaces lassen sich öffnen, sobald es wieder online ist."}}, "other": {"stringUnit": {"state": "translated", "value": "Dieses iPhone ist offline. Neue Workspaces lassen sich öffnen, sobald es wieder online ist."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Cet iPad est hors ligne. Vous pourrez ouvrir de nouveaux espaces de travail une fois la connexion rétablie."}}, "other": {"stringUnit": {"state": "translated", "value": "Cet iPhone est hors ligne. Vous pourrez ouvrir de nouveaux espaces de travail une fois la connexion rétablie."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "هذا الـ iPad غير متصل بالإنترنت. يمكن فتح مساحات عمل جديدة بعد عودة الاتصال."}}, "other": {"stringUnit": {"state": "translated", "value": "هذا الـ iPhone غير متصل بالإنترنت. يمكن فتح مساحات عمل جديدة بعد عودة الاتصال."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Este iPad no tiene conexión. Podrás abrir espacios de trabajo nuevos cuando vuelva a estar en línea."}}, "other": {"stringUnit": {"state": "translated", "value": "Este iPhone no tiene conexión. Podrás abrir espacios de trabajo nuevos cuando vuelva a estar en línea."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "此 iPad 目前離線。恢復連線後即可開啟新的工作區。"}}, "other": {"stringUnit": {"state": "translated", "value": "此 iPhone 目前離線。恢復連線後即可開啟新的工作區。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "此 iPad 处于离线状态。恢复联网后即可打开新的工作区。"}}, "other": {"stringUnit": {"state": "translated", "value": "此 iPhone 处于离线状态。恢复联网后即可打开新的工作区。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 iPad이 오프라인 상태입니다. 다시 온라인이 되면 새 작업 공간을 열 수 있습니다."}}, "other": {"stringUnit": {"state": "translated", "value": "이 iPhone이 오프라인 상태입니다. 다시 온라인이 되면 새 작업 공간을 열 수 있습니다."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "このiPadはオフラインです。オンラインに戻ると新しいワークスペースを開けます。"}}, "other": {"stringUnit": {"state": "translated", "value": "このiPhoneはオフラインです。オンラインに戻ると新しいワークスペースを開けます。"}}}}}
       }
     },
     "mobile.workspaces.new.refusal.noMac": {
@@ -535,60 +625,15 @@
     "mobile.workspaces.new.refusal.notApproved": {
       "comment": "New Workspace's + tapped while the Mac has not approved this iPhone. Both arguments are the Mac's name.",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ hasn't approved this iPhone. Allow it on %2$@ to make workspaces."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ hat dieses iPhone noch nicht zugelassen. Erlaube es auf %2$@, um Workspaces zu erstellen."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ n’a pas autorisé cet iPhone. Autorisez-le sur %2$@ pour créer des espaces de travail."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لم يوافق %1$@ على هذا الـ iPhone. اسمح به على %2$@ لإنشاء مساحات عمل."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ no ha aprobado este iPhone. Permítelo en %2$@ para crear espacios de trabajo."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 尚未核准此 iPhone。請在 %2$@ 上允許它以建立工作區。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 尚未批准此 iPhone。请在 %2$@ 上允许它以创建工作区。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@에서 이 iPhone을 아직 승인하지 않았습니다. 작업 공간을 만들려면 %2$@에서 허용하세요."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@はこのiPhoneをまだ承認していません。ワークスペースを作成するには%2$@で許可してください。"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@ hasn't approved this iPad. Allow it on %2$@ to make workspaces."}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@ hasn't approved this iPhone. Allow it on %2$@ to make workspaces."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@ hat dieses iPad noch nicht zugelassen. Erlaube es auf %2$@, um Workspaces zu erstellen."}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@ hat dieses iPhone noch nicht zugelassen. Erlaube es auf %2$@, um Workspaces zu erstellen."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@ n’a pas autorisé cet iPad. Autorisez-le sur %2$@ pour créer des espaces de travail."}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@ n’a pas autorisé cet iPhone. Autorisez-le sur %2$@ pour créer des espaces de travail."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "لم يوافق %1$@ على هذا الـ iPad. اسمح به على %2$@ لإنشاء مساحات عمل."}}, "other": {"stringUnit": {"state": "translated", "value": "لم يوافق %1$@ على هذا الـ iPhone. اسمح به على %2$@ لإنشاء مساحات عمل."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@ no ha aprobado este iPad. Permítelo en %2$@ para crear espacios de trabajo."}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@ no ha aprobado este iPhone. Permítelo en %2$@ para crear espacios de trabajo."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@ 尚未核准此 iPad。請在 %2$@ 上允許它以建立工作區。"}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@ 尚未核准此 iPhone。請在 %2$@ 上允許它以建立工作區。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@ 尚未批准此 iPad。请在 %2$@ 上允许它以创建工作区。"}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@ 尚未批准此 iPhone。请在 %2$@ 上允许它以创建工作区。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@에서 이 iPad을 아직 승인하지 않았습니다. 작업 공간을 만들려면 %2$@에서 허용하세요."}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@에서 이 iPhone을 아직 승인하지 않았습니다. 작업 공간을 만들려면 %2$@에서 허용하세요."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@はこのiPadをまだ承認していません。ワークスペースを作成するには%2$@で許可してください。"}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@はこのiPhoneをまだ承認していません。ワークスペースを作成するには%2$@で許可してください。"}}}}}
       }
     },
     "mobile.workspaces.new.refusal.waitingForMac": {
@@ -1000,6 +1045,1566 @@
           "stringUnit": {
             "state": "translated",
             "value": "セッションの有効期限が切れました。%@でタブを開くには、もう一度サインインしてください。"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.newTab": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Tab"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neuer Tab"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nouvel onglet"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "علامة تبويب جديدة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nueva pestaña"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增標籤頁"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建标签页"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새로운 탭"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新規タブ"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.new": {
+      "comment": "A row of the tab grid's More (ellipsis) menu: the submenu of the kinds of new tab, as the grid's (+) offers them.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neu"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nouveau"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جديد"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nuevo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "새로 만들기"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新規"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.selectTabs": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select Tabs"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabs auswählen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sélectionner des onglets"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تحديد علامات التبويب"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seleccionar pestañas"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選取標籤頁"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择标签页"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "탭 선택"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タブを選択"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.rename": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Umbenennen …"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renommer…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعادة تسمية…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renombrar…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新命名⋯"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이름 변경…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名称変更…"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.rename.spoken": {
+      "comment": "VoiceOver label for a row of the tab grid's More menu, read in full in place of its short title.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Workspace"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace umbenennen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renommer l’espace de travail"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعادة تسمية مساحة العمل"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Renombrar espacio de trabajo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新命名工作區"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名工作区"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간 이름 변경"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペース名を変更"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.appearance": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appearance"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Darstellung"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apparence"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "المظهر"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apariencia"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外觀"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外观"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모양"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外観"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.resetColor": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset Color"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Farbe zurücksetzen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Réinitialiser la couleur"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إعادة تعيين اللون"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restablecer color"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重置顏色"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重置颜色"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "색상 재설정"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カラーをリセット"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.icon": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set Icon…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Symbol festlegen …"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Définir l’icône…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعيين أيقونة…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Definir icono…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定圖像⋯"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置图标…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아이콘 설정…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アイコンを設定…"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.pin": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anheften"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Épingler"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تثبيت"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fijar"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "釘選"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "置顶"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "고정"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ピンで固定"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.pin.spoken": {
+      "comment": "VoiceOver label for a row of the tab grid's More menu, read in full in place of its short title.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin Workspace"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace anheften"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Épingler l’espace de travail"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تثبيت مساحة العمل"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fijar espacio de trabajo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "釘選工作區"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "置顶工作区"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간 고정"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースをピンで固定"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.unpin": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpin"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loslösen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Désépingler"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إلغاء التثبيت"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dejar de fijar"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消釘選"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消置顶"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "고정 해제"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ピンを外す"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.unpin.spoken": {
+      "comment": "VoiceOver label for a row of the tab grid's More menu, read in full in place of its short title.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpin Workspace"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace loslösen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Désépingler l’espace de travail"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إلغاء تثبيت مساحة العمل"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dejar de fijar espacio de trabajo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消釘選工作區"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消置顶工作区"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간 고정 해제"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースのピンを外す"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.markRead": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark as Read"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Als gelesen markieren"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marquer comme lu"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "وضع علامة كمقروء"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcar como leído"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "標示為已讀"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标记为已读"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "읽음으로 표시"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開封済みにする"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.markRead.spoken": {
+      "comment": "VoiceOver label for a row of the tab grid's More menu, read in full in place of its short title.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark Workspace as Read"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace als gelesen markieren"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marquer l’espace de travail comme lu"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "وضع علامة على مساحة العمل كمقروءة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcar espacio de trabajo como leído"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將工作區標示為已讀"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将工作区标记为已读"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간을 읽음으로 표시"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースを開封済みにする"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.markUnread": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark as Unread"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Als ungelesen markieren"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marquer comme non lu"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "وضع علامة كغير مقروء"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcar como no leído"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "標示為未讀"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标记为未读"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "읽지 않음으로 표시"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未開封にする"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.markUnread.spoken": {
+      "comment": "VoiceOver label for a row of the tab grid's More menu, read in full in place of its short title.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mark Workspace as Unread"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace als ungelesen markieren"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marquer l’espace de travail comme non lu"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "وضع علامة على مساحة العمل كغير مقروءة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Marcar espacio de trabajo como no leído"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將工作區標示為未讀"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将工作区标记为未读"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간을 읽지 않음으로 표시"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースを未開封にする"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.moveToGroup": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to Group…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Gruppe bewegen …"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Déplacer vers un groupe…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نقل إلى مجموعة…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mover a grupo…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移至群組⋯"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移到群组…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "그룹으로 이동…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "グループに移動…"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.moveToGroup.spoken": {
+      "comment": "VoiceOver label for a row of the tab grid's More menu, read in full in place of its short title.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Workspace to Group"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace in Gruppe bewegen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Déplacer l’espace de travail vers un groupe"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نقل مساحة العمل إلى مجموعة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mover espacio de trabajo a grupo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將工作區移至群組"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将工作区移到群组"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간을 그룹으로 이동"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースをグループに移動"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.removeFromGroup": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from Group"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aus Gruppe entfernen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retirer du groupe"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إزالة من المجموعة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quitar del grupo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從群組移除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从群组移除"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "그룹에서 제거"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "グループから削除"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.removeFromGroup.spoken": {
+      "comment": "VoiceOver label for a row of the tab grid's More menu, read in full in place of its short title.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Workspace from Group"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace aus Gruppe entfernen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retirer l’espace de travail du groupe"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إزالة مساحة العمل من المجموعة"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quitar espacio de trabajo del grupo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將工作區從群組移除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将工作区从群组移除"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "그룹에서 작업 공간 제거"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースをグループから削除"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.duplicate": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicate"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplizieren"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dupliquer"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تكرار"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicar"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "복제"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.duplicate.spoken": {
+      "comment": "VoiceOver label for a row of the tab grid's More menu, read in full in place of its short title.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicate Workspace"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace duplizieren"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dupliquer l’espace de travail"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تكرار مساحة العمل"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Duplicar espacio de trabajo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "複製工作區"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制工作区"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간 복제"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースを複製"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.copyLink": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Link"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link kopieren"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copier le lien"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نسخ الرابط"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiar enlace"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷貝連結"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝链接"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "링크 복사"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンクをコピー"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.copyLink.spoken": {
+      "comment": "VoiceOver label for a row of the tab grid's More menu, read in full in place of its short title.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy Workspace Link"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace-Link kopieren"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copier le lien de l’espace de travail"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نسخ رابط مساحة العمل"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiar enlace del espacio de trabajo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷貝工作區連結"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝工作区链接"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간 링크 복사"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースのリンクをコピー"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.closeAllTabs": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close All Tabs"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Tabs schließen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fermer tous les onglets"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إغلاق كل علامات التبويب"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerrar todas las pestañas"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉所有標籤頁"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭所有标签页"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "모든 탭 닫기"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのタブを閉じる"
+          }
+        }
+      }
+    },
+    "mobile.workspaceGridMenu.closeWorkspace": {
+      "comment": "A row of the tab grid's More (ellipsis) menu, about the workspace or its tabs.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Workspace"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace schließen"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fermer l’espace de travail"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إغلاق مساحة العمل"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cerrar espacio de trabajo"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "關閉工作區"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭工作区"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "작업 공간 닫기"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ワークスペースを閉じる"
           }
         }
       }

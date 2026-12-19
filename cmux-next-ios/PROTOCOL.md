@@ -1716,7 +1716,18 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   (2026-10-20; before, `replaced`). The phone opens an evicted tab again when
   it is shown (at its current address), and on a new link it opens only the
   tab on screen, never every tab it holds (transport-verify-20261019.md
-  defect 7). `url` must be an allowed address (below; otherwise the channel
+  defect 7). `"preview": true` (a phone only, `browser-preview-v1`, 2026-12-16) asks
+  for a preview host, the hidden page of one card picture, which never costs another
+  host: when the host limit is reached the open closes `no_room` instead of stopping a
+  host, a tab that needs room stops a preview host before any other (its channel closes
+  `evicted`), and hostd stops the host (its processes go and its work folder is removed)
+  when its channel closes, or 20 s after it opened (`preview_timeout`). A preview host
+  is never kept for the next capture: each starts its own, one at a time on the Mac: a
+  second preview host is refused `no_room`, and one starts only once every host the app
+  was asked to stop has exited (`browser_gone`; a host takes seconds to quit), waited
+  for up to 10 s, then `no_room`. Its video always rides the
+  channel, never the media lane, and a preview never takes over a tab's own host nor a
+  tab a preview's (`bad_request`). `url` must be an allowed address (below; otherwise the channel
   closes `bad_request`, or on a Mac before T45 also `forbidden` or
   `not_found`, with the sentence the phone shows as its reason), and a Mac
   with no browser host refuses with `unavailable`.
@@ -1826,6 +1837,17 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   it takes the lane back, starting at a keyframe (2026-10-20). An older hostd
   forwards it without moving the lane. A hostd without
   the lane, or an older one, ignores the field and streams on the channel.
+  **Card previews** (phone, 2026-12-15): a browser tab the phone has no picture of gets its
+  grid card's picture from one hidden page, only on a Mac that says `browser-preview-v1`
+  (a Mac that does not is never asked: its cards keep the pictures the phone already has).
+  The phone opens `browser {"tab": "cardpreview-<id>", "video": "channel", "preview": true}`
+  (a new name per capture; its video on the channel, so it never takes the media lane),
+  sends `rb.open` at the phone's page size with `max_fps` 10, `rb.visibility {visible: true}`
+  and `rb.navigate` to the tab's address, keeps one decoded frame once `rb.page` says the
+  load ended, and closes the channel. One capture at a time, closed at once when any page
+  opens (`BrowserCardQueue`). Each capture is one real load of the page from the Mac, also
+  when it is cancelled after `rb.navigate` went out. A close `no_room` or `evicted` ends the
+  phone's captures for that visit of the grid.
   `"video_tag": N` (u32, random per channel): hostd appends it to each of
   this tab's lane access units as an H.264 SEI NAL unit after the slices
   (user data unregistered, UUID `cmux-mobile-vid1` in ASCII (16 bytes), then N as 8
@@ -2036,7 +2058,9 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
 - `folders` (2026-12-04, `folders-v1`; SECURITY.md `folders`): the folders this
   Mac's cmux app can read, for a paired phone. Since T45 (2026-12-06) no
   per-phone grant gates it: the phone's first-use alert on each Mac only
-  informs the person, and `list` needs no `grant` first.
+  informs the person, and `list` needs no `grant` first. Since T99
+  (2026-12-15) a phone shows no alert by default: its Allow All Macs is on
+  until the person turns it off, and it sends `allowed_up_front`.
   `{"op", ...}`, one data frame, then `eof`:
   - `{"op":"status"}` → `{"v":1, "granted", "home", "full_disk"}`: whether this
     Mac recorded this phone's grant (since T45 it gates nothing), the Mac's
@@ -2158,6 +2182,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `api-describe-v1` | hostd `version` | (2026-11-27) The host serves `api`: every method a phone may call on this Mac with its JSON Schemas (`list`, `describe`, `llms`), so a phone checks what this Mac answers instead of its version (cmux-mobile-api). |
 | `browser-stream-v1` | hostd `version` | The host streams browser tabs (`browser`); listed only when the Mac has a browser host. |
 | `browser-video-track-v1` | hostd `version` | With `browser-stream-v1`: `browser {"video":"track"}` carries the page's video on the media lane (WebRTC, and WireGuard since 2026-10-14). |
+| `browser-preview-v1` | hostd `version` | With `browser-stream-v1`: `browser {"preview": true}` is a preview host: refused `no_room` when every host is in use, another preview host runs or a stopped host has not exited yet; stopped first when a tab needs room, and stopped when its channel closes or after 20 s. The phone takes card pictures only from a Mac that says it. |
 | `surface-stream-v1` | hostd `version` | (2026-10-22) The host streams the Mac's phone tabs' simulators (`surface`); listed only when the Mac app streams simulators. |
 | `cloud-desktop-v1` | hostd `version` | (2026-11-02) `surface` also streams an owned Cloud machine's desktop, view only, on the key `c~<machine_id>~<team_id>`. |
 | `mac-display-v1` | hostd `version` | (2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on. |

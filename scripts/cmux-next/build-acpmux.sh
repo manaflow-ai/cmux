@@ -249,8 +249,18 @@ build_allowed || {
 
 # Fleet steps call this script directly, without GitHub's setup-go. Prepare Go
 # only on a feature-enabled cache miss, keeping its downloads inside this job.
+# Prefer acpmux-standalone (stamps acpmux-build-id in the binary only, leaving libacpmux cached
+# across unrelated commits); fall back to acpmux on older trees without acpmux-standalone.
+acpmux_pkg="acpmux"
+acpmux_bin_args=()
+acpmux_manifest="$source_root/cmux-tui/crates/acpmux/Cargo.toml"
+if [[ -f "$source_root/cmux-tui/crates/acpmux-standalone/Cargo.toml" ]]; then
+  acpmux_pkg="acpmux-standalone"
+  acpmux_bin_args=(--bin acpmux-standalone)
+  acpmux_manifest="$source_root/cmux-tui/crates/acpmux-standalone/Cargo.toml"
+fi
 shipping_features="$("$repo_root/scripts/ci/acpmux-build-features.sh" \
-  "$source_root/cmux-tui/crates/acpmux/Cargo.toml" aarch64-apple-darwin)"
+  "$acpmux_manifest" aarch64-apple-darwin)"
 if [[ -n "$shipping_features" && -z "${LIBTAILSCALE_A:-}" ]]; then
   source "$repo_root/scripts/ci/tailnet-go.sh"
   ensure_tailnet_go "$source_root"
@@ -335,9 +345,9 @@ for arch in $archs; do
   fi
   echo "==> building acpmux ($source_mode $source_commit, $target)"
   (cd "$source_root/cmux-tui" && CARGO_TARGET_DIR="$target_dir" cargo build \
-    --locked --release --package acpmux --target "$target" \
+    --locked --release --package "$acpmux_pkg" ${acpmux_bin_args[@]+"${acpmux_bin_args[@]}"} --target "$target" \
     ${acpmux_units_config[@]+"${acpmux_units_config[@]}"} $shipping_features)
-  slice="$target_dir/$target/release/acpmux"
+  slice="$target_dir/$target/release/$acpmux_pkg"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }
   built_slices+=("$slice")
 done

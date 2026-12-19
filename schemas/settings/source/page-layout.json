@@ -81,6 +81,7 @@
           "symbol": "gearshape",
           "note": "General holds the app itself: windows, quitting, history and housekeeping. The sidebar, tabs and panes, the New Tab page, the viewers and chats each have their own page (settings overhaul, 2026-11-07).",
           "groups": [
+            {"title": {"key": "settings.pageGroup.workflow", "text": "Workflow"}, "note": "Work style first (GUI or Terminals: what Cmd-T and Cmd-N open), so the first run's choice is easy to find again (Lucas 2026-12-16).", "keys": ["tabs.newTabTemplate"]},
             {"group": "settings.group.language"},
             {"group": "settings.group.window"},
             {"group": "settings.group.quit"},
@@ -360,7 +361,7 @@
             {"title": {"key": "settings.pageGroup.chatText", "text": "Chat Text"}, "keys": [
               "agentPane.display.font.ui", "agentPane.display.font.uiFamily", "agentPane.display.font.preset", "agentPane.display.font.proseFamily",
               "agentPane.display.font.faces", "agentPane.display.font.size", "agentPane.display.font.lineHeight",
-              "agentPane.display.code.family", "agentPane.display.code.scale"
+              "agentPane.display.code.family", "agentPane.display.code.scale", "agentPane.display.code.harmonizedColor"
             ]},
             {"title": {"key": "settings.pageGroup.messageBox", "text": "Message Box"}, "keys": [
               "agentPane.showContextUsage", "agentPane.composerRing", "agentPane.showDictation", "agentPane.dictationSource", "agentPane.dictationShortcut", "agentPane.spellChecking",
@@ -551,7 +552,7 @@
           "symbol": "plus.square",
           "groups": [
             {"title": {"key": "settings.pageGroup.newTabPage", "text": "New Tab Page"}, "keys": [
-              "tabs.newTabTemplate", "tabs.newTabClock.show", "tabs.newTabClock.font", "tabs.newTabClock.weight", "tabs.newTabClock.color", "tabs.newTabClock.date", "tabs.newTabApp", "tabs.nativeNewTabPage", "sidebar.showChats", "tabs.newTabNowPlaying"
+              "tabs.newTabClock.show", "tabs.newTabClock.font", "tabs.newTabClock.weight", "tabs.newTabClock.color", "tabs.newTabClock.date", "tabs.newTabApp", "tabs.nativeNewTabPage", "sidebar.showChats", "tabs.newTabNowPlaying"
             ]}
           ]
         },

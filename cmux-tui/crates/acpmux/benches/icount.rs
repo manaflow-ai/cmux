@@ -37,7 +37,7 @@ use std::process::{Command, ExitCode};
 use acpmux_client::Client;
 use acpmux_client::chat::ChatSubRequest;
 use acpmux_client::wire::{
-    ChatDelta, ChatOp, ChatWindow, Frame, FrameKind, HelloReply, Limits, QueueHead, RawJson,
+    ChatOp, ChatWindow, Frame, FrameKind, HelloReply, Limits, QueueHead, RawJson,
 };
 use serde_json::{Value, json};
 
@@ -132,12 +132,24 @@ fn chat_setup() -> (Client<Value>, Vec<Vec<u8>>) {
         .map(|step| {
             let seq = 101 + step;
             let ops = vec![
-                ChatOp::Text { seq: seq - 1, row_id: seq, text: text.clone() },
-                ChatOp::Row { seq, row: row(seq), body_len: None },
+                // Keep an unknown sequenced op in the replay: clients must advance past it
+                // while retaining the known row and text changes.
+                json!({"op":"future", "seq": seq - 1}),
+                serde_json::to_value(ChatOp::Text {
+                    seq: seq - 1,
+                    row_id: seq,
+                    text: text.clone(),
+                })
+                .expect("text op json"),
+                serde_json::to_value(ChatOp::Row { seq, row: row(seq), body_len: None })
+                    .expect("row op json"),
             ];
-            Frame::json(FrameKind::Delta, &ChatDelta { sid: "c".into(), replay: None, ops })
-                .expect("delta")
-                .encode()
+            Frame::new(
+                FrameKind::Delta,
+                serde_json::to_vec(&json!({"sid":"c", "ops": ops})).expect("delta json"),
+            )
+            .expect("delta")
+            .encode()
         })
         .collect();
     (client, frames)

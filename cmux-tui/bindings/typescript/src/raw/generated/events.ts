@@ -486,6 +486,9 @@ export type ParticipantAvatarChangedEvent = { event: "participant-avatar-changed
 /** Protocol v12; emission: emitted; streams: subscribe. */
 export type PersonalChangedEvent = { event: "personal-changed" } & {
   "personal_revision": bigint;
+  "pins"?: T.JsonValue;
+  "previous_revision"?: bigint;
+  "workspaces"?: T.JsonValue;
 };
 
 /** Protocol v12; emission: emitted; streams: control. */
@@ -600,6 +603,13 @@ export type SettingsChangedEvent = { event: "settings-changed" } & {
   "keys": Array<string>;
   "origin": "user" | "cli" | "mcp" | "script" | "remote" | "app" | "file";
   "revision": bigint;
+};
+
+/** Protocol v12; emission: emitted; streams: subscribe. */
+export type SidebarDocChangedEvent = { event: "sidebar-doc-changed" } & {
+  "changes": Array<T.JsonValue>;
+  "previous_revision": string;
+  "revision": string;
 };
 
 /** Protocol v12; emission: emitted; streams: subscribe, attach-byte, attach-render. */
@@ -908,6 +918,7 @@ export type KnownCmuxEvent =
   | ScrollChangedEvent
   | SelectionChangedEvent
   | SettingsChangedEvent
+  | SidebarDocChangedEvent
   | SizeStateEvent
   | StashChangedEvent
   | StatusEvent
@@ -998,6 +1009,7 @@ export type KnownSubscribeEvent =
   | ScrollChangedEvent
   | SelectionChangedEvent
   | SettingsChangedEvent
+  | SidebarDocChangedEvent
   | SizeStateEvent
   | StashChangedEvent
   | StatusEvent
