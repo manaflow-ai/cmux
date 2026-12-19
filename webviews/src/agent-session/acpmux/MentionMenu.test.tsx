@@ -1,6 +1,7 @@
 // The composer's @ picker (Codex parity, 2026-11-21): the plugins (computer use, browser use), then,
 // for a specific word, folders and files of the chat's folder, each row with its icon, its name with
-// the matched letters bold and its line or folder muted beside it. No chats. A pick writes what the
+// the matched letters bold and its line or folder muted beside it. Open chats are offered by title.
+// A pick writes what the
 // agent reads: a path for a file or folder, `@computer-use` for a plugin.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
@@ -85,7 +86,7 @@ async function render(
 const rows = (container: HTMLElement) => Array.from(container.querySelectorAll<HTMLElement>(".acpmux-mention-row"));
 const bold = (row: HTMLElement) => Array.from(row.querySelectorAll("b"), (node) => node.textContent).join("");
 
-test("@proje lists folders, then files, each with its icon, bold match and muted place: no chats", async () => {
+test("@proje lists folders, then files, each with its icon, bold match and muted place when no chats are supplied", async () => {
   const container = installDom();
   const items = mentionItems({ query: "proje", files: FILES.results });
   await render(container, items);
@@ -115,7 +116,69 @@ test("@proje lists folders, then files, each with its icon, bold match and muted
   expect(file!.querySelector("[data-mention-icon]")?.getAttribute("data-mention-icon")).toBe("file");
 });
 
-test("a bare @ offers computer use and browser use, and no chats", async () => {
+test("@proje lists matching open chats before tools and files, with the project beside the title", async () => {
+  const container = installDom();
+  const items = mentionItems({
+    query: "proje",
+    files: FILES.results,
+    sessions: [
+      { sessionId: "current", displayTitle: "Current project", cwd: "/Users/test/current" },
+      { sessionId: "other", displayTitle: "Project review", cwd: "/Users/test/repo", updatedAt: 20 },
+      { sessionId: "archived", displayTitle: "Project archive", archived: true, updatedAt: 30 },
+      { sessionId: "side", displayTitle: "Project side", side: true, updatedAt: 40 },
+    ],
+    chatId: "current",
+  });
+  await render(container, items);
+  const listed = rows(container).map((row) => [
+    row.dataset.mentionKind,
+    row.querySelector(".acpmux-slash-name")?.textContent,
+  ]);
+  expect(listed[0]).toEqual(["session", "Project review"]);
+  expect(rows(container)[0]?.querySelector(".acpmux-slash-description")?.textContent).toBe("repo");
+  expect(items.some((item) => item.key === "session:current")).toBe(false);
+  expect(items.some((item) => item.key === "session:archived")).toBe(false);
+  expect(items.some((item) => item.key === "session:side")).toBe(false);
+});
+
+test("a bare @ offers the five most recent open chats, excluding the current chat", () => {
+  const sessions = Array.from({ length: 7 }, (_, index) => ({
+    sessionId: `chat-${index}`,
+    displayTitle: `Chat ${index}`,
+    updatedAt: index,
+  }));
+  const items = mentionItems({ query: "", files: [], sessions, chatId: "chat-6" });
+  expect(items.filter((item) => item.kind === "session").map((item) => item.key)).toEqual([
+    "session:chat-5",
+    "session:chat-4",
+    "session:chat-3",
+    "session:chat-2",
+    "session:chat-1",
+  ]);
+});
+
+test("a picked chat writes a scoped reference and escapes its title", () => {
+  const [item] = mentionItems({
+    query: "say",
+    files: [],
+    sessions: [{ sessionId: "chat-q", displayTitle: 'Say "hi" \\ bye' }],
+  });
+  expect(item?.kind).toBe("session");
+  expect(mentionInsert(item!).shown).toBe('cmux session "Say \\"hi\\" \\\\ bye" (chat-q) ');
+});
+
+test("while files are pending, the session row is not selected automatically", () => {
+  const items = mentionItems({
+    query: "proje",
+    files: [],
+    sessions: [{ sessionId: "chat", displayTitle: "Project review" }],
+  });
+  expect(items[0]?.kind).toBe("session");
+  expect(mentionSelection(items, undefined, true)).toBe(-1);
+  expect(mentionSelection(items, "session:chat", true)).toBe(0);
+});
+
+test("a bare @ offers computer use and browser use when no chats are supplied", async () => {
   const container = installDom();
   const items = mentionItems({
     query: "",
