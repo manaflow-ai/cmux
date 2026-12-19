@@ -1,4 +1,5 @@
 @testable import CmuxNextCloud
+@testable import CmuxNextCompat
 @testable import CmuxNextDaemon
 import Foundation
 import Testing
@@ -43,6 +44,31 @@ struct CloudKeychainDeadlineTests {
         let answer = try await BoundedKeychain.run(service: Self.service, account: "install-key-answers") { Int32(7) }
         #expect(answer == 7)
     }
+
+    #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin) // the meter is compiled only with the detector
+    /// RFD 0226 slice 3: the Keychain gate is the first `blocking` op. Awaited from the main actor, none of it (the
+    /// request's JSON, the hand-off to Rust, the thread Rust starts) runs on the main thread: the meter
+    /// (``blockingBridgeCall(_:_:)``) records any call of it there, whatever its time. Prints the main-thread time
+    /// per call, the PR's before and after number.
+    @MainActor @Test func theKeychainGateNeverRunsOnTheMainThread() async throws {
+        let blocking = BlockingViolationTable(startsDrain: false)
+        let calls = 200
+        let started = ContinuousClock.now
+        try await BlockingViolationTable.$scoped.withValue(blocking) {
+            for index in 0..<calls {
+                let answer = try await BoundedKeychain.run(service: Self.service, account: "install-key-main-\(index % 4)") { Int32(index) }
+                #expect(answer == Int32(index))
+            }
+        }
+        let wall = ContinuousClock.now - started
+        let onMain = BlockingDetector(table: blocking).bridgeCalls.first { $0.op == "keychain.bounded" }
+        let mainCalls = onMain?.slowCalls ?? 0, mainNanos = onMain?.totalNanos ?? 0
+        print("rfd0226-slice3 keychain.bounded from the main actor: \(calls) calls, \(mainCalls) on the main thread, "
+            + "main-thread time total \(mainNanos) ns, per call \(mainNanos / UInt64(calls)) ns, "
+            + "max \(onMain?.maxNanos ?? 0) ns; wall \(wall)")
+        #expect(mainCalls == 0, "the Keychain gate ran on the main thread \(mainCalls) times, \(mainNanos) ns")
+    }
+    #endif
 
     /// The relay sends the refusal as is, not "the cmux API did not answer".
     @Test func theRelaySendsTheKeychainRefusalAsIs() async throws {

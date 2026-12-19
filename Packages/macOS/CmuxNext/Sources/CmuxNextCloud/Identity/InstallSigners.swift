@@ -253,32 +253,46 @@ public struct KeychainStall: Sendable, Equatable {
 /// answered within Rust's deadline, else ``KeychainTimedOut``. The Security call cannot be cancelled, so one that
 /// never returns keeps its thread (Rust starts at most one per item). Swift only makes the call; the deadline,
 /// the per-item rule and the refusal's words are Rust's.
+///
+/// The gate is RFD 0226's first `blocking`-class op: ``run(service:account:_:)`` is `@concurrent`, so its setup
+/// (the request's encoding, the hand-off to Rust) runs on the global executor, never on the caller's actor,
+/// even when the caller is the main actor. `blockingBridgeCall` records any call that reaches the main
+/// thread anyway.
 enum BoundedKeychain {
-    static func run<Value: Sendable>(service: String, account: String,
-                                     _ call: @escaping @Sendable () -> Value) async throws -> Value {
-        let request = try JSONEncoder().encode(["service": service, "account": account])
+    @concurrent static func run<Value: Sendable>(service: String, account: String,
+                                                 _ call: @escaping @Sendable () -> Value) async throws -> Value {
         let result = BoundedKeychainResult<Value>()
         return try await withCheckedThrowingContinuation { continuation in
-            let pending = BoundedKeychainCall(work: { result.set(call()) }, finish: { refusal in
-                if let refusal {
-                    continuation.resume(throwing: KeychainTimedOut(refusal: refusal))
-                } else if let value = result.value {
-                    continuation.resume(returning: value)
-                } else {
-                    continuation.resume(throwing: EnclaveInstallSigner.Failure.keychain(errSecInternalComponent))
-                }
-            })
-            let context = Unmanaged.passRetained(pending).toOpaque()
-            let code = request.withUnsafeBytes { bytes in
-                cmux_keychain_bounded(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, context,
-                                      boundedKeychainWork, boundedKeychainDone, boundedKeychainRelease)
-            }
-            guard code == CMUX_LAYOUT_REDUCER_OK else {
-                // No callback ran: the context is still ours.
-                Unmanaged<BoundedKeychainCall>.fromOpaque(context).release()
+            blockingBridgeCall("keychain.bounded") { start(service: service, account: account, call: call, result: result, continuation) }
+        }
+    }
+
+    /// Hands the call to Rust, which answers `continuation` once, from a thread of its own.
+    private static func start<Value: Sendable>(service: String, account: String, call: @escaping @Sendable () -> Value,
+                                               result: BoundedKeychainResult<Value>,
+                                               _ continuation: CheckedContinuation<Value, any Error>) {
+        guard let request = try? JSONEncoder().encode(["service": service, "account": account]) else {
+            return continuation.resume(throwing: EnclaveInstallSigner.Failure.keychain(errSecParam))
+        }
+        let pending = BoundedKeychainCall(work: { result.set(call()) }, finish: { refusal in
+            if let refusal {
+                continuation.resume(throwing: KeychainTimedOut(refusal: refusal))
+            } else if let value = result.value {
+                continuation.resume(returning: value)
+            } else {
                 continuation.resume(throwing: EnclaveInstallSigner.Failure.keychain(errSecInternalComponent))
-                return
             }
+        })
+        let context = Unmanaged.passRetained(pending).toOpaque()
+        let code = request.withUnsafeBytes { bytes in
+            cmux_keychain_bounded(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, context,
+                                  boundedKeychainWork, boundedKeychainDone, boundedKeychainRelease)
+        }
+        guard code == CMUX_LAYOUT_REDUCER_OK else {
+            // No callback ran: the context is still ours.
+            Unmanaged<BoundedKeychainCall>.fromOpaque(context).release()
+            continuation.resume(throwing: EnclaveInstallSigner.Failure.keychain(errSecInternalComponent))
+            return
         }
     }
 }
