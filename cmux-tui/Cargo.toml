@@ -227,6 +227,7 @@ members = [
     "crates/cmux-pane-protocol",
     "crates/cmux-app-host",
     "crates/cmux-terminal-sizing",
+    "crates/cmux-terminal-title-policy",
     "crates/cmux-mobile-core",
     "crates/cmux-mobile-workspaces-list",
     "crates/cmux-mobile-ffi",
@@ -427,6 +428,7 @@ default-members = [
     "crates/cmux-pane-protocol",
     "crates/cmux-app-host",
     "crates/cmux-terminal-sizing",
+    "crates/cmux-terminal-title-policy",
     "crates/cmux-mobile-core",
     "crates/cmux-mobile-workspaces-list",
     "crates/cmux-mobile-ffi",
@@ -641,6 +643,7 @@ cmux-app-manifest = { path = "crates/cmux-app-manifest" }
 cmux-terminal-iface = { path = "crates/cmux-terminal-iface" }
 cmux-app-host = { path = "crates/cmux-app-host", default-features = false }
 cmux-terminal-sizing = { path = "crates/cmux-terminal-sizing" }
+cmux-terminal-title-policy = { path = "crates/cmux-terminal-title-policy" }
 cmux-mobile-core = { path = "crates/cmux-mobile-core" }
 # The iPhone Workspaces list's store and plan (cmux-next-ios I40 P3).
 cmux-mobile-workspaces-list = { path = "crates/cmux-mobile-workspaces-list" }

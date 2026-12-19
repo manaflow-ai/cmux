@@ -3731,6 +3731,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-terminal-title-policy"
+version = "0.1.0"
+
+[[package]]
 name = "cmux-theme-pack"
 version = "0.1.0"
 dependencies = [
@@ -4038,6 +4042,7 @@ dependencies = [
  "cmux-terminal-host-protocol",
  "cmux-terminal-iface",
  "cmux-terminal-sizing",
+ "cmux-terminal-title-policy",
  "cmux-theme-tokens",
  "cmux-transport-rewrite",
  "cmux-tui-cdp",
