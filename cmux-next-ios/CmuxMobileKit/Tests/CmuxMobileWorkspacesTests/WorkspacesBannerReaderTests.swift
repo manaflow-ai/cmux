@@ -123,14 +123,14 @@ import UIKit
         host.list.contentOffset.y = 1200
         settle(0.2)
         let before = tops(host)
-        let reader = try #require(reader(before, below: host.list.adjustedContentInset.top + 120), "no row on screen: \(before)")
-        let top = try #require(before[reader])
+        let row = try #require(reader(before, below: host.list.adjustedContentInset.top + 120), "no row on screen: \(before)")
+        let top = try #require(before[row])
         host.banner.state = .offline
         settle()
-        expectStill(host, reader: reader, at: top, "banner shown")
+        expectStill(host, reader: row, at: top, "banner shown")
         host.banner.state = nil
         settle()
-        expectStill(host, reader: reader, at: top, "banner gone")
+        expectStill(host, reader: row, at: top, "banner gone")
     }
 }
 #endif
