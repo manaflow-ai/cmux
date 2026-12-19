@@ -1064,36 +1064,7 @@ jobs:
 
       - name: Verify binary architectures
         if: steps.presign-probe.outputs.hit != 'true'
-        run: |
-          set -euo pipefail
-          APP_BINARY="build-universal/Build/Products/Release/cmux.app/Contents/MacOS/cmux"
-          HELPER_BINARY="build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/ghostty"
-          DIFF_SIDECAR="build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/cmux-diff-sidecar"
-          APP_ARCHS="$(/usr/bin/lipo -archs "$APP_BINARY")"
-          HELPER_ARCHS="$(/usr/bin/lipo -archs "$HELPER_BINARY")"
-          SDK_VERSION="$(otool -l "$APP_BINARY" | awk '/LC_BUILD_VERSION/ { in_version=1; next } in_version && /sdk / { print $2; exit }')"
-          check_expected_archs() {
-            local got="$1" expected="$2"
-            for want in $expected; do
-              [[ " $got " == *" $want "* ]] || { echo "Expected arch $want in '$got' (want '$expected')" >&2; return 1; }
-            done
-          }
-          check_expected_archs "$APP_ARCHS" "$NIGHTLY_COMPILE_ARCHS"
-          check_expected_archs "$HELPER_ARCHS" "$NIGHTLY_COMPILE_ARCHS"
-          for helper in optchat-chief cmux-mobile-host; do
-            helper_archs="$(/usr/bin/lipo -archs "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/$helper")"
-            check_expected_archs "$helper_archs" "$NIGHTLY_COMPILE_ARCHS"
-          done
-          screen_helpers=(build-universal/Build/Products/Release/cmux.app/Contents/Library/*" Helper.app/Contents/MacOS/cmux-screen-sharing")
-          [[ -x "${screen_helpers[0]}" ]] || { echo "no Screen Sharing helper in the app" >&2; exit 1; }
-          check_expected_archs "$(/usr/bin/lipo -archs "${screen_helpers[0]}")" "$NIGHTLY_COMPILE_ARCHS"
-          # Static-only check here so build-universal never executes bundle binaries in the release environment;
-          # build-sign-notarize runs the full runtime handshake after signing and deleting the keychain.
-          ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR" --archs "$NIGHTLY_COMPILE_ARCHS" --static-only
-          SELECTED_SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version)"
-          SELECTED_SDK_MAJOR="${SELECTED_SDK_MAJOR%%.*}"
-          (( SELECTED_SDK_MAJOR >= 26 ))
-          [[ "$SDK_VERSION" == "$SELECTED_SDK_MAJOR".* ]]
+        run: python3 -IB .github/scripts/public_release_helpers.py verify-archs --mode universal --static-only
 
       - name: Strip release binaries
         if: steps.presign-probe.outputs.hit != 'true'
@@ -1963,75 +1934,7 @@ jobs:
           CMUX_TUI_CLIENT_MANIFEST: ${{ needs.resolve-release-cmux-tui-client.outputs.manifest }}
           CMUX_TUI_CLIENT_KEY: ${{ needs.resolve-release-cmux-tui-client.outputs.key }}
           PRESIGN_NEEDS_METADATA: ${{ steps.presign-checkpoint.outputs.needs_release_metadata }}
-        run: |
-          set -euo pipefail
-          # Xcode defers the TUI. Stage the exact helpers once, outside DerivedData,
-          # before spending a build on a client that cannot be bundled.
-          stage="$(mktemp -d "$RUNNER_TEMP/release-helpers.XXXXXX")"
-          mkdir -p "$stage/Contents"
-          if [[ "${PRESIGN_NEEDS_METADATA:-}" != "true" ]]; then
-            echo "::group::Verify universal Ghostty CLI helper"
-            ./scripts/install-prebuilt-ghostty-cli-helper.sh \
-              ghostty-cli-helper/ghostty \
-              "$stage"
-            echo "::endgroup::"
-          fi
-          echo "::group::Verify cmux-tui manifest and $RELEASE_VARIANT producers"
-          # A release bundles the universal client of its own commit's cmux-tui
-          # tree (resolve-release-cmux-tui-client) or fails.
-          cmux_tui_commit="$CMUX_TUI_CLIENT_COMMIT"
-          [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "resolve-release-cmux-tui-client produced no commit" >&2; exit 1; }
-          cmux_tui_manifest="${CMUX_TUI_CLIENT_MANIFEST:-manifest.json}"
-          case "$cmux_tui_manifest" in
-            manifest.json|manifest-universal.json) ;;
-            *) echo "resolve-release-cmux-tui-client produced invalid manifest: $cmux_tui_manifest" >&2; exit 1 ;;
-          esac
-          manifest_url="https://files.cmux.com/cmux-tui/${cmux_tui_commit}/${cmux_tui_manifest}"
-          # Only main and rc/** pushes build an Intel cmux-tui; a tree first published from
-          # feat-cmux-next has none in its write-once manifest.json, while an rc/** push
-          # supplements it at manifest-universal.json. A release ships Intel too, so it must
-          # resolve an Intel-capable manifest or fail here. An arm64-only CLI with an
-          # arm64-gated appcast item would leave every Intel Mac on classic.
-          # A dry run may still bundle arm64 only, with a warning.
-          has_x86_manifest() {
-            curl -fsSL --retry 3 "$1" \
-              | python3 -c 'import json,sys; sys.exit(0 if (json.load(sys.stdin).get("binaries") or {}).get("cmux-tui-x86_64-apple-darwin") else 1)'
-          }
-          tui_arch="$RELEASE_VARIANT"
-          if [[ "$RELEASE_VARIANT" != arm64 ]]; then
-            if ! has_x86_manifest "$manifest_url"; then
-              univ_url="https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest-universal.json"
-              if [[ "$cmux_tui_manifest" == "manifest.json" ]] && has_x86_manifest "$univ_url"; then
-                echo "Using universal supplement manifest: $univ_url"
-                manifest_url="$univ_url"
-              else
-                if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -n "$PREPARE_TAG" ]]; then
-                  echo "::error title=No Intel CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; tag a commit an rc/** push built (cmux-tui-artifacts.yml), so this release ships Intel."
-                  exit 1
-                fi
-                if [[ "$RELEASE_VARIANT" == x86_64 ]]; then
-                  echo "::error title=No Intel CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build for x86_64 variant."
-                  exit 1
-                fi
-                echo "::warning title=arm64-only CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; this dry run bundles an arm64-only bin/cmux and its appcast item requires arm64."
-                tui_arch=arm64
-                echo "CMUX_TUI_ARM64_ONLY=1" >> "$GITHUB_ENV"
-              fi
-            fi
-          fi
-          ./scripts/install-cmux-tui-client.sh \
-            "$stage" \
-            --arch "$tui_arch" \
-            --manifest-url "$manifest_url" \
-            --expected-commit "$cmux_tui_commit" \
-            --release-tree-key "$CMUX_TUI_CLIENT_KEY" \
-            --require-capability wireguard-hub \
-            --require-acpmux
-          ./scripts/cmux-next/check-daemon-capabilities.sh \
-            --static-only \
-            --binary "$stage/Contents/Resources/bin/cmux-tui"
-          echo "::endgroup::"
-          echo "RELEASE_HELPERS=$stage/Contents/Resources/bin" >> "$GITHUB_ENV"
+        run: python3 -IB .github/scripts/public_release_helpers.py stage-helpers
 
       - name: Build app (Release)
         if: steps.compiled-checkpoint.outputs.restored != 'true' && steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
@@ -2193,26 +2096,7 @@ jobs:
         if: steps.checkpoint.outputs.restored != 'true' && (steps.presign-checkpoint.outputs.restored != 'true' || steps.presign-checkpoint.outputs.needs_release_metadata == 'true') && (steps.guard_release_assets.outputs.skip_all != 'true')
         env:
           PRESIGN_NEEDS_METADATA: ${{ steps.presign-checkpoint.outputs.needs_release_metadata }}
-        run: |
-          set -euo pipefail
-          bin=build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin
-          test -s "$RELEASE_HELPERS/cmux-tui.version"
-          mkdir -p "$bin"
-          rsync -aI "$RELEASE_HELPERS/" "$bin/"
-          if [[ "${PRESIGN_NEEDS_METADATA:-}" == "true" ]]; then
-            cli_archs="$(/usr/bin/lipo -archs build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/cmux)"
-            expected_cli="${CMUX_TUI_ARM64_ONLY:+arm64}"
-            expected_cli="${expected_cli:-$NIGHTLY_COMPILE_ARCHS}"
-            for want in $expected_cli; do
-              [[ " $cli_archs " == *" $want "* ]] || { echo "Expected arch $want in bin/cmux '$cli_archs'" >&2; exit 1; }
-            done
-            for alias in cmux-tui acpmux; do
-              [[ "$(readlink "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/$alias")" == cmux ]] || {
-                echo "bin/$alias is not a symlink to cmux" >&2; exit 1; }
-            done
-            # Strip the newly installed cmux-tui binary & SSH payloads (preserves existing cmux-symbols.bin).
-            ./scripts/strip-release-bundle.sh build-universal/Build/Products/Release/cmux.app
-          fi
+        run: python3 -IB .github/scripts/public_release_helpers.py bundle-helpers
 
       - name: Thin release app
         if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true') && matrix.variant != 'universal'
@@ -2220,61 +2104,7 @@ jobs:
 
       - name: Verify binary architectures
         if: steps.checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')
-        run: |
-          set -euo pipefail
-          APP_BINARY="build-universal/Build/Products/Release/cmux.app/Contents/MacOS/cmux"
-          CLI_BINARY="build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/cmux"
-          HELPER_BINARY="build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/ghostty"
-          DIFF_SIDECAR="build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/cmux-diff-sidecar"
-          APP_ARCHS="$(/usr/bin/lipo -archs "$APP_BINARY")"
-          CLI_ARCHS="$(/usr/bin/lipo -archs "$CLI_BINARY")"
-          HELPER_ARCHS="$(/usr/bin/lipo -archs "$HELPER_BINARY")"
-          SDK_VERSION="$(otool -l "$APP_BINARY" | awk '/LC_BUILD_VERSION/ { in_version=1; next } in_version && /sdk / { print $2; exit }')"
-          echo "App binary architectures: $APP_ARCHS"
-          echo "CLI binary architectures: $CLI_ARCHS"
-          echo "Ghostty helper architectures: $HELPER_ARCHS"
-          echo "App SDK version: $SDK_VERSION"
-          check_expected_archs() {
-            local got="$1" expected="$2"
-            for want in $expected; do
-              [[ " $got " == *" $want "* ]] || { echo "Expected arch $want in '$got' (want '$expected')" >&2; return 1; }
-            done
-          }
-          check_expected_archs "$APP_ARCHS" "$NIGHTLY_COMPILE_ARCHS"
-          if [[ -n "${CMUX_TUI_ARM64_ONLY:-}" ]]; then
-            check_expected_archs "$CLI_ARCHS" "arm64"
-          else
-            check_expected_archs "$CLI_ARCHS" "$NIGHTLY_COMPILE_ARCHS"
-          fi
-          check_expected_archs "$HELPER_ARCHS" "$NIGHTLY_COMPILE_ARCHS"
-          # bin/cmux is the cmux-tui binary; cmux-tui and acpmux are symlinks to it.
-          # The cmux-next helpers bundled after the build (see "Bundle the OptChat Chief ...").
-          for helper in optchat-chief cmux-mobile-host; do
-            helper_archs="$(/usr/bin/lipo -archs "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/$helper")"
-            echo "bin/$helper architectures: $helper_archs"
-            check_expected_archs "$helper_archs" "$NIGHTLY_COMPILE_ARCHS"
-          done
-          screen_helpers=(build-universal/Build/Products/Release/cmux.app/Contents/Library/*" Helper.app/Contents/MacOS/cmux-screen-sharing")
-          [[ -x "${screen_helpers[0]}" ]] || { echo "no Screen Sharing helper in the app" >&2; exit 1; }
-          screen_archs="$(/usr/bin/lipo -archs "${screen_helpers[0]}")"
-          echo "Screen Sharing helper architectures: $screen_archs"
-          check_expected_archs "$screen_archs" "$NIGHTLY_COMPILE_ARCHS"
-          for alias in cmux-tui acpmux; do
-            [[ "$(readlink "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin/$alias")" == cmux ]] || {
-              echo "bin/$alias is not a symlink to cmux" >&2; exit 1; }
-          done
-          sidecar_args=(--archs "$NIGHTLY_COMPILE_ARCHS")
-          if [[ "$RELEASE_VARIANT" == x86_64 && "$(uname -m)" == arm64 ]]; then
-            sidecar_args+=(--static-only)
-          fi
-          ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR" "${sidecar_args[@]}"
-          # The SDK of the Xcode "Select Xcode" chose (DEVELOPER_DIR): 27 on the macOS 26
-          # pool's Xcode 27.2 pin (scripts/ci/xcode-pins.txt), never below 26 (Liquid Glass).
-          SELECTED_SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version)"
-          SELECTED_SDK_MAJOR="${SELECTED_SDK_MAJOR%%.*}"
-          echo "Selected Xcode SDK major: $SELECTED_SDK_MAJOR"
-          (( SELECTED_SDK_MAJOR >= 26 ))
-          [[ "$SDK_VERSION" == "$SELECTED_SDK_MAJOR".* ]]
+        run: python3 -IB .github/scripts/public_release_helpers.py verify-archs --mode variant
 
       - name: Verify bundled Ghostty theme picker helper
         if: steps.checkpoint.outputs.restored != 'true' && steps.presign-checkpoint.outputs.restored != 'true' && (steps.guard_release_assets.outputs.skip_all != 'true')

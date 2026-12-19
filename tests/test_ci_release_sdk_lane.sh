@@ -138,13 +138,18 @@ if [[ "$sign_section" == *'[[ "$SDK_VERSION" == 26.* ]]'* ]]; then
   echo "FAIL: release.yml must verify the SDK major of the Xcode it selected, not a literal 26" >&2
   exit 1
 fi
+RELEASE_HELPERS_SCRIPT="$ROOT_DIR/.github/scripts/public_release_helpers.py"
+if [[ "$sign_section" != *'python3 -IB .github/scripts/public_release_helpers.py verify-archs --mode variant'* ]]; then
+  echo "FAIL: release.yml must delegate build-sign-notarize architecture and SDK verification to public_release_helpers.py" >&2
+  exit 1
+fi
 for needle in \
-  'SELECTED_SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version)"' \
-  'SELECTED_SDK_MAJOR="${SELECTED_SDK_MAJOR%%.*}"' \
-  '(( SELECTED_SDK_MAJOR >= 26 ))' \
-  '[[ "$SDK_VERSION" == "$SELECTED_SDK_MAJOR".* ]]'; do
-  if [[ "$sign_section" != *"$needle"* ]]; then
-    echo "FAIL: release.yml must verify the app SDK is the selected Xcode's SDK major, at least 26 (missing: $needle)" >&2
+  'MIN_MACOS_SDK_MAJOR = 26' \
+  '"xcrun", "--sdk", "macosx", "--show-sdk-version"' \
+  'if selected_major < min_major:' \
+  'if not app_sdk.startswith(f"{selected_major}."):' ; do
+  if ! grep -Fq "$needle" "$RELEASE_HELPERS_SCRIPT"; then
+    echo "FAIL: public_release_helpers.py must verify the app SDK is the selected Xcode's SDK major, at least 26 (missing: $needle)" >&2
     exit 1
   fi
 done
