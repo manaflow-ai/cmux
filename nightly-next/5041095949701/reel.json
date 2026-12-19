@@ -1,0 +1,284 @@
+{
+  "version": 1,
+  "build": "5041095949701",
+  "notes": "notes/5041095949701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86706,
+      "title": "test(webviews): reduce repeated row measurements in chat replay",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86707,
+      "title": "test(webviews): drive the read-ahead idle timer between daemon ticks",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86608,
+      "title": "Gate Classic restore to the 2.0 transition",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86688,
+      "title": "cmux-next tests: fix two test-compile base reds from #86353 (RightDockToggleTests, FirstLaunchClassicUpgradeTests)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86698,
+      "title": "ci: skip unused web replay downloads on green heads",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86700,
+      "title": "Drive bottom minimap scroll frames explicitly using the tiny sweep's frame queue",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86700/hv-74647bd3c709-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86693,
+      "title": "iOS: the toolbar placement test reaches Close All Tabs in the longer More menu",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86699,
+      "title": "Read minimap pitch from the mounted list once per measurement",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86477,
+      "title": "test(phone-speed): match production unicode-segmentation 1.14.0",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86648,
+      "title": "ci: select the webview checkout from the downloaded shard results",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86448,
+      "title": "feat(acpmux): clone Antigravity Desktop conversations into CLI store on adopt",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86653,
+      "title": "Keep Cargo host dependency overrides across compatible patch bumps",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86663,
+      "title": "ci: recover a timed-out manifest lookup before starting adoption",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86644,
+      "title": "ci: reuse clean TSX list and stable-ref checks and prune interval visits",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86644/hv-b820e1352152-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86641,
+      "title": "ci: defer unrelated checkout paths in web subarea routing",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86667,
+      "title": "ci: preserve each Xcode warm-start receipt with its compile timing",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86656,
+      "title": "ci: limit database checkout to web sources, helpers and shared lockfiles",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86665,
+      "title": "ci: key web bundles on the catalogs the string generator reads",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86645,
+      "title": "ci: materialize the full web base only for a possible replay",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86528,
+      "title": "iOS chat: the top of the loaded history offers Load earlier messages",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86501,
+      "title": "iOS: Open Recent in the compose panel opens and closes in one list",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86660,
+      "title": "Retry unfinished Base Linux steps without marking skipped checks flaky",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86668,
+      "title": "test: verify primary display selection before the background recorder",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86658,
+      "title": "test: drive the minimap sweep on its reader clock",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86662,
+      "title": "docs: list three missing cmux-bench registry entries",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86649,
+      "title": "ci: keep non-tip release notes out of web bundles and PR checks",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86661,
+      "title": "docs: bring root instructions under the existing byte budget",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86647,
+      "title": "ci: record local build state before Release and scheme compilation",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86651,
+      "title": "ci: reuse the verified event tree for fixed web bundles",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86638,
+      "title": "ci: reject quoted APNs redaction placeholders",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86621,
+      "title": "fix(chief): recover the original reply after a service restart",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86613,
+      "title": "Assert actual restart notices and typed shutdown replies in the acpmux recovery tests",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86636,
+      "title": "ci: require usable APNs values before sync",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86614,
+      "title": "fix(acpmux): let Chief verify the new daemon after a live restart",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86633,
+      "title": "ci: reject JSON-quoted masked APNs secrets",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86572,
+      "title": "iOS: composer stays on its screen through a slow back swipe",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86624,
+      "title": "ci: record safe APNs key export shape",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86606,
+      "title": "Keep the whole Chief profile in Codex turns",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86620,
+      "title": "ci: unwrap APNs key secret envelopes",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86482,
+      "title": "iOS: Back and Tabs match the strip's glass over dark and light pages",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86594,
+      "title": "fix(chief): keep subagent workspaces in the background",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86616,
+      "title": "ci: normalize SEC1 APNs keys before sync",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86494,
+      "title": "iOS: Open New Pages defaults to Automatic; Remove buttons are destructive red",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86568,
+      "title": "fix(chief): skip unused Codex ACP prompt suggestions",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86475,
+      "title": "iOS tab grid: More has every action on the workspace",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
