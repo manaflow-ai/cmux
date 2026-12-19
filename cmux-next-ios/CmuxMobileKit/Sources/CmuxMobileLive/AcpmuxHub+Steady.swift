@@ -219,17 +219,26 @@ extension AcpmuxHub {
     }
 
     /// Waits until `channel` answers nothing for a whole `quiet` (true: stalled), or the waiting
-    /// task is cancelled (false: the read was answered). Each window in which a reply or a part of
-    /// one came starts the wait again, so a read queued behind long pages or the parts of a large
-    /// reply is never taken for a dead channel; notifications alone do not keep it alive.
+    /// task is cancelled (false: the read was answered). A reply or a part of one starts the wait
+    /// again, so a read queued behind long pages or the parts of a large reply is never taken for
+    /// a dead channel; notifications alone do not keep it alive. On the app's clock the silence
+    /// counts from the last reply heard, not from the start of the window it came in: a reply to
+    /// an earlier read landing just after this one was asked cost a second whole window
+    /// (2026-12-19: a lost read was asked again 3.1 s after the ask at a 1 s window, not 2.1 s).
     static func goesQuiet(_ channel: AcpmuxConnection, for quiet: Duration, clock: any Clock<Duration>) async -> Bool {
         var heard = await channel.replyProgress
+        var wait = quiet
         while true {
-            do { try await clock.sleep(for: quiet) } catch { return false }
+            do { try await clock.sleep(for: wait) } catch { return false }
             guard !Task.isCancelled else { return false }
             let now = await channel.replyProgress
             if now == heard { return true }
             heard = now
+            wait = quiet
+            if clock is ContinuousClock {
+                let last = await channel.lastReplyAt
+                wait = max(quiet - (ContinuousClock.now - last), .milliseconds(20))
+            }
         }
     }
 }

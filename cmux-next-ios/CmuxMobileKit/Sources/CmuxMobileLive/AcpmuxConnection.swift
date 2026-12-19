@@ -339,11 +339,11 @@ public actor AcpmuxConnection {
         guard let value = message else {
             // A full-size part of a message larger than one frame: a long reply on its way. (A
             // shorter frame that does not parse is not a part: the joiner drops it.)
-            if data.count >= MessageJoiner.chunk { replyProgress &+= 1 }
+            if data.count >= MessageJoiner.chunk { heardReply() }
             rpcLog.debug("frame of \(data.count) bytes is not a whole JSON message yet")
             return
         }
-        if value["id"] != nil, value["method"] == nil { replyProgress &+= 1 }
+        if value["id"] != nil, value["method"] == nil { heardReply() }
         dispatch(value, bytes: joiner.lastBytes)
     }
 
@@ -354,6 +354,13 @@ public actor AcpmuxConnection {
     /// will be answered. A read waiting while this moves is queued behind other replies on a live
     /// channel, not on a dead one (`AcpmuxHub+Steady.swift`).
     private(set) var replyProgress: UInt64 = 0
+    /// When ``replyProgress`` last moved: a stall watch counts the silence from it.
+    private(set) var lastReplyAt = ContinuousClock.now
+
+    private func heardReply() {
+        replyProgress &+= 1
+        lastReplyAt = .now
+    }
     /// Requests whose answer already took its allowance before the check (one message each).
     private var claimedReplies: Set<Int> = []
 
