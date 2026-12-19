@@ -456,7 +456,8 @@ fn docs_for_ip_answer_the_family_with_its_rules_and_guide() {
             "rules once"
         );
         let guide = value["guides"][0]["text"].as_str().unwrap();
-        assert!(guide.contains("ip.find(tree") || guide.contains("ip.find(t"), "{guide}");
+        assert!(guide.contains("ip.tap({x: 215, y: 300})"), "{guide}");
+        assert!(guide.contains("app_pane_new_phone"), "{guide}");
     }
     let listed =
         server.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).unwrap();
