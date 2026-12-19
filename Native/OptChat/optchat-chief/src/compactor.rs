@@ -1838,6 +1838,12 @@ impl CompactModel for AcpmuxCompactor {
         result
     }
 
+    fn route_changed(&self) {
+        if let Some(morph) = &self.morph {
+            morph.route_changed();
+        }
+    }
+
     fn end(&self, request: &CompactRequest) {
         if let Some(morph) = &self.morph {
             morph.end(self, request);

@@ -79,6 +79,19 @@ impl Brain {
             &crate::compactor::compactor_work(&self.file.mux_home()),
             prepared,
         );
+        // Every engine the picker can switch the next turn to (harness_offer.rs).
+        let harnesses = self
+            .agents
+            .harness_catalog()
+            .map(|answer| {
+                super::harness_offer::offered_harnesses(&answer, &self.settings.families, |h| {
+                    self.family_of(h)
+                })
+            })
+            .unwrap_or_else(|e| {
+                (self.log)(&format!("engine answer: acpmux harnesses: {e}"));
+                Vec::new()
+            });
         let mut probe = Vec::new();
         if let EngineRequest::Set {
             harness,
@@ -195,11 +208,26 @@ impl Brain {
                     .compactor_harness
                     .as_ref()
                     .and_then(|h| direct.get(h))
-                    .is_some_and(|rows| rows.iter().any(|(id, _)| *id == model))
+                    .is_some_and(|rows| rows.iter().any(|(id, ..)| *id == model))
             {
                 return error(
                     "unavailable_compactor",
                     "This summary model is unavailable on the Chief host. Choose a listed model or reset to default.",
+                );
+            }
+            if editing_summary
+                && let Some(selected) = &choice.compactor_harness
+                && !choice
+                    .compactor_model
+                    .as_deref()
+                    .is_some_and(|m| m.starts_with("direct:"))
+                && harnesses.iter().any(|h| {
+                    h["id"].as_str() == Some(selected.as_str()) && h["summaryApiOnly"] == true
+                })
+            {
+                return error(
+                    "unavailable_compactor",
+                    "Pi cannot run a tool-free agent session. Choose an available API summary model or another harness in Memory summaries.",
                 );
             }
             if let Err(e) = apply_reactions(&mut choice, *reactions) {
@@ -227,7 +255,7 @@ impl Brain {
                 probe.push(h);
             }
         }
-        self.engine_answer(&choice, &probe, &direct)
+        self.engine_answer(&choice, &probe, &direct, harnesses)
     }
 
     fn engine_answer(
@@ -235,6 +263,7 @@ impl Brain {
         choice: &EngineChoice,
         probe: &[String],
         direct: &crate::compactor::DirectModels,
+        harnesses: Vec<Value>,
     ) -> Value {
         // The reaction classifier this Chief runs now (its engine.json over
         // the user's cmux.json, reaction_wake.rs).
@@ -279,19 +308,6 @@ impl Brain {
             .copied()
             .filter(|speed| crate::engine::check_speed(speed, family).is_ok())
             .collect();
-        // Every engine the picker can switch the next turn to (harness_offer.rs).
-        let harnesses = self
-            .agents
-            .harness_catalog()
-            .map(|answer| {
-                super::harness_offer::offered_harnesses(&answer, &self.settings.families, |h| {
-                    self.family_of(h)
-                })
-            })
-            .unwrap_or_else(|e| {
-                (self.log)(&format!("engine answer: acpmux harnesses: {e}"));
-                Vec::new()
-            });
         // The summary picker follows its own selection. Expand just one
         // harness's models: individual catalogs can contain hundreds.
         let summary = choice

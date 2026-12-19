@@ -151,6 +151,7 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
         public var harness: String
         public var model: String?
         public var name: String
+        public var shortName: String?
         public var particle: Bool?
         public var catalogPending: Bool?
 

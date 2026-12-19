@@ -363,6 +363,19 @@ impl CompactModel for FollowingCompactor {
             .call_started(request, followups, started)
     }
 
+    fn route_changed(&self) {
+        // Do not hold the cache lock while waking admission waiters.
+        let current = self.route();
+        let previous: Vec<_> = lock(&self.built)
+            .iter()
+            .filter(|(route, _)| *route != current)
+            .map(|(_, model)| model.clone())
+            .collect();
+        for model in previous {
+            model.route_changed();
+        }
+    }
+
     fn end(&self, request: &CompactRequest) {
         let taken = lock(&self.nodes).remove(&request.node);
         if let Some(model) = taken {

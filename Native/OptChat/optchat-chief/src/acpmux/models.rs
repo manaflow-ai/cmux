@@ -1,7 +1,7 @@
 //! One acpmux catalog per settings report. Reading another local harness's
 //! models reuses the same answer, even when the two pickers differ.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// The daemon may also supply a peer's rows when the conversation is on one.
 /// The summary menu separately filters for this host's prepared harnesses.
@@ -48,7 +48,7 @@ impl ModelCatalog {
             .filter_map(|m| {
                 let id = m["id"].as_str()?;
                 let name = m["name"].as_str().unwrap_or(id);
-                let mut offered = json!({"id": id, "name": name});
+                let mut offered = serde_json::json!({"id": id, "name": name});
                 // The picker's metadata (family sections, alias dedupe, the
                 // efforts and fast tier a model takes); prices and curation
                 // flags stay acpmux's.

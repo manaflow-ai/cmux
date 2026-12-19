@@ -321,15 +321,19 @@ pub(super) fn offered_compactors(
             rows.push(json!({"harness":id, "name":label}));
         }
         let mut seen = BTreeSet::new();
-        for (model, title) in direct.get(id).into_iter().flatten() {
+        for (model, title, short) in direct.get(id).into_iter().flatten() {
             // This opt-in names the static provider file. An ordinary Pi
             // or OpenCode model still honors dynamic extensions and plugins.
-            let source = if id == "pi" {
-                "Pi models.json"
+            let (profile, file) = if id == "pi" {
+                ("Pi", "models.json")
             } else {
-                "OpenCode opencode.json"
+                ("OpenCode", "opencode.json")
             };
-            rows.push(json!({"harness":id,"model":format!("direct:{model}"),"name":format!("{title} · Morph Ultra API · {source}")}));
+            rows.push(json!({
+                "harness":id,"model":format!("direct:{model}"),
+                "name":format!("{title} · Morph Ultra API · {profile} {file}"),
+                "shortName":format!("{short} · {profile}"),
+            }));
         }
         if agent && id == current {
             // After an explicit harness pick, acpmux starts a background
@@ -440,10 +444,19 @@ mod compactor_tests {
         assert!(rows(Default::default()).is_empty());
         let picked = rows(BTreeMap::from([(
             "pi".into(),
-            vec![("morph-ultra/morph-dsv41flash", "Flash")],
+            vec![(
+                "morph-ultra/morph-dsv41flash",
+                "DeepSeek V4.1 Flash",
+                "Flash",
+            )],
         )]));
         assert_eq!(picked.len(), 1);
         assert_eq!(picked[0]["model"], "direct:morph-ultra/morph-dsv41flash");
+        assert_eq!(picked[0]["shortName"], "Flash · Pi");
+        assert_eq!(
+            picked[0]["name"],
+            "DeepSeek V4.1 Flash · Morph Ultra API · Pi models.json"
+        );
         assert!(picked[0].get("catalogPending").is_none());
     }
 

@@ -34,7 +34,8 @@ enum HomeChiefPickerMenu {
     }
 
     /// The brain owns the list. A paired Chief may have completely different providers.
-    static func showCompactor(_ compactor: NSPopUpButton, snapshot: HomeChiefSnapshot, source: any HomeChiefEngineSource) {
+    static func showCompactor(_ compactor: HomeChiefQuietPopUpButton, snapshot: HomeChiefSnapshot, source: any HomeChiefEngineSource) {
+        compactor.compactTitle = { ($0.representedObject as? ChiefEngineReport.Compactor)?.shortName }
         compactor.removeAllItems()
         let particleOpen = DesignSettings.shared.releaseGate("particleInferenceRelease")
         let options = snapshot.compactors.filter { particleOpen || $0.particle != true }
@@ -64,6 +65,7 @@ enum HomeChiefPickerMenu {
             selected = compactor.numberOfItems - 1
         }
         compactor.selectItem(at: selected)
+        compactor.toolTip = compactor.selectedItem?.title
     }
 
     /// The Harness picker as Settings > Chief's Backend menu (``HomeChiefBackendList``): this Mac's

@@ -83,7 +83,7 @@ fn serve(listener: UnixListener, fanout: Duration, requests: Arc<Mutex<Vec<Value
                         "_acpmux/harnesses" if std::env::var_os("TEST_PI_PICKER_DIR").is_some() => {
                             let mut result = harnesses();
                             result["harnesses"]["pi"] =
-                                json!({"kind":"acp", "family":"pi", "argv":["pi","--mode","rpc"]});
+                                json!({"kind":"acp", "family":"pi", "argv":["/bin/pi-acp"]});
                             result
                         }
                         "_acpmux/harnesses" => harnesses(),
@@ -1394,7 +1394,12 @@ fn the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent() {
     assert_eq!(rows(&shown), 1);
     let file = dir.path().join("engine.json");
     let original = std::fs::read(&file).unwrap();
-    for id in ["direct:morph-ultra/morph-dsv41flash-1214", "direct:unknown"] {
+    for id in [
+        "direct:morph-ultra/morph-dsv41flash-1214",
+        "direct:unknown",
+        "default",
+        "vendor/model",
+    ] {
         let rejected = engine(&mut b, pick("pi", id));
         assert_eq!(
             rejected["error"]["code"], "unavailable_compactor",

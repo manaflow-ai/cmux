@@ -15,7 +15,7 @@ use crate::trace::Trace;
 
 const MODEL: &str = "morph-ultra/morph-dsv41flash";
 
-struct Catalog;
+pub(super) struct Catalog;
 
 impl AgentPort for Catalog {
     fn harness_catalog(&self) -> Result<Value, String> {
@@ -51,7 +51,7 @@ impl AgentPort for Catalog {
     }
 }
 
-fn response(text: &str) -> Value {
+pub(super) fn response(text: &str) -> Value {
     json!({
         "choices": [{
             "finish_reason": "stop",
@@ -66,7 +66,7 @@ fn response(text: &str) -> Value {
 
 /// Record exactly what the HTTP client sent, with a fake credential and
 /// no actual agent, provider, machine settings or user chat.
-fn server(
+pub(super) fn server(
     home: &Path,
     route: &'static str,
     responses: Vec<(&'static str, Value)>,
@@ -311,6 +311,26 @@ fn resetting_fast_cannot_reuse_a_warm_codex_session() {
     let fast = key(&owner);
     owner.spec.fast = false;
     assert_ne!(key(&owner), fast);
+}
+
+#[test]
+fn explicit_api_summary_ignores_agent_effort_and_alternate_harness() {
+    let dir = tempfile::tempdir().unwrap();
+    for harness in ["pi", "opencode"] {
+        let model = format!("direct:{MODEL}");
+        let mut spec = crate::compactor::compactor_spec(
+            &Paths::new(dir.path()),
+            dir.path(),
+            harness,
+            Family::Other,
+            Some(&model),
+        );
+        spec.effort = Some("high".into());
+        let owner = AcpmuxCompactor::new(Arc::new(Catalog), spec, Slots::new(1))
+            .with_alternate_harness(Some("elsewhere".into()))
+            .shared();
+        assert_eq!(owner.direct_compactor_model(), Some(model.as_str()));
+    }
 }
 
 #[test]

@@ -10,7 +10,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,12 +18,12 @@ use optchat_host::{CompactRequest, Followup, ModelError, NodeId, Reply};
 use serde_json::{Value, json};
 
 use super::{AcpmuxCompactor, Family, Usage, node_label, trace_context};
-use budget::Budget;
 pub(super) use budget::Budgets;
+use budget::{AdmissionError, Budget};
 use provider::Provider;
 
 pub(crate) type DirectModels =
-    std::collections::BTreeMap<String, Vec<(&'static str, &'static str)>>;
+    std::collections::BTreeMap<String, Vec<(&'static str, &'static str, &'static str)>>;
 
 /// Read each launcher's policy once per report. Recheck it at execution
 /// time. Neither the provider config nor its credentials enter the report.
@@ -33,15 +33,21 @@ pub(crate) fn configured_models(
     prepared: &[String],
 ) -> DirectModels {
     let models = [
-        ("morph-ultra/morph-kimik31", "Kimi K3.1"),
-        ("morph-ultra/morph-dsv41flash", "DeepSeek V4.1 Flash"),
+        ("morph-ultra/morph-kimik31", "Kimi K3.1", "K3.1"),
+        (
+            "morph-ultra/morph-dsv41flash",
+            "DeepSeek V4.1 Flash",
+            "Flash",
+        ),
         (
             "morph-ultra/morph-dsv41flash-1214",
             "DeepSeek V4.1 Flash 1214",
+            "DS 1214",
         ),
         (
             "morph-ultra/morph-dsv41flash-1017",
             "DeepSeek V4.1 Flash 1017",
+            "DS 1017",
         ),
     ];
     prepared
@@ -50,7 +56,7 @@ pub(crate) fn configured_models(
             let dir = Provider::admitted(port, work, harness, true).ok()??;
             let rows = models
                 .into_iter()
-                .filter(|(model, _)| Provider::from_profile(harness, &dir, model).is_some())
+                .filter(|(model, ..)| Provider::from_profile(harness, &dir, model).is_some())
                 .collect();
             Some((harness.clone(), rows))
         })
@@ -65,6 +71,17 @@ impl AcpmuxCompactor {
     /// The model is known at startup, before acpmux necessarily connects.
     /// Only decide whether a node can use HTTP when it is ready to send.
     pub(super) fn with_text_provider(mut self) -> Self {
+        // Explicit API routes have no coding agent. Neither agent-only
+        // effort nor an alternate agent may override the chosen account.
+        if self
+            .spec
+            .model
+            .as_deref()
+            .is_some_and(|m| m.starts_with("direct:morph-ultra/"))
+        {
+            self.spec.effort = None;
+            self.alternate = None;
+        }
         self.morph = Morph::configured(&self, Provider::load);
         self
     }
@@ -77,6 +94,7 @@ pub(super) struct Morph {
     resolve: Box<Resolve>,
     agent: ureq::Agent,
     budget: Arc<Budget>,
+    generation: AtomicU64,
     nodes: Mutex<HashMap<NodeId, Stats>>,
 }
 
@@ -130,8 +148,14 @@ impl Morph {
                 .timeout(spec.timeout)
                 .build(),
             budget,
+            generation: AtomicU64::new(0),
             nodes: Mutex::default(),
         })
+    }
+
+    pub(super) fn route_changed(&self) {
+        self.generation.fetch_add(1, Ordering::Release);
+        self.budget.wake_waiters();
     }
 
     pub(super) fn call(
@@ -158,13 +182,26 @@ impl Morph {
             + request.step.len()
             + REFERENCES.len()
             + followups.last().map_or(0, |last| last.retry.len());
-        let permit = self.budget.acquire(bytes, request.imported);
+        // A budget may be shared by multiple account profiles. Cancel
+        // this route's unsent tickets only. Keep all actual token charges.
+        let generation = self.generation.load(Ordering::Acquire);
+        let current = || self.generation.load(Ordering::Acquire) == generation;
+        let changed = || Some(Err(ModelError::new("Summary route changed before sending")));
+        let permit = match self.budget.acquire(bytes, request.imported, current) {
+            Ok(permit) => Ok(permit),
+            Err(AdmissionError::Changed) => return changed(),
+            Err(AdmissionError::Throttled(delay)) => Err(delay),
+        };
         let wait = opened.elapsed();
         let mut charge = None;
         let mut sent = false;
         // Recheck the daemon and resolve the key and endpoint together
         // after queueing. Never keep a revoked provider alive across nodes.
-        let result = match (self.resolve)(owner, &self.model) {
+        let profile = (self.resolve)(owner, &self.model);
+        if !current() {
+            return changed();
+        }
+        let result = match profile {
             Ok(None) if self.model.starts_with("direct:") => Err(ModelError::setup(
                 "OpenCode compactor cannot verify the selected Morph Ultra API profile. Check the global provider settings or choose Automatic.",
             )),

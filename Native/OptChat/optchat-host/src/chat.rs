@@ -820,6 +820,7 @@ impl OptChat {
         st.stuck.clear();
         self.shared.changed.notify_all();
         drop(st);
+        self.shared.model.route_changed();
         crate::rate::wake_background();
     }
 

@@ -39,12 +39,13 @@ struct ChiefEngineClassifierWireTests {
     @Test func summariesHaveTheirOwnRouteAndOnlyWriteTheirOwnFields() throws {
         let report = try Self.report("""
         {"engine":{"harness":"codex","model":"chat"},"choice":{"compactor_harness":"pi","compactor_model":"morph-ultra/morph-kimik31"},
-         "offered":{"compactors":[{"harness":"pi","model":"morph-ultra/morph-kimik31","name":"Kimi K3.1"}]}}
+         "offered":{"compactors":[{"harness":"pi","model":"morph-ultra/morph-kimik31","name":"Kimi K3.1","shortName":"K3.1 · Pi"}]}}
         """)
         #expect(report.engine.model == "chat")
         #expect(report.choice.compactorHarness == "pi")
         #expect(report.choice.compactorModel == "morph-ultra/morph-kimik31")
         #expect(report.offered.compactors.first?.model == report.choice.compactorModel)
+        #expect(report.offered.compactors.first?.shortName == "K3.1 · Pi")
         if !ChiefControlClient.supportsCompactor {
             // This package can still be built with an older pinned FFI.
             // The matching Rust source tests always assert the positive path.
