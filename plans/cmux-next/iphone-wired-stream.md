@@ -83,6 +83,73 @@ Frames saved: `/tmp/iu-coredevice/shot-*.png` (devicectl screenshots before/afte
    the same machinery under Apple's entitlement, but only to a finished file; not usable live.
 3. **Screenshots**: `devicectl device capture screenshot` (1 s) is the floor for agents' screenshots today.
 
+## Route experiments for a live video (branch `iu-cable-video`, 2026-12-19)
+
+Run on the foldable (`00008160-001074203A080036`, iPhone 19,4, iOS 27.2.1) over its wired tunnel, Mac on Xcode 27.3 /
+CoreDevice 699.4 / macOS 27.0. The shim gained a Route 1 receiver (`iu_cd_raw_stream`); the probe grew a `raw` command.
+
+### The encryption question is answered: the stream is plaintext
+
+Driving the high-level path once with full os_log tracing of our own process, the config CoreDevice generates for the
+receive stream (`-[AVCMediaStreamNegotiator generateMediaStreamConfigurationWithError:]`, in-process, no entitlement)
+reads:
+
+```
+vcMediaStreamSRTPCipherSuite = 0      vcMediaStreamSRTCPCipherSuite = 0
+vcMediaStreamSRTPReceiveMediaKey = {length = 0}   vcMediaStreamIsVideoProtected = 0
+vcMediaStreamProtectedContentDecryptionContext = <null>   vcMediaStreamOutOfProcessCodecsEnabled = 0
+vcMediaStreamTransportProtocolType = 2 (TCP)   vcMediaStreamRXCodecType = 102 (HEVC)   vcMediaStreamRxPayloadType = 100
+```
+
+So CoreDevice screen sharing over the trusted device tunnel carries **plaintext HEVC RTP over TCP, no SRTP, no DRM**.
+The doc's "open question is media encryption" is resolved: there is none to defeat. The `StartResponse.connection.
+streamConfig.SRTPCipherSuite` the shim reads back confirms it (0). That is what makes Route 1 tractable with no key
+handling: receive the RTP, depacketize HEVC, decode.
+
+The AVConference blocker is unchanged and reproduces on the foldable: with the high-level `makeVideoStream` path,
+`avconferenced` refuses our unentitled process (`AVConferenceXPCServer ... vcMediaStreamSetSessionConfig failed
+authorization check`) at stream setup, and 30 s later the phone gives up (`CoreDeviceError 9015`, AVC RTCP timeout).
+The authorization is on the XPC hand-off to `avconferenced`; it does not apply to the negotiation or the socket, both
+of which run in our process.
+
+### Route 1 — our own receiver (chosen path)
+
+`iu_cd_raw_stream` does what CoreDevice does up to the hand-off, then keeps the bytes instead of giving them to
+`avconferenced`:
+
+1. `AVCMediaStreamNegotiator initWithMode: 5 (mirrored screen) options:{TCP, LAN}` in-process (bridged through the
+   Objective-C runtime, `Shim/AVCBridge.m`), `createOffer` -> offer blob. Confirmed to run without any entitlement
+   (CoreDevice's own code does the same call in our address space).
+2. Open our own `AF_INET6` TCP socket, bind it to our end of the tunnel (`fdc7:…::2`, the local `utunN` address that
+   shares the phone's `/64`), learn the port.
+3. `RemoteDevice.startMediaStream(with: StartRequest(type: .video, direction: .output, negotiatorOffer:,
+   clientSupportedFeatures: 140, receiverIP: ours, receiverPort: ours, options:))` — the phone starts its encoder and
+   replies with its sender endpoint and the stream config (SRTP 0).
+4. Connect our socket to the phone's sender, read the RTP (RFC 4571 2-byte length framing over TCP), depacketize HEVC
+   (RFC 7798 single/AP/FU), assemble access units on the RTP marker, build an `HVCC` format description from the
+   in-band VPS/SPS/PPS, and decode with a `VTDecompressionSession` to BGRA, saving PNGs.
+
+<!-- ROUTE1-RESULT -->
+
+### Route 2 — devicectl screen recording, read while writing
+
+`devicectl device capture screenrecording` records at up to 60 fps (measured: h264, 1398x2034, 366 frames in 6.255 s
+= 58.5 fps; a 3 s run gave 171 frames). But it is **not live**: the recording is written on the phone and arrives on
+the Mac only at stop, as a single `Mercury.XPCFileTransfer` (`StopScreenRecordingActionDeclaration.Output(fileTransfer:
+..., codec: h264, duration: ...)`). Watching the destination `.mp4` while a 6 s capture ran, its size stayed 0 for ~16
+polls (the whole recording) and then jumped to the full 1.5 MB at stop; `lsof` on the devicectl process showed no
+growing local media file, only the log. There is no fragmented-MP4 or growing-file or stdout mode to tap. End-to-end
+latency therefore is at best `record duration + ~1.2 s startup + transfer`, i.e. seconds, and nothing is available
+mid-recording. Clear blocker: store-and-forward by design. Sample: `/tmp/iu-cable-video/frames-r2/devicectl-sample.png`.
+
+### Route 3 — other entitlement-free paths
+
+Within CoreDevice/Xcode, the only live screen machinery is the media-stream server exercised by Route 1; the public
+alternatives are `devicectl device capture screenshot` (~1 s per PNG, today's floor) and the Route 2 recorder. No
+other public, entitlement-free live frame source turned up. QuickTime's movie-capture path (the old `coremediaio` DAL
+"iOS screen capture" device) needs the phone trusted to QuickTime and is a separate, heavier mechanism; not pursued
+here because Route 1 reuses the CoreDevice tunnel and session the input path already owns.
+
 ## How CoreDevice is put together (what the probe calls)
 
 All on this Mac: Xcode 27.3 (27C47), CoreDevice 699.4, macOS 27.0, iPhone 16 Plus on iOS 27.2.

@@ -742,7 +742,7 @@ public func iu_cd_raw_stream(_ handle: Int32, _ dirC: UnsafePointer<CChar>, _ du
         out["transport"] = response.connection.streamConfig.TransportProtocolType
         out["rxPayloadType"] = response.connection.streamConfig.RxPayloadType
         out["startMs"] = nowMs() - start
-        _ = iu_avc_negotiator_set_answer(neg, (response.negotiatorAnswer as NSData))
+        _ = iu_avc_negotiator_set_answer(neg, response.negotiatorAnswer as CFData)
 
         // Connect our socket to the phone's sender (active open, from our announced port), then read.
         guard var remote = makeSockaddr(senderIP, port: senderPort, scope: scope) else { close(sock); throw ShimError("bad sender addr") }
