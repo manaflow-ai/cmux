@@ -21,6 +21,12 @@ import Testing
         #expect(SSHLinkError.ssh(failure).waitsForUser)
     }
 
+    @Test func theOlderRemoteDaemonWordingIsAlsoSessionInUse() throws {
+        let failure = try #require(SSHFailure.classifyLink(stderr: "cmux-tui: workspace session is already owned by another daemon: /home/tiny/lock"))
+        #expect(failure.kind == .sessionInUse)
+        #expect(failure.message.contains("already owned by another daemon"))
+    }
+
     @Test func theMachineWaitsForReconnectNotATimerOrANetworkChange() throws {
         let failure = try #require(SSHFailure.classifyLink(stderr: Self.stderr))
         var machine = SSHConnectionMachine()
