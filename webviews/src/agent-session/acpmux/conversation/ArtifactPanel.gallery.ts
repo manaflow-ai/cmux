@@ -256,8 +256,10 @@ export default agentPaneEntry({
   height: 640,
   covers: [
     "agent-session/acpmux/conversation/ArtifactPanel.tsx",
+    "agent-session/acpmux/conversation/artifactOutline.ts",
     "agent-session/acpmux/conversation/artifactPin.ts",
     "agent-session/acpmux/conversation/OpenPreview.tsx",
+    "agent-session/acpmux/conversation/SessionArtifactShelf.tsx",
     "ui/SplitEdge.tsx",
   ],
   variants: {
@@ -380,6 +382,73 @@ export default agentPaneEntry({
         summary(5, { status: "completed", durationMs: 21_000 }),
       ]),
       play: open,
+    },
+    "chrome-outline-menu": {
+      note: "Artifact viewer with Markdown TOC outline rail open and the glass overflow action menu open.",
+      snapshot: chat([
+        user("Write the cmux Artifacts architecture brief", 8),
+        assistant(
+          `Here is the architecture brief:
+
+${fence(
+  "markdown",
+  `# cmux Artifacts Architecture
+
+Persistent, versioned, session-scoped deliverables stored in \`acpmux\`.
+
+## Storage Layer
+
+Content-addressed blobs under \`<acpmux-home>/artifacts/blobs/<sha256>\` paired with atomic manifests.
+
+### Asset Bundling
+
+Local images referenced from \`/tmp\` are copied into the store so scratch cleanup never breaks a report.
+
+## Viewer Chrome
+
+The side panel provides version stepping, Preview/Code toggle, Reload, Markdown Outline, and a glass action menu.
+
+### Export & Sharing
+
+PDF export prints an inert, script-free snapshot.`,
+)}`,
+          7,
+        ),
+        summary(7, { status: "completed", durationMs: 18_000 }),
+      ]),
+      play: async (ctx: PlayContext) => {
+        await open(ctx);
+        await ctx.click({ role: "button", name: "Toggle outline" });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-artifact-outline"));
+        await ctx.click({ role: "button", name: "Artifact actions" });
+        await ctx.waitFor(() => ctx.document.querySelector('[data-value="export-pdf"]'));
+      },
+    },
+    "session-shelf": {
+      note: "Session Artifact Shelf opened from the chat pane showing Markdown, HTML/React, and SVG deliverables.",
+      snapshot: chat([
+        user("Generate the architecture brief, interactive card, and system diagram", 12),
+        assistant(
+          `Created the architecture brief:
+
+${fence("markdown", notes)}
+
+Interactive card:
+
+${fence("html", page)}
+
+System diagram:
+
+${fence("svg", '<svg viewBox="0 0 120 60"><rect x="4" y="4" width="112" height="52" rx="10" fill="#1e293b"/><text x="60" y="34" text-anchor="middle" fill="#e2e8f0" font-size="12">acpmux</text></svg>')}`,
+          10,
+        ),
+        summary(10, { status: "completed", durationMs: 24_000 }),
+      ]),
+      play: async (ctx: PlayContext) => {
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-artifact-shelf-trigger"));
+        await ctx.click({ selector: ".acpmux-artifact-shelf-trigger" });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-artifact-shelf"));
+      },
     },
   },
 });

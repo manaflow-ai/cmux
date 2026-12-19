@@ -70,6 +70,7 @@ import { AgentNamesContext, AgentOpenContext } from "../conversation/agentNames"
 import { BackgroundTaskOutputContext, type BackgroundTaskOutputReader } from "../conversation/backgroundTaskOutput";
 import { turnView } from "../conversation/turns";
 import { ArtifactPanel } from "../conversation/ArtifactPanel";
+import { SessionArtifactShelfStrip } from "../conversation/SessionArtifactShelf";
 import { changeArtifactPin, type OpenedArtifact } from "../conversation/artifactPin";
 import { ShortcutsContext } from "../shortcuts";
 import { PaneLoadingMark } from "../PaneLoadingMark";
@@ -1618,6 +1619,19 @@ export function drawPaneBody({
                 {/* A feature tip under its header control (featureTips.tsx; it portals out). */}
                 {!quick && !showNewTab && snapshot.sessionId && <PaneFeatureTips streaming={turnWorking} />}
                 {!sessionInfo.on && !summaryCard.column && summaryPanel}
+                {!quick && !showNewTab && snapshot.sessionId && (
+                  <SessionArtifactShelfStrip
+                    activeKey={liveArtifact?.identity ?? liveArtifact?.path}
+                    onOpen={(next) =>
+                      setArtifact({
+                        ...next,
+                        opened: Date.now(),
+                        sessionId: snapshot.sessionId ?? undefined,
+                        sourceTitle: chatName || undefined,
+                      })
+                    }
+                  />
+                )}
                 {underHeader.checkpointReview && checkpoints.review}
                 {/* The lines under the header drop in from the top (ui/popupSurface.css `data-enter`). */}
                 {underHeader.liveChat && snapshot.liveChat && (
