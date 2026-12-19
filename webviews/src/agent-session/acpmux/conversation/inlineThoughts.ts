@@ -214,3 +214,6 @@ function piecesOf(row: AcpmuxRow, parts: readonly InlinePart[]): AcpmuxRow[] {
     };
   });
 }
+
+// PLANTED compile break (fast-gates proof, cmux-break-plant). Do not merge.
+export const plantedWebviewsBreak: number = "not a number";
