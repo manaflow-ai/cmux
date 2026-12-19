@@ -6,6 +6,7 @@ fn families_and_methods() {
     assert_eq!(family_of("fs.pick"), "fs");
     assert!(FAMILIES.contains(&family_of("agent_cli.list")));
     assert!(FAMILIES.contains(&family_of("agent_chat.list")));
+    assert!(FAMILIES.contains(&family_of("agent_tree.list")));
     assert_eq!(family_of("system_calendar.request_access"), "system_calendar");
     assert!(
         WAITS_FOR_USER.contains(&"system_calendar.request_access"),

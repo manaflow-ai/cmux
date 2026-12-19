@@ -33,6 +33,10 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
     /// Chief turn tags pair its child-owner key with its participant identity. Never inferred from names.
     public let chiefChildren: String?
     public let chiefParticipant: String?
+    /// The Chief home id and role from ACPmux's structural tags. These are
+    /// opaque identifiers used to build the read-only app tree.
+    public let chiefID: String?
+    public let chiefRole: String?
     public let state: State
     /// Since when it has been in `state`.
     public let since: Date?
@@ -103,6 +107,7 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
                 sidebarRequiresOpen: Bool = false,
                 turnPrompt: String? = nil, turnActivity: String? = nil,
                 chiefChildren: String? = nil, chiefParticipant: String? = nil,
+                chiefID: String? = nil, chiefRole: String? = nil,
                 agentSession: String? = nil, shortName: String? = nil, branch: String? = nil, workingBelow: Bool = false,
                 heldByTerminal: Bool = false, watches: Bool = false, inTurn: Bool = false) {
         self.id = id
@@ -120,6 +125,8 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
         self.parent = parent
         self.chiefChildren = chiefChildren
         self.chiefParticipant = chiefParticipant
+        self.chiefID = chiefID
+        self.chiefRole = chiefRole
         self.state = state
         self.since = since
         self.error = error
@@ -179,6 +186,8 @@ public nonisolated struct AgentActivityLane: Hashable, Sendable, Identifiable {
                                  turnActivity: nonEmpty(turn?["activity"]),
                                  chiefChildren: nonEmpty((summary["tags"] as? [String: Any])?["mux.children"]),
                                  chiefParticipant: nonEmpty((summary["tags"] as? [String: Any])?["cmux.chief.participant"]),
+                                 chiefID: nonEmpty((summary["tags"] as? [String: Any])?["cmux.chief"]),
+                                 chiefRole: nonEmpty((summary["tags"] as? [String: Any])?["cmux.chief.role"]),
                                  agentSession: nonEmpty(summary["agentSessionId"]), shortName: nonEmpty(summary["shortName"]),
                                  branch: nonEmpty(summary["gitBranch"]), workingBelow: summary["workingBelow"] as? Bool ?? false,
                                  heldByTerminal: nonEmpty(summary["watching"]) != nil

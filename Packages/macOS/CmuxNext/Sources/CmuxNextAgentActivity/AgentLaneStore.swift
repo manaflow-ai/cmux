@@ -201,6 +201,7 @@ public final class AgentLaneStore {
         return old.id == new.id && old.name == new.name && old.title == new.title && old.peer == new.peer
             && old.workspaceID == new.workspaceID && old.parent == new.parent
             && old.chiefChildren == new.chiefChildren && old.chiefParticipant == new.chiefParticipant
+            && old.chiefID == new.chiefID && old.chiefRole == new.chiefRole
             && old.state == new.state && old.error == new.error && old.harness == new.harness
             && old.unread == new.unread && old.project == new.project && old.spawnedBy == new.spawnedBy
             && old.sidebarRequiresOpen == new.sidebarRequiresOpen && old.cwd == new.cwd

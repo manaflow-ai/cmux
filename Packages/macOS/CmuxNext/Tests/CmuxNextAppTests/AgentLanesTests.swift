@@ -107,6 +107,52 @@ struct AgentLanesTests {
         #expect(AgentActivityLane.of(summary: summary)?.title == "op-busy")
     }
 
+    @Test func aLaneKeepsChiefTagsForTheReadOnlyTreeProjection() {
+        var summary = Self.summary("optchat-home-1-1", "working")
+        summary["tags"] = [
+            "cmux.chief": "home-1",
+            "cmux.chief.role": "turn",
+            "mux.children": "optchat-chief:home-1",
+            "cmux.chief.participant": "agent-chief-1",
+        ]
+        let lane = AgentActivityLane.of(summary: summary)
+        #expect(lane?.chiefID == "home-1")
+        #expect(lane?.chiefRole == "turn")
+        #expect(lane?.chiefChildren == "optchat-chief:home-1")
+        #expect(lane?.chiefParticipant == "agent-chief-1")
+    }
+
+    @Test func theTreeProjectionResolvesChiefSubagentAndNestedParentLinks() {
+        let chief = AgentLaneStore()
+        let local = AgentLaneStore()
+        let turn = AgentActivityLane(id: "turn-1", name: "optchat-home-1-1", title: "ignored", peer: nil, parent: nil,
+                                     state: .working, since: nil, error: nil, harness: "claude",
+                                     chiefChildren: "optchat-chief:home-1", chiefParticipant: "agent-chief-1",
+                                     chiefID: "home-1", chiefRole: "turn")
+        let subagent = AgentActivityLane(id: "sub-1", name: "optchat-sub-home-1-a1", title: "ignored", peer: nil,
+                                         parent: "optchat-chief:home-1", state: .input, since: nil, error: nil,
+                                         harness: "codex")
+        let child = AgentActivityLane(id: "child-1", name: "worker", title: "ignored", peer: nil, parent: "sub-1",
+                                      state: .idle, since: nil, error: nil, harness: nil)
+        let pathParent = AgentActivityLane(id: "path-parent-1", name: "worker-2", title: "ignored", peer: nil,
+                                           parent: "/Users/private", state: .idle, since: nil, error: nil, harness: nil)
+        let compactor = AgentActivityLane(id: "compact-1", name: "optchat-compact-home-1-slot-0", title: "ignored", peer: nil,
+                                          parent: nil, state: .idle, since: nil, error: nil, harness: "claude",
+                                          chiefID: "home-1", chiefRole: "compactor")
+        chief.lanes = [turn.id: turn, compactor.id: compactor]
+        local.lanes = [subagent.id: subagent, child.id: child, pathParent.id: pathParent]
+
+        let snapshot = AgentLaneStore.agentTreeSnapshot(lanes: local, chiefLanes: chief)
+        #expect(snapshot.chief?.id == "chief:home-1")
+        #expect(snapshot.chief?.state == "working")
+        let sub = snapshot.nodes.first { $0.id == "sub-1" }
+        #expect(sub?.kind == "subagent")
+        #expect(sub?.parentID == "chief:home-1")
+        #expect(snapshot.nodes.first { $0.id == "child-1" }?.parentID == "sub-1")
+        #expect(snapshot.nodes.first { $0.id == "path-parent-1" }?.parentKey == nil)
+        #expect(snapshot.compaction.slots.map(\.id) == ["compact-1"])
+    }
+
     /// Waits up to five seconds for `done`.
     private func until(_ done: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(5)

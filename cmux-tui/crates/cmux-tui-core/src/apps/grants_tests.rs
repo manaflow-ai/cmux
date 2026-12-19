@@ -60,6 +60,21 @@ fn cmux_next_agent_chat_list_admits_only_the_agent_chat_read_grant() {
     }
 }
 
+#[test]
+fn cmux_next_agent_tree_list_admits_only_the_agent_tree_read_grant() {
+    let table = ScopeTable::get();
+    assert_eq!(
+        table.check("agent_tree.list", &json!({}), &grant(&["agent_tree:read"])),
+        Decision::Allow(OpClass::Read),
+    );
+    for scopes in [vec![], vec!["agent:read"], vec!["agent_chat:read"], vec!["workspace:read"]] {
+        assert!(matches!(
+            table.check("agent_tree.list", &json!({}), &grant(&scopes)),
+            Decision::ScopeMissing(_),
+        ));
+    }
+}
+
 /// The App Store chat ops (extensibility-DESIGN.md step 3): `chat.list` reads with
 /// `chat:read`; `chat.mark_read` and `chat.pin` write with `chat:write` and only with a
 /// tap's gesture token.

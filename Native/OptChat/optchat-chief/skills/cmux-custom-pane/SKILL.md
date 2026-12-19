@@ -73,6 +73,7 @@ Then `web/index.html`, `web/app.js` and `web/style.css`. The sample
 | `terminal.screen.read` `{workspace, terminal}` | `terminal:read` | the visible screen |
 | `terminal.input.write` `{workspace, terminal, text}` | `terminal:execute` | sends the text |
 | `agent.list` | `agent:read` | the agents and their states |
+| `agent_tree.list` | `agent_tree:read` | `{chief, nodes, compaction}` with structural IDs, parent links, states, harnesses and active compactor slots |
 | `feed.list` | `feed:read` | the feed |
 | `app.storage.get` / `app.storage.set` `{key, value}` | `storage:local` | the app's own data |
 
@@ -98,6 +99,16 @@ save reloads it:
 ```sh
 cmux app open local/standup-board
 ```
+
+For a Chief or agent map, request `await cmux.call("agent_tree.list", {})` and
+declare `"agent_tree:read": "Read the Chief and agent tree structure."` in
+`scopes` (or `optionalScopes`). The answer is read-only and deliberately
+sanitized. `chief` is the opaque Chief root, `nodes` contains opaque agent,
+turn, subagent and compactor IDs with `parent_id` and `parent_key`, and
+`compaction.slots` lists active compactor sessions. Prompts, transcripts,
+task text, working folders and secrets are never returned. The lane snapshot
+does not claim a configured compactor capacity, so `compaction.active` counts
+only the active rows currently visible to the app.
 
 A local app starts sandboxed with only its read scopes. When the page needs
 an optional scope, the user allows it in the App Store, under Installed.

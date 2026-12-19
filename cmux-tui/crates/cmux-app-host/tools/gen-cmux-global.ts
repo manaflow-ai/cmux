@@ -404,6 +404,9 @@ export function generate(): Record<string, string> {
     // The older name of chat.list for a customize section's thread list: the daemon answers it
     // from the same chat index as chat.list (apps/routing.rs), shaped {chats: [...]}.
     "agent_chat.list": { scope: "agent_chat:read", class: "read" },
+    // The read-only Chief and agent topology projection served by the Mac app.
+    // It contains structural IDs, states and active compactor rows only.
+    "agent_tree.list": { scope: "agent_tree:read", class: "read" },
     // A browser tab's page in the Mac app (PageAppOps in CmuxNextApps): reader-mode text and links,
     // and link hints drawn and followed by the built-in hints' own scripts. Hints and follow need a gesture.
     "page.read": { scope: "page:read", class: "read" },
