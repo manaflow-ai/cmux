@@ -45,43 +45,51 @@ METHOD_SHAPE = re.compile(r'"((?:_acpmux/|session/|acp\.|trigger/)[A-Za-z0-9_./-
 STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 
 
+_STRIP_TOK = re.compile(r'#?"""|#?"|//|/\*')
+
+
 def strip_comments(text: str) -> str:
     """Swift source without // and /* */ comments (string contents kept)."""
-    out = []
+    if "//" not in text and "/*" not in text:
+        return text
+    out: list[str] = []
+    last = 0
     i = 0
     n = len(text)
     while i < n:
-        c = text[i]
-        if text.startswith('"""', i) or text.startswith('#"""', i):
+        match = _STRIP_TOK.search(text, i)
+        if match is None:
+            break
+        tok = match.group(0)
+        pos = match.start()
+        if tok in ('"""', '#"""'):
             # A multiline string: kept whole, so a `//` inside it is not a comment.
-            start = i + (1 if c == "#" else 0)
-            end = text.find('"""', start + 3)
-            end = n if end < 0 else end + 3
-            out.append(text[i:end])
-            i = end
-        elif c == "#" and text.startswith('#"', i):
+            end = text.find('"""', match.end())
+            i = n if end < 0 else end + 3
+        elif tok == '#"':
             # A raw string `#"..."#`: no escapes, so a backslash never ends it early.
-            end = text.find('"#', i + 2)
-            end = n if end < 0 else end + 2
-            out.append(text[i:end])
-            i = end
-        elif c == '"':
-            j = i + 1
+            end = text.find('"#', match.end())
+            i = n if end < 0 else end + 2
+        elif tok == '"':
+            j = pos + 1
             while j < n and text[j] != '"' and text[j] != "\n":
                 j += 2 if text[j] == "\\" else 1
-            out.append(text[i : j + 1])
             i = j + 1
-        elif text.startswith("//", i):
-            while i < n and text[i] != "\n":
-                i += 1
-        elif text.startswith("/*", i):
-            end = text.find("*/", i + 2)
-            chunk = text[i : (end + 2 if end >= 0 else n)]
-            out.append("\n" * chunk.count("\n"))
-            i = end + 2 if end >= 0 else n
+        elif tok == "//":
+            out.append(text[last:pos])
+            nl = text.find("\n", pos + 2)
+            last = i = n if nl < 0 else nl
         else:
-            out.append(c)
-            i += 1
+            out.append(text[last:pos])
+            end = text.find("*/", pos + 2)
+            after = end + 2 if end >= 0 else n
+            nl_count = text.count("\n", pos, after)
+            if nl_count:
+                out.append("\n" * nl_count)
+            last = i = after
+    if last == 0:
+        return text
+    out.append(text[last:])
     return "".join(out)
 
 
@@ -318,7 +326,8 @@ def check(root: Path) -> list[str]:
     methods = set(set_literal(pane, "requests")) | set(set_literal(pane, "notifications"))
     # The first frame of every connection (`static let initialize = "initialize"`).
     methods |= set(re.findall(r'static let initialize\s*=\s*"([^"]+)"', pane))
-    params = known_params(pane)
+    params_with_meta = known_params_with_meta(pane)
+    params = {method: p for method, (p, _) in params_with_meta.items()}
     for method in sorted(methods | set(params)):
         if method not in protocol.methods:
             if method not in used:
@@ -336,12 +345,20 @@ def check(root: Path) -> list[str]:
     if meta_keys is None:
         problems.append(f"{PROTOCOL}: no closed AcpmuxRequestMeta type, so the app's _meta.acpmux keys go unchecked")
     else:
-        for method, (_, keys) in sorted(known_params_with_meta(pane).items()):
+        for method, (_, keys) in sorted(params_with_meta.items()):
             for key in keys:
                 if key not in meta_keys:
                     unknown(f"_meta.acpmux#{key}", f"AcpmuxPaneMethods.knownParams[{method}]")
         for path in sorted((root / PANE).rglob("*.swift")):
-            text = strip_comments(path.read_text(errors="ignore"))
+            raw = path.read_text(errors="ignore")
+            if (
+                "acpmux[" not in raw
+                and "setAcpmuxMeta(" not in raw
+                and "setDecision(" not in raw
+                and "/*" not in raw
+            ):
+                continue
+            text = strip_comments(raw)
             rel = path.relative_to(root)
             for lineno, line in enumerate(text.splitlines(), 1):
                 for pattern in META_WRITES:

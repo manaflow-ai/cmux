@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -187,6 +188,52 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("Client.swift:1: '_acpmux/attachh'", problems[0])
         self.assertFalse([t for t in stripped if "plainMarker" in t], "Plain.swift went through strip_comments")
+
+    def test_strip_comments_handles_strings_and_comments(self):
+        sample = textwrap.dedent('''\
+            let a = "keep // and /* inside */ \"quoted\"" // trailing
+            let b = #"raw // /* \"# // after raw
+            let c = """
+            multiline // not a comment
+            /* also kept */
+            """ /* block
+            across lines */ let d = 1
+            let e = #"""
+            raw multiline // kept
+            """#
+            let f = 2
+        ''')
+        stripped = check.strip_comments(sample)
+        self.assertIn('"keep // and /* inside */ \"quoted\"" ', stripped)
+        self.assertIn('#"raw // /* \"#', stripped)
+        self.assertIn("multiline // not a comment", stripped)
+        self.assertIn("/* also kept */", stripped)
+        self.assertIn("raw multiline // kept", stripped)
+        self.assertNotIn("trailing", stripped)
+        self.assertNotIn("after raw", stripped)
+        self.assertNotIn("across lines", stripped)
+        self.assertEqual(stripped.count("\n"), sample.count("\n"))
+        self.assertEqual(check.strip_comments("let plain = 42\n"), "let plain = 42\n")
+
+    def test_a_pane_file_with_no_meta_write_skips_the_comment_strip(self):
+        root = self.tree()
+        (root / check.PANE / "SneakyPane.swift").write_text('acpmux/* inline */["sneakyKey"] = true\n')
+        (root / check.PANE / "PlainPane.swift").write_text("let panePlainMarker = 1 // no meta write\n")
+        stripped: list[str] = []
+        real = check.strip_comments
+
+        def spy(text: str) -> str:
+            stripped.append(text)
+            return real(text)
+
+        check.strip_comments = spy
+        try:
+            problems = check.check(root)
+        finally:
+            check.strip_comments = real
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("_meta.acpmux#sneakyKey", problems[0])
+        self.assertFalse([t for t in stripped if "panePlainMarker" in t], "PlainPane.swift went through strip_comments")
 
     def test_the_repository_is_green(self):
         self.assertEqual(check.check(ROOT), [])
