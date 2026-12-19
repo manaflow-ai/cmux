@@ -85,23 +85,33 @@ Only This Time / Not Now" panel whenever the Mac had stored Ask or View Only for
 Allow on a View request stored View Only), and the phone waited up to five minutes, then read
 "Nobody answered".
 
-Now a request from a phone this Mac approved is answered at once, with no panel, at the scope it
-asked for, and remembered as the panel's Allow at Full Control (the device hub's Always at Full; a
-View request stays View and stores Full), so Settings > Devices lists it and the person can lower it
-or set None. The device hub admits only devices of this Mac's own account; the phone's hub record
-and its pairing hold different keys, so the Mac joins them by the name the phone gives both.
-cmux-rd-core's `rd_hub_phone_request` (`rd_hub/phone.rs`) decides; the app's approval prompt
-(`MacScreenApprovalPrompt`) asks it before it shows anything.
+Now a request from a phone this Mac approved, with Full access on, is answered at once, with no
+panel: Allow Once (the device hub's Once) at the scope it asked for. Nothing is stored: a stored View
+Only stays View Only, and every request is decided again, so once the person turns Full access off,
+removes the phone or turns Allow iPhone Connections off, its next request asks. cmux-rd-core's
+`rd_hub_phone_request` (`rd_hub/phone.rs`) decides; the app's approval prompt
+(`MacScreenApprovalPrompt`) asks it before it shows anything, and reads the phone's Full access
+fresh for each request (a failed read is unknown, and asks).
+
+How the phone is matched: the device hub admits only devices of this Mac's own account and lists
+each one's platform. The phone's hub record and its pairing here hold different keys (the request's
+`viewerKeyFingerprint` matches nothing the pairing stores), so the Mac joins them by the name the
+phone gives both, compared whole and exactly. The hub list must be `ios`, exactly one of the
+account's hub devices may carry the name, and exactly one phone paired with this Mac may carry it.
+The pairing keeps 64 characters of a name and the hub never shortens one, so a longer name asks.
 
 Still asks, and why:
 
+- **Any doubt about which phone asks**: a name another of the account's hub devices also has, a
+  name two paired phones share, a name the hub's list does not show, or a renamed phone whose hub
+  and pairing names differ.
 - **A phone whose Full access the person turned off**, or whose Full access this Mac could not
-  read, and any paired phone sharing that name with one whose Full access is off: that switch is the
-  person's narrowing.
+  read: that switch is the person's narrowing.
 - **A phone of the account this Mac never paired** (no paired phone of that name), and Allow iPhone
   Connections off: pairing approval is the gate.
-- **A phone whose Mac Screen access the person set to Ask** in Settings > Devices: their explicit
-  choice. None still refuses on the hub, with no panel.
+- **A phone whose Mac Screen access the person set to Ask** in Settings > Devices, or while the
+  hub has not loaded this Mac's stored access (a pending request means Ask or View Only, so unknown
+  reads as Ask): their explicit choice. None still refuses on the hub, with no panel.
 - **Machines** (another Mac, a Linux or Windows desktop): T45 covers the phone, not machines.
 - **cmux Remote hosting with the app quit**: it does not read this Mac's phone pairings, so its banner still asks.
 
@@ -120,18 +130,22 @@ are theirs, as the Mac's Files pane's are.
 
 - **Never fewer of the app's grants.** A folder macOS guards (`acpmux/data/protected-folders.json`)
   opens for the phone when the app holds that folder's own Files & Folders grant (Desktop,
-  Documents, Downloads, removable and network volumes, iCloud Drive) or Full Disk Access. Before,
+  Documents, Downloads; `/Volumes` with both the removable and the network volumes grants, as a
+  file server mounts there too; `/Network` and `/net` with the network one) or Full Disk Access.
+  iCloud Drive, other cloud storage, Pictures, Music, Movies and other apps' data open only with
+  Full Disk Access (macOS grants File Provider storage per provider). Before,
   only Full Disk Access opened one, so a Mac that listed Documents showed it locked on the phone.
   hostd reads the grant with `TCCAccessPreflight`, which never prompts (`folders.rs`, `tcc.rs`); a
   missing symbol or any doubt reads as not granted.
 - **Never a prompt from a phone.** A folder the app may not open without asking is never touched
   for the phone, a tab's folder and a Chat Folder too (before, those two skipped the check, so an
   upload or preview there could raise a prompt on the Mac and hold the phone until someone clicked
-  it). An upload there completes in hostd's private uploads folder instead; a listing or a file
-  says `privacy` with the folder's kind (`locked_kind`) and the grant that would open it
-  (`locked_service`), and the phone names that grant and the Mac.
-- **One place to grant it.** Settings > Mobile > Allow Everything Your iPhone Needs lists each
-  folder grant with its state (read without prompting) and an Allow that asks macOS from the app,
+  it). An upload there completes in hostd's private uploads folder instead. A listing marks such a
+  folder locked with its kind (`locked_kind`) and the grant that would open it (`locked_service`);
+  a refused folder or file says `privacy` with the folder named; the phone names that grant and
+  the Mac.
+- **One place to grant it.** Settings > Mobile > Allow Everything Your iPhone Needs lists the
+  Desktop, Documents, Downloads, removable and network volumes grants with their state (read without prompting) and an Allow that asks macOS from the app,
   at the person's own click.
 - **Every Mac prompt is accounted for.** `cmux-next-ios/verify/mac-prompts.json` lists every panel,
   approval and confirmation in the Mac app's sources and how a phone gets past it;

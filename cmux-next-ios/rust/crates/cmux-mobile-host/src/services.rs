@@ -226,14 +226,11 @@ pub async fn refuse(incoming: IncomingChannel, code: &'static str, reason: &str)
 pub struct Refusal {
     pub code: &'static str,
     pub reason: String,
-    /// A `privacy` refusal's folder: its `kind` and the TCC `service` that opens it, for the
-    /// phone to render (`folders::tcc`).
-    pub lock: Option<crate::folders::tcc::Lock>,
 }
 
 impl Refusal {
     pub(crate) fn new(code: &'static str, reason: impl Into<String>) -> Self {
-        Self { code, reason: reason.into(), lock: None }
+        Self { code, reason: reason.into() }
     }
 }
 
@@ -2091,6 +2088,17 @@ pub(crate) async fn file_target(
     Ok((resolved, roots, scoped))
 }
 
+/// A phone's `file` target when this Mac's home folder is unknown (no `folders::Scope`): only a
+/// file inside the Chat Folders, as a phone read before the protected-folder check; nothing else
+/// opens (without a home folder no tab folder is shared either, [`shared_file_roots`]).
+pub(crate) fn unscoped_phone_target(
+    config: &ServiceConfig,
+    requested: &str,
+) -> Result<(PathBuf, Vec<PathBuf>, bool), Refusal> {
+    let resolved = confine(&config.file_roots, Path::new(requested))?;
+    Ok((resolved, config.file_roots.clone(), false))
+}
+
 /// `CMUX_MOBILE_FILE_ROOTS` (the Chat Folders) and the shareable workspace folders. Without a
 /// home folder that resolves, no workspace folder is shared (one might be home).
 pub fn shared_file_roots(file_roots: &[PathBuf], folders: Vec<PathBuf>, home: &Path) -> Vec<PathBuf> {
@@ -2111,8 +2119,9 @@ pub fn shared_file_roots(file_roots: &[PathBuf], folders: Vec<PathBuf>, home: &P
 /// `phone` never opens a file inside a folder macOS guards that the app may not open without
 /// asking (no Full Disk Access, no grant of its own), whatever shares it: that is `privacy`
 /// (`folders::phone_may_open`), so a phone never waits on a prompt on the Mac. A machine peer
-/// keeps its rules. `file-preview` prepends metadata from the same open descriptor before
-/// streaming those bytes.
+/// keeps its rules. With no home folder (no folder scope) a phone reads the Chat Folders only, as
+/// before ([`unscoped_phone_target`]). `file-preview` prepends metadata from the same open
+/// descriptor before streaming those bytes.
 async fn file(
     config: &ServiceConfig,
     args: &Value,
@@ -2125,9 +2134,13 @@ async fn file(
         .get("path")
         .and_then(Value::as_str)
         .ok_or_else(|| Refusal::new("bad_request", "missing path"))?;
-    let phone_scope = if phone { Some(crate::folders::Scope::current()?) } else { None };
-    let (resolved, roots, scoped) =
-        file_target(config, requested, phone_scope.as_ref(), whole_mac, daemon_folders(config)).await?;
+    // No home folder (the scope is unavailable): the Chat Folders only, below.
+    let phone_scope = if phone { crate::folders::Scope::current_async().await.ok() } else { None };
+    let (resolved, roots, scoped) = if phone && phone_scope.is_none() {
+        unscoped_phone_target(config, requested)?
+    } else {
+        file_target(config, requested, phone_scope.as_ref(), whole_mac, daemon_folders(config)).await?
+    };
     // Non-blocking, so a FIFO inside a root cannot hold the open; the checks below
     // refuse anything that is not a regular file.
     let file = tokio::fs::OpenOptions::new()
@@ -2530,7 +2543,7 @@ mod tests {
                 .await
                 .expect_err("privacy");
             assert_eq!(refused.code, "privacy");
-            assert_eq!(refused.lock.map(|lock| lock.kind), Some("documents"));
+            assert!(refused.reason.contains("Documents"), "{}", refused.reason);
             let (resolved, _, _) =
                 file_target(&config, requested, Some(&scope(true)), whole_mac, tabs()).await.unwrap();
             assert_eq!(resolved, file);
@@ -2541,7 +2554,16 @@ mod tests {
             file_target(&tab_only, requested, Some(&scope(false)), false, tabs()).await.expect_err("privacy");
         assert_eq!(refused.code, "privacy");
         let (resolved, _, scoped) = file_target(&config, requested, None, false, tabs()).await.unwrap();
-        assert_eq!((resolved, scoped), (file, false));
+        assert_eq!((resolved, scoped), (file.clone(), false));
+        // No home folder (no scope): a Chat Folder's file still reads, nothing else opens.
+        let (resolved, roots, scoped) = unscoped_phone_target(&config, requested).unwrap();
+        assert_eq!((resolved, roots, scoped), (file, vec![project.clone()], false));
+        let outside = home.join("elsewhere.txt");
+        std::fs::write(&outside, b"x").unwrap();
+        assert_eq!(
+            unscoped_phone_target(&config, outside.to_str().unwrap()).expect_err("outside").code,
+            "forbidden"
+        );
     }
 
     /// The daemon down: only the Chat Folders are shared and no Mac page loads.

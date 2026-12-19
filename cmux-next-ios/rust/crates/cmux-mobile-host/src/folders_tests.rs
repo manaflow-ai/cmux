@@ -376,20 +376,56 @@ fn a_folders_own_grant_opens_exactly_that_kind() {
     assert_eq!(entry(&listing, "Desktop").locked, Some("privacy"));
     assert_eq!(listing.grants.get("documents"), Some(&true));
     assert_eq!(listing.grants.get("desktop"), Some(&false));
-    // A File Provider grant opens iCloud Drive and cloud storage, nothing else.
+    // A File Provider grant is per provider domain, which a preflight cannot name: it opens
+    // nothing, and iCloud Drive and cloud storage wait for Full Disk Access.
     let file_provider =
         Scope::probe(scope.home.clone(), false, |service| service == "kTCCServiceFileProviderDomain");
-    assert_eq!(file_provider.closed(&home.join("Library/Mobile Documents/x")), None);
-    assert_eq!(file_provider.closed(&home.join("Library/CloudStorage/Drive")), None);
-    assert_eq!(file_provider.closed(&home.join("Documents")), Some(Closed::Privacy("documents")));
-    // Pictures, Music, Movies and app data have no grant of their own: Full Disk Access only.
+    assert!(file_provider.granted.is_empty());
+    assert!(file_provider.grants().values().all(|open| !*open));
+    // Pictures, Music, Movies, app data, iCloud Drive and cloud storage have no grant of their
+    // own: Full Disk Access only.
     let everything = Scope::probe(scope.home.clone(), false, |_| true);
     assert_eq!(everything.closed(&home.join("Pictures")), Some(Closed::Privacy("pictures")));
     assert_eq!(everything.closed(&home.join("Library/Mail")), Some(Closed::Privacy("appData")));
+    assert_eq!(
+        everything.closed(&home.join("Library/Mobile Documents/x")),
+        Some(Closed::Privacy("iCloudDrive"))
+    );
+    assert_eq!(
+        everything.closed(&home.join("Library/CloudStorage/Drive")),
+        Some(Closed::Privacy("cloudStorage"))
+    );
+    assert_eq!(everything.closed(Path::new("/Volumes/NAS")), None);
     assert_eq!(everything.closed(&home.join("Desktop")), None);
     let full_disk = Scope::probe(scope.home, true, |_| false);
     assert_eq!(full_disk.closed(&home.join("Pictures")), None);
     assert!(full_disk.grants().values().all(|open| *open));
+}
+
+/// `/Volumes` holds network shares too (`/Volumes/NAS`): the removable grant alone would let a
+/// phone list one and macOS would ask for Network Volumes. It opens only with both grants;
+/// `/Network` and `/net` with the network grant.
+#[test]
+fn volumes_open_only_with_removable_and_network_grants() {
+    let (_dir, scope) = home();
+    let with = |held: &'static [&'static str]| {
+        Scope::probe(scope.home.clone(), false, move |service| held.contains(&service))
+    };
+    let removable = with(&["kTCCServiceSystemPolicyRemovableVolumes"]);
+    assert_eq!(removable.closed(Path::new("/Volumes/NAS")), Some(Closed::Privacy("volumes")));
+    assert_eq!(removable.grants().get("volumes"), Some(&false));
+    assert_eq!(removable.closed(Path::new("/Network/Servers")), Some(Closed::Privacy("network")));
+    let network = with(&["kTCCServiceSystemPolicyNetworkVolumes"]);
+    assert_eq!(network.closed(Path::new("/Volumes/USB")), Some(Closed::Privacy("volumes")));
+    assert_eq!(network.closed(Path::new("/Network/Servers")), None);
+    assert_eq!(network.closed(Path::new("/net/host")), None);
+    let both = with(&["kTCCServiceSystemPolicyRemovableVolumes", "kTCCServiceSystemPolicyNetworkVolumes"]);
+    assert_eq!(both.closed(Path::new("/Volumes/NAS")), None);
+    assert_eq!(both.grants().get("volumes"), Some(&true));
+    assert_eq!(both.grants().get("network"), Some(&true));
+    // A locked `/Volumes` names the removable grant, its message both.
+    assert_eq!(Closed::Privacy("volumes").lock().service, Some("kTCCServiceSystemPolicyRemovableVolumes"));
+    assert!(Closed::Privacy("volumes").refusal().reason.contains("removable and network volumes"));
 }
 
 /// The phone renders a lock with the kind and the exact grant that opens it.
@@ -408,7 +444,6 @@ fn a_locked_folder_names_its_kind_and_grant() {
     assert!(code_entry.get("locked_kind").is_none());
     let refused = list(&scope, "~/Documents", false).expect_err("locked");
     assert_eq!(refused.code, "privacy");
-    assert_eq!(refused.lock, Some(tcc::Lock::of("documents")));
     assert!(refused.reason.contains("allow cmux to access Documents"), "{}", refused.reason);
     let (_state, grants) = record();
     let status = ask(&grants, &scope, true, Some(KEY), json!({"op": "status"})).unwrap();
@@ -424,7 +459,7 @@ fn a_phone_file_in_a_protected_tab_folder_waits_for_its_grant_not_a_prompt() {
     let file = format!("{}/Documents/taxes/2026.pdf", scope.home.display());
     let refused = phone_may_open(&scope, &file).expect_err("privacy");
     assert_eq!(refused.code, "privacy");
-    assert_eq!(refused.lock.map(|lock| lock.kind), Some("documents"));
+    assert!(refused.reason.contains("macOS protects Documents"), "{}", refused.reason);
     let granted = Scope::probe(scope.home.clone(), false, |service| {
         service == "kTCCServiceSystemPolicyDocumentsFolder"
     });

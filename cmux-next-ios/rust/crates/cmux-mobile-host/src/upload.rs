@@ -37,16 +37,17 @@ pub(crate) async fn upload_folder(
     cwd: Option<&str>,
     machine: bool,
 ) -> Result<PathBuf, Refusal> {
-    upload_folder_in(config, peer, cwd, machine, crate::folders::Scope::current).await
+    upload_folder_in(config, peer, cwd, machine, crate::folders::Scope::current_async()).await
 }
 
-/// [`upload_folder`] with the phone's folder scope from `scope` (this Mac's, or a test's).
+/// [`upload_folder`] with the phone's folder scope from `scope` (this Mac's, or a test's),
+/// awaited only for a phone's `cwd`.
 pub(crate) async fn upload_folder_in(
     config: &ServiceConfig,
     peer: &Peer,
     cwd: Option<&str>,
     machine: bool,
-    scope: impl FnOnce() -> Result<crate::folders::Scope, Refusal>,
+    scope: impl std::future::Future<Output = Result<crate::folders::Scope, Refusal>>,
 ) -> Result<PathBuf, Refusal> {
     let session: String =
         peer.session_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(36).collect();
@@ -74,7 +75,7 @@ pub(crate) async fn upload_folder_in(
         }
         canonical
     } else {
-        let scope = scope()?;
+        let scope = scope.await?;
         // A phone's cwd inside a protected folder that does not open, or whose `.cmux` links into
         // one: the private folder instead, the cwd untouched.
         match phone_upload_folder(&scope, cwd)? {
@@ -317,12 +318,14 @@ mod tests {
         // The tab folder is a Chat Folder too: still never touched.
         let config = config(dir.path(), vec![project.clone()]);
         let cwd = project.to_str().unwrap();
-        let folder =
-            upload_folder_in(&config, &peer(), Some(cwd), false, || Ok(scope(&home, false))).await.unwrap();
+        let folder = upload_folder_in(&config, &peer(), Some(cwd), false, async { Ok(scope(&home, false)) })
+            .await
+            .unwrap();
         assert_eq!(folder, dir.path().join("uploads/s-1"));
         assert!(!project.join(".cmux").exists(), "the protected tab folder was touched");
-        let granted =
-            upload_folder_in(&config, &peer(), Some(cwd), false, || Ok(scope(&home, true))).await.unwrap();
+        let granted = upload_folder_in(&config, &peer(), Some(cwd), false, async { Ok(scope(&home, true)) })
+            .await
+            .unwrap();
         assert_eq!(granted, project.join(".cmux/attachments/phone-s-1"));
         assert!(granted.is_dir());
     }
@@ -334,9 +337,10 @@ mod tests {
         let config = config(dir.path(), Vec::new());
         std::os::unix::fs::symlink(&project, home.join("code/.cmux")).unwrap();
         let cwd = home.join("code");
-        let folder = upload_folder_in(&config, &peer(), cwd.to_str(), false, || Ok(scope(&home, false)))
-            .await
-            .unwrap();
+        let folder =
+            upload_folder_in(&config, &peer(), cwd.to_str(), false, async { Ok(scope(&home, false)) })
+                .await
+                .unwrap();
         assert_eq!(folder, dir.path().join("uploads/s-1"));
         assert!(!project.join("attachments").exists());
     }
@@ -346,9 +350,10 @@ mod tests {
     async fn a_machine_upload_keeps_its_rules() {
         let (dir, home, project) = home();
         let config = config(dir.path(), vec![project.clone()]);
-        let folder = upload_folder_in(&config, &peer(), project.to_str(), true, || Ok(scope(&home, false)))
-            .await
-            .unwrap();
+        let folder =
+            upload_folder_in(&config, &peer(), project.to_str(), true, async { Ok(scope(&home, false)) })
+                .await
+                .unwrap();
         assert_eq!(folder, project.join(".cmux/attachments/phone-s-1"));
     }
 }

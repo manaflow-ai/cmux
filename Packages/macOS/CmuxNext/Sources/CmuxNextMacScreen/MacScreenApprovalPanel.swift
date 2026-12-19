@@ -28,9 +28,9 @@ public final class MacScreenApprovalPrompt {
     /// Requests answered or expired here, which the hub may still list for a moment.
     @ObservationIgnored private var settled: Set<String> = []
     /// SECURITY: the phones this Mac paired, each with its Full access switch (the app reads them fresh for each
-    /// request). A request from one of them with Full access on is allowed at once and never shows
-    /// (``MacScreenApprovedPhone``, cmux-next-ios SECURITY.md "Screen Sharing from an approved phone"). Nil: every
-    /// request shows.
+    /// request). A request from one of them with Full access on is allowed once at the scope it asked, stores nothing,
+    /// and never shows (``MacScreenApprovedPhone``, cmux-next-ios SECURITY.md "Screen Sharing from an approved phone").
+    /// Nil: every request shows.
     @ObservationIgnored public var pairedPhones: (@MainActor () async -> [MacScreenApprovedPhone])?
     /// Requests the approved-phone check passed to the person (the only ones the panel shows).
     @ObservationIgnored private var asked: Set<String> = []
@@ -141,7 +141,7 @@ public final class MacScreenApprovalPrompt {
         Task { [weak self] in
             let viewer = await viewerOnHub(hub, request)
             let answer = MacScreenApprovedPhone.answer(request, viewerPlatform: viewer.platform, stored: viewer.stored,
-                                                       phones: await pairedPhones())
+                                                       hubNamesakes: viewer.namesakes, phones: await pairedPhones())
             var allowed = false
             if let answer { allowed = await allowAtOnce(hub, request, answer) }
             guard let self else { return }
@@ -155,17 +155,17 @@ public final class MacScreenApprovalPrompt {
         }
     }
 
-    /// The viewer's platform on the hub (nil when unlisted) and the access this Mac stored for it (nil: none);
-    /// tests replace it.
-    @ObservationIgnored var viewerOnHub: @MainActor (DeviceHub, SessionRequest) async -> (platform: DevicePlatform?, stored: DeviceScope?) = { hub, request in
+    /// The viewer's platform on the hub (nil when unlisted), the access this Mac stored for it (nil: no row; Ask
+    /// while this Mac's permissions are not loaded, since a pending request means Ask or View), and how many of the
+    /// account's hub devices carry the viewer's name. Tests replace it.
+    @ObservationIgnored var viewerOnHub: @MainActor (DeviceHub, SessionRequest) async -> MacScreenApprovedPhone.Viewer = { hub, request in
         // A phone that registered moments ago may not be listed yet: read the devices once.
         if !hub.devices.contains(where: { $0.id == request.viewerId }) { await hub.refreshDevices() }
-        return (hub.devices.first { $0.id == request.viewerId }?.platform,
-                hub.permissions[hub.identity.id]?.first { $0.viewerId == request.viewerId }?.scope)
+        return MacScreenApprovedPhone.viewer(request, devices: hub.devices, permissions: hub.permissions[hub.identity.id])
     }
 
-    /// Tells the hub an approved phone's answer (the panel's Allow at Full Control); true when answered or the
-    /// request is already over, false to ask the person instead. Tests replace it.
+    /// Tells the hub an approved phone's answer (Allow Once at the scope asked, nothing stored); true when answered
+    /// or the request is already over, false to ask the person instead. Tests replace it.
     @ObservationIgnored var allowAtOnce: @MainActor (DeviceHub, SessionRequest, MacScreenApprovedPhone.Answer) async -> Bool = { hub, request, answer in
         do {
             try await hub.decide(request, decision: answer.decision, scope: answer.scope)
@@ -173,10 +173,6 @@ public final class MacScreenApprovalPrompt {
             return true
         } catch {
             return false
-        }
-        // Allow at Full Control on a View request: the session stays View, the stored access becomes Full.
-        if let thenPermission = answer.thenPermission {
-            try? await hub.setPermission(host: hub.identity.id, viewer: request.viewerId, scope: thenPermission)
         }
         return true
     }

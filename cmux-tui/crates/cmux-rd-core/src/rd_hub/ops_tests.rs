@@ -121,14 +121,22 @@ fn the_stateless_rules_answer() {
     let phone = m
         .call(
             "rd_hub_phone_request",
-            json!({"requested": "view", "viewer_name": "iPhone", "viewer_platform": "ios", "stored": "view",
-                   "phones": [{"name": "iPhone", "full_access": true}]}),
+            json!({"requested": "full", "viewer_name": "iPhone", "viewer_platform": "ios", "stored": "view",
+                   "hub_namesakes": 1, "phones": [{"name": "iPhone", "full_access": true}]}),
         )
         .unwrap();
     assert_eq!(
         phone,
-        json!({"why": "approved_phone", "answer": {"decision": "always", "scope": "view", "then_permission": "full"}})
+        json!({"why": "approved_phone", "answer": {"decision": "once", "scope": "full", "then_permission": null}})
     );
+    let shared = m
+        .call(
+            "rd_hub_phone_request",
+            json!({"requested": "full", "viewer_name": "iPhone", "viewer_platform": "ios",
+                   "phones": [{"name": "iPhone", "full_access": true}]}),
+        )
+        .unwrap();
+    assert_eq!(shared, json!({"why": "name_shared", "answer": null}));
     let machine = m
         .call(
             "rd_hub_phone_request",

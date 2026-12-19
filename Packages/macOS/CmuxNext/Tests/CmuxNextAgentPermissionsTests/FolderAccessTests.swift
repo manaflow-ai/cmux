@@ -6,9 +6,8 @@ import Testing
 /// checklist's rows and Allow.
 @MainActor @Suite struct FolderAccessTests {
     @Test func thePhoneNeedsTheFilesAndFoldersGrantsInOrder() {
-        #expect(PermissionKind.phoneAccess == [.desktopFolder, .documentsFolder, .downloadsFolder, .iCloudDrive, .removableVolumes,
-                                               .networkVolumes])
-        #expect(PermissionKind.phoneAccess.map(\.rawValue) == ["desktop_folder", "documents_folder", "downloads_folder", "icloud_drive",
+        #expect(PermissionKind.phoneAccess == [.desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes])
+        #expect(PermissionKind.phoneAccess.map(\.rawValue) == ["desktop_folder", "documents_folder", "downloads_folder",
                                                                "removable_volumes", "network_volumes"])
         for kind in PermissionKind.phoneAccess {
             #expect(PermissionKind(rawValue: kind.rawValue) == kind)

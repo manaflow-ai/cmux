@@ -9,9 +9,14 @@
 //! process, attributed to its responsible process, and never prompts: 0 granted, 1 denied, 2 not
 //! decided yet. Anything but 0, a missing framework or symbol, or another OS is "not granted": the
 //! folder stays locked, and a phone never raises a prompt on the Mac.
+//!
+//! `/Volumes` holds removable and network volumes alike (a share mounts at `/Volumes/NAS`), so
+//! the `volumes` kind opens only with both grants; its lock names the removable one. iCloud Drive
+//! and cloud storage are File Provider domains, granted per provider: a preflight names no domain
+//! and proves nothing, so only Full Disk Access opens them.
 
 /// One folder macOS guards, as a phone renders it: the protected-folder list's `kind` and the
-/// TCC service whose grant opens it (`None`: only Full Disk Access does).
+/// TCC service whose grant opens it ([`service`]; `None`: only Full Disk Access does).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct Lock {
     pub kind: &'static str,
@@ -28,9 +33,10 @@ impl Lock {
     /// What the person reads: what macOS protects and the exact grant that opens it.
     pub fn message(self) -> String {
         let name = folder_name(self.kind);
+        let grant = if self.kind == "volumes" { "removable and network volumes" } else { name };
         match self.service {
             Some(_) => format!(
-                "macOS protects {name}; allow cmux to access {name} on this Mac \
+                "macOS protects {name}; allow cmux to access {grant} on this Mac \
                  (System Settings > Privacy & Security > Files & Folders) to see it"
             ),
             None => format!(
@@ -41,18 +47,28 @@ impl Lock {
     }
 }
 
-/// The TCC service whose grant opens a protected folder of `kind`; `None` for the kinds only
-/// Full Disk Access opens (Pictures, Music, Movies, other apps' data, an unknown kind).
-pub fn service(kind: &str) -> Option<&'static str> {
+const REMOVABLE_VOLUMES: &str = "kTCCServiceSystemPolicyRemovableVolumes";
+const NETWORK_VOLUMES: &str = "kTCCServiceSystemPolicyNetworkVolumes";
+
+/// Every TCC service whose grant a protected folder of `kind` needs to open without a prompt;
+/// empty for the kinds only Full Disk Access opens (Pictures, Music, Movies, other apps' data,
+/// iCloud Drive and cloud storage, an unknown kind). `/Volumes` (`volumes`) needs removable and
+/// network volumes both: a network share mounts there too.
+pub fn services(kind: &str) -> &'static [&'static str] {
     match kind {
-        "desktop" => Some("kTCCServiceSystemPolicyDesktopFolder"),
-        "documents" => Some("kTCCServiceSystemPolicyDocumentsFolder"),
-        "downloads" => Some("kTCCServiceSystemPolicyDownloadsFolder"),
-        "volumes" => Some("kTCCServiceSystemPolicyRemovableVolumes"),
-        "network" => Some("kTCCServiceSystemPolicyNetworkVolumes"),
-        "iCloudDrive" | "cloudStorage" => Some("kTCCServiceFileProviderDomain"),
-        _ => None,
+        "desktop" => &["kTCCServiceSystemPolicyDesktopFolder"],
+        "documents" => &["kTCCServiceSystemPolicyDocumentsFolder"],
+        "downloads" => &["kTCCServiceSystemPolicyDownloadsFolder"],
+        "volumes" => &[REMOVABLE_VOLUMES, NETWORK_VOLUMES],
+        "network" => &[NETWORK_VOLUMES],
+        _ => &[],
     }
+}
+
+/// The TCC service a phone names for a locked folder of `kind` (the first of [`services`]: the
+/// removable one for `volumes`); `None` when only Full Disk Access opens it.
+pub fn service(kind: &str) -> Option<&'static str> {
+    services(kind).first().copied()
 }
 
 /// The name people read for a protected folder of `kind`.
@@ -166,11 +182,13 @@ mod tests {
         assert_eq!(service("documents"), Some("kTCCServiceSystemPolicyDocumentsFolder"));
         assert_eq!(service("downloads"), Some("kTCCServiceSystemPolicyDownloadsFolder"));
         assert_eq!(service("volumes"), Some("kTCCServiceSystemPolicyRemovableVolumes"));
+        assert_eq!(services("volumes"), [REMOVABLE_VOLUMES, NETWORK_VOLUMES]);
         assert_eq!(service("network"), Some("kTCCServiceSystemPolicyNetworkVolumes"));
-        assert_eq!(service("iCloudDrive"), Some("kTCCServiceFileProviderDomain"));
-        assert_eq!(service("cloudStorage"), Some("kTCCServiceFileProviderDomain"));
-        for full_disk_only in ["pictures", "music", "movies", "appData", "unknown"] {
+        for full_disk_only in
+            ["pictures", "music", "movies", "appData", "iCloudDrive", "cloudStorage", "unknown"]
+        {
             assert_eq!(service(full_disk_only), None, "{full_disk_only}");
+            assert!(services(full_disk_only).is_empty(), "{full_disk_only}");
         }
     }
 
@@ -184,6 +202,8 @@ mod tests {
         assert!(documents.contains("Files & Folders"));
         let pictures = Lock::of("pictures").message();
         assert!(pictures.contains("Full Disk Access"), "{pictures}");
+        let volumes = Lock::of("volumes").message();
+        assert!(volumes.contains("allow cmux to access removable and network volumes"), "{volumes}");
         assert_eq!(
             serde_json::to_value(Lock::of("documents")).unwrap(),
             serde_json::json!({"kind": "documents", "service": "kTCCServiceSystemPolicyDocumentsFolder"})

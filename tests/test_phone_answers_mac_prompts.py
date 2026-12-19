@@ -2,7 +2,8 @@
 """No phone action waits for a click on the Mac: every Mac prompt says how the phone gets past it.
 
 test-category: guard why=a Mac-side panel, approval or confirmation that a phone action raises leaves the phone waiting
-for someone at the Mac (Screen Sharing's Allow, a hidden macOS folder prompt from hostd, a share-link consent)
+for someone at the Mac (Screen Sharing's Allow, a share-link consent). macOS's own folder prompts from hostd are covered
+by cmux-mobile-host's folder and upload tests, not here: this reads the Mac app's Swift.
 
 Aziz (owner of the iPhone app), 2026-12-19: "the iOS app should have the same full access the Mac app has with regard
 to everything": no phone action ever waits for someone to click a permission or approval on the Mac.

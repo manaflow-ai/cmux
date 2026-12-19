@@ -29,9 +29,11 @@
 //!   and network volumes) opens for a phone exactly when it opens for the app without asking:
 //!   the app holds Full Disk Access (checked as the app's Agent permissions page does: the TCC
 //!   database opens only with it) or that folder's own grant (Files & Folders: Desktop,
-//!   Documents, Downloads, removable and network volumes, File Provider; asked with
-//!   `TCCAccessPreflight`, which never prompts, [`tcc`]). Pictures, Music, Movies and other apps'
-//!   data have no grant of their own here and wait for Full Disk Access. Any other protected
+//!   Documents, Downloads, network volumes, and `/Volumes` with removable and network volumes
+//!   both, as a share mounts there too; asked with `TCCAccessPreflight`, which never prompts,
+//!   [`tcc`]). Pictures, Music, Movies, other apps' data, iCloud Drive and cloud storage (File
+//!   Provider grants are per provider, which a preflight cannot name) wait for Full Disk Access.
+//!   A `privacy` refusal's message names the folder and the grant. Any other protected
 //!   folder lists as locked (`privacy`, with its `locked_kind` and `locked_service`) and is never
 //!   touched, whatever shares it (a tab's or Chat Folder too): every path is checked a component
 //!   at a time before hostd looks at it, and a stat of the protected folder itself raises no
@@ -323,12 +325,10 @@ pub enum Closed {
 }
 
 impl Closed {
-    /// The `privacy` refusal: the message names the folder and the exact grant, and the refusal
-    /// carries its kind and TCC service.
+    /// The `privacy` refusal: the message names the folder and the exact grant (the phone knows
+    /// the path it asked for).
     pub fn refusal(self) -> Refusal {
-        let Closed::Privacy(kind) = self;
-        let lock = tcc::Lock::of(kind);
-        Refusal { lock: Some(lock), ..Refusal::new("privacy", lock.message()) }
+        Refusal::new("privacy", self.lock().message())
     }
 
     fn word(self) -> &'static str {
@@ -412,7 +412,8 @@ pub fn protected_kinds() -> Vec<&'static str> {
 pub struct Scope {
     pub home: PathBuf,
     pub full_disk: bool,
-    /// The protected kinds (`documents`, ...) whose own grant the app holds ([`tcc::service`]).
+    /// The protected kinds (`documents`, ...) whose own grants the app holds, every one of
+    /// [`tcc::services`].
     pub granted: std::collections::BTreeSet<&'static str>,
 }
 
@@ -423,11 +424,18 @@ fn probe_full_disk(home: &Path) -> bool {
 }
 
 impl Scope {
-    /// The scope of `home`, each protected kind's grant asked of `granted` (its TCC service):
-    /// [`tcc::granted`] on this Mac, a fake in tests.
+    /// The scope of `home`, each TCC service asked of `granted` once: [`tcc::granted`] on this
+    /// Mac, a fake in tests. A kind is granted when it has services and holds all of them.
     pub fn probe(home: PathBuf, full_disk: bool, granted: impl Fn(&'static str) -> bool) -> Scope {
-        let granted =
-            protected_kinds().into_iter().filter(|kind| tcc::service(kind).is_some_and(&granted)).collect();
+        let mut asked = std::collections::BTreeMap::<&'static str, bool>::new();
+        let mut holds = |service: &'static str| *asked.entry(service).or_insert_with(|| granted(service));
+        let granted = protected_kinds()
+            .into_iter()
+            .filter(|kind| {
+                let services = tcc::services(kind);
+                !services.is_empty() && services.iter().all(|service| holds(service))
+            })
+            .collect();
         Scope { home, full_disk, granted }
     }
 
@@ -442,7 +450,16 @@ impl Scope {
         protected_kinds().into_iter().map(|kind| (kind, self.opens(kind))).collect()
     }
 
+    /// [`Scope::current`] on the blocking pool: its probes (TCC, the TCC database) block, so an
+    /// async caller never runs them on a runtime worker.
+    pub async fn current_async() -> Result<Scope, Refusal> {
+        tokio::task::spawn_blocking(Scope::current)
+            .await
+            .map_err(|_| Refusal::new("unavailable", "the folder check stopped"))?
+    }
+
     /// This Mac's scope, the Full Disk Access and per-folder grant probes cached for 30 s.
+    /// Blocking: async callers use [`Scope::current_async`].
     pub fn current() -> Result<Scope, Refusal> {
         static CACHE: Mutex<Option<(Instant, Scope)>> = Mutex::new(None);
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());

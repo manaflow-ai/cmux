@@ -99,7 +99,7 @@ public enum MacPrivacyAccess: Equatable, Sendable {
     /// folders macOS asks about by name (hostd `tcc.rs`), else Full Disk Access.
     public static func access(kind: String) -> MacPrivacyAccess {
         switch kind {
-        case "desktop", "documents", "downloads", "volumes", "network", "iCloudDrive", "cloudStorage": .filesAndFolders(kind: kind)
+        case "desktop", "documents", "downloads", "volumes", "network": .filesAndFolders(kind: kind)
         default: .fullDisk
         }
     }

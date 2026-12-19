@@ -34,9 +34,10 @@ public nonisolated enum PermissionKind: String, Sendable, CaseIterable, Codable 
 
     /// The Files & Folders grants an iPhone needs to browse, preview and upload to this Mac's
     /// folders (its folder browser runs in the app's child, so the app's own grants count), in
-    /// the order Settings > Mobile lists them.
+    /// the order Settings > Mobile lists them. iCloud Drive is not listed: macOS grants File
+    /// Provider storage per provider, and hostd opens it for a phone only with Full Disk Access.
     public static let phoneAccess: [PermissionKind] = [
-        .desktopFolder, .documentsFolder, .downloadsFolder, .iCloudDrive, .removableVolumes, .networkVolumes,
+        .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes,
     ]
 
     /// Whether this is a Files & Folders grant (macOS asks once when cmux first opens the folder).

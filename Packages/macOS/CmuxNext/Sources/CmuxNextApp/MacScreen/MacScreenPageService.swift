@@ -184,15 +184,18 @@ extension AppServices {
             host?.consentChanged { consent?.macScreenPermits($0) ?? false }
         }
         pages.deviceSetup.runner = MacScreenDeviceSetup.runner(daemon: services.daemon)
-        // SECURITY: a phone this Mac approved, with Full access on, sees and controls it with no prompt (cmux-next-ios
-        // SECURITY.md, "Screen Sharing from an approved phone"); its Full access is read fresh for each request.
+        // SECURITY: a phone this Mac approved, with Full access on, sees and controls it with no prompt, once per
+        // request (cmux-next-ios SECURITY.md, "Screen Sharing from an approved phone"). Its Full access is read fresh
+        // for each request; a failed read leaves it unknown (nil), which asks.
         pages.approval.pairedPhones = { [weak services] in
             guard let services else { return [] }
             let phones = services.iphone.approvedPhones
             guard !phones.isEmpty else { return [] }
-            let directory = services.devices
-            _ = await directory.readDevices()
-            return phones.map { MacScreenApprovedPhone(name: $0.name, fullAccess: directory.phoneFullAccess($0.id)) }
+            let listing = await services.devices.readDevicesNow()
+            return phones.map { phone in
+                MacScreenApprovedPhone(name: phone.name,
+                                       fullAccess: listing.flatMap { DeviceDirectory.phoneFullAccess(phone.id, in: $0) })
+            }
         }
         return pages
     }
