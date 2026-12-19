@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxNextActions
+import CmuxNextDesign
 public import CmuxNextSidebar
 
 extension ActionRegistry {
@@ -27,7 +28,11 @@ extension ActionRegistry {
                 menu.addItem(.separator())
                 item.title = SidebarGroup.named("")
             }
-            if icons { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+            if icons {
+                item.image = NSImage.menuSymbol(symbol)?.fittedToMenuIconBox()
+                // Keep the connection type visible even when macOS hides menu images.
+                if #available(macOS 14.4, *), id == "remote.newGroup" { item.subtitle = "SSH" }
+            }
             menu.addItem(item)
         }
         return menu

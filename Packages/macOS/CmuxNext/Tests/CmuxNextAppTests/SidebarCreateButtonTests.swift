@@ -104,6 +104,10 @@ import Testing
         #expect(full.items.map(\.keyEquivalent) == before.items.map(\.keyEquivalent))
         #expect(before.items.allSatisfy { $0.image == nil })
         #expect(full.items.filter { !$0.isSeparatorItem }.allSatisfy { $0.image != nil })
+        if #available(macOS 14.4, *) {
+            #expect(full.items.last?.subtitle == "SSH")
+            #expect(before.items.last?.subtitle != "SSH")
+        }
         let rows = before.items.map { ActionRegistry.menuRun(of: $0)?.id.rawValue }
         #expect(rows == ["newTab", "newWindow", "space.new", nil, "newWorkspaceGroup", "remote.newGroup"])
         try #require(before.items.count == 6)
