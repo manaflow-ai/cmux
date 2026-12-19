@@ -24,7 +24,7 @@ extension PinCommands {
         if let ref = refs.ref(forWorkspace: workspace.id), context.services.windows.controllers.contains(where: { $0.sidebar.model.layout.isPinned(ref) }) { return true }
         // The sidebar document (pinning-DESIGN.md); a workspace it does not place yet: the daemon flag `setWorkspacePinned` sets.
         if let store = doc.store, store.isActive {
-            return doc.item(workspace: workspace.id).map { store.records.isPinned(item: $0) } ?? workspace.pinned
+            return doc.item(workspace: workspace.id).map { store.showsPinned(item: $0) } ?? workspace.pinned
         }
         guard pinsAreTiles else { return workspace.pinned }
         return refs.ref(forWorkspace: workspace.id).map(layout.document.isPinned) ?? false

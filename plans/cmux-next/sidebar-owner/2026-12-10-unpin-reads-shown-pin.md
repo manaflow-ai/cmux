@@ -1,0 +1,1 @@
+- 2026-12-10 (lane/group-edges): Sidebar-Look: Unpin of a member of a sorted group moves the row to its name place without the hold that waited for the daemon (`PinCommands.isWorkspacePinned` reads the shown document); the same mark and place as before, only sooner.
