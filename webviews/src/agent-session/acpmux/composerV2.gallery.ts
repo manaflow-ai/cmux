@@ -39,6 +39,20 @@ const startedChat = (currentModeId = "default") => {
   return snapshot;
 };
 
+/// A chat with synthetic neighboring sessions for the chat-name @ picker.
+const chatWithMentionTargets = () => {
+  const snapshot = startedChat();
+  const current = snapshot.summary?.sessionId ?? snapshot.sessionId ?? "current-chat";
+  snapshot.sessions = [
+    ...(snapshot.sessions ?? []).filter((entry) => entry.sessionId !== current),
+    { sessionId: current, displayTitle: "Current chat", updatedAt: 30 },
+    { sessionId: "mention-project", displayTitle: "Project review", cwd: "/Users/demo/project", updatedAt: 20 },
+    { sessionId: "mention-tests", displayTitle: "Test failures", cwd: "/Users/demo/project", updatedAt: 10 },
+    { sessionId: "mention-archive", displayTitle: "Project archive", archived: true, updatedAt: 40 },
+  ];
+  return snapshot;
+};
+
 const box = (ctx: PlayContext) => ctx.document.querySelector<HTMLElement>(BOX);
 const promptText = (ctx: PlayContext) => ctx.document.querySelector(COMPOSER_EDITOR)?.textContent ?? "";
 
@@ -94,6 +108,13 @@ const mention: Play = async (ctx) => {
   checkContract(ctx, true);
 };
 
+/// Focused, a chat title is typed and the open-chat row is visible before the pick.
+const chatMention: Play = async (ctx) => {
+  await focusPrompt(ctx);
+  await ctx.type("@proje", { selector: COMPOSER_EDITOR });
+  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-mention-row[data-mention-kind='session']"));
+};
+
 const SEND_ARRIVES = {
   layoutShiftMax: {
     value: 0.003,
@@ -139,6 +160,11 @@ export default agentPaneEntry({
       native: { "file.search": { root: CWD, results: [{ path: MENTION_PATH, matches: [13, 14, 15, 16, 17, 18] }] } },
       play: mention,
       checks: SEND_ARRIVES,
+    },
+    "chat-mention": {
+      note: "Focused with @proje: open agent chats match by title, while archived and current chats stay out.",
+      snapshot: chatWithMentionTargets(),
+      play: chatMention,
     },
     chips: {
       note: "The foot's chips with one active (Edit automatically as the mode), focused with a draft.",

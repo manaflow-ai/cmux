@@ -1961,12 +1961,24 @@ function ComposerFrame({
             query: mentionWord,
             files: mentionFiles,
             recent: loadRecentMentionPaths(recentScope),
+            sessions: snapshot.sessions,
+            chatId: snapshot.summary?.sessionId,
             harnesses: guestHarnesses,
             toolName: (tool) => t(tool.label),
             extension: extensionMentions,
             extensionFirst: mentionProviderAsked,
           }),
-    [mentionWord, mentionFiles, guestHarnesses, recentScope, extensionMentions, mentionProviderAsked, t],
+    [
+      mentionWord,
+      mentionFiles,
+      snapshot.sessions,
+      snapshot.summary?.sessionId,
+      guestHarnesses,
+      recentScope,
+      extensionMentions,
+      mentionProviderAsked,
+      t,
+    ],
   );
   // A chat whose folder can't be searched (remote) opens the picker only on a matching row and
   // never hints at file search.
