@@ -716,6 +716,12 @@ impl Brain {
         if tasks.is_empty() {
             return Err("spawn needs at least one task".into());
         }
+        // Bound the whole turn, not just one tool call. A Chief that keeps
+        // calling spawn could otherwise bypass the per-call safety limit and
+        // consume an unbounded number of subscription-backed subagents.
+        if self.state.turn.is_some() {
+            crate::subagents::check_turn_task_budget(self.turn_spawned.len(), tasks.len())?;
+        }
         let mut free = self
             .live_cap()
             .map_or(usize::MAX, |n| n.saturating_sub(self.live_subs()));
@@ -3479,18 +3485,37 @@ impl Brain {
         match self.state.live_cap {
             Some(0) => None,
             Some(n) => Some(LiveCap::Control(n)),
-            None => self.max_live.map(LiveCap::Env).or_else(|| {
+            None => {
+                // An explicit environment cap wins over the machine limit,
+                // as it did before the safe default was added.
+                if let Some(n) = self.max_live {
+                    return Some(LiveCap::Env(n));
+                }
                 // The machine's own limit (machine_limits.rs): its ceiling,
                 // and while it is over budget no new start past the floor.
-                let m = self.machine_limit.as_ref()?;
-                let over = self.machine_over.is_some();
-                let n = crate::machine_limits::allowed(m.ceiling, self.live_subs(), over);
-                Some(if over {
-                    LiveCap::Busy(n)
-                } else {
-                    LiveCap::Machine(n)
-                })
-            }),
+                let machine = self.machine_limit.as_ref().map(|m| {
+                    let over = self.machine_over.is_some();
+                    let n = crate::machine_limits::allowed(m.ceiling, self.live_subs(), over);
+                    (n, over)
+                });
+                match (self.default_max_live, machine) {
+                    (Some(default), Some((machine, over))) => {
+                        let n = default.min(machine);
+                        Some(if over {
+                            LiveCap::Busy(n)
+                        } else if machine < default {
+                            LiveCap::Machine(n)
+                        } else {
+                            LiveCap::Default(n)
+                        })
+                    }
+                    (Some(default), None) => Some(LiveCap::Default(default)),
+                    (None, Some((n, over))) => {
+                        Some(if over { LiveCap::Busy(n) } else { LiveCap::Machine(n) })
+                    }
+                    (None, None) => None,
+                }
+            }
         }
     }
 
