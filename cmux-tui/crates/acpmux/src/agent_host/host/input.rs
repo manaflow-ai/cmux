@@ -47,6 +47,8 @@ impl CodexTurns {
 /// ambiguous or excessive ID keeps this step ineligible for a yield.
 #[derive(Default)]
 pub(super) struct InterruptTools {
+    // An ordinary cancel may still be in flight when the daemon is replaced.
+    stopped: bool,
     open: std::collections::HashSet<(String, String)>,
     approvals: std::collections::HashSet<Value>,
 }
@@ -160,6 +162,7 @@ impl State {
                 |a| matches!(a, [arg, sep] if arg == crate::codex_pool::LINK_ARG && sep == "--"),
             )
             || self.uncertain_output
+            || self.interrupt_tools.stopped
             || !self.interrupt_tools.open.is_empty()
             || !self.interrupt_tools.approvals.is_empty()
             || self.orphan.active_subagent_count() != 0
@@ -246,6 +249,10 @@ impl State {
         // reaches this host. Once queued the stdin writer fence applies.
         if let Message::Response { id, .. } = &message {
             self.interrupt_tools.approvals.remove(id);
+        }
+        if matches!(&message, Message::Notification { method, .. } if method == crate::rpc::method::SESSION_CANCEL)
+        {
+            self.interrupt_tools.stopped = true;
         }
         // Only a fresh prompt starts a new step. A steer adds input to
         // the same step. Claude's carried prompt merely adopts work that

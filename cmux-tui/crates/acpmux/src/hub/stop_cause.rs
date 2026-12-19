@@ -85,16 +85,29 @@ pub(super) fn resolved(
 
 /// A hosted yield may also arrive during replay after a reconnect. Record
 /// it only for its original prompt, preserving a person's explicit Stop.
-pub(super) fn note_yield(session: &Session, turn_id: &str) -> bool {
+pub(super) fn note_interrupt(session: &Session, turn_id: &str, stopped: bool) {
     let turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
     if turn.as_ref().is_none_or(|t| t.turn_id != turn_id) {
-        return false;
+        return;
     }
     let mut slot = session.stop_cause.lock().unwrap_or_else(|e| e.into_inner());
-    let next = noted(slot.take(), turn_id, StopCause::TextYield);
-    let requested = next.1 == StopCause::TextYield;
-    *slot = Some(next);
-    requested
+    // Publish the continuation note under the same fences as the cause.
+    // A later Stop must be able to clear it permanently (cancel.rs).
+    if stopped {
+        if slot.as_ref().is_none_or(|(id, cause)| id != turn_id || *cause == StopCause::TextYield) {
+            *slot = Some((turn_id.to_owned(), StopCause::Requested));
+        }
+        let mut cut = session.cut_cause.lock().unwrap_or_else(|e| e.into_inner());
+        if cut.as_deref() == Some(super::cut_cause::CLIENT_YIELD) {
+            *cut = None;
+        }
+    } else {
+        let next = noted(slot.take(), turn_id, StopCause::TextYield);
+        if next.1 == StopCause::TextYield {
+            super::cut_cause::set(session, super::cut_cause::CLIENT_YIELD);
+        }
+        *slot = Some(next);
+    }
 }
 
 impl Hub {

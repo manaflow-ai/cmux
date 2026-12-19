@@ -87,6 +87,11 @@ impl Hub {
                     .stopping
                     .try_lock()
                     .is_ok_and(|stop| stop.as_deref() != Some(&turn.turn_id))
+                // Restoring the cause must not mark a restarted daemon
+                // as already running the old daemon's Stop escalation.
+                || !session.stop_cause.try_lock().is_ok_and(|cause| {
+                    cause.as_ref().is_none_or(|(id, _)| id != &turn.turn_id)
+                })
                 || !session.queue.try_lock().is_ok_and(|q| q.is_empty())
                 || !session.work_below_since.try_lock().is_ok_and(|since| *since == 0)
                 || !Self::text_tools_clear(&tools, &live, turn.turn_seq)

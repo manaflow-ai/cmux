@@ -288,7 +288,17 @@ async fn a_text_interrupt_does_not_inherit_an_unpaired_tool_from_a_prior_turn() 
 
 #[tokio::test]
 async fn a_text_interrupt_names_its_requester_after_a_second_controller_takes_over() {
-    let mut daemon = Daemon::new("it-reyield", "approve-all");
+    held_interrupt_across_handoff(false).await;
+}
+
+#[tokio::test]
+async fn a_text_interrupt_cannot_relabel_a_stop_across_handoff() {
+    held_interrupt_across_handoff(true).await;
+}
+
+async fn held_interrupt_across_handoff(stop: bool) {
+    let name = if stop { "it-restop" } else { "it-reyield" };
+    let mut daemon = Daemon::new(name, "approve-all");
     let session = new_session(&daemon).await;
     let gate = daemon.home.join("release-yield");
     make_fifo(&gate);
@@ -297,16 +307,20 @@ async fn a_text_interrupt_names_its_requester_after_a_second_controller_takes_ov
     let mut speaker = daemon.rpc().await;
     speaker.send("session/prompt", prompt(&format!("hold-yield: {}", gate.display()))).await;
     daemon.wait_event(&session, "a new text-only turn", |e| chunk(e, "running"));
-    let start = std::time::Instant::now();
-    loop {
-        let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
-        let reply = client.reply("session/cancel",json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}})).await;
-        if reply["result"]["accepted"] == true {
-            break;
+    if stop {
+        client.call("session/cancel", json!({"sessionId": session})).await;
+    } else {
+        let start = std::time::Instant::now();
+        loop {
+            let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+            let reply = client.reply("session/cancel",json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}})).await;
+            if reply["result"]["accepted"] == true {
+                break;
+            }
+            assert_eq!(reply["error"]["code"], -32030, "{reply}");
+            assert!(start.elapsed() < Duration::from_secs(4), "host would not yield: {reply}");
+            tokio::time::sleep(Duration::from_millis(30)).await;
         }
-        assert_eq!(reply["error"]["code"], -32030, "{reply}");
-        assert!(start.elapsed() < Duration::from_secs(4), "host would not yield: {reply}");
-        tokio::time::sleep(Duration::from_millis(30)).await;
     }
     daemon
         .wait_event(&session, "the harness received the interrupt", |e| chunk(e, "received-yield"));
@@ -334,14 +348,20 @@ async fn a_text_interrupt_names_its_requester_after_a_second_controller_takes_ov
     let result = daemon.wait_event(&session, "yielded text", |e| {
         e["kind"] == "turn_result" && e.to_string().contains("cancelled")
     });
+    assert_eq!(result["msg"]["textYield"] == true, !stop, "{result}");
     assert_eq!(result["msg"]["stopCause"], "requested", "{result}");
     let next = client.call("session/prompt", prompt("hello")).await;
     assert_eq!(next["stopReason"], "end_turn");
-    daemon.wait_event(&session, "a cause for the model", |e| {
+    let note = |e: &Value| {
         e["msg"]["params"]["update"]["content"]["text"]
             .as_str()
             .is_some_and(|s| s.contains("a client asking to pause the current reply"))
-    });
+    };
+    if stop {
+        assert!(!daemon.events(&session).iter().any(note));
+    } else {
+        daemon.wait_event(&session, "a cause for the model", note);
+    }
     client.call("_acpmux/kill", json!({"sessionId":session})).await;
 }
 

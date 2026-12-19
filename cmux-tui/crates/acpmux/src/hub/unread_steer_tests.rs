@@ -65,16 +65,21 @@ async fn a_cancelled_watch_leaves_the_steer_for_the_next_daemon() {
 #[tokio::test]
 async fn a_text_interrupt_requeues_a_refused_steer_once_after_recovery() {
     for logged in [false, true] {
-        for (cause, yielded, expected) in [
-            ("requested", true, 1),
-            ("person", true, 0),
-            ("requested", false, 0),
-            ("agent", false, 0),
+        for (cause, yielded, stop, expected) in [
+            ("requested", true, None, 1),
+            ("requested", true, Some("t-1"), 0),
+            ("requested", true, Some("t-other"), 1),
+            ("person", true, None, 0),
+            ("requested", false, None, 0),
+            ("agent", false, None, 0),
         ] {
             let (hub, session) = hub_with_a_steer();
             let (agent, answer) = tokio::sync::oneshot::channel();
             let watched = (!logged)
                 .then(|| hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, true));
+            if let Some(id) = stop {
+                hub.append(&session, "mux", "stopping", json!({"turnId":id}));
+            }
             hub.append(
                 &session,
                 "mux",

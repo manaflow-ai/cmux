@@ -415,9 +415,9 @@ fn always(request: Option<&Value>) -> Vec<String> {
 }
 
 impl OpenWork {
-    pub(super) fn restore_yield(&self, session: &Session, turn: &str) {
-        if self.yielded && super::super::stop_cause::note_yield(session, turn) {
-            super::super::cut_cause::set(session, super::super::cut_cause::CLIENT_YIELD);
+    pub(super) fn restore_interrupt(&self, session: &Session, turn: &str) {
+        if self.yielded || self.stopped {
+            super::super::stop_cause::note_interrupt(session, turn, self.stopped);
         }
     }
 }
@@ -602,6 +602,7 @@ impl WorkFold {
                 work.open_tools.clear();
                 work.doing_sources.clear();
                 work.yielded = false;
+                work.stopped = false;
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
@@ -658,6 +659,7 @@ impl WorkFold {
                 work.open_tools.clear();
                 work.doing_sources.clear();
                 work.yielded = false;
+                work.stopped = false;
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
@@ -748,12 +750,17 @@ impl WorkFold {
                     }
                 }
             }
+            ("mux", "stopping") => {
+                work.stopped |=
+                    work.turn.as_ref().is_some_and(|t| e.msg["turnId"].as_str() == Some(&t.1));
+            }
             ("out", method::SESSION_CANCEL) if current && work.turn.is_some() => {
                 work.yielded = e.host_seq.is_some()
                     && work.turn.as_ref().is_some_and(|t| {
                         e.msg.pointer("/params/_meta/acpmux/yieldedTurn").and_then(Value::as_str)
                             == Some(t.1.as_str())
                     });
+                work.stopped |= !work.yielded;
             }
             ("out", method::SESSION_PROMPT | crate::protocol::SESSION_STEERING)
                 if current && work.turn.is_some() =>
@@ -895,7 +902,8 @@ impl WorkFold {
 }
 
 /// The `mux` kinds `open_work` folds.
-const OPEN_WORK_MUX_KINDS: [&str; 10] = [
+const OPEN_WORK_MUX_KINDS: [&str; 11] = [
+    "stopping",
     "host_started",
     "remote_sandbox",
     "permission_request",

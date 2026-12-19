@@ -42,6 +42,9 @@ pub(in crate::hub) struct OpenWork {
     /// A conditional interrupt written by the host for this open turn.
     #[serde(default)]
     pub(super) yielded: bool,
+    /// An ordinary Stop fences late or replayed yields for that turn.
+    #[serde(default)]
+    pub(super) stopped: bool,
     /// The `session/prompt` request id written to this host for that turn,
     /// and its answer when it is already logged.
     pub(super) prompt_request: Option<Value>,

@@ -1041,7 +1041,7 @@ impl Hub {
                             accepted: true,
                             device: device.clone(),
                         });
-                        work.restore_yield(session, &turn_id);
+                        work.restore_interrupt(session, &turn_id);
                         if work.turn_trigger {
                             self.restore_trigger_background(session, &turn_id);
                         }

@@ -473,9 +473,8 @@ impl Hub {
                             .as_ref()
                             .and_then(|p| p.pointer("/_meta/acpmux/yieldedTurn"))
                             .and_then(Value::as_str)
-                        && super::stop_cause::note_yield(&tap_session, turn)
                     {
-                        super::cut_cause::set(&tap_session, super::cut_cause::CLIENT_YIELD);
+                        super::stop_cause::note_interrupt(&tap_session, turn, false);
                     }
                     ("out", method.clone())
                 }
