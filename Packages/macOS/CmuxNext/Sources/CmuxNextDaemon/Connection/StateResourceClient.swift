@@ -237,6 +237,19 @@ extension StateResourceClient {
         }
     }
 
+    /// Focuses an existing workspace in the daemon. The app uses this when a
+    /// workspace is represented by a top page, so the daemon's public focus
+    /// remains aligned with the workspace the person selected.
+    public func focusWorkspace(_ workspace: ResourceID) async throws {
+        try await stateMutation("workspace.focus", Self.workspaceFocusParams(workspace))
+    }
+
+    /// The `workspace.focus` params. Kept beside the request so callers and
+    /// wire-level tests use the same public resource id.
+    static func workspaceFocusParams(_ workspace: ResourceID) -> [String: JSONValue] {
+        ["workspace": .string(workspace.rawValue)]
+    }
+
     /// The `workspace.create` params. `focus` is sent only to a daemon with
     /// `workspace-create-focus-v1`: an older one refuses the field and
     /// focuses every new workspace anyway.
