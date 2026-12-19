@@ -1,3 +1,4 @@
+public import AppKit
 public import CmuxNextControl
 public import CmuxNextSettings
 import Foundation
@@ -17,30 +18,43 @@ public struct AgentChatMemoryControl: Sendable {
     let chats: @MainActor @Sendable () -> [Chat]
     /// The local daemon's pid.
     let daemonPid: @MainActor @Sendable () -> Int32?
+    /// The Chromium renderer pid behind each given page view (a pane's ``AgentPaneView/focusTarget``),
+    /// by the view's `ObjectIdentifier` (the app reads the Chromium helpers once per call). Views it
+    /// cannot name are left out.
+    let chromiumPids: @MainActor @Sendable ([NSView]) -> [ObjectIdentifier: Int32]
 
     public init(chats: @escaping @MainActor @Sendable () -> [Chat],
-                daemonPid: @escaping @MainActor @Sendable () -> Int32?) {
+                daemonPid: @escaping @MainActor @Sendable () -> Int32?,
+                chromiumPids: @escaping @MainActor @Sendable ([NSView]) -> [ObjectIdentifier: Int32] = { _ in [:] }) {
         self.chats = chats
         self.daemonPid = daemonPid
+        self.chromiumPids = chromiumPids
     }
 
     public var controlMethod: ControlMethod {
         let chats = chats
         let daemonPid = daemonPid
+        let chromiumPids = chromiumPids
         return .mainActor(Self.method) { _ in
-            .value(Self.handover(chats: chats(), appPid: ProcessInfo.processInfo.processIdentifier, daemonPid: daemonPid()))
+            let open = chats()
+            let unnamed = open.map(\.view).filter { $0.flickerPid <= 0 }.map(\.focusTarget)
+            return .value(Self.handover(chats: open, appPid: ProcessInfo.processInfo.processIdentifier, daemonPid: daemonPid(),
+                                        chromiumPids: unnamed.isEmpty ? [:] : chromiumPids(unnamed)))
         }
     }
 
-    /// `pid` is null for a page with no WebKit WebContent process to name: not loaded yet, ended, or Chromium.
+    /// Each chat's process: the WebKit WebContent process, else the Chromium renderer `chromiumPids`
+    /// names (before, every Chromium chat read null, so `cmux app perf doctor` listed all of them in
+    /// `chats_without_process`). `pid` is null only for a page not loaded yet or ended.
     @MainActor
-    static func handover(chats: [Chat], appPid: Int32, daemonPid: Int32?) -> JSONValue {
+    static func handover(chats: [Chat], appPid: Int32, daemonPid: Int32?,
+                         chromiumPids: [ObjectIdentifier: Int32] = [:]) -> JSONValue {
         let rows: [JSONValue] = chats.sorted { ($0.machine, $0.tab) < ($1.machine, $1.tab) }.map { chat in
-            let pid = chat.view.flickerPid
+            let pid = Self.pid(webKit: chat.view.flickerPid, chromium: chromiumPids[ObjectIdentifier(chat.view.focusTarget)])
             return .object([
                 "tab": .string(chat.tab),
                 "machine": .string(chat.machine),
-                "pid": pid > 0 ? .number(Double(pid)) : .null,
+                "pid": pid.map { .number(Double($0)) } ?? .null,
                 "new_tab": .bool(chat.newTab),
                 "frozen": .bool(chat.view.pageIsFrozen),
             ])
@@ -50,5 +64,12 @@ public struct AgentChatMemoryControl: Sendable {
             "daemon_pids": .array((daemonPid.map { $0 > 0 ? [$0] : [] } ?? []).map { .number(Double($0)) }),
             "chats": .array(rows),
         ])
+    }
+
+    /// The WebKit WebContent pid when there is one, else the Chromium renderer's; nil when neither is live.
+    nonisolated static func pid(webKit: Int32, chromium: Int32?) -> Int32? {
+        if webKit > 0 { return webKit }
+        if let chromium, chromium > 0 { return chromium }
+        return nil
     }
 }

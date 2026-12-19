@@ -69,6 +69,37 @@ extension CEFEngine {
         CEFRuntime.shared.tabsByBrowser.first { $0.value.contentView === view }?.key
     }
 
+    /// The pid of the renderer process hosting the live page whose content view is `view` (an agent
+    /// pane's ``focusTarget``), from `helpers` (``ChromiumHelperProcess/list(parent:)``, read once per
+    /// request by the caller). Nil when no live page shows `view` or its renderer is not up. Lets
+    /// `agent.chat.memory` (`cmux app chat memory`, `cmux app perf doctor`) name a Chromium chat's
+    /// process the way it names a WebKit chat's WebContent process.
+    public func rendererPid(showing view: NSView, helpers: [ChromiumHelperProcess]) -> Int32? {
+        guard let browser = browserID(showing: view), let tab = CEFRuntime.shared.tabsByBrowser[browser],
+              case .chromiumRendererClients(let clients) = tab.contentProcesses else { return nil }
+        return Self.rendererPid(clients: clients, helpers: helpers)
+    }
+
+    /// ``rendererPid(showing:helpers:)`` for each of `views`, by the view's `ObjectIdentifier`, listing
+    /// the helpers once (their argv is cached per pid). Views it cannot name are left out.
+    public func rendererPids(showing views: [NSView]) -> [ObjectIdentifier: Int32] {
+        guard !views.isEmpty else { return [:] }
+        let helpers = ChromiumHelperProcess.list()
+        var out: [ObjectIdentifier: Int32] = [:]
+        for view in views {
+            if let pid = rendererPid(showing: view, helpers: helpers) { out[ObjectIdentifier(view)] = pid }
+        }
+        return out
+    }
+
+    /// The first of `clients` (a page's renderer client ids, main frame first) whose renderer helper is
+    /// live in `helpers`.
+    nonisolated static func rendererPid(clients: [Int32], helpers: [ChromiumHelperProcess]) -> Int32? {
+        var byClient: [Int32: Int32] = [:]
+        for helper in helpers { if case .renderer(let client) = helper.kind { byClient[client] = helper.pid } }
+        return clients.lazy.compactMap { byClient[$0] }.first
+    }
+
     nonisolated static func origin(of url: URL?) -> String {
         guard let url, let scheme = url.scheme else { return "" }
         guard let host = url.host(), !host.isEmpty else { return scheme + ":" }
