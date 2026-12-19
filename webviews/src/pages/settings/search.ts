@@ -737,7 +737,9 @@ export function exactSettingsDestination(
   const cloud = "settingsWindow.cloud.models.title";
   if (exact(t(cloud)) || exact(english(cloud))) return { section: "cloud", card: CLOUD_MODELS_FOCUS };
   const models = "settingsWindow.models.personal.title";
-  if (exact(t(models)) || exact(english(models))) return { section: "models" };
+  const weekly = "settingsWindow.models.usage.overview";
+  if (exact(t(models)) || exact(english(models)) || exact(t(weekly)) || exact(english(weekly)))
+    return { section: "models" };
 }
 
 export function modelSettingsMatches(query: string): { models: boolean; cloud: boolean } {
@@ -752,10 +754,11 @@ export function modelSettingsMatches(query: string): { models: boolean; cloud: b
     t("settingsWindow.models.endpoint.title"),
     ...providerCatalog.filter((provider) => !provider.detectedOnly).map(providerName),
   ];
-  const modelsText = shared.join(" ").toLowerCase();
+  const weekly = "settingsWindow.models.usage.overview";
+  const modelsText = [...shared, t(weekly), english(weekly)].join(" ").toLowerCase();
   const modelTokens = tokenize(modelsText);
   const cloudTitle = t("settingsWindow.cloud.models.title");
-  const cloudTokens = tokenize(`${modelsText} ${cloudTitle}`);
+  const cloudTokens = tokenize([...shared, cloudTitle].join(" ").toLowerCase());
   const cloudTitleTerms = new Set(queryTerms(cloudTitle));
   const modelTerms = new Set(queryTerms(modelsText));
   const matchesTokenPrefix = (tokens: readonly string[], term: string) => tokens.some((word) => word.startsWith(term));

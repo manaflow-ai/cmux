@@ -3740,6 +3740,79 @@
   --row-main-gap: 12px;
 }
 
+:root[data-settings-look="refined"] .settings .models-usage-overview {
+  padding: var(--ds-space-4) var(--look-row-pad-x) var(--ds-space-2);
+  border-bottom: 1px solid var(--look-line);
+  container-type: inline-size;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-overview-title {
+  margin: 0 0 var(--ds-space-2);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-overview-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 0.9fr);
+  align-items: center;
+  column-gap: var(--ds-space-4);
+  row-gap: var(--ds-space-2);
+  padding-block: var(--ds-space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-overview-account {
+  display: flex;
+  align-items: center;
+  gap: var(--row-main-gap);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-overview-account .models-provider-mark {
+  inline-size: 20px;
+  flex: none;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-overview-account-copy {
+  display: grid;
+  gap: var(--grid-half-step);
+  min-width: 0;
+  font-size: var(--text-detail);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-overview-account-copy strong {
+  color: var(--polish-ink);
+  font-weight: var(--weight-medium);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-overview-account-copy > *,
+:root[data-settings-look="refined"] .settings .models-usage-overview-unavailable {
+  overflow-wrap: anywhere;
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-overview-account-copy span,
+:root[data-settings-look="refined"] .settings .models-usage-overview-unavailable,
+:root[data-settings-look="refined"] .settings .models-usage-overview .models-usage-name {
+  font-size: var(--text-caption);
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .models-usage-overview-unavailable {
+  justify-self: end;
+}
+
+@container (max-width: 350px) {
+  :root[data-settings-look="refined"] .settings .models-usage-overview-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :root[data-settings-look="refined"] .settings .models-usage-overview-unavailable {
+    justify-self: start;
+  }
+}
+
 :root[data-settings-look="refined"] .settings .models-connection .models-provider-mark {
   inline-size: 20px;
 }
