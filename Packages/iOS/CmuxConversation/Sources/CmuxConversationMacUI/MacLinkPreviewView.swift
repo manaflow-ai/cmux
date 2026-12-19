@@ -142,6 +142,7 @@ final class MacLinkPreviewView: MacFlippedView {
 
     private func applyColors() {
         guard let preview, let cardLayout else { return }
+        glyphView.contentTintColor = Self.glyphColor(for: preview.pullRequestState)
         let tinted = tint != nil && cardLayout.kind != .tapToLoad && cardLayout.kind != .loading
         var fillColor = MacConversationTheme.incomingBubble.cgColor
         var promptColor = Self.promptFill.cgColor
@@ -171,6 +172,15 @@ final class MacLinkPreviewView: MacFlippedView {
         domainStyle.lineBreakMode = .byTruncatingTail
         domainLabel.attributedText = NSAttributedString(string: preview.domain, attributes: [.font: Self.domainFont, .foregroundColor: domainColor, .paragraphStyle: domainStyle])
         promptLabel.attributedText = NSAttributedString(string: Self.promptText, attributes: [.font: Self.domainFont, .foregroundColor: NSColor.labelColor])
+    }
+
+    private static func glyphColor(for state: ConversationLinkPreview.PullRequestState?) -> NSColor {
+        switch state {
+        case .open: return .systemGreen
+        case .merged: return .systemPurple
+        case .closed, nil: return MacConversationTheme.secondaryText
+        case .draft: return .systemYellow
+        }
     }
 
     private func loadImages(layout: ConversationLinkCardLayout) {
