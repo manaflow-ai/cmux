@@ -4,6 +4,7 @@
 // "Declined: …" or "Not sent: …", as the owner's own declined line does. A refused one (never held)
 // ends in a quiet Try again, which sends it again with its own id and text.
 import { type KeyboardEvent, type ReactNode, useState } from "react";
+import { PromptTyped } from "../acpmux/conversation/PromptText";
 import { type StringKey, useT } from "../acpmux/i18n";
 import type { QueuedPrompt } from "../acpmux/model";
 import { AuthorChip } from "../acpmux/multiplayer/Faces";
@@ -66,7 +67,9 @@ export function GuestMessages({
       {open.map((prompt) => (
         <div key={prompt.clientId} className="cv-user guest-mine__held" data-state={prompt.state}>
           <AuthorChip author={me} />
-          <div className="ui-glass cv-user__bubble selectable">{prompt.text}</div>
+          <div className="ui-glass cv-user__bubble selectable">
+            <PromptTyped text={prompt.text} />
+          </div>
           <span className="guest-mine__label">
             {prompt.state === "sending" ? t("guest.prompt.sending") : t("guest.prompt.waiting", { owner })}
           </span>
@@ -96,7 +99,9 @@ export function GuestQueue({ queue, owner }: { queue: readonly QueuedPrompt[]; o
         return (
           <div key={entry.id} className="cv-user guest-mine__held">
             {author && <AuthorChip author={author} />}
-            <div className="ui-glass cv-user__bubble selectable">{entry.prompt}</div>
+            <div className="ui-glass cv-user__bubble selectable">
+              <PromptTyped text={entry.prompt} />
+            </div>
             <span className="guest-mine__label">{t("composer.queued")}</span>
           </div>
         );
