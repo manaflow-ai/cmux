@@ -154,6 +154,10 @@
 .acpmux-next-step__answer:disabled {
   opacity: 0.6;
 }
+.acpmux-next-step__answer[data-running] {
+  opacity: 1;
+  background: var(--acpmux-question-highlight);
+}
 /* A pane that cannot send (NextStepCard.tsx `blocked`): the same card, read only, as tall as the one
    that can. The answers are a plain list with no fill, hover or arrow; the last row says why in the
    muted ink, on one line, so the card's height never depends on the reason. */
@@ -225,6 +229,14 @@
 }
 .acpmux-next-step > output.acpmux-next-step__detail {
   padding: var(--ds-space-1, 4px) var(--ds-space-2, 8px) 0;
+}
+.acpmux-next-step > output.acpmux-next-step__status {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2, 8px);
+}
+.acpmux-next-step > output.acpmux-next-step__status > :first-child {
+  flex: none;
 }
 /* Answered, the box keeps its width and inset, so it folds in place instead of shrinking to the
    answered question card's fit-content width (Leo's answered reference keeps the full box). */
