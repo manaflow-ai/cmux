@@ -1907,6 +1907,29 @@ class StepEnvTest(unittest.TestCase):
                          ci_steps.step_env({"GITHUB_ACTIONS": "true", "RUNNER_OS": "macOS"}, "/t"))
 
 
+class ChatIndexAndRelayBenchStepMigrationTest(unittest.TestCase):
+    def test_chat_index_and_relay_bench_route_at_land_and_skip_feat_cmux_next_prs(self) -> None:
+        table = ci_steps.load()
+        cases = (
+            ("cmux-chat-index-bench", "cmux-chat-index-bench.yml",
+             "cmux-tui/crates/cmux-chat-index/src/lib.rs", "cmux-tui/crates/cmux-relay/src/lib.rs"),
+            ("cmux-relay-bench", "cmux-relay-bench.yml",
+             "cmux-tui/crates/cmux-relay/src/lib.rs", "cmux-tui/crates/cmux-chat-index/src/lib.rs"),
+        )
+        for step_name, wf_name, hit_path, miss_path in cases:
+            with self.subTest(step=step_name):
+                step = table.steps[step_name]
+                self.assertEqual(step.job, "linux")
+                self.assertEqual(step.tier, "push")
+                self.assertTrue(step.land_gate)
+                self.assertTrue(step.alone)
+                self.assertIn("rust", step.needs)
+                self.assertIn(step_name, ci_steps.route(table, [hit_path], pr_scope=True).get("linux", []))
+                self.assertNotIn(step_name, ci_steps.route(table, [miss_path], pr_scope=True).get("linux", []))
+                wf = yaml.safe_load((ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8"))
+                self.assertIn("github.base_ref != 'feat-cmux-next'", str(wf["jobs"]["bench"].get("if", "")))
+
+
 class SetupTest(unittest.TestCase):
     """A job's `[setup]` runs once before its steps, fills $CI_TOOLS, and fails the job when it fails."""
 
