@@ -653,6 +653,8 @@ export interface VMProvider {
    */
   detachCustomer?(vmId: string): Promise<void>;
   setRuntimeBudget?(vmId: string, remainingSeconds: number | null): Promise<void>;
+  /** The provider's own idle timer for the machine, in seconds; -1 turns it off. */
+  setIdleTimeout?(vmId: string, seconds: number): Promise<void>;
 
   exec(vmId: string, command: string, opts?: ExecOptions): Promise<ExecResult>;
 

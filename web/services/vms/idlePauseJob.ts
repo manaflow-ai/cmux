@@ -9,7 +9,7 @@ import {
   vmIdleEpochFromRow,
   vmIdleObservationFromRow,
   vmIdlePauseClaimFromRow,
-  vmIdlePauseMinutesFromRow,
+  vmIdlePauseEffectiveMinutesFromRow,
   vmIdlePrivateAddressesFromRow,
   vmIdleProbeCommand,
   vmLastApiActivityFromRow,
@@ -19,6 +19,7 @@ import {
   type VmIdleOutcome,
   type VmIdleProbe,
 } from "./idlePause";
+import { vmIdlePauseV2Enabled } from "./idlePausePolicy";
 import { VmProviderGateway } from "./providerGateway";
 import { VmRepository, type CloudVmRow } from "./repository";
 import {
@@ -62,7 +63,12 @@ type CheckDecision = Pick<VmIdleLastDecision, "outcome" | "reason">;
  * path the Pause Machine action uses. A machine set to Off, or without a
  * private address, is not probed.
  */
-export function enforceVmIdlePause(input: { readonly now?: () => number; readonly limit?: number } = {}) {
+export function enforceVmIdlePause(input: {
+  readonly now?: () => number;
+  readonly limit?: number;
+  /** The real-idle switch (idlePausePolicy.ts); defaults to the deployment's `CMUX_VM_IDLE_PAUSE_V2`. */
+  readonly realIdle?: boolean;
+} = {}) {
   return Effect.gen(function* () {
     const repo = yield* VmRepository;
     const providers = yield* VmProviderGateway;
@@ -75,8 +81,9 @@ export function enforceVmIdlePause(input: { readonly now?: () => number; readonl
     const rows = yield* candidates({ limit });
     let checked = 0;
     const now = input.now ?? Date.now;
+    const realIdle = input.realIdle ?? vmIdlePauseV2Enabled();
     const results = yield* Effect.forEach(rows, (vm) => Effect.gen(function* () {
-      const decision = yield* checkMachine(vm, now).pipe(
+      const decision = yield* checkMachine(vm, now, realIdle).pipe(
         Effect.catchAll((error) => Effect.sync((): CheckDecision => {
           console.error("[VM] idle pause failed", { vmId: vm.id, error });
           return { outcome: "error", reason: "check_failed" };
@@ -131,7 +138,7 @@ function warnIfSaturated(checked: number, limit: number, elapsedMs: number) {
   console.warn("[VM] idle pause run saturated", JSON.stringify({ checked, limit, elapsedMs }));
 }
 
-function checkMachine(vm: CloudVmRow, now: () => number) {
+function checkMachine(vm: CloudVmRow, now: () => number, realIdle: boolean) {
   return Effect.gen(function* () {
     const providerVmId = vm.providerVmId;
     if (!providerVmId || vm.status === "destroyed") return { outcome: "off", reason: "machine_unavailable" } as const;
@@ -141,7 +148,7 @@ function checkMachine(vm: CloudVmRow, now: () => number) {
       return { outcome, reason: `recover_claim:${outcome}` };
     }
     if (vm.status !== "running") return { outcome: "off", reason: "not_running" } as const;
-    const minutes = vmIdlePauseMinutesFromRow(vm);
+    const minutes = vmIdlePauseEffectiveMinutesFromRow(vm, realIdle);
     const addresses = vmIdlePrivateAddressesFromRow(vm);
     const decide = (probe: VmIdleProbe | null, at: number) => decideVmIdlePause({
       providerVmId,
@@ -150,16 +157,17 @@ function checkMachine(vm: CloudVmRow, now: () => number) {
       previous: vmIdleObservationFromRow(vm),
       lastApiActivityAt: vmLastApiActivityFromRow(vm),
       privateAddressKnown: addresses.length > 0,
+      quietTerminals: realIdle,
       now: at,
     });
-    const probe = minutes > 0 && addresses.length > 0 ? yield* probeMachine(vm, providerVmId, addresses) : null;
+    const probe = minutes > 0 && addresses.length > 0 ? yield* probeMachine(vm, providerVmId, addresses, realIdle) : null;
     const checkedAt = now();
     const decision = decide(probe, checkedAt);
     const claimed = decision.pause ? yield* claimPause(vm, providerVmId) : null;
     if (claimed && "row" in claimed) {
       // Guest activity (typing, a command, ssh, a forwarded port) moves no fence, so look once more
       // just before the provider pause. What starts within the provider call itself is not seen.
-      const recheck = decide(yield* probeMachine(vm, providerVmId, addresses), now());
+      const recheck = decide(yield* probeMachine(vm, providerVmId, addresses, realIdle), now());
       if (!recheck.pause) {
         console.info("[VM] idle pause skipped: the re-probe was not idle", JSON.stringify({ vmId: vm.id, reason: recheck.reason }));
         yield* recordObservation(vm, providerVmId, null, checkedAt, claimed.epoch);
@@ -312,10 +320,10 @@ function recordObservation(vm: CloudVmRow, providerVmId: string, observation: Vm
 }
 
 /** The probe's answer; null (unknown) when the exec failed, timed out or printed nothing usable. */
-function probeMachine(vm: CloudVmRow, providerVmId: string, addresses: readonly string[]): Effect.Effect<VmIdleProbe | null, never, VmProviderGateway> {
+function probeMachine(vm: CloudVmRow, providerVmId: string, addresses: readonly string[], terminalIo = false): Effect.Effect<VmIdleProbe | null, never, VmProviderGateway> {
   return Effect.gen(function* () {
     const providers = yield* VmProviderGateway;
-    const result = yield* providers.exec(vm.provider, providerVmId, vmIdleProbeCommand(addresses), {
+    const result = yield* providers.exec(vm.provider, providerVmId, vmIdleProbeCommand(addresses, { terminalIo }), {
       asRoot: true,
       timeoutMs: VM_IDLE_PROBE_TIMEOUT_MS,
       // Effect.timeout only interrupts the fiber; this makes the gateway abort the provider request too.
