@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50509486419",
+  "recorded_at": "2026-12-19T16:25:10Z",
+  "reason": "cmux-tui 61bda8918139 changes the image's cmux-tui (pinned 95319c8ec11b)",
+  "dry_run": false,
+  "cmux_tui": "61bda89181394edd1ff0c87feffd31f688df3394",
+  "fixes": [
+    {
+      "sha": "61bda89181394edd1ff0c87feffd31f688df3394",
+      "mergedAt": "2026-12-19T15:56:09Z",
+      "subject": "Show how to start a Linux session without a systemd user manager (#86988)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T16:25:10Z",
+    "snapshot_id": "sh-b9077cdc24af4f37abb0c523c294f126",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50509486419): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2ae78cf073236638645c3a21604ecf2ae2845d73",
+    "image": "cloud-native-auto-61bda891-50509486419-1",
+    "revision": "ci-50509486419-1",
+    "at": "2026-12-19T16:25:10Z"
+  },
+  "rolled_back": false
+}
