@@ -120,21 +120,36 @@ EOF
 cp "$TMP/src/build.zig.zon" "$TMP/mirror-src/build.zig.zon"
 for mode in explicit ci; do
   rm -rf "$TMP/mirror-cache"; mkdir -p "$TMP/mirror-cache"
+  status=0
   if [[ $mode == explicit ]]; then
-    CMUX_ZIG_LOCK="$TMP/mirror.lock" CMUX_ZIG_MIRROR_ONLY=1 "$SEED" "$TMP/mirror-cache" "$TMP/mirror-src" > "$TMP/out" 2>&1 \
-      || fail "a mirror-only seed did not exit 0"
+    CMUX_ZIG_LOCK="$TMP/mirror.lock" CMUX_ZIG_MIRROR_ONLY=1 RUNNER_NAME=mirror-test-runner "$SEED" "$TMP/mirror-cache" "$TMP/mirror-src" > "$TMP/out" 2>&1 \
+      || status=$?
   else
-    env -u CMUX_ZIG_MIRROR_ONLY CI=true CMUX_ZIG_LOCK="$TMP/mirror.lock" "$SEED" "$TMP/mirror-cache" "$TMP/mirror-src" > "$TMP/out" 2>&1 \
-      || fail "a CI seed did not exit 0"
+    env -u CMUX_ZIG_MIRROR_ONLY CI=true CMUX_ZIG_LOCK="$TMP/mirror.lock" RUNNER_NAME=mirror-test-runner "$SEED" "$TMP/mirror-cache" "$TMP/mirror-src" > "$TMP/out" 2>&1 \
+      || status=$?
   fi
+  [[ "$status" != 0 ]] || fail "$mode: an incomplete mirror-only seed did not fail fast"
   cmp -s "$TMP/mirror-cache/p/N-m1.tar.gz" "$TMP/www/one.tar.gz" || fail "$mode: a mirrored package of the source was not seeded"
   [[ ! -e "$TMP/mirror-cache/p/N-other.tar.gz" ]] || fail "$mode: a package of another source was seeded"
   [[ ! -e "$TMP/mirror-cache/p/N-bad.tar.gz" ]] || fail "$mode: a copy whose sha256 differs from the lock took the final name"
   grep -q "the lock pins" "$TMP/out" || fail "$mode: a sha256 mismatch was not reported"
+  grep -q "mirror incomplete" "$TMP/out" || fail "$mode: incomplete mirror diagnostics were not reported"
+  grep -q "runner=mirror-test-runner" "$TMP/out" || fail "$mode: runner diagnostics were not reported"
   [[ ! -e "$TMP/mirror-cache/p/N-one.tar.gz" ]] || fail "$mode: mirror only, an upstream URL was fetched"
   grep -q "Seeded 1 of 3 Zig package archives from the mirror" "$TMP/out" || fail "$mode: the mirror summary miscounts"
   grep -q "Mirror only" "$TMP/out" || fail "$mode: mirror only was not reported"
 done
+
+# Mirror-only remains successful when every required archive is available.
+cat > "$TMP/mirror-complete.lock" <<EOF
+# HASH SHA256 TAGS UPSTREAM DEPS
+mirror $base/m/
+N-m1 $one_sha mirror-src $base/one.tar.gz -
+EOF
+rm -rf "$TMP/mirror-cache"; mkdir -p "$TMP/mirror-cache"
+CMUX_ZIG_LOCK="$TMP/mirror-complete.lock" CMUX_ZIG_MIRROR_ONLY=1 "$SEED" "$TMP/mirror-cache" "$TMP/mirror-src" > "$TMP/out" 2>&1 \
+  || fail "a complete mirror-only seed did not exit 0"
+grep -q "Seeded 1 of 1 Zig package archives from the mirror" "$TMP/out" || fail "a complete mirror summary miscounts"
 # A cache path with a backslash, as on a Windows runner (C:\Users\...\zig): GNU
 # sha256sum, and shasum, put a "\" before the hash of a file whose name has one,
 # so every mirror copy failed its check ("has sha256 \<hash>, the lock pins
