@@ -9520,9 +9520,10 @@ describe("team tunnel cron reconciliation", () => {
         return ["member-1"];
       },
     };
-    await Effect.runPromise(reconcileVmProviderStatuses({ teamDirectory: directory }).pipe(Effect.provide(Layer.mergeAll(Layer.succeed(VmRepository, repo), Layer.succeed(VmProviderGateway, provider), Layer.succeed(VmBillingGateway, noOpVmBillingGateway())))));
+    const result = await Effect.runPromise(reconcileVmProviderStatuses({ teamDirectory: directory }).pipe(Effect.provide(Layer.mergeAll(Layer.succeed(VmRepository, repo), Layer.succeed(VmProviderGateway, provider), Layer.succeed(VmBillingGateway, noOpVmBillingGateway())))));
     expect(detached).toEqual(["tun-removed@vpc-team-1", "tun-revoked@vpc-team-1", "tun-gone@vpc-team-gone", "tun-good@vpc-team-good"]);
     expect(directoryCalls).toEqual(["team-1", "team-gone", "team-error", "team-good"]);
+    expect(result.teamTunnelReconciliation).toEqual({ checked: 6, detached: 4, failed: 3, incomplete: false });
   });
 
   test("runs status and heal before the bounded team pass and leaves unprocessed teams for the next run", async () => {
@@ -9565,7 +9566,10 @@ describe("team tunnel cron reconciliation", () => {
     ))));
     expect(events).toEqual(["status", "revoke-model-plane", "heal", "directory-first", "tun-first"]);
     expect(pages).toBe(1);
-    expect(result).toEqual({ checked: 1, updated: 0, destroyed: 1, skipped: 0, repaused: 0, skippedNoGetStatus: false });
+    expect(result).toEqual({
+      checked: 1, updated: 0, destroyed: 1, skipped: 0, repaused: 0, skippedNoGetStatus: false,
+      teamTunnelReconciliation: { checked: 1, detached: 1, failed: 0, incomplete: true },
+    });
   });
 
   test("directory timeout skips a team and pages continue after the last team and provider", async () => {
@@ -9583,9 +9587,23 @@ describe("team tunnel cron reconciliation", () => {
     ]);
     const provider = teamCronProvider({ networks: { "team-page-1": ["tun-timeout"], "team-page-2": ["tun-page-2"] }, detached });
     const directory = { listMemberIds: async (teamId: string) => teamId === "team-page-1" ? new Promise<readonly string[]>(() => {}) : ["member-1"] };
-    await Effect.runPromise(reconcileVmProviderStatuses({ teamDirectory: directory, directoryTimeoutMs: 1, teamNetworkPageSize: 1 }).pipe(Effect.provide(Layer.mergeAll(Layer.succeed(VmRepository, repo), Layer.succeed(VmProviderGateway, provider), Layer.succeed(VmBillingGateway, noOpVmBillingGateway())))));
+    const result = await Effect.runPromise(reconcileVmProviderStatuses({ teamDirectory: directory, directoryTimeoutMs: 1, teamNetworkPageSize: 1 }).pipe(Effect.provide(Layer.mergeAll(Layer.succeed(VmRepository, repo), Layer.succeed(VmProviderGateway, provider), Layer.succeed(VmBillingGateway, noOpVmBillingGateway())))));
     expect(detached).toEqual(["tun-page-2@vpc-team-page-2"]);
     expect(afters).toEqual([undefined, { teamId: "team-page-1", provider: "freestyle" }, { teamId: "team-page-2", provider: "freestyle" }]);
+    expect(result.teamTunnelReconciliation).toEqual({ checked: 2, detached: 1, failed: 1, incomplete: false });
+  });
+
+  test("owner-list failure reports an incomplete revocation pass after status reconciliation", async () => {
+    const vm = testCloudVmRow({ providerVmId: "provider-vm-cron-list" });
+    const repo: VmRepositoryShape = {
+      ...teamCronRepo(vm, () => [], []),
+      reconciliationCandidates: () => Effect.succeed([vm]),
+      listActiveTeamVmOwners: () => Effect.fail(new VmDatabaseError({ operation: "listActiveTeamVmOwners", cause: new Error("database down") })),
+    };
+    const provider = teamCronProvider({ networks: {}, detached: [] });
+    const result = await Effect.runPromise(reconcileVmProviderStatuses({ teamDirectory: { listMemberIds: async () => [] } }).pipe(Effect.provide(Layer.mergeAll(Layer.succeed(VmRepository, repo), Layer.succeed(VmProviderGateway, provider), Layer.succeed(VmBillingGateway, noOpVmBillingGateway())))));
+    expect(result.checked).toBe(1);
+    expect(result.teamTunnelReconciliation).toEqual({ checked: 0, detached: 0, failed: 0, incomplete: true });
   });
 });
 
