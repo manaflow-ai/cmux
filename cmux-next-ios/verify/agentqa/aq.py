@@ -454,8 +454,14 @@ def new_chat(harness_label="fake", timeout=60):
         return opened
     s.tap_el(s.wait(label="Model", timeout=10))
     time.sleep(0.8)
+    before = {e.label for e in s.tree()}
     s.tap_el(s.wait(prefix=harness_label, timeout=15))
-    time.sleep(0.5)
+    time.sleep(0.8)
+    # A harness with models is a submenu: nothing is picked until a model is; take its first.
+    models = [e for e in s.tree() if e.label and e.label not in before and e.kind == "Button"]
+    if models:
+        s.tap_el(models[0])
+        time.sleep(0.5)
     return opened
 
 

@@ -20,13 +20,21 @@ def start_with(j, harness_label, model_label=None):
     time.sleep(0.8)
     row = s.wait(prefix=harness_label, kind="Button", timeout=15)
     check(row, f"no harness row {harness_label!r}")
+    before = {e.label for e in s.find(kind="Button")}
     s.tap_el(row)
     time.sleep(0.8)
+    # A harness with models is a submenu: nothing is picked until a model is. Without a model
+    # label, its first model (the menu keeps the Mac's order).
     if model_label:
         m = s.wait(prefix=model_label, kind="Button", timeout=8)
         check(m, f"no model row {model_label!r}")
         s.tap_el(m)
         time.sleep(0.5)
+    else:
+        models = [e for e in s.find(kind="Button") if e.label and e.label not in before]
+        if models:
+            s.tap_el(models[0])
+            time.sleep(0.5)
     return opened
 
 

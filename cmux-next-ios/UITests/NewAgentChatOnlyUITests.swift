@@ -5,8 +5,9 @@ import XCTest
 /// Agent Chat With…' on the iOS app, as it is redundant (New Agent alone suffices)"). Another agent
 /// or model is the chat's own composer picker, before or after its first message.
 ///
-/// Each place that listed it now lists New Agent Chat alone: the tab grid's (+), the grid's More ›
-/// New, and the Workspaces list's New Workspace panel. Each menu's frame is kept as an attachment.
+/// The tab grid's (+) and the grid's More › New listed it under New Agent Chat; they list New Agent
+/// Chat alone now. The Workspaces list's New Workspace panel never listed it, and is checked so it
+/// never does. Each menu's frame is kept as an attachment.
 ///
 ///     ios-live test --ref SHA --arg ui=NewAgentChatOnlyUITests
 final class NewAgentChatOnlyUITests: XCTestCase {
