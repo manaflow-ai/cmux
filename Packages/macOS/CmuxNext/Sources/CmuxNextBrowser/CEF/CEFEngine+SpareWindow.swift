@@ -14,10 +14,11 @@ extension CEFEngine {
         return CEFRuntime.shared.spareWindow.prepare(runtime: .shared)
     }
 
-    /// The one off-the-record profile every cmux page shares (the App's page host), begun at the first
-    /// ask: a page keeps nothing on disk, and no profile of the person's touches it. From then on its
-    /// store keeps a spare Chromium window of its own (`CEFSpareWindow`), so each page after the first
-    /// joins a window made at an idle moment (`preparePageSpareWindow`) instead of building one.
+    /// The one off-the-record profile every cmux page shares (the App's page host): a page keeps nothing
+    /// on disk, and no profile of the person's touches it. It is created when the first cmux page asks,
+    /// or by launch warmup when Chromium is the default engine. From then on its store keeps a spare
+    /// Chromium window of its own (`CEFSpareWindow`), so each page joins a window made at an idle moment
+    /// (`preparePageSpareWindow`) instead of building one.
     public func cmuxPageProfile() -> BrowserProfileID {
         let runtime = CEFRuntime.shared
         if let pages = runtime.pageSpareWindow { return pages.profile }
@@ -34,11 +35,16 @@ extension CEFEngine {
     }
 
     /// Builds the cmux pages' spare window (`wantsPageSpareWindow`), unless another Chromium window is
-    /// being built. Call at an idle moment: it holds the main thread. True when it started.
+    /// being built. The first call also creates the pages' off-the-record profile, so launch warmup can
+    /// prepare the first page before a restored chat asks for it. Call at an idle moment: it holds the
+    /// main thread. True when it started.
     @discardableResult
     public func preparePageSpareWindow() -> Bool {
         adoptStores()
-        return CEFRuntime.shared.pageSpareWindow?.prepare(runtime: .shared) ?? false
+        let runtime = CEFRuntime.shared
+        guard runtime.state == .ready, runtime.acceptsNewBrowsers else { return false }
+        if runtime.pageSpareWindow == nil { _ = cmuxPageProfile() }
+        return runtime.pageSpareWindow?.prepare(runtime: runtime) ?? false
     }
 
     /// Closes the untaken spare Chromium window and its waiting page, if up (`debug.cef drop_spare`: what
