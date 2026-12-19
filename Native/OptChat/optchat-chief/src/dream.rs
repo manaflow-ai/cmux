@@ -662,7 +662,10 @@ pub fn model_for_route(
     if route.family == crate::acpmux::Family::Claude {
         Some(DEFAULT_CLAUDE_MODEL.to_owned())
     } else {
+        // A static summary profile is not a selection for the nightly
+        // review. Only its own override can opt into that transport.
         crate::compactor::sanitize_model_for_family(route.family, route.model.clone())
+            .filter(|m| !m.starts_with("direct:"))
     }
 }
 
@@ -690,13 +693,20 @@ pub struct JudgeDream {
 impl DreamModel for JudgeDream {
     fn ask(&self, system: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
         let (harness, model) = (self.pick_route)();
+        let ask = crate::brain::reaction_wake::JudgeAsk {
+            harness,
+            model,
+            effort: None,
+            prompt: format!("{system}\n\n{prompt}"),
+        };
+        if ask.pi_text_review() {
+            return self.judge.review_if_current(&ask, &|| {
+                let (harness, model) = (self.pick_route)();
+                harness == ask.harness && model == ask.model
+            });
+        }
         self.judge.judge_for(
-            &crate::brain::reaction_wake::JudgeAsk {
-                harness,
-                model,
-                effort: None,
-                prompt: format!("{system}\n\n{prompt}"),
-            },
+            &ask,
             crate::brain::reaction_wake::JudgePurpose::MemoryReview,
         )
     }
@@ -766,6 +776,47 @@ mod route_tests {
     use super::*;
     use crate::acpmux::Family;
     use crate::compactor_follow::Route;
+
+    #[test]
+    fn a_review_separates_the_instructions_from_the_source_with_a_blank_line() {
+        struct Recording;
+        impl crate::brain::ReactionJudge for Recording {
+            fn judge(&self, ask: &crate::brain::JudgeAsk) -> Result<String, String> {
+                assert_eq!(ask.prompt, "review instructions\n\nprivate source");
+                Ok("ok".into())
+            }
+        }
+        for (harness, model) in [
+            ("pi", "morph-ultra/morph-dsv41flash"),
+            ("codex", "gpt-6.3-astra"),
+            ("claude", DEFAULT_CLAUDE_MODEL),
+        ] {
+            let review = JudgeDream {
+                judge: std::sync::Arc::new(Recording),
+                pick_route: std::sync::Arc::new(move || (Some(harness.into()), Some(model.into()))),
+            };
+            assert_eq!(
+                review
+                    .ask("review instructions", "private source")
+                    .unwrap()
+                    .0,
+                "ok"
+            );
+        }
+    }
+
+    #[test]
+    fn a_direct_summary_profile_does_not_opt_the_review_in() {
+        let direct = "direct:morph-ultra/morph-kimik31";
+        let pi = Route {
+            fast: false,
+            harness: "pi".into(),
+            family: Family::Other,
+            model: Some(direct.to_owned()),
+        };
+        assert_eq!(model_for_route(None, &pi), None);
+        assert_eq!(model_for_route(Some(direct), &pi).as_deref(), Some(direct));
+    }
 
     #[test]
     fn dream_model_follows_route_and_never_sends_claude_to_non_claude() {

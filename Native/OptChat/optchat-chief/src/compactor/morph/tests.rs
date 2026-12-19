@@ -92,7 +92,7 @@ fn server_for(
     let mut owner = AcpmuxCompactor::new(Arc::new(Catalog), spec, Slots::new(4))
         .with_trace(Trace::open(&home.join("trace"), true).unwrap());
     owner.morph = Some(
-        Morph::configured(&owner, move |_, model| {
+        Morph::configured(&owner, move |_, model, _| {
             assert_eq!(model, route);
             let options = json!({
                 "baseURL": url, "apiKey": "test-credential", "headers": {"X-Purpose": "compaction"}
@@ -358,10 +358,10 @@ fn nonstandard_harness_or_explicit_effort_stays_on_the_agent() {
     );
     let mut owner = AcpmuxCompactor::new(Arc::new(Catalog), spec, Slots::new(1));
     owner.spec.effort = Some("custom".into());
-    assert!(Morph::configured(&owner, |_, _| unreachable!()).is_none());
+    assert!(Morph::configured(&owner, |_, _, _| unreachable!()).is_none());
     owner.spec.effort = None;
     owner.spec.harness = "codex".into();
-    assert!(Morph::configured(&owner, |_, _| unreachable!()).is_none());
+    assert!(Morph::configured(&owner, |_, _, _| unreachable!()).is_none());
 }
 
 #[test]
@@ -376,13 +376,13 @@ fn an_explicit_profile_is_rechecked_before_parking_a_node() {
             vec![("200 OK", response("keep this fact"))],
         );
         let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
-        let resolve = std::mem::replace(&mut route.resolve, Box::new(|_, _| unreachable!()));
+        let resolve = std::mem::replace(&mut route.resolve, Box::new(|_, _, _| unreachable!()));
         let reads = AtomicU64::new(0);
-        route.resolve = Box::new(move |owner, name| {
+        route.resolve = Box::new(move |owner, name, purpose| {
             if reads.fetch_add(1, Ordering::Relaxed) == 0 {
                 return Ok(None);
             }
-            resolve(owner, name)
+            resolve(owner, name, purpose)
         });
         let request = CompactRequest {
             imported: false,
@@ -398,14 +398,14 @@ fn an_explicit_profile_is_rechecked_before_parking_a_node() {
         assert_eq!(handle.join().unwrap().len(), 1);
 
         let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
-        route.resolve = Box::new(|_, _| Ok(None));
+        route.resolve = Box::new(|_, _, _| Ok(None));
         let missing = model.call(&request, &[]).unwrap_err();
         assert!(missing.setup && missing.message.contains("cannot verify"));
         model.end(&request);
 
         let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
         let reads = AtomicU64::new(0);
-        route.resolve = Box::new(move |owner, _| {
+        route.resolve = Box::new(move |owner, _, _| {
             match reads.fetch_add(1, Ordering::Relaxed) {
                 0 => {}
                 1 => owner.route_changed(),
@@ -468,7 +468,7 @@ fn a_size_retry_cannot_reuse_a_provider_after_configuration_changes() {
     };
     let reply = model.call(&request, &[]).unwrap();
     let morph = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
-    morph.resolve = Box::new(|_, _| Ok(None));
+    morph.resolve = Box::new(|_, _, _| Ok(None));
     let retry = Followup {
         reply,
         retry: "shorter".into(),
@@ -645,4 +645,256 @@ fn pi_ultra_uses_the_text_endpoint_without_opening_a_coding_session() {
         assert_eq!(rows[0]["harness"], "pi");
         assert_eq!(rows[0]["transport"], "chat.completions");
     }
+}
+
+#[test]
+fn pi_review_uses_its_own_profile_without_tools_and_keeps_costs_out_of_summaries() {
+    use crate::brain::ReactionJudge;
+    use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+    for route in [
+        "morph-ultra/morph-dsv41flash",
+        "direct:morph-ultra/morph-dsv41flash",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut call = response("bad");
+        call["choices"][0]["message"]["tool_calls"] = json!([{"name":"Bash"}]);
+        let (owner, http) = server_for(
+            dir.path(),
+            "pi",
+            route,
+            vec![
+                ("200 OK", response("no changes")),
+                ("200 OK", call),
+                (
+                    "429 Too Many Requests\r\nRetry-After: 1800",
+                    json!({"private":"limit"}),
+                ),
+            ],
+        );
+        let ask = JudgeAsk {
+            harness: Some("pi".to_owned()),
+            model: Some(route.to_owned()),
+            effort: None,
+            prompt: "private review instructions and a correction".to_owned(),
+        };
+        let review = || owner.judge_for(&ask, JudgePurpose::MemoryReview);
+        assert_eq!(review().unwrap(), ("no changes".into(), None));
+        assert!(review().unwrap_err().contains("incomplete"));
+        assert!(review().unwrap_err().contains("429"));
+        // The last attempt hits the shared provider cooldown locally.
+        assert!(review().unwrap_err().contains("429"));
+        let requests = http.join().unwrap();
+        assert_eq!(requests.len(), 3);
+        for request in requests {
+            assert_eq!(
+                request,
+                json!({"model":"morph-dsv41flash","messages":[{"role":"user","content":ask.prompt}]})
+            );
+        }
+        let rows = traces(dir.path());
+        let events: Vec<_> = rows.iter().filter(|row| row["ev"] == "node").collect();
+        assert_eq!(events.len(), 4);
+        assert_eq!(events[3]["prompts"], 0);
+        assert_eq!(events[3]["ok"], false);
+        assert!(events[..3].iter().all(|row| row["node"] == "memory_review"
+            && row["harness"] == "pi"
+            && row["prompts"] == 1));
+        assert_eq!(events[0]["usage"]["input"], 452);
+        assert_eq!(events[1]["ok"], false);
+        assert_eq!(events[2]["ok"], false);
+        assert_ne!(events[0]["usage_key"], events[1]["usage_key"]);
+        assert!(!format!("{rows:?}").contains("private"));
+        assert!(
+            owner
+                .morph
+                .as_ref()
+                .unwrap()
+                .nodes
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn pi_review_rechecks_the_account_and_cancels_on_a_switch_before_http() {
+    use crate::brain::ReactionJudge;
+    use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+    use optchat_host::CompactModel;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut owner, http) = server_for(dir.path(), "pi", MODEL, vec![]);
+    let ask = JudgeAsk {
+        harness: Some("pi".to_owned()),
+        model: Some(MODEL.to_owned()),
+        effort: None,
+        prompt: "private content".to_owned(),
+    };
+    let route = Arc::get_mut(&mut owner).unwrap().morph.as_mut().unwrap();
+    let resolve = std::mem::replace(&mut route.resolve, Box::new(|_, _, _| unreachable!()));
+    let attempts = AtomicU64::new(0);
+    route.resolve = Box::new(move |owner, model, purpose| {
+        if attempts.fetch_add(1, Ordering::Relaxed) == 0 {
+            return Ok(None);
+        }
+        owner.route_changed();
+        resolve(owner, model, purpose)
+    });
+    let attempt = || {
+        owner
+            .judge_for(&ask, JudgePurpose::MemoryReview)
+            .unwrap_err()
+    };
+    assert!(attempt().contains("Cannot verify"));
+    assert!(attempt().contains("route changed"));
+    let rows = traces(dir.path());
+    let events: Vec<_> = rows.iter().filter(|row| row["ev"] == "node").collect();
+    assert_eq!(events.len(), 2);
+    assert!(
+        events
+            .iter()
+            .all(|row| row["prompts"] == 0 && row["ok"] == false)
+    );
+    assert!(!format!("{rows:?}").contains("private content"));
+    assert!(http.join().unwrap().is_empty());
+}
+
+#[test]
+fn pi_review_observes_a_harness_change_but_not_a_summary_change_during_resolution() {
+    use crate::brain::ReactionJudge;
+    use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+    use crate::compactor_follow::{FollowingCompactor, RouteInputs};
+    use optchat_host::CompactModel;
+    for switch_turn in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("engine.json");
+        let mut choice = crate::engine::EngineChoice {
+            harness: Some("pi".into()),
+            model: Some(MODEL.into()),
+            compactor_harness: Some("opencode".into()),
+            compactor_model: Some("direct:morph-ultra/morph-dsv41flash".into()),
+            ..Default::default()
+        };
+        crate::engine::save(&path, &choice).unwrap();
+        let ask = JudgeAsk {
+            harness: choice.harness.clone(),
+            model: choice.model.clone(),
+            effort: None,
+            prompt: "private preferences".into(),
+        };
+        let (mut owner, http) = server_for(
+            dir.path(),
+            "pi",
+            MODEL,
+            if switch_turn {
+                vec![]
+            } else {
+                vec![("200 OK", response("ok"))]
+            },
+        );
+        let r = Arc::get_mut(&mut owner).unwrap().morph.as_mut().unwrap();
+        let resolve = std::mem::replace(&mut r.resolve, Box::new(|_, _, _| unreachable!()));
+        let engine = path.clone();
+        if switch_turn {
+            choice.harness = Some("codex".into());
+            choice.model = Some("chat".into());
+        } else {
+            choice.compactor_model = Some("direct:morph-ultra/morph-kimik31".into());
+        }
+        r.resolve = Box::new(move |owner, model, purpose| {
+            crate::engine::save(&engine, &choice).unwrap();
+            // With summaries pinned, only the second edit changes the
+            // summary route and invalidates this backend's summaries.
+            if !switch_turn {
+                owner.route_changed();
+            }
+            resolve(owner, model, purpose)
+        });
+        let follower = FollowingCompactor::from_engine(
+            path,
+            RouteInputs {
+                followable: [
+                    ("pi".into(), Family::Other),
+                    ("codex".into(), Family::Codex),
+                    ("opencode".into(), Family::Other),
+                ]
+                .into_iter()
+                .collect(),
+                ..Default::default()
+            },
+            Box::new(move |_| owner.clone()),
+            Arc::new(|_| {}),
+        );
+        let before = follower.route();
+        let result = follower.judge_for(&ask, JudgePurpose::MemoryReview);
+        assert_eq!(before == follower.route(), switch_turn);
+        if switch_turn {
+            assert!(result.unwrap_err().contains("route changed"));
+        } else {
+            assert_eq!(result.unwrap().0, "ok");
+        }
+        assert_eq!(http.join().unwrap().len(), usize::from(!switch_turn));
+    }
+}
+
+#[test]
+fn pi_review_checks_the_pinned_hosts_live_pick_again_just_before_sending() {
+    use crate::dream::{DreamModel, JudgeDream};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut owner, http) = server_for(dir.path(), "pi", MODEL, vec![]);
+    let r = Arc::get_mut(&mut owner).unwrap().morph.as_mut().unwrap();
+    let resolve = std::mem::replace(&mut r.resolve, Box::new(|_, _, _| unreachable!()));
+    let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let switched = active.clone();
+    r.resolve = Box::new(move |owner, model, purpose| {
+        switched.store(false, Ordering::SeqCst);
+        resolve(owner, model, purpose)
+    });
+    let dream = JudgeDream {
+        judge: owner,
+        pick_route: Arc::new(move || {
+            let model = active.load(Ordering::SeqCst).then(|| MODEL.to_owned());
+            (Some("pi".into()), model)
+        }),
+    };
+    assert!(
+        dream
+            .ask("review", "private")
+            .unwrap_err()
+            .contains("route changed")
+    );
+    assert!(http.join().unwrap().is_empty());
+    let rows = traces(dir.path());
+    assert!(
+        rows.iter()
+            .any(|row| row["node"] == "memory_review" && row["prompts"] == 0)
+    );
+}
+
+#[test]
+fn pi_review_on_another_model_keeps_the_summary_session_warm() {
+    use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+    use crate::compactor::{Warm, slot_preset};
+    let dir = tempfile::tempdir().unwrap();
+    let (owner, http) = server_for(dir.path(), "pi", MODEL, vec![]);
+    // Another Family::Other summarizer can have the same slot range.
+    // The mock rejects any request to end its warm session.
+    owner.slots.put_warm(Warm {
+        id: "warm-summary".into(),
+        slot: 0,
+        cwd: dir.path().join("shared"),
+        preset: slot_preset(&owner.spec.preset, owner.spec.slot_offset),
+        key: 23,
+        system: None,
+    });
+    let ask = JudgeAsk {
+        harness: Some("pi".into()),
+        model: Some("direct:morph-ultra/morph-dsv41flash-1214".into()),
+        effort: None,
+        prompt: "review".into(),
+    };
+    let result = owner.pi_memory_review(&ask, JudgePurpose::MemoryReview, Some(&|| false));
+    assert_eq!(owner.slots.take_warm(23).unwrap().id, "warm-summary");
+    assert!(result.unwrap().unwrap_err().contains("route changed"));
+    assert!(http.join().unwrap().is_empty());
 }
