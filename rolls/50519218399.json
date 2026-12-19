@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50519218399",
+  "recorded_at": "2026-12-19T17:57:26Z",
+  "reason": "cmux-tui 63c7c121c728 changes the image's cmux-tui (pinned 06c182d8c167)",
+  "dry_run": false,
+  "cmux_tui": "63c7c121c728a8e6ff5b5b3235ebc075cf02d18a",
+  "fixes": [
+    {
+      "sha": "a8afc977216f9c4f5761944c2c34ac1ecc68ae0d",
+      "mergedAt": "2026-12-19T09:22:28-08:00",
+      "subject": "build(cmux-egress): gate http and ws stacks behind default features (#86992)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T17:57:26Z",
+    "snapshot_id": "sh-d9922799e0db4cb6a5ebca0061f0c4f3",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50519218399): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d93fdda3138125d24b8547572b71be9eda82226c",
+    "image": "cloud-native-auto-63c7c121-50519218399-1",
+    "revision": "ci-50519218399-1",
+    "at": "2026-12-19T17:57:26Z"
+  },
+  "rolled_back": false
+}
