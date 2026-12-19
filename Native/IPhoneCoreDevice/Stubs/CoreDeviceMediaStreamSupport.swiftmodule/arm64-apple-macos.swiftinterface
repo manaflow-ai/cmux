@@ -1,0 +1,50 @@
+// swift-interface-format-version: 1.0
+// swift-module-flags: -target arm64-apple-macos14.0 -enable-library-evolution -swift-version 5 -enforce-exclusivity=checked -module-name CoreDeviceMediaStreamSupport
+// Hand-written declarations of CoreDevice's media stream client (see CoreDeviceProtocols.swiftinterface).
+import CoreDevice
+import CoreGraphics
+import Foundation
+import QuartzCore
+import Swift
+import _Concurrency
+
+public struct VideoStreamSendConfiguration {
+}
+public struct VideoStreamReceiveConfiguration {
+}
+public enum VideoStreamConfiguration {
+  case send(CoreDeviceMediaStreamSupport.VideoStreamSendConfiguration)
+  case receive(CoreDeviceMediaStreamSupport.VideoStreamReceiveConfiguration)
+  public static func receiveMirroredPrimary(layer: QuartzCore.CALayer, timeout: Swift.UInt) -> CoreDeviceMediaStreamSupport.VideoStreamConfiguration
+}
+
+public struct VideoStreamAttributes {
+  public var ratio: CoreGraphics.CGSize { get }
+  public var contentsRect: CoreGraphics.CGRect { get }
+  public var scaleFactor: Swift.Float { get }
+}
+
+public enum VideoStreamEvent {
+  case remoteVideoAttributesChanged(CoreDeviceMediaStreamSupport.VideoStreamAttributes)
+  case receivedLastDecodedFrame(Foundation.Data)
+  case receivedFirstFrame
+}
+
+public protocol MediaStreamProtocol : _Concurrency.Actor {
+  associatedtype Configuration
+  associatedtype Event
+  var configuration: Self.Configuration { get }
+  func activate() async throws -> _Concurrency.AsyncThrowingStream<Self.Event, any Swift.Error>
+  func invalidate() async
+}
+
+public protocol VideoStream : CoreDeviceMediaStreamSupport.MediaStreamProtocol where Self.Configuration == CoreDeviceMediaStreamSupport.VideoStreamConfiguration, Self.Event == CoreDeviceMediaStreamSupport.VideoStreamEvent {
+  func requestLastDecodedFrame() async
+}
+
+public actor MediaStreamSession {
+  public init(clientSessionID: Foundation.UUID)
+  public func makeVideoStream(withConfiguration: CoreDeviceMediaStreamSupport.VideoStreamConfiguration, fromRemoteDevice: CoreDevice.RemoteDevice) async throws -> any CoreDeviceMediaStreamSupport.VideoStream
+  @objc deinit
+  nonisolated public var unownedExecutor: _Concurrency.UnownedSerialExecutor { get }
+}
