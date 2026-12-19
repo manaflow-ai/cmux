@@ -77,7 +77,8 @@ extension ControlCommandCoordinator {
             permissionMode: optionalTrimmedRawString(params, "permission_mode"),
             autoResume: source == "agent-hook" ? (bool(params, "auto_resume") ?? false) : false,
             remoteWorkspaceID: remoteWorkspaceID,
-            resumeEvidenceProvenance: optionalTrimmedRawString(params, "resume_evidence_provenance")
+            resumeEvidenceProvenance: optionalTrimmedRawString(params, "resume_evidence_provenance"),
+            modelName: optionalTrimmedRawString(params, "model_name")
         )
         return surfaceResumeResult(
             context?.controlSurfaceResumeSet(
@@ -234,6 +235,7 @@ extension ControlCommandCoordinator {
             "environment": environment,
             "launch_command": controlAgentLaunchCommandPayload(binding.launchCommand),
             "permission_mode": orNull(binding.permissionMode),
+            "model_name": orNull(binding.modelName),
             "auto_resume": .bool(binding.autoResume),
             "resume_evidence_provenance": orNull(binding.resumeEvidenceProvenance),
             "approval_policy": orNull(binding.approvalPolicyRawValue),
@@ -359,6 +361,7 @@ extension ControlCommandCoordinator {
             "fork_arguments": record.forkArguments.map { .array($0.map(JSONValue.string)) } ?? .null,
             "fork_arguments_working_directory": orNull(record.forkArgumentsWorkingDirectory),
             "permission_mode": orNull(record.permissionMode),
+            "model_name": orNull(record.modelName),
             "legacy_command": orNull(record.legacyCommand),
             "fork_command": orNull(record.forkCommand),
         ])

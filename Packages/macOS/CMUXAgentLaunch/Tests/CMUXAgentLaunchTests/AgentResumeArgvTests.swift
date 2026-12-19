@@ -87,6 +87,65 @@ struct AgentResumeArgvTests {
         )
     }
 
+    @Test("Antigravity resume re-applies the hook-observed model after the conversation")
+    func antigravityResumeAppliesObservedModelName() {
+        #expect(
+            AgentResumeArgv().builtInKind(
+                kind: "antigravity",
+                sessionId: "conversation-123",
+                executablePath: nil,
+                arguments: ["agy", "--dangerously-skip-permissions"],
+                observedModelName: "Gemini 4 Neon"
+            ) == [
+                "agy",
+                "--conversation",
+                "conversation-123",
+                "--model",
+                "Gemini 4 Neon",
+                "--dangerously-skip-permissions",
+            ]
+        )
+    }
+
+    @Test("Antigravity resume keeps the launch argv's own --model over the observed one")
+    func antigravityResumeLaunchModelWinsOverObserved() {
+        #expect(
+            AgentResumeArgv().builtInKind(
+                kind: "antigravity",
+                sessionId: "conversation-123",
+                executablePath: nil,
+                arguments: ["agy", "--model", "Gemini 4 Hydrogen"],
+                observedModelName: "Gemini 4 Neon"
+            ) == [
+                "agy",
+                "--conversation",
+                "conversation-123",
+                "--model",
+                "Gemini 4 Hydrogen",
+            ]
+        )
+    }
+
+    @Test("Antigravity resume ignores unusable observed model names", arguments: [
+        [""],
+        ["   \n "],
+        [String(repeating: "m", count: 129)],
+        ["Gemini\n4; rm -rf /"],
+    ])
+    func antigravityResumeRejectsUnusableObservedModelNames(
+        arguments: [String?]
+    ) {
+        #expect(
+            AgentResumeArgv().builtInKind(
+                kind: "antigravity",
+                sessionId: "conversation-123",
+                executablePath: nil,
+                arguments: ["agy"],
+                observedModelName: arguments[0]
+            ) == ["agy", "--conversation", "conversation-123"]
+        )
+    }
+
     @Test("Antigravity restore renders through its per-surface wrapper and preserves a custom binary")
     func antigravityRestoreUsesWrapperShim() {
         let quote: (String) -> String = { "'" + $0 + "'" }

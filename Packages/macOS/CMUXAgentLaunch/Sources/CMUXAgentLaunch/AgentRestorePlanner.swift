@@ -399,7 +399,8 @@ public struct AgentRestorePlanner: Sendable {
                     sessionId: checkpointID,
                     executablePath: launch?.executablePath,
                     arguments: launch?.arguments ?? [],
-                    observedPermissionMode: request.observedPermissionMode
+                    observedPermissionMode: request.observedPermissionMode,
+                    observedModelName: request.observedModelName
                 ) {
                     return (arguments, true)
                 }

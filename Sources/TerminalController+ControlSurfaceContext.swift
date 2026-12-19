@@ -117,7 +117,8 @@ extension TerminalController: ControlSurfaceContext {
             remoteSurfaceID: remoteContext?.surfaceID,
             remotePTYSessionID: remoteContext?.persistentPTYSessionID,
             updatedAt: effective.updatedAt,
-            resumeEvidenceProvenance: effective.resumeEvidenceProvenance
+            resumeEvidenceProvenance: effective.resumeEvidenceProvenance,
+            modelName: effective.modelName
         )
     }
 
