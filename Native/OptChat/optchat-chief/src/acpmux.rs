@@ -306,15 +306,15 @@ pub trait AgentPort: Send + Sync {
     }
     /// The session's recorded events after `after`, oldest first.
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String>;
-    /// Read an interrupted turn incrementally. Production ports release each
-    /// page before requesting the next one.
-    fn visit_events(
+    /// Stream a live or interrupted turn. Each page is delivered before
+    /// requesting the next one. A later request can fail after delivery.
+    fn visit_event_pages(
         &self,
         session: &str,
         after: u64,
-        visit: &mut dyn FnMut(AcpmuxEvent),
+        visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
     ) -> Result<(), String> {
-        self.events(session, after)?.into_iter().for_each(visit);
+        visit(self.events(session, after)?);
         Ok(())
     }
     /// The daemon this port talks to (its socket), recorded with each
@@ -1392,15 +1392,15 @@ pub fn find_named(client: &RpcClient, name: &str) -> Result<Option<String>, Stri
 /// `_acpmux/events` after `after`, every page (`hasMore`: a page ends at the daemon's byte limit).
 pub fn events(client: &RpcClient, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
     let mut all: Vec<AcpmuxEvent> = Vec::new();
-    visit_events(client, session, after, &mut |event| all.push(event))?;
+    visit_event_pages(client, session, after, &mut |page| all.extend(page))?;
     Ok(all)
 }
 
-fn visit_events(
+fn visit_event_pages(
     client: &RpcClient,
     session: &str,
     after: u64,
-    visit: &mut dyn FnMut(AcpmuxEvent),
+    visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
 ) -> Result<(), String> {
     const LIMIT: u64 = 10_000;
     let mut cursor = after;
@@ -1420,7 +1420,7 @@ fn visit_events(
             .collect();
         let more = result.get("hasMore") == Some(&json!(true)) || page.len() as u64 >= LIMIT;
         let last = page.iter().map(|e| e.seq).max().unwrap_or(cursor);
-        page.into_iter().for_each(&mut *visit);
+        visit(page);
         if !more || last <= cursor {
             return Ok(());
         }
@@ -1718,13 +1718,13 @@ impl AgentPort for Acpmux {
         events(&*self.client()?, session, after)
     }
 
-    fn visit_events(
+    fn visit_event_pages(
         &self,
         session: &str,
         after: u64,
-        visit: &mut dyn FnMut(AcpmuxEvent),
+        visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
     ) -> Result<(), String> {
-        visit_events(&*self.client()?, session, after, visit)
+        visit_event_pages(&*self.client()?, session, after, visit)
     }
 
     fn daemon(&self) -> Option<String> {

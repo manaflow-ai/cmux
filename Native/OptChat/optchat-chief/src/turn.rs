@@ -948,42 +948,45 @@ pub fn run_with_drafts(
     }
     let over_budget: std::cell::Cell<Option<f64>> = std::cell::Cell::new(None);
     let fetch = |fold: &mut TurnFold| -> Result<(), String> {
-        let before = fold.seq();
-        let pending = fold.terminal_after();
-        let mut entries = Vec::new();
-        for event in agents.events(&session, fold.seq())? {
-            entries.extend(fold.apply(&event));
-        }
-        // The brain reads it when a person's steer is past its deadline: a
-        // running call is never cut for a message (`brain/steer.rs`).
-        interrupt.set_tool_running(fold.tool_running());
-        crate::trace::tools(trace, &scope, fold.take_tool_traces());
-        if fold.seq() != before {
-            // The entries and the position they reach, in one transaction.
-            // Persist only the start of an unfinished stream. Its increments
-            // are already durable in acpmux. A steady stream costs no extra writes.
-            let terminal = terminal_change(&session, pending, fold);
-            append_folded(chat, &session, &entries, fold.seq(), terminal, log);
-            optchat_host::fault("turn:after-fold");
-            progress(&session, fold.seq());
-            publish(fold);
-            // A wake run past its cost limit stops now (check_in.rs).
-            if let Some(budget) = &start.budget
-                && over_budget.get().is_none()
-                && !interrupt.budget_lifted()
-            {
-                let spent = budget.spent(fold.requests());
-                if spent >= budget.limit_usd {
-                    over_budget.set(Some(spent));
-                    log(&format!(
-                        "turn {}: about ${spent:.3} reached its ${:.2} limit; stopping it",
-                        start.key, budget.limit_usd
-                    ));
-                    interrupt.request_hard();
+        // Publish and commit each page before requesting another. If the
+        // next request fails, the next fetch resumes after the last commit.
+        agents.visit_event_pages(&session, fold.seq(), &mut |page| {
+            let before = fold.seq();
+            let pending = fold.terminal_after();
+            let mut entries = Vec::new();
+            for event in page {
+                entries.extend(fold.apply(&event));
+            }
+            // The brain reads it when a person's steer is past its deadline: a
+            // running call is never cut for a message (`brain/steer.rs`).
+            interrupt.set_tool_running(fold.tool_running());
+            crate::trace::tools(trace, &scope, fold.take_tool_traces());
+            if fold.seq() != before {
+                // The entries and the position they reach, in one transaction.
+                // Persist only the start of an unfinished stream. Its increments
+                // are already durable in acpmux. A steady stream costs no extra writes.
+                let terminal = terminal_change(&session, pending, fold);
+                append_folded(chat, &session, &entries, fold.seq(), terminal, log);
+                optchat_host::fault("turn:after-fold");
+                progress(&session, fold.seq());
+                publish(fold);
+                // A wake run past its cost limit stops now (check_in.rs).
+                if let Some(budget) = &start.budget
+                    && over_budget.get().is_none()
+                    && !interrupt.budget_lifted()
+                {
+                    let spent = budget.spent(fold.requests());
+                    if spent >= budget.limit_usd {
+                        over_budget.set(Some(spent));
+                        log(&format!(
+                            "turn {}: about ${spent:.3} reached its ${:.2} limit; stopping it",
+                            start.key, budget.limit_usd
+                        ));
+                        interrupt.request_hard();
+                    }
                 }
             }
-        }
-        Ok(())
+        })
     };
     let mut last_fetch = Instant::now();
     let mut stream_due: Option<Instant> = None;
@@ -1571,51 +1574,19 @@ pub fn adopt_orphan(
     orphan: &Orphan,
     log: &dyn Fn(&str),
 ) -> Result<(), String> {
-    let after = orphan
-        .after
-        .max(crate::state::folded(chat, &orphan.session));
-    let mut fold = TurnFold::after(after);
-    let mut entries = Vec::new();
     // On a restart we may be the first host to actually deliver Stop.
     // Cancel before reading history. Even a failed history read must not
     // leave this particular session running.
     if orphan.owner_stopped {
         let _ = agents.cancel(&orphan.session);
     }
-    let pending = chat
-        .state(&crate::state::terminal_key(&orphan.session))
-        .map_err(|e| format!("reading pending terminal cursor: {e}"))?
-        .and_then(|s| s.parse::<u64>().ok())
-        .filter(|&start| start < after);
-    let mut prefix = pending.map(TurnFold::after);
-    let read = agents.visit_events(&orphan.session, pending.unwrap_or(after), &mut |event| {
-        if event.seq <= after {
-            if let Some(prior) = &mut prefix {
-                prior.apply(&event);
-            }
-            return;
-        }
-        if let Some(prior) = prefix.take() {
-            fold.restore_terminals(prior);
-        }
-        entries.extend(fold.apply(&event));
-    });
-    if let Err(e) = read {
+    if let Err(e) = fold_orphan(agents, chat, orphan, log) {
         if !orphan.owner_stopped {
             return Err(e);
         }
         // Stop still has to end the session. Do not commit a partial page
         // sequence or discard the cursor needed if that cleanup fails.
         log(&format!("reading stopped session {}: {e}", orphan.session));
-    } else {
-        if let Some(prior) = prefix {
-            fold.restore_terminals(prior);
-        }
-        entries.extend(fold.finish(None));
-        // A failed end_session can leave this turn running. Keep the first
-        // pending chunk recoverable even when this adoption saw it first.
-        let terminal = terminal_change(&orphan.session, pending, &fold);
-        append_folded(chat, &orphan.session, &entries, fold.seq(), terminal, log);
     }
     agents.end_session(&orphan.session)?;
     if let Err(e) = chat.put_state(&crate::state::forget_fold(&orphan.session)) {
@@ -1624,6 +1595,48 @@ pub fn adopt_orphan(
             orphan.session
         ));
     }
+    Ok(())
+}
+
+fn fold_orphan(
+    agents: &dyn AgentPort,
+    chat: &OptChat,
+    orphan: &Orphan,
+    log: &dyn Fn(&str),
+) -> Result<(), String> {
+    let after = orphan
+        .after
+        .max(crate::state::folded(chat, &orphan.session));
+    let mut fold = TurnFold::after(after);
+    let mut entries = Vec::new();
+    let pending = chat
+        .state(&crate::state::terminal_key(&orphan.session))
+        .map_err(|e| format!("reading pending terminal cursor: {e}"))?
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|&start| start < after);
+    let mut prefix = pending.map(TurnFold::after);
+    agents.visit_event_pages(&orphan.session, pending.unwrap_or(after), &mut |page| {
+        for event in page {
+            if event.seq <= after {
+                if let Some(prior) = &mut prefix {
+                    prior.apply(&event);
+                }
+                continue;
+            }
+            if let Some(prior) = prefix.take() {
+                fold.restore_terminals(prior);
+            }
+            entries.extend(fold.apply(&event));
+        }
+    })?;
+    if let Some(prior) = prefix {
+        fold.restore_terminals(prior);
+    }
+    entries.extend(fold.finish(None));
+    // A failed end_session can leave this turn running. Keep the first
+    // pending chunk recoverable even when this adoption saw it first.
+    let terminal = terminal_change(&orphan.session, pending, &fold);
+    append_folded(chat, &orphan.session, &entries, fold.seq(), terminal, log);
     Ok(())
 }
 

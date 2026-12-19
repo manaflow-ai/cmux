@@ -95,6 +95,7 @@ fn serve_with(
             std::thread::spawn(move || {
                 let mut out = conn.try_clone().unwrap();
                 let mut events: Vec<Value> = Vec::new();
+                let mut deferred_answer = None;
                 let mut send = |v: Value| writeln!(out, "{v}").unwrap();
                 for line in BufReader::new(conn).lines() {
                     let Ok(line) = line else { return };
@@ -198,10 +199,28 @@ fn serve_with(
                                     );
                                 }
                             }
-                            send(reply(json!({"stopReason": "end_turn"})));
+                            let answer = reply(json!({"stopReason":"end_turn"}));
+                            if prompt_id == "paged-live" {
+                                deferred_answer = Some(answer);
+                            } else {
+                                send(answer);
+                            }
                         }
                         "_acpmux/events" => {
                             let after = req["params"]["afterSeq"].as_u64().unwrap();
+                            // The live reader gets the first page, loses the
+                            // second, then hears the prompt has completed.
+                            if deferred_answer.is_some() && after == 0 {
+                                send(reply(json!({"events": &events[..5], "hasMore": true})));
+                                continue;
+                            }
+                            if let Some(answer) = deferred_answer.take() {
+                                send(
+                                    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"page two unavailable"}}),
+                                );
+                                send(answer);
+                                continue;
+                            }
                             if req["params"]["sessionId"] == "paged" {
                                 let seq = after + 1;
                                 send(reply(json!({
@@ -239,8 +258,8 @@ fn recovery_consumes_each_acpmux_page_before_requesting_the_next() {
     let port = Acpmux::new(socket, None, Vec::new());
     connect(&port);
     let mut seqs = Vec::new();
-    port.visit_events("paged", 0, &mut |event| {
-        seqs.push(event.seq);
+    port.visit_event_pages("paged", 0, &mut |page| {
+        seqs.extend(page.into_iter().map(|event| event.seq));
         let requested = requests
             .lock()
             .unwrap()
@@ -251,6 +270,64 @@ fn recovery_consumes_each_acpmux_page_before_requesting_the_next() {
     })
     .unwrap();
     assert_eq!(seqs, [1, 2, 3]);
+}
+
+#[test]
+fn live_catch_up_persists_page_one_before_a_failed_second_page_then_resumes() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let start = TurnStart {
+        key: "turn:paged".into(),
+        prompt_id: "paged-live".into(),
+        session: SessionSpec {
+            name: "paged-live".into(),
+            cwd: dir.path().join("session"),
+            harness: "claude-sr".into(),
+            policy: "approve-all".into(),
+            ..Default::default()
+        },
+        blocks: turn_blocks("<chat>\n</chat>", &["what is x?".into()]),
+        limit: Some(std::time::Duration::from_secs(10)),
+        ..Default::default()
+    };
+    let page_one = std::cell::Cell::new(false);
+    let outcome = turn::run(
+        &*port,
+        &chat,
+        &start,
+        &Interrupt::new(),
+        &|_| {},
+        &|session, seq| {
+            if seq == 5 {
+                assert_eq!(optchat_chief::state::folded(&chat, session), 5);
+                assert_eq!(chat.status().messages, 2);
+                page_one.set(true);
+            }
+        },
+        &optchat_chief::trace::Trace::off(),
+    );
+    assert!(page_one.get(), "first page must survive a failed next page");
+    assert_eq!(outcome.error, None);
+    assert_eq!(outcome.reply.as_deref(), Some("x is 1."));
+    assert_eq!(chat.status().messages, 4);
+    assert_eq!(chat.message(2).unwrap().1, "x holds 1");
+    let cursors: Vec<_> = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| r["method"] == "_acpmux/events")
+        .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
+        .collect();
+    assert!(cursors.starts_with(&[0, 5, 5]), "{cursors:?}");
 }
 
 #[test]

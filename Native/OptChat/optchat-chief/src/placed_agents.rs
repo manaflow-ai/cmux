@@ -223,13 +223,13 @@ impl AgentPort for PlacedPort {
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         self.port(session).events(session, after)
     }
-    fn visit_events(
+    fn visit_event_pages(
         &self,
         session: &str,
         after: u64,
-        visit: &mut dyn FnMut(AcpmuxEvent),
+        visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
     ) -> Result<(), String> {
-        self.port(session).visit_events(session, after, visit)
+        self.port(session).visit_event_pages(session, after, visit)
     }
     fn daemon(&self) -> Option<String> {
         self.home.daemon()

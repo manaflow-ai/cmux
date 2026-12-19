@@ -885,3 +885,37 @@ fn a_handoff_when_idle_stops_the_host_at_its_deadline() {
         "{fatal}"
     );
 }
+
+#[test]
+fn an_unreadable_terminal_cursor_does_not_defeat_stop_or_purge_a_live_orphan() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+
+    let h = Harness::new(default_script());
+    let mut orphan = Orphan {
+        session: "pi-cursor".into(),
+        after: 3,
+        owner_stopped: false,
+    };
+    let key = "fold-terminal/pi-cursor";
+    let db = rusqlite::Connection::open(h.chat.db_path()).unwrap();
+    db.execute("INSERT INTO state (key,value) VALUES (?1,x'FF')", [key])
+        .unwrap();
+    let adopt = |o: &Orphan| adopt_orphan(&*h.agents, &h.chat, o, &|_| {});
+    assert!(adopt(&orphan).unwrap_err().contains("cursor"));
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    assert!(h.chat.state(key).is_err());
+
+    orphan.owner_stopped = true;
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.cancel_errors_once.push_back("cannot cancel".into());
+        a.end_error = Some("cannot kill".into());
+    }
+    assert_eq!(adopt(&orphan).unwrap_err(), "cannot kill");
+    assert!(h.chat.state(key).is_err());
+    h.agents.inner.lock().unwrap().end_error = None;
+    adopt(&orphan).unwrap();
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["pi-cursor"]);
+    assert_eq!(h.chat.state(key).unwrap(), None);
+    assert!(h.log().is_empty());
+}
