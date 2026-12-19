@@ -1421,7 +1421,8 @@ fn visit_event_pages(
         let wait = match until {
             Some(by) => by
                 .checked_duration_since(std::time::Instant::now())
-                .ok_or("events: read deadline elapsed")?,
+                .ok_or("events: read deadline elapsed")?
+                .min(crate::rpc::CONTROL_DEADLINE),
             None => crate::rpc::CONTROL_DEADLINE,
         };
         // The previous page may have delivered Stop itself. During a

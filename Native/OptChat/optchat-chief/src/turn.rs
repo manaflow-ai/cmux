@@ -906,6 +906,16 @@ pub fn run_with_drafts(
             send_run(serde_json::Map::new(), steps, images);
         }
     };
+    // The session is on record before it can act: a host that stops from
+    // here on folds what it did at the next start, even if the brain never
+    // saved the id (it hears of it through `progress`, later).
+    if let Err(error) = append_folded(chat, &session, &[], after, Vec::new(), log) {
+        let _ = agents.end_session(&session);
+        return TurnOutcome {
+            error: Some(error),
+            ..TurnOutcome::default()
+        };
+    }
     // The run is on the conversation before the harness acts.
     send_run(
         crate::run::started(
@@ -917,16 +927,6 @@ pub fn run_with_drafts(
         Vec::new(),
         Vec::new(),
     );
-    // The session is on record before it can act: a host that stops from
-    // here on folds what it did at the next start, even if the brain never
-    // saved the id (it hears of it through `progress`, later).
-    if let Err(error) = append_folded(chat, &session, &[], after, Vec::new(), log) {
-        let _ = agents.end_session(&session);
-        return TurnOutcome {
-            error: Some(error),
-            ..TurnOutcome::default()
-        };
-    }
     let durable = std::cell::Cell::new(after);
     let failed_write = std::cell::Cell::new(false);
     let commit = |entries: &[Entry], seq: u64, pending| {
@@ -966,7 +966,13 @@ pub fn run_with_drafts(
                 agents, chat, start, interrupt, log, progress, trace, draft, run, starting,
             );
         }
-        // Not `unstarted`: the prompt may have gone out before the error.
+        // Keep the conversation from showing an active run after a
+        // failed start. The prompt might already have gone out.
+        send_run(
+            crate::run::ended(Some(&e), false, None, None, None),
+            Vec::new(),
+            Vec::new(),
+        );
         return TurnOutcome {
             error: Some(e),
             ..TurnOutcome::default()
@@ -976,15 +982,17 @@ pub fn run_with_drafts(
     let last_event = std::cell::Cell::new(Instant::now());
     let missing_page = std::cell::Cell::new(None::<Instant>);
     let history_gap = std::cell::Cell::new(false);
-    let fetch_before = |fold: &mut TurnFold, until: Option<Instant>| -> Result<(), String> {
+    // Yield regularly to queued receipts and corrections, even if
+    // the socket stays open and one history response never arrives.
+    const LIVE_READ: Duration = Duration::from_secs(2);
+    let fetch_before = |fold: &mut TurnFold, by: Instant| -> Result<(), String> {
         let was_hard = interrupt.is_hard();
         let keep_reading = || was_hard || !interrupt.is_hard();
-        let until = if was_hard {
-            let end = Instant::now() + Duration::from_secs(2);
-            Some(until.or(deadline).map_or(end, |by| by.min(end)))
+        let until = Some(if was_hard {
+            by.min(Instant::now() + LIVE_READ)
         } else {
-            until.or(deadline)
-        };
+            by
+        });
         // Publish and commit each page before requesting another. If the
         // next request fails, the next fetch resumes after the last commit.
         let read =
@@ -1044,7 +1052,10 @@ pub fn run_with_drafts(
         }
         read
     };
-    let fetch = |fold: &mut TurnFold| fetch_before(fold, None);
+    let fetch = |fold: &mut TurnFold| {
+        let end = Instant::now() + LIVE_READ;
+        fetch_before(fold, deadline.map_or(end, |at| at.min(end)))
+    };
     let mut last_fetch = Instant::now();
     let mut stream_due: Option<Instant> = None;
     let mut orphan = None;
@@ -1057,6 +1068,7 @@ pub fn run_with_drafts(
     // `turn_end`): the session is not kept.
     let mut answer_failed = false;
     let mut unconfirmed = false;
+    let mut acknowledged_cancel = false;
     let mut handoff_until = None;
     let mut carry_by = None;
     // When the fold ended on `turn_end` with the prompt's answer still to
@@ -1138,7 +1150,10 @@ pub fn run_with_drafts(
             let fetched = fetch(&mut fold);
             // An idle retry gets a fresh prompt id. Never issue it after
             // a handoff, or if cancellation or the final read was lost.
-            unconfirmed = handoff_until.is_some() || cancelled.is_err() || fetched.is_err();
+            unconfirmed = handoff_until.is_some()
+                || cancelled.is_err()
+                || fetched.is_err()
+                || (history_gap.get() && fold.saw_tool());
             let limit = start.idle_limit.unwrap_or_default();
             log(&format!("turn {}: {}", start.key, idle_error(limit)));
             finish(&mut fold, Some(idle_error(limit)));
@@ -1171,7 +1186,9 @@ pub fn run_with_drafts(
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    let fetched = fetch(&mut fold);
+                    // The turn deadline has already expired. Give only
+                    // the final history read its own small cleanup budget.
+                    let fetched = fetch_before(&mut fold, Instant::now() + LIVE_READ);
                     unconfirmed =
                         fetched.is_err() || handoff_until.is_some() || fold.ended().is_some();
                     let limit = start.limit.unwrap_or_default();
@@ -1264,7 +1281,7 @@ pub fn run_with_drafts(
                 // deadline across the first read and all retries.
                 let end = Instant::now() + ANSWER_WAIT;
                 let by = deadline.map_or(end, |at| at.min(end));
-                let mut fetched = fetch_before(&mut fold, Some(by));
+                let mut fetched = fetch_before(&mut fold, by);
                 // Done may be the only notification. Keep the original
                 // receipt and retry just the unread tail, never the prompt.
                 // Bound the whole catch-up, even when a page stops replying.
@@ -1278,7 +1295,7 @@ pub fn run_with_drafts(
                         if interrupt.wait_until(pause, Interrupt::is_hard) {
                             break;
                         }
-                        fetched = fetch_before(&mut fold, Some(by));
+                        fetched = fetch_before(&mut fold, by);
                         if fetched.is_ok() {
                             break;
                         }
@@ -1288,7 +1305,13 @@ pub fn run_with_drafts(
                     // or hand a half-read session to the next prompt.
                     if fetched.is_err() {
                         answer_failed = true;
-                        unconfirmed = !interrupt.is_hard();
+                        // A confirmed cancel still supersedes this turn.
+                        // Missing history prevents reuse but must not
+                        // turn a correction into a connection-loss post.
+                        acknowledged_cancel = answer.as_ref().is_ok_and(|v| {
+                            v.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+                        });
+                        unconfirmed = !interrupt.is_hard() && !acknowledged_cancel;
                     }
                 }
                 if answer.as_ref().is_ok_and(carried) {
@@ -1422,7 +1445,9 @@ pub fn run_with_drafts(
     };
     // finish() preserves an earlier turn_error. That diagnostic can be
     // retryable, but a missing receipt takes precedence over it.
-    let error = if unconfirmed {
+    let error = if acknowledged_cancel && !unconfirmed {
+        crate::fold::stop_error("cancelled")
+    } else if unconfirmed {
         Some(crate::acpmux::UNCONFIRMED.to_owned())
     } else {
         fold.ended().and_then(|e| e.error.clone())
