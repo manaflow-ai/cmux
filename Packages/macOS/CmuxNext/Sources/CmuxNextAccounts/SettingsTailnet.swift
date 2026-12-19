@@ -50,6 +50,16 @@ public final class SettingsTailnet: PageProvider {
         guard let vm = params["vm"]?.stringValue, !vm.isEmpty else {
             return ["ok": .bool(false), "errorCode": .string("missing_vm")]
         }
+        let loginServer: TailnetLoginServerURL.Validation
+        if verb == "joinVM" || verb == "connectVM" {
+            loginServer = TailnetLoginServerURL.validate(params["loginServer"]?.stringValue,
+                                                         allowHTTP: params["allowHttp"]?.boolValue == true)
+            if case .invalid = loginServer {
+                return ["ok": .bool(false), "errorCode": .string("invalid_login_server")]
+            }
+        } else {
+            loginServer = .omitted
+        }
         guard let binary = await cli() else {
             return ["ok": .bool(false), "errorCode": .string("cli_unavailable")]
         }
@@ -67,8 +77,8 @@ public final class SettingsTailnet: PageProvider {
             stdin = Data(key.utf8)
             arguments += ["--key-stdin"]
             if params["oauth"]?.boolValue == true { arguments.append("--oauth") }
-            if let value = params["loginServer"]?.stringValue, !value.isEmpty { arguments += ["--login-server", value] }
-            if let value = params["loginServer"]?.stringValue, !value.isEmpty, params["allowHttp"]?.boolValue == true {
+            if case let .valid(value) = loginServer { arguments += ["--login-server", value] }
+            if case .valid = loginServer, params["allowHttp"]?.boolValue == true {
                 arguments.append("--allow-http")
             }
             // The setting is a template: {vm} names the Cloud machine being joined. A connect's node
