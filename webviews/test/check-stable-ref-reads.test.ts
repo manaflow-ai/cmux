@@ -1,6 +1,7 @@
 // check-stable-ref-reads.mjs: verifies the useState/useMemo fast-skip, render-time stable-ref
 // detection, allow-comment opt-out, and worker-pool parity with single-threaded execution.
 import { describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import path from "node:path";
 import {
   findStableRefReads,
@@ -92,5 +93,32 @@ describe("findStableRefReads and findStableRefReadsBatch", () => {
     expect(parallel[4]).toEqual([]);
     expect(parallel[5]).toHaveLength(1);
     expect(parallel[6]).toHaveLength(1);
+  });
+
+  test("drains all remaining candidates in-process if every worker fails mid-batch", async () => {
+    const items = [
+      { file: fixtureFile("BadState1.tsx"), source: VIOLATION_USE_STATE },
+      { file: fixtureFile("BadStateArg1.tsx"), source: VIOLATION_USE_STATE_LITERAL_ARG },
+      { file: fixtureFile("Allowed1.tsx"), source: ALLOWED_USE_STATE },
+      { file: fixtureFile("WithSetter1.tsx"), source: CLEAN_WITH_SETTER },
+      { file: fixtureFile("BadState2.tsx"), source: VIOLATION_USE_STATE },
+      { file: fixtureFile("BadStateArg2.tsx"), source: VIOLATION_USE_STATE_LITERAL_ARG },
+      { file: fixtureFile("BadState3.tsx"), source: VIOLATION_USE_STATE },
+    ];
+    const failingWorker = () => {
+      const emitter = new EventEmitter() as EventEmitter & {
+        postMessage: () => void;
+        terminate: () => Promise<number>;
+      };
+      emitter.postMessage = () => {
+        queueMicrotask(() => emitter.emit("error", new Error("simulated worker failure")));
+      };
+      emitter.terminate = async () => 0;
+      return emitter;
+    };
+    const expected = await findStableRefReadsBatch(items, { workers: 1 });
+    const recovered = await findStableRefReadsBatch(items, { workers: 2, createWorker: failingWorker });
+    expect(recovered).toEqual(expected);
+    expect(recovered.filter((r) => r.length > 0)).toHaveLength(5);
   });
 });

@@ -2,6 +2,7 @@
 // scripts/reactCompilerSkips.mjs): a function the compiler skips by each route counts, once, and a skip
 // added to a file fails the check. Which files a change checks: check-compiler-bails.test.ts.
 import { expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import path from "node:path";
 import { compareToBaseline, findBails, findBailsBatch, shouldSkipBailCheck } from "../scripts/check-compiler-bails.mjs";
 import { compilerSkips } from "../scripts/reactCompilerSkips.mjs";
@@ -129,4 +130,34 @@ test("findBailsBatch worker-pool execution matches single-threaded findBails exa
   expect(parallel[1]).toEqual([]);
   expect(parallel[2]).toHaveLength(1);
   expect(parallel[3]).toHaveLength(1);
+});
+
+test("findBailsBatch drains all remaining candidates in-process if every worker fails mid-batch", async () => {
+  const skipped = clean.replace("{\n", '{\n  "use no memo";\n');
+  const errFn = clean.replace("  return", "  try {\n  } finally {\n  }\n  return");
+  const baseDir = path.dirname(file);
+  const items = [
+    { file: path.join(baseDir, "Skip1.tsx"), source: skipped },
+    { file: path.join(baseDir, "Err1.tsx"), source: errFn },
+    { file: path.join(baseDir, "Clean1.tsx"), source: clean },
+    { file: path.join(baseDir, "Skip2.tsx"), source: skipped },
+    { file: path.join(baseDir, "Err2.tsx"), source: errFn },
+    { file: path.join(baseDir, "Skip3.tsx"), source: skipped },
+    { file: path.join(baseDir, "Err3.tsx"), source: errFn },
+  ];
+  const failingWorker = () => {
+    const emitter = new EventEmitter() as EventEmitter & {
+      postMessage: () => void;
+      terminate: () => Promise<number>;
+    };
+    emitter.postMessage = () => {
+      queueMicrotask(() => emitter.emit("error", new Error("simulated worker failure")));
+    };
+    emitter.terminate = async () => 0;
+    return emitter;
+  };
+  const expected = await findBailsBatch(items, { workers: 1 });
+  const recovered = await findBailsBatch(items, { workers: 2, createWorker: failingWorker });
+  expect(recovered).toEqual(expected);
+  expect(recovered.filter((r) => r.length > 0)).toHaveLength(6);
 });

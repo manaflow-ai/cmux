@@ -265,10 +265,10 @@ if (!isMainThread && workerData?.stableRefWorker && parentPort) {
  * Runs `findStableRefReads` over a batch of `{ file, source }` items, fast-skipping files without
  * `useState`/`useMemo` and using worker threads when enough candidates warrant parallelism.
  * @param {Array<{ file: string, source: string }>} items
- * @param {{ workers?: number }} [options]
+ * @param {{ workers?: number, createWorker?: () => any }} [options]
  * @returns {Promise<string[][]>}
  */
-export async function findStableRefReadsBatch(items, { workers } = {}) {
+export async function findStableRefReadsBatch(items, { workers, createWorker } = {}) {
   /** @type {string[][]} */
   const results = Array.from({ length: items.length }, () => []);
   /** @type {Array<{ index: number, file: string, source: string }>} */
@@ -285,23 +285,34 @@ export async function findStableRefReadsBatch(items, { workers } = {}) {
     return results;
   }
 
-  let next = 0;
-  /** @type {Worker[]} */
-  const spawned = [];
   const workerFile = fileURLToPath(import.meta.url);
+  const spawnWorker = createWorker ?? (() => new Worker(workerFile, { workerData: { stableRefWorker: true } }));
+
+  let next = 0;
+  /** @type {Set<number>} */
+  const completed = new Set();
+  /** @type {Array<{ terminate: () => Promise<number> }>} */
+  const spawned = [];
   try {
     await Promise.all(
       Array.from({ length: maxWorkers }, () => {
-        const worker = new Worker(workerFile, { workerData: { stableRefWorker: true } });
+        const worker = spawnWorker();
         spawned.push(worker);
         return new Promise((resolve, reject) => {
           /** @type {{ index: number, file: string, source: string } | null} */
           let current = null;
+          let settled = false;
           let seq = 0;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            current = null;
+            resolve(undefined);
+          };
           const dispatchNext = () => {
+            if (settled) return;
             if (next >= candidates.length) {
-              current = null;
-              resolve(undefined);
+              finish();
               return;
             }
             current = candidates[next];
@@ -309,30 +320,30 @@ export async function findStableRefReadsBatch(items, { workers } = {}) {
             worker.postMessage({ seq: ++seq, file: current.file, source: current.source });
           };
           worker.on("message", (msg) => {
-            if (!current) return;
+            if (!current || settled) return;
             if (msg.error) {
+              settled = true;
+              current = null;
               const err = new Error(msg.error.message);
               if (msg.error.stack) err.stack = msg.error.stack;
               reject(err);
               return;
             }
             results[current.index] = msg.findings;
+            completed.add(current.index);
             dispatchNext();
           });
-          worker.on("error", (err) => {
-            if (current) {
-              try {
-                results[current.index] = findStableRefReads(current.file, current.source);
-                resolve(undefined);
-              } catch (fallbackErr) {
-                reject(fallbackErr);
-              }
-            } else {
-              reject(err);
-            }
+          worker.on("error", () => {
+            // Let the worker exit the pool; its in-flight item (if any) and all unscheduled
+            // candidates are drained in-process below so no file is ever silently skipped.
+            finish();
           });
           worker.on("exit", (code) => {
-            if (current) reject(new Error(`check-stable-ref-reads worker exited with code ${code}`));
+            if (!settled && current) {
+              settled = true;
+              current = null;
+              reject(new Error(`check-stable-ref-reads worker exited with code ${code}`));
+            }
           });
           dispatchNext();
         });
@@ -340,6 +351,12 @@ export async function findStableRefReadsBatch(items, { workers } = {}) {
     );
   } finally {
     await Promise.all(spawned.map((worker) => worker.terminate().catch(() => {})));
+  }
+
+  for (const item of candidates) {
+    if (!completed.has(item.index)) {
+      results[item.index] = findStableRefReads(item.file, item.source);
+    }
   }
   return results;
 }

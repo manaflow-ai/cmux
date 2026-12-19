@@ -146,17 +146,17 @@ const serializeEvent = (event) => {
     kind: event.kind,
     fnLoc: copyLoc(event.fnLoc),
     fnName: event.fnName ?? null,
-    reason: event.reason !== undefined ? String(event.reason) : undefined,
+    reason: event.reason != null ? String(event.reason) : undefined,
     loc: copyLoc(event.loc),
-    data: event.data !== undefined ? String(event.data) : undefined,
+    data: event.data != null ? String(event.data) : undefined,
     detail: detail
       ? {
-          reason: detail.reason !== undefined ? String(detail.reason) : undefined,
+          reason: detail.reason != null ? String(detail.reason) : undefined,
           loc: copyLoc(detail.loc),
           details: firstDetailLoc ? [{ loc: firstDetailLoc }] : undefined,
           options: options
             ? {
-                reason: options.reason !== undefined ? String(options.reason) : undefined,
+                reason: options.reason != null ? String(options.reason) : undefined,
                 loc: copyLoc(options.loc),
                 details: firstOptDetailLoc ? [{ loc: firstOptDetailLoc }] : undefined,
               }
@@ -224,10 +224,10 @@ function resolveWorkerCount(workersOption) {
  * Runs `findBails` over a batch of `{ file, source }` items, fast-skipping non-JSX files without
  * React signals and using a worker-thread pool when the candidate count warrants parallelism.
  * @param {Array<{ file: string, source: string }>} items
- * @param {{ workers?: number }} [options]
+ * @param {{ workers?: number, createWorker?: () => any }} [options]
  * @returns {Promise<string[][]>}
  */
-export async function findBailsBatch(items, { workers } = {}) {
+export async function findBailsBatch(items, { workers, createWorker } = {}) {
   /** @type {string[][]} */
   const results = Array.from({ length: items.length }, () => []);
   /** @type {Array<{ index: number, file: string, source: string }>} */
@@ -255,25 +255,39 @@ export async function findBailsBatch(items, { workers } = {}) {
     return results;
   }
 
+  const spawnWorker =
+    createWorker ??
+    (() =>
+      new Worker(WORKER_SCRIPT, {
+        eval: true,
+        workerData: { babelPath, compilerPath, target: REACT_COMPILER_TARGET },
+      }));
+
   let next = 0;
-  /** @type {Worker[]} */
+  /** @type {Set<number>} */
+  const completed = new Set();
+  /** @type {Array<{ terminate: () => Promise<number> }>} */
   const spawned = [];
   try {
     await Promise.all(
       Array.from({ length: maxWorkers }, () => {
-        const worker = new Worker(WORKER_SCRIPT, {
-          eval: true,
-          workerData: { babelPath, compilerPath, target: REACT_COMPILER_TARGET },
-        });
+        const worker = spawnWorker();
         spawned.push(worker);
         return new Promise((resolve, reject) => {
           /** @type {{ index: number, file: string, source: string } | null} */
           let current = null;
+          let settled = false;
           let seq = 0;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            current = null;
+            resolve(undefined);
+          };
           const dispatchNext = () => {
+            if (settled) return;
             if (next >= candidates.length) {
-              current = null;
-              resolve(undefined);
+              finish();
               return;
             }
             current = candidates[next];
@@ -281,30 +295,30 @@ export async function findBailsBatch(items, { workers } = {}) {
             worker.postMessage({ seq: ++seq, file: current.file, source: current.source });
           };
           worker.on("message", (msg) => {
-            if (!current) return;
+            if (!current || settled) return;
             if (msg.error) {
+              settled = true;
+              current = null;
               const err = new Error(msg.error.message);
               if (msg.error.stack) err.stack = msg.error.stack;
               reject(err);
               return;
             }
             results[current.index] = formatSkips(current.file, msg.events);
+            completed.add(current.index);
             dispatchNext();
           });
-          worker.on("error", (err) => {
-            if (current) {
-              try {
-                results[current.index] = findBails(current.file, current.source);
-                resolve(undefined);
-              } catch (fallbackErr) {
-                reject(fallbackErr);
-              }
-            } else {
-              reject(err);
-            }
+          worker.on("error", () => {
+            // Let the worker exit the pool; its in-flight item (if any) and all unscheduled
+            // candidates are drained in-process below so no file is ever silently skipped.
+            finish();
           });
           worker.on("exit", (code) => {
-            if (current) reject(new Error(`check-compiler-bails worker exited with code ${code}`));
+            if (!settled && current) {
+              settled = true;
+              current = null;
+              reject(new Error(`check-compiler-bails worker exited with code ${code}`));
+            }
           });
           dispatchNext();
         });
@@ -312,6 +326,12 @@ export async function findBailsBatch(items, { workers } = {}) {
     );
   } finally {
     await Promise.all(spawned.map((worker) => worker.terminate().catch(() => {})));
+  }
+
+  for (const item of candidates) {
+    if (!completed.has(item.index)) {
+      results[item.index] = findBails(item.file, item.source);
+    }
   }
   return results;
 }
