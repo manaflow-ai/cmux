@@ -126,5 +126,50 @@ class SwiftTestExecutionTests(unittest.TestCase):
         self.assertIn("no discovered test matches", missing.stderr)
 
 
+    def test_selected_inventory_requires_exact_test_identities(self) -> None:
+        full = "FirstTests.Suite/one()\nSecondTests.Other/two()\nSecondTests.Other/three()\n"
+        selected = "SecondTests.Other/three()\nSecondTests.Other/two()\n"
+        with tempfile.TemporaryDirectory() as directory:
+            baseline = pathlib.Path(directory) / "full.txt"
+            baseline.write_text(full, encoding="utf-8")
+            options = ("--full-discovery", str(baseline), "--selected-target", "SecondTests")
+            result = self.run_guard(selected, "--list-filters", *options)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            result = self.run_guard(full, "--list-filters", *options, "--selected-target", "FirstTests")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for actual, message in (
+                ("FirstTests.Suite/one()\n", "missing 2"),
+                ("SecondTests.Other/two()\n", "missing 1"),
+                (full, "unexpected 1"),
+                (selected + "SecondTests.Other/two()\n", "unexpected 1"),
+                ("", "no Swift tests discovered"),
+                ("bad discovery record\n", "unrecognized Swift test discovery record"),
+            ):
+                with self.subTest(actual=actual):
+                    result = self.run_guard(actual, "--list-filters", *options)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+            for targets, message in (
+                (["ThirdTests"], "no full-inventory tests"),
+                (["SecondTests", "SecondTests"], "distinct Swift module identifiers"),
+                (["Second.Tests"], "distinct Swift module identifiers"),
+            ):
+                args = ["--full-discovery", str(baseline)]
+                for target in targets:
+                    args.extend(["--selected-target", target])
+                result = self.run_guard(selected, "--list-filters", *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+            for args in (["--full-discovery", str(baseline)], ["--selected-target", "SecondTests"]):
+                result = self.run_guard(selected, "--list-filters", *args)
+                self.assertNotEqual(result.returncode, 0)
+            result = self.run_guard("log", "--log", *options)
+            self.assertNotEqual(result.returncode, 0)
+            baseline.write_text("unrecognized baseline\n", encoding="utf-8")
+            result = self.run_guard(selected, "--list-filters", *options)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("unrecognized Swift test discovery record", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
