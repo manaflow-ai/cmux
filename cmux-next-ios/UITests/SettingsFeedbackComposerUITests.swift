@@ -4,7 +4,6 @@ import XCTest
 final class SettingsFeedbackComposerUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
     }
 
     @MainActor func testLightDraftAndSending() { walk(appearance: "light", outcome: "sending") }
@@ -16,6 +15,7 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
 
     @MainActor
     private func walk(appearance: String, outcome: String) {
+        XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_FEEDBACK_DEMO"] = outcome
@@ -37,7 +37,11 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
         XCTAssertTrue(field.isHittable && send.isHittable, app.debugDescription)
         XCTAssertFalse(send.isEnabled)
         if outcome == "sending" { shot(app, "feedback-\(appearance)-empty") }
+        // A tap during deceleration can stop the list instead of focusing the field.
+        let keyboard = app.keyboards.firstMatch
         field.tap()
+        if !keyboard.waitForExistence(timeout: 4) { field.tap() }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         let first = "I use cmux on my commute."
         field.typeText(first)
         XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 5))
@@ -49,7 +53,9 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
             shot(app, "feedback-\(appearance)-multiline")
         }
         XCTAssertTrue(send.isHittable, "The keyboard must leave the arrow in reach.")
+        XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY)
         send.tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
         switch outcome {
         case "success":
             XCTAssertTrue(status.wait(for: \.label, toEqual: "Feedback sent. Thanks for helping improve cmux.", timeout: 10))
