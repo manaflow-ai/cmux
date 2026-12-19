@@ -77,7 +77,7 @@ impl CapacityCooldown {
             }
             _ => 0,
         };
-        let base = waits[streak];
+        let base = waits.get(streak).copied().unwrap_or(max_wait);
         let jittered = self.jitter_wait(base, max_wait, now);
         let candidate_until = now + jittered;
         let until = entries
@@ -243,6 +243,7 @@ pub(super) fn is_capacity_backoff(error: &str) -> bool {
 /// `dial`, and on a capacity refusal ([`capacity_refusal`]): first `kept`, a stream on a kept
 /// circuit already open (None: there is none), then `dial` again after each of `waits`. Any other
 /// error is the dial's answer at once. A refusal past the last wait says how long it was retried.
+#[cfg(all(test, acpmux_tests_rest))]
 pub(crate) async fn dial_past_capacity<T, D, DF, K, KF>(
     mut dial: D,
     mut kept: K,
