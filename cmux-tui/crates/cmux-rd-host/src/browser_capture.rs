@@ -56,7 +56,7 @@ use crate::browser_location::PageLocation;
 use crate::mac::frame_port::{FrameInfo, FramePort, SendError};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha2::Sha256;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
