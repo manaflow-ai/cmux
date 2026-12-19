@@ -31,68 +31,39 @@ fn agents_that_steer_without_saying_so_are_known_by_name() {
 }
 
 #[test]
-fn handoff_recovery_keeps_turn_open_while_newer_steer_is_unanswered() {
-    let end = json!({"result": {"stopReason": "end_turn"}});
-    let end2 = json!({"result": {"stopReason": "end_turn", "usage": {"totalTokens": 42}}});
-    let err = json!({"error": {"code": -32603, "message": "boom"}});
-
-    let plan = recovery::plan_handoff_recovery(Some(&end), &[(json!(25), None)]);
-    assert!(plan.settled.is_none());
-    assert_eq!(plan.own_gen, None);
-    assert_eq!(plan.steer_gens, vec![(0, 1)]);
-    assert_eq!(plan.fallback, Some(json!({"stopReason": "end_turn"})));
-
-    let plan = recovery::plan_handoff_recovery(
-        Some(&end),
-        &[(json!(25), Some(end2.clone())), (json!(26), None)],
-    );
-    assert!(plan.settled.is_none());
-    assert_eq!(plan.own_gen, None);
-    assert_eq!(plan.steer_gens, vec![(1, 2)]);
-    assert_eq!(plan.fallback, Some(end2["result"].clone()));
-
-    let plan = recovery::plan_handoff_recovery(None, &[]);
-    assert!(plan.settled.is_none());
-    assert_eq!(plan.own_gen, Some(0));
-    assert!(plan.steer_gens.is_empty());
-    assert!(plan.fallback.is_none());
-
-    let plan = recovery::plan_handoff_recovery(Some(&end), &[(json!(25), Some(end2.clone()))]);
-    assert_eq!(plan.settled, Some(end2));
-
-    let plan = recovery::plan_handoff_recovery(Some(&end), &[(json!(25), Some(err))]);
-    assert_eq!(plan.settled, Some(end));
+fn only_external_codex_with_host_owned_fallback_uses_the_extension() {
+    let init = |name: &str, version: &str| {
+        json!({"agentInfo": {"name": name, "version": version},
+               "_meta": {"steering": {"supported": true}}})
+    };
+    let name = "@agentclientprotocol/codex-acp";
+    for version in ["", "unknown", "1.10.0", "2.3.99", "2.4.0-beta.1"] {
+        assert!(!init_supports_steering(&init(name, version)));
+    }
+    for version in ["2.4.0", "2.10.0", "3.0.0"] {
+        let external = init(name, version);
+        assert!(init_supports_steering(&external));
+        assert_eq!(steer_wire(external.get("agentInfo")), SteerWire::Extension);
+        assert!(!init_supports_steering(&json!({"agentInfo": external["agentInfo"]})));
+    }
+    for name in ["cmux-codex-acp", "Claude Code", "pi"] {
+        let other = init(name, "1.0.0");
+        assert!(init_supports_steering(&other));
+        assert_eq!(steer_wire(other.get("agentInfo")), SteerWire::Prompt);
+    }
+    assert!(!init_supports_steering(&json!({"agentInfo": {"name": "pi"}})));
+    assert!(extension_result(json!({"outcome": "startedNewTurn"})).is_err());
+    assert!(!steer_entered_turn(&extension_result(json!({"outcome": "failed"}))));
 }
 
 #[test]
-fn handoff_recovery_handles_errors_cancelled_and_non_ending_responses() {
-    let end = json!({"result": {"stopReason": "end_turn"}});
-    let cancelled = json!({"result": {"stopReason": "cancelled"}});
-    let steered = json!({"result": {"stopReason": "steered"}});
-    let err = json!({"error": {"code": -32603, "message": "steer: no running turn"}});
-
-    // Newer steer errored while base prompt is still live: turn must NOT fail prematurely.
-    let plan = recovery::plan_handoff_recovery(None, &[(json!(25), Some(err.clone()))]);
-    assert!(plan.settled.is_none());
-    assert_eq!(plan.own_gen, Some(0));
-    assert!(plan.steer_gens.is_empty());
-
-    // Newer steer 2 errored while steer 1 is still live after base handoff: keep waiting for steer 1.
-    let plan = recovery::plan_handoff_recovery(
-        Some(&end),
-        &[(json!(25), None), (json!(26), Some(err.clone()))],
-    );
-    assert!(plan.settled.is_none());
-    assert_eq!(plan.own_gen, None);
-    assert_eq!(plan.steer_gens, vec![(0, 1)]);
-    assert_eq!(plan.fallback, Some(json!({"stopReason": "end_turn"})));
-
-    // Earlier prompt ended with non-`end_turn` terminal reason (`cancelled`): settles immediately
-    // rather than letting a newer steer's error overwrite it.
-    let plan = recovery::plan_handoff_recovery(Some(&cancelled), &[(json!(25), Some(err.clone()))]);
-    assert_eq!(plan.settled, Some(cancelled));
-
-    // Final steer answered non-ending `steered` after earlier handoff `end_turn`: settles with fallback.
-    let plan = recovery::plan_handoff_recovery(Some(&end), &[(json!(25), Some(steered))]);
-    assert_eq!(plan.settled, Some(end));
+fn opencode_uses_its_advertised_steering_extension_on_v2() {
+    let old = json!({"agentInfo": {"name":"OpenCode","version":"1.19.6"}});
+    assert!(init_supports_steering(&old));
+    assert_eq!(steer_wire(old.get("agentInfo")), SteerWire::Prompt);
+    let mut current = json!({"agentInfo": {"name":"OpenCode","version":"2.4.3"}});
+    assert!(!init_supports_steering(&current));
+    current["_meta"] = json!({"steering":{"supported":true}});
+    assert!(init_supports_steering(&current));
+    assert_eq!(steer_wire(current.get("agentInfo")), SteerWire::OpenCode);
 }

@@ -8,7 +8,7 @@ import PackageDescription
 // builds on macOS so `swift test` runs on a Mac.
 let package = Package(
     name: "CmuxTabsKit",
-    platforms: [.iOS(.v26), .macOS(.v15)],
+platforms: [.iOS(.v18), .macOS(.v15)],
     products: [
         .library(name: "CmuxTabsKit", targets: ["CmuxTabsKit"]),
     ],

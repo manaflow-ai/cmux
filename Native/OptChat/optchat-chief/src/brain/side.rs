@@ -191,6 +191,25 @@ impl Brain {
         message: Message,
     ) {
         let handled = self.side_handled.get(conversation).copied().unwrap_or(0);
+        if message.seq > handled
+            && self
+                .state
+                .side
+                .get(conversation)
+                .is_some_and(|f| f.logged_ahead.get(&message.seq) == Some(&message.id))
+        {
+            self.side_handled
+                .insert(conversation.to_owned(), message.seq);
+            if !self.queued_messages_of(Some(conversation)) {
+                self.state
+                    .side
+                    .entry(conversation.to_owned())
+                    .or_default()
+                    .handled(message.seq, &message.id);
+                self.save();
+            }
+            return;
+        }
         let repeat = self
             .state
             .side
@@ -375,8 +394,7 @@ impl Brain {
     /// The floor of `conversation` (None: main) whose handled seq is
     /// `handled`: one before its first message still queued, else `handled`.
     pub(super) fn floor_of(&self, conversation: Option<&str>, handled: u64) -> u64 {
-        self.queue
-            .iter()
+        self.unread_inputs()
             .filter(|q| q.conversation.as_deref() == conversation)
             .filter_map(|q| match q.source {
                 Source::Message { seq, .. } => Some(seq),

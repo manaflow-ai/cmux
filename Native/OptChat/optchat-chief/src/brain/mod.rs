@@ -729,6 +729,8 @@ pub struct Settings {
     /// The codex turn preset (`optchat-chief-codex-<home id>`), when a codex
     /// harness exists: a turn on codex starts with it.
     pub codex_preset: Option<String>,
+    /// The default model in the installed private Codex profile, for display only.
+    pub codex_default_model: Option<String>,
     /// The non-Claude, non-Codex turn preset (`optchat-chief-other-<home id>`),
     /// when another non-brain harness exists: a turn on gemini, opencode,
     /// antigravity, pi, etc. starts with it instead of falling back to the
@@ -949,6 +951,8 @@ pub struct Brain {
     queue: VecDeque<Queued>,
     phase: Phase,
     agents_up: bool,
+    /// The new link can be ready before the old worker reports its cut.
+    reconnected_during_turn: bool,
     sessions: HashMap<String, SessionSummary>,
     /// Turn sessions left by a host that stopped mid-turn before it knew
     /// their id, removed by name once acpmux is up.
@@ -992,6 +996,9 @@ pub struct Brain {
     /// The steer on its way into the running turn (`steer.rs`), and the
     /// last steer's number.
     steering: Vec<steer::Steering>,
+    /// Codex can answer the original prompt before it acknowledges a
+    /// correction. Keep both answer IDs in one reply even in that order.
+    deferred_turn_end: Option<(String, Box<TurnOutcome>)>,
     /// The turn (its key) a written but unread steer was taken back from
     /// (`steer.rs`): its session is not kept (turns.rs `keep_turn_session`).
     steer_left: Option<String>,
@@ -1286,6 +1293,8 @@ pub struct Brain {
     /// While set, an adopted turn session still runs and no turn starts; at
     /// this time it is folded and ended anyway (`children::adopt_orphans`).
     orphan_wait: Option<Instant>,
+    /// Retry failed adoption without shortening a busy session’s grace period.
+    orphan_retry: Option<Instant>,
     /// When a turn an upstream error cut may run again (None: now).
     resume_at: Option<Instant>,
     /// The waits before such a turn runs again (`turns::UPSTREAM_RESUME_BACKOFF`).
@@ -1358,6 +1367,7 @@ impl Brain {
             queue: VecDeque::new(),
             phase: Phase::Idle,
             agents_up: false,
+            reconnected_during_turn: false,
             sessions: HashMap::new(),
             stale_sessions,
             outbox_timer: None,
@@ -1377,6 +1387,7 @@ impl Brain {
             owner_stopped: false,
             interrupt: Arc::new(crate::turn::Interrupt::new()),
             steering: Vec::new(),
+            deferred_turn_end: None,
             steer_left: None,
             withdrawing: None,
             backgrounded: None,
@@ -1497,6 +1508,7 @@ impl Brain {
             refused_in_row: 0,
             resume_at: None,
             orphan_wait: None,
+            orphan_retry: None,
             upstream_backoff: turns::UPSTREAM_RESUME_BACKOFF.to_vec(),
             network_poll: crate::auto_resume::NETWORK_POLL,
             handoff_at: None,
@@ -1808,6 +1820,7 @@ impl Brain {
             self.outbox_timer,
             self.resume_at,
             self.orphan_wait,
+            self.orphan_retry,
             self.handoff_at,
             self.steer_due.as_ref().map(|(at, _)| *at),
             self.reaction_wake.due(),
@@ -1963,10 +1976,22 @@ impl Brain {
             }
             Input::Draft(draft) => self.turn_draft(&draft),
             Input::Run(update) => self.turn_run(*update),
-            Input::Steered { id, result } => self.steered(id, result),
+            Input::Steered { id, result } => {
+                self.steered(id, result);
+                self.release_turn_end();
+            }
             Input::SteersWithdrawn { key, all } => self.steers_withdrawn(&key, all),
             Input::SteerBackgrounded { key, moved } => self.steer_backgrounded(&key, moved),
-            Input::TurnEnded { key, outcome } => self.turn_ended(&key, *outcome),
+            Input::TurnEnded { key, outcome } => {
+                if self.steering.iter().any(|s| s.key == key) {
+                    // The normal answer and the receipt use separate waiters on
+                    // every adapter. Bound this final wait even if a child dies.
+                    self.steer_due = Some((Instant::now() + steer::STEER_DEADLINE, key.clone()));
+                    self.deferred_turn_end = Some((key, outcome));
+                } else {
+                    self.turn_ended(&key, *outcome);
+                }
+            }
             Input::Notice { key, text } => self.notice(key, text),
             Input::CompactorStatus(status) => self.compactor_status(status),
             Input::CompactorStuck(notice) => self.compactor_stuck(notice),
@@ -2301,8 +2326,12 @@ impl Brain {
     /// Whether a turn can start now: the memory writes, and the engine's
     /// owner is connected (the native engine needs no acpmux).
     fn ready(&self) -> bool {
+        // A completed subagent may wake us during Up before the old
+        // sessions have been adopted. Check the durable list both before
+        // settling and when consuming the queue, including across retries.
         self.fatal.is_none()
-            && (self.agents_up || matches!(self.settings.engine, Engine::Native(_)))
+            && self.state.orphans.is_empty()
+            && (matches!(self.settings.engine, Engine::Native(_)) || self.agents_up)
     }
 
     /// Posts a notice once, now or as soon as the conversation is known.
@@ -2475,6 +2504,12 @@ impl Brain {
             (self.log)("an adopted turn session ran past its wait; folding and ending it");
             self.adopt_orphans(true);
             self.maybe_start_turn();
+        } else if self.orphan_retry.is_some_and(|at| at <= now) {
+            self.orphan_retry = None;
+            if self.agents_up {
+                self.adopt_orphans(false);
+                self.maybe_start_turn();
+            }
         }
     }
 
@@ -2487,7 +2522,11 @@ impl Brain {
     /// A handoff was asked and no turn runs (none in flight, no adopted turn
     /// session it waits for): the brain stops. True when it stopped.
     pub(super) fn handoff_if_idle(&mut self) -> bool {
-        if self.handoff_at.is_none() || self.phase != Phase::Idle || self.orphan_wait.is_some() {
+        if self.handoff_at.is_none()
+            || self.phase != Phase::Idle
+            || self.orphan_wait.is_some()
+            || !self.steering.is_empty()
+        {
             return false;
         }
         if self.fatal.is_none() {
@@ -2710,9 +2749,9 @@ impl Brain {
         };
         let wakes = item.wakes();
         let owner = item.is_owner_message();
-        // A person's message for the running wake run lifts its cost limit
-        // (memory.rs): the person is answered whatever the run cost.
-        if owner && same {
+        // A native wake that a person joins lifts its cost limit. On acpmux
+        // the person starts a fresh turn with their own budget instead.
+        if owner && same && !self.uses_acpmux_turn() {
             self.lift_wake_budget();
         }
         self.queue.push_back(item);
@@ -2764,9 +2803,23 @@ impl Brain {
         self.side_of(turn.conversation.as_deref())
     }
 
+    /// The active turn can be a direct fallback while the configured engine
+    /// is still acpmux. Direct turns take input at a tool boundary.
+    fn uses_acpmux_turn(&self) -> bool {
+        !self.turn_gateway_fallback && matches!(self.settings.engine, Engine::Acpmux)
+    }
+
+    /// Moving an item from the queue into an unacknowledged request must
+    /// not advance a read cursor or discharge a reply obligation.
+    fn unread_inputs(&self) -> impl Iterator<Item = &Queued> {
+        self.queue
+            .iter()
+            .chain(self.steering.iter().flat_map(|s| &s.items))
+    }
+
     /// Whether a human message of `conversation` (None: main) is queued.
     fn queued_messages_of(&self, conversation: Option<&str>) -> bool {
-        self.queue.iter().any(|q| {
+        self.unread_inputs().any(|q| {
             q.conversation.as_deref() == conversation && matches!(q.source, Source::Message { .. })
         })
     }
