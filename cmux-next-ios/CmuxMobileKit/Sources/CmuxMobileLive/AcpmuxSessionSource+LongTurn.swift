@@ -47,6 +47,17 @@ final class AcpmuxLongTurnFill {
     var reads = 0
     /// When the first ask came (the log's time to each part).
     var askedAt: ContinuousClock.Instant?
+    #if DEBUG
+    /// Each step of the fill, in ms after the first ask (tests, `LONGTURN_TRACE`).
+    var trace: [String] = []
+    func mark(_ step: String) {
+        let at = askedAt.map { ContinuousClock.now - $0 } ?? .zero
+        let ms = Int(Double(at.components.seconds) * 1000 + Double(at.components.attoseconds) / 1e15)
+        trace.append("\(ms) ms \(step)")
+    }
+    #else
+    func mark(_ step: String) {}
+    #endif
 
     init(turnID: String, after: Int, before: Int) {
         self.turnID = turnID
@@ -131,13 +142,20 @@ extension AcpmuxSessionSource {
                 let reply = try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
                 fill.reads += 1
                 let events = reply["events"]?.arrayValue ?? []
+                fill.mark("read \(fill.reads) answered: \(events.count) records")
                 let hasMore = reply["hasMore"] == .bool(true)
                 // Only the middle's records (a Mac that reads past `afterSeq` sends the turn above too).
                 let middle = events.filter { (Self.firstSeq($0) ?? 0) > Double(fill.after) && (Self.firstSeq($0) ?? .infinity) < Double(before) }
                 let oldest = middle.first.flatMap(Self.firstSeq).map { Int($0) }
                 // A page that promises more and does not move toward the prompt is a failed read.
                 if hasMore, middle.count == events.count, oldest == nil { throw StalledMiddle() }
-                fill.chunks.append((Task.detached(priority: .userInitiated) { middle.flatMap(mapper.map) }, middle.count))
+                let readNumber = fill.reads
+                fill.chunks.append((Task.detached(priority: .userInitiated) { [weak fill] in
+                    let events = middle.flatMap(mapper.map)
+                    let note = "read \(readNumber) mapped: \(events.count) events"
+                    await fill?.mark(note)
+                    return events
+                }, middle.count))
                 fill.below = oldest ?? fill.after + 1
                 fill.done = !hasMore || middle.count < events.count || fill.below <= fill.after + 1
                 fill.failures = 0
@@ -173,7 +191,9 @@ extension AcpmuxSessionSource {
         let after = fill.after, sessionID = sessionID
         let ahead = keptAhead
         let hub = linkHub
-        return Task { @MainActor in
+        fill.mark("read \(fill.reads + 1) asked before \(before), \(size) bytes")
+        return Task { @MainActor [weak fill] in
+            fill?.mark("read before \(before) leaves")
             if let ahead { return try await ahead.turnPage(after: after, before: before, maxBytes: size) }
             guard let hub else { throw CancellationError() }
             return try await Self.turnPage(hub, sessionID: sessionID, after: after, before: before, maxBytes: size)
@@ -222,9 +242,11 @@ extension AcpmuxSessionSource {
         let done = fill.done, below = fill.below
         // Another show with as much or more went first: this one is older.
         guard chunks.count >= fill.shownChunks || done else { return }
+        fill.mark("show \(chunks.count) reads: start")
         var events = await head.value
         for chunk in chunks.reversed() { events += await chunk.events.value }
         events += await tail.value
+        fill.mark("show \(chunks.count) reads: \(events.count) events joined")
         guard chunks.count >= fill.shownChunks else { return }
         fill.shownChunks = chunks.count
         fill.shownRecords = chunks.reduce(0) { $0 + $1.records }
@@ -233,6 +255,7 @@ extension AcpmuxSessionSource {
         let since = fill.askedAt.map { ContinuousClock.now - $0 }
         log.info("turn \(fill.turnID, privacy: .public): \(fill.shownRecords, privacy: .public) records of its middle shown after \(fill.reads, privacy: .public) reads, \(since.map { "\($0)" } ?? "-", privacy: .public) after the ask, whole \(done, privacy: .public)")
         yieldToReaders(.turnRebuilt(turnId: fill.turnID, events: events, missing: missing))
+        fill.mark("show \(chunks.count) reads: yielded")
     }
 
     /// One read of a long turn's middle from the Mac: its records after `after` (the prompt's seq)

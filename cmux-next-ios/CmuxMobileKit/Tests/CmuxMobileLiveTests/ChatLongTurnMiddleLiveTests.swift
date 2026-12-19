@@ -20,13 +20,21 @@ import Testing
     final class Wire: @unchecked Sendable {
         private let lock = NSLock()
         private var middle: [(before: Int, bytes: Int)] = []
+        /// When the fake took each read of a middle (the request reached the Mac).
+        private var middleAt: [ContinuousClock.Instant] = []
         private var others = 0
         /// The next read of a middle gets no answer, and the channel says nothing more until a
         /// fresh one opens (its `initialize`): a read lost on a channel that went dead.
         var stallNextMiddle = false
         private var silent = false
 
-        func noteMiddle(_ before: Int, _ bytes: Int) { lock.withLock { middle.append((before, bytes)) } }
+        func noteMiddle(_ before: Int, _ bytes: Int) {
+            lock.withLock {
+                middle.append((before, bytes))
+                middleAt.append(.now)
+            }
+        }
+        var middleTimes: [ContinuousClock.Instant] { lock.withLock { middleAt } }
         func noteOther() { lock.withLock { others += 1 } }
         var middleReads: [(before: Int, bytes: Int)] { lock.withLock { middle } }
         var otherReads: Int { lock.withLock { others } }
@@ -135,6 +143,16 @@ import Testing
     static func timing(_ line: String) {
         print(line)
         Attachment.record(line, named: "LONGTURN_TIMING.txt")
+    }
+
+    /// Where a fill's time went: each step of it, when the fake Mac took each read, and how long
+    /// the chat took to rebuild the turn each time, as one attachment.
+    static func trace(_ name: String, _ source: AcpmuxSessionSource, _ store: AgentChatStore, _ wire: Wire, since start: ContinuousClock.Instant) {
+        var lines = ["LONGTURN_TRACE \(name)"]
+        lines += source.longTurnFills.values.flatMap(\.trace)
+        lines += wire.middleTimes.enumerated().map { "fake Mac took middle read \($0.offset + 1) at \(ms($0.element - start)) ms" }
+        lines += store.rebuildTimes.map { "chat rebuilt the turn from \($0.events) events in \(ms($0.took)) ms" }
+        timing(lines.joined(separator: "\n"))
     }
 
     static func ms(_ duration: Duration) -> Int {
@@ -249,7 +267,8 @@ import Testing
             let wire = Wire()
             let hub = AcpmuxHub()
             await hub.bind(try await Self.fake(wire, log: log, stamp: nil, shape: relay).openChannel(service: "acpmux", args: [:]))
-            let store = AgentChatStore(source: hub.source(sessionID: "s1", summary: Ahead.summary))
+            let source = hub.source(sessionID: "s1", summary: Ahead.summary)
+            let store = AgentChatStore(source: source)
             defer { withExtendedLifetime((hub, store)) {} }
             await Self.until { store.turns.count == 1 }
             var start = ContinuousClock.now
@@ -263,6 +282,7 @@ import Testing
             let screen = ContinuousClock.now - start
             await Self.until(seconds: 60) { Self.turn(store, "t1")?.missingSteps == nil }
             let whole = ContinuousClock.now - start
+            Self.trace("relay cold", source, store, wire, since: start)
             Self.timing("LONGTURN_TIMING relay cold: older page \(Self.ms(older)) ms; fold's next screen \(Self.ms(screen)) ms; whole middle (\(Self.middleBytes(log, first)) bytes, \(wire.middleReads.count) reads) \(Self.ms(whole)) ms")
             #expect(older < .seconds(3), "the older page above came in \(Self.ms(older)) ms")
             #expect(screen < .seconds(3), "the fold's next screen came in \(Self.ms(screen)) ms")
@@ -295,6 +315,7 @@ import Testing
             let screen = ContinuousClock.now - start
             await Self.until(seconds: 30) { Self.turn(store, "t1")?.missingSteps == nil }
             let whole = ContinuousClock.now - start
+            Self.trace("relay warm", source, store, wire, since: start)
             Self.timing("LONGTURN_TIMING relay warm: read-ahead whole in \(aheadMs) ms; older page \(Self.ms(older)) ms; fold's next screen \(Self.ms(screen)) ms; whole middle \(Self.ms(whole)) ms; Mac asked \(wire.otherReads + wire.middleReads.count - asked) times")
             #expect(older < .seconds(1), "the older page came off disk in \(Self.ms(older)) ms")
             #expect(screen < .seconds(1), "the fold's next screen came off disk in \(Self.ms(screen)) ms")

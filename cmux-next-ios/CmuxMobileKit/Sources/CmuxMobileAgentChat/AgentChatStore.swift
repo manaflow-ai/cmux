@@ -2585,7 +2585,17 @@ public final class AgentChatStore {
     /// older page is (``prependEarlier(_:)``), and put in the place of the one shown. A record
     /// that goes on across where the shown turn started (a tool call begun in its middle and
     /// finished in its newest records) is whole only this way: the turn is never merged.
+    #if DEBUG
+    /// How long each ``AgentSessionEvent/turnRebuilt(turnId:events:missing:)`` took, with its
+    /// event count (tests: where a long turn's fill spends its time).
+    @ObservationIgnored public private(set) var rebuildTimes: [(events: Int, took: Duration)] = []
+    #endif
+
     private func rebuildTurn(_ turnID: String, events: [AgentSessionEvent], missing: MissingSteps?) {
+        #if DEBUG
+        let began = ContinuousClock.now
+        defer { rebuildTimes.append((events.count, ContinuousClock.now - began)) }
+        #endif
         guard let index = turns.lastIndex(where: { $0.id == turnID }) else { return }
         let older = AgentChatStore.scratch(summary: summary)
         older.nextFrame = nil
