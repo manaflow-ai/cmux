@@ -45,6 +45,11 @@ final class WorkspaceHoverCardController: HoverCardSource {
         }
     }
     private var body: WorkspaceHoverCardView?
+    /// The first visible workspace and its already-built content, kept only until that card is shown once.
+    /// Warming lays out and draws the body ahead of time, so rebuilding the same content on the first hover would
+    /// put the Rust rules call and pane configuration back on the latency path.
+    private var warmedWorkspace: SidebarWorkspace?
+    private var warmedContent: WorkspaceHoverCardContent?
     /// The group headers' summary card body, reused group to group.
     private var groupBody: GroupHoverCardView?
     private var bodyID: HoverTargetID?
@@ -167,7 +172,18 @@ final class WorkspaceHoverCardController: HoverCardSource {
         let openedByRequest = detailsRequested == id && !body.isDetailsExpanded
         if openedByRequest { body.expandDetails() }
         self.body = body
-        let content = fill(body, with: workspace, ws, in: list)
+        let content: WorkspaceHoverCardContent
+        if warmedWorkspace == workspace, let warmedContent {
+            // `warm()` already ran `fill` and drew this exact row. Consume that one-shot cache only when the
+            // row is unchanged, preserving fresh content whenever the sidebar updated between warm and hover.
+            content = warmedContent
+            self.warmedWorkspace = nil
+            self.warmedContent = nil
+        } else {
+            self.warmedWorkspace = nil
+            self.warmedContent = nil
+            content = fill(body, with: workspace, ws, in: list)
+        }
         body.onDetailsChanged = { [weak self] in self?.detailsChanged(id) }
         body.tabList.onSelect = { [weak self, weak list] tabID in
             guard let self else { return }
@@ -209,7 +225,9 @@ final class WorkspaceHoverCardController: HoverCardSource {
         body.paneShape.thumbnails = thumbnails
         body.widthCap = min(WorkspaceHoverCardView.maxCardWidth, list.bounds.width + WorkspaceHoverCardView.tokens.sidebarReach)
         self.body = body
-        fill(body, with: workspace, ws, in: list)
+        let content = fill(body, with: workspace, ws, in: list)
+        self.warmedWorkspace = workspace
+        self.warmedContent = content
         body.setResources(resources.report)
         return cardBody(body, in: list)
     }
