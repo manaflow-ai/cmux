@@ -2450,6 +2450,23 @@ def handle_prompt(rid, params):
     # "work-for: S" is a task that takes S seconds of wall clock (RFD 0135's lid-close gate): one
     # finished tool call a second, each titled with the unix ms it ran at, so a reader can tell
     # whether the work went on through a window or stopped in it. A session/cancel ends it.
+    # "render-demo:" posts an interactive demo the way an agent shows a UI behaviour: a counter that
+    # starts ticking as soon as the card draws and a button that bumps it, so a recording shows the
+    # demo live with no Run click and the card's Replay starting it over from 0.
+    if text.startswith("render-demo:"):
+        page = ("<title>Queue demo</title><p class='muted'>Messages sent while the agent works</p>"
+                "<p style='font:600 40px system-ui' id='n'>0</p><div class='actions'>"
+                "<button class='primary' id='b'>Queue one</button></div><script>let n=0;const o=document"
+                ".getElementById('n');const t=setInterval(()=>{o.textContent=++n;if(n>=30)clearInterval(t)},400);"
+                "document.getElementById('b').onclick=()=>{n+=10;o.textContent=n}</script>")
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "demo-live", "title": "mcp__cmux__render",
+                     "kind": "other", "status": "in_progress", "rawInput": {"html": page, "title": "Queue demo"}})
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "demo-live", "status": "completed",
+                     "rawOutput": {"rendered": True}})
+        update(sid, {"sessionUpdate": "agent_message_chunk",
+                     "content": {"type": "text", "text": "The demo is live above; Replay starts it over."}})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     # An interactive render followed by work, for comparing the running and settled transcript.
     if text.startswith("render-then-work:"):
         page = """<title>Demo card</title><button onclick="this.textContent='Replayed'">Replay</button>"""
