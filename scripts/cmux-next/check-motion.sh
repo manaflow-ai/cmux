@@ -89,8 +89,26 @@ compiled = [(name, re.compile(pattern)) for name, pattern in RULES]
 # `// motion: allow <reason>` or `// motion-allow: <reason>`, with a reason.
 ALLOW = re.compile(r"//\s*motion(:\s*allow|-allow:)\s*\S")
 
+# Single fast pre-filter covering every rule, animator_use and motion_call so untouched lines/files skip all 17 regexes.
+PREFILTER = re.compile(
+    r"duration|setAnimationDuration|response:|damping|stiffness|perceptualDuration:|bounce:"
+    r"|\.(?:spring|easeIn|easeOut|easeInOut|linear|smooth|snappy|bouncy)\("
+    r"|CA(?:Basic|Spring|Keyframe)Animation|CATransition|CAAnimationGroup|CAMediaTimingFunction"
+    r"|NSAnimationContext|withAnimation|\.animator\(\)|\bMotion\.|\.animation\("
+    r"|\.(?:transition|contentTransition|symbolEffect|matchedGeometryEffect)\("
+    r"|\b(?:phaseAnimator|keyframeAnimator)\b|TimelineView\(\.animation"
+    r"|animationBehavior|\.animates\b|entrance\s*:\s*true"
+)
+POPOVER_FALSE_RE = re.compile(r"\.animates\s*=\s*false\s*$")
+POPOVER_CONT_RE = re.compile(r"(?:as|is)\b")
+POPOVER_NEW_STMT_RE = re.compile(r"[A-Za-z_@};]")
+
 def code_part(line):
     # Drop trailing // comments (not inside strings; good enough for Swift sources here).
+    if "//" not in line:
+        return line
+    if '"' not in line:
+        return line.split("//", 1)[0]
     in_string = False
     for i, ch in enumerate(line):
         if ch == '"':
@@ -103,13 +121,13 @@ def popover_assignment_code(index, code, lines):
     # A newline after `false` need not end a Swift expression. Only treat it as a
     # literal assignment when the next significant line starts a new statement or
     # closes the scope. Operators, member access, casts and type checks continue it.
-    if not re.search(r"\.animates\s*=\s*false\s*$", code):
+    if not POPOVER_FALSE_RE.search(code):
         return code
     for following in lines[index + 1:]:
         following = code_part(following).strip()
         if not following:
             continue
-        if re.match(r"(?:as|is)\b", following) or not re.match(r"[A-Za-z_@};]", following):
+        if POPOVER_CONT_RE.match(following) or not POPOVER_NEW_STMT_RE.match(following):
             return code
         break
     return code + ";"
@@ -123,25 +141,41 @@ for directory, _, files in os.walk(sources):
         if path.startswith(exempt):
             continue
         with open(path, encoding="utf-8") as handle:
-            lines = handle.read().splitlines()
+            raw_text = handle.read()
+        if not PREFILTER.search(raw_text):
+            continue
+        lines = raw_text.splitlines()
+        rel = os.path.relpath(path, root)
         for index, line in enumerate(lines):
+            if not PREFILTER.search(line):
+                continue
             stripped = line.strip()
             if stripped.startswith("//") or stripped.startswith("///") or stripped.startswith("*"):
                 continue
-            allowed = bool(ALLOW.search(line) or (index > 0 and ALLOW.search(lines[index - 1])))
             code = code_part(line)
+            allowed = None
             for rule, pattern in compiled:
-                rule_code = popover_assignment_code(index, code, lines) if rule == "popover animates outside a motion gate" else code
-                if pattern.search(rule_code) and not allowed:
-                    failures.append(f"{os.path.relpath(path, root)}:{index + 1}: {rule}: {stripped}")
-            if animator_use.search(code) and not allowed:
-                window = [code_part(l) for l in lines[max(0, index - 40):index + 41]]
-                if not any(in_gate.search(l) for l in window):
-                    failures.append(f"{os.path.relpath(path, root)}:{index + 1}: .animator() outside a Motion gate call: {stripped}")
-            for match in motion_call.finditer(code):
-                head = code[match.end():].split("{", 1)[0]
-                if "in:" not in head and not allowed:
-                    failures.append(f"{os.path.relpath(path, root)}:{index + 1}: Motion call without the animated view (pass in:): {stripped}")
+                rule_code = popover_assignment_code(index, code, lines) if (rule == "popover animates outside a motion gate" and ".animates" in code) else code
+                if pattern.search(rule_code):
+                    if allowed is None:
+                        allowed = bool(ALLOW.search(line) or (index > 0 and ALLOW.search(lines[index - 1])))
+                    if not allowed:
+                        failures.append(f"{rel}:{index + 1}: {rule}: {stripped}")
+            if ".animator()" in code and animator_use.search(code):
+                if allowed is None:
+                    allowed = bool(ALLOW.search(line) or (index > 0 and ALLOW.search(lines[index - 1])))
+                if not allowed:
+                    window = [code_part(l) for l in lines[max(0, index - 40):index + 41]]
+                    if not any(in_gate.search(l) for l in window):
+                        failures.append(f"{rel}:{index + 1}: .animator() outside a Motion gate call: {stripped}")
+            if "Motion." in code:
+                for match in motion_call.finditer(code):
+                    head = code[match.end():].split("{", 1)[0]
+                    if "in:" not in head:
+                        if allowed is None:
+                            allowed = bool(ALLOW.search(line) or (index > 0 and ALLOW.search(lines[index - 1])))
+                        if not allowed:
+                            failures.append(f"{rel}:{index + 1}: Motion call without the animated view (pass in:): {stripped}")
 
 if failures:
     print("check-motion: every animation goes through a Motion gate with a category (plans/cmux-next/motion-DESIGN.md):")
