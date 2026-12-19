@@ -1,0 +1,82 @@
+name: Release runner checkout canary
+
+# Trusted branch only. Run independently of tags, RC branches and release jobs.
+on:
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - .github/workflows/release.yml
+      - .github/workflows/release-runner-canary.yml
+      - scripts/cmux-next/release_ghostty_r2.py
+
+permissions:
+  contents: read
+
+jobs:
+  ghostty-helper:
+    if: github.repository == 'manaflow-ai/cmux'
+    # Stay on the first-attempt destination even when this canary is retried.
+    runs-on: cmux-need-secret-deploy
+    timeout-minutes: 5
+    steps:
+      # RC6 job 153627445106 had a populated index. On a fresh index even
+      # Git 2.56.1 can accept an exact file as a cone directory.
+      - name: Populate the index before replaying release checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+            scripts/cmux-next
+
+      - name: Read the release job's actual sparse inputs
+        id: inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          git --version
+          git ls-files --error-unmatch scripts/build-ghostty-cli-helper.sh scripts/ghostty-zig-version.sh
+          python3 -I - <<'PY'
+          import json, os, pathlib, yaml
+
+          def job(workflow, name):
+              path = pathlib.Path(".github/workflows") / workflow
+              return yaml.safe_load(path.read_text())["jobs"][name]
+
+          release = job("release.yml", "resolve-release-ghostty-cli-helper")
+          canary = job("release-runner-canary.yml", "ghostty-helper")
+          route = "github.run_attempt == 1 && '" + canary["runs-on"] + "'"
+          if route not in release["runs-on"]:
+              raise SystemExit("Update the canary to run on the release destination")
+          checkout = next(s for s in release["steps"] if s.get("uses", "").startswith("actions/checkout@"))
+          if checkout["uses"] != canary["steps"][2]["uses"]:
+              raise SystemExit("Align the canary checkout pin with release")
+          options = checkout["with"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("paths=" + json.dumps(options["sparse-checkout"]), file=out)
+              print("cone=" + str(options.get("sparse-checkout-cone-mode", True)).lower(), file=out)
+          PY
+
+      - name: Replay helper checkout on the populated workspace
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+          sparse-checkout-cone-mode: ${{ steps.inputs.outputs.cone }}
+          sparse-checkout: ${{ fromJSON(steps.inputs.outputs.paths) }}
+
+      - name: Verify inputs and run the read-only helper probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -s scripts/build-ghostty-cli-helper.sh
+          test -s scripts/ghostty-zig-version.sh
+          result=$(python3 -IB scripts/cmux-next/release_ghostty_r2.py probe --sha "$GITHUB_SHA")
+          echo "$result"
+          # A cache miss is fine. The release probe also exits zero on key calculation errors.
+          grep -Eq '^key=[0-9a-f]{64}$' "$GITHUB_OUTPUT"
+          grep -qx 'hit=true' "$GITHUB_OUTPUT" || grep -Eq '^ghostty-cli-helper R2 miss for key [0-9a-f]{64} \(HTTP 404\)$' <<< "$result"
