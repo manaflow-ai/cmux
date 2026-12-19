@@ -23,13 +23,25 @@ public struct CmuxMobileGlassStyle: Sendable {
     }
 }
 
-@ToolbarContentBuilder
+@MainActor
 package func cmuxMobileToolbarItem<Content: View>(placement: ToolbarItemPlacement, hidden: Bool, @ViewBuilder content: () -> Content) -> some ToolbarContent {
-    let item = ToolbarItem(placement: placement) { content() }
-    if #available(iOS 26, *) {
-        item.sharedBackgroundVisibility(hidden ? .hidden : .automatic)
-    } else {
-        item
+    MobileToolbarItem(placement: placement, hidden: hidden, content: content())
+}
+
+// Keep the availability branch inside a concrete type. Exposing the builder's
+// opaque result to other modules breaks linking against the iOS 18 target.
+private struct MobileToolbarItem<Content: View>: ToolbarContent {
+    let placement: ToolbarItemPlacement
+    let hidden: Bool
+    let content: Content
+
+    var body: some ToolbarContent {
+        let item = ToolbarItem(placement: placement) { content }
+        if #available(iOS 26, *) {
+            item.sharedBackgroundVisibility(hidden ? .hidden : .automatic)
+        } else {
+            item
+        }
     }
 }
 
