@@ -7,6 +7,8 @@ guard's check on them. No network.
 from __future__ import annotations
 
 import json
+import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -478,6 +480,37 @@ class SharedDeadlineTests(unittest.TestCase):
         self.assertIsNotNone(deadline, "the guard has no deadline of its own")
         # The step also checks out the base and reads the trees before the first check starts.
         self.assertLessEqual(deadline + 60, limit, (deadline, limit))
+
+
+class BlobHeadsNeverWritesAPipeTests(unittest.TestCase):
+    """blob_heads feeds git cat-file its object names from a file, never through a pipe it writes while reading.
+
+    2026-12-19, Aziz's laptop under load: `added` with 17 files never returned and the push gate refused every push
+    that added files. A new pipe there held 512 bytes and select reported it writable when full, so subprocess's
+    input= write to cat-file's stdin blocked while cat-file blocked writing blobs nobody read. This test stands in for
+    that Mac: a write to a pipe fails at once instead of blocking forever."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Repo(Path(self.tmp.name) / "repo")
+
+    def test_many_large_added_blobs_are_read_without_writing_a_pipe(self) -> None:
+        files = {f"big/file{i:02d}.txt": f"head {i}\n" + "x" * 200_000 for i in range(40)}
+        rev = self.repo.commit(files)
+        real_write = os.write
+
+        def write(fd: int, data) -> int:
+            if stat.S_ISFIFO(os.fstat(fd).st_mode):
+                raise AssertionError("blob_heads wrote a pipe to git: on a loaded Mac that write blocks forever "
+                                     "while git blocks writing its output")
+            return real_write(fd, data)
+
+        started = time.monotonic()
+        with mock.patch("os.write", side_effect=write):
+            heads = guard.blob_heads(self.repo.root, rev, sorted(files))
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual(heads, {path: text.encode()[:guard.HEADER_BYTES] for path, text in files.items()})
 
 
 class BuildOutputsLeaveGitTests(unittest.TestCase):
