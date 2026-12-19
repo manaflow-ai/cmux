@@ -727,7 +727,8 @@ Each step is a full-screen page in a `NavigationStack` with a back circle; progr
    diff views and session artifacts in one place.", "Orchestrate your cmux experience with
    Chief.", "Stream your browser sessions." (Aziz 2026-12-01: a title and a line were excessive;
    2026-12-17: the line goes above the screenshot, in one size and one column, 360 pt at most,
-   on every page, its rows balanced). The next page peeks in at the edge; dots under the strip
+   on every page, its rows balanced; 2026-12-18: an inline navigation bar, so the line sits 24 pt
+   under the bar like every other gap on the page, not under an empty large-title band). The next page peeks in at the edge; dots under the strip
    mark the page and move to it on a tap. The current page's line is the page's heading for
    VoiceOver, said with the page's name ("Your terminals. Ghostty terminals on your phone, with
    smooth scrolling."; Aziz 2026-11-30: a title over the strip was redundant). Primary

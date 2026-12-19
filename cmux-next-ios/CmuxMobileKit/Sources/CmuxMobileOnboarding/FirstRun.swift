@@ -78,6 +78,10 @@ struct IntroStep: View {
             .sharedBackgroundVisibility(pageAfter == nil ? .hidden : .automatic)
         }
         .toolbarVisibility(.visible, for: .navigationBar)
+        // Inline: the page has no title, and the bar's empty large-title band (52 pt) put the
+        // caption 90 pt under Skip while every other gap on the page is about 20 pt (Aziz
+        // 2026-12-18: "the margins look off"). The band's height goes to the screenshots.
+        .toolbarTitleDisplayMode(.inline)
         #if DEBUG
         // The recorded onboarding demo leaves the strip in one step, as Skip does.
         .onChange(of: DemoDirector.shared.serial) { if DemoDirector.shared.command == .setupContinue { next() } }
