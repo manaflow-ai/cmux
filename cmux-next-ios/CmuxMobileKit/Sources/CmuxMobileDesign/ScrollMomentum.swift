@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileSupport
 import UIKit
 
 /// Stops what is moving a scroll view before code moves it: a finger's drag and the momentum a
@@ -11,19 +12,7 @@ public extension UIScrollView {
     /// Ends a drag and any deceleration where the page is now. Returns whether anything was moving.
     @MainActor @discardableResult
     func haltScrollMomentum() -> Bool {
-        var moving = false
-        if isTracking || isDragging {
-            // Toggling the pan recognizer cancels the gesture: the finger stops moving the page.
-            panGestureRecognizer.isEnabled = false
-            panGestureRecognizer.isEnabled = true
-            moving = true
-        }
-        if isDecelerating {
-            // A non-animated set to the current offset is UIKit's way to stop a deceleration.
-            setContentOffset(contentOffset, animated: false)
-            moving = true
-        }
-        return moving
+        ScrollMomentum.halt(self)
     }
 }
 #endif

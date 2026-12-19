@@ -4560,12 +4560,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         fling = nil
         stopGlide()
         settingOffset = true
-        scrollView.haltScrollMomentum()
+        let wasMoving = scrollView.haltScrollMomentum()
         settingOffset = false
-        // An animated scroll to the live bottom (CMUX-10: the tap snapped
-        // there). Reduce Motion, a TUI or a page already at the bottom keep
-        // the direct move.
-        if animated, !UIAccessibility.isReduceMotionEnabled, !model.isTUI, cell.height > 0,
+        // A jump tapped during a fling must land immediately after cancellation.
+        // Only a resting page takes the short animated glide, so UIKit cannot
+        // carry the old upward momentum through the requested jump.
+        if ScrollMomentum.allowsAnimatedJump(requested: animated, wasMoving: wasMoving),
+           !UIAccessibility.isReduceMotionEnabled, !model.isTUI, cell.height > 0,
            maxOffsetY - scrollView.contentOffset.y > cell.height {
             startGlide()
             return

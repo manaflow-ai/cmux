@@ -111,15 +111,16 @@ import Testing
         #expect(steps.allSatisfy { abs($0) <= 24 })
     }
 
-    /// An offset write the transcript did not report (a jump to the newest
-    /// message) is not a fling: speeds past any fling's are not predicted.
-    @Test func anImplausibleSpeedIsNotPredicted() {
+    /// An active upward fling followed by a jump to the newest message is
+    /// not continued: the jump is an offset write, not a fling step.
+    @Test func aJumpToNewestCancelsAnActiveUpwardFling() {
         var fill = ConversationDecelerationFill()
         fill.expectSkippedFrame()
         _ = fill.update(offset: 1000, duration: 1.0 / 120, decelerating: true, range: 0...100000)
+        _ = fill.update(offset: 900, duration: 1.0 / 120, decelerating: true, range: 0...100000)
         _ = fill.update(offset: 9000, duration: 1.0 / 120, decelerating: true, range: 0...100000)
-        let lead = fill.update(offset: 9000, duration: 1.0 / 120, decelerating: true, range: 0...100000)
-        #expect(lead == 0)
+        let afterJump = fill.update(offset: 9000, duration: 1.0 / 120, decelerating: true, range: 0...100000)
+        #expect(afterJump == 0)
     }
 
     /// A finger that catches a fling freezes the offset while UIKit still
