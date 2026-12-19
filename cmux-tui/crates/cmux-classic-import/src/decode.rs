@@ -502,12 +502,24 @@ fn running_agent(terminal: &Map<String, Value>, directory: Option<&str>) -> Opti
         .and_then(Value::as_object)
         .and_then(|launch| account_directory(launch, kind))
         .or_else(|| binding.filter(|_| matching).and_then(|b| account_directory(b, kind)));
+    // Claude's resume command must start in the directory recorded by its
+    // hook binding. The terminal's current directory can be a later `cd`
+    // (or a worktree), and `claude --resume` will not find the conversation
+    // from that location. Other harnesses continue to use their saved agent
+    // directory first.
+    let working_directory = if kind == "claude" && matching {
+        binding
+            .and_then(|binding| text(binding, &["cwd"]))
+            .or_else(|| text(value, &["workingDirectory", "working_directory"]))
+    } else {
+        text(value, &["workingDirectory", "working_directory"])
+    };
     Some(Agent {
         auto_resume,
         account_directory,
         harness: kind.to_string(),
         session_id: session.to_string(),
-        working_directory: text(value, &["workingDirectory", "working_directory"])
+        working_directory: working_directory
             .or_else(|| text(value.get("launchCommand")?.as_object()?, &["workingDirectory"]))
             .or(directory)
             .map(str::to_string),
