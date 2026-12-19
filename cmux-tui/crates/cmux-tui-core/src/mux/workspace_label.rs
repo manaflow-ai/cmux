@@ -12,6 +12,14 @@
 //! revision; `tree-changed` to a subscriber without `tree-selection-deltas-v1`),
 //! as a `workspace.update` of its title does. The frontend publishes again
 //! after a daemon restart.
+//!
+//! One publisher per workspace: the connection whose label the daemon holds
+//! owns it until it clears it or disconnects ([`Mux::release_workspace_labels`]),
+//! and another frontend's label for that workspace is refused. Two Macs on one
+//! daemon can resolve a row differently (their own tab selection, live pages);
+//! without an owner each would replace the other's label on every change. A
+//! label leaves with its publisher, so a closed Mac never leaves a name frozen
+//! on the phone, and a Mac still attached publishes its own.
 
 use super::*;
 
@@ -25,6 +33,8 @@ pub struct PublishedWorkspaceLabel {
     pub label: String,
     name: String,
     title: Option<String>,
+    /// The connection that published it.
+    publisher: u64,
 }
 
 impl PublishedWorkspaceLabel {
@@ -64,12 +74,15 @@ impl Mux {
     }
 
     /// Set (or clear, with `None` or blank text) the label of the workspace
-    /// `workspace` or `key`. Returns the workspace's key and whether the
-    /// label changed; a change sends `workspace-presentation-changed`, an
-    /// unchanged label sends nothing. Labels of workspaces that
-    /// no longer exist are dropped on the way.
+    /// `workspace` or `key`, as the connection `client`. Returns the
+    /// workspace's key and whether the label changed; a change sends
+    /// `workspace-presentation-changed`, an unchanged label sends nothing,
+    /// and so does a label for a workspace another connection holds the
+    /// label of (the module's "one publisher"). Labels of workspaces that no
+    /// longer exist are dropped on the way.
     pub fn set_workspace_label(
         &self,
+        client: u64,
         workspace: Option<WorkspaceId>,
         key: Option<&str>,
         label: Option<&str>,
@@ -83,10 +96,12 @@ impl Mux {
             label,
             name: target.name.clone(),
             title: presentation.workspace(&key).and_then(|record| record.title.clone()),
+            publisher: client,
         });
         {
             let mut labels = self.workspace_labels.lock().unwrap_or_else(PoisonError::into_inner);
-            if labels.get(&key) == label.as_ref() {
+            let held = labels.get(&key);
+            if held == label.as_ref() || held.is_some_and(|held| held.publisher != client) {
                 return Ok((key, false));
             }
             let labels = Arc::make_mut(&mut labels);
@@ -99,5 +114,36 @@ impl Mux {
         drop(state);
         self.emit(MuxEvent::WorkspacePresentationChanged(workspace_id));
         Ok((key, true))
+    }
+
+    /// Drop every label the connection `client` published: it disconnected.
+    /// Each workspace that had one sends `workspace-presentation-changed`, so
+    /// clients fall back to their own naming and another frontend may publish.
+    pub fn release_workspace_labels(&self, client: u64) {
+        let released: Vec<String> = {
+            let mut labels = self.workspace_labels.lock().unwrap_or_else(PoisonError::into_inner);
+            if !labels.values().any(|label| label.publisher == client) {
+                return;
+            }
+            let labels = Arc::make_mut(&mut labels);
+            let released = labels
+                .iter()
+                .filter(|(_, label)| label.publisher == client)
+                .map(|(key, _)| key.clone())
+                .collect();
+            labels.retain(|_, label| label.publisher != client);
+            released
+        };
+        let ids: Vec<WorkspaceId> = self.with_state(|state| {
+            released
+                .iter()
+                .filter_map(|key| {
+                    Some(state.workspaces.get(state.workspace_index_by_key(key)?)?.id)
+                })
+                .collect()
+        });
+        for id in ids {
+            self.emit(MuxEvent::WorkspacePresentationChanged(id));
+        }
     }
 }

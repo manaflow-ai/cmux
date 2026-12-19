@@ -1,4 +1,5 @@
 import CmuxNextCompat
+import Foundation
 public import CmuxNextDaemon
 public import Observation
 
@@ -14,7 +15,8 @@ public import Observation
 /// workspace's fields) and one per workspace of its shown name and the label its daemon holds
 /// (`WorkspaceModel.label`). A label equal to the daemon's is never sent, so a relaunch against a running daemon
 /// sends nothing, a daemon restart (labels are in memory there) sends each once, and a change sends one request
-/// for that workspace alone.
+/// for that workspace alone. The daemon keeps one publisher per workspace (the first, until it disconnects); a
+/// label it refused because another Mac holds the row is sent again only once the label the daemon holds changes.
 @Observable @MainActor
 public final class WorkspaceLabelPublisher {
     /// A shown daemon workspace whose daemon serves `workspace-label-v1`.
@@ -50,10 +52,25 @@ public final class WorkspaceLabelPublisher {
         var workspaceID: String
     }
 
-    /// Each label sent and not yet confirmed by the daemon's copy, so one change sends one request.
+    /// Each label sent and not yet confirmed by the daemon's copy, with the label the daemon held then, so one
+    /// change sends one request and a refused label waits for the daemon's label to change.
     private struct Sent: Equatable {
         var label: String
+        var held: String?
         var daemonGeneration: DaemonGeneration?
+    }
+
+    /// The longest label the daemon keeps, in characters (`MAX_WORKSPACE_LABEL_CHARS`).
+    static let maxLabelCharacters = 512
+
+    /// `name` as the daemon stores it (`clean_workspace_label`): its first non-blank line, trimmed, at most
+    /// `maxLabelCharacters`. Compared in that form, a name the daemon trims still matches its copy.
+    static func wireLabel(_ name: String) -> String {
+        // Rust's `lines()` splits at "\n" (dropping a "\r" before it) and counts `char`s, Unicode scalars.
+        let line = name.split(separator: "\n", omittingEmptySubsequences: false).lazy
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
+        return String(String.UnicodeScalarView(line.unicodeScalars.prefix(maxLabelCharacters)))
     }
 
     private let workspaces: @MainActor () -> [Shown]
@@ -116,7 +133,7 @@ public final class WorkspaceLabelPublisher {
     func plan(_ shown: Shown) -> Publish? {
         let workspace = shown.workspace
         guard let key = workspace.key else { return nil }
-        let name = label(workspace)
+        let name = Self.wireLabel(label(workspace))
         guard !name.isEmpty, name != workspace.label else { return nil }
         return Publish(machineID: shown.machineID, workspaceID: workspace.id, key: key, label: name)
     }
@@ -128,7 +145,7 @@ public final class WorkspaceLabelPublisher {
             sent[slot] = nil
             return
         }
-        let mark = Sent(label: publish.label, daemonGeneration: shown.daemonGeneration)
+        let mark = Sent(label: publish.label, held: shown.workspace.label, daemonGeneration: shown.daemonGeneration)
         guard sent[slot] != mark else { return }
         sent[slot] = mark
         let queued = send(shown, publish) { [weak self] in
