@@ -577,9 +577,11 @@ impl Hub {
                 break;
             }
         }
-        // A route switch asked during these turns moves the chat now (`route_switch.rs`).
+        // A route switch asked during these turns must wait for the full quiet gate. The turn
+        // guard is still held here, so the idle reaper or the next prompt owns the census and
+        // hibernation instead of cutting descendants at the turn boundary (`route_switch.rs`).
         if session.route_switch.load(Ordering::SeqCst) {
-            let _ = self.restart_on_route(&session).await;
+            self.respawn_when_quiet_required(&session);
         }
         // Freed while the turn lock is held, as a turn's guard frees it (`TurnGuard`).
         drop(slot);
