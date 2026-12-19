@@ -83,6 +83,25 @@ struct AppsStoreChangeTests {
             == .refused(code: "deploy.target_not_allowed", message: "acme/x does not deploy to team-vm"))
     }
 
+    @Test func nativeUpdateKeepsItsWireParamsAndReportsAnUnknownAppAsARefusal() async throws {
+        let owner = Owner(), presenter = Presenter(answer: false)
+        let provider = store(owner, presenter)
+        let app = " acme/tool "
+        #expect(await AppsStoreChange.update(app, through: provider) == .declined)
+        #expect(presenter.shown.first?.kind == .update)
+        #expect(owner.calls.isEmpty)
+
+        presenter.answer = true
+        owner.error = PageError(code: "cmux.operation.failed", message: "no such app", details: ["code": "apps.unknown"])
+        #expect(await AppsStoreChange.update(app, through: provider) == .refused(code: "apps.unknown", message: "no such app"))
+        let call = try #require(owner.calls.first)
+        #expect(call.op == "cmux.apps.update")
+        #expect(call.context.origin == "user" && call.context.confirmed)
+        #expect(call.params["app"]?.stringValue == app)
+        #expect(call.params["idempotency_key"]?.stringValue?.hasPrefix("apps-store-change.") == true)
+        #expect(call.params["deploy"] == nil && call.params["grant_optional"] == nil)
+    }
+
     @Test func aRemovalNeverCarriesADeploy() {
         let change = AppsStoreChange(kind: .remove, app: "a/b", deploy: "self-hosted:h")
         #expect(change.deploy == nil && change.op == "cmux.apps.uninstall")

@@ -1,5 +1,4 @@
 public import CmuxNextPages
-import CmuxNextSettings
 public import Foundation
 
 /// What the native App Store asks of its owner: the Rust store's reads, and the person's changes through
@@ -26,15 +25,6 @@ public protocol AppStoreOps: AnyObject {
 /// A change the store's one-click buttons make.
 public nonisolated enum AppStoreChangeKind: Sendable, Hashable {
     case install, update, remove
-
-    /// The owner's op.
-    var op: String {
-        switch self {
-        case .install: "cmux.apps.install"
-        case .update: "cmux.apps.update"
-        case .remove: "cmux.apps.uninstall"
-        }
-    }
 }
 
 /// ``AppStoreOps`` over the apps client (reads, Hide/Show), the App Store's confirming provider (the consent
@@ -67,18 +57,7 @@ public final class AppStoreClientOps: AppStoreOps {
         switch kind {
         case .install: return await AppsStoreChange(kind: .install, app: app).send(through: changes)
         case .remove: return await AppsStoreChange(kind: .remove, app: app).send(through: changes)
-        case .update:
-            let params: AppJSON = ["app": .string(app), "idempotency_key": .string("apps-store-change.\(UUID().uuidString)")]
-            do {
-                _ = try await changes.call(kind.op, params: params.settingsValue, context: PageCallContext(page: PageDescriptor.apps.id))
-                return .done
-            } catch let error as PageError where error == .cancelled {
-                return .declined
-            } catch let error as PageError {
-                return .refused(code: error.details?["code"]?.stringValue ?? error.code, message: error.message)
-            } catch {
-                return .refused(code: "error", message: String(describing: error))
-            }
+        case .update: return await AppsStoreChange.update(app, through: changes)
         }
     }
 
