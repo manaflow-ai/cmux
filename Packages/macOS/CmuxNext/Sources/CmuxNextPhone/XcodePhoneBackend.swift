@@ -71,14 +71,14 @@ public struct XcodePhoneBackend: PhoneBackend {
         return capabilities
     }
 
-    /// The driver for real phone `udid`: the one the action named, else the first ready one.
+    /// The driver for real phone `udid`: the one the action or the connection setting names, else the first ready one.
     func driver(_ udid: String) async throws -> any IPhoneDeviceDriver {
-        try await drivers.drivers.driver(for: udid, kind: drivers.preferred(udid))
+        try await drivers.drivers.driver(for: udid, kind: drivers.routed(udid))
     }
 
     /// The driver for `udid` when one is ready (or named): nil sends the call down the devicectl path.
     private func readyDriver(_ udid: String) async -> (any IPhoneDeviceDriver)? {
-        if drivers.preferred(udid) == nil, !drivers.hasReadyDriver(udid) { return nil }
+        if await drivers.routed(udid) == nil, !drivers.hasReadyDriver(udid) { return nil }
         return try? await driver(udid)
     }
 

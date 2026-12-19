@@ -1,0 +1,77 @@
+import CmuxNextCompat
+public import Foundation
+
+/// Where the Cable driver's screen comes from: a still for each screenshot and the screen's size in points. Today that
+/// is `devicectl` (``DevicectlStillScreen``, about a second a still). A live video source (CoreDevice's media stream,
+/// plans/cmux-next/iphone-wired-stream.md) is another conformance, handed to ``CableIPhoneDriver`` in its place; input
+/// does not change with it.
+public protocol IPhoneCableScreen: Sendable {
+    /// Writes a PNG of the screen to `file`.
+    func screenshot(_ udid: String, to file: URL) async throws
+    /// The lit screen in points, as turned.
+    func screenPoints(_ udid: String) async throws -> PhonePoint
+}
+
+/// The phone's screen through `devicectl device capture screenshot` and `device info displays`. A display read is
+/// used as it is for ``fresh``; an older one is used at once and read again behind it, so a rotation shows from the
+/// next input on without every input waiting on devicectl (about 1.7 s).
+public final class DevicectlStillScreen: IPhoneCableScreen, Sendable {
+    static let fresh: Duration = .seconds(2)
+
+    private struct Display: Decodable, Sendable {
+        let width: Double
+        let height: Double
+        /// The lit display's id, when devicectl names one (a foldable's primary display is the outer one).
+        let display: String?
+    }
+
+    private struct State {
+        var displays: [String: (display: Display, read: ContinuousClock.Instant)] = [:]
+        var refreshing: Set<String> = []
+    }
+
+    private let runner: any PhoneCommandRunning
+    private let state = Mutex(State())
+
+    public init(runner: any PhoneCommandRunning) {
+        self.runner = runner
+    }
+
+    public func screenshot(_ udid: String, to file: URL) async throws {
+        let named = try await display(udid).display.map { ["--display-unique-id", $0] } ?? []
+        let result = try await runner.run(["devicectl", "device", "capture", "screenshot", "--device", udid] + named
+                                          + ["--destination", file.path, "--quiet"], stdin: nil, deadline: .seconds(60))
+        guard result.status == 0 else {
+            throw PhoneError.commandFailed(command: "devicectl screenshot", status: result.status, stderr: result.stderr)
+        }
+    }
+
+    public func screenPoints(_ udid: String) async throws -> PhonePoint {
+        let display = try await display(udid)
+        return PhonePoint(x: display.width, y: display.height)
+    }
+
+    private func display(_ udid: String) async throws -> Display {
+        guard let known = state.withLock({ $0.displays[udid] }) else { return try await read(udid) }
+        if ContinuousClock.now - known.read > Self.fresh, state.withLock({ $0.refreshing.insert(udid).inserted }) {
+            // task-owner: one background read per phone at a time; it ends with devicectl's answer (20 s at most).
+            Task { [self] in
+                defer { _ = state.withLock { $0.refreshing.remove(udid) } }
+                _ = try? await read(udid)
+            }
+        }
+        return known.display
+    }
+
+    private func read(_ udid: String) async throws -> Display {
+        let result = try await runner.run(["devicectl", "device", "info", "displays", "--device", udid, "--json-output", "-",
+                                           "--quiet"], stdin: nil, deadline: .seconds(20))
+        guard result.status == 0 else {
+            throw PhoneError.commandFailed(command: "devicectl displays", status: result.status, stderr: result.stderr)
+        }
+        let display = try PhoneRules.reply(Display.self, "bluetooth_display_points", ["output": PhoneRules.text(result.stdout)],
+                                           what: "the iPhone's screen size")
+        state.withLock { $0.displays[udid] = (display, .now) }
+        return display
+    }
+}

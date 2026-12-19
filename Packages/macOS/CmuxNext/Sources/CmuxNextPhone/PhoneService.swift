@@ -27,6 +27,9 @@ public final class PhoneService {
     public let iPhoneUse: IPhoneUseSession
     /// The real-phone drivers (the same registry the backend reads).
     public let drivers: IPhoneDriverRegistry
+    /// The app's one iPhone Cable helper (`cmux-iphone-cable`, started on its first call): the Cable driver and Cable's
+    /// checklist share it.
+    public let cableHelper: any CableHelping = CableHelperProcess()
     /// iPhone Use's Bluetooth status for the first real iPhone: its name and the one next step, or ready
     /// (``refreshBluetoothStatus(force:)``). Settings > iPhone Use and the phone tab show it.
     public private(set) var bluetoothStatus: IPhoneBluetoothStatus?
@@ -61,6 +64,7 @@ public final class PhoneService {
         self.scratch = scratch
         // Beside the recordings, in the build's phone folder, so each tagged build keeps its own answers.
         iPhoneUse = IPhoneUseSession(file: recordings.deletingLastPathComponent().appending(path: "iphone-use-approvals.json", directoryHint: .notDirectory))
+        routeDriversByConnection()
     }
 
     /// For tests: a recorder with injected clocks.
@@ -71,6 +75,7 @@ public final class PhoneService {
         self.recorder = recorder
         self.scratch = scratch
         iPhoneUse = IPhoneUseSession(file: nil)
+        routeDriversByConnection()
     }
 
     /// Reads the Bluetooth status again unless it was read in the last few seconds (`force`: now). Lists phones (which

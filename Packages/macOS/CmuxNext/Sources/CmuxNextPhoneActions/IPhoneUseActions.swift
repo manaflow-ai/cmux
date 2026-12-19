@@ -123,12 +123,16 @@ public struct IPhoneUseActions {
         }
         if device.mode == .device {
             let readiness = await phones.drivers.refreshReadiness(device.id.raw)
-            // The offered drivers alone (Bluetooth): the others are never registered in the app.
+            // The offered drivers alone (Cable, Bluetooth): the others are never registered in the app.
             result["drivers"] = .array(IPhoneDriverKind.offered.compactMap { kind in
                 guard let state = readiness[kind] else { return nil }
                 return .object(["driver": .string(kind.rawValue)].merging(driverFields(state)) { $1 })
             })
-            if readiness[.bluetooth] == .ready { result["driver"] = .string(IPhoneDriverKind.bluetooth.rawValue) }
+            // The driver input goes to: the one the connection setting names, else the first ready one (Cable first).
+            let routed = await phones.drivers.routed(device.id.raw)
+            if let kind = routed ?? IPhoneDriverKind.offered.first(where: { readiness[$0] == .ready }), readiness[kind] == .ready {
+                result["driver"] = .string(kind.rawValue)
+            }
             if let connection = await IPhoneConnectionAnswers.connection(device, phones) {
                 result["connection"] = .object(IPhoneConnectionAnswers.fields(connection))
             }

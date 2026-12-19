@@ -1,0 +1,23 @@
+# The iPhone Cable helper's shim binds Xcode's private CoreDevice at load (Native/IPhoneCoreDevice, built against
+# hand-written interfaces). A new Xcode that drops or re-types a symbol the shim calls makes Cable unavailable on that
+# Mac (it fails soft to Bluetooth); this step finds it first: it builds the helper and the shim with the Mac job's Xcode
+# and lists every symbol the shim needs that this Xcode's CoreDevice does not export (check-symbols.sh, exit 1 on any).
+# A runner without Xcode's CoreDevice passes with a note.
+[step.iphone-cable-check-symbols]
+job = "mac"
+timeout = 600
+title = "iPhone Cable shim binds this Xcode's CoreDevice"
+about = "Native/IPhoneCoreDevice/build.sh then check-symbols.sh: the shim's CoreDevice symbols all exist in the runner's Xcode"
+inputs = [
+  "ci/steps.d/iphone-cable-check-symbols.toml",
+  "Native/IPhoneCoreDevice/**",
+  "scripts/cmux-next/bundle-iphone-cable-helper.sh",
+]
+run = '''
+out="$(mktemp -d)"
+bash Native/IPhoneCoreDevice/build.sh "$out"
+bash Native/IPhoneCoreDevice/check-symbols.sh "$out/libIPhoneCoreDeviceShim.dylib"
+# The helper fails soft without its shim: it answers hello with the stage, never crashes.
+CMUX_IPHONE_CABLE_SHIM=/nonexistent/libIPhoneCoreDeviceShim.dylib "$out/cmux-iphone-cable" hello | tee "$out/hello.json" || true
+grep -q '"loaded":false' "$out/hello.json"
+'''

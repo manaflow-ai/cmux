@@ -13,8 +13,10 @@ public struct IPhoneBluetoothActions {
     public static func wire(into registry: ActionRegistry, phones: PhoneService, requestBluetooth: @escaping @MainActor () -> Void,
                             work: BackgroundWork) {
         phones.statusReader = IPhoneBluetoothStatusReader(work: work, macName: { await MacName().computerName() })
-        // Cable's checks run devicectl on the Xcode the phone backend uses (its DEVELOPER_DIR), like the Bluetooth driver.
-        phones.cableReader = IPhoneCableReader(runner: PhoneProcessRunner(developerDirectory: phones.live?.developerDirectory), work: work)
+        // Cable's checks run devicectl on the Xcode the phone backend uses (its DEVELOPER_DIR), like the Bluetooth driver, and
+        // ask the Cable helper whether this Mac's CoreDevice loads.
+        phones.cableReader = IPhoneCableReader(runner: PhoneProcessRunner(developerDirectory: phones.live?.developerDirectory), work: work,
+                                               helper: phones.cableHelper)
         phones.allowBluetooth = { [weak registry] in
             _ = registry?.perform("phone.allowBluetooth", invocation: ActionInvocation(origin: .user))
         }

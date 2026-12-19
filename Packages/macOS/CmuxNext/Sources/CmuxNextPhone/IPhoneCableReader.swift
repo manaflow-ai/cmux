@@ -5,7 +5,8 @@ public import Foundation
 /// Reads Cable's checks for one phone (``IPhoneConnectionRules/Readings``): whether Xcode's CoreDevice framework is
 /// installed (a files lane), and `devicectl`'s answers (child processes, awaited off the main thread): its version, the
 /// phone's details (Developer Mode, its capabilities), its developer disk image, and, when the details can't be read,
-/// the device list's capabilities. Nothing here waits on a timer: each read runs once, when the status is read.
+/// the device list's capabilities. With the Cable helper, the Xcode step is the helper's real check: whether it found
+/// this Mac's CoreDevice (its `hello`). Nothing here waits on a timer: each read runs once, when the status is read.
 public struct IPhoneCableReader: Sendable {
     /// Installed by Xcode's first launch (with its other components).
     public static let coreDeviceFramework = URL(fileURLWithPath: "/Library/Developer/PrivateFrameworks/CoreDevice.framework")
@@ -13,14 +14,18 @@ public struct IPhoneCableReader: Sendable {
     private let runner: any PhoneCommandRunning
     private let work: BackgroundWork
     private let framework: URL
+    private let helper: (any CableHelping)?
 
     /// - Parameters:
     ///   - runner: runs `xcrun devicectl` on the app's Xcode (the same `DEVELOPER_DIR` the phone backend uses).
     ///   - work: the app's blocking-work lanes, for the framework's folder.
-    public init(runner: any PhoneCommandRunning, work: BackgroundWork, framework: URL = Self.coreDeviceFramework) {
+    ///   - helper: the Cable helper, whose `hello` says whether CoreDevice is installed (nil: the framework's folder).
+    public init(runner: any PhoneCommandRunning, work: BackgroundWork, framework: URL = Self.coreDeviceFramework,
+                helper: (any CableHelping)? = nil) {
         self.runner = runner
         self.work = work
         self.framework = framework
+        self.helper = helper
     }
 
     /// The readings for `udid` (nil: no real iPhone connected). `trusted` and `developerMode` are lockdown's answers
@@ -51,8 +56,18 @@ public struct IPhoneCableReader: Sendable {
     }
 
     private func frameworkExists() async -> Bool {
+        if let installed = await helperFoundCoreDevice() { return installed }
         let path = framework.path
         return (try? await work.run(.userVisible, mayBlock: .files) { FileManager.checked.fileExists(atPath: path) }) ?? false
+    }
+
+    /// Whether the Cable helper found CoreDevice installed (its `hello` names CoreDevice's version); nil without a helper
+    /// or an answer.
+    private func helperFoundCoreDevice() async -> Bool? {
+        guard let helper, let request = try? JSONSerialization.data(withJSONObject: ["op": "hello"]),
+              let answer = try? await helper.call(request, deadline: .seconds(10)),
+              let hello = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any] else { return nil }
+        return hello["core_device"] is String
     }
 
     /// The command's stdout when it exited 0; nil otherwise.

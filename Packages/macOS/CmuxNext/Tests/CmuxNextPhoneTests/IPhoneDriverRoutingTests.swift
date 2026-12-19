@@ -23,19 +23,21 @@ final class FakeIPhoneDriver: IPhoneDeviceDriver {
     }
 }
 
-/// The app offers Bluetooth alone (owner decision, 2026-12-11): its registry (the plain `IPhoneDriverRegistry()`)
-/// drops the XCTest runner and iPhone Mirroring, ignores a run that names one, and drives Bluetooth whatever a run names.
-/// Only a test registry (`allowingUnofferedDrivers`) takes them.
+/// The app offers Cable and Bluetooth (owner decisions, 2026-12-11 and 2026-12-19): its registry (the plain
+/// `IPhoneDriverRegistry()`) drops the XCTest runner and iPhone Mirroring, ignores a run that names one, and drives an
+/// offered driver whatever a run names. Only a test registry (`allowingUnofferedDrivers`) takes them.
 @Suite struct IPhoneDriverOfferTests {
     let phone = PhoneDeviceID(mode: .device, raw: "DEV-1")
 
-    @Test func theAppsRegistryTakesBluetoothAlone() {
+    @Test func theAppsRegistryTakesCableAndBluetoothAlone() {
         let registry = IPhoneDriverRegistry()
         #expect(!registry.register(FakeIPhoneDriver(.xctest)))
         #expect(registry.register(FakeIPhoneDriver(.bluetooth)))
         #expect(!registry.register(FakeIPhoneDriver(.mirroring)))
-        #expect(registry.drivers.all.map(\.kind) == [.bluetooth])
-        #expect(IPhoneDriverKind.offered == [.bluetooth])
+        #expect(registry.register(FakeIPhoneDriver(.cable)))
+        // Cable is tried before Bluetooth, whatever order they register in.
+        #expect(registry.drivers.all.map(\.kind) == [.cable, .bluetooth])
+        #expect(IPhoneDriverKind.offered == [.cable, .bluetooth])
     }
 
     @Test func aNamedDriverStillDrivesBluetooth() async throws {

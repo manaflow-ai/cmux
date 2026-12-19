@@ -14,6 +14,7 @@ pub mod android;
 pub mod bluetooth_hid;
 pub mod bluetooth_hid_text;
 pub mod bluetooth_launch;
+pub mod cable;
 pub mod connection;
 pub mod devices;
 pub mod feedback;

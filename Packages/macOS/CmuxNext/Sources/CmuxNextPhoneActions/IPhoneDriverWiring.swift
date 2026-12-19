@@ -2,8 +2,10 @@ public import CmuxNextPhone
 public import Foundation
 
 /// Registers the real-iPhone drivers on the app's one registry (``PhoneService/drivers``), once at launch
-/// (plans/cmux-next/iphone-use.md). The app offers Bluetooth alone (``IPhoneDriverKind/offered``, owner decision
-/// 2026-12-11): it needs the Bluetooth and Camera grants, which the Computer Use helper holds, so it reaches the helper
+/// (plans/cmux-next/iphone-use.md). The app offers Cable and Bluetooth (``IPhoneDriverKind/offered``). Cable
+/// (``CableIPhoneDriver``) needs no system grant: it reaches the bundled `cmux-iphone-cable` helper directly
+/// (``PhoneService/cableHelper``), which loads Xcode's CoreDevice out of the app's process. Bluetooth needs the
+/// Bluetooth and Camera grants, which the Computer Use helper holds, so it reaches the helper
 /// through cmux Remote (the app passes `CmuxRemoteService.iphoneBluetooth`) and the person grants each permission once,
 /// to the helper, in the existing Computer Use setup.
 ///
@@ -14,9 +16,11 @@ public struct IPhoneDriverWiring {
     public init() {}
     public typealias HelperCall = @Sendable (Data) async throws -> Data
 
-    public static func register(_ phones: PhoneService, bluetooth: @escaping HelperCall) {
-        phones.drivers.register(BluetoothIPhoneDriver(host: BluetoothHostCall(bluetooth),
-                                                      runner: PhoneProcessRunner(developerDirectory: phones.live?.developerDirectory)))
+    public static func register(_ phones: PhoneService, bluetooth: @escaping HelperCall,
+                                cable: (any CableHelping)? = nil) {
+        let runner = PhoneProcessRunner(developerDirectory: phones.live?.developerDirectory)
+        phones.drivers.register(CableIPhoneDriver(helper: cable ?? phones.cableHelper, runner: runner))
+        phones.drivers.register(BluetoothIPhoneDriver(host: BluetoothHostCall(bluetooth), runner: runner))
     }
 
     /// The drivers cmux does not offer (xctest, mirroring), for a test registry made with the test switch on

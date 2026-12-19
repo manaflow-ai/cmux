@@ -4,6 +4,15 @@ import Foundation
 /// (``refreshBluetoothStatus(force:)``), and the connection is decided when asked, from those checks and the setting
 /// as it is now, so a changed setting shows at once without reading the phone again.
 extension PhoneService {
+    /// The drivers follow the connection setting as it is at each input (``IPhoneDriverRegistry/routed(_:)``): Cable or
+    /// Bluetooth when the person chose one, else the first ready driver.
+    func routeDriversByConnection() {
+        drivers.setConnection { [weak self] in
+            guard let self else { return .default }
+            return await MainActor.run { self.connectionPreference() }
+        }
+    }
+
     /// Whether this app has the Cable driver (a registered driver named ``IPhoneConnectionKind/cableDriverName``).
     public var hasCableDriver: Bool {
         drivers.drivers.all.contains { $0.kind.rawValue == IPhoneConnectionKind.cableDriverName }

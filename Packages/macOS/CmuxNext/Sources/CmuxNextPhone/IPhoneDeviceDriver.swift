@@ -10,12 +10,16 @@ import CmuxNextCompat
 // on only in tests). The registry keeps the order of
 // ``IPhoneDriverKind/allCases`` (the judged default order, plans/cmux-next/iphone-use.md "Judging"), whatever
 // order drivers register in; registering a kind again replaces the earlier driver. ``XcodePhoneBackend`` reads
-// the registry on every call, so a driver registered after launch is used at once.
+// the registry on every call, so a driver registered after launch is used at once. Which driver a phone uses is the
+// person's `iphoneUse.connection` (``IPhoneDriverRegistry/setConnection(_:)``): Cable or Bluetooth when chosen, else
+// (Automatic) the first ready one in that order, so Cable only when its helper says the phone is ready.
 
 /// How cmux drives a real (physical) iPhone. Xcode's `devicectl` only takes screenshots and video, so input
 /// on a real phone comes from one of these drivers. cmux builds each one in house and judged them side by side
-/// (plans/cmux-next/iphone-use.md); the app offers Bluetooth alone (``offered``).
+/// (plans/cmux-next/iphone-use.md); the app offers Cable and Bluetooth (``offered``).
 public enum IPhoneDriverKind: String, Sendable, Hashable, Codable, CaseIterable {
+    /// Touches, buttons and keys through Xcode's CoreDevice (``CableIPhoneDriver``), tried before Bluetooth.
+    case cable
     /// A UI-test runner cmux installs on a phone in Developer Mode (XCTest's event synthesis over USB).
     case xctest
     /// The phone's screen over USB as a capture device, and input as a Bluetooth pointer AssistiveTouch follows.
@@ -25,10 +29,19 @@ public enum IPhoneDriverKind: String, Sendable, Hashable, Codable, CaseIterable 
 }
 
 extension IPhoneDriverKind {
-    /// The drivers people and agents may use: Bluetooth alone (owner decision, 2026-12-11). The XCTest runner and
-    /// iPhone Mirroring are not ready; their code stays, but no agent, MCP tool, CLI run, setting or environment
-    /// variable reaches them.
-    public static let offered: [IPhoneDriverKind] = [.bluetooth]
+    /// The drivers people and agents may use: Cable and Bluetooth (owner decisions, 2026-12-11 and 2026-12-19). The
+    /// XCTest runner and iPhone Mirroring are not ready; their code stays, but no agent, MCP tool, CLI run, setting or
+    /// environment variable reaches them.
+    public static let offered: [IPhoneDriverKind] = [.cable, .bluetooth]
+
+    /// The driver the connection setting names (nil: Automatic, the first ready driver).
+    public static func named(by connection: IPhoneConnectionPreference) -> IPhoneDriverKind? {
+        switch connection {
+        case .automatic: nil
+        case .cable: .cable
+        case .bluetooth: .bluetooth
+        }
+    }
 
     public var isOffered: Bool { Self.offered.contains(self) }
 }
@@ -101,6 +114,8 @@ public final class IPhoneDriverRegistry: Sendable {
         var readiness: [String: [IPhoneDriverKind: IPhoneDriverReadiness]] = [:]
         /// The driver an action last named for a phone (`driver` argument): later calls on that phone use it too.
         var preferred: [String: IPhoneDriverKind] = [:]
+        /// Reads the person's `iphoneUse.connection` (the phone service sets it; Automatic until then).
+        var connection: @Sendable () async -> IPhoneConnectionPreference = { .automatic }
     }
 
     private let state = Mutex(State())
@@ -170,6 +185,19 @@ public final class IPhoneDriverRegistry: Sendable {
     /// The driver named for `udid`, nil: the first ready one.
     public func preferred(_ udid: String) -> IPhoneDriverKind? {
         state.withLock { $0.preferred[udid] }
+    }
+
+    /// How the person's connection setting is read (``PhoneService`` sets it).
+    public func setConnection(_ read: @escaping @Sendable () async -> IPhoneConnectionPreference) {
+        state.withLock { $0.connection = read }
+    }
+
+    /// The driver phone `udid` uses: the one an action named, else the one the connection setting names, else nil
+    /// (Automatic: the first ready driver, Cable before Bluetooth).
+    public func routed(_ udid: String) async -> IPhoneDriverKind? {
+        if let named = preferred(udid) { return named }
+        let read = state.withLock { $0.connection }
+        return IPhoneDriverKind.named(by: await read())
     }
 
     /// The drivers that ship inside this module, registered once at app launch. A new in-module driver adds one

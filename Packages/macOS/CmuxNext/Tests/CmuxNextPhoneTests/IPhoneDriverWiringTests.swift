@@ -13,22 +13,24 @@ import Testing
                      scratch: URL(fileURLWithPath: "/tmp/cmux-wiring-test/scratch"), drivers: drivers)
     }
 
-    /// Bluetooth is the only driver the app offers (owner decision, 2026-12-11): launch registers it alone, and the
-    /// app's registry drops xctest and mirroring even if something registers them.
-    @Test func theAppRegistersBluetoothAlone() {
+    /// Cable and Bluetooth are the drivers the app offers: launch registers them, Cable first, and the app's registry
+    /// drops xctest and mirroring even if something registers them. Registering starts no helper.
+    @Test func theAppRegistersCableThenBluetooth() {
         let phones = phones()
-        IPhoneDriverWiring.register(phones, bluetooth: Self.off)
-        #expect(phones.drivers.drivers.all.map(\.kind) == [.bluetooth])
+        let cable = FakeCableHelper()
+        IPhoneDriverWiring.register(phones, bluetooth: Self.off, cable: cable)
+        #expect(phones.drivers.drivers.all.map(\.kind) == [.cable, .bluetooth])
         IPhoneDriverWiring.registerUnoffered(phones, mirroring: Self.off)
-        #expect(phones.drivers.drivers.all.map(\.kind) == [.bluetooth])
+        #expect(phones.drivers.drivers.all.map(\.kind) == [.cable, .bluetooth])
+        #expect(cable.requests.isEmpty)
     }
 
     /// The unoffered drivers stay compiled and still register, in the judged order, on a test registry.
     @Test func aTestRegistryStillTakesTheUnofferedDriversInOrder() {
         let phones = phones(IPhoneDriverRegistry(allowingUnofferedDrivers: true))
         IPhoneDriverWiring.registerUnoffered(phones, mirroring: Self.off)
-        IPhoneDriverWiring.register(phones, bluetooth: Self.off)
-        #expect(phones.drivers.drivers.all.map(\.kind) == [.xctest, .bluetooth, .mirroring])
+        IPhoneDriverWiring.register(phones, bluetooth: Self.off, cable: FakeCableHelper())
+        #expect(phones.drivers.drivers.all.map(\.kind) == [.cable, .xctest, .bluetooth, .mirroring])
     }
 
     @Test func mirroringIsForTheOnlyRealPhone() {

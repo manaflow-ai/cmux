@@ -1,0 +1,103 @@
+// swift-interface-format-version: 1.0
+// swift-module-flags: -target arm64-apple-macos14.0 -enable-library-evolution -swift-version 5 -enforce-exclusivity=checked -module-name CoreDevice
+// Hand-written declarations of the few Xcode CoreDevice symbols the iPhone cable shim calls (see
+// CoreDeviceProtocols.swiftinterface). Types are declared resilient (not frozen), as the real ones are.
+import CoreDeviceProtocols
+import CoreGraphics
+import Foundation
+import Swift
+
+@_hasMissingDesignatedInitializers public class DeviceManager {
+  public static var shared: CoreDevice.DeviceManager { get }
+  public var devices: [Foundation.UUID : CoreDevice.RemoteDevice] { get }
+  public func awaitFullInitialization() async
+  @objc deinit
+}
+
+@_hasMissingDesignatedInitializers public class RemoteDevice {
+  public var deviceInfo: CoreDeviceProtocols.DeviceInfo { get }
+  public func connect() async throws
+  public func getImplementation<A>(for: CoreDevice.CapabilityStaticMember<A>) async throws -> A.ProtocolType where A : CoreDevice.DeviceCapability
+  @objc deinit
+}
+
+public protocol DeviceCapability {
+  associatedtype ProtocolType
+}
+
+public struct CapabilityStaticMember<A> {
+}
+
+public struct HIDDeviceCapability {
+}
+
+public struct DigitizerHIDCapability : CoreDevice.DeviceCapability {
+  public typealias ProtocolType = any CoreDevice.HIDDigitizer
+}
+public struct ButtonHIDCapability : CoreDevice.DeviceCapability {
+  public typealias ProtocolType = any CoreDevice.HIDButton
+}
+public struct KeyboardHIDCapability : CoreDevice.DeviceCapability {
+  public typealias ProtocolType = any CoreDevice.HIDKeyboard
+}
+public struct PointerHIDCapability : CoreDevice.DeviceCapability {
+  public typealias ProtocolType = any CoreDevice.HIDPointer
+}
+
+extension CoreDevice.CapabilityStaticMember where A == CoreDevice.HIDDeviceCapability {
+  public static var digitizer: CoreDevice.CapabilityStaticMember<CoreDevice.DigitizerHIDCapability> { get }
+  public static var button: CoreDevice.CapabilityStaticMember<CoreDevice.ButtonHIDCapability> { get }
+  public static var keyboard: CoreDevice.CapabilityStaticMember<CoreDevice.KeyboardHIDCapability> { get }
+  public static var pointer: CoreDevice.CapabilityStaticMember<CoreDevice.PointerHIDCapability> { get }
+}
+
+public struct DigitizerPoint {
+  public init(x: Swift.Double, y: Swift.Double)
+}
+public enum DigitizerEventType {
+  case start
+  case position
+  case end
+}
+public enum DigitizerEdge {
+  case none
+  case top
+  case left
+  case bottom
+  case right
+}
+public enum DigitizerTarget {
+  case mainScreen
+  case display1
+}
+public enum HIDButtonState {
+  case down
+  case up
+}
+public enum HIDPointerButtonPhase {
+  case none
+  case down
+  case dragged
+  case up
+}
+public struct HIDKeyboardUsageCode {
+  public init(rawValue: Swift.UInt16)
+}
+
+public protocol HIDDigitizer {
+  func send(pointOne: CoreDevice.DigitizerPoint, pointTwo: CoreDevice.DigitizerPoint?, eventType: CoreDevice.DigitizerEventType, edge: CoreDevice.DigitizerEdge, target: CoreDevice.DigitizerTarget) throws
+  func sendBarrier()
+}
+public protocol HIDButton {
+  func sendCustomButton(usagePage: Swift.Int, usageCode: Swift.Int, state: CoreDevice.HIDButtonState) throws
+  func sendBarrier()
+}
+public protocol HIDKeyboard {
+  func send(key: CoreDevice.HIDKeyboardUsageCode, state: CoreDevice.HIDButtonState) throws
+  func sendBarrier()
+}
+public protocol HIDPointer {
+  func send(button: Swift.Int, phase: CoreDevice.HIDPointerButtonPhase, clicks: Swift.Int, at: CoreGraphics.CGPoint) async throws
+  func send(movedTo: CoreGraphics.CGPoint) async throws
+  func sendBarrier()
+}

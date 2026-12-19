@@ -8,8 +8,8 @@ use crate::devices::{PhoneDevice, PhoneDeviceId, PhoneMode};
 use crate::keyboard_layout::Layout;
 use crate::recording::{PhoneInput, Recorder, Recording};
 use crate::{
-    android, bluetooth_hid, bluetooth_launch, connection, devices, feedback, input, iphone_use,
-    keys, log_tail, recording, replica, service, uiautomator,
+    android, bluetooth_hid, bluetooth_launch, cable, connection, devices, feedback, input,
+    iphone_use, keys, log_tail, recording, replica, service, uiautomator,
 };
 
 #[derive(Deserialize)]
@@ -102,6 +102,27 @@ enum Request {
         language: Option<String>,
         #[serde(default)]
         locale: Option<String>,
+    },
+    /// The Cable driver's timed digitizer, button and key events for one input on a real
+    /// phone's screen (points); `language` and `locale` pick the keyboard layout as for Bluetooth.
+    CablePlan {
+        input: Value,
+        screen: (f64, f64),
+        #[serde(default)]
+        language: Option<String>,
+        #[serde(default)]
+        locale: Option<String>,
+    },
+    /// The Cable driver's readiness for phone `udid` from the `cmux-iphone-cable` helper's
+    /// `hello`, `devices` and `open` answers (absent: not asked or no answer).
+    CableReadiness {
+        udid: String,
+        #[serde(default)]
+        hello: Option<Value>,
+        #[serde(default)]
+        devices: Option<Value>,
+        #[serde(default)]
+        open: Option<Value>,
     },
     /// `devicectl device info displays --json-output` output; answers the screen in points.
     BluetoothDisplayPoints {
@@ -450,6 +471,14 @@ fn answer(request: Request) -> Value {
                     json!({ "error": "unsupported", "what": what })
                 }
             }
+        }
+        Request::CablePlan { input, screen, language, locale } => cable::plan_reply(
+            input,
+            screen,
+            Layout::for_phone(language.as_deref(), locale.as_deref()),
+        ),
+        Request::CableReadiness { udid, hello, devices, open } => {
+            cable::readiness_reply(hello, devices, open, &udid)
         }
         Request::BluetoothHidLaunchPlan { target, url, screen, pointer, language, locale } => {
             let layout = Layout::for_phone(language.as_deref(), locale.as_deref());
