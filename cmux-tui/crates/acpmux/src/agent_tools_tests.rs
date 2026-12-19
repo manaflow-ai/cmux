@@ -1723,8 +1723,10 @@ async fn a_chief_route_survives_a_standalone_hosted_gateway() {
         &cmux,
         r#"#!/bin/sh
 [ "$*" = "--json auth token" ] || exit 8
-[ "$CMUX_SOCKET_PATH" = "/owned/control.sock" ] || exit 9
+[ "$CMUX_SOCKET_PATH" = "/owned/state/app.sock" ] || exit 9
 [ "$CMUX_TUI_SOCKET" = "/owned/daemon.sock" ] || exit 10
+[ "$CMUX_CHIEF_OWNER_SOCKET" = "/owned/optchat/owner.sock" ] || exit 12
+[ "$CMUX_CHIEF_HOME" = "/owned" ] || exit 13
 [ "$CMUX_TAG" = "" ] && [ "$CMUX_BUNDLE_ID" = "" ] || exit 11
 printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","expires_in":540,"api_origin":"https://cmux-api-development.debussy.workers.dev"}'
 "#,
@@ -1746,7 +1748,9 @@ printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","
     let route = std::collections::BTreeMap::from([
         (crate::config::chief_builtins::APP_ROUTE.to_owned(), "1".to_owned()),
         ("CMUX_BIN".into(), "/wrong/cli".into()),
-        ("CMUX_SOCKET_PATH".into(), "/owned/control.sock".into()),
+        ("CMUX_CHIEF_HOME".into(), "/owned".into()),
+        ("CMUX_CHIEF_OWNER_SOCKET".into(), "/owned/optchat/owner.sock".into()),
+        ("CMUX_SOCKET_PATH".into(), "/owned/state/app.sock".into()),
         ("CMUX_TUI_SOCKET".into(), "/owned/daemon.sock".into()),
         ("CMUX_TAG".into(), String::new()),
         ("CMUX_BUNDLE_ID".into(), String::new()),
@@ -1773,4 +1777,89 @@ printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","
                 .await;
         assert!(platform.is_ok(), "the mint did not reach the Chief app");
     }
+}
+
+#[cfg(acpmux_tests_rest)]
+#[tokio::test]
+async fn a_chief_route_reaches_machine_tools_on_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cli = root.join("cmux");
+    // A CLI that lacks mcp serve leaves the machine tools standalone.
+    // The Chief tool allowlist alone overrides agents.cmuxMcp=off.
+    crate::test_exec::write_executable(&cli, "#!/bin/sh\n[ \"$*\" != \"help mcp\" ]\n");
+    let inputs = super::Inputs {
+        acpmux: Some(crate::self_command::SelfCommand::new(root.join("acpmux"), Vec::new())),
+        hosted: false,
+        ..memory_inputs(root, Some(r#"{"agents":{"cmuxMcp":"off"}}"#))
+    };
+    let home = root.join("home");
+    let gateway = crate::mcp_gateway::bind(
+        &home,
+        crate::mcp_gateway::IDLE_STOP,
+        std::time::Duration::from_secs(60),
+    )
+    .await
+    .unwrap();
+    let acpmux = crate::acpmux_mcp_names::SERVER_NAME;
+    let route = std::collections::BTreeMap::from([
+        (crate::config::chief_builtins::APP_ROUTE.to_owned(), "1".to_owned()),
+        (super::MCP_TOOLS_ENV.into(), "pr_state".into()),
+        ("CMUX_BIN".into(), cli.display().to_string()),
+        ("CMUX_CHIEF_HOME".into(), "/owned".into()),
+        ("CMUX_CHIEF_OWNER_SOCKET".into(), "/owned/optchat/owner.sock".into()),
+        ("CMUX_SOCKET_PATH".into(), "/owned/state/app.sock".into()),
+        ("CMUX_TUI_SOCKET".into(), "/owned/daemon.sock".into()),
+        ("CMUX_TAG".into(), String::new()),
+        ("CMUX_BUNDLE_ID".into(), String::new()),
+    ]);
+    let session = "chief-standalone-machine";
+    let standalone = resolve(&inputs).scoped(&route).for_session(session).folded();
+    assert!(
+        standalone
+            .servers
+            .iter()
+            .all(|s| s.name != super::CMUX_SERVER && s.name != crate::hosted_mcp::SERVER_NAME)
+    );
+    let stdio: std::collections::HashMap<_, _> =
+        standalone.servers.iter().find(|s| s.name == acpmux).unwrap().env.iter().cloned().collect();
+    let config = standalone.via_gateway_on(Some(&gateway), session, root).mcp_config().unwrap();
+    assert_eq!(config["mcpServers"][acpmux]["type"], "http");
+    let kept: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(crate::mcp_gateway::launch_path(&home, session)).unwrap(),
+    )
+    .unwrap();
+    let launch: crate::mcp_gateway::Launch =
+        serde_json::from_value(kept["launch"].clone()).unwrap();
+    for env in [launch.env.into_iter().collect(), stdio] {
+        for (key, value) in &route {
+            if key != crate::config::chief_builtins::APP_ROUTE {
+                assert_eq!(env.get(key), Some(value), "missing the {key} binding");
+            }
+        }
+        assert!(!env.contains_key(crate::config::chief_builtins::APP_ROUTE));
+    }
+}
+
+#[cfg(acpmux_tests_rest)]
+#[test]
+fn a_standalone_chief_server_knows_its_own_agent_socket() {
+    let cli = std::path::Path::new("/opt/cmux");
+    let tools = super::AgentTools {
+        servers: vec![super::cmux_server(cli, false, std::path::Path::new("/home/settings.json"))],
+        cmux_for_agents: true,
+        ..Default::default()
+    };
+    let env = std::collections::BTreeMap::from([
+        (crate::config::chief_builtins::APP_ROUTE.to_owned(), "1".to_owned()),
+        ("ACPMUX_SOCKET".into(), "/wrong/acpmux".into()),
+        ("ACPMUX_HOME".into(), "/wrong/home".into()),
+    ]);
+    let scoped = tools.scoped(&env).for_session("s1").folded();
+    let values: std::collections::HashMap<_, _> = scoped.servers[0].env.iter().cloned().collect();
+    assert_eq!(values.get("ACPMUX_HOME"), Some(&super::home_env()));
+    assert_eq!(
+        values.get("ACPMUX_SOCKET"),
+        Some(&crate::config::socket_path().display().to_string())
+    );
 }

@@ -320,7 +320,7 @@ fn spawn_after_turn_handoff(argv: Vec<String>, chat: String, target: String) {
 
 async fn run_cloud_move(plan: &MovePlan) -> Value {
     let argv = cmux_cloud_argv(plan, plan.dry_run);
-    let cmux = crate::login_env::cmux_cli();
+    let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var("CMUX_BIN"));
     let mut command = cmux_process::Command::new(cmux);
     command.args(&argv).envs(crate::tool_env::scoped());
     match run_bounded(command, "cmux", &argv, None, CLI_WAIT).await {

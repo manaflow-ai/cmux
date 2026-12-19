@@ -209,6 +209,19 @@ pub const UPSTREAMS_ENV: &str = "CMUX_MCP_UPSTREAMS";
 /// fold instead. `agent/command.rs` removes the key before the harness starts.
 pub const OFF_ENV: &str = "ACPMUX_AGENT_TOOLS_OFF";
 
+/// App and daemon connections needed by a built-in CLI client. Tool
+/// permissions, commands and executable selection stay separate.
+const APP_CONTROL_KEYS: &[&str] = &[
+    "CMUX_SOCKET_PATH",
+    "CMUX_APP_DAEMON_SOCKET",
+    "CMUX_TUI_SOCKET",
+    "CMUX_MUX_SOCKET",
+    "CMUX_CHIEF_HOME",
+    "CMUX_CHIEF_OWNER_SOCKET",
+    "CMUX_BUNDLE_ID",
+    "CMUX_TAG",
+];
+
 /// The cmux MCP tools of a Chief turn, for the built-in turn presets
 /// (`config::chief_builtins`). Keep equal to optchat-chief's
 /// `session_dir::CHIEF_CMUX_TOOLS`, which sets the same in its own presets.
@@ -1520,6 +1533,22 @@ impl AgentTools {
         } else {
             Vec::new()
         };
+        // An unfurled tools-mcp launch combines its servers' env. Keep
+        // their common probed CLI when present (one launch cannot use
+        // two different CMUX_BINs). A chat may exclude both servers.
+        let cli = self
+            .servers
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.name.as_str(),
+                    crate::hosted_mcp::SERVER_NAME | crate::cloud_repo_mcp::SERVER_NAME
+                )
+            })
+            .flat_map(|s| &s.env)
+            .find(|(k, _)| k == crate::hosted_mcp::CMUX_BIN_ENV)
+            .map(|(_, v)| v.clone())
+            .or_else(|| session_env.get(crate::hosted_mcp::CMUX_BIN_ENV).cloned());
         for server in &mut self.servers {
             server.env.retain(|(k, _)| k != MCP_TOOLS_ENV && k != CHIEF_ENGINE_ENV);
             if server.name == "cmux"
@@ -1532,21 +1561,35 @@ impl AgentTools {
                 // Scope only the specific socket each one consumes. Keep
                 // the commands whose capabilities resolve already probed.
                 let keys: &[&str] = match server.name.as_str() {
-                    CMUX_SERVER => crate::config::chief_builtins::ROUTE_KEYS,
-                    // When cmux is disabled or supplied over HTTP, a
-                    // standalone hosted server has no parent cmux launch
-                    // to pin token requests. Preserve the selected CLI.
+                    CMUX_SERVER => {
+                        // Even without a folded acpmux server the chat
+                        // CLI needs its agent daemon while the app is down.
+                        server.env.retain(|(k, _)| {
+                            !matches!(k.as_str(), "ACPMUX_SOCKET" | "ACPMUX_HOME")
+                        });
+                        server.env.push((
+                            "ACPMUX_SOCKET".into(),
+                            crate::config::socket_path().display().to_string(),
+                        ));
+                        server.env.push(("ACPMUX_HOME".into(), home_env()));
+                        crate::config::chief_builtins::ROUTE_KEYS
+                    }
+                    // Both can launch the CLI without a local cmux
+                    // server. The owner and home prevent substitution
+                    // of another app if the control link disappears.
                     crate::hosted_mcp::SERVER_NAME
                         if server.env.iter().any(|(k, _)| k == crate::hosted_mcp::CMUX_BIN_ENV) =>
                     {
-                        &[
-                            "CMUX_SOCKET_PATH",
-                            "CMUX_APP_DAEMON_SOCKET",
-                            "CMUX_TUI_SOCKET",
-                            "CMUX_MUX_SOCKET",
-                            "CMUX_BUNDLE_ID",
-                            "CMUX_TAG",
-                        ]
+                        APP_CONTROL_KEYS
+                    }
+                    crate::acpmux_mcp_names::SERVER_NAME => {
+                        if let Some(value) = &cli {
+                            server.env.retain(|(k, _)| k != crate::hosted_mcp::CMUX_BIN_ENV);
+                            server
+                                .env
+                                .push((crate::hosted_mcp::CMUX_BIN_ENV.into(), value.clone()));
+                        }
+                        APP_CONTROL_KEYS
                     }
                     crate::computer_use::mcp::SERVER_NAME => {
                         &[crate::computer_use::client::DAEMON_SOCKET_ENV]
@@ -1599,7 +1642,10 @@ impl AgentTools {
                         matches!(k.as_str(), "CMUX_BIN" | "CMUX_SOCKET_PATH")
                     }
                     crate::acpmux_mcp_names::SERVER_NAME => {
-                        k == MCP_TOOLS_ENV || GH_ENV.contains(&k.as_str())
+                        k == MCP_TOOLS_ENV
+                            || GH_ENV.contains(&k.as_str())
+                            || k == crate::hosted_mcp::CMUX_BIN_ENV
+                            || APP_CONTROL_KEYS.contains(&k.as_str())
                     }
                     _ => false,
                 })

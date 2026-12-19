@@ -274,7 +274,7 @@ async fn machine_start(args: &Value) -> Value {
         Ok(v) => v,
         Err(e) => return error_result(e),
     };
-    let cmux = crate::login_env::cmux_cli();
+    let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var("CMUX_BIN"));
     let mut command = cmux_process::Command::new(cmux);
     command.args(&argv).envs(crate::tool_env::scoped());
     match run_bounded(command, "cmux", &argv, None, CLI_WAIT).await {
