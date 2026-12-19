@@ -11,14 +11,16 @@ import CmuxNextDaemon
 // workspace, whichever of the command reply and the daemon delta comes
 // first.
 extension WindowManager {
-    /// Creates a workspace with one terminal on `daemon` (default: the local
+    /// Creates a workspace with a terminal or the requested page on `daemon` (default: the local
     /// daemon), placed in window `windowID` when given (see `claimNew`).
     /// Returns its id.
     func createWorkspace(cwd: String? = nil, on daemon: DaemonService? = nil, into windowID: String? = nil,
-                         frame: CGRect? = nil, newTabPage: Bool = false, inputToken: String? = nil, profile: ProfileID? = nil) async -> String? {
+                         newTabPage: Bool = false) async -> String? {
+        await createAndLog(WorkspaceSpawn(cwd: cwd, newTabPage: newTabPage), on: daemon, into: windowID)
+    }
+
+    func createAndLog(_ spawn: WorkspaceSpawn, on daemon: DaemonService? = nil, into windowID: String?, frame: CGRect? = nil) async -> String? {
         let daemon = daemon ?? services.daemon
-        var spawn = WorkspaceSpawn(cwd: cwd, newTabPage: newTabPage)
-        (spawn.inputToken, spawn.profile) = (inputToken, profile)
         do {
             return try await createWorkspace(spawn, on: daemon, into: windowID, frame: frame)
         } catch {
@@ -27,20 +29,14 @@ extension WindowManager {
         }
     }
 
-    /// New workspace, on the New Tab page, in `state`'s window when it is
+    /// New workspace in the selected work style, in `state`'s window when it is
     /// open, else in a new window (the app has no open window: Dock, CLI, menu).
     /// `slot` places it in that window's sidebar once it is reported.
     func newWorkspace(in state: WindowState?, on daemon: DaemonService? = nil, at slot: WorkspaceSlot? = nil) {
         let target = targetWindow(preferring: state?.id)
-        var spawn = WorkspaceSpawn(newTabPage: true)
+        var spawn = WorkspaceSpawn(byPerson: true, terminals: services.prefersTerminal)
         spawn.slot = slot
-        Task { [services] in
-            do {
-                _ = try await createWorkspace(spawn, on: daemon, into: target)
-            } catch {
-                (daemon ?? services.daemon).logger.error("create workspace failed: \(String(describing: error), privacy: .public)")
-            }
-        }
+        Task { _ = await createAndLog(spawn, on: daemon, into: target) }
     }
 
     /// New window with a new workspace. Returns the window id right away;
@@ -52,15 +48,17 @@ extension WindowManager {
     func newWindow(frame: CGRect? = nil, space: ProfileID? = nil, holdingKeysFrom keyWindow: NSWindow? = nil,
                    preparing: (@MainActor () async throws -> Void)? = nil) -> String {
         let windowID = UUID().uuidString.lowercased(), input = services.keyRouter.newTabInputCoordinator
+        var spawn = WorkspaceSpawn(byPerson: true, terminals: services.prefersTerminal, profile: space)
         let keys = input.beginIncoming(in: keyWindow, followsNewWindow: true)
+        if spawn.opensNewTabPage { spawn.inputToken = keys }
         if let space, preparing == nil { state(for: windowID).enterProfile(space) }
         Task { [services] in
             if let preparing {
                 do { try await preparing() } catch { input.endIncoming(keys, pageMade: false); return services.daemon.logger.error("new window failed: \(String(describing: error), privacy: .public)") }
                 if let space { state(for: windowID).enterProfile(space) }
             }
-            let made = await createWorkspace(into: windowID, frame: frame, newTabPage: true, inputToken: keys, profile: space)
-            input.endIncoming(keys, pageMade: made != nil); withExtendedLifetime(services) {}
+            let made = await createAndLog(spawn, into: windowID, frame: frame)
+            input.endIncoming(keys, pageMade: made != nil && spawn.opensNewTabPage); withExtendedLifetime(services) {}
         }
         return windowID
     }
@@ -73,7 +71,7 @@ extension WindowManager {
             return bringToFront(shown, intent: .reopen)
         }
         guard !reopenClosedWindow(), !reopenCreating else { return }
-        reopenCreating = true; Task { _ = await createWorkspace(into: UUID().uuidString.lowercased(), newTabPage: true); reopenCreating = false }
+        reopenCreating = true; Task { _ = await createAndLog(WorkspaceSpawn(byPerson: true, terminals: services.prefersTerminal), into: UUID().uuidString.lowercased()); reopenCreating = false }
     }
 
     /// `preferred` when open (the launch window is, before the restore: `awaitsRestore`; dogfood gate v2.2.3), else the active window: a closed or

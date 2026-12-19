@@ -281,7 +281,7 @@
             {
               "key": "tabs.newTabTemplate",
               "title": "Work style",
-              "summary": "Choose what opens in a new workspace or tab."
+              "summary": "Choose what opens in a new window, workspace, or tab."
             },
             {
               "key": "window.titlebarButtons",

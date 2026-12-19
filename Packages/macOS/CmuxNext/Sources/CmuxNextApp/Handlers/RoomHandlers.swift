@@ -35,7 +35,7 @@ enum RoomHandlers {
             let windows = context.services.windows
             let windowID = UUID().uuidString.lowercased()
             windows.state(for: windowID).enterProfile(room.id)
-            Task { await windows.createWorkspace(into: windowID, newTabPage: invocation.origin == .user) }
+            Task { await windows.createAndLog(WorkspaceSpawn(byPerson: invocation.origin == .user, terminals: windows.services.prefersTerminal), into: windowID) }
         }
         // Open Space in New Window (spaces-overhaul-DESIGN.md rule 4): the new window shows the space and the
         // window it came from keeps it. It takes the space's workspaces no window showing the space lists,
@@ -49,7 +49,7 @@ enum RoomHandlers {
             if adoptable.isEmpty {
                 // Its workspaces show in another window: the new window is one more view of them (rule 6), never a new workspace beside them.
                 if windows.openView(id: windowID, of: room.id) != nil { return }
-                Task { await windows.createWorkspace(into: windowID, newTabPage: invocation.origin == .user) }
+                Task { await windows.createAndLog(WorkspaceSpawn(byPerson: invocation.origin == .user, terminals: windows.services.prefersTerminal), into: windowID) }
             } else {
                 windows.openWindow(id: windowID, workspaces: adoptable)
             }
@@ -64,8 +64,7 @@ enum RoomHandlers {
             let room = try context.room(invocation)
             let windows = context.services.windows
             let target = windows.targetWindow(preferring: windows.active?.state.id)
-            var spawn = WorkspaceSpawn(profile: room.id)
-            spawn.opensNewTabPage = invocation.origin == .user
+            let spawn = WorkspaceSpawn(byPerson: invocation.origin == .user, terminals: windows.services.prefersTerminal, profile: room.id)
             Task { _ = try? await windows.createWorkspace(spawn, into: target) }
         }
         bind("space.rename") { invocation in
@@ -246,7 +245,7 @@ enum RoomHandlers {
                     enter(id, state)
                 } else {
                     try await startNewSpace(id, from: inNewWindow ? nil : active?.id, windows: services.windows,
-                                            newTabPage: invocation.origin == .user) // a person's: a chat (David Beyer, 2026-11-20)
+                                            byPerson: invocation.origin == .user)
                 }
                 return nil
             } catch {
@@ -255,7 +254,7 @@ enum RoomHandlers {
         })
     }
 
-    /// Gives the new, empty space `profile` its first workspace (a chat with `newTabPage`, else a terminal). A run that
+    /// Gives the new, empty space `profile` its first workspace (the person's work style or a terminal). A run that
     /// may change the view shows the space in window `windowID`
     /// (`switchProfile`, which creates the workspace there). Any other run
     /// (a script, the CLI without `focus`) files the workspace, pinned to
@@ -263,19 +262,18 @@ enum RoomHandlers {
     /// its space, which never lists the new workspace (cx-f8aw). With no
     /// open window, a new window opens in the space (behind for a run
     /// without view permission).
-    private static func startNewSpace(_ profile: ProfileID, from windowID: String?, windows: WindowManager, newTabPage: Bool = false) async throws {
+    private static func startNewSpace(_ profile: ProfileID, from windowID: String?, windows: WindowManager, byPerson: Bool = false) async throws {
         if let windowID, let state = windows.states[windowID], windows.registry.value.window(windowID)?.isOpen == true {
             if ActionRunScope.viewChangeAllowed() {
-                windows.switchProfile(profile, in: state, opensNewTabPage: newTabPage)
+                windows.switchProfile(profile, in: state, opensNewTabPage: byPerson)
             } else {
-                _ = try await windows.createWorkspace(WorkspaceSpawn(profile: profile, newTabPage: newTabPage), into: windowID)
+                _ = try await windows.createWorkspace(WorkspaceSpawn(byPerson: byPerson, terminals: windows.services.prefersTerminal, profile: profile), into: windowID)
             }
             return
         }
         let newWindow = UUID().uuidString.lowercased()
         windows.state(for: newWindow).enterProfile(profile)
-        var spawn = WorkspaceSpawn(profile: profile)
-        spawn.opensNewTabPage = newTabPage
+        let spawn = WorkspaceSpawn(byPerson: byPerson, terminals: windows.services.prefersTerminal, profile: profile)
         _ = try await windows.createWorkspace(spawn, into: newWindow)
     }
 

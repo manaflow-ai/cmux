@@ -220,6 +220,7 @@ export function ComposerContext({
   environmentFace,
   stripLayout = "where-machine",
   branchBelow = false,
+  trailing,
   runDetails,
   cloudWorksOn,
   cloudSignedIn: cloudSignedInSeam,
@@ -331,6 +332,7 @@ export function ComposerContext({
   /// The host draws the branch (ComposerBranch) in the bottom row so it holds still as the draft grows (ask-f87d5d43b4,
   /// Leo 2026-11-22: "this still being at the top of the composer as it grows is the same issue").
   branchBelow?: boolean;
+  trailing?: React.ReactNode;
   /// Gallery seam: `cloud-toggle` rows' second lines, as in ChatGPT Work (the shipped picker has none, design/environment-picker.md rule 0).
   runDetails?: RunRowDetails;
   /// Gallery seam, ChatGPT Work's model (not built in cmux): with Cloud picked, the machine chip says which
@@ -1493,6 +1495,7 @@ export function ComposerContext({
           />
         )}
         {branch && !branchBelow && <BranchPicker branch={branch} />}
+        {trailing}
       </div>
     </div>
   );

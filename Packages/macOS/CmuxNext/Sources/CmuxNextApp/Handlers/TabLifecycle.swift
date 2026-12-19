@@ -107,8 +107,7 @@ enum TabLifecycle {
         return true
     }
 
-    /// `newTab.default` (Cmd-T, the strip's +): a person always gets the New Tab page, where a terminal, browser or chat is
-    /// picked; nothing is opened for them (Leo 2026-10-12). Scripts (CLI, MCP) get a tab of the kind of the pane's selected
+    /// `newTab.default` (Cmd-T, the strip's +): a person gets a terminal or the New Tab page by work style. Scripts (CLI, MCP) get a tab of the kind of the pane's selected
     /// tab (`NewTabKind`), through the New Terminal Tab, New Browser Tab and New Agent Chat paths, so focus and options match
     /// them, and so does `newTab.ofKind` (New <Kind> Tab, `followsSetting` false). `inStrip` (New Horizontal Tab) is kept for
     /// its callers. `position` (New Tab After Current Tab, at Start, at End, New Tab to the Right) places the tab whatever the
@@ -120,8 +119,8 @@ enum TabLifecycle {
         // the active workspace may still be empty (below).
         let named = ctx.namesPane(invocation)
         guard let pane = named ? ctx.daemonPane(invocation) : ctx.services.windows.active?.focusedPane?.pane else {
-            // A person gets the New Tab page, as on a pane (cx-hvc57); a script or remote, a terminal.
-            if !named, !fillsEmptyWorkspace(ctx, invocation, page: invocation.origin == .user && followsSetting) { ctx.registry.refuse(MiscHandlerStrings.noPane) }
+            // Follow the same work style without a pane (cx-hvc57); a script or remote, a terminal.
+            if !named, !fillsEmptyWorkspace(ctx, invocation, page: invocation.origin == .user && followsSetting && !ctx.services.prefersTerminal) { ctx.registry.refuse(MiscHandlerStrings.noPane) }
             return
         }
         let controller = ctx.services.paneController(for: pane)
@@ -142,7 +141,7 @@ enum TabLifecycle {
         // shown pane whose daemon holds agent tabs.
         let facts = NewTabKind.facts(tab, id: selectedID, agent: onAgentTab, newTabPage: onAgentTab && selectedID.map { ctx.services.agentTabs.isNewTabPage($0, machine: controller?.daemon.machineID) } == true,
                                      user: user, followsSetting: followsSetting, canHostAgent: controller.map { ctx.services.agentTabs.canHost(on: $0.daemon) } ?? false,
-                                     terminalFirst: ctx.services.settings?.snapshot.newTabTemplate == .terminal)
+                                     terminalFirst: ctx.services.prefersTerminal)
         // The position action's slot, else a person's setting (the +: `tabs.newTabButtonPosition`, else `tabs.newTabPosition`), else the end (NewTabSlot).
         let slot = NewTabSlot.target(current: tab, in: controller, pane: pane.tabs, explicit: position, user: user, setting: invocation[StripNewTab.button]?.boolValue == true
                                      ? ctx.services.settings?.snapshot.newTabButtonPosition ?? .buttonDefault : ctx.services.settings?.snapshot.newTabPosition)

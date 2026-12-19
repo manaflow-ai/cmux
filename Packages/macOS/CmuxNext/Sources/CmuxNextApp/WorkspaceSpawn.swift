@@ -8,6 +8,10 @@ import CmuxNextSidebar
 import CmuxNextWorkspaceRepair
 import Foundation
 
+extension AppServices {
+    var prefersTerminal: Bool { settings?.snapshot.newTabTemplate == .terminal }
+}
+
 extension WindowManager {
     /// Creates a workspace and returns its id (`WorkspaceSpawner`).
     func createWorkspace(_ spawn: WorkspaceSpawn, on daemon: DaemonService? = nil, into windowID: String? = nil,
