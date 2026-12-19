@@ -460,7 +460,7 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "tabs.toolbar.togglePin",
         group: GROUP,
-        title: t("ActionCatalog", "action.tabs.toolbar.togglePin", "Pin or Unpin Tab Bar Button…"),
+        title: t("ActionCatalog", "action.tabs.toolbar.togglePin", "Pin/Unpin Tab Bar Button…"),
         keywords: &["tab bar", "toolbar", "button", "pin", "unpin", "show in tab bar", "split", "more"],
         category: "settings",
         symbol: "pin",
