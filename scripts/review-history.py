@@ -36,6 +36,8 @@ from pathlib import Path
 REPO = "manaflow-ai/cmux"
 PAGE = 20
 
+RATE_ONLY = "query { rateLimit { cost remaining resetAt } }"
+
 QUERY = """
 query($q: String!, $after: String, $page: Int!) {
   rateLimit { cost remaining resetAt }
@@ -110,11 +112,19 @@ def collect(args: argparse.Namespace) -> int:
     state = cursor_file.read_text().split() if cursor_file.exists() and not args.restart else []
     if state and state[0] != args.since:
         print(f"resuming the saved cursor at {state[0]}, not --since {args.since}; pass --restart to start over", file=sys.stderr)
-    if args.restart:
-        cache.write_text("")
     start = date.fromisoformat(state[0]) if state else date.fromisoformat(args.since)
     after = state[1] if len(state) > 1 else None
     until = date.fromisoformat(args.until) if args.until else date.today()
+    if start <= until:  # a finished sweep needs no search page; the loop reports it done
+        # Checked before --restart empties the cache, so a quota-blocked run writes nothing.
+        quota = graphql(RATE_ONLY, {})["rateLimit"]  # one point, no search page: --floor holds from the first page
+        # The preflight's own cost says nothing about a search page; until one has run, assume the node
+        # upper bound (page PRs x 101 nodes / 100 = page + 1 for page <= 100). Later pages use the last real cost.
+        if quota["remaining"] - (args.page + 1) < args.floor:
+            print(f"stopping: GraphQL quota near the floor ({quota['remaining']} left, resets {quota['resetAt']}); rerun to resume", file=sys.stderr)
+            return 0
+    if args.restart:
+        cache.write_text("")
     pages = 0
     with cache.open("a") as out:
         while pages < args.max_pages:
