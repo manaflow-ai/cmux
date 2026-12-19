@@ -32,9 +32,10 @@ import UIKit
             WorkspaceLayout.Pane(id: 2, tabIDs: ["p-tests"], activeTabID: "p-tests"),
         ], root: .split(id: 9, axis: .horizontal, ratio: 0.5, first: .pane(1), second: .pane(2)))])
         let screens = [MacScreen(id: 1, isActive: true, tabIDs: ["p-agent", "p-zsh"]), MacScreen(id: 2, tabIDs: ["p-tests"])]
-        let workspace = Workspace(id: "ws-pages", macID: "mac-studio", title: "pages", directory: "~/Development/web",
-                                  tabs: tabs, lastActivityAt: Date(), isWorking: true, activeTabID: "p-agent",
-                                  layout: layout, screens: screens)
+        var workspace = Workspace(id: "ws-pages", macID: "mac-studio", title: "pages", directory: "~/Development/web",
+                                  tabs: tabs, lastActivityAt: Date(), isWorking: true, activeTabID: "p-agent")
+        workspace.layout = layout
+        workspace.screens = screens
         store.workspaces.append(workspace)
         let creator = WorkspaceCreator(store: store, backend: ForkToWorkspaceBackend(store: store))
         let source = WorkspaceTabsSource(store: store, workspaceID: "ws-pages", creator: creator)
