@@ -160,6 +160,17 @@ jobs:
           only="$(ci/run route ${PATHS_FILE:+--paths-file "$PATHS_FILE"} | python3 -I -c 'import json, sys
           print(" ".join(n for n in json.load(sys.stdin).get("ios", []) if n != "ios-kit-macos") or "none")')"
           ci/run run --job ios ${PATHS_FILE:+--paths-file "$PATHS_FILE"} --only "$only"
+      # The ios-kit step's evidence when the simulator tests went red or the run was stopped (ci/steps.toml ios-kit):
+      # xcodebuild's whole output with the started lines, which names the test in flight at a kill, and the result
+      # bundle. No evidence (the kit passed, or the fleet pool ran it), no artifact.
+      - name: Upload the iOS simulator evidence
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ios-kit-evidence-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ios-kit-evidence
+          if-no-files-found: ignore
+          retention-days: 3  # retention-class: report
       # The kit's push run saved CmuxMobileLinkFFI.xcframework under this key on every merge, and others restore it
       # on feat-cmux-next's scope (swift-linux-packages.yml's Mac fallback, first-user-journey-ios.yml); nothing else
       # saves it there now (ios-reliability-matrix.yml's nightly runs on main). The table's own steps do not restore it.

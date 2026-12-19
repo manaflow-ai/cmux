@@ -5242,6 +5242,7 @@ inputs = [
   "scripts/ci/ios_macos_leg.py",
   "scripts/ci/ios_sim_udid.py",
   # The measured tests' run of their own after the rest (T43).
+  "ci/ios_kit_inflight.py",
   "scripts/ci/ios_kit_measured_alone.py",
   "scripts/ci/ios-sim-pool.sh",
   # ios-sim-pool.sh off the tailnet: upload and submit by OIDC to the controller's public route.
@@ -5349,12 +5350,32 @@ fail) echo "::error title=fleet pool::iOS simulator tests failed on the fleet po
 mac_start=$(date +%s)
 udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 bundle="${RUNNER_TEMP:-$CI_TOOLS}/ios-sim.xcresult"
-rm -rf "$bundle"
-(cd cmux-next-ios/CmuxMobileKit && xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
+# What a red or killed simulator run leaves (pr-pipeline.yml's ios job uploads it when the job fails or is cancelled):
+# xcodebuild.log, its whole output with each line's second since the start, and ios-sim.xcresult.zip. Run
+# 49538421995 (2026-12-15) showed some 25 Workspaces tests "crashed with signal term" twice: -quiet had dropped the
+# started lines and nothing kept the bundle, so no one could say which test was running when the kill came.
+evidence="${RUNNER_TEMP:-$CI_TOOLS}/ios-kit-evidence"
+rm -rf "$bundle" "$evidence"
+mkdir -p "$evidence"
+xcb_log="$evidence/xcodebuild.log"
+# Not -quiet: xcodebuild's own "Test case '...' started" lines go to the log, each stamped with its second
+# (ci/ios_kit_inflight.py stamp; NSUnbufferedIO: each line when it happens), and the step's log gets only the
+# errors and the tests in flight (ios_kit_inflight.py report). A TERM or INT to the step names them too.
+trap 'python3 -I ci/ios_kit_inflight.py report "$xcb_log"; exit 143' TERM INT
+(cd cmux-next-ios/CmuxMobileKit && NSUnbufferedIO=YES xcodebuild test -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
-  CODE_SIGNING_ALLOWED=NO -quiet -skip-testing:CmuxMobileInstantPerfTests -resultBundlePath "$bundle") || sim=$?
+  CODE_SIGNING_ALLOWED=NO -skip-testing:CmuxMobileInstantPerfTests -resultBundlePath "$bundle") 2>&1 |
+  python3 -I ci/ios_kit_inflight.py stamp > "$xcb_log" &
+wait $! || sim=$?
+trap - TERM INT
 mac_seconds=$(( $(date +%s) - mac_start ))
-# -quiet drops Swift Testing's output: report from the result bundle (counts, suites that did not pass, and every failure).
+echo "xcodebuild test (iOS simulator): exit $sim in $mac_seconds s; its whole output: $xcb_log ($(wc -l < "$xcb_log" | tr -d ' ') lines)"
+if (( sim )); then
+  grep -E ': (fatal )?error: |\*\* [A-Z -]+ \*\*' "$xcb_log" | cut -f2- | head -200 || true
+  python3 -I ci/ios_kit_inflight.py report "$xcb_log"
+  [[ -d "$bundle" ]] && (cd "$(dirname "$bundle")" && ditto -c -k --keepParent "$(basename "$bundle")" "$evidence/ios-sim.xcresult.zip") || true
+fi
+# Report from the result bundle (counts, suites that did not pass, and every failure).
 xcrun xcresulttool get test-results tests --path "$bundle" --compact 2>/dev/null | python3 -c '
 import json, sys
 counts = {}

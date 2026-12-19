@@ -714,6 +714,17 @@ jobs:
           names = [n for n in names if n == "ios-kit"] if os.environ.get("PR_KIT_ONLY") == "1" else names
           print(" ".join(names) or "none")')"
           ci/run run --job ios ${PATHS_FILE:+--paths-file "$PATHS_FILE"} --only "$only"
+      # The ios-kit step's evidence when the simulator tests went red or the run was stopped (ci/steps.toml ios-kit):
+      # xcodebuild's whole output with the started lines, which names the test in flight at a kill, and the result
+      # bundle. No evidence (the kit passed, or the fleet pool ran it), no artifact.
+      - name: Upload the iOS simulator evidence
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ios-kit-evidence-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ios-kit-evidence
+          if-no-files-found: ignore
+          retention-days: 3  # retention-class: report
 
   # The `ios macos` job: the kit's macOS swift test (ci/steps.toml's ios-kit-macos), which ios-kit ran before its
   # simulator leg in the `ios` job. On its own Mac it runs beside the simulator leg instead of before it: the `ios`
