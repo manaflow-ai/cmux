@@ -212,19 +212,12 @@ pub enum CircuitService {
     /// circuit (the call's first line is no longer in the stream's open to classify it); it is
     /// not on the wire.
     LaneGhBrokerResume { bulk: bool },
-    /// This machine's iroh address (`hub_carrier_iroh.rs`), so the dialer can open the iroh
-    /// path beside the relay; rides only a kept circuit's stream, and is refused while iroh is
-    /// off.
-    IrohAddr,
     /// The candidate exchange of a punch (`hub_carrier_punch.rs`): one JSON line each way, the
     /// addresses each machine opens toward the other from. Hello `{"service":"direct-offer"}`;
     /// a daemon from before it refuses it `service.unknown` and the dialer keeps to the relay.
     /// Rides only a kept circuit's stream.
     DirectOffer,
 }
-
-/// The service name a hello gives [`CircuitService::IrohAddr`].
-pub const IROH_ADDR_SERVICE: &str = "acpmux-iroh-addr";
 
 /// The service name a hello gives [`CircuitService::Echo`].
 pub const ECHO_SERVICE: &str = "echo";
@@ -275,8 +268,7 @@ impl CircuitLane {
             | CircuitService::Echo
             | CircuitService::LaneGhBroker
             | CircuitService::LaneGhBrokerResume { bulk: false }
-            | CircuitService::DirectOffer
-            | CircuitService::IrohAddr => Self::Cheap,
+            | CircuitService::DirectOffer => Self::Cheap,
         }
     }
 
@@ -380,7 +372,6 @@ pub fn service_name(service: CircuitService) -> &'static str {
             LANE_GH_BROKER_SERVICE
         }
         CircuitService::DirectOffer => punch::DIRECT_OFFER_SERVICE,
-        CircuitService::IrohAddr => IROH_ADDR_SERVICE,
     }
 }
 
@@ -417,7 +408,6 @@ fn hello_record(service: CircuitService) -> Bytes {
         CircuitService::LaneGhBrokerResume { .. } => {
             serde_json::json!({"service": LANE_GH_BROKER_SERVICE, "target": RESUME_TARGET})
         }
-        CircuitService::IrohAddr => serde_json::json!({"service": IROH_ADDR_SERVICE}),
         CircuitService::DirectOffer => serde_json::json!({"service": punch::DIRECT_OFFER_SERVICE}),
     };
     let mut record = SERVICE_HELLO.to_vec();
@@ -471,9 +461,6 @@ fn named_service(first: &[u8]) -> Option<Result<CircuitService, ServiceRefusal>>
             if hello.get("port").is_none() =>
         {
             Ok(CircuitService::LaneGhBrokerResume { bulk: false })
-        }
-        (Some(IROH_ADDR_SERVICE), None, None) if hello.get("port").is_none() => {
-            Ok(CircuitService::IrohAddr)
         }
         (Some(punch::DIRECT_OFFER_SERVICE), None, None) if hello.get("port").is_none() => {
             Ok(CircuitService::DirectOffer)
@@ -847,9 +834,6 @@ pub struct HubCarrier {
     serving_on: RwLock<Option<String>>,
     /// The direct path to machines on this machine's private network (`hub_carrier_direct.rs`).
     direct: direct::Direct,
-    /// The iroh path to the person's other machines (`hub_carrier_iroh.rs`), off unless
-    /// `irohDirect` is set.
-    iroh: iroh_path::Iroh,
     /// The placed relays' round trips, and which is nearest (`hub_carrier_placed.rs`).
     nearest: Arc<placed::Nearest>,
     /// Relays held down after they took no socket (`hub_carrier_relay_hold.rs`).
@@ -901,7 +885,6 @@ impl HubCarrier {
             homes: rehome::Homes::default(),
             serving_on: RwLock::new(None),
             direct: direct::Direct::default(),
-            iroh: iroh_path::Iroh::default(),
             nearest: Arc::default(),
             relay_hold: relay_hold::RelayHold::default(),
             slot_faults: Arc::default(),
@@ -947,7 +930,6 @@ impl HubCarrier {
             homes: rehome::Homes::default(),
             serving_on: RwLock::new(None),
             direct: direct::Direct::default(),
-            iroh: iroh_path::Iroh::default(),
             nearest: Arc::default(),
             relay_hold: relay_hold::RelayHold::default(),
             slot_faults: Arc::default(),
@@ -989,7 +971,6 @@ impl HubCarrier {
         // The far machines pinned the old key: its kept circuits go with it.
         self.kept.clear();
         self.direct.kept.clear();
-        self.iroh.kept.clear();
         self.ticket_cache.clear();
         self.homes.clear();
         self.generation.fetch_add(1, Ordering::SeqCst);
@@ -1140,15 +1121,13 @@ pub struct HubServe {
     lease: Option<KeyLease>,
     /// The direct listener (`hub_carrier_direct.rs`), when `directPort` is set.
     direct: Option<tokio::task::JoinHandle<()>>,
-    /// The iroh listener (`hub_carrier_iroh.rs`), when `irohDirect` is set.
-    iroh: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl HubServe {
     /// A registration that is `task` (a test's stand-in), dropped as a real one is.
     #[cfg(test)]
     pub(crate) fn of_task(task: tokio::task::JoinHandle<()>) -> Self {
-        Self { task, lease: None, direct: None, iroh: None }
+        Self { task, lease: None, direct: None }
     }
 
     /// True once the registration stopped for good (its key was replaced).
@@ -1162,9 +1141,6 @@ impl Drop for HubServe {
         self.task.abort();
         if let Some(direct) = &self.direct {
             direct.abort();
-        }
-        if let Some(iroh) = &self.iroh {
-            iroh.abort();
         }
     }
 }
@@ -1600,10 +1576,7 @@ pub async fn start_configured(
     tracing::info!(
         "hub carrier: on, bridging admitted circuits to this daemon's listener {websocket}"
     );
-    let (direct_port, iroh_direct) = {
-        let config = hub.config.read().await;
-        (config.direct_port, config.iroh_on())
-    };
+    let direct_port = hub.config.read().await.direct_port;
     let mut serving = carrier.serve(websocket);
     serving.lease = lease;
     serving.direct = match direct_port {
@@ -1614,19 +1587,7 @@ pub async fn start_configured(
         None if punch::enabled() => start_punch(&carrier, 0),
         None => None,
     };
-    if iroh_direct {
-        // In the daemon's state dir, beside its node key: the endpoint id stays the same across restarts.
-        let secret = Some(state_dir.join("iroh.key"));
-        let config = iroh_path::IrohConfig { secret, relay: true, bind: None };
-        match carrier.start_iroh(config).await {
-            Ok(task) => {
-                tracing::info!("hub carrier iroh: on");
-                serving.iroh = Some(task);
-            }
-            Err(e) => tracing::warn!("hub carrier iroh: off ({e}); the relay only"),
-        }
-    }
-    // After the direct and iroh paths are set, so a kept circuit that ran on it opens on it again.
+    // After the direct path is set, so a kept circuit that ran on it opens on it again.
     saved::keep_across_restarts(&carrier, state_dir);
     Some(serving)
 }
@@ -1706,8 +1667,8 @@ pub fn stop_kept(hub: &crate::hub::Hub) -> bool {
 }
 
 /// A take-over begins (`daemon/listener_handover.rs`): the carrier [`start_kept`] started keeps
-/// its relay registration and frees the key lock, the direct port and the iroh endpoint for the
-/// next daemon's carrier (`hub_carrier_handover.rs`). True when a carrier serves.
+/// its relay registration and frees the key lock and the direct port for the next daemon's
+/// carrier (`hub_carrier_handover.rs`). True when a carrier serves.
 pub fn begin_handover(hub: &crate::hub::Hub) -> bool {
     use crate::no_panic::LockExt;
     let Some(carrier) = hub.hub_carrier.get() else { return false };
@@ -1715,7 +1676,7 @@ pub fn begin_handover(hub: &crate::hub::Hub) -> bool {
     let Some(serving) = kept.as_mut() else { return false };
     carrier.handover.begin();
     drop(serving.lease.take());
-    for task in [serving.direct.take(), serving.iroh.take()].into_iter().flatten() {
+    if let Some(task) = serving.direct.take() {
         task.abort();
     }
     tracing::info!("hub carrier: handing over; serving on until the next daemon registers");
@@ -1800,8 +1761,6 @@ pub mod placed;
 
 #[path = "hub_carrier_direct.rs"]
 pub mod direct;
-#[path = "hub_carrier_iroh.rs"]
-pub mod iroh_path;
 
 #[path = "hub_carrier_punch.rs"]
 pub mod punch;
@@ -1821,8 +1780,6 @@ use peers::PeerKeys;
 pub(crate) enum Path {
     Relay,
     Direct(SocketAddr),
-    /// Over iroh, to the address the carrier holds for the machine (`hub_carrier_iroh.rs`).
-    Iroh,
     /// A connection both machines opened toward each other (`hub_carrier_punch.rs`).
     Punched,
 }

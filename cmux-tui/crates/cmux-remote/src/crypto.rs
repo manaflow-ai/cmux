@@ -158,7 +158,6 @@ pub enum NetworkPeer {
     Tcp,
     Tls,
     Relay,
-    Iroh,
 }
 
 /// Kernel credentials verified to belong to the daemon's effective user.
@@ -192,8 +191,8 @@ impl VerifiedSshPrincipal {
 /// a listener the operator marked trusted, because the network it is bound to
 /// already admits only authorized peers (a cmux Cloud machine's private VPC,
 /// where every member is the owner's Mac or another of the owner's machines).
-/// The listener, not the daemon, carries that policy, so ssh, relay, and iroh
-/// links on the same daemon still enroll.
+/// The listener, not the daemon, carries that policy, so ssh and relay links
+/// on the same daemon still enroll.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InboundAuthEvidence {
     Kernel(VerifiedKernelPeer),

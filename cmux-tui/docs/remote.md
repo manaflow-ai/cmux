@@ -2,7 +2,7 @@
 
 One remote daemon represents one operating-system user and one cmux instance. A connected device can access every workspace and can run arbitrary commands as that user. Workspace IDs organize work; they do not isolate clients. Use separate microVMs when clients need different trust boundaries.
 
-The daemon supports multiple simultaneous humans, TUIs, GUIs, and coding agents. Each enrolled network client has its own device key and revocation record. SSH and owner-only Unix sockets may instead use their carrier identity. Removing SSH or operating-system access blocks new carrier sessions but does not terminate an existing session; the owner can disconnect it through the admin socket. WebSocket, relay, and Iroh connections always use cmux device authentication inside an end-to-end Noise session.
+The daemon supports multiple simultaneous humans, TUIs, GUIs, and coding agents. Each enrolled network client has its own device key and revocation record. SSH and owner-only Unix sockets may instead use their carrier identity. Removing SSH or operating-system access blocks new carrier sessions but does not terminate an existing session; the owner can disconnect it through the admin socket. WebSocket and relay connections always use cmux device authentication inside an end-to-end Noise session.
 
 ## Start a daemon
 
@@ -13,7 +13,7 @@ cargo build -p cmux-tui
 target/debug/cmux-tui server start --session dev --remote-ws 127.0.0.1:8443
 ```
 
-`--iroh` (the `iroh://` route: NAT traversal with relay fallback) is compiled only into builds made with `--features iroh-transport`, for example `cargo build -p cmux-tui --features iroh-transport`. Release builds, including `npx cmux`, leave it out to keep the binary about 19 MB smaller (#11945), and they exit with "Iroh transport is not included in this cmux-tui build" when given `--iroh`. Without a tailnet or open port, release builds reach a machine through the hub carrier (`cmux ssh HOST`, below) or a relay route.
+Without a tailnet or open port, cmux reaches a machine through the hub carrier (`cmux ssh HOST`, below) or a relay route. cmux has no `iroh://` route: a daemon refuses `--iroh` as an unknown option, and a client skips an `iroh://` route hint it still holds and dials the next route.
 
 The daemon prints its owner-only admin socket and every usable route. Runtime metadata and its stable identity live under the remote state directory. `--remote-state-dir`, `--remote-link-socket`, and `--remote-admin-socket` override those locations.
 
@@ -75,7 +75,7 @@ Invitation startup stays alive through the invitation's remaining lifetime and t
 
 Approval binds the invitation to the first device key that claimed it. That same device may retry failed secondary lane setup for 60 seconds without another approval. A different key cannot reuse the invitation.
 
-`cmux-tui remote enroll create --advertise <route>` replaces the daemon's generated invitation route list. Repeat the flag to supply every desired fallback. Every route named by `--relay-route` must also appear in this explicit `--advertise` list. Prefer server-level `--advertise` when the route should be added to the automatically discovered Iroh, relay, WebSocket, and Unix routes.
+`cmux-tui remote enroll create --advertise <route>` replaces the daemon's generated invitation route list. Repeat the flag to supply every desired fallback. Every route named by `--relay-route` must also appear in this explicit `--advertise` list. Prefer server-level `--advertise` when the route should be added to the automatically discovered relay, WebSocket, and Unix routes.
 
 ### Enroll an agent's device in one step
 
@@ -111,13 +111,10 @@ Connect through any route printed by the daemon:
 
 ```sh
 cmux-tui remote connect ws://127.0.0.1:8443/v1/link
-cmux-tui remote connect 'iroh://<node-id>?relay_url=<url>&direct_addrs=<addr>'
 cmux-tui remote connect unix:///path/to/link.sock
 ```
 
 An invitation tries its explicit route followed by its ordered route hints, one at a time (each attempt asks the owner to approve it). An enrolled device's first connect races its routes instead, the last route that connected first (`CMUX_REMOTE_ROUTE_RACE=0` dials them in order). A known enrolled or carrier daemon can reconnect without copying a route by using `cmux-tui remote connect --daemon <fingerprint>`. Run `cmux-tui remote known-daemons` to list names, fingerprints, authorization modes, and routes. A Unix hint is promoted only when its socket exists on the client machine; an unreachable Unix path from a remote host is tried last. cmux Noise authentication, pinned daemon-key, and protocol failures stop fallback. Provider connection failures, including rejected SSH or relay credentials, may try another route.
-
-In an `iroh-transport` build, Iroh defaults to `--iroh-path auto`, which probes direct IP paths and retains relay fallback. `direct-only` disables relay transports and requires `--iroh-address`. `relay-only` disables IP transports and requires `--iroh-relay`. The constrained modes are useful for policy enforcement and path verification; they fail instead of silently using the other path type.
 
 `cmux ssh HOST` (also `cmux-tui remote ssh HOST`) first tries your hub carrier when HOST is the bare name of one of your machines that this machine's acpmux hub lists (what `acpmux machine ls` prints) and no other option is given. acpmux serves one local socket per listed machine (`_acpmux/machine_routes`); each connection to it is one carrier circuit to that machine's own cmux-tui session daemon, so the TUI attaches with no sshd, no keys and nothing installed there. A name the hub does not list, or a machine with no acpmux, goes to SSH as below with nothing printed. A listed machine that refuses (`carrier.off`, `consent_required`, `consent_declined`, `service.off`, ...) prints the refusal's one-line reason and then uses SSH. `--carrier` stops at the refusal instead; `--ssh` skips the carrier.
 
@@ -169,7 +166,7 @@ The hub owns the tunnel and serves SOCKS5 CONNECT on an owner-only Unix socket (
 
 | Option | Effect and default |
 | --- | --- |
-| positional route | `ws`, `wss`, `unix`, `ssh`, `iroh`, or relay URL; invitation URIs must use `--invite-file` |
+| positional route | `ws`, `wss`, `unix`, `ssh`, or relay URL; invitation URIs must use `--invite-file` |
 | `--invite-file <path>` | Read one invitation from an owner-only file, or one stdin line when the path is `-`, without putting the secret in process arguments |
 | `--daemon <fingerprint>` | Select one known enrolled or carrier daemon when no route is supplied or several match |
 | `--lanes <policy>` | `auto`, `single`, or `isolated`; default `auto`; only the `cmux-tui remote ssh` shorthand defaults to `single` |
@@ -179,10 +176,7 @@ The hub owns the tunnel and serves SOCKS5 CONNECT on an owner-only Unix socket (
 | `--remote-state-dir <path>` | Select a non-default state directory on an SSH server |
 | `--local-socket <path>` | Override the local mux-compatible socket created by the remote client runtime |
 | `--headless` | For `connect` or `ssh`, print the local socket and keep the connection alive without starting the TUI; `forward`, `dial-tcp`, and `rpc` are already headless |
-| `--headless --json` | Emit a credential-free JSON snapshot at startup and whenever the generation, state, lane bindings, provider, route, or selected Iroh path changes |
-| `--iroh-relay <url>` | Override the Iroh relay routing hint |
-| `--iroh-address <addr>` | Add an Iroh direct address; repeat for several addresses |
-| `--iroh-path <mode>` | `auto`, `direct-only`, or `relay-only`; default `auto` |
+| `--headless --json` | Emit a credential-free JSON snapshot at startup and whenever the generation, state, lane bindings, provider, or route changes |
 | `--wireguard-config <path>` | Run an in-process WireGuard peer from an owner-only wg-quick file and dial `ws`/`wss` routes whose address is inside its `AllowedIPs` through it; other addresses use the operating system. No root and no system interface; only this client's links travel through the tunnel |
 | `--wireguard-hub <path>` | Dial `ws`/`wss` routes through a running `cmux-tui wg hub` Unix socket (SOCKS5 CONNECT) instead of owning a tunnel. Exclusive with `--wireguard-config`. Several `remote connect` processes share one key this way, because one WireGuard key supports only one live session |
 | `--wireguard-hub-token-stdin` | Read the hub's client token (`wg hub --client-token-stdin`) as one line on stdin. Needs `--wireguard-hub`; exclusive with `--invite-file -` |
@@ -204,7 +198,6 @@ All providers implement the same ordered binary-link contract. Provider credenti
 | `unix://` | Owner UID | Carrier allowed | Local clients and SSH proxy target |
 | `ssh://` | SSH account | Carrier allowed | Explicit direct SSH |
 | `ws://`, `wss://` | None or TLS server | Required | Direct server or TLS reverse proxy |
-| `iroh://` | Iroh endpoint | Required | Mobile, NAT traversal, relay fallback (`iroh-transport` builds only) |
 | `relay+ws://`, `relay+wss://`, `relay+https://` | Relay ticket | Required | Native central relay |
 | `relay+do://` | Relay ticket | Required | Cloudflare Durable Object relay |
 
@@ -242,7 +235,7 @@ cmux-tui remote forward <route> \
   --scheme http
 ```
 
-The command prints a local URL such as `http://127.0.0.1:53142`. A cmux WebView can load that URL without knowing whether the underlying path is SSH, Iroh, direct WebSocket, or a relay. Each accepted local TCP connection becomes a separate `tcp-tunnel` stream. Tunnel bytes are not replayed after carrier failure, so the local browser reconnects the affected HTTP connection while the cmux session resumes.
+The command prints a local URL such as `http://127.0.0.1:53142`. A cmux WebView can load that URL without knowing whether the underlying path is SSH, direct WebSocket, or a relay. Each accepted local TCP connection becomes a separate `tcp-tunnel` stream. Tunnel bytes are not replayed after carrier failure, so the local browser reconnects the affected HTTP connection while the cmux session resumes.
 
 ## Dial a remote port over stdin and stdout
 
@@ -458,7 +451,7 @@ Each authenticated client session has its own request-ID and lifecycle namespace
 
 Headless clients, port forwards, and headless daemons exit with the terminal runtime error if their authenticated session or service bridge stops. They do not remain alive after losing the remote runtime.
 
-Transport diagnostics have two perspectives. The client snapshot owns its selected outbound provider and Iroh's live direct or relay path. The daemon snapshot owns generation, resume state, and authenticated lane bindings. The daemon does not infer the outbound provider because SSH reaches it through a Unix sidecar and a TLS proxy can deliver WSS as plaintext WebSocket ingress. Snapshotting is opt-in and takes no locks on the normal keystroke scheduling path.
+Transport diagnostics have two perspectives. The client snapshot owns its selected outbound provider and route. The daemon snapshot owns generation, resume state, and authenticated lane bindings. The daemon does not infer the outbound provider because SSH reaches it through a Unix sidecar and a TLS proxy can deliver WSS as plaintext WebSocket ingress. Snapshotting is opt-in and takes no locks on the normal keystroke scheduling path.
 
 Direct plaintext WebSocket binds are loopback-only unless explicitly enabled. Prefer a TLS reverse proxy for a public endpoint. The direct listener bounds raw HTTP sockets and requires an upgrade within ten seconds. Native and Cloudflare relays enforce global and per-slot admission, short-lived scoped tickets, join deadlines, circuit idle expiry, and bounded queues.
 
@@ -466,7 +459,7 @@ Direct plaintext WebSocket binds are loopback-only unless explicitly enabled. Pr
 
 `crates/cmux-terminal-client` exposes the client side of this protocol as a C
 ABI for programs that cannot spawn `cmux-tui` (the iOS app). It connects by
-`ws://`, `wss://`, or `iroh://` route with a persistent device identity under a
+`ws://` or `wss://` route with a persistent device identity under a
 caller-owned state directory, optionally dials private addresses through an
 in-process WireGuard tunnel (`cmux-wg`), delivers raw terminal bytes to the
 embedding renderer, and reads the terminal catalog over the mux control

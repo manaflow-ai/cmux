@@ -601,7 +601,6 @@ pub(crate) fn run_server(
                 workspace_http: remote_workspace_http,
                 relays: remote_relays,
                 carrier_grant_config: args.carrier_grant_config,
-                iroh: args.iroh,
                 advertised_routes: args.advertised_routes,
                 resume_lease: std::time::Duration::from_secs(args.remote_resume_lease_seconds),
                 replaceable_sidecar: false,

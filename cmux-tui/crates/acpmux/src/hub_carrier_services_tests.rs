@@ -94,6 +94,16 @@ fn the_echo_service_has_a_hello_and_a_name() {
     assert!(matches!(named_service(&bad), Some(Err(_))));
 }
 
+/// A dialer from before the iroh path was removed still asks a kept circuit for this machine's
+/// iroh address: the hello is refused `service.unknown`, which that dialer takes as "no
+/// upgrade" and stays on the relay.
+#[test]
+fn an_old_dialers_iroh_address_hello_is_refused_unknown() {
+    let old = Bytes::from([SERVICE_HELLO, br#"{"service":"acpmux-iroh-addr"}"#].concat());
+    let refused = named_service(&old).expect("a service hello").expect_err("no iroh service");
+    assert_eq!(refused.reason, "service.unknown");
+}
+
 #[tokio::test]
 async fn link_age_is_none_with_no_kept_circuit() {
     let (carrier, _) = carrier();

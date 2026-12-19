@@ -9,7 +9,7 @@ impl HubCarrier {
     pub fn serve(self: &Arc<Self>, websocket: SocketAddr) -> HubServe {
         let me = self.clone();
         let task = tokio::spawn(async move { me.serve_until_dropped(websocket).await });
-        HubServe { task, lease: None, direct: None, iroh: None }
+        HubServe { task, lease: None, direct: None }
     }
 
     /// Serves under the current key; a [`Self::rekey`] ends that registration and starts the
