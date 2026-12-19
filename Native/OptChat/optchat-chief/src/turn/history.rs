@@ -106,6 +106,29 @@ pub(super) fn append_folded(
     Ok(())
 }
 
+/// An adopted turn cannot accept steering. A correction can take over
+/// from text generation but should leave an in-flight command alone.
+/// The last committed fold can lag an entire command or its successor.
+pub(crate) fn busy_tool(agents: &dyn AgentPort, session: &str) -> Result<bool, String> {
+    use std::time::{Duration, Instant};
+    let mut fold = TurnFold::after(0);
+    agents.visit_event_pages(
+        session,
+        0,
+        Some(Instant::now() + Duration::from_secs(2)),
+        &|| true,
+        &mut |page| {
+            for event in page {
+                if event.valid && event.dir == "mux" && event.kind == "turn_started" {
+                    fold = TurnFold::after(event.seq.saturating_sub(1));
+                }
+                fold.apply_history(&event);
+            }
+        },
+    )?;
+    Ok(fold.tool_running() || fold.awaits_permission() || fold.terminal_after().is_some())
+}
+
 /// Folds the rest of an orphaned turn into the log, then removes its
 /// session. Err leaves the orphan for the next connect. It resumes after
 /// the later of the orphan's saved position and the stored fold position.
@@ -143,6 +166,27 @@ pub(crate) fn adopt_with_reports(
         // The owner already sent cancel. Never purge the only durable
         // copy of a receipt after the local database refused its write.
         Err(e) if !orphan.owner_stopped || chat.status().fatal.is_some() => return Err(e),
+        // A first page failure leaves no preview to publish at close.
+        // Retain a valid cursor until we can read the terminal receipt.
+        Err(e)
+            if chat
+                .state(&crate::state::terminal_key(&orphan.session))
+                .ok()
+                .flatten()
+                .and_then(|v| v.parse::<u64>().ok())
+                .is_some_and(|n| {
+                    n < orphan
+                        .after
+                        .max(crate::state::folded(chat, &orphan.session))
+                })
+                && chat
+                    .state(&crate::state::partial_key(&orphan.session))
+                    .ok()
+                    .flatten()
+                    .is_none() =>
+        {
+            return Err(e);
+        }
         Err(e) => log(&format!("reading stopped session {}: {e}", orphan.session)),
     }
     if !orphan.owner_stopped {

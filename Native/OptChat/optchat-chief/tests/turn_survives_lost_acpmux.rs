@@ -1237,3 +1237,148 @@ fn an_owner_stop_with_a_failed_receipt_write_keeps_the_log_for_recovery() {
     );
     assert_eq!(a.prompts.len(), 1);
 }
+
+fn still_writing() -> Vec<Value> {
+    vec![
+        update(
+            "tool_call",
+            json!({"toolCallId":"one","title":"Bash","status":"in_progress","rawInput":{"command":"publish"}}),
+        ),
+        update(
+            "tool_call_update",
+            json!({"toolCallId":"one","status":"in_progress","_meta":{"terminal_output":{"terminal_id":"one","data":"PUB-968"}}}),
+        ),
+    ]
+}
+
+#[test]
+fn a_correction_waits_for_an_adopted_command_before_and_after_up() {
+    for before in [true, false] {
+        let mut h = Harness::new(cut_first_script());
+        h.agents.hold(true);
+        h.connect();
+        h.say("user_local", "publish once");
+        h.step_to_prompts(1);
+        let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+        h.brain.step(Input::from(AgentEvent::Down));
+        h.agents.inner.lock().unwrap().lose = true;
+        h.agents.hold(false);
+        h.agents.release();
+        drain(&mut h, Duration::from_millis(300));
+        h.agents.append_events(&session, still_writing());
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .session_status
+            .insert(session.clone(), "running".into());
+        if before {
+            h.say("user_local", "when ready give me the result");
+        }
+        h.connect();
+        if !before {
+            h.say("user_local", "when ready give me the result");
+        }
+        drain(&mut h, Duration::from_millis(100));
+        {
+            let a = h.agents.inner.lock().unwrap();
+            assert!(a.ended.is_empty(), "killed an adopted command");
+            assert!(a.cancels.is_empty());
+            assert_eq!(a.prompts.len(), 1);
+        }
+        h.agents.append_events(
+            &session,
+            vec![
+                update(
+                    "tool_call_update",
+                    json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}}),
+                ),
+                json!({"dir":"mux","kind":"turn_end","msg":{}}),
+            ],
+        );
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .session_status
+            .insert(session.clone(), "idle".into());
+        let idle = serde_json::from_value(
+            json!({"sessionId":session,"name":"turn","harness":"claude","cwd":"/","status":"idle"}),
+        )
+        .unwrap();
+        h.brain.step(Input::from(AgentEvent::SessionChanged(idle)));
+        h.step_to_prompts(2);
+        h.settle_posts();
+        let log = h.log();
+        assert_eq!(
+            log.iter().filter(|(_, t)| t == "PUB-968").count(),
+            1,
+            "missing terminal receipt"
+        );
+        assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
+    }
+}
+
+#[test]
+fn an_owner_stop_with_a_failed_first_replay_read_retains_the_cursor() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    let h = Harness::new(default_script());
+    let orphan = Orphan {
+        session: "pi-8".into(),
+        after: 2,
+        owner_stopped: true,
+    };
+    let key = "fold-terminal/pi-8";
+    h.chat.put_state(&[(key.into(), Some("0".into()))]).unwrap();
+    h.agents.append_events(&orphan.session, still_writing());
+    h.agents.inner.lock().unwrap().events_error = Some("first page unavailable".into());
+    assert!(adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).is_err());
+    assert_eq!(h.agents.inner.lock().unwrap().cancels, ["pi-8"]);
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    assert_eq!(h.chat.state(key).unwrap().as_deref(), Some("0"));
+    h.agents.inner.lock().unwrap().events_error = None;
+    h.agents.append_events(
+        &orphan.session,
+        vec![update(
+            "tool_call_update",
+            json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}}),
+        )],
+    );
+    adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
+    assert_eq!(h.log().iter().filter(|(_, t)| t == "PUB-968").count(), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["pi-8"]);
+}
+
+#[test]
+fn an_owner_stop_reaches_an_adopted_command() {
+    let mut h = Harness::new(cut_first_script());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "publish once");
+    h.step_to_prompts(1);
+    let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.agents.inner.lock().unwrap().lose = true;
+    h.agents.hold(false);
+    h.agents.release();
+    drain(&mut h, Duration::from_millis(300));
+    h.agents.append_events(&session, still_writing());
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_status
+        .insert(session.clone(), "running".into());
+    h.connect();
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    h.settle_posts();
+    let a = h.agents.inner.lock().unwrap();
+    assert!(a.cancels.contains(&session));
+    assert_eq!(a.ended, [session]);
+    assert_eq!(a.prompts.len(), 1);
+    assert!(h.brain.state().resumes.is_empty());
+    assert!(h.brain.state().orphans.is_empty());
+}

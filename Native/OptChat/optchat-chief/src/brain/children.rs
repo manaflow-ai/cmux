@@ -32,6 +32,7 @@ impl Brain {
                     self.reconnected_during_turn = true;
                 }
                 self.agents_up = true;
+                self.idle_misses.clear();
                 self.reap_closed_compactor_sessions(&sessions);
                 self.reap_idle_turn_sessions(&sessions);
                 self.reconcile_spawns(&sessions);
@@ -103,6 +104,11 @@ impl Brain {
             AgentEvent::Down => self.agents_up = false,
             AgentEvent::Ended => self.daemon_ended(),
             AgentEvent::SessionChanged(session) => self.on_session(session),
+            AgentEvent::MovedProcessEnded(session) => {
+                if let Some(r) = self.state.moved_reports.get(&session) {
+                    self.check_moved(&session, r.after);
+                }
+            }
             AgentEvent::BackgroundTurn {
                 session_id,
                 state,
@@ -293,6 +299,13 @@ impl Brain {
             // Answered (by the person's app, or a deny): nothing to watch.
             self.forget_unanswered_of(&session.session_id);
         }
+        // A previously idle receipt may have progressed (e.g. a
+        // background turn started). Re-evaluate before accepting work.
+        if self.idle_misses.remove(&session.session_id).is_some() {
+            self.adopt_orphans(false);
+            self.maybe_start_turn();
+            return;
+        }
         // An adopted turn the Chief waits for has ended: fold it, then the
         // turns that waited start (the resume first).
         if self.orphan_wait.is_some()
@@ -364,11 +377,11 @@ impl Brain {
     /// One that still runs (its harness lives in an agent host the next
     /// daemon adopted after an update; user 2026-10-20 "updates must never
     /// cut Chief") is left running: ending it would lose its work and the
-    /// resume turn would do it again. No turn starts until it ends
-    /// (`on_session`) or `ORPHAN_WAIT` passes; `force` (that deadline) folds
-    /// and ends it anyway.
+    /// resume turn would do it again. A new owner message or the wait
+    /// deadline can replace a text reply. A command must first finish.
     pub(super) fn adopt_orphans(&mut self, force: bool) {
         self.orphan_retry = None;
+        self.adopted_turn = None;
         if self.state.orphans.is_empty() {
             self.orphan_wait = None;
             return;
@@ -380,26 +393,51 @@ impl Brain {
             self.fatal = Some(format!("the memory stopped writing: {error}"));
             return;
         }
-        // A person's message that came before the agent link was back (a
-        // restart) does not wait for it either (`queue_in`).
+        // A correction queued during the link outage has the same
+        // priority as one received after adoption.
         let force = force || self.queue.iter().any(super::Queued::is_owner_message);
         let orphans = std::mem::take(&mut self.state.orphans);
         let mut gone = Vec::new();
         let mut running = false;
         let mut follow = Vec::new();
         for orphan in orphans {
-            let still_runs = !orphan.owner_stopped
-                && !force
-                && matches!(
-                    self.agents.session(&orphan.session),
-                    Ok(Some(s)) if busy(s.status)
-                );
+            let status = if orphan.owner_stopped {
+                Ok(None)
+            } else {
+                self.agents
+                    .recovery_session(&orphan.session)
+                    .map(|s| s.map(|s| s.status))
+            };
+            let idle = matches!(status, Ok(Some(SessionStatus::Idle)))
+                && self.state.resumes.is_empty()
+                && !self.state.moved_reports.contains_key(&orphan.session);
+            let misses = self.idle_misses.remove(&orphan.session).unwrap_or(0);
+            let still_runs = match status {
+                Ok(Some(s)) if busy(s) && force => {
+                    crate::turn::busy_tool(&*self.agents, &orphan.session)
+                }
+                result => result.map(|s| s.is_some_and(busy)),
+            }
+            .unwrap_or_else(|e| {
+                (self.log)(&format!("checking adopted session {}: {e}", orphan.session));
+                self.orphan_retry =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                true
+            });
             if still_runs {
                 (self.log)(&format!(
                     "orphan turn session {} still runs (the next acpmux adopted it); no turn starts until it ends",
                     orphan.session
                 ));
                 running = true;
+                if self
+                    .state
+                    .orphan_conversations
+                    .get(&orphan.session)
+                    .is_none_or(|c| Some(c) == self.state.conversation.as_ref())
+                {
+                    self.adopted_turn = Some(orphan.session.clone());
+                }
                 self.state.orphans.push(orphan);
                 continue;
             }
@@ -442,19 +480,27 @@ impl Brain {
                 }
                 Err(e) => {
                     (self.log)(&format!("orphan turn session {}: {e}", orphan.session));
-                    // Losing the first history/kill RPC is not proof
-                    // that the old session stopped. Retry without waiting
-                    // for a second reconnect or racing a replacement.
-                    self.orphan_retry =
-                        Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                    // An unavailable receipt on an idle daemon should
+                    // not lock up Home or cause a perpetual polling loop.
+                    // Keep it on disk and retry on a session change or
+                    // reconnect. A running command, a pending resume or
+                    // an unconfirmed Stop still blocks replacement.
+                    if idle {
+                        self.idle_misses
+                            .insert(orphan.session.clone(), misses.saturating_add(1));
+                    }
+                    if !idle || misses == 0 {
+                        self.orphan_retry =
+                            Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                    }
                     self.state.orphans.push(orphan);
                 }
             }
         }
         self.orphan_wait = match (running, self.orphan_wait) {
             (false, _) => None,
-            (true, Some(at)) => Some(at),
-            (true, None) => Some(std::time::Instant::now() + super::ORPHAN_WAIT),
+            (true, Some(at)) if at > std::time::Instant::now() => Some(at),
+            (true, _) => Some(std::time::Instant::now() + super::ORPHAN_WAIT),
         };
         self.save_with(gone);
         for (session, after) in follow {

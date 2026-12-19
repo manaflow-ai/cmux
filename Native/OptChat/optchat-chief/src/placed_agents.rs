@@ -183,6 +183,9 @@ impl PlacedPort {
                 permission_id,
                 request,
             }],
+            AgentEvent::MovedProcessEnded(id) if self.placed.contains(&id) => {
+                vec![AgentEvent::MovedProcessEnded(id)]
+            }
             AgentEvent::BackgroundTurn {
                 session_id,
                 state,

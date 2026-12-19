@@ -98,6 +98,13 @@ impl Reports {
             self.running.insert(tool.to_owned());
         } else {
             self.running.remove(tool);
+            // A lost or stopped task owes no final notification. An
+            // ordinary exit can still be followed by a delayed report.
+            if matches!(p["state"].as_str(), Some("killed" | "lost" | "stopped")) {
+                self.pending.remove(tool);
+                self.notified.remove(tool);
+                self.reported = true;
+            }
         }
     }
 
@@ -181,14 +188,20 @@ impl Brain {
         else {
             return;
         };
-        let events = match self.agents.events(session, after) {
-            Ok(events) => events,
-            Err(e) => {
-                (self.log)(&format!("reading the turn session's background turn: {e}"));
-                return;
-            }
-        };
-        self.finish_background(session, after, conversation, &events);
+        // Like a moved session, a kept session needs to subscribe on
+        // the replacement transport before reading the backlog.
+        let mut events = Vec::new();
+        if let Err(e) = self.agents.visit_event_pages(
+            session,
+            after,
+            Some(Instant::now() + Duration::from_secs(5)),
+            &|| true,
+            &mut |page| events.extend(page),
+        ) {
+            (self.log)(&format!("reading the turn session's background turn: {e}"));
+            return;
+        }
+        self.finish_background(session, after, conversation, &events, true);
     }
 
     /// The route can deliver an end or a reconnect while a read is
@@ -280,7 +293,13 @@ impl Brain {
         } else if !events.is_empty() {
             reports.failures = 0;
         }
-        self.finish_background(session, after, conversation, events);
+        self.finish_background(
+            session,
+            after,
+            conversation,
+            events,
+            complete && !again && !gone,
+        );
         if gone {
             self.forget_report(session);
         } else if again && let Some(report) = self.state.moved_reports.get_mut(session) {
@@ -309,6 +328,7 @@ impl Brain {
         mut after: u64,
         conversation: Option<String>,
         events: &[AcpmuxEvent],
+        caught_up: bool,
     ) {
         let mut fold = TurnFold::following(after);
         let mut started = None;
@@ -321,6 +341,14 @@ impl Brain {
                 match (event.dir.as_str(), event.kind.as_str()) {
                     ("mux", "process_update") => r.process(event),
                     ("in", "claude.system.task_notification") => r.notification(event),
+                    // The active foreground prompt can consume a
+                    // notification without a background turn of its own.
+                    ("mux", "turn_end") if started.is_none() => {
+                        for tool in std::mem::take(&mut r.notified) {
+                            r.reported |= r.pending.remove(&tool);
+                            r.running.remove(&tool);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -342,6 +370,13 @@ impl Brain {
                 continue;
             };
             after = fold.seq();
+            if self
+                .background_live
+                .as_ref()
+                .is_some_and(|(s, start)| s == session && *start <= seq)
+            {
+                self.background_live = None;
+            }
             let mut stopped = self.background_stopped.remove(&(session.to_owned(), seq));
             stopped |= self.background_stopped.remove(&(session.to_owned(), 0));
             if let Some(r) = &mut current {
@@ -363,6 +398,17 @@ impl Brain {
                 ));
             }
             fold = TurnFold::following(after);
+        }
+        // A reconnect can miss the start. Only a complete read may
+        // restore Stop's target, and never displace a newer live event.
+        if caught_up
+            && self.background_live.is_none()
+            && let Some((_, seq, _)) = &started
+            && !current
+                .as_ref()
+                .is_some_and(|r| r.stopped.contains(seq) || r.stopped.contains(&0))
+        {
+            self.background_live = Some((session.to_owned(), *seq));
         }
         if let Some(k) = self.kept.as_mut().filter(|k| k.kept.session == session) {
             // The next foreground turn still needs the unbracketed tail.
@@ -464,6 +510,13 @@ impl Brain {
             return;
         }
         self.state.moved_reports.remove(session);
+        if self
+            .background_live
+            .as_ref()
+            .is_some_and(|(s, _)| s == session)
+        {
+            self.background_live = None;
+        }
         self.background_stopped.retain(|(s, _)| s != session);
         self.save();
     }

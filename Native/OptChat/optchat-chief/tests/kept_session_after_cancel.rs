@@ -1379,3 +1379,81 @@ fn a_moved_report_keeps_a_staged_foreground_preview_until_the_close() {
         1
     );
 }
+
+#[test]
+fn a_moved_report_does_not_wait_for_an_implicit_stop_notification() {
+    for state in ["killed", "lost", "stopped"] {
+        let (mut h, input) = move_before_registration(false, &["one", "two"]);
+        h.brain.step(input);
+        h.settle_posts();
+        moved_process(&h, "one", "exited");
+        report(
+            &h,
+            "task_notification",
+            serde_json::json!({"kind":"shell","status":"completed","origin":"one"}),
+            "The first shell finished.",
+        );
+        report_ended(&mut h);
+        reported(&mut h, "The first shell finished.");
+        h.settle_posts();
+        assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+        moved_process(&h, "two", state);
+        h.brain
+            .step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
+                Vec::new(),
+            )));
+        h.settle_posts();
+        assert_eq!(
+            h.agents.inner.lock().unwrap().ended,
+            ["s1"],
+            "never closed {state}"
+        );
+        assert!(h.brain.state().moved_reports.is_empty());
+    }
+}
+
+#[test]
+fn a_moved_report_can_be_consumed_by_the_foreground() {
+    let (mut h, input) = move_before_registration(false, &["one"]);
+    moved_process(&h, "one", "exited");
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"in","kind":"claude.system.task_notification","msg":{"status":"completed","tool_use_id":"one"}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"I already reported the result."}})),
+        serde_json::json!({"dir":"mux","kind":"turn_end","msg":{}}),
+        serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"status":"completed"}}),
+    ]);
+    h.brain.step(input);
+    h.settle_posts();
+    assert!(h.brain.state().moved_reports.is_empty());
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+    assert_eq!(
+        posted(&h, "I already reported the result."),
+        0,
+        "follower replayed a foreground reply"
+    );
+}
+
+#[test]
+fn a_moved_report_stop_targets_an_open_turn_recovered_by_catchup() {
+    let (mut h, input) = move_before_registration(false, &[]);
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"recovered","trigger":"task_notification"}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"An unwanted answer."}})),
+    ]);
+    h.brain.step(input);
+    h.settle_posts();
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::StopTurn { reply: tx });
+    assert!(
+        rx.recv_timeout(WAIT)
+            .unwrap()
+            .unwrap()
+            .starts_with("outcome: done")
+    );
+    h.agents.wait_cancels(1);
+    h.agents.append_events("s1",vec![serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"recovered","trigger":"task_notification","reason":"cancelled"}})]);
+    report_ended(&mut h);
+    h.settle_posts();
+    assert_eq!(posted(&h, "An unwanted answer."), 0);
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+}

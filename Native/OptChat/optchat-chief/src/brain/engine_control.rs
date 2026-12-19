@@ -410,6 +410,22 @@ impl Brain {
     /// worked stopped every subagent).
     pub(super) fn owner_stop(&mut self) -> Value {
         let turn = self.phase == Phase::Running;
+        if !turn
+            && let Some(session) = self.adopted_turn.clone()
+            && let Some(orphan) = self.state.orphans.iter_mut().find(|o| o.session == session)
+        {
+            // Stop still belongs to this command while a replacement
+            // host waits for it. Persist before attempting cancellation.
+            orphan.owner_stopped = true;
+            self.state.resumes.retain(|r| r.conversation.is_some());
+            self.queue.retain(|q| {
+                q.conversation.is_some() || !matches!(q.source, super::Source::Resume { .. })
+            });
+            self.save();
+            self.adopt_orphans(false);
+            self.maybe_start_turn();
+            return json!({"stopped": true});
+        }
         if turn {
             if let Some(active) = self.state.turn.as_mut() {
                 active.owner_stopped = true;

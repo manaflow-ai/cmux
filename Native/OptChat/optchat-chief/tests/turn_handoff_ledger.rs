@@ -192,7 +192,13 @@ fn response_followed_by_a_lost_final_event_read_never_replays() {
     h.connect();
     h.agents.inner.lock().unwrap().events_error = Some("connection closed".into());
     h.say("user_local", "do the command once");
+    wait_for_outcome(&mut h);
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    h.agents.inner.lock().unwrap().events_error = None;
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
     check(&mut h);
+    assert!(h.brain.state().orphans.is_empty());
 }
 
 #[test]
@@ -266,4 +272,94 @@ fn ending_the_service_does_not_leave_actions_for_the_next_chief() {
     let posts = reopened.owner.lock().unwrap().sends();
     assert_eq!(posts.len(), 1, "{posts:?}");
     assert!(posts[0].1.contains("confirm"));
+}
+
+#[test]
+fn ending_the_service_recovers_only_the_unfinished_receipt() {
+    let mut h = Harness::new(open_turn());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "run the command one time");
+    h.step_to_prompts(1);
+    h.agents.push_events("s1",vec![
+        update("tool_call",json!({"toolCallId":"one","title":"Bash","status":"in_progress","rawInput":{"command":"deploy"}})),
+        update("tool_call_update",json!({"toolCallId":"one","status":"in_progress","_meta":{"terminal_output":{"terminal_id":"one","data":"receipt 832"}}})),
+    ]);
+    let deadline = Instant::now() + WAIT;
+    while h.chat.state("fold-terminal/s1").unwrap().is_none() {
+        assert!(Instant::now() < deadline);
+        h.poll_step();
+    }
+    // The daemon link expires before the waiter answers. The session
+    // lives on another host and its final event arrives after handoff.
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.brain.step(Input::from(AgentEvent::Ended));
+    assert!(h.brain.fatal().is_some());
+    assert!(h.brain.state().turn.is_none());
+    assert!(h.brain.state().resumes.is_empty());
+    h.agents.inner.lock().unwrap().events_error = Some("connection closed".into());
+    h.agents.inner.lock().unwrap().end_error = Some("connection closed".into());
+    h.agents.hold(false);
+    while !matches!(h.rx.recv_timeout(WAIT).unwrap(), Input::TurnEnded { .. }) {}
+    h.agents.append_events(
+        "s1",
+        vec![
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{}}),
+            json!({"dir":"mux","kind":"turn_result","msg":{"status":"completed"}}),
+        ],
+    );
+    let events = h.agents.inner.lock().unwrap().events.clone();
+    drop(h.brain);
+    h.chat.shutdown();
+    drop(h.chat);
+    let mut reopened = Harness::in_dir(h.dir, default_script(), h.owner);
+    reopened.agents.inner.lock().unwrap().events = events;
+    reopened.connect();
+    reopened.settle_posts();
+    assert!(reopened.agents.inner.lock().unwrap().prompts.is_empty());
+    let log = reopened.log();
+    assert_eq!(
+        log.iter()
+            .filter(|(_, t)| t.contains("receipt 832") && !t.contains("incomplete"))
+            .count(),
+        1,
+        "lost the completed output"
+    );
+    assert!(reopened.brain.state().orphans.is_empty());
+    let posts = reopened.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1);
+    assert!(posts[0].1.contains("confirm"));
+}
+
+#[test]
+fn an_idle_receipt_can_be_recovered_after_a_new_owner_question() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    h.agents.inner.lock().unwrap().events_error = Some("daemon has not loaded the receipt".into());
+    h.say("user_local", "use the command once");
+    wait_for_outcome(&mut h);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while let Some(at) = h.brain.next_timer() {
+        assert!(at <= deadline, "an idle receipt cannot pin Home");
+        std::thread::sleep(at.saturating_duration_since(Instant::now()));
+        h.brain.on_timer();
+    }
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    h.say("user_local", "new unrelated question");
+    h.step_to_prompts(2);
+    let first = h.brain.state().orphans[0].session.clone();
+    h.agents.inner.lock().unwrap().events_error = None;
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    h.settle_posts();
+    assert!(h.brain.state().orphans.is_empty());
+    let a = h.agents.inner.lock().unwrap();
+    assert_eq!(a.prompts.len(), 2);
+    assert_ne!(a.prompt_sessions[0], a.prompt_sessions[1]);
+    assert_eq!(a.ended.iter().filter(|s| **s == first).count(), 1);
 }

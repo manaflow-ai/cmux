@@ -1311,8 +1311,12 @@ pub struct Brain {
     /// Refused turns in a row (`TurnOutcome::refused`): each refused reply says how many, so no two
     /// in a row post the same text (first-run findings row 8). Any other ended turn resets it.
     refused_in_row: u32,
-    /// While set, an adopted turn session still runs and no turn starts; at
-    /// this time it is folded and ended anyway (`children::adopt_orphans`).
+    /// Session to which the main conversation's Stop can be delivered.
+    adopted_turn: Option<String>,
+    /// A confirmed idle session with a missing receipt gets an immediate
+    /// adoption and a timed retry before it can wait for the next link.
+    idle_misses: HashMap<String, u8>,
+    /// Recheck a busy adopted turn on expiry, even without a status event.
     orphan_wait: Option<Instant>,
     /// Retry failed adoption without shortening a busy session’s grace period.
     orphan_retry: Option<Instant>,
@@ -1530,6 +1534,8 @@ impl Brain {
             cut_ran: false,
             refused_in_row: 0,
             resume_at: None,
+            adopted_turn: None,
+            idle_misses: HashMap::new(),
             orphan_wait: None,
             orphan_retry: None,
             upstream_backoff: turns::UPSTREAM_RESUME_BACKOFF.to_vec(),
@@ -2408,7 +2414,11 @@ impl Brain {
         // sessions have been adopted. Check the durable list both before
         // settling and when consuming the queue, including across retries.
         self.fatal.is_none()
-            && self.state.orphans.is_empty()
+            && self
+                .state
+                .orphans
+                .iter()
+                .all(|o| self.idle_misses.get(&o.session).is_some_and(|n| *n >= 2))
             && (matches!(self.settings.engine, Engine::Native(_)) || self.agents_up)
     }
 
@@ -2580,7 +2590,7 @@ impl Brain {
         self.on_steer_deadline(now);
         self.reaction_timer(now);
         if self.orphan_wait.is_some_and(|at| at <= now) {
-            (self.log)("an adopted turn session ran past its wait; folding and ending it");
+            (self.log)("checking an adopted session after its wait");
             self.adopt_orphans(true);
             self.maybe_start_turn();
         } else if self.orphan_retry.is_some_and(|at| at <= now) {
@@ -2837,14 +2847,10 @@ impl Brain {
         if human && same && wakes {
             self.interrupt_for_newer();
         }
-        // A person's message never waits behind a turn adopted from before
-        // a restart (an update relaunch, `orphan_wait`): that turn cannot
-        // take it, so it is folded and ended as at its deadline, and the
-        // next turn reads the message at once, as a running turn is
-        // interrupted for one (steer.rs; user 2026-10-21). Another agent's
-        // message waits for it, as for any running turn.
+        // An adopted turn cannot accept steering. Let an owner
+        // correction replace text generation once its command is safe.
         if owner && self.orphan_wait.is_some() {
-            (self.log)("a new message: folding and ending the adopted turn session it waited for");
+            (self.log)("a new message: checking the adopted session for running tools");
             self.adopt_orphans(true);
         }
         self.maybe_start_turn();

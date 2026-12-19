@@ -253,6 +253,9 @@ pub enum AgentEvent {
         permission_id: String,
         request: Value,
     },
+    /// Moved work ended without a promised reporting turn (stop or
+    /// harness exit). The follower re-reads the authoritative record.
+    MovedProcessEnded(String),
     /// A turn Claude Code ran on its own (acpmux `background_turn`: a
     /// background task ended, a wakeup, a hook) in a session no turn of this
     /// host runs now: `state` is `started` or `ended`.
@@ -637,12 +640,21 @@ impl Drop for Receipt {
     }
 }
 
+/// Capabilities and event subscriptions belong to a single transport.
+/// A watch on another daemon only reports session summaries.
+struct ActiveClient {
+    rpc: Arc<RpcClient>,
+    stop_if_idle: bool,
+    resume: bool,
+    listening: std::collections::HashSet<String>,
+}
+
 /// The real port: one connection at a time to the acpmux daemon.
 pub struct Acpmux {
     socket: PathBuf,
     /// Stop support belongs to this particular link. A replacement
     /// daemon may not understand the conditional close parameters.
-    client: Mutex<Option<(Arc<RpcClient>, bool)>>,
+    client: Mutex<Option<ActiveClient>>,
     turns: Arc<Mutex<HashMap<String, TurnRoute>>>,
     receipts: Arc<Receipts>,
     /// The turn sessions' preset, used when installed (else a turn runs with
@@ -832,9 +844,77 @@ impl Acpmux {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .map(|(c, _)| c.clone())
+            .map(|link| link.rpc.clone())
             .filter(|c| !c.is_closed())
             .ok_or_else(|| "acpmux is not connected".to_owned())
+    }
+
+    /// session/new already attached the original connection. After a
+    /// replacement, subscribe before reading history so neither a carry
+    /// nor a background report can slip through the catch-up window.
+    fn event_client(
+        &self,
+        session: &str,
+        until: Option<std::time::Instant>,
+        keep_reading: &dyn Fn() -> bool,
+    ) -> Result<Arc<RpcClient>, String> {
+        let client = {
+            let guard = self
+                .client
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let link = guard
+                .as_ref()
+                .filter(|l| !l.rpc.is_closed())
+                .ok_or("acpmux is not connected")?;
+            if !link.resume || link.listening.contains(session) {
+                return Ok(link.rpc.clone());
+            }
+            link.rpc.clone()
+        };
+        // No lock is held during the RPC. An event may itself arrive
+        // before the resume answer. This request never sends input.
+        let wait = until.map_or(Duration::from_secs(2), |at| {
+            at.saturating_duration_since(std::time::Instant::now())
+                .min(Duration::from_secs(2))
+        });
+        if !keep_reading() || wait.is_zero() {
+            return Err("events: stopped".into());
+        }
+        client
+            .request_watching(
+                "session/resume",
+                json!({"sessionId":session}),
+                wait,
+                &mut |_| keep_reading(),
+            )
+            .map_err(|e| format!("resume: {e}"))?;
+        self.listening(&client, session);
+        Ok(client)
+    }
+
+    fn listening(&self, client: &Arc<RpcClient>, session: &str) {
+        let mut guard = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(link) = guard
+            .as_mut()
+            .filter(|l| l.resume && Arc::ptr_eq(&l.rpc, client))
+        {
+            link.listening.insert(session.to_owned());
+        }
+    }
+
+    fn forget_listener(&self, session: &str) {
+        if let Some(link) = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+        {
+            link.listening.remove(session);
+        }
     }
 
     /// A steer into `session`'s running turn (`steerOnly`: refused, never queued, when it
@@ -1000,14 +1080,15 @@ impl Acpmux {
                 list,
                 builtin_presets(&init),
                 has_feature(&init, "stopIfIdle"),
+                has_feature(&init, "sessionResume"),
             ))
         })();
         match result {
-            Ok((list, builtins, stop_if_idle)) => {
+            Ok((list, builtins, stop_if_idle, resume)) => {
                 self.builtins
                     .store(builtins, std::sync::atomic::Ordering::SeqCst);
                 self.install_presets(&client, log, builtins, None);
-                self.link_up(client, stop_if_idle);
+                self.link_up(client, stop_if_idle, resume);
                 log(&format!("acpmux connected at {}", self.socket.display()));
                 sink(AgentEvent::Up(list));
                 Ok(closed_rx)
@@ -1131,7 +1212,18 @@ fn route(turns: &Mutex<HashMap<String, TurnRoute>>, sink: &Sink, n: Notification
             let mut turns = turns
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if kind == "background_turn" {
+            let stopped = kind == "process_update"
+                && n.params
+                    .pointer("/msg/process/origin")
+                    .and_then(Value::as_str)
+                    == Some("user_backgrounded")
+                && matches!(
+                    n.params
+                        .pointer("/msg/process/state")
+                        .and_then(Value::as_str),
+                    Some("killed" | "lost" | "stopped")
+                );
+            if kind == "background_turn" || stopped {
                 // Kept sessions retain a route until the next prompt or
                 // reconnect. A route whose reader already returned cannot
                 // consume a report owed to the background follower.
@@ -1140,6 +1232,11 @@ fn route(turns: &Mutex<HashMap<String, TurnRoute>>, sink: &Sink, n: Notification
                         return;
                     }
                     turns.remove(session);
+                }
+                if stopped {
+                    drop(turns);
+                    sink(AgentEvent::MovedProcessEnded(session.to_owned()));
+                    return;
                 }
                 let state = n
                     .params
@@ -1762,7 +1859,10 @@ impl AgentPort for Acpmux {
             None if spec.peer.is_some() => None,
             None => self.default_preset_for(&spec.harness, &ready),
         };
-        new_session_watching(&*self.client()?, spec, preset, keep_waiting)
+        let client = self.client()?;
+        let session = new_session_watching(&client, spec, preset, keep_waiting)?;
+        self.listening(&client, &session);
+        Ok(session)
     }
 
     fn new_plain_session(&self, spec: &SessionSpec) -> Result<String, String> {
@@ -1804,7 +1904,8 @@ impl AgentPort for Acpmux {
         keep_reading: &dyn Fn() -> bool,
         visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
     ) -> Result<(), String> {
-        visit_event_pages(&*self.client()?, session, after, until, keep_reading, visit)
+        let client = self.event_client(session, until, keep_reading)?;
+        visit_event_pages(&client, session, after, until, keep_reading, visit)
     }
 
     fn daemon(&self) -> Option<String> {
@@ -1859,6 +1960,7 @@ impl AgentPort for Acpmux {
 
     fn end_session(&self, session: &str) -> Result<(), String> {
         self.receipts.drain(session);
+        self.forget_listener(session);
         self.turns
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1874,7 +1976,8 @@ impl AgentPort for Acpmux {
             .client
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+            .as_ref()
+            .map(|link| (link.rpc.clone(), link.stop_if_idle))
             .ok_or("acpmux is not connected")?;
         // An older daemon silently ignores ifIdle. Do not send it
         // a destructive request even after an apparently clean read.
@@ -1897,6 +2000,7 @@ impl AgentPort for Acpmux {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(session);
+        self.forget_listener(session);
         Ok(true)
     }
 
@@ -2280,6 +2384,30 @@ mod background_route_tests {
             matches!(received.try_recv(),Ok(AgentEvent::BackgroundTurn{session_id,state,..}) if session_id=="s1" && state=="ended")
         );
         assert!(received.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_terminal_moved_process_wakes_the_follower_without_a_bracket() {
+        let turns = std::sync::Mutex::new(std::collections::HashMap::new());
+        let (events, received) = std::sync::mpsc::channel();
+        let sink: Sink = Arc::new(move |event| {
+            let _ = events.send(event);
+        });
+        for state in ["running", "killed", "lost"] {
+            route(
+                &turns,
+                &sink,
+                Notification {
+                    method: "_acpmux/event".into(),
+                    params: json!({"sessionId":"s1","kind":"process_update","dir":"mux","msg":{"process":{"toolCallId":"call","origin":"user_backgrounded","state":state}}}),
+                },
+            );
+            assert_eq!(
+                received.try_recv().is_ok(),
+                state != "running",
+                "a {state} process"
+            );
+        }
     }
 }
 

@@ -1603,12 +1603,23 @@ impl Brain {
         if self.phase == Phase::Running
             && matches!(self.settings.engine, Engine::Acpmux)
             && let Some(turn) = &self.state.turn
-            && turn.session_id.is_some()
+            && let Some(session) = &turn.session_id
         {
             let key = turn.key.clone();
+            // The waiter may never send its outcome. Close the prompt
+            // ledger but preserve its receipt for the replacement host.
+            let orphan = turn::Orphan {
+                session: session.clone(),
+                after: turn.after.max(crate::state::folded(&self.chat, session)),
+                owner_stopped: turn.owner_stopped
+                    || self.owner_stopped
+                    || self.interrupt.ends_session(),
+            };
             self.turn_ended(
                 &key,
                 TurnOutcome {
+                    orphan: Some(orphan),
+                    no_replay: true,
                     error: Some(crate::acpmux::UNCONFIRMED.into()),
                     ..TurnOutcome::default()
                 },

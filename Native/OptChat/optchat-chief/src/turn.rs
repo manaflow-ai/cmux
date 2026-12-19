@@ -267,7 +267,7 @@ mod history;
 mod receipt;
 pub use history::adopt_orphan;
 use history::{Pending, append_folded};
-pub(crate) use history::{adopt_with_reports, finish_orphan};
+pub(crate) use history::{adopt_with_reports, busy_tool, finish_orphan};
 use receipt::{acpmux_forced_end, carried};
 
 /// Everything a turn needs, decided by the brain.
@@ -1534,10 +1534,10 @@ pub fn run_with_drafts(
                     });
                     unconfirmed = !interrupt.is_hard() && !acknowledged_cancel;
                 }
-                if fetched.is_err() && !interrupt.is_hard() && agents.link_down(&session) {
-                    // The prompt receipt can beat a relaunch while the
-                    // last page is still in flight. Protect the cursor
-                    // and let reconciliation finish it on the new link.
+                if fetched.is_err() && !interrupt.is_hard() {
+                    // A live daemon can also fail an event read. The
+                    // receipt may be the only copy of a command's output.
+                    // Reconcile on this connection or its replacement.
                     orphan = Some(Orphan {
                         session: session.clone(),
                         after: durable.get(),
@@ -1630,7 +1630,7 @@ pub fn run_with_drafts(
     // Keep both a preview and its replay cursor until the daemon
     // confirms close. An exit arriving after a failed close supersedes
     // the preview. A crash after close still publishes it exactly once.
-    let partial = orphan.is_none() && fold.terminal_after().is_some();
+    let partial = fold.terminal_after().is_some();
     if partial {
         match history::stage_terminal(&mut fold, &session) {
             Ok(write) => {
@@ -1645,7 +1645,7 @@ pub fn run_with_drafts(
     }
     // A session kept for a storage retry can still be reached. Only
     // a missing link prevents verifying the final harness.
-    let link_unavailable = orphan.is_some();
+    let link_unavailable = orphan.is_some() && agents.link_down(&session);
     // Do not purge the only copy of a receipt when SQLite refused
     // its transaction. The next host can continue from the last commit.
     if failed_write.get() {

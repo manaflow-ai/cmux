@@ -167,6 +167,7 @@ fn serve_with_history(
                 let mut hidden_tool = 0;
                 let mut final_failures = 0;
                 let mut first_failures = 0;
+                let mut resumed = false;
                 let mut page_ready_at = None;
                 let mut carried_page_lost = false;
                 let mut send = |v: Value| writeln!(out, "{v}").unwrap();
@@ -178,6 +179,24 @@ fn serve_with_history(
                     let reply =
                         |result: Value| json!({"jsonrpc": "2.0", "id": id, "result": result});
                     match req["method"].as_str().unwrap() {
+                        "initialize" if unknown.contains(&"resume-only") => {
+                            send(reply(
+                                json!({"_meta":{"acpmux":{"features":["sessionResume"]}}}),
+                            ));
+                        }
+                        "session/resume" if unknown.contains(&"resume-only") => {
+                            assert_eq!(req["params"]["sessionId"], "saved");
+                            resumed = true;
+                            send(reply(json!({})));
+                        }
+                        "_acpmux/events" if unknown.contains(&"resume-only") => {
+                            send(reply(json!({"events":[]})));
+                            if resumed {
+                                send(
+                                    json!({"jsonrpc":"2.0","method":"_acpmux/event","params":{"sessionId":"saved","seq":12,"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"next"}}}),
+                                );
+                            }
+                        }
                         "initialize" if unknown.contains(&"guarded-close") => {
                             send(reply(
                                 json!({"_meta":{"acpmux":{"features":["stopIfIdle"]}}}),
@@ -283,16 +302,21 @@ fn serve_with_history(
                                 first_failures = match prompt_id.as_str() {
                                     "exit-first" | "exit-stalled" | "exit-reset" => 1,
                                     "exit-unknown" => usize::MAX,
+                                    "exit-after-adoption" => 4,
                                     _ => usize::from(failure.is_some()),
                                 };
                                 final_failures = match prompt_id.as_str() {
-                                    "exit-first" | "exit-stalled" | "exit-unknown"
-                                    | "exit-reset" | "exit-busy" | "exit-edge"
+                                    "exit-first"
+                                    | "exit-stalled"
+                                    | "exit-unknown"
+                                    | "exit-after-adoption"
+                                    | "exit-reset"
+                                    | "exit-busy"
+                                    | "exit-edge"
                                     | "exit-deadline" => 0,
                                     "exit-twice" => 2,
-                                    "exit-never" | "exit-cancelled" | "exit-quota-gap" => {
-                                        usize::MAX
-                                    }
+                                    "exit-never" | "exit-pending" | "exit-cancelled"
+                                    | "exit-quota-gap" => usize::MAX,
                                     _ => usize::from(failure.is_none()),
                                 };
                                 if matches!(
@@ -389,7 +413,10 @@ fn serve_with_history(
                             }
                             let answer = if let Some(error) = exit_failure(&prompt_id) {
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":error}})
-                            } else if matches!(prompt_id.as_str(), "exit-unknown" | "exit-reset") {
+                            } else if matches!(
+                                prompt_id.as_str(),
+                                "exit-unknown" | "exit-reset" | "exit-after-adoption"
+                            ) {
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"API Error: 503"}})
                             } else {
                                 let stop =
@@ -1160,6 +1187,11 @@ fn a_permanently_missing_exit_page_cannot_replay_the_command() {
 }
 
 #[test]
+fn a_final_gap_after_a_partial_page_still_accepts_a_late_exit() {
+    check_exit_page("exit-pending");
+}
+
+#[test]
 fn a_soft_correction_does_not_consume_the_exit_page_backoff() {
     check_exit_page("exit-steer");
 }
@@ -1410,6 +1442,47 @@ fn check_exit_page(prompt: &str) {
         assert!(outcome.cancelled, "{:?}", outcome.error);
         assert!(requests.iter().any(|r| r["method"] == "session/cancel"));
         return;
+    }
+    if prompt == "exit-pending" {
+        let orphan = outcome.orphan.as_ref().expect("missing exit page");
+        assert!(requests.iter().all(|r| r["method"] != "_acpmux/kill"));
+        assert!(outcome.no_replay);
+        assert_eq!(chat.status().messages, 2);
+        let other = common::FakeAgents::new(common::default_script());
+        let mut events = turn_events(prompt);
+        streamed_exit(&mut events);
+        other.append_events(&orphan.session, events);
+        turn::adopt_orphan(&*other, &chat, orphan, &|_| {}).unwrap();
+        let log: Vec<_> = (0..chat.status().messages)
+            .map(|i| chat.message(i).unwrap().1)
+            .filter(|text| text.contains("QZ-318"))
+            .collect();
+        assert_eq!(log, ["receipt QZ-318"]);
+        assert!(
+            chat.state(&format!("fold-partial/{}", orphan.session))
+                .unwrap()
+                .is_none()
+        );
+        return;
+    }
+    if matches!(prompt, "exit-cancelled" | "exit-never" | "exit-late") {
+        // Failure to read an exit cannot justify purging it. Preserve
+        // this preview across the gap, then simulate a replacement
+        // daemon which authoritatively reports that the session is gone.
+        let orphan = outcome.orphan.as_ref().expect("retain the missing exit");
+        assert!(requests.iter().all(|r| r["method"] != "_acpmux/kill"));
+        let staged = chat
+            .state(&format!("fold-partial/{}", orphan.session))
+            .unwrap()
+            .unwrap();
+        assert!(staged.contains("receipt QZ-318") && staged.contains("incomplete"));
+        let other = common::FakeAgents::new(common::default_script());
+        other.inner.lock().unwrap().events_error =
+            Some("events: no session matches this id".into());
+        for _ in 0..2 {
+            turn::adopt_orphan(&*other, &chat, orphan, &|_| {}).unwrap();
+        }
+        assert_eq!(chat.status().messages, 3);
     }
     if prompt == "exit-cancelled" {
         assert!(outcome.cancelled, "{:?}", outcome.error);
@@ -2576,4 +2649,108 @@ fn a_permission_must_not_idle_a_different_tool_that_has_written_output() {
         "premature idle cancellation"
     );
     assert!(outcome.no_replay);
+}
+
+#[test]
+fn a_moved_report_reconnect_subscribes_before_the_first_empty_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &["resume-only"],
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    let (tx, rx) = channel();
+    port.spawn_link(
+        Arc::new(move |e| {
+            let _ = tx.send(e);
+        }),
+        Arc::new(|_: &str| {}),
+    );
+    while !matches!(rx.recv_timeout(common::WAIT).unwrap(), AgentEvent::Up(_)) {}
+    for _ in 0..2 {
+        port.visit_event_pages("saved", 11, None, &|| true, &mut |p| assert!(p.is_empty()))
+            .unwrap();
+        loop {
+            let event = rx
+                .recv_timeout(Duration::from_secs(2))
+                .expect("missed the new completion after the empty catch-up");
+            if matches!(event,AgentEvent::BackgroundTurn{session_id,seq:12,..} if session_id=="saved")
+            {
+                break;
+            }
+        }
+    }
+    let calls = requests.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|c| c["method"] == "session/resume")
+            .count(),
+        1
+    );
+    assert!(calls.iter().all(|c| c["method"] != "session/prompt"));
+}
+
+#[test]
+fn a_final_gap_on_a_live_socket_does_not_erase_the_receipt() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let outcome = turn::run(
+        &*port,
+        &chat,
+        &paged_start(dir.path(), "exit-after-adoption"),
+        &Interrupt::new(),
+        &|_| {},
+        &|_, _| {},
+        &optchat_chief::trace::Trace::off(),
+    );
+    assert_eq!(
+        outcome.error.as_deref(),
+        Some(optchat_chief::acpmux::UNCONFIRMED)
+    );
+    assert!(
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|r| r["method"] != "_acpmux/kill")
+    );
+    let orphan = outcome
+        .orphan
+        .expect("connected history needs another read");
+    turn::adopt_orphan(&*port, &chat, &orphan, &|_| {}).unwrap();
+    assert_eq!(
+        (0..chat.status().messages)
+            .filter(|&i| chat.message(i).unwrap().1 == "receipt QZ-318")
+            .count(),
+        1
+    );
+    let calls = requests.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|r| r["method"] == "session/prompt")
+            .count(),
+        1
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|r| r["method"] == "_acpmux/kill")
+            .count(),
+        1
+    );
 }
