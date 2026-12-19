@@ -104,7 +104,7 @@ Registry rule for the new palette: one row below = one registered action with a 
 | canvasOverview / canvasTidy / canvasRevealFocusedPane | Canvas Overview / Tidy / Reveal | ⌃⌘O / ⌃⌘T / ⌃⌘R | PK(M) | KSS:180-185 |
 | canvasZoomIn/Out/Reset | Canvas Zoom | ⌥⌘= / ⌥⌘- / ⌘0 | PK | KSS:182-184 |
 | canvasAlign*, canvasEqualize*, canvasDistribute* | Canvas align / equalize / distribute (8) | — | PK | KSS:186-193 |
-| palette.newSimulatorPane | New Simulator Pane | — | PM | SimulatorCommandPaletteIntegration:10 |
+| palette.newSimulatorPane | New Phone Pane | — | PM | SimulatorCommandPaletteIntegration:10 |
 | simulatorHome/RotateLeft/RotateRight/ToggleAppearance/ToggleSoftwareKeyboard | Simulator actions | ⇧⌘H / ⌘← / ⌘→ / ⇧⌘A / ⌘K | K | KSS:231-232 |
 | palette.openFilesPane / FindPane / VaultPane / CloudPane | Open Files / Find / Vault / Cloud as Pane | — | P | RSP:200-206 |
 

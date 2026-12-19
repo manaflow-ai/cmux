@@ -72,6 +72,20 @@ public struct PhoneAgentGate {
         return try await body()
     }
 
+    /// What an agent's New Phone Pane (`palette.newSimulatorPane`, `app_pane_new_phone`) on `phone` asks iPhone Use: a
+    /// pane on a real iPhone shows its screen as `phone.show` does, so it is `.look`, and never a way around the
+    /// approval card; a simulator's pane and a person's run ask nothing (they opened ungated before the pane named
+    /// phones).
+    public static func paneAccess(_ phone: PhoneDeviceID, _ invocation: ActionInvocation) -> IPhoneUseAccess? {
+        phone.mode == .device && agent(invocation) != nil ? .look : nil
+    }
+
+    /// Asks iPhone Use (``paneAccess(_:_:)``) before an agent's New Phone Pane shows `device`; throws its refusal.
+    public static func authorizePane(_ device: PhoneDevice, _ invocation: ActionInvocation, _ phones: PhoneService) async throws {
+        guard let access = paneAccess(device.id, invocation), let agent = agent(invocation) else { return }
+        try await phones.iPhoneUse.authorize(device.id, phoneName: device.name, agent: agent, access: access)
+    }
+
     /// Where a run's `x`,`y` (or a swipe's start) touched, for the tab's ripple; a run aimed at an `element` notes its
     /// point itself once resolved (``PhoneActionArgs/point(_:_:_:)``).
     static func touch(_ invocation: ActionInvocation) -> PhonePoint? {

@@ -11,7 +11,8 @@ nonisolated extension InternalPageID {
 /// (`sim:<udid>`), so a reopened or relaunched tab shows the same phone.
 @MainActor
 final class PhonePageTab: InternalPageProvider {
-    private let phones: PhoneService
+    /// The app's one phone service (``AppServices/phones``).
+    let phones: PhoneService
     private var views: [String: PhoneTabView] = [:]
     private var routes: [String: PhoneDeviceID] = [:]
     /// The phone the next new tab shows (set by `phone.show` before it opens one).
@@ -45,7 +46,7 @@ final class PhonePageTab: InternalPageProvider {
     /// Some open phone tab.
     var anyView: PhoneTabView? { views.values.first }
 
-    /// The phones open tabs show (New Simulator Pane picks another one).
+    /// The phones open tabs show (New Phone Pane picks another one).
     var shownDevices: [PhoneDeviceID] {
         Array(Set(views.values.compactMap { $0.route.flatMap(PhoneDeviceID.init) } + routes.values))
     }
@@ -53,6 +54,11 @@ final class PhonePageTab: InternalPageProvider {
     /// The open tab showing `id`, if any.
     func view(showing id: PhoneDeviceID) -> PhoneTabView? {
         views.values.first { $0.route == id.description }
+    }
+
+    /// The key of the open tab showing `id`, if any (New Phone Pane selects it rather than open a second).
+    func key(showing id: PhoneDeviceID) -> String? {
+        views.first { $0.value.route == id.description }?.key
     }
 }
 

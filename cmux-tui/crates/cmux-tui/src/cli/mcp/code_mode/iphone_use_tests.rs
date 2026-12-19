@@ -55,3 +55,23 @@ fn the_guidance_works_from_screenshots_and_shows_the_phone_tab() {
         assert!(text.contains("over Bluetooth has no"), "{text}");
     }
 }
+
+/// The guidance sends agents to `app_pane_new_phone {device}`, but the action was New Simulator
+/// Pane (`pane new-simulator`, `app_pane_new_simulator`) and took no phone, so an agent driving a
+/// real iPhone told the person no pane for it existed (2026-12-18). The catalog's action makes
+/// the tool the guidance names, and it takes the phone.
+#[test]
+fn the_phone_pane_the_guidance_names_is_the_catalogs_action() {
+    let action = cmux_action_catalog::find("palette.newSimulatorPane").expect("New Phone Pane");
+    assert_eq!(action.cli_name, "pane new-phone");
+    assert_eq!(
+        crate::cli::mcp::action_tools::tool_name(action.cli_name).as_deref(),
+        Some("app_pane_new_phone")
+    );
+    let device = action.arguments.iter().find(|argument| argument.name == "device");
+    assert!(device.is_some_and(|device| !device.required), "{:?}", action.arguments);
+    assert_eq!(
+        (action.title.key, action.title.en),
+        ("action.palette.newPhonePane", "New Phone Pane")
+    );
+}

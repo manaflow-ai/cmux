@@ -17,6 +17,20 @@ public struct PhoneLookAnswers {
                 "tree": .string(try treeJSON(tree))]
     }
 
+    /// `phone.list`: every phone this Mac sees, read again, with what each can do, and the tools missing to see more.
+    public static func list(_ phones: PhoneService) async throws -> [String: ActionResultValue] {
+        let listed = try await phones.reload()
+        let rows = listed.map { device -> [String: Any] in
+            ["id": device.id.description, "name": device.name, "model": device.model, "os": device.osVersion,
+             "ready": device.state.isReady, "capabilities": phones.capabilities(device).names]
+        }
+        let data = try JSONSerialization.data(withJSONObject: rows, options: [.sortedKeys])
+        var result: [String: ActionResultValue] = ["count": .int(listed.count), "devices": .string(String(decoding: data, as: UTF8.self))]
+        let missing = await phones.missingTools.map(\.rawValue).sorted()
+        if !missing.isEmpty { result["missing"] = .string(missing.joined(separator: ",")) }
+        return result
+    }
+
     /// The tree as JSON with ids in depth-first order, keys sorted.
     nonisolated static func treeJSON(_ tree: PhoneElement) throws -> String {
         var next = 0

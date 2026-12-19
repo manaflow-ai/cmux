@@ -45,17 +45,7 @@ enum PhoneHandlers {
             if invocation.origin == .user { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(saved.path, forType: .string) }
             return await PhoneLookAnswers.screenshot(saved, device, phones)
         }
-        answer("phone.list") { _, phones in
-            let listed = try await phones.reload()
-            let rows = listed.map { device -> [String: Any] in
-                ["id": device.id.description, "name": device.name, "model": device.model, "os": device.osVersion,
-                 "ready": device.state.isReady, "capabilities": phones.capabilities(device).names]
-            }
-            var result: [String: ActionResultValue] = ["count": .int(listed.count), "devices": .string(try json(rows))]
-            let missing = await phones.missingTools.map(\.rawValue).sorted()
-            if !missing.isEmpty { result["missing"] = .string(missing.joined(separator: ",")) }
-            return result
-        }
+        answer("phone.list") { _, phones in try await PhoneLookAnswers.list(phones) }
         work("phone.shutdown") { invocation, phones in
             try await phones.shutdown(try await device(invocation, phones).id)
         }
@@ -105,7 +95,7 @@ enum PhoneHandlers {
             pane.newTerminalTab(typing: line + "\r")
         }
         bindShortcuts(into: registry, context: context)
-        bindNewSimulatorPane(into: registry, context: context, page: page)
+        bindNewPhonePane(into: registry, context: context, page: page)
         work("phone.recordStart") { invocation, phones in
             try await phones.startRecording(try await device(invocation, phones).id)
         }
@@ -128,20 +118,26 @@ enum PhoneHandlers {
         IPhoneBluetoothActions.wire(into: registry, phones: services.phones, requestBluetooth: { [remote = services.cmuxRemote] in Task { await remote.requestGrant("bluetooth") } }, work: services.work)
     }
 
-    /// New Simulator Pane (palette, View menu, `cmux pane new-simulator`): a new pane right of the
-    /// targeted or focused one, with a phone tab on a simulator no open tab shows yet (else the
-    /// default phone, whose picker offers the rest). It used to run `phone.show`, which selects the
-    /// window's one phone tab: with a phone tab open nothing new appeared (2026-12-11 feedback).
-    static func bindNewSimulatorPane(into registry: ActionRegistry, context: AppActionContext, page: PhonePageTab) {
+    /// New Phone Pane (``NewPhonePaneEffect``): a phone tab in a new pane right of the targeted or focused one (an
+    /// agent's own pane). A tab in the window that shows the named phone is selected by a person's run; an agent's run
+    /// changes no selection or focus.
+    static func bindNewPhonePane(into registry: ActionRegistry, context: AppActionContext, page: PhonePageTab) {
         let services = context.services
         _ = registry.bindEffect("palette.newSimulatorPane", effect: { invocation in
             guard let pane = context.paneController(invocation) else { return .refused(MiscHandlerStrings.noPane) }
-            page.nextDevice = services.phones.paneDevice(besides: page.shownDevices)
-            defer { page.nextDevice = nil }
-            var refused: String?
-            let opened = services.pages.openInSplit(.phone, beside: pane, focus: invocation.allowsViewChange) { refused = $0 }
-            if let refused { return .refused(refused) }
-            return opened == nil ? .refused(MiscHandlerStrings.noPane) : .done
+            let focus = invocation.allowsViewChange
+            return NewPhonePaneEffect.effect(invocation, phones: page.phones, shown: page.shownDevices, open: { device in
+                page.nextDevice = device
+                defer { page.nextDevice = nil }
+                var refused: String?
+                let opened = services.pages.openInSplit(.phone, beside: pane, focus: focus) { refused = $0 }
+                return refused ?? (opened == nil ? MiscHandlerStrings.noPane : nil)
+            }, selectShown: { device in
+                guard let key = page.key(showing: device), let holder = services.paneController(showingTab: key),
+                      holder.view.window === pane.view.window else { return false }
+                if focus, let strip = services.pages.stripID(showing: key, in: holder) { holder.select(strip) }
+                return true
+            })
         })
     }
 
@@ -187,8 +183,4 @@ enum PhoneHandlers {
     static func number(_ invocation: ActionInvocation, _ name: String) throws -> Double { try PhoneActionArgs.number(invocation, name) }
     static func device(_ invocation: ActionInvocation, _ phones: PhoneService) async throws -> PhoneDevice { try await PhoneActionArgs.device(invocation, phones) }
     static func point(_ invocation: ActionInvocation, _ phones: PhoneService, _ id: PhoneDeviceID) async throws -> PhonePoint { try await PhoneActionArgs.point(invocation, phones, id) }
-
-    static func json(_ object: Any) throws -> String {
-        String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
-    }
 }

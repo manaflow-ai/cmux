@@ -1,7 +1,7 @@
 import Foundation
 
 extension PhoneService {
-    /// The phone a new simulator pane shows (New Simulator Pane): a simulator no open phone tab
+    /// The phone a new phone pane shows (New Phone Pane, no `device` named): a simulator no open phone tab
     /// shows (`shown`), ready ones first, else the default phone (`cmux-phone-core`'s `pane_device`).
     /// Read from the phones listed now, so the pane opens in the person's turn. Nil when none are
     /// listed yet or the rules do not answer (an older app FFI): the pane's tab picks the default phone.

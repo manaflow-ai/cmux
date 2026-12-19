@@ -44,6 +44,26 @@ import Testing
         #expect(PhoneAgentGate.access("phone.stopAgents") == nil, "anyone may stop")
     }
 
+    /// New Phone Pane names a phone now (`app_pane_new_phone {device}`): an agent's pane on a real iPhone asks iPhone
+    /// Use as `phone.show` does, so the pane is no way around the approval card; a simulator's pane and the person's
+    /// own pane open as before. With iPhone Use off, the agent's real-phone pane is refused before anything opens.
+    @Test func anAgentsPhonePaneOnARealIPhoneIsAskedLikeShow() async throws {
+        let real = PhoneDeviceID(mode: .device, raw: "DEV-1"), simulator = PhoneDeviceID(mode: .simulator, raw: "SIM-1")
+        #expect(PhoneAgentGate.paneAccess(real, run(.mcp)) == PhoneAgentGate.access("phone.show"))
+        #expect(PhoneAgentGate.paneAccess(real, run(.cli, terminal: "t1")) == .look)
+        #expect(PhoneAgentGate.paneAccess(real, run(.user)) == nil, "the person's own pane")
+        #expect(PhoneAgentGate.paneAccess(simulator, run(.mcp)) == nil, "a simulator pane opened ungated before")
+
+        let backend = XcodePhoneBackend(runner: FakePhoneRunner())
+        let phones = PhoneService(backend: backend, recorder: PhoneRecorder(backend: backend, root: temporaryFolder(), makeID: { "rec" }),
+                                  scratch: temporaryFolder())
+        phones.iPhoneUse.mode = { .off }
+        func device(_ id: PhoneDeviceID) -> PhoneDevice { PhoneDevice(id: id, name: "Foldable", model: "iPhone", osVersion: "iOS 27.0", state: .ready) }
+        await #expect(throws: PhoneError.self) { try await PhoneAgentGate.authorizePane(device(real), run(.mcp), phones) }
+        try await PhoneAgentGate.authorizePane(device(real), run(.user), phones)
+        try await PhoneAgentGate.authorizePane(device(simulator), run(.mcp), phones)
+    }
+
     /// Bluetooth is the only driver an agent's run may still name (owner decision, 2026-12-11): xctest, mirroring
     /// and other words are refused before the phone is touched.
     @Test func aRunMayNameOnlyBluetooth() throws {

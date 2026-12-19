@@ -128,7 +128,7 @@ pub fn default_device<'a>(
     ready.clone().find(is_sim).or_else(|| ready.next()).or_else(|| devices.iter().find(is_sim))
 }
 
-/// The phone a new simulator pane shows (New Simulator Pane): a simulator no
+/// The phone a new phone pane shows (New Phone Pane, no `device` named): a simulator no
 /// open phone tab shows (`shown`, their ids), ready ones first, so a second pane
 /// brings up a second simulator; when every simulator is shown already, the
 /// phone a command uses (``default_device``), and the pane's picker offers the rest.
