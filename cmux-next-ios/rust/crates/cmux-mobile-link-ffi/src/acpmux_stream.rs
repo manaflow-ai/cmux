@@ -1,0 +1,94 @@
+//! The phone's reading of a channel's compressed stream, below Swift (cmux-mobile-link
+//! `stream_deflate.rs` for a terminal's `daemon` channel, `stream_zstd.rs` for `acpmux`): Swift
+//! gets the Mac's lines and messages whichever way the Mac sent them.
+
+use std::collections::VecDeque;
+use std::sync::{Mutex, PoisonError};
+
+use cmux_mobile_link::{stream_deflate, stream_zstd};
+
+use crate::CmuxMobileError;
+
+/// How a channel's data frames are read: as they came, one deflate stream of lines, or the
+/// acpmux zstd stream of whole messages.
+pub(crate) enum StreamRead {
+    Plain,
+    Deflate(stream_deflate::StreamDecoder),
+    /// The reader, and the messages one frame completed beyond the first, handed over in order.
+    Zstd(stream_zstd::StreamReader, VecDeque<Vec<u8>>),
+}
+
+impl StreamRead {
+    /// The reading a channel opened with `args` asked for.
+    pub(crate) fn asked(args: &serde_json::Value) -> Self {
+        if stream_deflate::asked(args) {
+            Self::Deflate(stream_deflate::StreamDecoder::new())
+        } else if stream_zstd::asked(args) {
+            Self::Zstd(stream_zstd::StreamReader::new(), VecDeque::new())
+        } else {
+            Self::Plain
+        }
+    }
+
+    /// A message read before: the rest of a frame that completed several.
+    pub(crate) fn ready(&mut self) -> Option<Vec<u8>> {
+        match self {
+            Self::Zstd(_, ready) => ready.pop_front(),
+            _ => None,
+        }
+    }
+
+    /// One data frame in; what it completes out (None: nothing yet). An error ends the channel:
+    /// nothing after a bad frame can be read.
+    pub(crate) fn feed(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        match self {
+            Self::Plain => Ok(Some(frame.to_vec())),
+            Self::Deflate(decoder) => {
+                let mut out = Vec::new();
+                decoder.feed(frame, &mut out).map_err(|error| error.to_string())?;
+                Ok((!out.is_empty()).then_some(out))
+            }
+            Self::Zstd(reader, ready) => {
+                let mut out = Vec::new();
+                reader.feed(frame, &mut out).map_err(|error| error.to_string())?;
+                ready.extend(out);
+                Ok(ready.pop_front())
+            }
+        }
+    }
+}
+
+/// The phone's reader of an `acpmux` channel opened with `compressions` listing
+/// `zstd-stream-v2`, as the channel's `recv` uses it: the link's data frames in, the Mac's
+/// messages out, each whole (from a Mac that chose the stream) or each frame as it came (from
+/// one that did not). Swift's transport tests feed it frames a Mac encoded.
+#[derive(uniffi::Object)]
+pub struct ZstdStreamReader {
+    inner: Mutex<stream_zstd::StreamReader>,
+}
+
+#[uniffi::export]
+impl ZstdStreamReader {
+    #[uniffi::constructor]
+    pub fn new() -> Self {
+        Self { inner: Mutex::new(stream_zstd::StreamReader::new()) }
+    }
+
+    /// The messages `frame` completes, in order. An error loses the stream: every later call
+    /// fails too, and the channel must reopen.
+    pub fn feed(&self, frame: Vec<u8>) -> Result<Vec<Vec<u8>>, CmuxMobileError> {
+        let mut out = Vec::new();
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .feed(&frame, &mut out)
+            .map_err(|error| CmuxMobileError::InvalidArgument { message: error.to_string() })?;
+        Ok(out)
+    }
+}
+
+impl Default for ZstdStreamReader {
+    fn default() -> Self {
+        Self::new()
+    }
+}

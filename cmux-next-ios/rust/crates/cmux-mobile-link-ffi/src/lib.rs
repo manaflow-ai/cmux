@@ -14,6 +14,7 @@ use cmux_mobile_link::{
 };
 use tokio::runtime::Runtime;
 
+mod acpmux_stream;
 mod browser;
 mod chat_split;
 mod chief_order;
@@ -30,6 +31,7 @@ mod terminal_size_claim;
 mod vnc;
 mod workspaces_list;
 
+pub use acpmux_stream::ZstdStreamReader;
 pub use browser::{BrowserFrame, BrowserObserver, BrowserStats, BrowserStream};
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
 pub use close_landing::{ClosedTabPlace, close_landing_tab};
@@ -712,10 +714,10 @@ impl LinkHandle {
                 message: "args_json must be a JSON object".into(),
             });
         }
-        // A channel opened with `compression: "deflate-stream"` (a terminal's) is read through
-        // its inflater here: Swift gets the Mac's lines whichever way the Mac sent them.
-        let inflate = cmux_mobile_link::stream_deflate::asked(&args)
-            .then(cmux_mobile_link::stream_deflate::StreamDecoder::new);
+        // A channel opened with `compression: "deflate-stream"` (a terminal's) or with
+        // `compressions` listing `zstd-stream-v2` (acpmux) is read through its decoder here:
+        // Swift gets the Mac's lines and messages whichever way the Mac sent them.
+        let inflate = acpmux_stream::StreamRead::asked(&args);
         let link = self.link.clone();
         let channel = on_runtime(async move { link.open_on(&service, args, lane).await }).await?;
         let id = channel.id();
@@ -1037,28 +1039,31 @@ pub struct ChannelHandle {
     closed: Arc<Mutex<Option<(String, String)>>>,
 }
 
-/// A channel's receiving end, and its inflater when it was opened with
-/// `compression: "deflate-stream"` (cmux-mobile-link `stream_deflate.rs`).
+/// A channel's receiving end, and how its frames are read (`acpmux_stream.rs`): as they came,
+/// or through the deflate or zstd stream the channel was opened with.
 struct Receiving {
     receiver: ChannelReceiver,
-    inflate: Option<cmux_mobile_link::stream_deflate::StreamDecoder>,
+    inflate: acpmux_stream::StreamRead,
 }
 
 impl Receiving {
-    /// The next event, a deflate stream's frames read back to the sender's bytes. A stream that
-    /// cannot be read (`Err`) ends the channel: nothing after a bad frame can be trusted.
-    async fn next(&mut self) -> Result<Option<ChannelEvent>, cmux_mobile_link::stream_deflate::StreamError> {
+    /// The next event, a stream's frames read back to the sender's bytes. A stream that cannot
+    /// be read (`Err`) ends the channel: nothing after a bad frame can be trusted.
+    async fn next(&mut self) -> Result<Option<ChannelEvent>, String> {
+        if let Some(ready) = self.inflate.ready() {
+            return Ok(Some(ChannelEvent::Data(ready.into())));
+        }
         loop {
             let event = self.receiver.recv().await;
-            let Some(inflate) = self.inflate.as_mut() else { return Ok(event) };
+            if let acpmux_stream::StreamRead::Plain = self.inflate {
+                return Ok(event);
+            }
             let bytes = match event {
                 Some(ChannelEvent::Data(bytes)) => bytes,
                 other => return Ok(other),
             };
-            let mut out = Vec::new();
-            inflate.feed(&bytes, &mut out)?;
-            // Part of a frame: nothing to hand over until the rest arrives.
-            if !out.is_empty() {
+            // Part of a frame or an envelope: nothing to hand over until the rest arrives.
+            if let Some(out) = self.inflate.feed(&bytes)? {
                 return Ok(Some(ChannelEvent::Data(out.into())));
             }
         }
@@ -1089,9 +1094,8 @@ impl ChannelHandle {
         on_runtime(async move {
             let event = match receiver.lock().await.next().await {
                 Ok(event) => event,
-                Err(error) => {
-                    let reason = error.to_string();
-                    tracing::warn!(%reason, "a channel's deflate stream could not be read; closing it");
+                Err(reason) => {
+                    tracing::warn!(%reason, "a channel's compressed stream could not be read; closing it");
                     *closed.lock().unwrap_or_else(PoisonError::into_inner) =
                         Some(("protocol".into(), reason.clone()));
                     sender.close("protocol", &reason).await;

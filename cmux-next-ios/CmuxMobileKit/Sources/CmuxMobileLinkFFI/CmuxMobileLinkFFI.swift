@@ -4551,6 +4551,150 @@ public func FfiConverterTypeWorkspacesListStore_lower(_ value: WorkspacesListSto
 
 
 
+
+
+/**
+ * The phone's reader of an `acpmux` channel opened with `compressions` listing
+ * `zstd-stream-v2`, as the channel's `recv` uses it: the link's data frames in, the Mac's
+ * messages out, each whole (from a Mac that chose the stream) or each frame as it came (from
+ * one that did not). Swift's transport tests feed it frames a Mac encoded.
+ */
+public protocol ZstdStreamReaderProtocol: AnyObject, Sendable {
+    
+    /**
+     * The messages `frame` completes, in order. An error loses the stream: every later call
+     * fails too, and the channel must reopen.
+     */
+    func feed(frame: Data) throws  -> [Data]
+    
+}
+/**
+ * The phone's reader of an `acpmux` channel opened with `compressions` listing
+ * `zstd-stream-v2`, as the channel's `recv` uses it: the link's data frames in, the Mac's
+ * messages out, each whole (from a Mac that chose the stream) or each frame as it came (from
+ * one that did not). Swift's transport tests feed it frames a Mac encoded.
+ */
+open class ZstdStreamReader: ZstdStreamReaderProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_zstdstreamreader(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_zstdstreamreader_new($0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_zstdstreamreader(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * The messages `frame` completes, in order. An error loses the stream: every later call
+     * fails too, and the channel must reopen.
+     */
+open func feed(frame: Data)throws  -> [Data]  {
+    return try  FfiConverterSequenceData.lift(try rustCallWithError(FfiConverterTypeCmuxMobileError_lift) {
+    uniffi_cmux_mobile_link_ffi_fn_method_zstdstreamreader_feed(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(frame),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeZstdStreamReader: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ZstdStreamReader
+
+    public static func lift(_ handle: UInt64) throws -> ZstdStreamReader {
+        return ZstdStreamReader(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ZstdStreamReader) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ZstdStreamReader {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ZstdStreamReader, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeZstdStreamReader_lift(_ handle: UInt64) throws -> ZstdStreamReader {
+    return try FfiConverterTypeZstdStreamReader.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeZstdStreamReader_lower(_ value: ZstdStreamReader) -> UInt64 {
+    return FfiConverterTypeZstdStreamReader.lower(value)
+}
+
+
+
+
 /**
  * One lane of a bandwidth window (`cmux_mobile_link::bandwidth::LaneWindow`).
  */
@@ -10641,6 +10785,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceData: FfiConverterRustBuffer {
+    typealias SwiftType = [Data]
+
+    public static func write(_ value: [Data], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterData.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Data] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Data]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterData.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeBandwidthLane: FfiConverterRustBuffer {
     typealias SwiftType = [BandwidthLane]
 
@@ -11746,6 +11915,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkobserver_on_event() != 31759) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_zstdstreamreader_feed() != 22877) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_browserobserver_on_frame() != 17549) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -11954,6 +12126,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_dialcancel_new() != 17136) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_zstdstreamreader_new() != 41853) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_chieforder_new() != 60946) {
