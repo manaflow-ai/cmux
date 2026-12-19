@@ -69,6 +69,12 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         var writeError: String?
         /// Why ScreenCaptureKit's stop failed (it did not answer within ``callLimit``), if it did.
         var stopError: String?
+        /// Window IDs excluded in the stream's currently applied SCContentFilter.
+        var appliedExcluded: Set<CGWindowID> = []
+        /// Target window ID for rebuilding the display filter on exclusion changes.
+        var targetWindow: CGWindowID = 0
+        /// Coalesces concurrent updateContentFilter refreshes without timers or sleeps.
+        var refreshInFlight = false
     }
 
     /// Seconds any one ScreenCaptureKit call may take (a disconnected replayd never answers; the animation pixel
@@ -89,12 +95,10 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
     static let maxScanBytes = 256 << 20
     // concurrency-allow: the counts are touched by ScreenCaptureKit's queue and the main actor; each hold copies or
     // appends a value and never waits on I/O, a call out or an await.
-    private let state = Mutex(State())
+    let state = Mutex(State())
     private let limit = DemandTimer(owner: "debug.motion.record.limit")
     // concurrency-allow: held only to put or take the stream; no ScreenCaptureKit call runs under it.
-    private let streamSlot = Mutex<Handed<SCStream>?>(nil)
-    // concurrency-allow: held only to store or cancel the live exclusion watch task.
-    private let exclusionWatch = Mutex<Task<Void, Never>?>(nil)
+    let streamSlot = Mutex<Handed<SCStream>?>(nil)
 
     private static let secondsPerTick: Double = {
         var info = mach_timebase_info_data_t()
@@ -136,59 +140,12 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
             }
             return
         }
-        state.withLock { $0.capturing = true }
+        state.withLock {
+            $0.capturing = true
+            $0.appliedExcluded = initialExcluded
+            $0.targetWindow = windowNumber
+        }
         limit.schedule(after: .seconds(options.seconds)) { [weak self] in self?.finish() }
-        if options.display != nil { startExclusionWatch(windowNumber: windowNumber, initial: initialExcluded) }
-    }
-
-    private nonisolated func makeFilter(content: SCShareableContent, windowNumber: CGWindowID, excluded: Set<CGWindowID>) throws -> SCContentFilter {
-        guard let target = content.windows.first(where: { $0.windowID == windowNumber }) else {
-            throw Failure(description: "ScreenCaptureKit lists no window \(windowNumber) of this process")
-        }
-        guard let displayID = options.display else { return SCContentFilter(desktopIndependentWindow: target) }
-        guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
-            throw Failure(description: "ScreenCaptureKit lists no display \(displayID) for this process (\(content.displays.count) listed)")
-        }
-        // SECURITY: never film a window only the person may see (CaptureExcludedWindows: password reveal, consent ask).
-        if options.wholeApp, let app = content.applications.first(where: { $0.processID == getpid() }) {
-            return SCContentFilter(display: display, including: [app],
-                                   exceptingWindows: content.windows.filter { excluded.contains($0.windowID) })
-        }
-        let own = content.windows.filter { ($0.isOnScreen ? $0.frame.intersects(display.frame) : true) && !excluded.contains($0.windowID) }
-        return SCContentFilter(display: display, including: own.isEmpty ? [target] : own)
-    }
-
-    /// Keeps `exceptingWindows` current while a display-scoped recording runs so a private window opened mid-film is excluded.
-    private nonisolated func startExclusionWatch(windowNumber: CGWindowID, initial: Set<CGWindowID>) {
-        // task-owner: this recording's exclusion watch; cancelled in finish()
-        let task = Task.detached(priority: .userInitiated) { [weak self] in
-            var last = initial
-            // wakeup-allow: runs only during an active screen recording; cancelled in finish(). No notification fires for sharingType changes.
-            while !Task.isCancelled {
-                // wakeup-allow: recheck period of the live recording exclusion watch (4 a second); cancelled in finish().
-                // concurrency-allow: off the main actor (Task.detached); bounded by finish().
-                try? await Task.sleep(for: CaptureExcludedWindows.recheck)
-                guard !Task.isCancelled, let self, !self.state.withLock({ $0.ending }) else { return }
-                let current = CaptureExcludedWindows().windowIDs
-                guard current != last else { continue }
-                guard let handed = self.streamSlot.withLock({ $0 }) else { return }
-                guard #available(macOS 14.4, *) else { return }
-                do {
-                    let content: Handed<SCShareableContent> = try await self.deadline("list this process's windows") { done in
-                        SCShareableContent.getCurrentProcessShareableContent { c, e in
-                            done(c.map { .success(Handed($0)) } ?? .failure(e ?? Failure(description: "no shareable content")))
-                        }
-                    }
-                    let filter = Handed(try self.makeFilter(content: content.value, windowNumber: windowNumber, excluded: current))
-                    let _: Bool = try await self.deadline("update the capture filter") { done in
-                        handed.value.updateContentFilter(filter.value) { error in done(error.map { .failure($0) } ?? .success(true)) }
-                    }
-                    last = current
-                } catch {}
-            }
-        }
-        exclusionWatch.withLock { prev in prev?.cancel(); prev = task }
-        if state.withLock({ $0.ending }) { exclusionWatch.withLock { slot -> Task<Void, Never>? in defer { slot = nil }; return slot }?.cancel() }
     }
 
     /// Ends the capture once: closes the movie and the side files on `queue` now (`written` in the counts), and stops
@@ -201,7 +158,6 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
     nonisolated func finish() {
         guard !state.withLock({ state -> Bool in defer { state.ending = true }; return state.ending }) else { return }
         limit.cancel()
-        exclusionWatch.withLock { slot -> Task<Void, Never>? in defer { slot = nil }; return slot }?.cancel()
         queue.async { [self] in close() }
         let handed = streamSlot.withLock { slot -> Handed<SCStream>? in defer { slot = nil }; return slot }
         guard let stream = handed?.value else { return }
@@ -265,6 +221,13 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
                 guard !state.ending else { return }
                 state.frames.append(Frame(time: time, status: Self.name(status), inMovie: false))
                 if status == .idle { state.idle += 1 }
+            }
+            return
+        }
+        if options.display != nil, !allowFrameWithCurrentExclusions() {
+            state.withLock { state in
+                guard !state.ending else { return }
+                state.frames.append(Frame(time: time, status: "excluded", inMovie: false))
             }
             return
         }
@@ -355,7 +318,7 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
 
     /// Runs `call` with a completion `done` and returns its result, or throws after ``callLimit``. The
     /// continuation resumes once: on the result or the deadline, whichever comes first; a late callback is dropped.
-    private nonisolated func deadline<T: Sendable>(_ what: String, limit: Duration = callLimit,
+    nonisolated func deadline<T: Sendable>(_ what: String, limit: Duration = callLimit,
                                        _ call: (@escaping @Sendable (Result<T, any Error>) -> Void) -> Void) async throws -> T {
         let once = Once<T>()
         let timer = DemandTimer(owner: "debug.motion.record.deadline")

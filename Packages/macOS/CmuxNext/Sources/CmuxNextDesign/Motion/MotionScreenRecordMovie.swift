@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import AVFoundation
 import CoreMedia
 import CoreGraphics
@@ -65,6 +66,66 @@ nonisolated extension ScreenRecording {
         configuration.ignoreShadowsSingleWindow = true
         if #available(macOS 14.2, *) { configuration.includeChildWindows = true }
         return configuration
+    }
+
+    func makeFilter(content: SCShareableContent, windowNumber: CGWindowID, excluded: Set<CGWindowID>) throws -> SCContentFilter {
+        guard let target = content.windows.first(where: { $0.windowID == windowNumber }) else {
+            throw Failure(description: "ScreenCaptureKit lists no window \(windowNumber) of this process")
+        }
+        guard let displayID = options.display else { return SCContentFilter(desktopIndependentWindow: target) }
+        guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+            throw Failure(description: "ScreenCaptureKit lists no display \(displayID) for this process (\(content.displays.count) listed)")
+        }
+        // SECURITY: never film a window only the person may see (CaptureExcludedWindows: password reveal, consent ask).
+        if options.wholeApp, let app = content.applications.first(where: { $0.processID == getpid() }) {
+            return SCContentFilter(display: display, including: [app],
+                                   exceptingWindows: content.windows.filter { excluded.contains($0.windowID) })
+        }
+        let own = content.windows.filter { ($0.isOnScreen ? $0.frame.intersects(display.frame) : true) && !excluded.contains($0.windowID) }
+        return SCContentFilter(display: display, including: own.isEmpty ? [target] : own)
+    }
+
+    /// Per-frame security gate on `queue`: drops any frame while a newly excluded window is not yet in the stream filter.
+    func allowFrameWithCurrentExclusions() -> Bool {
+        let current = CaptureExcludedWindows().windowIDs
+        let applied = state.withLock { $0.appliedExcluded }
+        if current != applied { refreshExclusionsIfNeeded() }
+        return current.isSubset(of: applied)
+    }
+
+    func refreshExclusionsIfNeeded() {
+        let windowNumber: CGWindowID? = state.withLock { s in
+            guard !s.ending, !s.refreshInFlight, s.targetWindow != 0 else { return nil }
+            guard CaptureExcludedWindows().windowIDs != s.appliedExcluded else { return nil }
+            s.refreshInFlight = true
+            return s.targetWindow
+        }
+        guard let windowNumber else { return }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            let targetExcluded = CaptureExcludedWindows().windowIDs
+            defer {
+                let changedWhileInFlight = self.state.withLock { s -> Bool in
+                    s.refreshInFlight = false
+                    return !s.ending && CaptureExcludedWindows().windowIDs != targetExcluded
+                }
+                if changedWhileInFlight { self.refreshExclusionsIfNeeded() }
+            }
+            guard !self.state.withLock({ $0.ending }), let handed = self.streamSlot.withLock({ $0 }) else { return }
+            guard #available(macOS 14.4, *) else { return }
+            do {
+                let content: Handed<SCShareableContent> = try await self.deadline("list this process's windows") { done in
+                    SCShareableContent.getCurrentProcessShareableContent { c, e in
+                        done(c.map { .success(Handed($0)) } ?? .failure(e ?? Failure(description: "no shareable content")))
+                    }
+                }
+                let filter = Handed(try self.makeFilter(content: content.value, windowNumber: windowNumber, excluded: targetExcluded))
+                let _: Bool = try await self.deadline("update the capture filter") { done in
+                    handed.value.updateContentFilter(filter.value) { error in done(error.map { .failure($0) } ?? .success(true)) }
+                }
+                self.state.withLock { $0.appliedExcluded = targetExcluded }
+            } catch {}
+        }
     }
 
 }
