@@ -982,7 +982,7 @@ where
     }
     match joined::resolve(selector, sources) {
         Some(found) => found.map(Route::Joined),
-        None => first,
+        None => first.map_err(|error| agent_cloud::cloud_word_hint(selector, error)),
     }
 }
 
@@ -1472,9 +1472,7 @@ pub(super) fn cloud_words(start: &Start, machine: &Machine) -> Result<Vec<String
         }
     }
     // The chat's name, apart from the machine's (`--on vm:NAME` is `--name` there).
-    if let Some(name) = &start.name {
-        words.extend(["--chat-name".to_owned(), name.clone()]);
-    }
+    words.extend(agent_cloud::chat_name_words(start.name.as_deref()));
     if start.force {
         words.push("--force".to_owned());
     }
@@ -1494,6 +1492,7 @@ fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {
     super::app::failure("usage.invalid", &format!("cmux: {}\n{USAGE}", error.0), output, 2)
 }
 
+mod agent_cloud;
 mod auto_place;
 mod dry_run;
 pub(super) mod hybrid_start;
