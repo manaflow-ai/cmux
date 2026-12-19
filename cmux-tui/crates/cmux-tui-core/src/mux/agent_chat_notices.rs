@@ -1447,7 +1447,7 @@ impl Chat {
                     if !lost_was_notified {
                         failed_turn_notice_posted = true;
                         notices.push(Notice {
-                            event: None,
+                            event: Some(AgentEvent::Error),
                             key: format!("failed-{turn}"),
                             title: format!("{name} {}", code.headline()),
                             subtitle: (code != FailureCode::Other).then(|| code.code().to_owned()),

@@ -1,5 +1,5 @@
 //! Agent notification levels are applied before a producer adds an unread item.
-//! Ordinary errors, plan reviews and cache reminders keep their existing delivery.
+//! Plan reviews and cache reminders keep their existing delivery.
 //! `Blocked` is the one opt-in event: a report (screen detection, a plugin, the
 //! socket) that turns an agent Blocked with no hook alert of its own posts only
 //! when `notifications.delivery.blocked` is `badge` or `banner`.
@@ -9,6 +9,7 @@ use serde_json::Value;
 pub(super) enum AgentEvent {
     PermissionRequest,
     Question,
+    Error,
     TaskComplete,
     Blocked,
 }
@@ -36,6 +37,7 @@ pub(super) enum Delivery {
 pub(super) struct AgentNotificationLevels {
     permission_request: Delivery,
     question: Delivery,
+    error: Delivery,
     task_complete: Delivery,
     blocked: Delivery,
 }
@@ -62,6 +64,7 @@ impl AgentNotificationLevels {
         Self {
             permission_request: request("permissionRequest"),
             question: request("question"),
+            error: request("error"),
             task_complete: if level("taskComplete") == Some("off") {
                 Delivery::Off
             } else {
@@ -79,6 +82,7 @@ impl AgentNotificationLevels {
         match event {
             AgentEvent::PermissionRequest => self.permission_request,
             AgentEvent::Question => self.question,
+            AgentEvent::Error => self.error,
             AgentEvent::TaskComplete => self.task_complete,
             AgentEvent::Blocked => self.blocked,
         }

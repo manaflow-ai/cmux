@@ -886,6 +886,9 @@ fn agent_delivery_classifies_each_ask_even_while_another_kind_is_waiting() {
         assert!(waiting.asked(&second).is_none());
     }
     assert_eq!(ended("turn", true, false).notices(None)[0].event, Some(AgentEvent::TaskComplete));
+    let mut failed = ended("turn", true, false);
+    failed.last_turn = Some(("turn".into(), "failed".into()));
+    assert_eq!(failed.notices(None)[0].event, Some(AgentEvent::Error));
     assert_eq!(chat("lost", 12).notices(None)[0].event, None);
 }
 

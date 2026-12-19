@@ -1668,6 +1668,11 @@
               "summary": "How cmux alerts you when an agent stops and waits for input."
             },
             {
+              "key": "notifications.delivery.error",
+              "title": "Agent error",
+              "summary": "How cmux alerts you when an agent turn fails."
+            },
+            {
               "key": "notifications.delivery.taskComplete",
               "title": "Task complete",
               "summary": "How cmux alerts you when an agent finishes its turn."

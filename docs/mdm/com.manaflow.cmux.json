@@ -6175,6 +6175,17 @@
       "title" : "Agent Blocked",
       "type" : "string"
     },
+    "notifications.delivery.error" : {
+      "default" : "banner",
+      "description" : "Agent Error",
+      "enum" : [
+        "off",
+        "badge",
+        "banner"
+      ],
+      "title" : "Agent Error",
+      "type" : "string"
+    },
     "notifications.delivery.permissionRequest" : {
       "default" : "banner",
       "description" : "Permission Request",

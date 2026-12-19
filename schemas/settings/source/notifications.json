@@ -1549,6 +1549,49 @@
           }
         },
         {
+          "key": "notifications.delivery.error",
+          "name": "errorDelivery",
+          "title": {
+            "key": "settings.notifications.delivery.error",
+            "text": "Agent Error"
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "off",
+              "title": {
+                "key": "settings.choice.off",
+                "text": "Off"
+              }
+            },
+            {
+              "value": "badge",
+              "title": {
+                "key": "settings.choice.badge",
+                "text": "Badge"
+              }
+            },
+            {
+              "value": "banner",
+              "title": {
+                "key": "settings.notifications.delivery.banner",
+                "text": "Banner"
+              }
+            }
+          ],
+          "default": "banner",
+          "keywords": [
+            "banner",
+            "delivery",
+            "error",
+            "failure"
+          ],
+          "swift_enum": {
+            "name": "NotificationDeliveryLevel",
+            "generated": false
+          }
+        },
+        {
           "key": "notifications.delivery.taskComplete",
           "name": "taskCompleteDelivery",
           "title": {
