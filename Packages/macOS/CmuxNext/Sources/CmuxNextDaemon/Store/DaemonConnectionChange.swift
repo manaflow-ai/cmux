@@ -23,6 +23,7 @@ enum DaemonConnectionChange {
             store.sideEvents.noteControl(nil)
             // Presence stays through the drop: a reconnect to the same daemon replays it, and any other connect
             // clears it (`keepsPresence`), so an agent that is still acting never blinks off in the sidebar.
+            store.clearLiveAgentStates()
             if store.connectionState != .disconnected(reason) { store.connectionState = .disconnected(reason) }
             store.applyParkedBeforeDisconnect()
             store.onDisconnected?()
@@ -33,6 +34,7 @@ enum DaemonConnectionChange {
         case .shutdown:
             store.sideEvents.noteControl(nil)
             store.clearPresence()
+            store.clearLiveAgentStates()
             if store.connectionState != .disconnected("daemon shut down") { store.connectionState = .disconnected("daemon shut down") }
             store.applyParkedBeforeDisconnect()
             store.onDisconnected?()
