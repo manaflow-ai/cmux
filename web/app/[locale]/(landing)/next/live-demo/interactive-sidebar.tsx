@@ -8,8 +8,6 @@ import { useSidebarReorder } from "./use-sidebar-reorder";
 type Props = {
   workspaces: DemoWorkspace[];
   activeId: string;
-  monet: boolean;
-  activeBrowserTab: "github-pr" | "x-home" | "localhost" | null;
   showNewTabRow: boolean;
   collapsed?: boolean;
   onToggleSidebar: () => void;
@@ -102,8 +100,6 @@ function SearchGlyph() {
 export function InteractiveSidebar({
   workspaces,
   activeId,
-  monet,
-  activeBrowserTab,
   showNewTabRow,
   collapsed = false,
   onToggleSidebar,
@@ -200,10 +196,6 @@ export function InteractiveSidebar({
               : ws.glow === "waiting"
                 ? " glow-waiting"
                 : "";
-          // Mirror Screenshot 3: when Monet + X tab is active on Greeting, show X icon + git diff
-          const showXRow = ws.id === "greeting" && isSelected && monet && activeBrowserTab === "x-home";
-          const displayTitle = showXRow ? "git diff" : ws.title;
-
           return (
             <button
               key={ws.id}
@@ -217,9 +209,9 @@ export function InteractiveSidebar({
               onClick={() => onSelectWorkspace(ws.id)}
               aria-current={isSelected ? "page" : undefined}
             >
-              {(showXRow || ws.sidebarIcon === "github" || ws.sidebarIcon === "terminal") && (
+              {ws.sidebarIcon && (
                 <span className="cm-sb-row-icbox">
-                  {showXRow ? (
+                  {ws.sidebarIcon === "x" ? (
                     <XMark size={11} className="cm-sb-row-ic" />
                   ) : ws.sidebarIcon === "github" ? (
                     <GitHubMark size={12} className="cm-sb-row-ic" />
@@ -228,7 +220,7 @@ export function InteractiveSidebar({
                   )}
                 </span>
               )}
-              <span className="cm-sb-row-title">{displayTitle}</span>
+              <span className="cm-sb-row-title">{ws.title}</span>
               {ws.status === "dot" && <span className="cm-sb-dot" aria-hidden="true" />}
               {ws.status === "spinner" && <span className="cm-sb-spinner" aria-hidden="true" />}
             </button>
