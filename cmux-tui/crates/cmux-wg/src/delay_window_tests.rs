@@ -18,8 +18,31 @@ fn bottleneck_from_start(
     base: Duration,
     run: Duration,
 ) -> (u32, f64, Duration, Duration) {
+    bottleneck_jittered(rate, base, Duration::ZERO, false, run)
+}
+
+/// [`bottleneck_from_start`] on a path whose ACKs come back up to `jitter`
+/// late (Wi-Fi's airtime contention and frame aggregation), still in order,
+/// with the window told whether the route is a direct LAN one.
+fn bottleneck_jittered(
+    rate: f64,
+    base: Duration,
+    jitter: Duration,
+    lan: bool,
+    run: Duration,
+) -> (u32, f64, Duration, Duration) {
     let start = Instant::now();
     let mut delay = DelayWindow::default();
+    delay.set_lan(lan);
+    // A fixed xorshift, so every run sees the same jitter.
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut late = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        jitter.mul_f64((seed % 1000) as f64 / 1000.0)
+    };
+    let mut last_ack = start;
     let mut now = start;
     let mut link_free = start;
     let (mut snd_max, mut snd_una) = (0u32, 0u32);
@@ -45,7 +68,8 @@ fn bottleneck_from_start(
             snd_max = snd_max.wrapping_add(SEGMENT);
             delay.departed(snd_max, snd_max.wrapping_sub(snd_una), now);
             departed.push_back((snd_max, now));
-            acks.push_back((link_free + base, snd_max));
+            last_ack = last_ack.max(link_free + base + late());
+            acks.push_back((last_ack, snd_max));
             if let Some(srtt) = srtt {
                 let pace = 2.0 * f64::from(delay.window) / srtt.as_secs_f64();
                 next_send = now + Duration::from_secs_f64(f64::from(SEGMENT) / pace);
@@ -554,4 +578,49 @@ fn the_fresh_data_the_window_holds_counts_as_held_for_its_stream() {
     // waits for the ones still here.
     assert_eq!(pacer.held(local, remote), (48 * SEGMENT) as usize - INITIAL_WINDOW as usize);
     assert_eq!(pacer.held(remote, local), 0, "the other direction holds nothing");
+}
+
+/// On a direct LAN route the window holds nothing back: Wi-Fi's own round-trip swings read as a
+/// queue and shrank it toward its floor (3.3 Mbit/s of file data on a Wi-Fi LAN, 2026-12-19). It
+/// keeps measuring there, and holds again once the route leaves the LAN.
+/// 100 Mbit/s of Wi-Fi with a 3 ms round trip.
+fn wifi(jitter_ms: u64, lan: bool) -> (f64, Duration) {
+    let rate = 100e6 / 8.0;
+    let (_, goodput, worst, _) = bottleneck_jittered(
+        rate,
+        Duration::from_millis(3),
+        Duration::from_millis(jitter_ms),
+        lan,
+        Duration::from_secs(10),
+    );
+    (goodput / rate, worst)
+}
+
+#[test]
+fn wifi_jitter_reads_as_a_queue_under_the_wide_area_target() {
+    // The cause: a 116 MB video came at 3 Mbit/s over a home network.
+    assert!(wifi(15, false).0 < 0.3, "{:?}", wifi(15, false));
+    assert!(wifi(30, false).0 < 0.05, "{:?}", wifi(30, false));
+}
+
+#[test]
+fn a_direct_lan_route_keeps_the_path_full_through_wifi_jitter() {
+    for jitter in [0, 15, 30] {
+        let (share, worst) = wifi(jitter, true);
+        assert!(share > 0.95, "jitter {jitter} ms: {share:.2} of the path");
+        // A keystroke's echo behind the bulk waits at most this long.
+        assert!(worst <= LAN_TARGET + TARGET, "jitter {jitter} ms: queue reached {worst:?}");
+    }
+}
+
+#[test]
+fn the_pacer_tells_every_connection_it_is_on_a_lan() {
+    let mut pacer = crate::pacing::Pacer::default();
+    let now = Instant::now();
+    pacer.push(tcp(1000, 2000, 0, Some(1), SEGMENT as usize), now);
+    pacer.set_lan(true);
+    pacer.push(tcp(1001, 2000, 0, Some(1), SEGMENT as usize), now);
+    assert!(pacer.delay_windows().iter().all(|delay| delay.target() == LAN_TARGET));
+    pacer.set_lan(false);
+    assert!(pacer.delay_windows().iter().all(|delay| delay.target() == TARGET));
 }
