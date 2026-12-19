@@ -172,6 +172,7 @@ acpmux-core = { path = "../acpmux-core" }
 cmux-share-approval.workspace = true
 # The resume failure classes and their retry budgets (`acpmux_list_types::resume`).
 acpmux-list-types = { path = "../acpmux-list-types" }
+cmux-review-inbox = { path = "../cmux-review-inbox" }
 acpmux-build-id = { path = "../acpmux-build-id", optional = true }
 acpmux-hot = { workspace = true, optional = true, features = ["wasm"] }
 arc-swap.workspace = true
