@@ -39,8 +39,20 @@ import Testing
         var middleReads: [(before: Int, bytes: Int)] { lock.withLock { middle } }
         var otherReads: Int { lock.withLock { others } }
 
+        /// Every request the fake was sent, when, and whether it answered (the stuck-read trace).
+        private var sent: [(method: String, at: ContinuousClock.Instant, answered: Bool)] = []
+        func calls(since start: ContinuousClock.Instant) -> [(method: String, after: Duration, answered: Bool)] {
+            lock.withLock { sent.filter { $0.at >= start }.map { ($0.method, $0.at - start, $0.answered) } }
+        }
+
         /// Whether to answer `method`: false while the channel is dead.
         func answers(_ method: String, middle: Bool) -> Bool {
+            let answer = decide(method, middle: middle)
+            lock.withLock { sent.append((method, .now, answer)) }
+            return answer
+        }
+
+        private func decide(_ method: String, middle: Bool) -> Bool {
             lock.withLock {
                 if method == "initialize" { silent = false }
                 if silent { return false }
@@ -258,7 +270,12 @@ import Testing
         let link = Self.fake(wire, log: log, stamp: nil, shape: phone)
         let hub = AcpmuxHub()
         #expect(hub.stallAfter == AcpmuxHub.defaultStallAfter, "the app's own stall time: a slow reply is not a lost one")
-        hub.onStall = { await hub.bind(try? await link.openChannel(service: "acpmux", args: [:])) }
+        var rebinds: [(ContinuousClock.Instant, ContinuousClock.Instant)] = []
+        hub.onStall = {
+            let start = ContinuousClock.now
+            await hub.bind(try? await link.openChannel(service: "acpmux", args: [:]))
+            rebinds.append((start, .now))
+        }
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
         let source = hub.source(sessionID: "s1", summary: Ahead.summary)
         let store = AgentChatStore(source: source)
@@ -276,6 +293,9 @@ import Testing
         await Self.until(seconds: 60) { Self.turn(store, "t1")?.missingSteps == nil }
         let whole = ContinuousClock.now - asked
         Self.trace("stuck-retry", source, store, wire, since: asked)
+        Self.timing((wire.calls(since: asked).map { "fake Mac got \($0.method) at \(Self.ms($0.after)) ms\($0.answered ? "" : ", no answer")" }
+                     + rebinds.map { "rebind from \(Self.ms($0.0 - asked)) to \(Self.ms($0.1 - asked)) ms" })
+            .joined(separator: "\n"))
         Self.timing("LONGTURN_TIMING stuck-retry: fold's next screen \(Self.ms(screen)) ms, whole \(Self.ms(whole)) ms after the ask, \(wire.middleReads.count) answered middle reads")
         #expect(Self.turn(store, "t1")?.missingSteps == nil, "the turn ended whole after the lost read")
         #expect(Self.calls(Self.turn(store, "t1")) == steps)
