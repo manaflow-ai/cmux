@@ -69,6 +69,13 @@ nonisolated enum MachineStorageCard {
         }
         if let report = state.report {
             lines.append(MachineStorageStrings.line(MachineStorageStrings.reclaimable, bytes(report.reclaimable)))
+            if let store = report.store {
+                lines.append(MachineStorageStrings.line(MachineStorageStrings.store,
+                                                        MachineStorageStrings.storeUsage(bytes(store.used), of: bytes(store.cap))))
+            }
+            if !report.refused.isEmpty {
+                lines.append(MachineStorageStrings.line(MachineStorageStrings.refused, report.refused.count.formatted()))
+            }
             lines.append(MachineStorageStrings.line(MachineStorageStrings.kept, report.kept.formatted()))
             lines.append(MachineStorageStrings.line(MachineStorageStrings.toClean, report.toClean.formatted()))
         }
