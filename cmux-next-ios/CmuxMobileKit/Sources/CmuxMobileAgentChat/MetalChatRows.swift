@@ -2,6 +2,7 @@
 #if DEBUG && os(iOS)
 import CmuxAgentQuestion
 import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
 import CmuxMobileDiff
 import Foundation
 
@@ -155,8 +156,11 @@ enum MetalChatRows {
         case .steer(let message):
             let body = message.incoming.map { $0.messages.map { "\($0.sender)\n\n\($0.text)" }.joined(separator: "\n\n") } ?? message.text
             return row(r, .prompt, "", gap: gap, kind: .text, role: .user, text: body)
-        case .block, .actions:
+        case .block:
             return nil
+        case .actions(let turn, let isLast):
+            let duration = wording.shown(turn.duration).map { wording.duration($0) } ?? ""
+            return row(r, .actions, duration, gap: gap, flags: isLast ? "r" : "")
         case .thought(let text, let isLive):
             return row(r, .thought, isLive ? "Thinking" : "Thought", symbol: "brain", gap: gap,
                        status: isLive ? .running : .none, kind: .thought, text: text)
@@ -196,7 +200,10 @@ enum MetalChatRows {
             let text = [ask.question, answer.map { "\u{2192} \($0)" }].compactMap { $0 }.joined(separator: "\n\n")
             return row(r, .answer, "", gap: gap, kind: .text, text: text)
         case .whoElse(_, let call):
-            return line(r, "Checked who else is working on \(call.files.count) file\(call.files.count == 1 ? "" : "s")", "person.2.wave.2", gap: gap)
+            let sessions = call.answer?.sessions.count ?? 0
+            let words = call.pending ? "Checking who else is working here"
+                : (sessions == 0 ? "No other session is working here" : "\(sessions) other session\(sessions == 1 ? "" : "s") working here")
+            return line(r, words, "person.2.wave.2", gap: gap, status: call.pending ? .running : .none)
         case .notice(let notice):
             return line(r, notice.text, "info.circle", gap: gap)
         case .backgroundLine(let background):

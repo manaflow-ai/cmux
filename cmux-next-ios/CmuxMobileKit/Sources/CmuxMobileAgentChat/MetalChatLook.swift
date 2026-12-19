@@ -1,6 +1,7 @@
 // DEBUG and Demo builds only: the Metal transcript prototype (CmuxMetalTranscript) behind `chat.metal`.
 #if DEBUG && os(iOS)
 import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
 import UIKit
 
 /// The phone's look for the Metal transcript: the UIKit chat's sizes (ChatNativeLayout, ChatNativeWidgets,

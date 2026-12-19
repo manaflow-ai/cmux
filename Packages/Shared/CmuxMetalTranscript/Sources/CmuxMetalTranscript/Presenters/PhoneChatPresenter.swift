@@ -134,6 +134,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         case .thought: thought(block, item, row, &out)
         case .tool, .group, .line, .worked, .files: toolRow(block, item, row, &out)
         case .edit: edit(block, item, row, &out)
+        case .actions: actions(block, item, row, &out)
         }
         return out.finish()
     }
@@ -155,6 +156,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         case .tool, .group, .line, .worked:
             return block.kind == .toolHeader ? gap + 32 : (block.kind == .toolLine ? Double(footnoteLine) : 0)
         case .files: return block.kind == .toolHeader ? gap + 48 : 0
+        case .actions: return block.kind == .toolHeader ? gap + 44 : 0
         case .edit:
             if block.kind == .toolHeader { return gap + 44 }
             return Double(monoLine) + (block.flags.contains(.lastInItem) ? 16 : 0)
@@ -394,7 +396,10 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
                 let textX = out.left + lead + markerWidth + 8
                 var b = DisplayBuilder()
                 InlineMarkdown.append(bytes, textStart..<range.upperBound, style: bodyStyle, color: Color.label, into: &b)
-                let layout = TextLayoutEngine.layout(b, fonts: fonts, left: textX, top: gapAbove, width: out.left + out.width - textX,
+                // UIKit's item hugs its drawn lines: 5 pt between lines and none after the last, so the 5 pt band is
+                // split around each line and the item ends 2.5 pt into its last band.
+                let layout = TextLayoutEngine.layout(b, fonts: fonts, left: textX, top: gapAbove - 2.5,
+                                                     width: out.left + out.width - textX,
                                                      lineHeight: .fixed(bodyLine + 5), inlineCode: Self.inlineCode)
                 out.add(layout)
                 let firstLine = layout.lines.first
@@ -411,7 +416,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
                     m.offset(dx: out.left + lead + markerWidth - m.maxLineWidth, dy: 0)
                     out.add(m, selectable: false)
                 }
-                out.height = layout.bottom
+                out.height = layout.bottom - 2.5
             case .quote:
                 var b = DisplayBuilder()
                 var lineStart = range.lowerBound
@@ -450,8 +455,13 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         }
     }
 
+    /// UIKit's `MarkdownTableView`: each column's text 72...236 pt wide (its widest cell), 12 pt either side, 10 pt
+    /// above and below; lines of the cell font's height 5 pt apart; the separator row's alignments; a hairline
+    /// between rows.
     private func table(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, top: CGFloat, _ out: inout Out) {
+        enum Align { case leading, center, trailing }
         var rows: [[String]] = []
+        var aligns: [Align] = []
         var lineStart = range.lowerBound
         while lineStart < range.upperBound {
             var lineEnd = lineStart
@@ -461,43 +471,59 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
             if cells.first == "" { cells.removeFirst() }
             if cells.last == "" { cells.removeLast() }
             let separator = !cells.isEmpty && cells.allSatisfy { !$0.isEmpty && $0.allSatisfy { $0 == "-" || $0 == ":" } }
-            if !separator { rows.append(cells) }
+            if separator {
+                aligns = cells.map { cell in
+                    let l = cell.hasPrefix(":"), r = cell.hasSuffix(":")
+                    return l && r ? .center : (r ? .trailing : .leading)
+                }
+            } else {
+                rows.append(cells)
+            }
             lineStart = lineEnd + 1
         }
         let columns = rows.map(\.count).max() ?? 0
         var widths = [CGFloat](repeating: 72, count: columns)
         for (r, row) in rows.enumerated() {
             for (c, cell) in row.enumerated() {
-                widths[c] = min(236, max(widths[c], ceil(measure(cell, r == 0 ? subheadlineSemibold : subheadline)) + 24))
+                widths[c] = max(widths[c], min(236, ceil(measure(cell, r == 0 ? subheadlineSemibold : subheadline))))
             }
         }
         var y = top
         let right = out.left + out.width
+        let tableWidth = widths.reduce(0) { $0 + $1 + 24 }
         for (r, row) in rows.enumerated() {
+            if r > 0 {
+                out.back.append(PlacedRect(rect: CGRect(x: out.left, y: y, width: min(out.width, tableWidth), height: 1.0 / 3),
+                                           color: Color.separator))
+                y += 1.0 / 3
+            }
             var x = out.left
-            var rowBottom = y + 20 + subheadlineLine
+            let font = r == 0 ? subheadlineSemibold : subheadline
+            let line = (CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)) * 3
+            let base = line.rounded(.up) / 3
+            var rowBottom = y + 20 + base
             for c in 0..<columns where x < right {
                 let cell = c < row.count ? row[c] : ""
                 var b = DisplayBuilder()
-                let font = r == 0 ? subheadlineSemibold : subheadline
                 let cellBytes = Array(cell.utf8)
                 cellBytes.withUnsafeBufferPointer { buffer in
                     InlineMarkdown.append(buffer, 0..<buffer.count, style: style(base: font), base: r == 0 ? font : nil,
                                           color: Color.label, into: &b)
                 }
                 if b.utf16Length == 0 { b.append(" ", font: font, color: Color.label) }
-                let layout = TextLayoutEngine.layout(b, fonts: out.context.fonts, left: x + 12, top: y + 10,
-                                                     width: widths[c] - 24, lineHeight: .fixed(subheadlineLine + 5))
+                var layout = TextLayoutEngine.layout(b, fonts: out.context.fonts, left: x + 12, top: y + 10 - 2.5,
+                                                     width: widths[c], lineHeight: .fixed(base + 5))
+                let align = c < aligns.count ? aligns[c] : .leading
+                if align != .leading, layout.lines.count == 1 {
+                    let room = widths[c] - layout.maxLineWidth
+                    layout.offset(dx: align == .trailing ? room : room / 2, dy: 0)
+                }
                 out.add(layout, selectable: c == 0)
-                rowBottom = max(rowBottom, layout.bottom + 10)
-                x += widths[c]
+                rowBottom = max(rowBottom, layout.bottom - 2.5 + 10)
+                x += widths[c] + 24
             }
             out.clipGlyphs(rightOf: right)
             y = rowBottom
-            if r < rows.count - 1 {
-                out.back.append(PlacedRect(rect: CGRect(x: out.left, y: y, width: min(out.width, x - out.left), height: 1.0 / 3),
-                                           color: Color.separator))
-            }
         }
         out.height = y
     }
@@ -720,6 +746,30 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         }
     }
 
+    /// UIKit's `AnswerActionRow`: 44 pt targets from 14 pt left of the column, a 16 pt glyph centred in each, the
+    /// duration at the trailing edge in footnote digits.
+    private func actions(_ block: Block, _ item: TranscriptItem, _ row: PhoneChatRowID, _ out: inout Out) {
+        guard block.kind == .toolHeader else { out.height = 0; return }
+        let top = row.gap, target: CGFloat = 44, glyph: CGFloat = 18
+        var names = ["doc.on.doc", "square.and.arrow.up"]
+        if row.flags.contains("r") { names.append("arrow.clockwise") }
+        names.append("ellipsis")
+        var x = out.left - 14
+        for name in names {
+            out.icons.append(PlacedIcon(rect: CGRect(x: x + (target - glyph) / 2, y: top + (target - glyph) / 2, width: glyph, height: glyph),
+                                        name: name, color: Color.secondary))
+            x += target
+        }
+        if !item.title.isEmpty {
+            let digits = UIFont.monospacedDigitSystemFont(ofSize: CTFontGetSize(footnote), weight: .regular) as CTFont
+            var t = TextLayoutEngine.layout(builder(item.title, digits, Color.tertiary), fonts: out.context.fonts, left: 0, top: top,
+                                            width: 200, lineHeight: .fixed(target), wrap: false)
+            t.offset(dx: out.left + out.width - t.maxLineWidth, dy: 0)
+            out.add(t, selectable: false)
+        }
+        out.height = top + target
+    }
+
     // MARK: An edit: one card per file
 
     /// The card's header (44 pt: pencil or new-file glyph, "Edited", the file's name in SF Mono, the counts, the open
@@ -808,6 +858,8 @@ public struct PhoneChatRowID: Sendable {
         case edit
         /// The edited-files card (title `N files changed\t+N\t−M`).
         case files
+        /// The answer's action row: copy, share, retry (`r` in flags), more, and the turn's duration (title).
+        case actions
     }
 
     public static let separator: Character = "\u{1F}"

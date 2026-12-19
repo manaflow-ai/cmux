@@ -130,6 +130,7 @@ let package = Package(
             .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
             .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
             .product(name: "CmuxMetalTranscript", package: "CmuxMetalTranscript", condition: .when(platforms: [.iOS])),
+            .product(name: "CmuxMetalTranscriptCore", package: "CmuxMetalTranscript", condition: .when(platforms: [.iOS])),
         ], resources: [.process("Resources")]),
         .target(name: "CmuxMobileFeed", dependencies: [
             .product(name: "CmuxSpinner", package: "CmuxSpinner"),

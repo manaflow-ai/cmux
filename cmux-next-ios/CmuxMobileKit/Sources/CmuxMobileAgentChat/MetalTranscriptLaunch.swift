@@ -1,6 +1,7 @@
 // DEBUG and Demo builds only: the Metal transcript's fixture screen and bench (CmuxMetalTranscript).
 #if DEBUG && os(iOS)
 import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
 import SwiftUI
 import UIKit
 
