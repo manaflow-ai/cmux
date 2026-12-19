@@ -52,13 +52,13 @@ gh_api() {
 
 finish() {
   echo "$1" > "$out/verdict"
-  echo "verdict: $1"
+  ( trap '' PIPE; echo "verdict: $1" ) || true
   [ "$1" = fail ] && exit 1
   exit 0
 }
 
 if ! [ -x "$client" ]; then
-  echo "::warning title=tip test-compile::$client is not installed on runner ${RUNNER_NAME:-?}; no verdict."
+  ( trap '' PIPE; echo "::warning title=tip test-compile::$client is not installed on runner ${RUNNER_NAME:-?}; no verdict." ) || true
   finish none
 fi
 
@@ -90,10 +90,10 @@ me = int(os.environ["RUN_ID"])
 print(next((r["head_sha"] for r in runs if r["id"] > me and r["status"] in ("pending", "queued", "waiting", "requested")), ""))' 2>/dev/null)"
   if [ -n "$newer" ]; then
     why="superseded"
-    echo "tip test-compile: a newer push ($newer) waits behind this run; cancelling queued step $step"
+    ( trap '' PIPE; echo "tip test-compile: a newer push ($newer) waits behind this run; cancelling queued step $step" ) || true
   elif [ $((SECONDS - started)) -ge "$queue_limit" ]; then
     why="none"
-    echo "::warning title=tip test-compile::step $step still queued after ${queue_limit}s (the fleet is busy); cancelled, no verdict. The verified compile checkpoint did not advance."
+    ( trap '' PIPE; echo "::warning title=tip test-compile::step $step still queued after ${queue_limit}s (the fleet is busy); cancelled, no verdict. The verified compile checkpoint did not advance." ) || true
   else
     continue
   fi
@@ -124,9 +124,9 @@ if grep -q "$marker" "$log"; then
     errors
     echo '```'
   } > "$out/report.md"
-  echo "::error title=tip test-compile::A Swift test target does not compile at $REF (see the errors above)."
+  ( trap '' PIPE; echo "::error title=tip test-compile::A Swift test target does not compile at $REF (see the errors above)." ) || true
   finish fail
 fi
 [ "$status" -eq 0 ] && finish pass
-echo "::warning title=tip test-compile::No verdict (exit $status)."
+( trap '' PIPE; echo "::warning title=tip test-compile::No verdict (exit $status)." ) || true
 finish none
