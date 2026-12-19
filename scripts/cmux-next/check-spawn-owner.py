@@ -107,16 +107,24 @@ def product_text(text: str) -> str:
     return _TEST_MODULES.product_text(text)
 
 
+_SPAWN_CONTEXT_B = (b"tokio::", b"task::", b"thread::", b"process::")
+
+
 def matching_lines(text: str) -> list[tuple[int, str]]:
-    text = product_text(text)
+    if "spawn" not in text:
+        return []
+    if "tokio::" not in text and "task::" not in text and "thread::" not in text and "process::" not in text:
+        return []
+    if "#[cfg(" in text:
+        text = product_text(text)
     patterns = [TASK_SPAWN]
-    if SPAWN_IMPORT.search(text):
+    if ("tokio::" in text or "std::thread::" in text) and SPAWN_IMPORT.search(text):
         patterns.append(BARE_SPAWN)
-    if RAW_COMMAND.search(text):
+    if "process::" in text and "Command" in text and RAW_COMMAND.search(text):
         patterns.append(PROCESS_SPAWN)
     found = []
     for number, line in enumerate(text.split("\n"), 1):
-        if COMMENT.match(line) or "spawn" not in line:
+        if "spawn" not in line or COMMENT.match(line):
             continue
         code = line.split("//", 1)[0]
         if any(p.search(code) for p in patterns):
@@ -150,7 +158,7 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
                     except OSError:
                         continue
                 test_modules.add_file(path, raw)
-                if TRIGGER in raw:
+                if TRIGGER in raw and any(ctx in raw for ctx in _SPAWN_CONTEXT_B):
                     candidates.append((path, raw))
     for path, raw in candidates:
         if test_modules.contains(path):
