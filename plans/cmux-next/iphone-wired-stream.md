@@ -1,0 +1,260 @@
+# iPhone over the cable: live screen and input through Xcode's CoreDevice
+
+Status: prototype (`Native/IPhoneCoreDevice/`), measured on 2026-12-19. Owner decision: iPhone Use offers two
+input and screen options, **Cable** (this document) and **Bluetooth** (`plans/cmux-next/iphone-use.md`), Bluetooth
+being the fallback.
+
+## The short answer
+
+Xcode's private CoreDevice frameworks contain both halves (a video stream of the phone's display and touch, button
+and key injection), and a third-party process can call them through a small runtime-loaded shim with no entitlement
+for everything up to the last step. The probe on this branch proves the plumbing, but neither half produced a
+visible result for an unentitled process on this Mac:
+
+- **Video: blocked by an entitlement.** The whole CoreDevice side works (negotiation, `startMediaStream` on the
+  phone, the phone starts sending), but the receive side runs in `avconferenced`, which refuses the session:
+  `vcMediaStreamSetSessionConfig failed authorization check ... entitlementStatus=2`. The entitlement it wants is
+  `com.apple.videoconference.allow-conferencing` (devicectl carries it); it is AMFI-restricted, so an ad-hoc or
+  Developer ID binary that claims it is killed at launch (exit 137). Camera and audio-input entitlements do not
+  satisfy it. After 30 s the phone gives up with `AVC video stream RTCP timeout` (CoreDeviceError 9015).
+- **Input: accepted, no visible effect yet.** `getImplementation` returns `IndigoHIDDigitizer` and
+  `UniversalHIDButton`; every touch, swipe and Home send returns success, and a small gray dot (a touch/pointer
+  indicator) appears on the phone after the first send, but Home and a swipe up from the bottom edge did not leave
+  the foreground app, also while a `devicectl` screen recording was running. The phone was showing a system
+  local-network permission alert over a cmux dev app the whole time, which the probe was not allowed to dismiss; a
+  system alert (or the "system shell policy" that `UniversalHIDService`'s
+  `routeEventsIgnoringSystemShellPolicy` descriptor flag exists to bypass) is the most likely reason. Not settled.
+
+So the core question is answered **partly**: the Swift ABI, version skew and setup detection are solved and shippable;
+live video for a non-Apple process needs a different receive path (below); input needs one more run on a clean Home
+Screen and, if still ignored, the UniversalHID service path. Bitrig (v0.36.0, no private entitlements) evidently
+gets past both, through the low-level path described under (a) and the UniversalHID service under (b).
+
+### Results (16 Plus, iOS 27.2, over the network: `transportType: localNetwork`, no cable plugged in)
+
+| Step | Result |
+| --- | --- |
+| Load CoreDevice + shim (dlopen, ABI check) | ok, 5-135 ms; CoreDevice 699.4, shim ABI 1 |
+| `iu_cd_list` (`DeviceManager.awaitFullInitialization`, 6 devices) | ok, 220-270 ms |
+| `iu_cd_open` (find + `connect()`, tunnel up) | ok, 160-310 ms |
+| `makeVideoStream(.receiveMirroredPrimary)` + `activate()` | negotiation ok, phone `startMediaStream` ok (1296x2800, HEVC, TCP over the tunnel); `avconferenced` refuses receive (entitlement); no first frame; 30 s RTCP timeout |
+| Digitizer (`IndigoHIDDigitizer`) touch start / move / end | all ok; first send 220 ms (includes `getImplementation`), moves 21-77 ms; no visible effect |
+| Button (`UniversalHIDButton`) Home down / up (0x0C/0x40) | ok, down 170-330 ms (includes `getImplementation`), up ~30 ms; no visible effect (3 tries, one during a recording) |
+| `devicectl device capture screenshot` (public fallback) | 1.0 s per 1290x2796 PNG |
+| `devicectl device capture screenrecording --duration 9` | h264 1290x2796, 430 frames in 9.46 s (~45 fps), starts ~1.2 s after launch, file only |
+
+Network: every row above ran with the phone reachable only over the local network (paired, no cable), so the tunnel,
+HID calls and stream negotiation all work wirelessly. A cable run was not made (nothing was plugged or unplugged).
+
+Frames saved: `/tmp/iu-coredevice/shot-*.png` (devicectl screenshots before/after each input),
+`/tmp/iu-coredevice/rec1.mp4` + `rec1-contact.png` (Home pressed ~3.6 s into the recording: no change).
+
+### What it takes to get video without Apple's entitlement
+
+`avconferenced` authorizes the client that configures the receive stream. Options, best first:
+
+1. **Receive the RTP ourselves** (what Bitrig's shipped `HEVCVideoDecoder` suggests): keep CoreDevice for the parts
+   that worked here (`AVCMediaStreamNegotiator` offer/answer ran in-process without an entitlement,
+   `RemoteDevice.startMediaStream` with our own receiver socket on the tunnel address), then read the RTP stream on
+   that socket, depacketize HEVC (RFC 7798), and decode with VideoToolbox. The open question is media encryption:
+   the negotiated `streamConfig` carries SRTP keys in the answer, which the negotiator exposes to the client.
+   This is the next experiment; it needs no entitlement by construction.
+2. **devicectl as the receiver**: `devicectl device capture screenrecording` already streams at ~45 fps through
+   the same machinery under Apple's entitlement, but only to a finished file; not usable live.
+3. **Screenshots**: `devicectl device capture screenshot` (1 s) is the floor for agents' screenshots today.
+
+## How CoreDevice is put together (what the probe calls)
+
+All on this Mac: Xcode 27.3 (27C47), CoreDevice 699.4, macOS 27.0, iPhone 16 Plus on iOS 27.2.
+
+- `/Library/Developer/PrivateFrameworks/CoreDevice.framework` (arm64e, Swift, built with library evolution) is the
+  client. `CoreDeviceUtilities.framework` holds most value types (many keep their old `CoreDevice` /
+  `CoreDeviceProtocols` module names through `@_originallyDefinedIn`; the mangled names say `CoreDevice`).
+  `CoreDevice.framework/Versions/A/Frameworks/CoreDeviceMediaStreamSupport.framework` is the media client,
+  `.../Frameworks/UniversalHID.framework` the HID report types, `Mercury.framework` the XPC layer.
+- The privileged side is `CoreDeviceService.xpc` (inside CoreDevice.framework): it holds
+  `com.apple.private.CoreDevice.hid`, `...canViewDeviceDisplay`, `...remoted.coredevice` and owns the tunnel to the
+  phone. Clients talk to it with Mercury XPC messages whose payloads are Swift `Codable` values (an
+  `actionIdentifier` plus an encoded input). A client needs no entitlement: devicectl carries only
+  `com.apple.private.CoreDevice.takeDeviceSysdiagnose`, `com.apple.private.sysdiagnose` and
+  `com.apple.videoconference.allow-conferencing`; Bitrig carries no private entitlement at all (it is a
+  non-sandboxed Developer ID app with camera, audio-input, network-client). The exception is video receive:
+  `avconferenced` checks the client for `allow-conferencing` (see the results).
+- Speaking the service's XPC protocol directly (without the Swift client) is possible but is not easier or more
+  stable: the payloads are Swift `Codable` encodings of the same types, versioned by
+  `CoreDeviceDDIProtocolVersion`, so a hand-rolled client breaks exactly when the Swift types change and silently
+  instead of with a missing symbol. The Swift client through a shim is the better contract.
+- The phone side: the DDI's services, version-checked against the host (`devicectl device info ddiServices`:
+  `enforcingCoreDeviceVersionChecks: true`, DDI project `CoreDevice 699.4`). An Xcode whose CoreDevice does not
+  match the mounted DDI mounts its own DDI first (Xcode does this on first connect).
+
+### (a) Video: start a stream, get frames
+
+High-level path (what the probe uses; `CoreDeviceMediaStreamSupport`):
+
+1. `DeviceManager.shared` -> `await awaitFullInitialization()` -> `devices: [UUID: RemoteDevice]`, match
+   `deviceInfo.udid`; `try await device.connect()` (brings up the tunnel).
+2. `let session = MediaStreamSession(clientSessionID: UUID())` (an actor).
+3. `let stream = try await session.makeVideoStream(withConfiguration: .receiveMirroredPrimary(layer: CALayer,
+   timeout: UInt), fromRemoteDevice: device)` -> `any VideoStream` (an actor; `Event == VideoStreamEvent`).
+   Other configurations: `receiveMirroredDisplayByIdentifier(_:layer:timeout:)`,
+   `receiveVirtualSecondary(layer:resolution:timeout:)`, `receiveVirtualExternal(...)`, `send(resolution:timeout:)`.
+4. `let events = try await stream.activate()` -> `AsyncThrowingStream<VideoStreamEvent, Error>`:
+   `.receivedFirstFrame`, `.remoteVideoAttributesChanged(VideoStreamAttributes)` (ratio, contentsRect,
+   orientation, scaleFactor), `.receivedLastDecodedFrame(Data)`.
+5. Frames render into the `CALayer` passed in step 3 (AVConference's remote video, decoded in `avconferenced`;
+   this is the step `avconferenced` refuses without `com.apple.videoconference.allow-conferencing`).
+   `await stream.requestLastDecodedFrame()` answers with `.receivedLastDecodedFrame(Data)` (an encoded still).
+6. `await stream.invalidate()` stops it.
+
+Underneath (what Bitrig does by hand, `PrivateFrameworksBridge/AVCVideoStream.swift` in its binary):
+`AVCMediaStreamNegotiator initWithMode:options:error:` -> `createOffer`; a UDP socket on the tunnel address
+(`NetworkUtils.tunnelIPAddress(from:toEndpoint:.host)`, `NetworkUtils.getSocket(address:port:)`);
+`RemoteDevice.startMediaStream(with: DeviceMediaStream.StartRequest(timeout:type:.video, direction:.output,
+negotiatorOffer:, clientSupportedFeatures:, receiverIP:, receiverPort:, options: [kVideoStreamDisplayMode...,
+kAVCMediaStreamOptionClientSessionID...], sessionEventChannel: XPCSideChannel))` -> `StartResponse(negotiatorAnswer,
+connection: ConnectionInfo(streamConfig, sender, receiver))`; `setAnswer:withError:`,
+`generateMediaStreamConfigurationWithError:`, `generateMediaStreamInitOptionsWithError:`; then AVConference's ObjC
+`AVCVideoStream initWithNetworkSockets:options:error:`, `configure:error:`, `setDelegate:`, `start`. The phone sends
+RTP (HEVC or H.264) over the tunnel; AVConference decodes. `RemoteDevice.stopMediaStream(with:
+StopRequest(stopAll:identifiers:))` ends it. Bitrig also carries its own `HEVCVideoDecoder` (VideoToolbox) and
+WebRTC; whether it receives the phone with AVConference or with its own decoder was not determined from the binary
+(its AVConference calls would hit the same authorization check seen here, which suggests its own decoder).
+
+### (b) Input: touches, buttons, keys
+
+Two layers, both in CoreDevice:
+
+- **Capability implementations** (what the probe uses): `try await device.getImplementation(for:
+  CapabilityStaticMember<HIDDeviceCapability>.digitizer)` -> `any HIDDigitizer` (class `IndigoHIDDigitizer`,
+  feature `com.apple.coredevice.feature.remote.hid.digitizer`); `.button` -> `any HIDButton`; `.keyboard` ->
+  `any HIDKeyboard`; `.pointer` -> `any HIDPointer`; also `.scroll`, `.vendorDefined`.
+  - Touch: `digitizer.send(pointOne: DigitizerPoint(x:y:), pointTwo: DigitizerPoint?, eventType:
+    .start|.position|.end, edge: .none, target: .mainScreen)` then `sendBarrier()`. `pointTwo` makes a two-finger
+    gesture; `edge` starts edge swipes.
+  - Buttons: `button.sendCustomButton(usagePage:usageCode:state: .down|.up)` (consumer page 0x0C: 0x40 home,
+    0x30 lock, 0xE9/0xEA volume) or `sendButton(page:code:state:)` with `HIDUsageCode.home/.sleepWake/
+    .volumeIncrement/.volumeDecrement/.siri`.
+  - Keys: `keyboard.send(key: HIDKeyboardUsageCode(rawValue:), state:)` (page 0x07 usages).
+- **UniversalHID service** (what Bitrig's `SendPointer.swift` uses): `getImplementation(for: .universalHidService)`
+  -> `any UniversalHIDService`: `createService(properties:)` / `addService(HIDServiceDescriptor)` (e.g.
+  `HIDServiceDescriptor.mainPointer()` with `suppressMousePointer`, `routeEventsIgnoringSystemShellPolicy`), then
+  `send(report: HIDReport, to: HIDServiceID)` with `UniversalHID.DigitizerReport` / `AbsolutePointerReport` /
+  `KeyboardReport` / `ScrollReport` / `CustomButtonReport`, `resetGestureState(service:)`, `removeService`. On the
+  wire this is `DDIUniversalHIDServicePayload.Request.createService/send/resetGestureState/removeService` over a
+  RemoteXPC peer to `com.apple.coredevice.feature.remote.universalhidservice`. It is the richer path (real
+  multi-touch reports, pointer with no cursor, scroll), and the one to grow into.
+
+### Text
+
+There is no text-insertion call in CoreDevice or UniversalHID (no insertText / typeText symbol). Two ways:
+
+- Key usages per character through `HIDKeyboard` (layout-dependent; the Bluetooth driver's keymap in
+  `cmux-phone-core` already maps text to usages and can be shared).
+- `devicectl device pasteboard copy` (CoreDeviceService holds `com.apple.private.CoreDevice.canAccessPasteboard`;
+  the same capability is a `RemoteDevice` action) followed by Command-V as keyboard usages (0xE3 + 0x19). This
+  inserts any Unicode text in one step, but replaces the phone's clipboard: restore it afterwards
+  (`pasteboard paste` first) and say so in the tool's description. Not exercised on the phone in this probe.
+
+## Version skew: what Bitrig does, what we do
+
+Bitrig ships `CoreDeviceShim.framework` and `CoreDeviceUtilitiesShim.framework` built against CoreDevice 651.19
+(Xcode 26.x) and weak-links CoreDevice, CoreDeviceUtilities, Mercury and UniversalHID. The app loads the shim at
+runtime (`bitrig_coredevice_shim_create`, overridable with `BITRIG_COREDEVICE_SHIM_PATH`), talks to it through a
+Codable action ABI (`CoreDeviceShimABI`: `SendTouchActionDeclaration`, `SendButtonActionDeclaration`,
+`SendKeyActionDeclaration`, `SendPointerActionDeclaration`, `ShimDeviceMediaStream`, ...), checks each private symbol
+before use ("Missing private framework symbol:"), checks plugin struct sizes ("action input size changed"), and fails
+soft ("Private framework shim is incompatible", "Required private frameworks are incompatible").
+
+Why that works: CoreDevice is built with library evolution, so every call the shim makes goes through an exported
+dispatch thunk, metadata accessor or enum-case symbol; layouts are fetched at runtime. A newer CoreDevice keeps
+working as long as the symbols it uses still exist with the same signatures. A renamed or re-typed API shows up as a
+missing symbol, never as silent corruption. The 651 -> 699 jump (Xcode 26 -> 27) kept every symbol Bitrig's shim
+imports that the probe also uses.
+
+This branch goes one step further: the shim is compiled against hand-written `.swiftinterface` stubs
+(`Native/IPhoneCoreDevice/Stubs`, about 120 lines declaring only what it calls) and linked with
+`-undefined dynamic_lookup`, so:
+
+- it builds on any Mac with a Swift toolchain, with or without CoreDevice installed, and the build Mac's Xcode
+  version does not matter (the fleet's 27.2 built a shim that loads against this Mac's 27.3 CoreDevice 699.4);
+- the host dlopens CoreDevice, CoreDeviceUtilities and CoreDeviceMediaStreamSupport with `RTLD_GLOBAL`, then the
+  shim; a missing symbol fails that dlopen with the symbol's name ("incompatible": offer Bluetooth);
+- `Native/IPhoneCoreDevice/check-symbols.sh SHIM` lists every symbol the shim needs that the installed CoreDevice
+  lacks, with no code run: a CI job can run it against each Xcode the fleet carries.
+
+Remaining risk: a signature change that keeps the same mangled name (none possible for functions: Swift mangles
+argument and result types) or a type that becomes `@frozen` (changes the calling convention; not a thing Apple does
+to a shipped resilient type). Behavioral changes (coordinate space, new required setup call) are caught by the
+probe's live run, which belongs in the nightly iPhone check.
+
+## Setup detection (what the Cable option checks, in order)
+
+Each check gives one setup step or "unavailable", as `IPhoneDriverReadiness` does:
+
+1. **Xcode installed with its device components**: `/Library/Developer/PrivateFrameworks/CoreDevice.framework`
+   exists and its `Resources/Info.plist` `CFBundleVersion` is present (699.4 here). Missing: "Install Xcode and open
+   it once" (Xcode's first launch installs CoreDevice; `xcodebuild -runFirstLaunch` does the same, and `devicectl`'s
+   wrapper runs it when the version differs from the Xcode's `EXPECTED_VERSION`). `xcrun devicectl --version`
+   names the CLI version.
+2. **The shim loads**: host dlopen as above. Failing: "This Xcode is newer than cmux's cable driver knows; using
+   Bluetooth" (and report the missing symbol to telemetry).
+3. **Phone known and paired**: `DeviceManager.devices` (or `devicectl list devices --json-output`):
+   `connectionProperties.pairingState == "paired"`, `hardwareProperties.reality == "physical"`. Unpaired: "Connect the
+   iPhone with a cable and tap Trust".
+4. **Developer Mode on**: `devicectl device info details --json-output`:
+   `deviceProperties.developerModeStatus == "enabled"`. Else: "Turn on Developer Mode (Settings > Privacy &
+   Security)".
+5. **DDI usable**: `devicectl device info ddiServices --json-output`: `ddiMetadata.isUsable == true` and
+   `contentIsCompatible == true`; `deviceProperties.ddiServicesAvailable` in details turns true once mounted.
+   Not mounted: CoreDevice mounts it on connect (`RemoteDevice.enableDeveloperDiskImageServices(options:)`); failure
+   text from CoreDevice goes to the person.
+6. **Features present** (details `capabilities[].featureIdentifier`): screen needs
+   `com.apple.coredevice.feature.startmediastream`, `...stopmediastream`, `...viewdevicescreen`; touch needs
+   `...remote.hid.digitizer` (or `...remote.universalhidservice`); buttons `...remote.hid.button`; keys
+   `...remote.hid.keyboard`. A missing one disables just that input, with Bluetooth covering it.
+7. **Unlocked**: `devicectl device info lockState`: `passcodeRequired == false`; locked: "Unlock the iPhone".
+
+## Recommended design for cmux-next
+
+- **Helper process, not the app**: a small `cmux-iphone-cable` helper (the probe's host, grown) loads CoreDevice and
+  the shim. CoreDevice starts a tunnel, an XPC service connection and AVConference in-process; keeping that out of
+  the app means a CoreDevice crash or hang (or a future Xcode beta) never takes cmux down, and the app's Hardened
+  Runtime library validation is unaffected (the helper needs `com.apple.security.cs.disable-library-validation`
+  only if it is signed with library validation on, since CoreDevice is Apple-signed but the shim is ours: sign both
+  with the cmux team ID and no exception is needed). Same placement rule as Computer Use: the helper that holds the
+  grants does the work.
+- **Shim = the only Swift that touches CoreDevice**: `libIPhoneCoreDeviceShim.dylib` with a C ABI of
+  `iu_cd_*` functions taking and returning JSON (this branch: list, open, stream start/frame/stop, touch, button, key,
+  free, abi version). It is built separately (any Swift toolchain, stubs only), shipped inside the app bundle, loaded
+  by the helper after CoreDevice. Version-checked: `iu_cd_abi_version` against the helper, CoreDevice's
+  `CFBundleVersion` recorded, symbol completeness by dlopen.
+- **Rust owns the logic**: device selection, readiness (the checks above, as a Rust function over the JSON of
+  `devicectl`/shim results), gesture planning (tap, long press, swipe as timed touch sequences; text to key usages,
+  shared with the Bluetooth keymap in `cmux-phone-core`), coordinate mapping (points to the digitizer's unit square
+  using the stream's `VideoStreamAttributes.contentsRect`/ratio), and the choice Cable vs Bluetooth. The helper is a
+  thin loop: JSON lines in (from the app/daemon), shim calls out.
+- **Screen**: blocked until the receive path above is solved. If AVConference receive is ever usable, the stream
+  renders into a `CALayer`; for the phone pane, host that layer's content in the app. Across
+  a process boundary that means the helper creates the layer in a `CAContext` and the app shows it with a
+  `CALayerHost` (contextId), which is zero-copy and keeps the full frame rate; or the helper reads frames as
+  IOSurfaces and passes them over XPC. With our own RTP receiver (option 1), the helper decodes to IOSurface-backed
+  pixel buffers and the app shows them the same way. Until then, screenshots come from `devicectl device capture
+  screenshot` (1 s).
+- **Driver**: a new `IPhoneDriverKind.cable` implementing `IPhoneDeviceDriver` (screenshot, screenPoints, send) on
+  top of the helper; registered in `IPhoneDriverWiring` before Bluetooth; readiness from the checks above. Bluetooth
+  stays registered as the fallback when Cable is not ready or an input is missing.
+- **Tests**: the stub interfaces plus `check-symbols.sh` in CI against each fleet Xcode; the probe's `demo` as the
+  nightly real-phone check (frames + a reversible swipe), holding the phone lock.
+
+## Reproduce
+
+```bash
+# build (any Mac with a Swift toolchain; agents: through the fleet)
+Native/IPhoneCoreDevice/build.sh /tmp/iu-coredevice/bin
+Native/IPhoneCoreDevice/check-symbols.sh /tmp/iu-coredevice/bin/libIPhoneCoreDeviceShim.dylib   # empty = loads
+mkdir /tmp/iphone-use-UDID.lock
+/tmp/iu-coredevice/bin/iu-coredevice-probe list
+/tmp/iu-coredevice/bin/iu-coredevice-probe demo UDID /tmp/iu-coredevice/run1 frames 10 action home
+rmdir /tmp/iphone-use-UDID.lock
+```
