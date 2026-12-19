@@ -97,9 +97,20 @@ impl Hub {
         self.cold_sealed_wake.notify_one();
         let hub = Arc::downgrade(self);
         let (set, wake) = (self.cold_sealed.clone(), self.cold_sealed_wake.clone());
+        let mut settings = self.settings_changes.subscribe();
         self.scope.spawn_until_cancelled("cold-segments", async move {
             loop {
-                wake.notified().await;
+                tokio::select! {
+                    _ = wake.notified() => {}
+                    changed = settings.changed() => {
+                        if changed.is_err() {
+                            return;
+                        }
+                        let Some(hub) = hub.upgrade() else { return };
+                        let mut queued = set.lock().unwrap_or_else(|e| e.into_inner());
+                        queued.extend(hub.sessions().into_iter().map(|s| s.id.clone()));
+                    }
+                }
                 let Some(hub) = hub.upgrade() else { return };
                 if hub.shutting_down() {
                     return;
