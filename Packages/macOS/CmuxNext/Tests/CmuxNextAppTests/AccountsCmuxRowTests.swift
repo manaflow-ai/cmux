@@ -55,6 +55,23 @@ import Testing
         #expect(row.error == "Sign-in did not finish. Try again.")
     }
 
+    /// A signed-out build that asked cmux NIGHTLY for a session and was refused says so, with NIGHTLY's reason; a
+    /// failed sign-in of the row's own is newer and wins; signed in, the refusal is history.
+    @Test func aRefusalFromNightlySaysWhyWhileSignedOut() {
+        let services = MockAccountsServices()
+        services.isSignedInToCmux = false
+        services.cmuxSignInState = CmuxAccountState(signedIn: false, nightlySignInFailure: "the sign-in service answered HTTP 404")
+        let row = AccountsModel(services: services).pageState.cmux
+        #expect(row.error == "Sign-in from cmux NIGHTLY failed: the sign-in service answered HTTP 404")
+        #expect(row.statusKind == "attention")
+        #expect(ids(row) == ["cmux.signIn"])
+        services.cmuxSignInState.failed = true
+        #expect(AccountsModel(services: services).pageState.cmux.error == "Sign-in did not finish. Try again.")
+        services.cmuxSignInState.failed = false
+        services.isSignedInToCmux = true
+        #expect(AccountsModel(services: services).pageState.cmux.error == nil)
+    }
+
     /// Switch Account runs while signed in: the row shows its progress with
     /// the current account, and Cancel.
     @Test func aSwitchInProgressShowsProgressWithTheCurrentAccount() {
@@ -136,6 +153,11 @@ import Testing
         #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, name: "Leo", label: "Leo"))
         source.accountName = " "
         #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: nil))
+        // NIGHTLY's refusal reaches the row only while signed out.
+        source.nightlySignInFailure = "declined"
+        #expect(CmuxAccountState(source).nightlySignInFailure == nil)
+        source.isSignedIn = false
+        #expect(CmuxAccountState(source).nightlySignInFailure == "declined")
     }
 
     @Test func aSignedInAccountExposesDisplayNameInitialsAndProfileAvatar() async throws {
@@ -212,6 +234,7 @@ private final class FakeCmuxAccountSource: CmuxAccountSource {
     var isSigningIn = false
     var signInWaitsInBrowser = false
     var signInFailed = false
+    var nightlySignInFailure: String?
     var calls: [String] = []
 
     func beginSignIn(selectAccount: Bool) -> Task<Bool, Never> {

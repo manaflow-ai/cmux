@@ -50,10 +50,14 @@ struct SessionConsentTests {
               signedIn: signedIn, accountEmail: "person@example.com")
     }
 
+    /// The route's answer to a mint: NIGHTLY's new session.
+    static let minted = (status: 200, body: #"{"accessToken":"\#(mintedAccess)","refreshToken":"\#(mintedRefresh)","expiresAt":"2026-11-26T00:00:00.000Z"}"#)
+
     /// A NIGHTLY control socket (cmuxOnly with an ancestor nobody descends from, so the rest of the socket refuses)
-    /// that answers `auth.session.request` with fakes.
+    /// that answers `auth.session.request` with fakes; `route` is the web route's answer to a mint.
     static func makeNightly(identifier: String? = dev, team: String? = nil, uid: uid_t = getuid(), person: Person = .allow,
-                            signedIn: Bool = true, seen: Seen, timeout: Duration? = nil) throws -> ControlSocketServer {
+                            signedIn: Bool = true, seen: Seen, timeout: Duration? = nil,
+                            route: (status: Int, body: String) = minted) throws -> ControlSocketServer {
         let router = ControlRouter(identity: testIdentity(), executor: RecordingExecutor(), configuration: .loadTolerant)
         let server = ControlSocketServer(configuration: .init(path: temporarySocketPath(), accessMode: .cmuxOnly,
                                                               trustedAncestor: 999_999), router: router)
@@ -73,8 +77,7 @@ struct SessionConsentTests {
             },
             mint: { call in
                 await seen.mint(call)
-                let body = #"{"accessToken":"\#(mintedAccess)","refreshToken":"\#(mintedRefresh)","expiresAt":"2026-11-26T00:00:00.000Z"}"#
-                return (200, Data(body.utf8))
+                return (route.status, Data(route.body.utf8))
             },
             consentTimeout: timeout))
         try server.start()
@@ -95,10 +98,10 @@ struct SessionConsentTests {
         defer { server.stop() }
         let client = SessionConsentClient(socketPath: server.configuration.path, timeout: .seconds(10),
                                           signers: Self.nightlyServer)
-        let tokens = await client.requestTokens(bundleID: Self.dev, tag: "feature1", stackProjectID: Self.project,
-                                                apiOrigin: "https://cloud-api.cmux.dev")
-        #expect(tokens?.accessToken == Self.mintedAccess)
-        #expect(tokens?.refreshToken == Self.mintedRefresh)
+        let answer = await client.request(bundleID: Self.dev, tag: "feature1", stackProjectID: Self.project,
+                                          apiOrigin: "https://cloud-api.cmux.dev")
+        #expect(answer == .session(accessToken: Self.mintedAccess, refreshToken: Self.mintedRefresh))
+        Self.assertNoToken(answer.description)
         let asks = await seen.asks
         #expect(asks.count == 1)
         let ask = try #require(asks.first)
@@ -126,9 +129,11 @@ struct SessionConsentTests {
         for signers in [FakeSigners(identifier: SessionConsentClient.nightlyBundleID, team: nil),
                         FakeSigners(identifier: Self.dev, team: SessionConsentClient.teamIdentifier)] {
             let client = SessionConsentClient(socketPath: server.configuration.path, timeout: .seconds(10), signers: signers)
-            let tokens = await client.requestTokens(bundleID: Self.dev, tag: "feature1", stackProjectID: Self.project,
-                                                    apiOrigin: "https://cloud-api.cmux.dev")
-            #expect(tokens == nil)
+            let answer = await client.request(bundleID: Self.dev, tag: "feature1", stackProjectID: Self.project,
+                                              apiOrigin: "https://cloud-api.cmux.dev")
+            // Nothing was asked: the log says why, the person is told nothing.
+            #expect(answer == .failed(reason: "the process on cmux NIGHTLY's socket is not this user's cmux NIGHTLY", asked: false))
+            #expect(answer.failureForPerson == nil)
         }
         #expect(await seen.asks.isEmpty)
     }
@@ -187,8 +192,24 @@ struct SessionConsentTests {
         Self.assertNoToken(line)
         #expect(await seen.asks.count == 1)
         #expect(await seen.mints.isEmpty)
-        // The client reads a refusal as no session.
-        #expect(SessionConsentClient.tokens(fromResponse: Data(line.utf8)) == nil)
+        // The client reads the refusal with its code and message.
+        #expect(SessionConsentClient.answer(fromResponse: Data(line.utf8)) == .refused(code: "forbidden", message: "declined"))
+    }
+
+    /// The route missing from the sign-in service (it answered 404 in production) is a refusal the asking build reads
+    /// with its reason: the mint's status, never its body.
+    @Test func aMintTheServiceDoesNotAnswerIsRefusedWithItsStatus() async throws {
+        let seen = Seen()
+        let server = try Self.makeNightly(seen: seen, route: (404, "Not Found \(Self.mintedRefresh)"))
+        defer { server.stop() }
+        let client = SessionConsentClient(socketPath: server.configuration.path, timeout: .seconds(10), signers: Self.nightlyServer)
+        let answer = await client.request(bundleID: Self.dev, tag: "feature1", stackProjectID: Self.project,
+                                          apiOrigin: "https://cloud-api.cmux.dev")
+        #expect(answer == .refused(code: "mint_failed", message: "the sign-in service answered HTTP 404"))
+        #expect(answer.logLine == "NIGHTLY refused the session request: mint_failed (the sign-in service answered HTTP 404)")
+        #expect(answer.failureForPerson == "the sign-in service answered HTTP 404")
+        Self.assertNoToken(answer.logLine)
+        #expect(await seen.mints.count == 1)
     }
 
     @Test func noTokenInAnyRefusal() async throws {
