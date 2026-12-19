@@ -93,6 +93,7 @@ pub mod gh_read;
 pub mod gh_write;
 pub mod notices;
 pub mod orchestrate;
+pub mod review;
 pub use crate::output;
 pub mod pairing;
 pub mod peer_status;

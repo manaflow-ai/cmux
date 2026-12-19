@@ -371,6 +371,11 @@ export const PAGES = {
     out: "webviews/src/pages/artifacts/generated/strings.json",
     catalogs: [{ file: "webviews/src/pages/artifacts/Localizable.xcstrings" }],
   },
+  // The Review inbox page (cmux-page://cmux.review/); its table lives next to it.
+  review: {
+    out: "webviews/src/pages/review/generated/strings.json",
+    catalogs: [{ file: "webviews/src/pages/review/Localizable.xcstrings" }],
+  },
   // The Stats page (cmux-page://cmux.stats/, hq#1920); its table lives next to it.
   stats: {
     out: "webviews/src/pages/stats/generated/strings.json",

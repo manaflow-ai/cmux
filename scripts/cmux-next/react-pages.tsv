@@ -37,6 +37,7 @@ sidebar-chats	debt	a strip of rows inside the native sidebar (#40314)
 site-data	page	a full tab page
 site-settings	page	a full tab page
 stash	page	a full tab page
+review	page	the Review inbox: pull requests that need a decision
 stats	page	a full tab page
 task-manager	page	a full tab page
 terminal-history	page	read-only transcript viewer for terminal agents

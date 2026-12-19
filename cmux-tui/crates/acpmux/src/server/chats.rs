@@ -237,6 +237,10 @@ pub(super) async fn route(
     if let Some(reply) = super::github_prs::dispatch(conn, m, &params).await {
         return reply;
     }
+    // The Review inbox (`review_inbox.rs`).
+    if let Some(reply) = super::review_inbox::dispatch(conn, m, &params).await {
+        return reply;
+    }
     // A local caller's GitHub write with its own token (`github_write.rs`).
     if let Some(reply) = super::github_write::dispatch(hub, conn, m, &params).await {
         return reply;

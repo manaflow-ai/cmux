@@ -219,6 +219,7 @@ pub fn owns_word(word: &str) -> bool {
             | "capabilities"
             | "gh"
             | "gh-read"
+            | "review"
             | "gh-write"
             | "pr-wait"
             | "ci"
@@ -318,6 +319,10 @@ pub enum Command {
     /// answer marked stale when the budget is spent. Prints the body (`cli/gh_read.rs`).
     #[command(name = "gh-read")]
     GhRead(crate::cli::gh_read::GhReadArgs),
+    /// The Review inbox: the pull requests that need your product decision, and Ship, Try,
+    /// Comment or Later on each.
+    #[command(subcommand)]
+    Review(crate::cli::review::ReviewCmd),
     /// One GitHub write, `gh ARGS`, run by this machine's daemon with this shell's own GH_TOKEN
     /// (and GH_HOST), metered against GitHub's secondary write limits; merges go first. Prints
     /// gh's output and exits with its code (`cli/gh_write.rs`).
