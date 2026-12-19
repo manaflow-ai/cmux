@@ -141,7 +141,7 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
                         openInCmux: (@MainActor (URL) -> Bool)?) -> [String: Any] {
         switch request {
         case .listBrowsers:
-            return AgentPaneReply.success(["browsers": choices.list(from: browsers)])
+            return AgentPaneReply.success(choices.reply(from: browsers))
         case .inspectPullRequest(let url, let cached):
             return respondToPullRequest(url, cached: cached)
         case .openIn(let url, let browserId):
