@@ -64,6 +64,14 @@ pub const SLOW_OPEN: Duration = Duration::from_secs(1);
 /// Failed checks in a row (45 s) before the next check has the daemon cut its kept circuit to the
 /// owner and dial a new one: a circuit whose far end vanished unclosed left every ping unanswered.
 pub const REDIAL_AFTER_MISSES: u32 = 3;
+/// How long `acpmux machine broker-forward` may go without one good check of any owner before it
+/// exits for its launcher (a KeepAlive agent, or the next call that starts one) to start it
+/// again. On one lane Mac (2026-12-15/16) a forward failed every check to both owners for 28 h
+/// ("the relay closed the circuit (close 1011: circuit peer disconnected)", "no ping answer
+/// within 5 s"): its `fresh` redial asks the daemon to cut the kept circuit, and that Mac's
+/// daemon predated `fresh`, so it was never cut. Killed, the forward's restart reached the broker
+/// in 20 s. Detector: `a_forward_that_reaches_no_owner_for_the_backstop_is_due_a_restart`.
+pub const UNREACHED_EXIT: Duration = Duration::from_secs(600);
 /// How long a call's "no store for this repo" answer keeps that owner last for the repo, without
 /// a ping that lists it: a broker from before `repos_unready` says so only in its answers.
 pub const UNSERVED_HOLD: Duration = Duration::from_secs(600);
@@ -95,6 +103,10 @@ pub struct OwnerRecord {
     /// Repos a call through this owner was answered "no store" for, and when (unix seconds).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repos_unserved: BTreeMap<String, u64>,
+    /// When the last good check ended (unix seconds), so a watcher reads how long the owner has
+    /// been out of reach (`checkedAt` moves on every check, good or not).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ok_at: Option<u64>,
     /// Failed checks and opens in a row; a good check clears it.
     #[serde(skip)]
     pub misses: u32,
@@ -119,6 +131,8 @@ const RTT_BAND_MS: u64 = 25;
 pub struct Owners {
     records: Mutex<Vec<OwnerRecord>>,
     file: Option<PathBuf>,
+    /// When this forward started (unix seconds): the backstop's clock before any good check.
+    started: u64,
 }
 
 impl Owners {
@@ -144,11 +158,20 @@ impl Owners {
                     carried: 0,
                     repos_unready: old.map(|r| r.repos_unready.clone()).unwrap_or_default(),
                     repos_unserved: old.map(|r| r.repos_unserved.clone()).unwrap_or_default(),
+                    ok_at: old.and_then(|r| r.ok_at),
                     misses: 0,
                 }
             })
             .collect();
-        Self { records: Mutex::new(records), file }
+        Self { records: Mutex::new(records), file, started: now_s() }
+    }
+
+    /// How long, at `now` (unix seconds), since any owner last answered a check, counted from
+    /// this forward's start when none has since (a saved `okAt` from an earlier run counts only
+    /// past the start, so a restart gets its own [`UNREACHED_EXIT`]).
+    pub fn unreached_for(&self, now: u64) -> Duration {
+        let last_ok = self.lock().iter().filter_map(|r| r.ok_at).max().unwrap_or(0);
+        Duration::from_secs(now.saturating_sub(last_ok.max(self.started)))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<OwnerRecord>> {
@@ -203,6 +226,7 @@ impl Owners {
             Ok(rtt) => {
                 r.healthy = Some(true);
                 r.rtt_ms = Some(u64::try_from(rtt.as_millis()).unwrap_or(u64::MAX));
+                r.ok_at = r.checked_at;
                 r.error = None;
                 r.misses = 0;
             }
@@ -316,6 +340,7 @@ pub async fn run(owners: Vec<String>, socket: PathBuf) -> Result<()> {
         owners.order().join(", then ")
     );
     let daemon = crate::config::socket_path();
+    tokio::spawn(backstop(owners.clone(), socket.clone(), socket_id(&socket)));
     let watch = crate::exe_handover::ExeWatch::current();
     let listener = serve_watching(listener, owners.clone(), daemon.clone(), watch.as_ref()).await?;
     let (Some(watch), Ok(handed)) = (watch, listener.into_std()) else {
@@ -328,6 +353,47 @@ pub async fn run(owners: Vec<String>, socket: PathBuf) -> Result<()> {
     eprintln!("broker-forward: the new build did not start ({why}); serving on");
     let listener = UnixListener::from_std(handed).context("the listener kept")?;
     serve(listener, owners, daemon).await
+}
+
+/// Why this forward should end now: no owner answered a check for [`UNREACHED_EXIT`] (its
+/// launcher starts a fresh one, which is what healed a 28 h outage on a lane Mac), or another
+/// forward took its socket path (`mine` is the socket file this one bound). A forward behind an
+/// unlinked socket reaches no client and only pings the owners: on one lane Mac three such
+/// forwards lived 3.5 days beside the one that held the path, each pinging its owner every 15 s.
+/// Detector: `a_forward_whose_socket_was_taken_is_due_an_exit`.
+pub(crate) fn backstop_verdict(
+    owners: &Owners,
+    socket: &Path,
+    mine: Option<(u64, u64)>,
+    now: u64,
+) -> Option<String> {
+    let unreached = owners.unreached_for(now);
+    if unreached >= UNREACHED_EXIT {
+        return Some(format!(
+            "no owner answered a check in {} s; exiting so the launcher starts a fresh forward",
+            unreached.as_secs()
+        ));
+    }
+    if mine.is_some() && socket_id(socket) != mine {
+        return Some(format!(
+            "{} is no longer this forward's socket (another took the path); exiting",
+            socket.display()
+        ));
+    }
+    None
+}
+
+/// [`backstop_verdict`] every [`HEALTH_EVERY`]; ends the process on one (the CLI forward only:
+/// the daemon-held forward and the fallback never run this).
+async fn backstop(owners: Arc<Owners>, socket: PathBuf, mine: Option<(u64, u64)>) {
+    loop {
+        tokio::time::sleep(HEALTH_EVERY).await;
+        if let Some(why) = backstop_verdict(&owners, &socket, mine, now_s()) {
+            owners.save();
+            eprintln!("broker-forward: {why}");
+            std::process::exit(75);
+        }
+    }
 }
 
 /// How long a replaced forward waits for its calls in flight before it hands the socket over;
@@ -583,167 +649,14 @@ fn bind(socket: &Path) -> Result<UnixListener> {
     UnixListener::bind(socket).with_context(|| format!("listen at {}", socket.display()))
 }
 
-// Broker fallback: a lane machine whose carrier answers but whose inbound ssh does not has no
-// way left for the broker's `ssh -R` forward, and every client there dials
-// `~/.cache/lane-gh/broker.sock`. The daemon watches that socket and, once it has had no listener
-// for two reads in a row, serves it itself over the carrier the machine dials out on, the same
-// way the held forward does. It never takes a socket that accepts, flips no route default
-// (`ssh -R` stays first: its prepare step's `rm -f` of the socket makes the daemon yield), and
-// gates nothing on the progress ping: a dead socket is worse than an unchecked one (a ping can
-// time out while calls through the same socket answer in about 0.2 s).
-
-/// How often the fallback reads the broker socket.
-pub const FALLBACK_EVERY: Duration = Duration::from_secs(30);
-/// Reads in a row with no listener before the fallback takes the socket.
-pub const FALLBACK_DEAD_READS: u32 = 2;
-/// How often a served socket's path is read for the `ssh -R` forward taking it back.
-pub const FALLBACK_YIELD_EVERY: Duration = Duration::from_secs(2);
-
-/// `~/.cache/lane-gh/broker.sock`, the `ssh -R` socket every broker client on a lane machine dials.
-pub fn broker_socket_path() -> PathBuf {
-    held_socket_path().with_file_name("broker.sock")
-}
-
-/// What one read of a broker socket found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SocketRead {
-    /// Something accepts there: never touched.
-    Listening,
-    /// No file, or a socket no one listens on (ENOENT, ECONNREFUSED).
-    Dead,
-    /// Anything else (not a socket, no permission): left alone, and the count starts over.
-    Other,
-}
-
-pub fn read_socket(socket: &Path) -> SocketRead {
-    use std::os::unix::fs::FileTypeExt;
-    match std::fs::symlink_metadata(socket) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SocketRead::Dead,
-        Err(_) => SocketRead::Other,
-        Ok(meta) if !meta.file_type().is_socket() => SocketRead::Other,
-        // bounded: this local AF_UNIX probe only checks whether the broker forward accepts.
-        Ok(_) => match std::os::unix::net::UnixStream::connect(socket) {
-            Ok(_) => SocketRead::Listening,
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => SocketRead::Dead,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => SocketRead::Dead,
-            Err(_) => SocketRead::Other,
-        },
-    }
-}
+#[path = "host_broker_forward_fallback.rs"]
+mod broker_fallback;
+pub use broker_fallback::*;
 
 /// The socket file's identity (device, inode), so a rebind by another process reads as gone.
 fn socket_id(socket: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     std::fs::symlink_metadata(socket).ok().map(|m| (m.dev(), m.ino()))
-}
-
-/// Whether this machine is a lane-gh broker client (`lane-vm-bootstrap` made
-/// `~/.cache/lane-gh/`): a person's Mac or a Cloud machine never runs the fallback.
-pub fn is_broker_client(socket: &Path) -> bool {
-    socket.parent().is_some_and(Path::is_dir)
-}
-
-/// The fallback's owners: `laneGhCarrier` when set, else what `advertised` returns (the peers
-/// whose Register ticket names the `lane-gh-broker` service, freshest link first).
-pub fn fallback_owners(
-    configured: Option<&[String]>,
-    advertised: &dyn Fn() -> Vec<String>,
-) -> Vec<String> {
-    match configured {
-        Some(owners) if !owners.is_empty() => owners.to_vec(),
-        _ => advertised(),
-    }
-}
-
-/// Watch `socket` and serve it over the carrier while no one else does (module note above),
-/// until `scope` ends. `owners` is read each time the socket is taken.
-pub async fn fallback(
-    socket: PathBuf,
-    owners: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
-    daemon: PathBuf,
-    records: Option<PathBuf>,
-    every: Duration,
-    yield_every: Duration,
-) {
-    let mut dead = 0u32;
-    loop {
-        match read_socket(&socket) {
-            SocketRead::Dead => dead += 1,
-            SocketRead::Listening | SocketRead::Other => dead = 0,
-        }
-        if dead >= FALLBACK_DEAD_READS {
-            let names = owners();
-            if names.is_empty() {
-                tracing::debug!(
-                    "lane-gh fallback: {} is dead and no owner is known",
-                    socket.display()
-                );
-            } else if let Err(e) =
-                serve_until_yield(&socket, &names, &daemon, records.clone(), yield_every).await
-            {
-                tracing::warn!("lane-gh fallback: {e:#}");
-            } else {
-                dead = 0;
-            }
-        }
-        tokio::time::sleep(every).await;
-    }
-}
-
-/// Bind `socket` and carry its connections to `owners` until the path no longer names the
-/// socket bound here (the `ssh -R` forward's `rm -f` and rebind).
-async fn serve_until_yield(
-    socket: &Path,
-    owners: &[String],
-    daemon: &Path,
-    records: Option<PathBuf>,
-    yield_every: Duration,
-) -> Result<()> {
-    let listener = bind(socket)?;
-    let ours = socket_id(socket).context("read the socket just bound")?;
-    let owners = Arc::new(Owners::new(owners, records));
-    tracing::info!(
-        "lane-gh fallback: {} had no listener; serving it over the carrier to {}",
-        socket.display(),
-        owners.order().join(", then ")
-    );
-    let gone = async {
-        loop {
-            tokio::time::sleep(yield_every).await;
-            if socket_id(socket) != Some(ours) {
-                return;
-            }
-        }
-    };
-    tokio::select! {
-        r = serve(listener, owners, daemon.to_path_buf()) => r?,
-        () = gone => {}
-    }
-    tracing::info!("lane-gh fallback: {} was taken back; watching it again", socket.display());
-    Ok(())
-}
-
-/// Start the fallback on a lane-gh broker client, once per daemon, unless `laneGhFallback` is
-/// `false`. False when it does not run.
-pub fn start_fallback(
-    scope: &cmux_scope::Scope,
-    enabled: Option<bool>,
-    owners: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
-) -> bool {
-    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    let socket = broker_socket_path();
-    if enabled == Some(false) || !is_broker_client(&socket) {
-        return false;
-    }
-    if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return false;
-    }
-    let daemon = crate::config::socket_path();
-    let records = Some(records_file(&socket));
-    scope.spawn_until_cancelled("lane-gh broker fallback", async move {
-        fallback(socket, owners, daemon, records, FALLBACK_EVERY, FALLBACK_YIELD_EVERY).await;
-    });
-    true
 }
 
 /// The most of a connection's first bytes sent as a pipe's `early` bytes
