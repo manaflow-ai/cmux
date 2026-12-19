@@ -171,24 +171,44 @@ class Resolved:
     raw_literal: bool = False  # a literal time is typed here (not through a variable)
 
 
+_JSTOK_RE = re.compile(r"^var\(--jstok\)m?s$")
+_JS_RE = re.compile(r"^var\(--js\)m?s$")
+_CMUX_MOTION_STEP_RE = re.compile(r"^--cmux-motion-([\w-]+)$")
+_CMUX_PERIOD_RE = re.compile(r"^--cmux-[\w-]*period$")
+_CALC_PARTS_RE = re.compile(r"var\([^()]*(?:\([^()]*\)[^()]*)*\)|-?\d*\.?\d+(?:ms|s)?|[*/+-]")
+
+
 class WebDefs:
     """Every custom property definition across the scanned pages: name -> values."""
 
     def __init__(self, scale: dict):
         self.scale = scale
         self.defs: dict[str, list[str]] = {}
+        self._cache: dict[str, Resolved] = {}
 
     def add(self, name: str, value: str) -> None:
         self.defs.setdefault(name, []).append(value.strip())
+        if self._cache:
+            self._cache.clear()
 
     def resolve(self, token: str, seen: frozenset = frozenset()) -> Resolved:
         token = token.strip()
+        if not seen:
+            cached = self._cache.get(token)
+            if cached is not None:
+                return cached
+        res = self._resolve_uncached(token, seen)
+        if not seen:
+            self._cache[token] = res
+        return res
+
+    def _resolve_uncached(self, token: str, seen: frozenset) -> Resolved:
         ms = literal_ms(token)
         if ms is not None:
             return Resolved(False, ms, raw_literal=True)
-        if token in ("var(--jstok)",) or re.match(r"^var\(--jstok\)m?s$", token):
+        if token in ("var(--jstok)",) or _JSTOK_RE.match(token):
             return Resolved(True, None, "script token")
-        if token == "var(--js)" or re.match(r"^var\(--js\)m?s$", token):
+        if token == "var(--js)" or _JS_RE.match(token):
             return Resolved(False, None)
         if token.startswith("calc("):
             return self.resolve_calc(token, seen)
@@ -196,10 +216,10 @@ class WebDefs:
         if not m:
             return Resolved(False, None)
         name, fallback = m.group(1), (m.group(2) or "").strip() or None
-        step = re.match(r"^--cmux-motion-([\w-]+)$", name)
+        step = _CMUX_MOTION_STEP_RE.match(name)
         if step:
             return Resolved(True, self.scale["steps"].get(step.group(1)), name)
-        if re.match(r"^--cmux-[\w-]*period$", name):
+        if _CMUX_PERIOD_RE.match(name):
             return Resolved(True, self.scale["spinner"] if "spinner" in name else literal_ms(fallback or ""), name)
         if name.startswith("--cmux-") and name in self.defs and name not in seen:
             inner = [self.resolve(value, seen | {name}) for value in self.defs[name]]
@@ -220,7 +240,7 @@ class WebDefs:
 
     def resolve_calc(self, token: str, seen: frozenset) -> Resolved:
         body = token[5:-1]
-        parts = re.findall(r"var\([^()]*(?:\([^()]*\)[^()]*)*\)|-?\d*\.?\d+(?:ms|s)?|[*/+-]", body)
+        parts = _CALC_PARTS_RE.findall(body)
         tokened, raw_literal, values, ops = True, False, [], []
         for part in parts:
             if part in "*/+-" and len(part) == 1:
@@ -275,52 +295,83 @@ def _line_index(text: str):
     return lambda offset: bisect.bisect_right(starts, offset)
 
 
+_AS_CONST_RE = re.compile(r"\s+as\s+const\b|\s+satisfies\s+\w+")
+_NUM_LIT_RE = re.compile(r"\d[\d_]*(?:\.\d+)?")
+_TERNARY_RE = re.compile(r"[^?]+\?\s*([^:]+):\s*(.+)")
+_IDENT_FULL_RE = re.compile(r"[A-Za-z_]\w*")
+_WS_RE = re.compile(r"\s+")
+_ALL_SCRIPT_CONST_RE = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_]\w*)\s*(?::\s*\w+\s*)?=\s*([^;\n]+)")
+_ANIMATE_CALL_RE = re.compile(r"\.animate\??\.?\(")
+_DUR_PROP_RE = re.compile(r"\bduration\s*:\s*([^,}\n]+)")
+_POS_DUR_RE = re.compile(r",\s*(\d[\d_]*)\s*$")
+_ITER_INF_RE = re.compile(r"iterations\s*:\s*Infinity")
+_DECL_SCRIPT_NEEDLES = ("transition", "animation", "Transition", "--")
+_DECL_CSS_NEEDLES = ("transition", "animation", "--")
+
+
 def script_number(expr: str, consts: dict[str, str], depth: int = 0) -> tuple[bool, list[float]]:
     """(tokened, literal values) of a script expression: a number, a same-file constant, a MOTION_* read."""
     expr = expr.strip().rstrip(",")
-    expr = re.sub(r"\s+as\s+const\b|\s+satisfies\s+\w+", "", expr)
+    if "as" in expr or "satisfies" in expr:
+        expr = _AS_CONST_RE.sub("", expr)
     if TOKEN_EXPR.search(expr):
         return True, []
-    if re.fullmatch(r"\d[\d_]*(?:\.\d+)?", expr):
+    if _NUM_LIT_RE.fullmatch(expr):
         return False, [float(expr.replace("_", ""))]
-    ternary = re.fullmatch(r"[^?]+\?\s*([^:]+):\s*(.+)", expr)
+    ternary = _TERNARY_RE.fullmatch(expr)
     if ternary and depth < 4:
         a = script_number(ternary.group(1), consts, depth + 1)
         b = script_number(ternary.group(2), consts, depth + 1)
         return a[0] and b[0] if (a[1] or b[1]) else a[0] or b[0], a[1] + b[1]
-    if re.fullmatch(r"[A-Za-z_]\w*", expr) and expr in consts and depth < 4:
+    if _IDENT_FULL_RE.fullmatch(expr) and expr in consts and depth < 4:
         return script_number(consts[expr], consts, depth + 1)
     return False, []
 
 
-def scan_web_file(surface: str, rel: str, text: str, defs: WebDefs, out: list[Site]) -> None:
+def scan_web_file(surface: str, rel: str, text: str, defs: WebDefs, out: list[Site],
+                  pre_body: str | None = None) -> None:
     script = rel.endswith((".ts", ".tsx"))
-    body = blank_comments(text, script)
-    if script:
+    body = pre_body if pre_body is not None else blank_comments(text, script)
+    has_decl = any(k in body for k in (_DECL_SCRIPT_NEEDLES if script else _DECL_CSS_NEEDLES))
+    has_tw = "duration-" in body
+    has_ms = script and "_MS" in body
+    has_anim = script and ".animate" in body
+    if not (has_decl or has_tw or has_ms or has_anim):
+        return
+    if script and "${" in body:
         body = substitute_js(body)
-    line_of = _line_index(body)
-    lines = text.split("\n")
+    line_of = None
+    lines: list[str] | None = None
     token_file = rel.startswith(WEB_MOTION_TOKEN_FILES)
 
+    def get_line(offset: int) -> int:
+        nonlocal line_of
+        if line_of is None:
+            line_of = _line_index(body)
+        return line_of(offset)
+
     def allowed(line: int) -> bool:
+        nonlocal lines
+        if lines is None:
+            lines = text.split("\n")
         here = lines[line - 1] if 0 < line <= len(lines) else ""
         above = lines[line - 2] if line > 1 else ""
         return bool(ALLOW.search(here) or (ALLOW.search(above) and above.strip().startswith(("/*", "//", "*"))))
 
     def add(line: int, snippet: str, res: Resolved, loop: bool, kind: str = "site") -> None:
-        snippet = re.sub(r"\s+", " ", snippet.strip())[:160]
+        snippet = _WS_RE.sub(" ", snippet.strip())[:160]
         loop = loop or bool(res.token and INTENT_NAME.search(res.token)) or bool(INTENT_NAME.search(snippet))
         out.append(Site(surface, rel, line, snippet, res.tokened, res.ms, loop, allowed(line), res.token, kind,
                         res.raw_literal))
 
     pattern = DECLARATION_SCRIPT if script else DECLARATION_CSS
-    for m in pattern.finditer(body):
+    for m in (pattern.finditer(body) if has_decl else ()):
         value = m.group(2).strip()
         if script and value[:1] in "\"'`" and value.endswith(")"):
             value = value[:-1].strip()  # setProperty("transition", "opacity 120ms")
         prop, value = m.group(1), value.strip().strip("\"'`").strip()
         prop = CAMEL.get(prop, prop)
-        line = line_of(m.start())
+        line = get_line(m.start())
         if prop.startswith("--"):
             if not value or WAIT_NAME.search(prop):
                 continue
@@ -353,59 +404,59 @@ def scan_web_file(surface: str, rel: str, text: str, defs: WebDefs, out: list[Si
             if not loop and m.group(1).startswith("animation") and res.token and LOOP_NAME.search(res.token):
                 loop = True
             add(line, f"{prop}: {item}", res, loop)
-    for m in TAILWIND.finditer(body):
-        raw = m.group(1)
-        token = raw[1:-1] if raw.startswith("[") else f"var({raw[1:-1]})" if raw.startswith("(") else f"{raw}ms"
-        res = defs.resolve(token)
-        if res.ms is not None and res.ms < 1:
-            continue
-        add(line_of(m.start()), m.group(0), res, False)
-    if not script:
-        return
-    consts = {m.group(1): m.group(2) for m in SCRIPT_CONST.finditer(body)}
-    for m in re.finditer(r"\b(?:const|let|var)\s+([A-Za-z_]\w*)\s*(?::\s*\w+\s*)?=\s*([^;\n]+)", body):
-        consts.setdefault(m.group(1), m.group(2))
-    for m in SCRIPT_CONST.finditer(body):
-        name = m.group(1)
-        if not MOTION_CONST.search(name) or WAIT_NAME.search(name):
-            continue
-        tokened, values = script_number(m.group(2), consts)
-        if not tokened and not values:
-            continue
-        ms = max(values) if values else None
-        if ms is not None and ms < 1:
-            continue
-        add(line_of(m.start()), m.group(0), Resolved(tokened or token_file, ms, name if tokened else None, bool(values)),
-            False, "def")
-    for m in re.finditer(r"\.animate\??\.?\(", body):
-        window = body[m.end():m.end() + 900]
-        depth, end = 1, len(window)
-        for i, ch in enumerate(window):
-            if ch in "([{":
-                depth += 1
-            elif ch in ")]}":
-                depth -= 1
-                if depth == 0:
-                    end = i
-                    break
-        call = window[:end]
-        dur = re.search(r"\bduration\s*:\s*([^,}\n]+)", call)
-        if dur is None:
-            positional = re.search(r",\s*(\d[\d_]*)\s*$", call)
-            if not positional:
+    if has_tw:
+        for m in TAILWIND.finditer(body):
+            raw = m.group(1)
+            token = raw[1:-1] if raw.startswith("[") else f"var({raw[1:-1]})" if raw.startswith("(") else f"{raw}ms"
+            res = defs.resolve(token)
+            if res.ms is not None and res.ms < 1:
                 continue
-            expr = positional.group(1)
-        else:
-            expr = dur.group(1)
-        tokened, values = script_number(expr, consts)
-        if not tokened and not values and re.fullmatch(r"\s*[A-Za-z_][\w.]*\s*", expr):
-            # A parameter or computed value: dynamic.
-            pass
-        ms = max(values) if values else None
-        if ms is not None and ms < 1:
-            continue
-        loop = bool(re.search(r"iterations\s*:\s*Infinity", call))
-        add(line_of(m.start()), "animate(" + call.replace("\n", " ")[:120], Resolved(tokened, ms, None, bool(values)), loop)
+            add(get_line(m.start()), m.group(0), res, False)
+    if not (has_ms or has_anim):
+        return
+    consts = {m.group(1): m.group(2) for m in SCRIPT_CONST.finditer(body)} if has_ms else {}
+    for m in _ALL_SCRIPT_CONST_RE.finditer(body):
+        consts.setdefault(m.group(1), m.group(2))
+    if has_ms:
+        for m in SCRIPT_CONST.finditer(body):
+            name = m.group(1)
+            if not MOTION_CONST.search(name) or WAIT_NAME.search(name):
+                continue
+            tokened, values = script_number(m.group(2), consts)
+            if not tokened and not values:
+                continue
+            ms = max(values) if values else None
+            if ms is not None and ms < 1:
+                continue
+            add(get_line(m.start()), m.group(0), Resolved(tokened or token_file, ms, name if tokened else None, bool(values)),
+                False, "def")
+    if has_anim:
+        for m in _ANIMATE_CALL_RE.finditer(body):
+            window = body[m.end():m.end() + 900]
+            depth, end = 1, len(window)
+            for i, ch in enumerate(window):
+                if ch in "([{":
+                    depth += 1
+                elif ch in ")]}":
+                    depth -= 1
+                    if depth == 0:
+                        end = i
+                        break
+            call = window[:end]
+            dur = _DUR_PROP_RE.search(call)
+            if dur is None:
+                positional = _POS_DUR_RE.search(call)
+                if not positional:
+                    continue
+                expr = positional.group(1)
+            else:
+                expr = dur.group(1)
+            tokened, values = script_number(expr, consts)
+            ms = max(values) if values else None
+            if ms is not None and ms < 1:
+                continue
+            loop = bool(_ITER_INF_RE.search(call))
+            add(get_line(m.start()), "animate(" + call.replace("\n", " ")[:120], Resolved(tokened, ms, None, bool(values)), loop)
 
 
 def web_files(root: Path, trees: tuple[str, ...]) -> list[str]:
@@ -427,23 +478,29 @@ def web_files(root: Path, trees: tuple[str, ...]) -> list[str]:
     return sorted(files)
 
 
+_WEB_VAR_DEF = re.compile(r"(?<![\w-])(--[\w-]+)\s*:\s*([^;{}\n]*)")
+
+
 def scan_web(root: Path, scale: dict) -> list[Site]:
     defs = WebDefs(scale)
-    texts: dict[str, tuple[str, str]] = {}
+    texts: dict[str, tuple[str, str, str]] = {}
+    root_str = str(root)
     for surface, trees in WEB_TREES.items():
         for rel in web_files(root, trees):
             try:
-                text = (root / rel).read_text(encoding="utf-8")
+                with open(os.path.join(root_str, rel), encoding="utf-8") as handle:
+                    text = handle.read()
             except (UnicodeDecodeError, OSError):
                 continue
-            texts[rel] = (surface, text)
             script = rel.endswith((".ts", ".tsx"))
             body = blank_comments(text, script)
-            for m in re.finditer(r"(?<![\w-])(--[\w-]+)\s*:\s*([^;{}\n]*)", body):
-                defs.add(m.group(1), m.group(2).strip().strip("\"'`"))
+            texts[rel] = (surface, text, body)
+            if "--" in body:
+                for m in _WEB_VAR_DEF.finditer(body):
+                    defs.add(m.group(1), m.group(2).strip().strip("\"'`"))
     sites: list[Site] = []
-    for rel, (surface, text) in texts.items():
-        scan_web_file(surface, rel, text, defs, sites)
+    for rel, (surface, text, body) in texts.items():
+        scan_web_file(surface, rel, text, defs, sites, pre_body=body)
     return sites
 
 
@@ -463,6 +520,7 @@ RAW_NATIVE = re.compile(
     r"\.(transition|contentTransition|symbolEffect|matchedGeometryEffect)\(|\b(phaseAnimator|keyframeAnimator)\b|"
     r"\.animator\(\)")
 NATIVE_PREFILTER = re.compile(r"nimat|[Mm]otion|[Gg]ate\.|ransition|Effect|CA[A-Z]")
+NATIVE_PREFILTER_B = re.compile(rb"nimat|[Mm]otion|[Gg]ate\.|ransition|Effect|CA[A-Z]")
 NATIVE_ALLOW = re.compile(r"//\s*motion(:\s*allow|-allow:)\s*\S")
 NATIVE_LITERAL = re.compile(r"(?<![\w.])(\d*\.\d+|\d+)\b")
 
@@ -484,15 +542,21 @@ def scan_native(root: Path) -> list[Site]:
     sites: list[Site] = []
     if not base.exists():
         return sites
-    for directory, _, names in os.walk(base):
+    root_str = str(root)
+    prefix_len = len(root_str.rstrip(os.sep)) + 1
+    for directory, _, names in os.walk(str(base)):
         for name in names:
             if not name.endswith(".swift"):
                 continue
-            path = Path(directory) / name
-            rel = path.relative_to(root).as_posix()
+            full = os.path.join(directory, name)
+            rel = full[prefix_len:].replace(os.sep, "/")
             if rel.startswith(NATIVE_TOKEN_DIRS):
                 continue
-            lines = path.read_text(encoding="utf-8").splitlines()
+            with open(full, "rb") as handle:
+                raw = handle.read()
+            if NATIVE_PREFILTER_B.search(raw) is None:
+                continue
+            lines = raw.decode("utf-8").splitlines()
             for index, line in enumerate(lines):
                 stripped = line.strip()
                 if stripped.startswith(("//", "*", "///")):
@@ -706,16 +770,29 @@ SWIFT_COLOUR = re.compile(
     r"|(?<![\w.])\.init\(\s*(?:srgb|calibrated|device)?[Rr]ed:\s*[\d.]")
 
 
+_CSS_VAR_DECL_RE = re.compile(r"(?<![\w-])--[\w-]+\s*:\s*([^;{}]*)")
+_VAR_CALL_RE = re.compile(r"var\([^()]*(?:\([^()]*\)[^()]*)*\)")
+_WEB_COLOUR_NEEDLES_B = (b"#", b"rgb(", b"rgba(", b"hsl(", b"hsla(", b"hwb(", b"oklch(", b"oklab(", b"lab(", b"lch(")
+_WEB_COLOUR_NEEDLES = ("#", "rgb(", "rgba(", "hsl(", "hsla(", "hwb(", "oklch(", "oklab(", "lab(", "lch(")
+
+
 def colour_files(root: Path) -> list[str]:
     files = []
+    root_str = str(root)
+    prefix_len = len(root_str.rstrip(os.sep)) + 1
     for tree in COLOUR_TREES:
-        for directory, dirs, names in os.walk(root / tree):
+        base = os.path.join(root_str, tree)
+        if not os.path.isdir(base):
+            continue
+        for directory, dirs, names in os.walk(base):
             dirs[:] = [d for d in dirs if d not in WEB_SKIP_DIRS]
             for name in names:
                 if not name.endswith((".swift", ".css", ".ts", ".tsx")) or WEB_SKIP_FILE.search(name):
                     continue
-                rel = (Path(directory) / name).relative_to(root).as_posix()
-                if rel.startswith(COLOUR_TOKEN_PATHS) or COLOUR_TOKEN_NAME.search(name):
+                if COLOUR_TOKEN_NAME.search(name):
+                    continue
+                rel = os.path.join(directory, name)[prefix_len:].replace(os.sep, "/")
+                if rel.startswith(COLOUR_TOKEN_PATHS):
                     continue
                 files.append(rel)
     return sorted(files)
@@ -723,25 +800,46 @@ def colour_files(root: Path) -> list[str]:
 
 def raw_colours(root: Path = REPO) -> dict[str, list[tuple[int, str]]]:
     out: dict[str, list[tuple[int, str]]] = {}
+    root_str = str(root)
     for rel in colour_files(root):
-        text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        with open(os.path.join(root_str, rel), "rb") as handle:
+            raw = handle.read()
         swift = rel.endswith(".swift")
-        body = blank_comments(text, not rel.endswith(".css")) if not swift else "\n".join(
+        if swift:
+            if b"Color" not in raw and not (b".init(" in raw and (b"red:" in raw or b"Red:" in raw)):
+                continue
+        elif rel.endswith(".css"):
+            if b"--" not in raw or not any(tok in raw for tok in _WEB_COLOUR_NEEDLES_B):
+                continue
+        else:
+            if not any(tok in raw for tok in _WEB_COLOUR_NEEDLES_B):
+                continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        is_css = rel.endswith(".css")
+        body = blank_comments(text, not is_css) if not swift else "\n".join(
             "" if l.strip().startswith(("//", "*")) else swift_code(l) for l in text.splitlines())
         hits = []
         text_lines = text.splitlines()
         for index, line in enumerate(body.split("\n")):
             if swift:
+                if "Color" not in line and ".init(" not in line:
+                    continue
                 found = SWIFT_COLOUR.findall(line)
-            elif rel.endswith(".css"):
+            elif is_css:
                 # A stylesheet's declarations are check-design-tokens.ts's; a page-local palette
                 # (`--x: #fff` outside the token files) is this ratchet's.
+                if "--" not in line or not any(tok in line for tok in _WEB_COLOUR_NEEDLES):
+                    continue
                 found = []
-                for m in re.finditer(r"(?<![\w-])--[\w-]+\s*:\s*([^;{}]*)", line):
-                    value = re.sub(r"var\([^()]*(?:\([^()]*\)[^()]*)*\)", " ", m.group(1))
+                for m in _CSS_VAR_DECL_RE.finditer(line):
+                    value = _VAR_CALL_RE.sub(" ", m.group(1))
                     found += HEX.findall(value) + FUNC_COLOUR.findall(value)
             else:
                 # A script: colours inside string literals or CSS templates.
+                if not any(tok in line for tok in _WEB_COLOUR_NEEDLES):
+                    continue
                 found = HEX.findall(line) + FUNC_COLOUR.findall(line)
                 found = [f for f in found if re.search(r"[\"'`][^\"'`]*" + re.escape(f), line)]
             if found and colour_allowed(text_lines, index):

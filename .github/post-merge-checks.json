@@ -475,10 +475,6 @@
     "publish-extension-examples.yml": {
       "kind": "publish",
       "why": "publishes the built example extensions to the extension-examples branch so their folder links install"
-    },
-    "one-time-apns-sync.yml": {
-      "kind": "publish",
-      "why": "a one-time operator dispatch synchronizes the production APNs provider credential into the mobile Worker; its registration push skips"
     }
   }
 }

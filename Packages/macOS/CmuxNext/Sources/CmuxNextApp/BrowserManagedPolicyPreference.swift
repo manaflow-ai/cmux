@@ -19,6 +19,9 @@ enum BrowserManagedPolicyPreference {
             guard let settings else { return }
             for await policy in ObservationStream({ settings.managedPolicy }) {
                 guard let webKit else { return }
+                let blockAllDownloads = ChromeBrowserPolicy.downloadRestrictions(policy) == .all
+                webKit.siteSettings.managedBlockAllDownloads = blockAllDownloads
+                cef.stores.siteSettings.managedBlockAllDownloads = blockAllDownloads
                 let filter = BrowserURLFilter(managedPolicy: policy)
                 if webKit.urlFilter != filter { webKit.urlFilter = filter }
             }

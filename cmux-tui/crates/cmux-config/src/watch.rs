@@ -40,10 +40,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
+#[cfg(feature = "full")]
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+#[cfg(feature = "full")]
 use crate::owner::ConfigStore;
+#[cfg(feature = "full")]
 use crate::store::Change;
 
 #[cfg(target_os = "linux")]
@@ -107,6 +110,7 @@ impl Watcher {
 /// each change the reload reports (only when the effective settings changed).
 /// Do not drop the returned watcher while holding `store`'s lock: the drop
 /// joins the watch thread, which may be waiting for that lock.
+#[cfg(feature = "full")]
 pub fn watch_store(
     store: Arc<Mutex<ConfigStore>>,
     mut on_change: impl FnMut(Change) + Send + 'static,

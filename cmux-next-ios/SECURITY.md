@@ -1425,7 +1425,7 @@ actions send the lines below:
 
 | Phone action | Line it sends | Rule 2 notes |
 | --- | --- | --- |
-| New Agent Chat, New Agent Chat With… | acpmux `_acpmux/harnesses`, `_acpmux/models` (reads), `session/new` (harness, mode, policy and folder, as the Mac's New Tab sends them), `session/set_model` on the phone's own new session; daemon `new-conversation-tab` (host set by hostd) | The catalog read is the one the handoff sheet already made. A Claude chat the Mac started takes the owner's own paired phone's prompts, stops, answers, model and mode, as the Mac's do (acpmux D13: a live `phone` credential, which the Mac app issues for each phone it paired; removing the phone revokes it). With Full access on (the default) the phone has the Mac app's rights in it; with it off, the user's own Claude permission rules run in a turn it sends and acpmux's Web rules hold it (Leo, 2026-11-14: "chat writable in both directions"). Any other client is refused with `remote.local_claude_session` and `action: new_chat`. |
+| New Agent Chat | acpmux `_acpmux/harnesses`, `_acpmux/models` (reads), `session/new` (harness, mode, policy and folder, as the Mac's New Tab sends them), `session/set_model` on the phone's own new session; daemon `new-conversation-tab` (host set by hostd) | The catalog read is the one the handoff sheet already made. A Claude chat the Mac started takes the owner's own paired phone's prompts, stops, answers, model and mode, as the Mac's do (acpmux D13: a live `phone` credential, which the Mac app issues for each phone it paired; removing the phone revokes it). With Full access on (the default) the phone has the Mac app's rights in it; with it off, the user's own Claude permission rules run in a turn it sends and acpmux's Web rules hold it (Leo, 2026-11-14: "chat writable in both directions"). Any other client is refused with `remote.local_claude_session` and `action: new_chat`. |
 | Rename Tab… | `rename-surface {surface, name}` | The person's own tab; the name is text the daemon shows. |
 | Duplicate Tab | `new-tab {pane}` (folder chosen by hostd, `with_pane_folder`), `new-browser-tab {url, pane}` | Same as New Terminal and New Browser Tab. Agent chats have no duplicate. |
 | Drag to reorder tabs | `move-tab {surface, pane, index}` | Position only, within the person's workspaces. |
@@ -1465,6 +1465,30 @@ another to the daemon. A refusal is a v2 failure response
   {pinned: true}`). A Mac whose sidebar has pinned tiles turns a flagged
   workspace into its tile and clears the flag
   (`SidebarLayoutService.migrateLegacyPins`).
+
+## Workspace archive (`feat-cmux-next-ios-archive-pin`)
+
+The phone follows the Mac's archived workspaces and members pinned inside their group, and offers the Mac's
+Archive Workspace / Unarchive Workspace. It reads both marks from the sidebar document it already reads
+(`sidebar.get`, each item's `extra.archived` and `extra.pinned`), and sends the line the Mac's own row menu sends
+(`SidebarDocStore.setArchived`): `sidebar.apply {ops: [{op: "archive" | "unarchive", items: [item]}]}`.
+
+hostd forwards a phone's `sidebar.apply` only with exactly one op, `archive` or `unarchive`, of exactly one
+workspace item (`itm_w_<session>_ws_…`), with no other field and with its idempotency key
+(`machine_policy::archive_item`). Like `sidebar.pin`, the item is checked against the Mac's live workspaces of
+this session first (`Ownership::DocumentWorkspaceItem`). Every other reducer op (`move`, `item.remove`,
+`machine.forget`, a reset, a group or section) stays refused. Pin on a grouped workspace is the existing
+`sidebar.pin`: the Mac's reducer pins a group member inside its group.
+
+| Rule 2 question | Answer |
+| --- | --- |
+| Executes commands or opens content on local objects? | No. Archive only marks the item and moves it to the end of its own list; the workspace stays open on the Mac. |
+| Mutates or destroys objects the session does not own? | Only the person's own sidebar organization, one live workspace of this Mac at a time, as the Mac's row menu does. Unarchive puts it back. |
+| Reads local state the remote should not see? | Nothing new: the marks are in the `sidebar.get` reply the phone already reads. |
+| Origin | The phone's lane has origin `agent`; `sidebar.apply` is not user-only (`USER_ONLY_OPERATIONS`), and a phone's line carries no origin claim. |
+
+- Tests: `machine_policy_tests::a_phone_archives_and_unarchives_one_workspace_and_nothing_else` (Rust),
+  `SidebarDocumentMarksTests`, `WorkspaceArchiveCreatorTests` (kit).
 
 ## Workspace groups (`feat-cnx-ios-parity3`)
 

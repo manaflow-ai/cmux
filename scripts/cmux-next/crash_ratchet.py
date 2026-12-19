@@ -858,40 +858,80 @@ def objc_observer_hits(lines, index, code):
     return sum(1 for start in starts if SELECTOR_OBSERVER.match(code[start:] + " " + follow))
 
 
+_AS_OR_TRY_BANG = re.compile(r"\b(as|try)!")
+_SWIFT_FILE_NEEDLES = (
+    b"!", b"fatalError(", b"precondition", b"assumeIsolated", b"unowned",
+    b"nonisolated(unsafe)", b"@unchecked", b"NSSelectorFromString(", b'Selector("',
+    b"forKey", b"async", b"@objc", b"addObserver(",
+)
+
+
 def swift_line_hits(lines, index, module=None, dictionaries=frozenset()):
     """{kind: hits} for one Swift line (comment lines and crash-allow are the caller's)."""
     line = lines[index]
     code = swift_code(line)
-    # A force unwrap is not `as!`, `try!` (own classes) or an IUO type (`: T!`).
-    unwrap_code = SWIFT["iuo"].sub(lambda m: " " * len(m.group(0)), re.sub(r"\b(as|try)!", r"\1 ", code))
     hits = {}
-    for kind, pattern in SWIFT.items():
-        found = len(pattern.findall(unwrap_code if kind == "force_unwrap" else code))
-        if not found:
-            continue
-        if kind == "fatal_error" and UNREACHABLE_INIT.search(" ".join(lines[max(0, index - 2):index + 1])):
-            continue
-        if kind == "assume_isolated" and (MAIN_PROOF.search(line) or (index > 0 and MAIN_PROOF.search(lines[index - 1]))):
-            continue
-        hits[kind] = found
-    match = ASYNC_DEFAULT.search(code)
-    if match and not STORED_DECL.search(code[:match.start() + len(match.group(0).split(":")[0]) + 1]):
-        hits["async_closure_default_arg"] = 1
-    if objc_selector_hits(lines, index, code):
+    if "!" in code:
+        # A force unwrap is not `as!`, `try!` (own classes) or an IUO type (`: T!`).
+        unwrap_code = SWIFT["iuo"].sub(lambda m: " " * len(m.group(0)), _AS_OR_TRY_BANG.sub(r"\1 ", code))
+        found = len(SWIFT["force_unwrap"].findall(unwrap_code))
+        if found:
+            hits["force_unwrap"] = found
+        if "as!" in code:
+            found = len(SWIFT["as_bang"].findall(code))
+            if found:
+                hits["as_bang"] = found
+        found = len(SWIFT["iuo"].findall(code))
+        if found:
+            hits["iuo"] = found
+    if "fatalError(" in code:
+        found = len(SWIFT["fatal_error"].findall(code))
+        if found and not UNREACHABLE_INIT.search(" ".join(lines[max(0, index - 2):index + 1])):
+            hits["fatal_error"] = found
+    if "precondition" in code:
+        found = len(SWIFT["precondition"].findall(code))
+        if found:
+            hits["precondition"] = found
+    if "assumeIsolated" in code:
+        found = len(SWIFT["assume_isolated"].findall(code))
+        if found and not (MAIN_PROOF.search(line) or (index > 0 and MAIN_PROOF.search(lines[index - 1]))):
+            hits["assume_isolated"] = found
+    if "unowned" in code:
+        found = len(SWIFT["unowned"].findall(code))
+        if found:
+            hits["unowned"] = found
+    if "nonisolated(unsafe)" in code or "@unchecked" in code:
+        found = len(SWIFT["unchecked"].findall(code))
+        if found:
+            hits["unchecked"] = found
+    if "NSSelectorFromString(" in code or 'Selector("' in code or "forKey" in code:
+        found = len(SWIFT["dynamic_dispatch"].findall(code))
+        if found:
+            hits["dynamic_dispatch"] = found
+    if "async" in code and "=" in code and "{" in code:
+        match = ASYNC_DEFAULT.search(code)
+        if match and not STORED_DECL.search(code[:match.start() + len(match.group(0).split(":")[0]) + 1]):
+            hits["async_closure_default_arg"] = 1
+    if "@objc" in code and objc_selector_hits(lines, index, code):
         hits["objc_selector"] = 1
-    found = objc_observer_hits(lines, index, code)
-    if found:
-        hits["objc_observer"] = found
+    if "addObserver(" in code:
+        found = objc_observer_hits(lines, index, code)
+        if found:
+            hits["objc_observer"] = found
     if module in INDEX_MODULES:
-        if isinstance(dictionaries, tuple) and len(dictionaries) == 5 and isinstance(dictionaries[4], FileScopes):
-            dictionaries = dictionaries[:4] + (dictionaries[4].at(index),)
-        found = index_hits(code, dictionaries)
-        if found:
-            hits["index_subscript"] = found
-        found = int_conversion_hits(code)
-        if found:
-            hits["int_conversion"] = found
-    if module in RENDER_MODULES and not STATIC_LET.search(code):
+        has_bracket = "[" in code
+        has_int = "Int" in code and "(" in code
+        if has_bracket:
+            if isinstance(dictionaries, tuple) and len(dictionaries) == 5 and isinstance(dictionaries[4], FileScopes):
+                dictionaries = dictionaries[:4] + (dictionaries[4].at(index),)
+            found = index_hits(code, dictionaries)
+            if found:
+                hits["index_subscript"] = found
+        if has_int:
+            found = int_conversion_hits(code)
+            if found:
+                hits["int_conversion"] = found
+    if module in RENDER_MODULES and "Font" in code and not STATIC_LET.search(code):
         found = len(RENDER_FONT.findall(code))
         if found:
             hits["render_font"] = found
@@ -926,11 +966,17 @@ def parallel_map(fn, items):
     items = list(items)
     workers = _worker_count(len(items))
     if workers > 1:
+        pool = None
         try:
-            with multiprocessing.get_context("fork").Pool(workers) as pool:
-                return pool.map(fn, items, chunksize=max(1, len(items) // (workers * 8)))
+            pool = multiprocessing.get_context("fork").Pool(workers)
+            result = pool.map(fn, items, chunksize=max(8, len(items) // (workers * 4)))
+            pool.close()
+            pool.join()
+            return result
         except Exception:  # noqa: BLE001 - a pool that cannot start: the serial scan below answers, or raises the same
-            pass
+            if pool is not None:
+                pool.terminate()
+                pool.join()
     return [fn(item) for item in items]
 
 
@@ -939,20 +985,23 @@ def module_dictionaries(repo, exported):
     return {module: d for module, (d, _) in module_collections(repo, exported).items()}
 
 
-def module_collections(repo, exported):
+def module_collections(repo, exported, swift_items=None):
     """{index module: (names it declares as dictionaries and never otherwise, names it declares
     as an indexable non-dictionary anywhere)}."""
     declared = {}
-    items = []
-    for root in swift_source_roots(repo):
-        sources = os.path.join(repo, root)
-        for path in tracked_files(repo, sources, exported):
-            module = os.path.relpath(path, sources).split(os.sep)[0]
-            if module not in INDEX_MODULES or not path.endswith(".swift") or not os.path.isfile(path):
-                continue
-            if not in_scope("swift", module):
-                continue
-            items.append((module, path))
+    if swift_items is not None:
+        items = [(module, path) for path, module in swift_items if module in INDEX_MODULES]
+    else:
+        items = []
+        for root in swift_source_roots(repo):
+            sources = os.path.join(repo, root)
+            for path in tracked_files(repo, sources, exported):
+                module = os.path.relpath(path, sources).split(os.sep)[0]
+                if module not in INDEX_MODULES or not path.endswith(".swift") or not os.path.isfile(path):
+                    continue
+                if not in_scope("swift", module):
+                    continue
+                items.append((module, path))
     for module, (dicts, arrays, others) in parallel_map(_collections_of_file, items):
         entry = declared.setdefault(module, (set(), set(), set()))
         entry[0].update(dicts)
@@ -1006,8 +1055,6 @@ def scan_tree(repo, exported):
 def scan_swift(repo, scan, exported):
     """Ratchet hits per module into SCAN (counted, or waived by a crash-allow); hits of banned
     classes per file (crash-allow ignored) into its banned_files."""
-    _CONTEXT.update(repo=repo, banned=banned_kinds("swift"), banned_modules=banned_in("swift"),
-                    collections=module_collections(repo, exported))
     items = []
     for root in swift_source_roots(repo):
         sources = os.path.join(repo, root)
@@ -1019,6 +1066,8 @@ def scan_swift(repo, scan, exported):
             if not in_scope("swift", module):
                 continue
             items.append((path, module))  # the path, the Swift module
+    _CONTEXT.update(repo=repo, banned=banned_kinds("swift"), banned_modules=banned_in("swift"),
+                    collections=module_collections(repo, exported, swift_items=items))
     for events in parallel_map(_swift_file_events, items):
         replay(scan, events)
 
@@ -1036,16 +1085,60 @@ def _swift_file_events(item):
     """One Swift file's hits: ("banned", (kind, repo-relative path), hits) or ("add", waived, "swift", kind, module,
     line, hits), in the file's order."""
     path, rel = item
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    in_index = rel in INDEX_MODULES
+    in_render = rel in RENDER_MODULES
+    if not in_index and not (in_render and b"Font" in raw) and not any(n in raw for n in _SWIFT_FILE_NEEDLES):
+        return []
+    text = raw.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
     banned, banned_modules = _CONTEXT["banned"], _CONTEXT["banned_modules"]
     events = []
-    lines = open(path, encoding="utf-8", errors="replace").read().split("\n")
-    module_dicts, module_arrays = _CONTEXT["collections"].get(rel, (frozenset(), frozenset()))
-    file_dicts = file_dictionaries(lines, module_dicts, module_arrays) if rel in INDEX_MODULES else frozenset()
+    lines = text.split("\n")
+    if in_index and ("[" in text or ("Int" in text and "(" in text)):
+        module_dicts, module_arrays = _CONTEXT["collections"].get(rel, (frozenset(), frozenset()))
+        file_dicts = file_dictionaries(lines, module_dicts, module_arrays)
+    else:
+        file_dicts = frozenset()
+    has_bang = "!" in text
+    has_fatal = "fatalError(" in text
+    has_precond = "precondition" in text
+    has_assume = "assumeIsolated" in text
+    has_unowned = "unowned" in text
+    has_unchecked = "nonisolated(unsafe)" in text or "@unchecked" in text
+    has_dyn = "NSSelectorFromString(" in text or 'Selector("' in text or "forKey" in text
+    has_async = "async" in text
+    has_objc = "@objc" in text
+    has_obs = "addObserver(" in text
+    has_idx_br = in_index and "[" in text
+    has_idx_int = in_index and "Int" in text and "(" in text
+    has_font = in_render and "Font" in text
     for index, line in enumerate(lines):
-        if line.lstrip().startswith("//"):
+        if not line or line.lstrip().startswith("//"):
+            continue
+        if not (
+            (has_bang and "!" in line)
+            or (has_idx_br and "[" in line)
+            or (has_idx_int and "Int" in line and "(" in line)
+            or (has_font and "Font" in line)
+            or (has_fatal and "fatalError(" in line)
+            or (has_precond and "precondition" in line)
+            or (has_assume and "assumeIsolated" in line)
+            or (has_unowned and "unowned" in line)
+            or (has_unchecked and ("nonisolated(unsafe)" in line or "@unchecked" in line))
+            or (has_dyn and ("NSSelectorFromString(" in line or 'Selector("' in line or "forKey" in line))
+            or (has_async and "async" in line and "=" in line and "{" in line)
+            or (has_objc and "@objc" in line)
+            or (has_obs and "addObserver(" in line)
+        ):
+            continue
+        line_hits = swift_line_hits(lines, index, rel, file_dicts)
+        if not line_hits:
             continue
         is_allowed = allowed(lines, index)
-        for kind, hits in swift_line_hits(lines, index, rel, file_dicts).items():
+        for kind, hits in line_hits.items():
             if kind in banned or (kind, rel) in banned_modules:
                 events.append(("banned", (kind, os.path.relpath(path, _CONTEXT["repo"])), hits))
                 continue
@@ -1128,8 +1221,17 @@ def scan_env_writes(repo, exported):
         rel = os.path.relpath(path, repo)
         if SCOPE is not None and rel not in SCOPE["paths"]:
             continue  # counted and allowed per file: an unchanged file keeps the base's verdict
-        for line in open(path, encoding="utf-8").read().split("\n"):
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if b"setenv" not in raw and b"unsetenv" not in raw and b"putenv" not in raw and b"environ" not in raw:
+            continue
+        text = raw.decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        for line in text.split("\n"):
             if line.lstrip().startswith("//"):
+                continue
+            if "env" not in line and "environ" not in line:
                 continue
             for match in ENV_WRITE.finditer(swift_code(line)):
                 call = match.group(1) or "environ="
@@ -1154,9 +1256,13 @@ def rust_test_modules(paths):
     for path in paths:
         if not path.endswith(".rs") or not os.path.isfile(path):
             continue
-        text = open(path, encoding="utf-8", errors="replace").read()
-        if "mod " not in text:
+        with open(path, "rb") as handle:
+            raw = handle.read()
+        if b"mod " not in raw or b"cfg(" not in raw:
             continue
+        text = raw.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
         here, name = os.path.split(os.path.normpath(path))
         # A mod.rs, lib.rs or main.rs owns its folder; any other file foo.rs owns foo/.
         owner = here if name in ("mod.rs", "lib.rs", "main.rs") else os.path.join(here, name[:-3])
@@ -1173,16 +1279,35 @@ def rust_test_modules(paths):
     return files, folders
 
 
+def _under_any_folder(norm, folders):
+    if not folders:
+        return False
+    parent = os.path.dirname(norm)
+    while parent:
+        if parent in folders:
+            return True
+        up = os.path.dirname(parent)
+        if up == parent:
+            return False
+        parent = up
+    return False
+
+
 def scan_rust(repo, scan, exported):
     crates = os.path.join(repo, "cmux-tui/crates")
+    crates_prefix = crates.rstrip(os.sep) + os.sep
     skipped_dirs = {"target", "tests", "benches", "examples", "node_modules", "fixtures"}
-    paths = [p for p in tracked_files(repo, crates, exported)
-             if in_scope("rust", os.path.relpath(p, crates).split(os.sep)[0])]
+    paths = []
+    for p in tracked_files(repo, crates, exported):
+        rel_c = p[len(crates_prefix):] if p.startswith(crates_prefix) else os.path.relpath(p, crates)
+        if in_scope("rust", rel_c.split(os.sep, 1)[0]):
+            paths.append(p)
     test_files, test_folders = rust_test_modules(paths)
     items = []
     for path in paths:
         dirpath, name = os.path.split(path)
-        parts = os.path.relpath(dirpath, crates).split(os.sep)
+        rel_dir = dirpath[len(crates_prefix):] if dirpath.startswith(crates_prefix) else os.path.relpath(dirpath, crates)
+        parts = rel_dir.split(os.sep)
         if skipped_dirs.intersection(parts) or os.sep + "src" not in dirpath or not os.path.isfile(path):
             continue
         if not name.endswith(".rs") or name in ("tests.rs",) or name.endswith("_tests.rs") or name.endswith("_test.rs"):
@@ -1190,9 +1315,9 @@ def scan_rust(repo, scan, exported):
         # rust_test_modules normalises its targets, so compare the normalised path: with a relative
         # `--repo .` the scanned paths start with `./` and a `#[path]` test module never matched.
         norm = os.path.normpath(path)
-        if norm in test_files or any(norm.startswith(folder + os.sep) for folder in test_folders):
+        if norm in test_files or _under_any_folder(norm, test_folders):
             continue
-        items.append((path, os.path.relpath(path, crates).split(os.sep)[0]))  # the path, the crate
+        items.append((path, parts[0]))  # the path, the crate
     for events in parallel_map(_rust_file_events, items):
         replay(scan, events)
 
@@ -1255,23 +1380,42 @@ def rust_product_text(text):
         pos = end
 
 
+_RUST_NEEDLES = (
+    b".unwrap()", b".expect(", b"panic!", b"unreachable!", b"todo!",
+    b"unimplemented!", b"process::exit(", b"process::abort(",
+)
+
+
 def _rust_file_events(item):
     """One Rust file's hits, as _swift_file_events's ("add", ...) events."""
     path, rel = item
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    if not any(n in raw for n in _RUST_NEEDLES):
+        return []
+    text = raw.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
     events = []
-    text = open(path, encoding="utf-8", errors="replace").read()
     # Inline test modules (`#[cfg(test)] mod x { ... }`) are blanked, each its own block only; a
     # `#[cfg(test)] mod x;` declaration is not code.
-    lines = rust_product_text(text).split("\n")
+    product = rust_product_text(text) if "cfg(" in text else text
+    active_rust = [(kind, pattern) for kind, pattern in RUST.items() if pattern.search(product)]
+    if not active_rust:
+        return []
+    lines = product.split("\n")
     for index, line in enumerate(lines):
-        stripped = line.lstrip()
-        if stripped.startswith("//"):
+        if not line or line.lstrip().startswith("//"):
             continue
-        is_allowed = allowed(lines, index)
         code = line.split("//", 1)[0] if '"' not in line else line
-        for kind, pattern in RUST.items():
+        line_hits = []
+        for kind, pattern in active_rust:
             hits = len(pattern.findall(code))
             if hits:
+                line_hits.append((kind, hits))
+        if line_hits:
+            is_allowed = allowed(lines, index)
+            for kind, hits in line_hits:
                 events.append(("add", is_allowed, "rust", kind, rel, line, hits))
     return events
 

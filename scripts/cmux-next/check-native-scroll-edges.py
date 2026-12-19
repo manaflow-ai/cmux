@@ -99,6 +99,14 @@ VERTICAL = re.compile(r"startPoint:\s*\.(?:top|bottom)\b|endPoint:\s*\.(?:top|bo
 SCROLLER = re.compile(r"\bScrollView\s*[({]|\bList\s*[({]")
 # How far after `.mask` its gradient may sit.
 MASK_WINDOW = 8
+# Fast literal pre-filters: FADE_NAME / FADE_USE have leading \w* before an alternation,
+# which backtracks across every identifier unless gated by the stem regex first.
+FADE_STEM = re.compile(
+    r"(?:Top|Bottom|Scroll|Edge|ScrollEdge)Fade|(?:Edge|Status|Top|Bottom)Scrim|(?:Edge|Stuck)Veil",
+    re.IGNORECASE,
+)
+_FADE_SUBSTRS = ("fade", "scrim", "veil")
+_ANY_SUBSTRS = ("fade", "scrim", "veil", "gradient", "edgeeffect", "safeareainset")
 
 
 def code_lines(text: str) -> list[str]:
@@ -116,6 +124,9 @@ def code_lines(text: str) -> list[str]:
 
 def findings_for(path: str, text: str) -> list[tuple[str, int, str]]:
     """(rule, line, detail) for one file."""
+    lower = text.lower()
+    if not any(s in lower for s in _ANY_SUBSTRS):
+        return []
     lines = code_lines(text)
     code = "\n".join(lines)
     found: list[tuple[str, int, str]] = []
@@ -123,35 +134,37 @@ def findings_for(path: str, text: str) -> list[tuple[str, int, str]]:
     def line_of(match: re.Match[str]) -> int:
         return code.count("\n", 0, match.start()) + 1
 
-    for match in FADE_NAME.finditer(code):
-        found.append(("fade-type", line_of(match), match.group(1)))
-    declared = {name for _, _, name in found}
-    for match in FADE_USE.finditer(code):
-        name = match.group(1)
-        before = code[max(0, match.start() - 12):match.start()]
-        # A declaration (`func updateTopFade(`) is fade-type's; a call of a function the file declares is the file's own.
-        if re.search(r"\b(?:func|init)\s*$", before) or name in declared:
-            continue
-        found.append(("fade-use", line_of(match), name))
+    if any(s in lower for s in _FADE_SUBSTRS) and FADE_STEM.search(code):
+        for match in FADE_NAME.finditer(code):
+            found.append(("fade-type", line_of(match), match.group(1)))
+        declared = {name for _, _, name in found}
+        for match in FADE_USE.finditer(code):
+            name = match.group(1)
+            before = code[max(0, match.start() - 12):match.start()]
+            # A declaration (`func updateTopFade(`) is fade-type's; a call of a function the file declares is the file's own.
+            if re.search(r"\b(?:func|init)\s*$", before) or name in declared:
+                continue
+            found.append(("fade-use", line_of(match), name))
     gradient = GRADIENT.search(code)
-    scroll = SCROLL_READ.search(code)
-    if gradient and scroll:
-        for match in GRADIENT.finditer(code):
-            found.append(("scroll-gradient", line_of(match),
-                          f"{match.group(0).strip('( ')} with {scroll.group(0)} (line {line_of(scroll)})"))
-    drawn = gradient or MATERIAL.search(code)
+    if gradient:
+        scroll = SCROLL_READ.search(code)
+        if scroll:
+            for match in GRADIENT.finditer(code):
+                found.append(("scroll-gradient", line_of(match),
+                              f"{match.group(0).strip('( ')} with {scroll.group(0)} (line {line_of(scroll)})"))
+    backing = MATERIAL.search(code)
+    drawn = gradient or backing
     if drawn:
         for match in HIDES_NATIVE.finditer(code):
             found.append(("hidden-native", line_of(match), f"{match.group(0).strip()} beside a drawn edge"))
-    if SCROLLER.search(code):
+    if "LinearGradient" in code and SCROLLER.search(code):
         for index, line in enumerate(lines):
             if not MASK.search(line):
                 continue
             window = "\n".join(lines[index:index + MASK_WINDOW])
             if "LinearGradient" in window and VERTICAL.search(window):
                 found.append(("scroll-mask", index + 1, "a vertical gradient mask beside a ScrollView or List"))
-    backing = MATERIAL.search(code)
-    if backing:
+    if backing and "safeAreaInset" in code:
         for inset in INSET.finditer(code):
             found.append(("material-strip", line_of(inset), f"safeAreaInset in a file backed by {backing.group(0).strip()} "
                                                             f"(line {line_of(backing)})"))

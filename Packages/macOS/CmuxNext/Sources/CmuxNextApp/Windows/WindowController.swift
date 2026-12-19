@@ -276,6 +276,15 @@ final class WindowController: NSWindowController, NSWindowDelegate {
             parked[id] = nil
             controller.teardown()
         }; prewarm.prune { id, controller in !unlisted.contains(id) && machines.workspace(id: id)?.0 === controller.workspace } // and a warm-up's
+        // A cached window can draw Chief before restore selects the workspace.
+        // Limit this to launch so opening Chief after setup still works.
+        if services.windows.startsInWorkspace, services.windows.registry.isLaunching,
+           !services.windows.restoreGaveUp, !services.windows.isIncognito(window: state.id) {
+            guard let id = FirstWorkspaceLaunch(manager: services.windows).setupWorkspace(in: state),
+                  let (workspace, daemon) = machines.workspace(id: id) else { return showConnecting() }
+            state.showWorkspace(id)
+            return show(workspace, on: daemon)
+        }
         if state.page.map(showTopPage) == true { return arrangeOnScreen() }
         if let requested, let (workspace, daemon) = machines.workspace(id: requested) { return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
         if let requested, services.windows.claims.awaits(requested, in: state.id) { return content == nil ? showConnecting() : () }  // keeps the request
@@ -372,6 +381,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         reservedContent.fill { [weak self] in self?.services.windows.controllers.map(\.reservedContent) ?? [] } // follows the key main window
         let snapshots = services.sidebarSnapshots, id = state.id
         Task { await snapshots.touch(window: id) }
+        services.onboarding.setupModalController?.windowBecameKey(window)
         focus.send(.windowKey(true))
         services.cloudContextDidChange()
         services.canvasContextDidChange()

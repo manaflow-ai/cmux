@@ -18,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::hub::transfer_pull::{MAX_FRAME, PageSource, TransferDial};
 use crate::hub::{Hub, transfer_park};
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 use crate::hub_carrier::{CAPACITY_WAITS, capacity_refusal, dial_past_capacity};
 use crate::hub_carrier::{CircuitLane, CircuitService, HubStream, ServiceRefusal, TransferGate};
 use crate::rpc::RpcError;

@@ -47,6 +47,8 @@ pub struct TreeDecorations {
     pub terminal_loss_causes: HashMap<String, Value>,
     /// What the tab of a terminal on its way lists (terminal_respawn/shown.rs), by public id.
     pub pending_shown: HashMap<String, terminal_respawn::shown::PendingShown>,
+    /// Sidebar row names by workspace key (mux/workspace_label.rs).
+    pub workspace_labels: Arc<HashMap<String, workspace_label::PublishedWorkspaceLabel>>,
 }
 
 /// Why a terminal has no runtime surface while its host may still run its
@@ -322,6 +324,7 @@ impl Mux {
             terminal_ends,
             terminal_loss_causes: self.terminal_loss_causes_snapshot(),
             pending_shown: self.pending_shown_snapshot(None, false),
+            workspace_labels: self.workspace_labels_snapshot(),
         }
     }
 
@@ -422,6 +425,7 @@ impl Mux {
             terminal_ends,
             terminal_loss_causes,
             pending_shown: self.pending_shown_snapshot(Some(&terminals), false),
+            workspace_labels: self.workspace_labels_snapshot(),
         };
         (decorations, directories)
     }
@@ -479,6 +483,7 @@ impl Mux {
             terminal_ends,
             terminal_loss_causes: self.terminal_loss_causes_snapshot(),
             pending_shown: self.pending_shown_snapshot(None, false),
+            workspace_labels: self.workspace_labels_snapshot(),
         }
     }
 

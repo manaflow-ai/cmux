@@ -19,13 +19,13 @@ workspace = true
 default = []
 compile = ["dep:naga"]
 # The agent dot signature's JSON Schema (src/signature.rs), for acpmux's protocol registry.
-schema = ["dep:schemars"]
+schema = ["cmux-wallpaper-signature/schema"]
 
 [dependencies]
+cmux-wallpaper-manifest = { path = "../cmux-wallpaper-manifest" }
+cmux-wallpaper-signature = { path = "../cmux-wallpaper-signature" }
 # The gallery's naga-cli is 30.0.2 (design/live-wallpapers-gallery/build.mjs): keep them on one version.
 naga = { version = "30.0.2", default-features = false, features = ["wgsl-in", "msl-out", "glsl-out"], optional = true }
-schemars = { version = "1", optional = true }
-serde.workspace = true
 serde_json.workspace = true
 
 [build-dependencies]
