@@ -224,7 +224,7 @@ class CheckoutLeanTest(unittest.TestCase):
         while retaining their declared inputs and local actions."""
         checks = {
             "backend.yml": {
-                job: ("/.gitmodules", "/.github/actions/", "/scripts/ci/", "/backend/", "/scripts/cmux-next/release/")
+                job: ("/.gitmodules", "/.github/actions/", "/scripts/ci/", "/backend/", "/schemas/link-token/", "/cmux-tui/crates/cmux-cloud-wire/src/generated/", "/Native/OptChat/chief-kernel/src/turn_checks.md", "/scripts/cmux-next/release/")
                 for job in (
                     "api-workerd",
                     "test",
@@ -238,7 +238,7 @@ class CheckoutLeanTest(unittest.TestCase):
                 )
             },
             "backend-migrations.yml": {
-                job: ("/.gitmodules", "/backend/", "/scripts/cmux-next/release/bun.lock")
+                job: ("/.gitmodules", "/backend/", "/clients/ts/", "/workers/cmux-vm/sdk/", "/scripts/cmux-next/release/bun.lock")
                 for job in ("apply-staging", "apply-production", "gate")
             },
             "cloudflare-relay.yml": {

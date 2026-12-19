@@ -295,12 +295,15 @@ jobs:
             /scripts/cmux-next/release/
             /backend/
             /schemas/ownership-mirror/
+            /schemas/link-token/
             /clients/ts/
             /libs/
             /workers/cmux-vm/sdk/
             /workers/cmux-vm/src/
             /cmux-next-ios/backend/src/
             /cmux-tui/crates/cmux-transport/tests/vectors/
+            /cmux-tui/crates/cmux-cloud-wire/src/generated/
+            /Native/OptChat/chief-kernel/src/turn_checks.md
             /web/services/vms/
             /Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials/
             /tests/fixtures/model-stub/
