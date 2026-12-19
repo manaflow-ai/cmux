@@ -42,6 +42,17 @@ pub trait ForkLink: Send + Sync {
     fn start(&self, fork: &str) -> impl Future<Output = Result<(), String>> + Send;
     /// Open the one stream to the fork's job: `job` goes in, its [`Frame`] lines come out.
     fn open(&self, fork: &str, job: &Job) -> impl Future<Output = Result<Lines, String>> + Send;
+    /// Bring the fork's files to `checkout`'s snapshot `base` before the job opens. A fork of
+    /// this machine already has them; an exec host is sent them (`exec_hosts.rs`).
+    fn prepare(
+        &self,
+        fork: &str,
+        checkout: &std::path::Path,
+        base: &str,
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        let _ = (fork, checkout, base);
+        std::future::ready(Ok(()))
+    }
 }
 
 /// What a run on a fork measured, beside [`Ran`].
@@ -427,6 +438,11 @@ impl ForkLink for CloudLink {
         // The child lives as long as its stream: dropping the stream kills ssh.
         Ok(Box::pin(Owned { reader: tokio::io::BufReader::new(stdout), _child: child }))
     }
+}
+
+/// A child's stdout as a job stream that keeps the child alive (and kills it when dropped).
+pub fn owned_lines(stdout: tokio::process::ChildStdout, child: cmux_process::Child) -> Lines {
+    Box::pin(Owned { reader: tokio::io::BufReader::new(stdout), _child: child })
 }
 
 /// `cmd`'s output, waited for off the runtime's workers.
