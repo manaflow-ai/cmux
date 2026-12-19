@@ -401,8 +401,11 @@ struct ChatComposer: View {
         // At rest a true capsule at every text size: its row grows with Dynamic Type (`glyph`), so
         // the radius is half the grown row, not of the default one (a rounded rectangle at AX sizes).
         // One shape for both states, so the radius still eases between them.
-        .glassEffect(.regular, in: .rect(cornerRadius: collapsed ? restHeight / 2 : ChatComposerMetrics.cardRadius,
-                                         style: .continuous))
+        // Concentric with Send at rest and with a draft (Aziz, 2026-12-18, after ChatGPT's): the
+        // corner is Send's circle radius plus its gap to the card's side and bottom, so the
+        // circle's curve and the card's run parallel. That is half the rest height, so the
+        // radius stays put as the capsule opens into the card and only the height moves.
+        .glassEffect(.regular, in: .rect(cornerRadius: glyph.cardRadius, style: .continuous))
         // ChatGPT's widths: 24 pt from the screen's sides with the keyboard down, 12 pt with it up.
         .padding(.horizontal, ChatComposerMetrics.sideMargin(keyboardUp: focus.wrappedValue))
         .animation(.cmuxMobileSmooth.unlessReduceMotion, value: focus.wrappedValue)
@@ -878,8 +881,8 @@ struct ChatComposer: View {
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
+            .padding(.horizontal, ChatComposerMetrics.attachmentInset)
+            .padding(.top, ChatComposerMetrics.attachmentInset)
         }
         .scrollIndicators(.hidden)
     }
@@ -1073,8 +1076,8 @@ enum ChatComposerMetrics {
     static let restHeight: CGFloat = target + 2 * edge
     /// The card with a draft line: the line above the row.
     static let draftHeight: CGFloat = 92
-    /// The card's corners once it holds a draft.
-    static let cardRadius: CGFloat = 20
+    /// Thumbnails in the attachment strip sit this far in from the card's top and leading sides.
+    static let attachmentInset: CGFloat = 12
     /// The draft's text: 16 pt in from the sides, its first baseline 34 pt under the card's top.
     static let textInset: CGFloat = 16
     static let textTop: CGFloat = 18
@@ -1137,6 +1140,15 @@ struct ComposerGlyphs {
         stop = (ChatComposerMetrics.stopSize * factor).rounded()
         plus = (ChatComposerMetrics.plusSize * factor).rounded()
     }
+
+    /// Send's circle to the card's trailing and bottom edges: the same both ways, the spare
+    /// target around the circle plus the row's inset.
+    var sendGap: CGFloat { (target - circle) / 2 + ChatComposerMetrics.edge }
+    /// The card's corner, concentric with Send's circle: its radius plus `sendGap`. Equal to half
+    /// the resting capsule, so collapsed and drafted cards share one corner.
+    var cardRadius: CGFloat { circle / 2 + sendGap }
+    /// An attachment thumbnail's corner, concentric with the card corner it sits in.
+    var attachmentRadius: CGFloat { max(cardRadius - ChatComposerMetrics.attachmentInset, 6) }
 }
 
 /// Messages waiting for the current turn to end, above the composer or the
@@ -1339,8 +1351,9 @@ struct AttachmentThumb: View {
                     .background(Color.cmuxMobileFill)
                 }
             }
-            .clipShape(.rect(cornerRadius: 12, style: .continuous))
-            .contentShape(.rect(cornerRadius: 12, style: .continuous))
+            // Concentric with the card's corner it sits in (`ComposerGlyphs.attachmentRadius`).
+            .clipShape(.rect(cornerRadius: ComposerGlyphs(scale: 1).attachmentRadius, style: .continuous))
+            .contentShape(.rect(cornerRadius: ComposerGlyphs(scale: 1).attachmentRadius, style: .continuous))
             .onTapGesture { open?() }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(Text(attachment.kind == .image ? "Image, \(attachment.name)" : attachment.name))
