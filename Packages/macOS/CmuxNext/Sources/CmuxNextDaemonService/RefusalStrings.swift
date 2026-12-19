@@ -295,5 +295,6 @@ public nonisolated enum RefusalStrings {
     public static var lastScrollingColumn: String { text("handlers.refusal.lastScrollingColumn", "at least one column must scroll") }
     public static func noColumnInDirection(_ direction: String) -> String { format("handlers.refusal.noColumnInDirection", "no column to the %@", direction) }
     public static var columnAtEdge: String { text("handlers.refusal.columnAtEdge", "the column is already at the edge") }
-    public static func paneHasNoDaemonHandle(_ id: String) -> String { text("handlers.refusal.paneNotReady", "That pane isn't ready yet.") }
+    public static func paneHasNoDaemonHandle(_ id: String) -> String { paneNotReady }
+    public static var paneNotReady: String { text("handlers.refusal.paneNotReady", "That pane isn't ready yet.") }
 }
