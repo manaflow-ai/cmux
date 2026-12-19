@@ -82,8 +82,26 @@ fn serve(listener: UnixListener, fanout: Duration, requests: Arc<Mutex<Vec<Value
                         }
                         "_acpmux/harnesses" if std::env::var_os("TEST_PI_PICKER_DIR").is_some() => {
                             let mut result = harnesses();
-                            result["harnesses"]["pi"] =
-                                json!({"kind":"acp", "family":"pi", "argv":["/bin/pi-acp"]});
+                            let root = std::path::PathBuf::from(
+                                std::env::var_os("TEST_PI_PICKER_DIR").unwrap(),
+                            );
+                            let variant =
+                                std::fs::read_to_string(root.join("adapter")).unwrap_or_default();
+                            if variant == "offline" {
+                                let reply = json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"no catalog"}});
+                                writeln!(out, "{reply}").unwrap();
+                                continue;
+                            }
+                            let command = if variant == "custom" {
+                                "/bin/custom-pi"
+                            } else {
+                                "/bin/pi-acp"
+                            };
+                            let mut pi = json!({"kind":"acp", "family":"pi", "argv":[command]});
+                            if variant == "unavailable" {
+                                pi["unavailable"] = json!("adapter missing");
+                            }
+                            result["harnesses"]["pi"] = pi;
                             result
                         }
                         "_acpmux/harnesses" => harnesses(),
@@ -1417,6 +1435,21 @@ fn the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent() {
     let rejected = engine(&mut b, pick("pi", "direct:morph-ultra/morph-kimik31"));
     assert_eq!(rejected["error"]["code"], "unavailable_compactor");
     assert_eq!(std::fs::read(&file).unwrap(), original);
+    for variant in ["offline", "unavailable"] {
+        std::fs::write(home.join("adapter"), variant).unwrap();
+        let rejected = engine(&mut b, pick("pi", "default"));
+        assert_eq!(
+            rejected["error"]["code"], "unavailable_compactor",
+            "{variant}: {rejected}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+    }
+    std::fs::write(home.join("adapter"), "custom").unwrap();
+    assert_eq!(
+        read(&mut b, pick("pi", "default")),
+        [json!({"localOnly":true,"probe":["pi"]})]
+    );
+    std::fs::write(home.join("adapter"), "offline").unwrap();
     assert_eq!(read(&mut b, pick("default", "default")), cached);
 }
 

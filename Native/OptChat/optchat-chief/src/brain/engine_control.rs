@@ -221,14 +221,24 @@ impl Brain {
                     .compactor_model
                     .as_deref()
                     .is_some_and(|m| m.starts_with("direct:"))
-                && harnesses.iter().any(|h| {
-                    h["id"].as_str() == Some(selected.as_str()) && h["summaryApiOnly"] == true
-                })
             {
-                return error(
-                    "unavailable_compactor",
-                    "Pi cannot run a tool-free agent session. Choose an available API summary model or another harness in Memory summaries.",
-                );
+                let row = harnesses
+                    .iter()
+                    .find(|h| h["id"].as_str() == Some(selected.as_str()));
+                if row.is_some_and(|h| h["summaryApiOnly"] == true) {
+                    return error(
+                        "unavailable_compactor",
+                        "Pi cannot run a tool-free agent session. Choose an available API summary model or another harness in Memory summaries.",
+                    );
+                }
+                // A custom Pi adapter can support agent summaries. A stale
+                // picker cannot establish that capability during an outage.
+                if selected == "pi" && !row.is_some_and(|h| h["unavailable"] == false) {
+                    return error(
+                        "unavailable_compactor",
+                        "Chief cannot verify the Pi adapter. Refresh Memory summaries or choose another harness.",
+                    );
+                }
             }
             if let Err(e) = apply_reactions(&mut choice, *reactions) {
                 return e;

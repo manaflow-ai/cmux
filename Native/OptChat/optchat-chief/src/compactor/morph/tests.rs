@@ -352,6 +352,39 @@ fn nonstandard_harness_or_explicit_effort_stays_on_the_agent() {
 }
 
 #[test]
+fn an_inflight_reply_cannot_start_a_size_retry_on_the_previous_account() {
+    use optchat_host::CompactModel;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (model, handle) = server(
+        dir.path(),
+        "direct:morph-ultra/morph-dsv41flash",
+        vec![("200 OK", response(&"界".repeat(200)))],
+    );
+    let request = CompactRequest {
+        imported: false,
+        node: NodeId::new(0, 3),
+        system: "system".into(),
+        context: "<chat>\n</chat>".into(),
+        step: "step".into(),
+        cut: None,
+    };
+    // Switch after the first POST, before the size loop sees its reply.
+    let reply = model
+        .call_started(&request, &[], &|| model.route_changed())
+        .unwrap();
+    assert!(reply.text.len() > request.room());
+    let retry = Followup {
+        reply,
+        retry: "shorter".into(),
+    };
+    let error = model.call(&request, &[retry]).unwrap_err();
+    assert!(error.message.contains("route changed"), "{error:?}");
+    model.end(&request);
+    assert_eq!(handle.join().unwrap().len(), 1);
+}
+
+#[test]
 fn a_size_retry_cannot_reuse_a_provider_after_configuration_changes() {
     use optchat_host::CompactModel;
 

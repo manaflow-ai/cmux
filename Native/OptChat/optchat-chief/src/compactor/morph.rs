@@ -106,6 +106,7 @@ struct Charge {
 }
 
 struct Stats {
+    generation: u64,
     opened: Instant,
     wait: Duration,
     prompts: u32,
@@ -165,17 +166,18 @@ impl Morph {
         followups: &[Followup],
         started: &dyn Fn(),
     ) -> Option<Result<Reply, ModelError>> {
-        // A size retry stays on its original transport. Only a fresh
-        // node may fall back to an agent, and only before sending.
-        if !followups.is_empty()
-            && !self
-                .nodes
+        // A size retry belongs to the same request, even when the user
+        // changed accounts while the first response was in flight. A node
+        // without HTTP stats started on an agent and must stay there.
+        let generation = if followups.is_empty() {
+            self.generation.load(Ordering::Acquire)
+        } else {
+            self.nodes
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .contains_key(&request.node)
-        {
-            return None;
-        }
+                .get(&request.node)?
+                .generation
+        };
         let opened = Instant::now();
         let bytes = request.system.len()
             + request.context.len()
@@ -184,9 +186,15 @@ impl Morph {
             + followups.last().map_or(0, |last| last.retry.len());
         // A budget may be shared by multiple account profiles. Cancel
         // this route's unsent tickets only. Keep all actual token charges.
-        let generation = self.generation.load(Ordering::Acquire);
         let current = || self.generation.load(Ordering::Acquire) == generation;
-        let changed = || Some(Err(ModelError::new("Summary route changed before sending")));
+        let changed = || {
+            let error = ModelError::new("Summary route changed before sending");
+            let mut nodes = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(stats) = nodes.get_mut(&request.node) {
+                stats.error = Some(error.message.clone());
+            }
+            Some(Err(error))
+        };
         let permit = match self.budget.acquire(bytes, request.imported, current) {
             Ok(permit) => Ok(permit),
             Err(AdmissionError::Changed) => return changed(),
@@ -235,6 +243,7 @@ impl Morph {
         }
         let mut nodes = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
         let stats = nodes.entry(request.node).or_insert(Stats {
+            generation,
             opened,
             wait: Duration::ZERO,
             prompts: 0,
