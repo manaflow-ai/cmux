@@ -156,11 +156,9 @@ impl State {
         // a census of the relay's children can certify that server.
         if check.through != self.next_h
             || self.spec.env.iter().any(|(key, _)| key == crate::codex_pool::THREAD_ENV)
-            || self
-                .spec
-                .args
-                .windows(2)
-                .any(|a| a[0] == crate::codex_pool::LINK_ARG && a[1] == "--")
+            || self.spec.args.windows(2).any(
+                |a| matches!(a, [arg, sep] if arg == crate::codex_pool::LINK_ARG && sep == "--"),
+            )
             || self.uncertain_output
             || !self.interrupt_tools.open.is_empty()
             || !self.interrupt_tools.approvals.is_empty()
