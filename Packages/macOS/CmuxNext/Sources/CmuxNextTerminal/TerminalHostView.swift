@@ -27,7 +27,7 @@ public final class TerminalHostView: NSView {
     lazy var statusLabel = TerminalStatusLabel(clock: statusClock, install: { [weak self] banner in
         self?.addChrome(banner, .statusLabel)
     }, didReveal: { [weak self] in
-        self?.needsLayout = true
+        self?.needsLayout = true; TerminalFirstFrame.noticeChanged(self)
     })
     private let statusClock: any Clock<Duration>
     /// The scroller: thin, shown only while scrolling (SCROLLBARS-THIN). Overlay and hidden at rest,
@@ -223,7 +223,7 @@ public final class TerminalHostView: NSView {
         // done"): a visible view already re-attaches by itself at the capped backoff for as long as it shows
         // (TerminalAttachMachine, cx-wwtam), and a click or a key re-attaches at once anyway.
         // A new terminal's "connected" (or a label still waiting) changes nothing on screen: no layout.
-        if changed { needsLayout = true }
+        if changed { needsLayout = true; TerminalFirstFrame.noticeChanged(self) }
     }
 
     /// Builds the restart button once the shell has ended, or cmux lost its
@@ -257,14 +257,14 @@ public final class TerminalHostView: NSView {
     func showHostLoss(_ loss: TerminalHostLoss?, cause: TerminalHostLossCause?) {
         hostLoss = loss
         hostLossCause = cause
-        if statusLabel.show(shownStatus, hostLoss: loss, cause: cause, stall: shellStall) { needsLayout = true }
+        if statusLabel.show(shownStatus, hostLoss: loss, cause: cause, stall: shellStall) { needsLayout = true; TerminalFirstFrame.noticeChanged(self) }
     }
 
     /// A shell the daemon cannot reach is labeled even while the view's link is up.
     func showShellStall(_ stall: TerminalShellStall?) {
         shellStall = stall
         let changed = statusLabel.show(shownStatus, hostLoss: hostLoss, cause: hostLossCause, stall: stall)
-        if syncRestartButton() || changed { needsLayout = true }
+        if syncRestartButton() || changed { needsLayout = true; TerminalFirstFrame.noticeChanged(self) }
     }
 
     @available(*, unavailable)
