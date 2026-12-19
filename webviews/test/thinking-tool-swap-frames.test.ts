@@ -84,7 +84,8 @@ await requireBrowserLane("thinking-tool-swap-frames.test.ts", async () => {
       }
       expect({ twice, overlap }).toEqual({ twice: [], overlap: 0 });
       expect(moved).toBeLessThanOrEqual(MAX_FRAME_PX);
-      expect(rest).toBeLessThanOrEqual(200);
+      // The live line now fades the outgoing and incoming words on the 200 ms row clock.
+      expect(rest).toBeLessThanOrEqual(400);
     } finally {
       await browser.close();
     }
