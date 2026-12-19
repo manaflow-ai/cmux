@@ -15,6 +15,10 @@
 //! - the parent, whole: it holds the copied messages, so they show once, there;
 //! - then the parent's own lineage the same way.
 //!
+//! A fork no launcher linked (some launchers record only `.forked-to`, older forks nothing) is
+//! linked from its transcript: `fork_infer.rs` (Leo, 2026-12-12: "like we need to be able to
+//! restore the other things so we see all the linked up histories and stitch it together").
+//!
 //! Trust: a transcript is never read on the word of another transcript. A link counts only when
 //! both sides agree (the child's `.forked-from` names the parent and the parent's `.forks` lists
 //! the child), every file is a regular file (no symlink) in the seed transcript's own directory,
@@ -99,6 +103,19 @@ fn forks_of(dir: &Path, id: &str, uid: u32) -> Vec<Fork> {
                 .then(|| Fork { id, copied: v.get("copied").and_then(|c| c.as_u64()).unwrap_or(0) })
         })
         .collect()
+}
+
+/// The parent `id` (its transcript `file`) was forked from and how many of the parent's messages
+/// it copied. Its link files decide when it has a `.forked-from` (both sides must agree);
+/// otherwise its transcript does (`fork_infer.rs`), for the forks no launcher linked.
+fn agreed(dir: &Path, id: &str, file: &Path, uid: u32) -> Option<(String, u64)> {
+    if super::fork_infer::linked(dir, id) {
+        let parent = parent_of(dir, id, uid)?;
+        let copied = forks_of(dir, &parent, uid).into_iter().find(|f| f.id == id)?.copied;
+        return Some((parent, copied));
+    }
+    let found = super::fork_infer::parent(dir, id, file, uid)?;
+    (plain(&found.parent) && found.parent != id).then_some((found.parent, found.copied))
 }
 
 /// Where the own work of `file` starts: just past the line of its `copied`th distinct main-chain
@@ -189,14 +206,12 @@ pub(super) fn lineage(seed: &Path, max: usize) -> (u64, Vec<Link>) {
     let mut child_file = seed.to_path_buf();
     let mut first = true;
     while out.len() < max {
-        let Some(parent) = parent_of(dir, &child, uid) else { break };
+        let Some((parent, copied)) = agreed(dir, &child, &child_file, uid) else { break };
         if seen.contains(&parent) {
             break;
         }
-        let forks = forks_of(dir, &parent, uid);
-        let Some(me) = forks.iter().find(|f| f.id == child) else { break };
         let Some(parent_file) = transcript(dir, &parent, uid) else { break };
-        let my_floor = floor_of(&child_file, me.copied);
+        let my_floor = floor_of(&child_file, copied);
         if first {
             seed_floor = my_floor;
             first = false;
@@ -204,14 +219,26 @@ pub(super) fn lineage(seed: &Path, max: usize) -> (u64, Vec<Link>) {
             last.floor = my_floor;
         }
         let mine = began(&child_file, my_floor);
-        // Earlier forks of the same parent, newest first.
+        // Earlier forks of the same parent, newest first: those its `.forks` lists, and the
+        // unlinked ones that start where this fork does (`fork_infer.rs`).
+        let mut forks = forks_of(dir, &parent, uid);
+        if let Some(start) = super::fork_infer::fork_start(&child_file) {
+            for (id, copied) in super::fork_infer::siblings(dir, &parent, &start, uid) {
+                if !forks.iter().any(|f| f.id == id) {
+                    forks.push(Fork { id, copied });
+                }
+            }
+        }
         let mut siblings: Vec<(String, Link)> = forks
             .iter()
             .filter(|f| f.id != child && !seen.contains(&f.id))
-            .filter(|f| parent_of(dir, &f.id, uid).as_deref() == Some(parent.as_str()))
             .filter_map(|f| {
                 let file = transcript(dir, &f.id, uid)?;
-                let floor = floor_of(&file, f.copied);
+                let (of, copied) = agreed(dir, &f.id, &file, uid)?;
+                if of != parent {
+                    return None;
+                }
+                let floor = floor_of(&file, copied);
                 let at = began(&file, floor);
                 (!at.is_empty() && (mine.is_empty() || at < mine))
                     .then(|| (at, Link { id: f.id.clone(), file, floor }))
