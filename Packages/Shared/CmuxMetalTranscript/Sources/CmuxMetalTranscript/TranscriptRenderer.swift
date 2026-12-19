@@ -5,7 +5,7 @@ import MetalKit
 import QuartzCore
 import simd
 
-/// One quad, as the shader reads it (64 bytes; `TranscriptShaders.Instance`).
+/// One quad, as the shader reads it (80 bytes; `TranscriptShaders.Instance`).
 struct QuadInstance {
     var origin: SIMD2<Float>
     var size: SIMD2<Float>
@@ -14,7 +14,8 @@ struct QuadInstance {
     var radius: Float
     var corners: UInt32
     var kind: UInt32
-    var pad: Float = 0
+    var stroke: Float = 0
+    var strokeColor: SIMD4<Float> = .zero
 }
 
 /// Draws a viewport's visible blocks into a CAMetalLayer: one instanced draw for every rectangle and glyph, one
@@ -121,7 +122,7 @@ final class TranscriptRenderer {
         pass.colorAttachments[0].texture = drawable.texture
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
-        let background = palette[.background]
+        let background = palette.background
         pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(background.r), green: Double(background.g),
                                                             blue: Double(background.b), alpha: 1)
         guard let commands = queue.makeCommandBuffer(),
@@ -182,10 +183,12 @@ final class TranscriptRenderer {
         return buffers[bufferIndex]
     }
 
-    private func color(_ role: ColorRole) -> SIMD4<Float> {
-        let c = palette[role]
+    private func color(_ index: ColorIndex) -> SIMD4<Float> {
+        let c = palette[index]
         return SIMD4(c.r, c.g, c.b, c.a)
     }
+
+    private func color(_ role: ColorRole) -> SIMD4<Float> { color(role.rawValue) }
 
     private func build(_ visible: [TranscriptViewport.VisibleBlock], document: TranscriptDocument, overlay: Overlay,
                        scale: Float, width: Float) {
@@ -199,8 +202,16 @@ final class TranscriptRenderer {
                 instances.append(QuadInstance(
                     origin: SIMD2(Float(rect.rect.minX) * scale, (top + Float(rect.rect.minY)) * scale),
                     size: SIMD2(Float(rect.rect.width) * scale, Float(rect.rect.height) * scale),
-                    uv: .zero, color: color(rect.role), radius: rect.radius * scale, corners: UInt32(rect.corners),
-                    kind: 2))
+                    uv: .zero, color: color(rect.color), radius: rect.radius * scale, corners: UInt32(rect.corners),
+                    kind: 2, stroke: rect.strokeWidth * scale, strokeColor: color(rect.strokeColor)))
+            }
+            for icon in block.block.icons {
+                guard let entry = atlas.icon(named: icon.name, size: icon.rect.size) else { continue }
+                instances.append(QuadInstance(
+                    origin: SIMD2((Float(icon.rect.minX) * scale).rounded(), ((top + Float(icon.rect.minY)) * scale).rounded()),
+                    size: SIMD2(Float(entry.width), Float(entry.height)),
+                    uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
+                    color: color(icon.color), radius: 0, corners: 0, kind: 4))
             }
             if let frame = block.block.imageFrame {
                 let id = document.items[Int(document.blocks[block.index].item)].id
@@ -227,7 +238,7 @@ final class TranscriptRenderer {
             }
         }
         // Glyphs.
-        var roleColors: [SIMD4<Float>] = ColorRole.allCases.map { color($0) }
+        var roleColors: [SIMD4<Float>] = (0..<256).map { color(ColorIndex($0)) }
         let steps = Float(GlyphAtlas.subpixelSteps)
         for block in visible {
             let top = Float(block.y) + shift
@@ -241,7 +252,7 @@ final class TranscriptRenderer {
                     origin: SIMD2(whole + Float(entry.left), baseline - Float(entry.top)),
                     size: SIMD2(Float(entry.width), Float(entry.height)),
                     uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
-                    color: entry.color ? SIMD4(1, 1, 1, 1) : roleColors[Int(glyph.role.rawValue)],
+                    color: entry.color ? SIMD4(1, 1, 1, 1) : roleColors[Int(glyph.color)],
                     radius: 0, corners: 0, kind: entry.color ? 1 : 0))
             }
         }

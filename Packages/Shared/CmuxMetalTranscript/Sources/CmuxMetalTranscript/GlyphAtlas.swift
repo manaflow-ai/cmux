@@ -50,9 +50,43 @@ final class GlyphAtlas {
         return device.makeTexture(descriptor: descriptor)!
     }
 
+    /// Draws an icon by name at a size in points, as a mask (the renderer tints it); the host sets it
+    /// (SF Symbols through AppKit or UIKit).
+    static var iconSource: ((String, CGSize, CGFloat) -> CGImage?)?
+    private var icons: [String: Entry] = [:]
+
+    func icon(named name: String, size: CGSize) -> Entry? {
+        let key = "\(name)@\(Int(size.width * 4))x\(Int(size.height * 4))"
+        if let entry = icons[key] { return entry.width == 0 ? nil : entry }
+        guard let image = Self.iconSource?(name, size, scale) else {
+            icons[key] = Entry(x: 0, y: 0, width: 0, height: 0, left: 0, top: 0, color: true)
+            return nil
+        }
+        let width = image.width, height = image.height
+        var slot = colorPacker.place(width, height)
+        if slot == nil { reset(); slot = colorPacker.place(width, height) }
+        guard let slot else { return nil }
+        let rowBytes = width * 4
+        var pixels = [UInt8](repeating: 0, count: rowBytes * height)
+        pixels.withUnsafeMutableBytes { raw in
+            guard let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: rowBytes, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                                              | CGBitmapInfo.byteOrder32Little.rawValue) else { return }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            color.replace(region: MTLRegionMake2D(slot.0, slot.1, width, height), mipmapLevel: 0,
+                          withBytes: raw.baseAddress!, bytesPerRow: rowBytes)
+        }
+        let entry = Entry(x: UInt16(slot.0), y: UInt16(slot.1), width: UInt16(width), height: UInt16(height),
+                          left: 0, top: 0, color: true)
+        icons[key] = entry
+        return entry
+    }
+
     func reset(scale newScale: CGFloat? = nil) {
         if let newScale { scale = newScale }
         entries.removeAll(keepingCapacity: true)
+        icons.removeAll(keepingCapacity: true)
         monoPacker = ShelfPacker(size: mono.width)
         colorPacker = ShelfPacker(size: color.width)
         generation += 1

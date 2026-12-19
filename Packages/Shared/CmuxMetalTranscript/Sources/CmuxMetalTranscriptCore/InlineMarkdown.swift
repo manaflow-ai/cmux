@@ -8,18 +8,26 @@ enum TranscriptAttribute {
     static let inlineCode = NSAttributedString.Key("cmux.inlineCode")
 }
 
-/// Builds a block's display string: markers stripped, runs styled, links collected.
-struct DisplayBuilder {
-    let string = NSMutableAttributedString()
-    private(set) var links: [String] = []
+/// Builds a block's display string: markers stripped, runs styled (font and palette color), links collected.
+public struct DisplayBuilder {
+    public let string = NSMutableAttributedString()
+    public private(set) var links: [String] = []
     private var length = 0
 
+    public init() {}
+
     mutating func append(_ text: String, font: CTFont, role: ColorRole, link: Int? = nil, inlineCode: Bool = false) {
+        append(text, font: font, color: role.rawValue, link: link, inlineCode: inlineCode)
+    }
+
+    public mutating func append(_ text: String, font: CTFont, color: ColorIndex, link: Int? = nil,
+                                inlineCode: Bool = false, kern: CGFloat? = nil) {
         guard !text.isEmpty else { return }
         var attributes: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
-            TranscriptAttribute.role: NSNumber(value: role.rawValue),
+            TranscriptAttribute.role: NSNumber(value: color),
         ]
+        if let kern { attributes[NSAttributedString.Key(kCTKernAttributeName as String)] = NSNumber(value: Double(kern)) }
         if let link { attributes[TranscriptAttribute.link] = NSNumber(value: link) }
         if inlineCode { attributes[TranscriptAttribute.inlineCode] = NSNumber(value: true) }
         string.append(NSAttributedString(string: text, attributes: attributes))
@@ -28,22 +36,52 @@ struct DisplayBuilder {
 
     mutating func append(bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, font: CTFont, role: ColorRole,
                          link: Int? = nil, inlineCode: Bool = false) {
+        append(bytes: bytes, range, font: font, color: role.rawValue, link: link, inlineCode: inlineCode)
+    }
+
+    public mutating func append(bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, font: CTFont, color: ColorIndex,
+                                link: Int? = nil, inlineCode: Bool = false) {
         guard !range.isEmpty else { return }
-        append(String(decoding: UnsafeBufferPointer(rebasing: bytes[range]), as: UTF8.self), font: font, role: role,
+        append(String(decoding: UnsafeBufferPointer(rebasing: bytes[range]), as: UTF8.self), font: font, color: color,
                link: link, inlineCode: inlineCode)
     }
 
-    mutating func addLink(_ url: String) -> Int {
+    public mutating func addLink(_ url: String) -> Int {
         links.append(url)
         return links.count - 1
     }
 
-    var utf16Length: Int { length }
+    public var utf16Length: Int { length }
+}
+
+/// The fonts and colors inline markdown draws with: one per presenter (the Mac pane's, the phone's).
+public struct MarkdownTextStyle: @unchecked Sendable {
+    public var body: CTFont
+    public var bold: CTFont
+    public var italic: CTFont
+    public var boldItalic: CTFont
+    public var code: CTFont
+    public var text: ColorIndex
+    public var secondary: ColorIndex
+    public var link: ColorIndex
+    public var codeText: ColorIndex
+
+    public init(body: CTFont, bold: CTFont, italic: CTFont, boldItalic: CTFont, code: CTFont, text: ColorIndex,
+                secondary: ColorIndex, link: ColorIndex, codeText: ColorIndex) {
+        self.body = body; self.bold = bold; self.italic = italic; self.boldItalic = boldItalic; self.code = code
+        self.text = text; self.secondary = secondary; self.link = link; self.codeText = codeText
+    }
+
+    init(fonts: TranscriptFonts) {
+        self.init(body: fonts.body, bold: fonts.bold, italic: fonts.italic, boldItalic: fonts.boldItalic,
+                  code: fonts.mono, text: ColorRole.text.rawValue, secondary: ColorRole.secondary.rawValue,
+                  link: ColorRole.link.rawValue, codeText: ColorRole.codeText.rawValue)
+    }
 }
 
 /// Inline markdown: `code`, **strong**, *emphasis*, ~~strike~~, [text](url), bare http(s) links, backslash escapes.
 /// Unclosed markers stay literal, so a streamed `**` does not turn the rest of a paragraph bold and back.
-enum InlineMarkdown {
+public enum InlineMarkdown {
     struct Style {
         var bold = false
         var italic = false
@@ -52,6 +90,13 @@ enum InlineMarkdown {
 
     static func append(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, fonts: TranscriptFonts,
                        base: CTFont? = nil, role: ColorRole, into builder: inout DisplayBuilder) {
+        append(bytes, range, style: MarkdownTextStyle(fonts: fonts), base: base, color: role.rawValue, into: &builder)
+    }
+
+    /// Appends the inline markdown of `bytes[range]` in `style`; `base` replaces the body font (headings, titles),
+    /// `color` the text color.
+    public static func append(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, style fonts: MarkdownTextStyle,
+                              base: CTFont? = nil, color role: ColorIndex, into builder: inout DisplayBuilder) {
         var style = Style()
         var runStart = range.lowerBound
         var i = range.lowerBound
@@ -71,7 +116,7 @@ enum InlineMarkdown {
 
         func flush(_ upTo: Int) {
             if upTo > runStart {
-                builder.append(bytes: bytes, runStart..<upTo, font: font(for: style), role: style.strike ? .secondary : role)
+                builder.append(bytes: bytes, runStart..<upTo, font: font(for: style), color: style.strike ? fonts.secondary : role)
             }
         }
 
@@ -106,7 +151,7 @@ enum InlineMarkdown {
                     if inner.count >= 2, bytes[inner.lowerBound] == 32, bytes[inner.upperBound - 1] == 32 {
                         inner = (inner.lowerBound + 1)..<(inner.upperBound - 1)
                     }
-                    builder.append(bytes: bytes, inner, font: fonts.mono, role: .codeText, inlineCode: true)
+                    builder.append(bytes: bytes, inner, font: fonts.code, color: fonts.codeText, inlineCode: true)
                     i = close + ticks
                     runStart = i
                 } else {
@@ -138,9 +183,9 @@ enum InlineMarkdown {
                     let url = String(decoding: UnsafeBufferPointer(rebasing: bytes[(close + 2)..<paren]), as: UTF8.self)
                     if isAllowedLink(url) {
                         let link = builder.addLink(url)
-                        builder.append(bytes: bytes, (i + 1)..<close, font: font(for: style), role: .link, link: link)
+                        builder.append(bytes: bytes, (i + 1)..<close, font: font(for: style), color: fonts.link, link: link)
                     } else {
-                        builder.append(bytes: bytes, (i + 1)..<close, font: font(for: style), role: role)
+                        builder.append(bytes: bytes, (i + 1)..<close, font: font(for: style), color: role)
                     }
                     i = paren + 1
                     runStart = i
@@ -154,7 +199,7 @@ enum InlineMarkdown {
                 while j > i, isTrailingPunctuation(bytes[j - 1]) { j -= 1 }
                 let url = String(decoding: UnsafeBufferPointer(rebasing: bytes[i..<j]), as: UTF8.self)
                 let link = builder.addLink(url)
-                builder.append(url, font: font(for: style), role: .link, link: link)
+                builder.append(url, font: font(for: style), color: fonts.link, link: link)
                 i = j
                 runStart = i
             default:
@@ -165,7 +210,7 @@ enum InlineMarkdown {
     }
 
     /// The link policy: only web and mail links are links (message text is untrusted).
-    static func isAllowedLink(_ url: String) -> Bool {
+    public static func isAllowedLink(_ url: String) -> Bool {
         let lower = url.lowercased()
         return lower.hasPrefix("https://") || lower.hasPrefix("http://") || lower.hasPrefix("mailto:")
     }
@@ -197,7 +242,7 @@ enum InlineMarkdown {
 }
 
 /// A small per-line code highlighter: keywords, strings, comments, numbers, types. Byte ranges of one line.
-enum SyntaxHighlighter {
+public enum SyntaxHighlighter {
     private static let keywords: Set<String> = [
         "fn", "let", "mut", "pub", "struct", "enum", "impl", "trait", "use", "mod", "const", "static", "return", "if",
         "else", "for", "while", "loop", "match", "in", "as", "where", "self", "Self", "func", "var", "class",
@@ -209,7 +254,7 @@ enum SyntaxHighlighter {
     ]
 
     /// Token roles over `range` (absolute byte offsets).
-    static func tokens(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage)
+    public static func tokens(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage)
         -> [(Range<Int>, ColorRole)] {
         guard language != .plain else { return [] }
         var out: [(Range<Int>, ColorRole)] = []

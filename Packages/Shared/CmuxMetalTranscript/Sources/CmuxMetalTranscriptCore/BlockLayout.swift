@@ -2,6 +2,9 @@ import CoreGraphics
 import CoreText
 import Foundation
 
+/// Indices into a presenter's palette (`TranscriptPalette.colors`). `ColorRole` names the default presenter's.
+public typealias ColorIndex = UInt8
+
 /// One glyph to draw, relative to its block's top-left, in points. 16 bytes.
 public struct PlacedGlyph: Sendable {
     public var x: Float
@@ -9,18 +12,44 @@ public struct PlacedGlyph: Sendable {
     public var y: Float
     public var glyph: UInt16
     public var font: UInt16
-    public var role: ColorRole
+    public var color: ColorIndex
     public var pad: UInt8 = 0
     public var pad2: UInt16 = 0
+
+    public init(x: Float, y: Float, glyph: UInt16, font: UInt16, color: ColorIndex) {
+        self.x = x; self.y = y; self.glyph = glyph; self.font = font; self.color = color
+    }
 }
 
-/// A filled rectangle (backgrounds, bars, rules, status dots), relative to its block's top-left.
+/// A filled (and optionally stroked) rounded rectangle, relative to its block's top-left: backgrounds, bubbles,
+/// borders, bars, rules, dots.
 public struct PlacedRect: Sendable {
     public var rect: CGRect
-    public var role: ColorRole
+    public var color: ColorIndex
     public var radius: Float
     /// Which corners are round: 1 top-left, 2 top-right, 4 bottom-right, 8 bottom-left.
     public var corners: UInt8
+    /// A border inside the rectangle's edge (0: none). The fill may be clear (`TranscriptPalette.clear`).
+    public var strokeWidth: Float
+    public var strokeColor: ColorIndex
+
+    public init(rect: CGRect, color: ColorIndex, radius: Float = 0, corners: UInt8 = 15, strokeWidth: Float = 0,
+                strokeColor: ColorIndex = 0) {
+        self.rect = rect; self.color = color; self.radius = radius; self.corners = corners
+        self.strokeWidth = strokeWidth; self.strokeColor = strokeColor
+    }
+
+    init(rect: CGRect, role: ColorRole, radius: Float, corners: UInt8) {
+        self.init(rect: rect, color: role.rawValue, radius: radius, corners: corners)
+    }
+}
+
+/// A one-color icon (an SF Symbol by name, or any name the host's icon source knows), tinted.
+public struct PlacedIcon: Sendable {
+    public var rect: CGRect
+    public var name: String
+    public var color: ColorIndex
+    public init(rect: CGRect, name: String, color: ColorIndex) { self.rect = rect; self.name = name; self.color = color }
 }
 
 /// A laid-out line: where it sits, and its CoreText line for hit testing and selection.
@@ -32,6 +61,12 @@ public struct LaidLine: @unchecked Sendable {
     public var bottom: CGFloat
     public var line: CTLine
     public var range: NSRange
+
+    public init(origin: CGPoint, ascent: CGFloat, descent: CGFloat, top: CGFloat, bottom: CGFloat, line: CTLine,
+                range: NSRange) {
+        self.origin = origin; self.ascent = ascent; self.descent = descent; self.top = top; self.bottom = bottom
+        self.line = line; self.range = range
+    }
 }
 
 /// A block, laid out at one width: everything a frame needs to draw it, plus what selection, links and
@@ -40,6 +75,7 @@ public final class LaidBlock: @unchecked Sendable {
     public let height: CGFloat
     public let glyphs: [PlacedGlyph]
     public let rects: [PlacedRect]
+    public let icons: [PlacedIcon]
     public let lines: [LaidLine]
     /// The display string (what copy and VoiceOver read).
     public let text: String
@@ -48,9 +84,10 @@ public final class LaidBlock: @unchecked Sendable {
     /// An image block's frame.
     public let imageFrame: CGRect?
 
-    init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], lines: [LaidLine], text: String,
-         links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?) {
-        self.height = height; self.glyphs = glyphs; self.rects = rects; self.lines = lines; self.text = text
+    public init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], icons: [PlacedIcon] = [],
+                lines: [LaidLine], text: String, links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?) {
+        self.height = height; self.glyphs = glyphs; self.rects = rects; self.icons = icons; self.lines = lines
+        self.text = text
         self.links = links; self.linkRanges = linkRanges; self.imageFrame = imageFrame
     }
 
@@ -123,7 +160,7 @@ public struct BlockLayoutContext: @unchecked Sendable {
 }
 
 enum BlockLayout {
-    static func layout(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> LaidBlock {
+    static func layoutDefault(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> LaidBlock {
         item.text.withUnsafeBufferPointer { bytes in
             layout(block, item: item, bytes: bytes, context: context)
         }
@@ -373,15 +410,16 @@ enum BlockLayout {
                          text: builder.string.string, links: builder.links, linkRanges: linkRanges, imageFrame: imageFrame)
     }
 
-    private static func forcedBreak(_ string: NSString, from start: Int) -> Int {
+    static func forcedBreak(_ string: NSString, from start: Int) -> Int {
         let found = string.rangeOfCharacter(from: .newlines, options: [], range: NSRange(location: start, length: string.length - start))
         if found.location == NSNotFound { return string.length - start }
         return found.location - start + 1
     }
 
-    private static func appendGlyphs(of line: CTLine, origin: CGPoint, fonts: TranscriptFonts,
-                                     into glyphs: inout [PlacedGlyph], rects: inout [PlacedRect],
-                                     lineTop: CGFloat, lineHeight: CGFloat) {
+    static func appendGlyphs(of line: CTLine, origin: CGPoint, fonts: TranscriptFonts,
+                             into glyphs: inout [PlacedGlyph], rects: inout [PlacedRect],
+                             lineTop: CGFloat, lineHeight: CGFloat,
+                             inlineCode: InlineCodeStyle? = InlineCodeStyle(background: ColorRole.inlineCodeBackground.rawValue)) {
         let runs = CTLineGetGlyphRuns(line) as! [CTRun]
         for run in runs {
             let count = CTRunGetGlyphCount(run)
@@ -389,27 +427,29 @@ enum BlockLayout {
             let attributes = CTRunGetAttributes(run) as NSDictionary
             let font = attributes[kCTFontAttributeName as String] as! CTFont
             let fontID = fonts.id(of: font)
-            let role = ColorRole(rawValue: (attributes[TranscriptAttribute.role.rawValue] as? NSNumber)?.uint8Value ?? 0) ?? .text
+            let color: ColorIndex = (attributes[TranscriptAttribute.role.rawValue] as? NSNumber)?.uint8Value ?? 0
             var runGlyphs = [CGGlyph](repeating: 0, count: count)
             var positions = [CGPoint](repeating: .zero, count: count)
             CTRunGetGlyphs(run, CFRange(location: 0, length: count), &runGlyphs)
             CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
             for index in 0..<count {
                 glyphs.append(PlacedGlyph(x: Float(origin.x + positions[index].x), y: Float(origin.y - positions[index].y),
-                                          glyph: runGlyphs[index], font: fontID, role: role))
+                                          glyph: runGlyphs[index], font: fontID, color: color))
             }
-            if lineHeight > 0, attributes[TranscriptAttribute.inlineCode.rawValue] != nil {
+            if lineHeight > 0, let inlineCode, attributes[TranscriptAttribute.inlineCode.rawValue] != nil {
                 let width = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil)
                 let ascent = CTFontGetAscent(font)
                 let descent = CTFontGetDescent(font)
-                rects.append(PlacedRect(rect: CGRect(x: origin.x + positions[0].x - 3, y: origin.y - ascent - 2,
-                                                     width: width + 6, height: ascent + descent + 4),
-                                        role: .inlineCodeBackground, radius: 4, corners: 15))
+                rects.append(PlacedRect(rect: CGRect(x: origin.x + positions[0].x - inlineCode.padX,
+                                                     y: origin.y - ascent - inlineCode.padY,
+                                                     width: width + 2 * inlineCode.padX,
+                                                     height: ascent + descent + 2 * inlineCode.padY),
+                                        color: inlineCode.background, radius: Float(inlineCode.radius), corners: 15))
             }
         }
     }
 
-    private static func appendCode(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage,
+    static func appendCode(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage,
                                    font: CTFont, role: ColorRole, into builder: inout DisplayBuilder) {
         guard !range.isEmpty else {
             builder.append(" ", font: font, role: role)
@@ -433,7 +473,7 @@ enum BlockLayout {
         if cursor < range.upperBound { builder.append(bytes: bytes, cursor..<range.upperBound, font: font, role: role) }
     }
 
-    private static func appendTable(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, fonts: TranscriptFonts,
+    static func appendTable(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, fonts: TranscriptFonts,
                                     into builder: inout DisplayBuilder) {
         var rows: [[String]] = []
         var lineStart = range.lowerBound
@@ -464,5 +504,51 @@ enum BlockLayout {
             }
             builder.append(text, font: rowIndex == 0 ? fonts.monoBold : fonts.mono, role: rowIndex == 0 ? .text : .codeText)
         }
+    }
+
+    /// The default look's height estimate, from a block's byte count and line count.
+    static func estimateDefault(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double {
+        let metrics = context.metrics
+        func lineHeight(_ font: CTFont) -> Double {
+            Double(ceil((CTFontGetAscent(font) + CTFontGetDescent(font)) * metrics.lineSpacing))
+        }
+        let lineHeights = (body: lineHeight(context.fonts.body), mono: lineHeight(context.fonts.mono),
+                           small: lineHeight(context.fonts.small))
+        let carded = item.role == .user || item.kind == .tool || item.kind == .diff
+        let pad = carded ? Double(metrics.cardPadding) : 0
+        var height = 0.0
+        if block.flags.contains(.firstInItem) { height += Double(metrics.itemGap) + (carded ? pad : 0) }
+        if block.flags.contains(.lastInItem), carded { height += pad }
+        let width = Double(context.contentWidth) - 2 * pad
+        let bytes = Int(block.end) - Int(block.start)
+        switch block.kind {
+        case .codeLine, .toolLine, .diffLine:
+            let columns = max(1, Int((width - 20) / Double(context.fonts.monoAdvance)))
+            height += Double(max(1, (bytes + columns - 1) / columns)) * lineHeights.mono
+            if block.kind == .codeLine {
+                if block.flags.contains(.firstInGroup) { height += 8 }
+                if block.flags.contains(.lastInGroup) { height += 8 + (block.flags.contains(.lastInItem) ? 0 : Double(metrics.blockGap)) }
+            }
+        case .toolHeader:
+            height += lineHeights.small + 4
+        case .toolMore:
+            height += lineHeights.small
+        case .image:
+            let size = item.imageSize
+            let maxWidth = min(width, 480)
+            let scale = size.width > 0 ? min(1, maxWidth / Double(size.width)) : 1
+            height += max(40, Double(size.height) * scale)
+        case .rule:
+            height += lineHeights.body + Double(metrics.blockGap)
+        case .table:
+            height += Double(max(1, TextLayoutEngine.newlines(in: block, item: item) + 1)) * lineHeights.mono + Double(metrics.blockGap)
+        case .heading:
+            height += lineHeights.body * 1.4 + Double(metrics.blockGap) * 1.5
+        case .paragraph, .listItem, .quote:
+            let columns = max(1, Int(width / Double(context.fonts.bodyAdvance)))
+            let lines = max(1, (bytes + columns - 1) / columns) + TextLayoutEngine.newlines(in: block, item: item)
+            height += Double(lines) * lineHeights.body + Double(metrics.blockGap)
+        }
+        return ceil(height)
     }
 }

@@ -18,9 +18,9 @@ public final class TranscriptDocument {
     private var cache: [Int: LaidBlock] = [:]
     private var epoch: UInt64 = 0
     public private(set) var context: BlockLayoutContext
+    public let presenter: TranscriptPresenter
     private let queue = DispatchQueue(label: "dev.cmux.metal-transcript.layout", qos: .userInitiated)
     private var prefetchToken: UInt64 = 0
-    private var lineHeights: (body: Double, mono: Double, small: Double)
 
     /// Counters a bench reads.
     public private(set) var stats = Stats()
@@ -31,15 +31,11 @@ public final class TranscriptDocument {
         public var scanMs = 0.0
     }
 
-    public init(metrics: TranscriptMetrics, fonts: TranscriptFonts? = nil, width: CGFloat = 600) {
+    public init(metrics: TranscriptMetrics, fonts: TranscriptFonts? = nil, width: CGFloat = 600,
+                presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
         let fonts = fonts ?? TranscriptFonts(metrics: metrics)
         context = BlockLayoutContext(width: width, metrics: metrics, fonts: fonts)
-        lineHeights = (0, 0, 0)
-        lineHeights = (lineHeight(fonts.body), lineHeight(fonts.mono), lineHeight(fonts.small))
-    }
-
-    private func lineHeight(_ font: CTFont) -> Double {
-        Double(ceil((CTFontGetAscent(font) + CTFontGetDescent(font)) * context.metrics.lineSpacing))
+        self.presenter = presenter
     }
 
     public var totalHeight: Double { heights.total }
@@ -93,7 +89,7 @@ public final class TranscriptDocument {
         let end = index + 1 < itemStarts.count ? itemStarts[index + 1] : blocks.count
         var scanned: [Block] = []
         BlockScanner.scan(item: item, itemIndex: Int32(index), from: 0, fence: nil,
-                          foldLines: context.metrics.toolFoldLines, into: &scanned)
+                          foldLines: presenter.toolFoldLines, into: &scanned)
         markItemEdges(&scanned)
         blocks.replaceSubrange(start..<end, with: scanned)
         let delta = scanned.count - (end - start)
@@ -126,7 +122,7 @@ public final class TranscriptDocument {
         // The scanner reads `blocks.last` to know whether a resumed fence already has lines: hand it the item's.
         if firstNew > start { scanned.append(blocks[firstNew - 1]) }
         BlockScanner.scan(item: items[itemIndex], itemIndex: Int32(itemIndex), from: resume.offset, fence: resume.fence,
-                          foldLines: context.metrics.toolFoldLines, into: &scanned)
+                          foldLines: presenter.toolFoldLines, into: &scanned)
         if firstNew > start {
             // A closing fence may have flagged the carried block; keep that change.
             blocks[firstNew - 1] = scanned.removeFirst()
@@ -143,7 +139,7 @@ public final class TranscriptDocument {
         if appendStart { itemStarts.append(blocks.count) }
         let start = blocks.count
         BlockScanner.scan(item: items[index], itemIndex: Int32(index), from: from, fence: fence,
-                          foldLines: context.metrics.toolFoldLines, into: &blocks)
+                          foldLines: presenter.toolFoldLines, into: &blocks)
         if blocks.count == start {
             // An empty item still takes a block, so it has a place (an empty streamed answer).
             blocks.append(Block(item: Int32(index), kind: .paragraph, start: 0, end: 0))
@@ -204,7 +200,7 @@ public final class TranscriptDocument {
         if let laid = cache[index] { return (laid, 0) }
         let started = CFAbsoluteTimeGetCurrent()
         let (block, item) = snapshot(index)
-        let laid = BlockLayout.layout(block, item: item, context: context)
+        let laid = presenter.layout(block, item: item, context: context)
         stats.syncLayouts += 1
         stats.syncLayoutMs += (CFAbsoluteTimeGetCurrent() - started) * 1000
         cache[index] = laid
@@ -225,6 +221,7 @@ public final class TranscriptDocument {
         tokenLock.unlock()
         let epoch = epoch
         let context = context
+        let presenter = presenter
         let jobs = wanted.map { index -> (Int, Block, TranscriptItem) in
             let (block, item) = snapshot(index)
             return (index, block, item)
@@ -236,7 +233,7 @@ public final class TranscriptDocument {
             for (offset, job) in jobs.enumerated() {
                 // A newer prefetch makes the rest of this one moot (the reader moved on).
                 if offset % 16 == 15, let self, self.prefetchTokenSnapshot() != token { break }
-                results.append((job.0, BlockLayout.layout(job.1, item: job.2, context: context)))
+                results.append((job.0, presenter.layout(job.1, item: job.2, context: context)))
             }
             DispatchQueue.main.async {
                 guard let self, self.epoch == epoch else { return }
@@ -294,63 +291,10 @@ public final class TranscriptDocument {
 
     // MARK: Estimates
 
-    /// A block's height before layout, from its byte count and line count.
+    /// A block's height before layout (the presenter's estimate).
     public func estimate(_ index: Int) -> Double {
-        let block = blocks[index]
-        let item = items[Int(block.item)]
-        let metrics = context.metrics
-        let carded = item.role == .user || item.kind == .tool || item.kind == .diff
-        let pad = carded ? Double(metrics.cardPadding) : 0
-        var height = 0.0
-        if block.flags.contains(.firstInItem) { height += Double(metrics.itemGap) + (carded ? pad : 0) }
-        if block.flags.contains(.lastInItem), carded { height += pad }
-        let width = Double(context.contentWidth) - 2 * pad
-        let bytes = Int(block.end) - Int(block.start)
-        switch block.kind {
-        case .codeLine, .toolLine, .diffLine:
-            let columns = max(1, Int((width - 20) / Double(context.fonts.monoAdvance)))
-            height += Double(max(1, (bytes + columns - 1) / columns)) * lineHeights.mono
-            if block.kind == .codeLine {
-                if block.flags.contains(.firstInGroup) { height += 8 }
-                if block.flags.contains(.lastInGroup) { height += 8 + (block.flags.contains(.lastInItem) ? 0 : Double(metrics.blockGap)) }
-            }
-        case .toolHeader:
-            height += lineHeights.small + 4
-        case .toolMore:
-            height += lineHeights.small
-        case .image:
-            let size = item.imageSize
-            let maxWidth = min(width, 480)
-            let scale = size.width > 0 ? min(1, maxWidth / Double(size.width)) : 1
-            height += max(40, Double(size.height) * scale)
-        case .rule:
-            height += lineHeights.body + Double(metrics.blockGap)
-        case .table:
-            height += Double(max(1, newlines(block, item) + 1)) * lineHeights.mono + Double(metrics.blockGap)
-        case .heading:
-            height += lineHeights.body * 1.4 + Double(metrics.blockGap) * 1.5
-        case .paragraph, .listItem, .quote:
-            let columns = max(1, Int(width / Double(context.fonts.bodyAdvance)))
-            let lines = max(1, (bytes + columns - 1) / columns) + newlines(block, item)
-            height += Double(lines) * lineHeights.body + Double(metrics.blockGap)
-        }
-        return ceil(height)
-    }
-
-    private func newlines(_ block: Block, _ item: TranscriptItem) -> Int {
-        let start = Int(block.start)
-        let end = min(Int(block.end), item.text.count)
-        guard start < end else { return 0 }
-        return item.text.withUnsafeBufferPointer { buffer in
-            var count = 0
-            var offset = start
-            while offset < end {
-                let next = BlockScanner.lineEnd(UnsafeBufferPointer(rebasing: buffer[0..<end]), from: offset)
-                if next < end { count += 1 }
-                offset = next + 1
-            }
-            return count
-        }
+        let (block, item) = (blocks[index], items[Int(blocks[index].item)])
+        return presenter.estimate(block, item: item, context: context)
     }
 
     // MARK: Queries
@@ -379,6 +323,6 @@ public final class TranscriptDocument {
     public func displayText(_ index: Int) -> String {
         if let laid = cache[index] { return laid.text }
         let (block, item) = snapshot(index)
-        return BlockLayout.layout(block, item: item, context: context).text
+        return presenter.layout(block, item: item, context: context).text
     }
 }
