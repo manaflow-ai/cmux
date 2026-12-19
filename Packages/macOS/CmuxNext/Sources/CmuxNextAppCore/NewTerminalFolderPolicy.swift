@@ -30,12 +30,14 @@ public struct NewTerminalFolderPolicy {
     /// agent-home pick stops inheritance (returns `nil`), otherwise the tab's own folder wins
     /// before consulting the trail.
     @MainActor public static func inheritedFolder(
+        focusedTerminal: Bool = false,
         pickedAgentHome: Bool,
         tabFolder: () -> String?,
         trailFolder: () -> String?
     ) -> String? {
         guard !pickedAgentHome else { return nil }
-        return tabFolder() ?? trailFolder()
+        let folder = tabFolder()
+        return focusedTerminal ? folder : folder ?? trailFolder()
     }
 
     /// Filters a New Tab page's folder for terminal inheritance on this Mac: home (`~`), paths

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextWakeups
 public import Foundation
 public import Observation
@@ -189,6 +190,10 @@ public final class TabModel: Identifiable {
     /// hash its ``SurfaceID`` or subscribe a title observer to every store's revision.
     @ObservationIgnored public internal(set) var storeOwnerID: ObjectIdentifier?
     @ObservationIgnored private var observedCwd: String?
+    /// A report of nil is meaningful. It clears a stale snapshot cwd after a
+    /// foreign-host OSC 7/1337 report, so do not use the optional value alone
+    /// to distinguish "no report yet" from "reported no local folder".
+    @ObservationIgnored private var observedCwdReported = false
     public var displayTitle: String {
         if let name, !name.isEmpty { return name }
         return titleText
@@ -497,7 +502,8 @@ public final class TabModel: Identifiable {
 
     /// The folder the shell reported, already a path (`path(reported:)`).
     func setObservedCwd(_ value: String?) {
-        guard observedCwd != value else { return }
+        guard !observedCwdReported || observedCwd != value else { return }
+        observedCwdReported = true
         observedCwd = value
         refreshCwd()
     }
@@ -508,18 +514,29 @@ public final class TabModel: Identifiable {
     static func path(reported value: String) -> String? {
         var path: String? = value
         if value.hasPrefix("file://") {
-            path = URL(string: value)?.path
+            guard let url = URL(string: value), url.host.map(isLocalHost) ?? true else { return nil }
+            path = url.path
         } else if value.hasPrefix("kitty-shell-cwd://") {
             let rest = value.dropFirst("kitty-shell-cwd://".count)
-            let fromSlash = rest.drop { $0 != "/" }
-            path = fromSlash.isEmpty ? nil : String(fromSlash)
+            guard let slash = rest.firstIndex(of: "/") else { return nil }
+            let host = String(rest.prefix(upTo: slash))
+            guard host.isEmpty || isLocalHost(host) else { return nil }
+            path = String(rest.suffix(from: slash))
         }
         // Only an absolute local path; a relative or `~` report says nothing usable.
         return path?.hasPrefix("/") == true ? path : nil
     }
 
+    private static func isLocalHost(_ host: String) -> Bool {
+        let kernelHost = MacName().kernelHostName()
+        host.caseInsensitiveCompare("localhost") == .orderedSame
+            || host == "127.0.0.1"
+            || host == "::1"
+            || (!kernelHost.isEmpty && host.caseInsensitiveCompare(kernelHost) == .orderedSame)
+    }
+
     private func refreshCwd() {
-        let value = snapshot.cwd ?? observedCwd
+        let value = observedCwdReported ? observedCwd : snapshot.cwd
         if cwd != value { cwd = value }
     }
 }

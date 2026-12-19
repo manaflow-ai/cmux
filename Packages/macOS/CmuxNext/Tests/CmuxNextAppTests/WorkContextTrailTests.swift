@@ -173,6 +173,27 @@ struct NewTerminalStartInheritanceTests {
                 "a workspace with a terminal tab leaves inheritance to the daemon's new_terminal_cwd")
     }
 
+    @Test func aFocusedTerminalWithoutALocalFolderDoesNotReviveTheWorkTrail() throws {
+        let services = Self.services()
+        let focused = TabSnapshot(surface: 1, kind: .pty, title: "zsh", cwd: nil)
+        let previous = TabSnapshot(surface: 2, kind: .pty, title: "zsh", cwd: "/tmp")
+        services.daemon.store.apply(snapshot: DaemonTree(workspaces: [
+            WorkspaceSnapshot(id: 1, key: nil, name: "focused", screens: [
+                ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [focused])]),
+            ]),
+            WorkspaceSnapshot(id: 2, key: nil, name: "previous", screens: [
+                ScreenSnapshot(id: 2, layout: .leaf(2), panes: [PaneSnapshot(id: 2, tabs: [previous])]),
+            ]),
+        ]))
+        let focusedTab = try #require(services.daemon.store.tab(surface: 1))
+        let previousTab = try #require(services.daemon.store.tab(surface: 2))
+        let focusedPane = try #require(services.daemon.store.workspaces[0].screens[0].panes[0])
+        services.workContext.record(WorkContextTrail.Entry(tab: previousTab.id, workspace: services.daemon.store.workspaces[1].id, window: "win1", kind: .terminal))
+        focusedTab.setObservedCwd(nil)
+
+        #expect(NewTerminalStart.inherited(besides: focusedTab, in: focusedPane, services: services) == nil)
+    }
+
     @Test func firstPageNewTabPropagatesFolderFiltersHomeAndRespectsMountedAgentHome() async throws {
         let services = Self.services()
         let project = try Self.tempDir("first-page")

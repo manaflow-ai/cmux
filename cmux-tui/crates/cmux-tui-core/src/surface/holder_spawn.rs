@@ -290,8 +290,7 @@ fn holder_command(opts: &SurfaceOptions) -> HolderCommand {
             entry
         })
         .collect();
-    let cwd =
-        opts.cwd.clone().or_else(platform::default_terminal_cwd).unwrap_or_else(|| "/".into());
+    let cwd = platform::terminal_cwd_for_spawn(opts.cwd.as_deref()).unwrap_or_else(|| "/".into());
     // A frontend's shell starts through login(1) (`login_shell`): a login
     // shell, a utmpx record, and "Last login" as the first paint. The
     // holder's CLOSE signals every process group on the PTY, so the shell

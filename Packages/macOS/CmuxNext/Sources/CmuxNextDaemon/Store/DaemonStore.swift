@@ -585,7 +585,9 @@ public final class DaemonStore: StateResourceQueries {
         // By its terminal first: a tab a restore or reopen gave a new surface finds its agent (cmux#49392).
         if let agent = agents.status(for: tab) { tab.setAgent(agent) }
         if let presence = heldPresence.removeValue(forKey: tab.surface) { tab.setPresence(presence) }
-        tab.setObservedCwd(directories.directory(for: tab.surface))
+        if directories.hasReport(for: tab.surface) {
+            tab.setObservedCwd(directories.directory(for: tab.surface))
+        }
     }
 
     /// Publishes a tab list change once the visible state is complete.
