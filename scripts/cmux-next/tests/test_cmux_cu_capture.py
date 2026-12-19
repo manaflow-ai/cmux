@@ -127,5 +127,36 @@ class TestCmuxCuCapture(unittest.TestCase):
             self.assertEqual(res["dismissed"], "a1")
 
 
+    def test_hot_verify_shooter_falls_back_to_cmux_computer_use(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("hot_verify_mod", SCRIPTS_DIR / "hot-verify.py")
+        assert spec and spec.loader
+        hv = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hv)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = root / "calls.jsonl"
+            cli = _make_fake_cli(root, log, enabled=True)
+            out = root / "window.png"
+            shooter = hv.Shooter()
+            failed = mock.Mock(returncode=1, stdout="", stderr="could not create image from window")
+            real_run = hv.subprocess.run
+
+            def fake_run(cmd, *args, **kwargs):
+                if cmd and cmd[0] == "screencapture":
+                    return failed
+                return real_run(cmd, *args, **kwargs)
+
+            with (
+                mock.patch.dict(os.environ, {"CMUX_CU_CLI": str(cli)}),
+                mock.patch.object(hv, "window_id", return_value=777),
+                mock.patch.object(hv.subprocess, "run", side_effect=fake_run),
+            ):
+                method = shooter(12345, out)
+            self.assertEqual(method, "cmux-computer-use")
+            self.assertTrue(out.is_file())
+            self.assertTrue(out.read_bytes().startswith(b"\x89PNG"))
+
 if __name__ == "__main__":
     unittest.main()

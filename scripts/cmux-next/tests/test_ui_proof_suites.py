@@ -249,5 +249,72 @@ class TestCLISubcommands(unittest.TestCase):
             self.assertTrue(Path(rep["runs"][0]["fixture_manifest"]).is_file())
 
 
+
+class TestHostWorldFlowExecution(unittest.TestCase):
+    def test_suite_to_flow_compiles_all_seven_suites(self) -> None:
+        suites = ups.load_suites()
+        self.assertGreaterEqual(len(suites), 7)
+        for suite in suites:
+            with tempfile.TemporaryDirectory() as tmp:
+                manifest = ups.materialize_fixture(suite, Path(tmp))
+                flow = ups.suite_to_flow(suite, manifest)
+                self.assertEqual(flow["suite"], suite["name"])
+                self.assertEqual(flow["compare"], bool(suite["capture"].get("before_after", True)))
+                self.assertEqual(flow["fps"], suite["capture"]["fps"])
+                self.assertTrue(flow["steps"])
+                dumped = json.dumps(flow)
+                self.assertNotIn("${host_world:", dumped)
+                for step in flow["steps"]:
+                    self.assertNotIn("wait_ms", step)
+                    self.assertNotIn("keyframe", step)
+
+    def test_run_execute_drives_hot_verify_and_packages_clip(self) -> None:
+        script = str(SCRIPTS_DIR / "ui_proof_suites.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            root_dir = Path(tmp)
+            fake_hv = root_dir / "fake-hot-verify.py"
+            fake_hv.write_text(
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "args = sys.argv[1:]\n"
+                "out = Path(args[args.index('--out') + 1])\n"
+                "state = Path(args[args.index('--state') + 1])\n"
+                "(out / 'flow').mkdir(parents=True, exist_ok=True)\n"
+                "(out / 'flow' / 'after.mp4').write_bytes(b'\\x00\\x00\\x00\\x18ftypmp42FAKE')\n"
+                "(out / 'seen-state.json').write_text(state.read_text())\n"
+                "print(json.dumps({'ok': True, 'state': str(state)}))\n",
+                encoding="utf-8",
+            )
+            fake_clip = root_dir / "fake-clip.py"
+            fake_clip.write_text(
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "args = sys.argv[1:]\n"
+                "out = Path(args[args.index('--out') + 1])\n"
+                "out.mkdir(parents=True, exist_ok=True)\n"
+                "(out / 'clip-proof.json').write_text(json.dumps({'ok': True, 'clip': args[args.index('--clip') + 1]}))\n"
+                "print(json.dumps({'ok': True}))\n",
+                encoding="utf-8",
+            )
+            run_out = subprocess.run(
+                [
+                    sys.executable, "-I", script, "run",
+                    "--suite", "annotation-composer",
+                    "--out", str(root_dir / "out"),
+                    "--execute",
+                    "--hot-verify", str(fake_hv),
+                    "--clip-tool", str(fake_clip),
+                    "--json",
+                ],
+                check=True, capture_output=True, text=True,
+            )
+            rep = json.loads(run_out.stdout)
+            self.assertEqual(len(rep["runs"]), 1)
+            run = rep["runs"][0]
+            self.assertEqual(run["status"], "executed")
+            self.assertTrue(Path(run["flow_path"]).is_file())
+            self.assertTrue(Path(run["proof_dir"]).joinpath("clip-proof.json").is_file())
+            self.assertTrue(Path(run["look_out"]).joinpath("seen-state.json").is_file())
+
 if __name__ == "__main__":
     unittest.main()

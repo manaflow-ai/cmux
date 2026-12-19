@@ -1534,6 +1534,17 @@ class Shooter:
                 if done.returncode == 0 and path.is_file() and path.stat().st_size > 0:
                     return "screencapture"
         why = f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}"
+        try:
+            _script_dir = str(Path(__file__).resolve().parent)
+            if _script_dir not in sys.path:
+                sys.path.insert(0, _script_dir)
+            import cmux_cu_capture as _cu
+            cu_cli = _cu.find_cmux_cli()
+            if cu_cli and _cu.is_available(cu_cli):
+                _cu.screenshot_window(cu_cli, wid, path)
+                return "cmux-computer-use"
+        except Exception as cu_err:
+            why += f"; cmux-computer-use: {str(cu_err)[:200]}"
         sock = self.sockets.get(pid)
         if sock:
             # A stale file (the repaint watch's scratch shot) must never pass for this shot.

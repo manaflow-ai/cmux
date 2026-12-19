@@ -36,6 +36,11 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import ui_proof_exec  # noqa: E402
+
+suite_to_flow = ui_proof_exec.suite_to_flow
 REPO_ROOT = HERE.parents[1]
 SUITE_DIR = HERE / "ui-proof-suites"
 
@@ -804,6 +809,14 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "run":
             sp.add_argument("--out", type=Path, required=True, help="Output directory for materialized fixtures and run plan")
             sp.add_argument("--dry-run", action="store_true", help="Materialize fixtures and emit execution commands without launching apps")
+            sp.add_argument("--execute", action="store_true", help="Execute materialized Host-World flows via hot-verify.py and package clips")
+            sp.add_argument("--hot-verify", type=Path, default=ui_proof_exec.DEFAULT_HOT_VERIFY, help="Path to hot-verify.py")
+            sp.add_argument("--clip-tool", type=Path, default=ui_proof_exec.DEFAULT_CLIP_TOOL, help="Path to ui_proof_clip.py")
+            sp.add_argument("--pr", help="Optional PR number forwarded to hot-verify.py")
+            sp.add_argument("--head", help="Optional PR head SHA forwarded to hot-verify.py")
+            sp.add_argument("--app", type=Path, help="Optional built app bundle forwarded to hot-verify.py --head-app")
+            sp.add_argument("--cmux-cli", help="Optional cmux CLI path for first-party cmux computer-use capture")
+            sp.add_argument("--no-package", action="store_true", help="Skip ui_proof_clip.py packaging after execution")
 
     p_mat = sub.add_parser("materialize", help="Materialize a deterministic Host-World fixture for one suite")
     p_mat.add_argument("--suite", required=True, help="Scenario suite name")
@@ -907,15 +920,35 @@ def main(argv: list[str] | None = None) -> int:
         suite = by_name[item["name"]]
         suite_out = out_dir / suite["name"]
         fixture_manifest = materialize_fixture(suite, suite_out / "fixture")
-        runs.append({
-            "suite": suite["name"],
-            "backend": suite["backend"],
-            "fps": suite["capture"]["fps"],
-            "fixture_digest": fixture_manifest["digest_sha256"],
-            "fixture_manifest": str(suite_out / "fixture" / "host-world-fixture.json"),
-            "dry_run": bool(args.dry_run),
-            "status": "planned" if args.dry_run else "fixture_ready",
-        })
+        if args.execute and not args.dry_run:
+            runs.append(
+                ui_proof_exec.execute_suite(
+                    suite,
+                    fixture_manifest,
+                    suite_out,
+                    hot_verify=args.hot_verify,
+                    clip_tool=args.clip_tool,
+                    pr=args.pr,
+                    head=args.head,
+                    app_path=args.app,
+                    cmux_cli=args.cmux_cli,
+                    package_clip=not args.no_package,
+                )
+            )
+        else:
+            flow = suite_to_flow(suite, fixture_manifest)
+            flow_path = suite_out / "flow.json"
+            flow_path.write_text(json.dumps(flow, indent=2) + "\n", encoding="utf-8")
+            runs.append({
+                "suite": suite["name"],
+                "backend": suite["backend"],
+                "fps": suite["capture"]["fps"],
+                "fixture_digest": fixture_manifest["digest_sha256"],
+                "fixture_manifest": str(suite_out / "fixture" / "host-world-fixture.json"),
+                "flow_path": str(flow_path),
+                "dry_run": bool(args.dry_run),
+                "status": "planned" if args.dry_run else "fixture_ready",
+            })
     run_report = {"plan": plan, "runs": runs}
     (out_dir / "ui-proof-run-plan.json").write_text(json.dumps(run_report, indent=2) + "\n", encoding="utf-8")
     if args.json:
