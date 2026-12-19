@@ -17,10 +17,13 @@ import Testing
         return ChiefPreferences(defaults: defaults)
     }
 
+    /// The Mac: its conversation owner (`daemon`), and Chief's engine for the session's engine read.
+    private func newMac() -> ScriptedChiefMac { ScriptedChiefMac([(true, ScriptedChiefMac.report)]) }
+
     /// A launch of the app against the Mac's Chief: a new session over a new link, with what this
     /// phone kept (`preferences`).
-    private func launch(_ daemon: FakeDaemon, _ preferences: ChiefPreferences) async throws -> ChiefSession {
-        let link = MockMacLink { _, request in daemon.respond(request) }
+    private func launch(_ mac: ScriptedChiefMac, _ preferences: ChiefPreferences) async throws -> ChiefSession {
+        let link = MockMacLink { _, request in mac.respond(request) }
         let client = DaemonClient(channel: try await link.openChannel(service: ChiefDaemonBackend.service, args: [:]))
         let session = ChiefSession(backend: ChiefOfflineBackend(), preferences: preferences, clock: ImmediateClock(),
                                    notifications: NotificationCenter())
@@ -37,10 +40,11 @@ import Testing
 
     @Test(arguments: [true, false])
     func aReplyOffScreenCountsUntilViewedAndARelaunchDoesNotCountItAgain(receipts: Bool) async throws {
-        let daemon = FakeDaemon()
+        let mac = newMac()
+        let daemon = mac.daemon
         let preferences = preferences()
         if !receipts { preferences.setSendsReadReceipts(false, "conv_chief") }
-        let session = try await launch(daemon, preferences)
+        let session = try await launch(mac, preferences)
         let sources = ChiefSources(mac: session, cloud: ChiefSession(backend: ChiefOfflineBackend(), preferences: preferences),
                                    selection: UserDefaults(suiteName: "chief-tab-badge-sources-\(UUID().uuidString)")!)
         #expect(session.tabBadge == 0, "nothing from Chief yet")
@@ -66,7 +70,7 @@ import Testing
         session.store.stop()
 
         // Relaunch: the read position comes back with the conversation, so nothing is unread again.
-        let relaunched = try await launch(daemon, preferences)
+        let relaunched = try await launch(mac, preferences)
         try await waitUntil("the kept read position") { relaunched.store.lastReadSeq == 2 }
         #expect(relaunched.tabBadge == 0, "a relaunch counts what was read again")
         // Only what comes after counts.
@@ -77,10 +81,11 @@ import Testing
 
     /// Hide Alerts: the Mac's Chief item shows no dot for a muted conversation, so the tab shows no count.
     @Test func aMutedChiefShowsNoBadge() async throws {
-        let daemon = FakeDaemon()
+        let mac = newMac()
+        let daemon = mac.daemon
         let preferences = preferences()
         preferences.setMuted(true, "conv_chief")
-        let session = try await launch(daemon, preferences)
+        let session = try await launch(mac, preferences)
         await chiefPosts("Done: the tests pass.", daemon, session)
         try await waitUntil("the reply is unread") { session.unreadCount == 1 }
         #expect(session.isMuted)
