@@ -273,8 +273,14 @@ export function App({ config, initialStatus }: ConfigProps) {
       hover.onLineEnter(line, record);
       labelGutterUtilityButton(line.numberElement, addCommentLabel);
     }) as any;
-    options.onLineClick = ((click: DiffLineClick, context: { item: DiffItem }) =>
-      lineClick.current(click, context.item)) as any;
+    // A click or tap on a line number selects the line, and Pierre puts the "+" on the selection with no
+    // hover at all (a touch, VoiceOver, an automation that posts no mouse move): name it there too, or
+    // "Add comment" shows as a nameless button. The feature-flow walk's hover never reached the page, so
+    // diff-comment found no "Add comment" on any walk 11-29..12-01.
+    options.onLineClick = ((click: DiffLineClick & { numberElement?: Element }, context: { item: DiffItem }) => {
+      labelGutterUtilityButton(click.numberElement, addCommentLabel);
+      lineClick.current(click, context.item);
+    }) as any;
     if (bulkBarRoom) options.layout = { paddingTop: 0, gap: 1, ...options.layout, paddingBottom: DIFF_BULK_BAR_ROOM };
     // The open's timeline goes to the host once a file with hunks has drawn its rows (openTiming.ts).
     options.onPostRender = ((_node: HTMLElement, _instance: unknown, phase: string, context?: { item?: DiffItem }) => {
