@@ -46,6 +46,25 @@ import Testing
         try #require(sidebar.list.groupEditor.cardFrame(height: 320), "no open editor")
     }
 
+    /// The create reply opens the editor in the same turn that it inserts a new, empty group.
+    @Test(arguments: [false, true])
+    func newEmptyGroupHasAnEditorBeforeTheNextRender(pointerOverSidebar: Bool) throws {
+        let (sidebar, _, window) = try Self.sidebar(width: 240)
+        defer { Self.close(sidebar, window) }
+        sidebar.renderNow()
+        sidebar.list.pointerIsOverList = { _ in pointerOverSidebar }
+        let section = try #require(sidebar.model.sections.first)
+        let id = GroupID("empty")
+        let group = SidebarGroup(id: id, name: "New Group", workspaces: [])
+        sidebar.model.setSections([SidebarSection(kind: section.kind, nodes: [.group(group)] + section.nodes)])
+        if pointerOverSidebar { sidebar.renderNow() }
+
+        sidebar.beginRename(group: id)
+
+        #expect(sidebar.list.groupEditor.shownGroup == id)
+        #expect(sidebar.list.rowViews[.group(id)] != nil)
+    }
+
     @Test(arguments: widths)
     func theMoreButtonOpensTheGroupEditorUnderTheButton(width: CGFloat) throws {
         let (sidebar, id, window) = try Self.sidebar(width: width)
