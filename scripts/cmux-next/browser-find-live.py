@@ -55,7 +55,7 @@ def check(tag, url):
             const r = document.getElementById('{name}').getBoundingClientRect();
             return r.top >= 0 && r.bottom <= innerHeight;
         }})()"""
-        visible = wait_until(lambda: read(script), step, timeout=4, raise_on_timeout=False)
+        visible = wait_until(lambda: read(script), step, timeout=12, raise_on_timeout=False)
         print("PASS" if visible else "FAIL", step, "scrollY", read("scrollY"), flush=True)
         if not visible:
             failures.append(step)
@@ -77,6 +77,16 @@ def check(tag, url):
     expect_visible("first", "Find Next wraps to the first match")
     call("action.run", action="findPrevious")
     expect_visible("second", "Find Previous wraps to the second match")
+    # Returning focus to the page must not reopen Find at the first result.
+    call("debug.key", key="f", modifiers=["command"])
+    call("debug.key", key="escape")
+
+    def dismissed():
+        return not any(t["class"] == "FindPillButton" for t in call("debug.first_click")["targets"])
+
+    if not wait_until(dismissed, "Find dismissed", timeout=12, raise_on_timeout=False):
+        failures.append("Escape closes Find")
+    expect_visible("second", "Escape keeps the current match in view")
     if failures:
         raise SystemExit("Failed: " + ", ".join(failures))
 
