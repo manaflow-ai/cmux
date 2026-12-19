@@ -56,7 +56,7 @@ use crate::browser_location::PageLocation;
 use crate::mac::frame_port::{FrameInfo, FramePort, SendError};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::Sha256;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -484,7 +484,7 @@ impl Worker {
         let start = match Start::deserialize(body) {
             Ok(start) => start,
             Err(e) => {
-                return self.out.answer_error("start", id, "bad_request", &format!("start: {e}"))
+                return self.out.answer_error("start", id, "bad_request", &format!("start: {e}"));
             }
         };
         let ask = Ask {
@@ -811,36 +811,12 @@ fn protocol_to_uptime_us(protocol_us: u64) -> i64 {
 mod peer {
     use std::os::fd::RawFd;
 
-    /// `SOL_LOCAL` and `LOCAL_PEERTOKEN` from `<sys/un.h>`.
-    const SOL_LOCAL: libc::c_int = 0;
-    const LOCAL_PEERTOKEN: libc::c_int = 0x006;
+    use crate::webrtc_child::audit_token;
 
     /// The accepted process: its pid and pid version (audit token words 5 and 7).
     pub(super) struct Peer {
         pid: u32,
         version: u32,
-    }
-
-    fn audit_token(fd: RawFd) -> Result<[u32; 8], String> {
-        let mut token = [0u32; 8];
-        let mut length = size_of_val(&token) as libc::socklen_t;
-        // SAFETY: the out-buffer is valid for `length` bytes.
-        let result = unsafe {
-            libc::getsockopt(
-                fd,
-                SOL_LOCAL,
-                LOCAL_PEERTOKEN,
-                token.as_mut_ptr().cast(),
-                &raw mut length,
-            )
-        };
-        if result != 0 || length as usize != size_of_val(&token) {
-            return Err(format!(
-                "the control channel is not the app's socket (LOCAL_PEERTOKEN: {})",
-                std::io::Error::last_os_error()
-            ));
-        }
-        Ok(token)
     }
 
     fn identity(token: &[u32; 8]) -> (u32, u32) {

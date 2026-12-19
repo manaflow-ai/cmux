@@ -274,7 +274,17 @@ public final class MakeItYoursStepModel {
     @discardableResult
     public func setBackground(_ id: String?) -> Bool {
         guard id == nil || backgrounds.contains(where: { $0.id == id }) else { return false }
-        update { $0.background = id }
+        update { next in
+            if id == nil, next.background != nil {
+                // Restore the plain window the person started with. If setup opened
+                // on a wallpaper, drop its override and follow the theme. Settings
+                // pairs the material and opacity when removing a blur override.
+                let plain = opened?.background == nil ? opened : nil
+                next.material = plain?.material
+                next.opacity = plain?.opacity
+            }
+            next.background = id
+        }
         return true
     }
 

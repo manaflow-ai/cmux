@@ -190,6 +190,8 @@ def inferred_converts(init_text, aliases, qualified_aliases=frozenset(), local_a
 
 def file_typealiases(text):
     """List of `(enclosing_types_tuple, alias_name, rhs_text)` declared in `text`."""
+    if "typealias" not in text:
+        return []
     results = []
     lines = text.split("\n")
     brace_depth = 0
@@ -283,10 +285,15 @@ def resolve_aliases(texts):
     return unqualified_declared - nominal - non_function_aliases, qualified, per_file_local, per_file_non_function
 
 
+_LOCK_DECL = re.compile(r"\b(?:let|var)\s+(\w+)\s*(?::\s*" + LOCKS + r"\s*(?=<)|=\s*" + LOCKS + r"\s*(?=[<(]))")
+
+
 def closure_locks(text, aliases, qualified_aliases=frozenset(), local_aliases=frozenset()):
     """{property name: declaration line number} of the locks in `text` that hold a closure."""
+    if "Mutex" not in text and "OSAllocatedUnfairLock" not in text:
+        return {}
     found = {}
-    for match in re.finditer(r"\b(?:let|var)\s+(\w+)\s*(?::\s*" + LOCKS + r"\s*(?=<)|=\s*" + LOCKS + r"\s*(?=[<(]))", text):
+    for match in _LOCK_DECL.finditer(text):
         delim = text[match.end()]
         if delim == "<":
             argument = generic_argument(text, match.end())
@@ -325,6 +332,8 @@ def check(roots):
     findings = []
     for path in paths:
         text = texts[path]
+        if "Mutex" not in text and "OSAllocatedUnfairLock" not in text:
+            continue
         local = per_file_local[path]
         aliases = (shared_aliases - set(NOMINAL.findall(text)) - per_file_non_function[path]) | local
         locks = closure_locks(text, aliases, qualified_aliases, local)

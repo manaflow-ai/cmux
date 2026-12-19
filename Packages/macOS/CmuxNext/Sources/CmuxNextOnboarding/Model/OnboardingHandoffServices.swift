@@ -17,6 +17,8 @@ final class OnboardingHandoffServices: OnboardingServices {
     }
 
     func detectBrowsers() async -> [BrowserSource] { await inner.detectBrowsers() }
+    var safariImportHelperURL: URL? { inner.safariImportHelperURL }
+    func canReadSafari(at directory: URL) async -> Bool { await inner.canReadSafari(at: directory) }
     func runImport(_ plan: ImportPlan, progress: @escaping @MainActor (ImportProgress) -> Void) async throws -> ImportSummary {
         guard Self.needsPromptHandoff(plan) else {
             return try await inner.runImport(plan, progress: progress)
