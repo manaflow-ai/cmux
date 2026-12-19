@@ -384,7 +384,7 @@ class FlowPass(unittest.TestCase):
             class FakeVideo:
                 running = False
 
-                def __init__(self, folder, kit, stage):
+                def __init__(self, folder, kit, stage, sock=None):
                     self.folder, self.stage, self.facts = folder, stage, {"window": video_ok, "display": "why"}
 
                 def start(self, pid):

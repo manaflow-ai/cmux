@@ -2303,20 +2303,53 @@ def fetch_text(url: str) -> str | None:
         return None
 
 
-def published_web_key(repo: Path, planned: dict) -> str | None:
-    """The web bundles CI published for exactly the head: a pull request's own layer (its pointer names this
-    head), else the head's web source key when that key is published. None when neither is."""
+_DEFAULT_FETCH_JSON = fetch_json
+PUBLISHED_POINTER_SECONDS = 10
+
+
+def _fetch_pointer_json(url: str) -> dict | None:
+    """Fetch a small R2 pointer JSON with a bounded timeout while keeping 1-arg test mocks compatible."""
+    if fetch_json is _DEFAULT_FETCH_JSON:
+        return fetch_json(url, timeout=PUBLISHED_POINTER_SECONDS)
+    return fetch_json(url)
+
+
+def published_web_pointer_urls(planned: dict) -> list[str]:
+    """R2 pointer URLs CI publishes for PLANNED's head, in priority order: PR layer, push head pointer, ref layer."""
     head = planned["head"]
+    urls: list[str] = []
     if planned.get("pr"):
-        pointer = fetch_json(f"{WEB_BASE}/pr/{planned['pr']}/latest.json")
+        urls.append(f"{WEB_BASE}/pr/{planned['pr']}/latest.json")
+    urls.append(f"{WEB_BASE}/head/{head}.json")
+    urls.append(f"{WEB_BASE}/ref/{head}/latest.json")
+    return urls
+
+
+def fetch_published_web_pointer(planned: dict) -> str | None:
+    """The published web key from CI's HTTP pointers alone (no git worktree or blob fetch), checked concurrently."""
+    head = planned["head"]
+    urls = published_web_pointer_urls(planned)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(urls)) as pool:
+        answers = list(pool.map(_fetch_pointer_json, urls))
+    for pointer in answers:
         if pointer and pointer.get("head") == head and re.fullmatch(r"[0-9a-f]{64}", str(pointer.get("key"))):
             return pointer["key"]
+    return None
+
+
+def published_web_key(repo: Path, planned: dict) -> str | None:
+    """The web bundles CI published for exactly the head: a pull request's own layer or CI head/ref pointer
+    naming this head, else the head's web source key when that key is published. None when neither is."""
+    head = planned["head"]
+    pointed = fetch_published_web_pointer(planned)
+    if pointed:
+        return pointed
     try:
         key = hot().web_key(repo, head)
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         log(f"no web source key for {head[:12]}: {error}")
         return None
-    return key if fetch_json(f"{WEB_BASE}/{key}/manifest.json") else None
+    return key if _fetch_pointer_json(f"{WEB_BASE}/{key}/manifest.json") else None
 
 
 # What webviews' packages come from: a head whose copy differs needs them installed again (refresh_packages).
@@ -2902,6 +2935,45 @@ class WebPrefetch:
         return None if self.thread.is_alive() else self
 
 
+class LookWebPrefetch:
+    """For a non-checkout look (pr:N, sha:SHA), resolve CI's published web pointer and unpack its bundle tarball in
+    a background thread while `side`, `before`, and `flow-before` run. Uses HTTP pointers + bundle cache only (zero
+    git calls on REPO), so it never contends with the look's checkout or app window."""
+
+    def __init__(self, planned: dict | None):
+        self.planned = dict(planned) if isinstance(planned, dict) else None
+        self.head = (self.planned or {}).get("head")
+        self.key: str | None = None
+        self.bundles: Path | None = None
+        self.steps_ms: dict[str, int] = {}
+        self.error: str | None = None
+        self.thread: threading.Thread | None = None
+        if self.planned and self.head:
+            self.thread = threading.Thread(target=self._run, name="look-web-prefetch", daemon=True)
+            self.thread.start()
+
+    def _run(self) -> None:
+        try:
+            clock = time.monotonic()
+            self.key = fetch_published_web_pointer(self.planned)
+            self.steps_ms["key"] = round((time.monotonic() - clock) * 1000)
+            if self.key:
+                clock = time.monotonic()
+                self.bundles = fetch_bundles(self.key)
+                self.steps_ms["fetch"] = round((time.monotonic() - clock) * 1000)
+        except BaseException as error:
+            self.error = str(error)
+
+    def take(self, head: str | None) -> "LookWebPrefetch | None":
+        """Wait for this prefetch and return it when it matches HEAD; else None."""
+        if self.thread is None or head is None or self.head != head:
+            return None
+        clock = time.monotonic()
+        self.thread.join()
+        self.steps_ms["waited"] = round((time.monotonic() - clock) * 1000)
+        return self
+
+
 def prefetch_source_tree(source: str) -> Path | None:
     """The checkout a `dir:` source names, for WebPrefetch; None for any other source or a path git can't place."""
     try:
@@ -2976,12 +3048,20 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
     # PREFETCH (a run's): the key and bundles a thread read beside the plan (WebPrefetch); steps_ms says where the
     # apply's time went (key, fetch, install; waited: for the prefetch).
     steps: dict[str, int] = {}
-    ready = prefetch.take(src_tree) if prefetch is not None and not settle else None
+    ready = None
+    if prefetch is not None:
+        if src_tree is None and isinstance(prefetch, LookWebPrefetch):
+            ready = prefetch.take(head)
+        elif not settle:
+            ready = prefetch.take(src_tree)
     if ready is not None:
         steps.update(ready.steps_ms)
     clock = time.monotonic()
     if src_tree is None:
-        key = published_web_key(repo, planned)
+        if ready is not None and ready.error is None and ready.key:
+            key = ready.key
+        else:
+            key = published_web_key(repo, planned)
     elif settle:
         key = None
     elif ready is not None and ready.error is None:
@@ -3648,16 +3728,22 @@ def make_flow_gif(mp4: Path, gif: Path) -> str | None:
     ImageIO, on every Mac: no display worker has ffmpeg). None when GIF was written; else why not."""
     if shutil.which("ffmpeg"):
         return look_flow.make_gif(mp4, gif)
+    try:
+        tool = swift_tool(HERE / "media/make-gif.swift")
+    except LookError as error:
+        return f"no ffmpeg, and {error}"
     why = "no GIF made"
     for fps, width in look_flow.GIF_STEPS:
         try:
-            tool = swift_tool(HERE / "media/make-gif.swift")
-            done = subprocess.run([str(tool), str(mp4), str(gif), str(fps), str(width)], capture_output=True, text=True,
-                                  timeout=300)
-        except LookError as error:
-            return f"no ffmpeg, and {error}"
+            done = subprocess.run([str(tool), str(mp4), str(gif), str(fps), str(width),
+                                   str(look_flow.GIF_MAX_BYTES)], capture_output=True, text=True, timeout=300)
         except (OSError, subprocess.SubprocessError) as error:
             return f"make-gif: {error}"
+        if done.returncode == 2:
+            # make-gif.swift aborted early once the streaming GIF crossed GIF_MAX_BYTES: try the next smaller step.
+            why = (why_failed(done.stderr or done.stdout, 200)
+                   or f"the GIF exceeded {look_flow.GIF_MAX_BYTES >> 10} KiB at {width} px")
+            continue
         if done.returncode != 0 or not gif.is_file() or gif.stat().st_size == 0:
             why = why_failed(done.stderr or done.stdout, 200) or f"make-gif exited {done.returncode}"
             continue
@@ -3666,6 +3752,19 @@ def make_flow_gif(mp4: Path, gif: Path) -> str | None:
         why = f"the GIF was {gif.stat().st_size >> 10} KiB at {width} px, over {look_flow.GIF_MAX_BYTES >> 10}"
     gif.unlink(missing_ok=True)
     return why
+
+
+def finish_flow_gifs(futures: list[tuple[str, concurrent.futures.Future]], info: dict) -> None:
+    """Collect background flow GIF encodings into INFO in deterministic stage order."""
+    for stage, fut in futures:
+        try:
+            why = fut.result()
+        except Exception as error:
+            why = f"make-gif: {error}"
+        if why is not None:
+            info["errors"].append(f"flow {stage} gif: {why}")
+        else:
+            info["gif"] = True
 
 
 def broken_flows(changed: list) -> list[str]:
@@ -4061,11 +4160,15 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
                 info["errors"].append(f"flow {stage} video: withheld, it is not the copy's window alone "
                                       f"({video.facts.get('display', 'unknown')})")
         if mp4 is not None:
-            why = make_flow_gif(mp4, folder / f"{stage}.gif")
-            if why is not None:
-                info["errors"].append(f"flow {stage} gif: {why}")
+            pending_gifs = ctx.get("pending_gifs")
+            if isinstance(pending_gifs, list):
+                pending_gifs.append((stage, mp4, folder / f"{stage}.gif"))
             else:
-                info["gif"] = True
+                why = make_flow_gif(mp4, folder / f"{stage}.gif")
+                if why is not None:
+                    info["errors"].append(f"flow {stage} gif: {why}")
+                else:
+                    info["gif"] = True
         elif video is None and ctx["no_video"]:
             info["errors"].append(f"flow {stage}: no video and no GIF (--no-video)")
     for index, entry in enumerate(results):
@@ -4174,6 +4277,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     prepared = None
     step_env = None
     page_log = None
+    look_web_prefetch: LookWebPrefetch | None = None
+    pending_gifs: list[tuple[str, Path, Path]] = []
+    gif_pool: concurrent.futures.ThreadPoolExecutor | None = None
+    gif_futures: list[tuple[str, concurrent.futures.Future]] = []
 
     def reusable_running_look(app: Path) -> tuple[int, str, Repaint] | None:
         """Reuse an already-running warm copy of APP when --reuse-side is set and no binary/home state differs."""
@@ -4273,6 +4380,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             # First, so a build that fails or times out costs no copy and no shots.
             with phases("app-build"):
                 built_app = build_swift_app(repo, planned, args.source, scratch)
+        if (built_app is None or swapped) and "web" in planned["layers"] and src_tree is None:
+            look_web_prefetch = LookWebPrefetch(planned)
         with phases("side"):
             pid, sock, repaint = copy_of(the_app)
         before_ok = True
@@ -4296,7 +4405,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 log(f"before: NIGHTLY's copy could not be driven; the look goes on with the head's app: {error}")
         def flow_ctx() -> dict:
             return {"out": out, "kit": kit, "pid": pid, "sock": sock, "app": side.app(), "env": step_env,
-                    "prepared": prepared, "scratch": scratch, "no_video": args.no_video}
+                    "prepared": prepared, "scratch": scratch, "no_video": args.no_video,
+                    "pending_gifs": pending_gifs}
 
         if flow is not None and before_ok:
             # The flow's steps on the NIGHTLY copy, before the change goes in: the motion the change moves from.
@@ -4338,7 +4448,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                     config = Path(side.env()["CMUX_NEXT_CONFIG_FILE"])
                     page_log = look_page_log.Sink(out, config.parent / "web-dev.json")
                 installed = time.time()
-                applied["web"] = apply_web(rules, planned, src_tree, side, scratch, page_log=page_log)
+                applied["web"] = apply_web(
+                    rules, planned, src_tree, side, scratch, page_log=page_log,
+                    **({"prefetch": look_web_prefetch} if look_web_prefetch is not None else {}),
+                )
                 # The copy's pages reload on the new overlay: wait for the window to change from the before shot
                 # and settle (a change the main window does not show waits out the bound).
                 dev = applied["web"].get("how") == "dev server"
@@ -4388,6 +4501,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
         receipt["errors"].append(f"{type(error).__name__}: {str(error)[:error_chars(error)]}")
     finally:
+        if pending_gifs:
+            gif_pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(2, len(pending_gifs)))
+            gif_futures = [(stage, gif_pool.submit(make_flow_gif, mp4, gif_dest))
+                           for stage, mp4, gif_dest in pending_gifs]
         if video is not None and video.running:
             video.abandon()
         if page_log is not None and page_log.server is not None:
@@ -4420,6 +4537,11 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             log(f"keeping warm side {side.name} running for --reuse-side")
         else:
             log(f"watching: {side.name} keeps running; hot-verify.py stop --side {side.name} ends it")
+        if gif_futures:
+            with phases("flow-gif"):
+                finish_flow_gifs(gif_futures, flow_info)
+        if gif_pool is not None:
+            gif_pool.shutdown(wait=True)
     if flow is not None and "steps" not in receipt:
         flow_info["errors"].append(f"flow {flow['name']}: its steps never ran on the copy with the change in")
     receipt["errors"] += [f"flow: {error}" for error in flow_info["errors"]]
