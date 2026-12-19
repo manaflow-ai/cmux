@@ -357,7 +357,7 @@ import Testing
 
         BrowserFolderAccess.configurePanel(panel, for: .chrome, folder: chromeFolder)
         #expect(panel.identifier == nil, "NSWindow.identifier persists NSOSPLastRootDirectory and overrides other browsers' directoryURL")
-        #expect(panel.accessibilityIdentifier() == "cmux.browserImport.folderAccess")
+        #expect(panel.contentView?.accessibilityIdentifier() == "cmux.browserImport.folderAccess")
         #expect(panel.directoryURL?.standardizedFileURL.path == chromeFolder.standardizedFileURL.path)
 
         BrowserFolderAccess.configurePanel(panel, for: .arc, folder: arcFolder)

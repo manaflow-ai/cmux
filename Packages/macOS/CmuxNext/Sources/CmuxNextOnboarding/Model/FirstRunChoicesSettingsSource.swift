@@ -102,7 +102,7 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
     private var writer: Task<Void, Never>?
     /// The file's values at open (`capture`), for Skip.
     private var opened: SettingsFileValues?
-    private var openedOnPlainWindow = false
+    private var openedPlainWindow: FirstRunChoices?
     /// The work style when the step opened, for `pickedWorkStyle` after Skip.
     private var openedWorkStyle: WorkStyle?
     /// `markOpened` asked for the read (it may still be running).
@@ -177,10 +177,11 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
     /// The read queues after a restore still waiting from the window before (a quick reopen from the
     /// palette), so that Skip puts back its own snapshot before this one is taken.
     public func markOpened() {
-        openedOnPlainWindow = currentChoices().background == nil
+        let current = currentChoices()
+        openedPlainWindow = current.background == nil ? current : nil
         captureAsked = true
         captureFailed = false
-        openedWorkStyle = currentChoices().workStyle
+        openedWorkStyle = current.workStyle
         pickedWorkStyle = nil
         pending.removeAll { if case .capture = $0 { true } else { false } }
         let afterRestore = pending.lastIndex { if case .restore = $0 { true } else { false } }.map { $0 + 1 } ?? 0
@@ -197,8 +198,9 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
         if new.textSize != old.textSize { writes.append((InterfaceSizeSetting.configPath, new.textSize.map(JSONValue.number))) }
         // Turning on art may clear an opaque window in Settings without changing
         // the picker model. Restore the plain window's exact pair in one publish.
-        if new.background == nil, old.background != nil, openedOnPlainWindow {
-            enqueue(writes)
+        if new.background == nil, old.background != nil, let plain = openedPlainWindow,
+           writes.isEmpty, new.chatsRunIn == old.chatsRunIn,
+           new.opacity == plain.opacity, new.material == plain.material {
             pending.append(.restorePlainWindow)
             drain()
             return
