@@ -80,6 +80,26 @@ import Testing
         #expect(extra == nil)
     }
 
+    @Test func closingTheCardCancelsThePendingSummaryCatalog() async throws {
+        let (_, writes) = AsyncStream.makeStream(of: [String: String?].self)
+        var cold = RecordingChief.start
+        cold.compactorHarness = "opencode"
+        var option = ChiefEngineReport.Compactor(harness: "opencode", name: "OpenCode")
+        option.catalogPending = true
+        cold.compactors = [option]
+        var ready = cold
+        ready.compactors[0].catalogPending = nil
+        let source = RecordingChief(writes: writes, accepted: cold, refreshed: ready)
+        let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory, source: source)
+        await view.pick("compactor_harness", "opencode").value
+        let pending = try #require(view.summaryRead)
+        view.cardClosed()
+        await pending.value
+        #expect(pending.isCancelled)
+        #expect(!view.pendingSummaryRead)
+        #expect(view.shownEngine?.compactors.first?.catalogPending == true)
+    }
+
     @Test func aRefusedMemoryPickRestoresThePreviousRoute() async throws {
         let (_, continuation) = AsyncStream.makeStream(of: [String: String?].self)
         let view = HomeChiefSettingsView(muxHome: FileManager.default.temporaryDirectory,

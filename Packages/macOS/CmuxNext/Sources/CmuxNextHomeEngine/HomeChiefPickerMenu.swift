@@ -3,6 +3,7 @@ import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextHomeModel
 import CmuxNextSettings
+import CmuxNextWakeups
 
 /// Populate Chief's menus from the connected host without mutating its settings.
 @MainActor
@@ -112,9 +113,11 @@ enum HomeChiefPickerMenu {
         // task-owner: a new pick, host switch or closed card cancels the remaining reads.
         return Task { [weak view] in
             defer { if !Task.isCancelled { view?.pendingSummaryRead = false } }
-            // The final read covers acpmux’s first probe retry after 10 seconds.
-            for seconds in [1, 2, 4, 8] {
-                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            // No catalog event is available from the peer. Only retry a missing
+            // list. With 20% jitter the fourth read still follows the 10 s probe.
+            var backoff = Backoff(initial: .seconds(1), maximum: .seconds(8))
+            for _ in 0..<4 {
+                do { try await backoff.wait(owner: "HomeChiefPickerMenu.summaryModels") } catch { return }
                 guard !Task.isCancelled, view != nil else { return }
                 let answer = await Task.detached(priority: .utility) { try? await source.read() }.value
                 guard !Task.isCancelled, let view, var current = view.shownEngine,
