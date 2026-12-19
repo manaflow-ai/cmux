@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Offline deterministic tests for scripts/cmux-next/release_tui_slice_preflight.py and release.yml gating."""
+"""Offline release preflight and NIGHTLY evidence tests.
+
+Use --export-nightly-fixture NEW_DIR to generate synthetic inputs only. Stdout
+contains the synthetic fixture pin and the argv for replaying the verifier.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -11,6 +15,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+from unittest.mock import patch
 
 import yaml
 
@@ -18,6 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/cmux-next"))
 
 import release_tui_slice_preflight as preflight
+
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import app_build_manifest
+import nightly_prebuild
 
 RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
 COMMIT = "a" * 40
@@ -733,5 +742,250 @@ class ReleaseTuiSlicePreflightTests(unittest.TestCase):
             self.assertNotEqual(res_miss.returncode, 0)
             self.assertFalse(args_log.exists())
 
+
+PRODUCER, INPUT = "c" * 40, "d" * 64
+RUN = "49699117993"
+BUILD = RUN + "01"
+REF = "refs/heads/nightly-next"
+NOTARY = "aabbccdd-1234-5678-90ab-cdef12345678"
+
+
+class NightlyArtifactEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.dmg = self.root / f"cmux-nightly-next-macos-arm64-{BUILD}.dmg"
+        self.dmg.write_bytes(b"fixture DMG")
+        _, self.manifest = app_build_manifest.build_manifest(dict(
+            APP_INPUT_DIGEST=INPUT, HEAD_SHA=COMMIT, BUILD_SHA=COMMIT, DMG=str(self.dmg), RUN_ID=RUN))
+        archive = self.root / nightly_prebuild.ARCHIVE_NAME
+        archive.write_bytes(b"fixture prebuild")
+        with patch.dict(os.environ, dict(GITHUB_JOB="nightly-next-build", NIGHTLY_BUILD_SHA=COMMIT,
+                        GITHUB_RUN_ID=RUN, GITHUB_RUN_ATTEMPT="1", GITHUB_REF=REF,
+                        CMUX_BUILD_CLEAN_ENV="fresh-clone", CMUX_CACHE_TRUST="trusted-writes-only"), clear=True):
+            handoff = nightly_prebuild.write_manifest(archive)
+        self.version = dict(source="release-manifest", mode="tree", key=KEY, commit=PRODUCER,
+                            url=f"https://files.cmux.com/cmux-tui/{PRODUCER}/manifest.json",
+                            version=f"cmux 1.0 ({PRODUCER})", sha256="e" * 64)
+        self.receipt = dict(
+            schema="nightly-evidence/1", archs=["arm64"], app_input_digest=INPUT,
+            handoff=handoff, tui_producer_arm64=PRODUCER, tui_key=KEY, tui_commit=PRODUCER,
+            tui_sha256=self.version["sha256"],
+            identity=dict(schema="nightly-signed-v1", repo="manaflow-ai/cmux", job="nightly-next-one",
+                          run=RUN, attempt=1, ref=REF, workflow=COMMIT, source=COMMIT, build=BUILD,
+                          variant="arm64", team="7WLXT3NR37", appName="cmux NIGHTLY.app",
+                          bundle="com.cmuxterm.app.nightly", channel="nightly",
+                          prebuild=handoff["sha256"]),
+            index=dict(notary=NOTARY, hashes={self.dmg.name: self.manifest["bundle_sha256"]}))
+        self.pin = self.save()
+
+    def save(self):
+        (self.root / "manifest.json").write_text(json.dumps(self.manifest))
+        (self.root / "cmux-tui.version").write_text("".join(f"{k}={v}\n" for k, v in self.version.items()))
+        data = json.dumps(self.receipt).encode()
+        (self.root / "receipt.json").write_bytes(data)
+        return hashlib.sha256(data).hexdigest()
+
+    def command(self, directory, *, pinned=True):
+        cmd = [sys.executable, "-IB", str(ROOT / "scripts/cmux-next/nightly_artifact_evidence.py"),
+               str(directory), "--candidate", COMMIT, "--input-digest", INPUT, "--run-id", RUN,
+               "--tui-key", KEY, "--tui-producer", PRODUCER]
+        if pinned:
+            cmd.extend(["--receipt-sha256", self.pin])
+        return cmd
+
+    def expect(self, status, reason=None, *, pinned=True):
+        proc = subprocess.run(self.command(self.root, pinned=pinned), capture_output=True, text=True, timeout=10,
+                              env={"HOME": str(self.root), "PATH": os.environ["PATH"]})
+        self.assertEqual(proc.returncode, ["verified", "missing", "unavailable", "mismatched"].index(status),
+                         proc.stdout + proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["status"], status)
+        if reason:
+            self.assertIn(reason, report[status])
+        if status == "verified":
+            self.assertEqual(report["receipt_sha256"], self.pin)
+            self.assertEqual(report["tui_producer_arm64"], PRODUCER)
+        else:
+            self.assertNotIn("receipt_sha256", report)
+
+    def test_producer_manifests_and_pinned_checkpoint(self):
+        self.assertIsNone(self.manifest["notarization_submission_id"])
+        self.expect("verified")
+
+    def seal_fixture(self):
+        # Reproduce the one-job checkpoint using synthetic bytes and a one-use
+        # key. The CLI receives only the resulting record and its public pin.
+        identity = self.receipt["identity"]
+        release = "cmux-nightly-next-macos-arm64.dmg"
+        (self.root / release).write_bytes(self.dmg.read_bytes())
+        (self.root / f"accepted-dmg-{BUILD}").write_text(NOTARY + "\n")
+        daemon = self.root / "remote-daemon-assets"
+        daemon.mkdir()
+        (daemon / f"cmuxd-remote-manifest-{BUILD}.json").write_text("{}")
+        env = dict(PATH=os.environ["PATH"], HOME=str(self.root), RUNNER_TEMP=str(self.root),
+                   CHECKPOINT_KEY=os.urandom(32).hex(), GITHUB_OUTPUT=str(self.root / "outputs"),
+                   GITHUB_REPOSITORY=identity["repo"], GITHUB_JOB=identity["job"],
+                   GITHUB_REF=REF, GITHUB_EVENT_NAME="push", GITHUB_RUN_ID=RUN, GITHUB_RUN_ATTEMPT="1",
+                   GITHUB_WORKFLOW_REF=f"manaflow-ai/cmux/.github/workflows/nightly.yml@{REF}",
+                   GITHUB_WORKFLOW_SHA=COMMIT, GITHUB_SHA=COMMIT, BUILD_SHA=COMMIT,
+                   TRACK="nightly-next", NIGHTLY_BUILD=BUILD, NIGHTLY_VARIANT="arm64",
+                   CHANNEL_APP_NAME="cmux NIGHTLY", CHANNEL_BUNDLE_ID=identity["bundle"],
+                   SIGN_CHANNEL="nightly", PREBUILD_SHA256=identity["prebuild"],
+                   NIGHTLY_DMG_IMMUTABLE=self.dmg.name, NIGHTLY_DMG_RELEASE=release)
+        subprocess.run(["node", ROOT / "scripts/nightly/signed-checkpoint.cjs", "save"],
+                       cwd=self.root, env=env, check=True, capture_output=True, timeout=10)
+        # Only the fields supplied above appear in the serialized associated
+        # data. Authentication also checks their order against the real writer.
+        read_index = """
+const crypto = require('node:crypto'), fs = require('node:fs');
+const id = crypto.createHash('sha256').update('index').digest('hex');
+const data = fs.readFileSync('nightly-checkpoint-1/' + id + '.bin');
+const key = Buffer.from(process.env.CHECKPOINT_KEY, 'hex');
+const cipher = crypto.createDecipheriv('aes-256-gcm', key, data.subarray(0, 12));
+cipher.setAAD(Buffer.from(fs.readFileSync(0, 'utf8') + '/index'));
+cipher.setAuthTag(data.subarray(-16));
+process.stdout.write(Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]));
+"""
+        result = subprocess.run(["node", "-e", read_index], input=json.dumps(identity, separators=(",", ":")),
+                                cwd=self.root, env=env, check=True, stdout=subprocess.PIPE, text=True, timeout=10)
+        self.receipt["index"] = json.loads(result.stdout)
+        self.assertEqual(self.receipt["index"]["notary"], NOTARY)
+        self.pin = self.save()
+
+    def test_saved_index_from_checkpoint_writer(self):
+        self.seal_fixture()
+        self.expect("verified")
+
+    def test_portable_fixture(self):
+        destination = self.root / "example"
+        export = [sys.executable, "-IB", str(Path(__file__).resolve()), "--export-nightly-fixture", str(destination)]
+        proc = subprocess.run(export, capture_output=True, text=True, timeout=20, check=True)
+        example = json.loads(proc.stdout)
+        self.assertEqual({f.name for f in destination.iterdir()},
+                         {"receipt.json", "manifest.json", "cmux-tui.version", self.dmg.name})
+        cmd = self.command(destination, pinned=False) + ["--receipt-sha256", example["receipt_sha256"]]
+        self.assertIs(example["synthetic"], True)
+        self.assertEqual(example["argv"], cmd)
+        unpinned = subprocess.run(cmd[:-2], capture_output=True, text=True, timeout=10)
+        self.assertEqual(unpinned.returncode, 2)
+        self.assertEqual(json.loads(unpinned.stdout)["status"], "unavailable")
+        self.assertEqual(json.loads(subprocess.check_output(cmd, timeout=10))["status"], "verified")
+        # Keep the DMG unchanged. A different submission cannot complete recovery.
+        path = destination / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["notarization_submission_id"] = "11111111-1234-5678-90ab-cdef12345678"
+        path.write_text(json.dumps(manifest))
+        conflict = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        self.assertEqual(conflict.returncode, 3)
+        self.assertIn("manifest.notarization_submission_id", json.loads(conflict.stdout)["mismatched"])
+        self.assertNotEqual(subprocess.run(export, capture_output=True, timeout=20).returncode, 0)
+        self.assertEqual(json.loads(path.read_text()), manifest)
+
+    def test_adopted_tui_needs_exact_publisher_and_tree(self):
+        self.version.update(commit=COMMIT, adopted_from=PRODUCER, url=f"https://files.cmux.com/cmux-tui/{COMMIT}/manifest.json")
+        self.receipt["tui_commit"] = COMMIT
+        self.pin = self.save()
+        self.expect("verified")
+        self.version["key"] = "f" * 40
+        self.save()
+        self.expect("mismatched", "tui.key")
+
+    def test_wrong_tui_manifest_even_for_matching_producer(self):
+        self.version.update(commit=COMMIT, adopted_from=PRODUCER, url=f"https://files.cmux.com/cmux-tui/{COMMIT}/manifest.json")
+        self.save()
+        self.expect("mismatched", "tui.commit")
+
+    def test_missing_handoff(self):
+        del self.receipt["handoff"]
+        self.pin = self.save()
+        self.expect("missing", "handoff")
+
+    def test_stale_installed_producer(self):
+        self.version["version"] = f"cmux 1.0 ({COMMIT})"
+        self.save()
+        self.expect("mismatched", "tui.version")
+
+    def test_conflicting_receipts(self):
+        self.manifest["notarization_submission_id"] = "11111111-1234-5678-90ab-cdef12345678"
+        self.save()
+        self.expect("mismatched", "manifest.notarization_submission_id")
+        self.manifest.update(notarization_submission_id=NOTARY, bundle_sha256="0" * 64)
+        self.save()
+        self.expect("mismatched", "manifest.bundle_sha256")
+
+    def test_wrong_slice_and_provenance_even_with_valid_receipt_pin(self):
+        for section, key, wrong, reason in [
+                ("receipt", "archs", ["x86_64"], "receipt.archs"),
+                ("identity", "variant", "universal", "identity.variant"),
+                ("index", "hashes", {"other.dmg": "0" * 64}, "index.bundle_name"),
+                ("receipt", "app_input_digest", "0" * 64, "receipt.app_input_digest"),
+                ("receipt", "tui_sha256", "0" * 64, "tui.sha256"),
+                ("handoff", "run_id", "123", "handoff.run_id"),
+                ("identity", "source", KEY, "identity.source"),
+                ("identity", "team", "OTHER", "identity.team"),
+                ("identity", "attempt", True, "identity.attempt"),
+                ("identity", "prebuild", "0" * 64, "handoff.sha256"),
+                ("handoff", "run_attempt", "2", "handoff.run_attempt"),
+                ("handoff", "producer_job", "pr", "handoff.producer_job"),
+                ("handoff", "cache_trust", "unknown", "handoff.provenance"),
+                ("handoff", "ref", "refs/heads/other", "handoff.ref"),
+                ("index", "notary", "pending", "index.notary")]:
+            record = self.receipt if section == "receipt" else self.receipt[section]
+            with self.subTest(key=key), patch.dict(record, {key: wrong}):
+                self.pin = self.save()
+                self.expect("mismatched", reason)
+
+    def test_cannot_self_attest_or_replace_receipt(self):
+        self.expect("unavailable", "trusted receipt pin", pinned=False)
+        self.receipt["index"]["notary"] = "11111111-1234-5678-90ab-cdef12345678"
+        self.save()
+        self.expect("mismatched", "receipt.json")
+
+    def test_missing_notary(self):
+        del self.receipt["index"]["notary"]
+        self.pin = self.save()
+        self.expect("missing", "index.notary")
+
+    def test_changed_or_missing_dmg(self):
+        self.dmg.write_bytes(b"other DMG")
+        self.expect("mismatched", "dmg.sha256")
+        self.dmg.unlink()
+        self.expect("missing", self.dmg.name)
+
+    def test_conflicting_json_keys(self):
+        path = self.root / "manifest.json"
+        path.write_text('{"schema":2,' + path.read_text()[1:])
+        self.expect("mismatched", "manifest.json")
+
+    def test_unavailable_input(self):
+        path = self.root / "cmux-tui.version"
+        path.unlink()
+        path.symlink_to(self.dmg)
+        self.expect("unavailable", "cmux-tui.version")
+
+
+def export_nightly_fixture(destination):
+    # This entry point accepts no source files, keys or real run parameters.
+    if destination.exists():
+        raise SystemExit("Choose a new directory for the synthetic fixture.")
+    fixture = NightlyArtifactEvidenceTests()
+    try:
+        fixture.setUp()
+        fixture.seal_fixture()
+        fixture.expect("verified")
+        destination.mkdir(mode=0o700)
+        for name in ("manifest.json", "receipt.json", "cmux-tui.version", fixture.dmg.name):
+            with (destination / name).open("xb") as out:
+                out.write((fixture.root / name).read_bytes())
+        print(json.dumps(dict(synthetic=True, receipt_sha256=fixture.pin, argv=fixture.command(destination))))
+    finally:
+        fixture.doCleanups()
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--export-nightly-fixture":
+        export_nightly_fixture(Path(sys.argv[2]))
+    else:
+        unittest.main()
