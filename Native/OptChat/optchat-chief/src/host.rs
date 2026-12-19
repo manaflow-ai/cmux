@@ -1313,19 +1313,25 @@ fn start(
     if codex_preset.is_some() || compactor_family == Family::Codex {
         trace_codex(paths, &trace, &log);
     }
-    if codex_preset.is_some()
-        && isolate
-        && let Err(e) = (|| {
-            // No turn survives a brain-host restart. Remove every old Codex
-            // transcript/database then recreate the stable config, sign-in
-            // link and installation id that prompt caching needs.
-            crate::codex_home::wipe_codex_home(&paths.turn_codex)?;
-            crate::codex_home::prepare_turn_codex_home(paths, &crate::codex_home::user_codex_home())
-                .map_err(std::io::Error::other)
-        })()
-    {
-        log(format!("the codex turns' CODEX_HOME: {e}"));
-    }
+    let codex_default_model = if codex_preset.is_some() && isolate {
+        // No turn survives a brain-host restart. Remove every old Codex
+        // transcript/database then recreate the stable config, sign-in
+        // link and installation id that prompt caching needs.
+        crate::codex_home::wipe_codex_home(&paths.turn_codex)
+            .map_err(|e| e.to_string())
+            .and_then(|()| {
+                crate::codex_home::prepare_turn_codex_home(
+                    paths,
+                    &crate::codex_home::user_codex_home(),
+                )
+            })
+            .unwrap_or_else(|e| {
+                log(format!("the codex turns' CODEX_HOME: {e}"));
+                None
+            })
+    } else {
+        None
+    };
     // Compactor sessions require their own presets and configuration, which
     // OPTCHAT_CHIEF_ISOLATE never turns off: without them, every node would
     // run the user's hooks, MCP servers and auto-memory on the chat's text.
@@ -2341,6 +2347,7 @@ fn start(
         engine_file: Some(crate::engine::path(home)),
         families,
         codex_preset,
+        codex_default_model,
         other_preset,
         brains,
         settings_file: paths.root.join("settings.json"),

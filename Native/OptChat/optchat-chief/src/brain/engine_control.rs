@@ -225,13 +225,21 @@ impl Brain {
         // Sonnet while acpmux's catalog guesses Opus). A pick since then names no served model
         // until a turn runs on it.
         let served_model = served_model(&ends, &engine.harness, engine.model.as_deref(), &models);
+        // Some Codex bridges report token counts without the model. The
+        // profile installed for these turns beats a generic catalog guess.
+        // Keep it separate from both a user's pick and an actual receipt.
+        let family = self.family_of(&engine.harness);
+        let effective = served_model.as_ref().or(engine.model.as_ref()).or_else(|| {
+            (family == crate::acpmux::Family::Codex)
+                .then_some(s.codex_default_model.as_ref())
+                .flatten()
+        });
         if choice.model.is_none()
-            && let Some(served) = served_model.as_deref()
+            && let Some(model) = effective
         {
-            follow_served_default(&mut models, served);
+            follow_served_default(&mut models, model);
         }
         // The speeds the turns' harness runs (Fast only on codex), as a set checks.
-        let family = self.family_of(&engine.harness);
         let speeds: Vec<&str> = crate::engine::SPEEDS
             .iter()
             .copied()
@@ -261,10 +269,10 @@ impl Brain {
                 "harness": engine.harness,
                 // What the turns run: the model that answered the last turn on this engine,
                 // else the one asked for (none: the harness's default, the `default` row's).
-                "model": served_model.clone().or(engine.model.clone()),
+                "model": effective,
                 "served_model": served_model,
                 // The phone's flag: `model` is what the default runs (no model chosen).
-                "model_is_default": choice.model.is_none() && served_model.is_some(),
+                "model_is_default": choice.model.is_none() && effective.is_some(),
                 "effort": engine.effort,
                 "compactor_harness": choice.compactor_harness,
                 "compactor_model": choice.compactor_model,
