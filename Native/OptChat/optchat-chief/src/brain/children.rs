@@ -569,6 +569,16 @@ impl Brain {
                 observed,
                 &*self.log,
             ) {
+                Ok(crate::turn::Adoption::Stopping(error)) => {
+                    (self.log)(&format!("unconfirmed Stop for {}: {error}", orphan.session));
+                    if current_conversation {
+                        running = true;
+                        self.adopted_turn = Some(orphan.session.clone());
+                    }
+                    self.orphan_retry =
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                    self.state.orphans.push(orphan);
+                }
                 Ok(crate::turn::Adoption::Running) => {
                     running = true;
                     if current_conversation {
@@ -647,7 +657,7 @@ impl Brain {
                         self.idle_misses
                             .insert(orphan.session.clone(), misses.saturating_add(1));
                     }
-                    if preserve || !idle || misses == 0 {
+                    if e == crate::acpmux::READING || preserve || !idle || misses == 0 {
                         self.orphan_retry =
                             Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
                     }

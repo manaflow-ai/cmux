@@ -455,15 +455,20 @@ fn check_unconfirmed_command(output: bool) {
 
 #[test]
 fn a_command_first_seen_by_adoption_holds_the_queue_across_restart() {
-    check_after_restart(false);
+    check_after_restart(false, false);
 }
 
 #[test]
 fn stop_still_reaches_a_command_first_seen_by_adoption_before_restart() {
-    check_after_restart(true);
+    check_after_restart(true, false);
 }
 
-fn check_after_restart(stop: bool) {
+#[test]
+fn an_unconfirmed_stop_does_not_replace_a_command_behind_an_unreadable_journal() {
+    check_after_restart(true, true);
+}
+
+fn check_after_restart(stop: bool, cancel_fails: bool) {
     let mut h = Harness::new(open_turn());
     h.agents.hold(true);
     h.connect();
@@ -496,6 +501,10 @@ fn check_after_restart(stop: bool) {
         a.events = events;
         a.session_status.insert("s1".into(), "idle".into());
         a.events_error = Some("journal still coming online".into());
+        if cancel_fails {
+            a.cancel_errors_once
+                .extend((0..32).map(|_| "host reconnecting".into()));
+        }
         a.conditional_busy = true;
     }
     reopened.connect();
@@ -522,6 +531,17 @@ fn check_after_restart(stop: bool) {
                 .any(|s| s == "s1")
         );
         assert!(reopened.agents.inner.lock().unwrap().ended.is_empty());
+        if cancel_fails {
+            reopened.say("user_local", "Run again after the stop");
+            let until = Instant::now() + Duration::from_millis(350);
+            while Instant::now() < until {
+                reopened.poll_step();
+                reopened.brain.on_timer();
+            }
+            let a = reopened.agents.inner.lock().unwrap();
+            assert!(a.prompts.is_empty(), "replaced an unconfirmed Stop");
+            assert!(a.ended.is_empty());
+        }
         return;
     }
     reopened.say("user_local", "Do not run a second command");

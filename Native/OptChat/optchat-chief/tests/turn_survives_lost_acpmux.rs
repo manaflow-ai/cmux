@@ -2137,3 +2137,29 @@ fn a_missed_turn_ask_survives_repeated_delivery_failures_until_its_exact_answer(
         drain(&mut h, Duration::from_millis(160));
     }
 }
+
+#[test]
+fn a_stopped_session_may_have_an_unseen_receipt_even_without_a_saved_cursor() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    let h = Harness::new(default_script());
+    let orphan = Orphan {
+        session: "pi-7".into(),
+        after: 0,
+        owner_stopped: true,
+    };
+    h.agents.append_events(&orphan.session, still_writing());
+    h.agents.append_events(
+        &orphan.session,
+        vec![update(
+            "tool_call_update",
+            json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}}),
+        )],
+    );
+    h.agents.inner.lock().unwrap().events_error = Some("first page unavailable".into());
+    assert!(adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).is_err());
+    assert_eq!(h.agents.inner.lock().unwrap().cancels, ["pi-7"]);
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    h.agents.inner.lock().unwrap().events_error = None;
+    adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
+    assert_eq!(h.log().iter().filter(|(_, t)| t == "PUB-968").count(), 1);
+}

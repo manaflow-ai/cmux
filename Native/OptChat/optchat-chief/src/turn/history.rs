@@ -4,7 +4,7 @@ use optchat_core::Kind;
 use optchat_host::{NewMessage, OptChat};
 
 use super::Orphan;
-use crate::acpmux::{AgentPort, Retirement};
+use crate::acpmux::{AgentPort, HistoryPass, Retirement};
 use crate::fold::{Entry, TurnFold};
 use cmux_chief::acp::SessionStatus;
 
@@ -154,21 +154,23 @@ pub(crate) fn busy_tool(
     session: &str,
     fold: &mut TurnFold,
 ) -> Result<bool, String> {
-    use std::time::{Duration, Instant};
-    agents.visit_event_pages(
-        session,
-        fold.seq(),
-        Some(Instant::now() + Duration::from_secs(2)),
-        &|| true,
-        &mut |page| {
-            for event in page {
-                if event.valid && event.dir == "mux" && event.kind == "turn_started" {
-                    fold.next_history_turn(event.seq.saturating_sub(1));
-                }
-                fold.apply_history(&event);
+    check_work(agents, session, fold, HistoryPass::Probe)
+}
+
+fn check_work(
+    agents: &dyn AgentPort,
+    session: &str,
+    fold: &mut TurnFold,
+    pass: HistoryPass,
+) -> Result<bool, String> {
+    agents.recovery_pages(session, fold.seq(), pass, &mut |page| {
+        for event in page {
+            if event.valid && event.dir == "mux" && event.kind == "turn_started" {
+                fold.next_history_turn(event.seq.saturating_sub(1));
             }
-        },
-    )?;
+            fold.apply_history(event);
+        }
+    })?;
     Ok(fold.expects_carry()
         || (fold.ended().is_none()
             && (fold.tool_running()
@@ -189,6 +191,7 @@ pub fn adopt_orphan(
         Adoption::Done(_) => Ok(()),
         Adoption::Deferred => Err(crate::acpmux::NO_CONDITIONAL_CLOSE.into()),
         Adoption::Running => Err("adopted session is still active".into()),
+        Adoption::Stopping(error) => Err(error),
     }
 }
 
@@ -198,6 +201,8 @@ pub(crate) struct Follow {
 }
 
 pub(crate) enum Adoption {
+    /// Neither cancellation nor final retirement was confirmed.
+    Stopping(String),
     Done(Option<Follow>),
     Deferred,
     Running,
@@ -214,12 +219,16 @@ pub(crate) fn adopt_with_reports(
     observed: Option<SessionStatus>,
     log: &dyn Fn(&str),
 ) -> Result<Adoption, String> {
+    // The owner might have pressed Stop just before a restart. Deliver it
+    // before reading the journal, even if the journal is still unavailable.
+    let unconfirmed = orphan.owner_stopped && agents.cancel_for_recovery(&orphan.session).is_err();
     // A session can disappear at any RPC, including the final check
     // after a successful read. Publish the saved fallback exactly once.
     match recover(agents, chat, orphan, following, observed, log) {
         Err(e) if e.contains("no session matches") && chat.status().fatal.is_none() => {
             finish_orphan(chat, &orphan.session).map(|_| Adoption::Done(None))
         }
+        Err(e) if unconfirmed => Ok(Adoption::Stopping(e)),
         result => result,
     }
 }
@@ -232,70 +241,16 @@ fn recover(
     observed: Option<SessionStatus>,
     log: &dyn Fn(&str),
 ) -> Result<Adoption, String> {
-    // On a restart we may be the first host to actually deliver Stop.
-    // Cancel before reading history. Even a failed history read must not
-    // leave this particular session running.
-    if orphan.owner_stopped {
-        let _ = agents.cancel(&orphan.session);
-    }
-    let mut revision = orphan
-        .after
-        .max(crate::state::folded(chat, &orphan.session));
     let was_running = matches!(
         observed,
         Some(SessionStatus::Running | SessionStatus::Waiting)
     );
-    match fold_orphan(agents, chat, orphan, following, log) {
-        Ok((_, true)) if was_running && !orphan.owner_stopped => return Ok(Adoption::Running),
-        Ok((seq, _)) => revision = seq,
-        Err(e)
-            if !orphan.owner_stopped
-                || e.contains("no session matches")
-                || chat.status().fatal.is_some() =>
-        {
-            return Err(e);
-        }
-        Err(e) => {
-            // Stop reached the agent first. Do not purge the only
-            // copy of an unsealed reply or terminal receipt if we
-            // crashed between a page commit and staging its preview.
-            let session = &orphan.session;
-            let through = revision.max(crate::state::folded(chat, session));
-            // A command can start and exit without a terminal stream.
-            // Its final result may be on the first unavailable page.
-            if crate::state::uncommitted_work(chat, session)
-                || chat
-                    .state(&crate::state::active_key(session))
-                    .map_err(|e| e.to_string())?
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .is_some_and(|n| n < through)
-            {
-                return Err(e);
-            }
-            for (cursor, preview) in [
-                (
-                    crate::state::terminal_key(session),
-                    crate::state::partial_key(session),
-                ),
-                (
-                    crate::state::reply_key(session),
-                    crate::state::draft_key(session),
-                ),
-            ] {
-                // A corrupt pointer cannot be replayed and must not
-                // defeat Stop. Check each valid pointer independently.
-                let valid = chat
-                    .state(&cursor)
-                    .ok()
-                    .flatten()
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .is_some_and(|n| n < through);
-                if valid && chat.state(&preview).map_err(|e| e.to_string())?.is_none() {
-                    return Err(e);
-                }
-            }
-            log(&format!("reading stopped session {session}: {e}"));
-        }
+    // Stop the execution promptly. A failed journal read is never proof
+    // of an empty tail, even if the last saved command has a preview.
+    // Only a confirmed missing session can publish that fallback.
+    let (revision, working) = fold_orphan(agents, chat, orphan, following, log)?;
+    if working && was_running && !orphan.owner_stopped {
+        return Ok(Adoption::Running);
     }
     if !orphan.owner_stopped {
         let moved = chat
@@ -338,7 +293,7 @@ fn recover(
             // Reconstruct foreground tools from before the durable
             // cursor as well. Ready and Idle may lag live adoption.
             let mut check = TurnFold::new();
-            let working = busy_tool(agents, &orphan.session, &mut check)?;
+            let working = check_work(agents, &orphan.session, &mut check, HistoryPass::Check)?;
             if check.seq() != revision
                 || (working
                     && (was_running
@@ -387,7 +342,9 @@ fn recover(
             return Ok(Adoption::Running);
         }
         let mut check = TurnFold::new();
-        if busy_tool(agents, &orphan.session, &mut check)? || check.seq() != revision {
+        if check_work(agents, &orphan.session, &mut check, HistoryPass::Check)?
+            || check.seq() != revision
+        {
             return Ok(Adoption::Running);
         }
         if check.ended().is_some() {
@@ -502,13 +459,14 @@ fn fold_orphan(
     let mut prefix = replay.map(TurnFold::after);
     let mut saved = pending;
     let mut write = Ok(());
-    let read = agents.visit_event_pages(
+    let read = agents.recovery_pages(
         &orphan.session,
         replay.unwrap_or(after),
-        // This runs on the brain's event loop. Give all pages together
-        // one short budget. A later attempt starts at the committed page.
-        Some(std::time::Instant::now() + std::time::Duration::from_secs(2)),
-        &|| true,
+        if orphan.owner_stopped {
+            HistoryPass::Drain
+        } else {
+            HistoryPass::Fold
+        },
         &mut |page| {
             if write.is_err() {
                 return;
@@ -518,7 +476,7 @@ fn fold_orphan(
             for event in page {
                 if event.seq <= after {
                     if let Some(prior) = &mut prefix {
-                        prior.apply_history(&event);
+                        prior.apply_history(event);
                     }
                     continue;
                 }
@@ -530,12 +488,12 @@ fn fold_orphan(
                         pending.active.is_some(),
                     );
                 }
-                entries.extend(fold.apply_history(&event));
+                entries.extend(fold.apply_history(event));
             }
             if fold.seq() == before {
                 return;
             }
-            // Stop can force a close even if the next read fails. Commit
+            // A disconnect can arrive even while draining a Stop. Commit
             // this page's receipts before asking for its successor and
             // invalidate a stale preview in the very same transaction.
             // The replay cursor suffices until close, so a long stream
@@ -572,7 +530,7 @@ fn fold_orphan(
     // Preserve the open item across that gap even if the correction
     // is on a different page. A real turn_end already closed the reply.
     let defer = !orphan.owner_stopped && fold.open_draft().is_some();
-    let entries = if (read.is_ok() && !defer) || orphan.owner_stopped {
+    let entries = if read.is_ok() && !defer {
         fold.finish(None)
     } else {
         Vec::new()

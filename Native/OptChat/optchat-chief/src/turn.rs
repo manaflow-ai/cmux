@@ -970,10 +970,7 @@ pub fn run_with_drafts(
         true
     };
     let finish = |fold: &mut TurnFold, error, recoverable: bool| {
-        if recoverable
-            && !interrupt.ends_session()
-            && let Some(text) = fold.open_draft()
-        {
+        if recoverable && let Some(text) = fold.open_draft() {
             // A lost tail is not a message boundary. Leave the reply
             // cursor intact and stage a fallback for a vanished session.
             commit(&[], fold.seq(), vec![history::stage_draft(&session, text)]);
@@ -1038,6 +1035,8 @@ pub fn run_with_drafts(
     // Yield regularly to queued receipts and corrections, even if
     // the socket stays open and one history response never arrives.
     const LIVE_READ: Duration = Duration::from_secs(2);
+    let delivered = std::cell::Cell::new(false);
+    let hard_cancel = || agents.cancel(&session).map(|()| delivered.set(true));
     let fetch_before = |fold: &mut TurnFold, by: Instant| -> Result<(), String> {
         let was_hard = interrupt.is_hard();
         let keep_reading = || was_hard || !interrupt.is_hard();
@@ -1290,7 +1289,7 @@ pub fn run_with_drafts(
                 ));
             }
             let attempt = if interrupt.is_hard() {
-                agents.cancel(&session).map(|()| true)
+                hard_cancel().map(|()| true)
             } else {
                 agents.cancel_text(&session, fold.seq(), handoff_until.is_none())
             };
@@ -1549,14 +1548,19 @@ pub fn run_with_drafts(
                     Some(at) => at.min(now + ANSWER_WAIT),
                     None => now + ANSWER_WAIT,
                 };
-                let already_stopped = interrupt.is_hard();
+                if interrupt.is_hard()
+                    && !delivered.get()
+                    && let Err(e) = hard_cancel()
+                {
+                    log(&format!("stopping before final history: {e}"));
+                }
                 let mut fetched = fetch_before(&mut fold, by);
                 // Done can win the signal race before any notification.
                 // A Stop in the middle of that read interrupts pagination.
                 // Deliver it before draining the journal, with a fresh,
                 // bounded cleanup budget and no new prompt.
-                if fetched.is_err() && interrupt.is_hard() && !already_stopped {
-                    if let Err(e) = agents.cancel(&session) {
+                if interrupt.is_hard() && !delivered.get() {
+                    if let Err(e) = hard_cancel() {
                         log(&format!("stopping during final history: {e}"));
                     }
                     fetched = fetch_before(&mut fold, Instant::now() + LIVE_READ);

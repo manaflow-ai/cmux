@@ -62,6 +62,7 @@ impl Acpmux {
             interrupt_text,
             resume,
             listening: Default::default(),
+            stopped_during_recovery: Default::default(),
         });
         routes.retain(|_, route| {
             if let Some(tx) = &route.follow {

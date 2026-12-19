@@ -623,6 +623,18 @@ fn serve_with_history(
                                 );
                                 continue;
                             }
+                            if prompt.is_some_and(|p| p == "orphan-slow") {
+                                let mut late = conn.try_clone().unwrap();
+                                let end = if after == 0 { 6 } else { events.len() };
+                                let result = reply(
+                                    json!({"events":&events[after as usize..end],"hasMore":end<events.len()}),
+                                );
+                                std::thread::spawn(move || {
+                                    std::thread::sleep(Duration::from_millis(3200));
+                                    let _ = writeln!(late, "{result}");
+                                });
+                                continue;
+                            }
                             if prompt.is_some_and(|p| p == "live-slow") {
                                 let mut late = conn.try_clone().unwrap();
                                 let page = &events[after as usize..];
@@ -2673,16 +2685,14 @@ fn orphan_page_gap(stopped: bool) {
         owner_stopped: stopped,
     };
     let result = turn::adopt_orphan(&*port, &chat, &orphan, &|_| {});
-    if stopped {
-        result.unwrap();
-    } else {
-        assert!(result.is_err());
-    }
+    // A complete exit is durable. The failed successor could hold
+    // another tool exit or answer, even after the owner pressed Stop.
+    assert!(result.is_err());
     assert_eq!(chat.status().messages, 1);
     assert_eq!(chat.message(0).unwrap().1, "receipt QZ-318");
     assert!(chat.state("fold-partial/s-1").unwrap().is_none());
     let calls = requests.lock().unwrap();
-    assert_eq!(calls.iter().any(|r| r["method"] == "_acpmux/kill"), stopped);
+    assert!(!calls.iter().any(|r| r["method"] == "_acpmux/kill"));
     assert_eq!(
         calls.iter().any(|r| r["method"] == "session/cancel"),
         stopped
@@ -3223,4 +3233,89 @@ fn an_adopted_session_only_recognizes_retained_work_at_the_observed_revision() {
         assert_eq!(port.retire_session(&id, 54).unwrap(), Retirement::Busy);
         assert!(!port.end_moved_if_idle(&id, 55).unwrap());
     }
+}
+
+#[test]
+fn a_slow_adoption_resumes_the_same_pages_without_blocking_stop_or_losing_the_exit() {
+    slow_adoption(true);
+}
+
+#[test]
+fn a_slow_adoption_closes_an_idle_turn_only_after_both_pages() {
+    slow_adoption(false);
+}
+
+fn slow_adoption(owner_stopped: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut events = turn_events("orphan-slow");
+    streamed_exit(&mut events);
+    serve_with_history(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &["guarded-close"],
+        events,
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let orphan = turn::Orphan {
+        session: "s-1".into(),
+        after: 0,
+        owner_stopped,
+    };
+    let start = std::time::Instant::now();
+    loop {
+        let pass = std::time::Instant::now();
+        let result = turn::adopt_orphan(&*port, &chat, &orphan, &|_| {});
+        assert!(
+            pass.elapsed() < Duration::from_millis(2900),
+            "the brain was blocked for {:?}",
+            pass.elapsed()
+        );
+        if result.is_ok() {
+            break;
+        }
+        let calls = requests.lock().unwrap();
+        assert!(
+            !calls.iter().any(|r| r["method"] == "_acpmux/kill"),
+            "lost history on an unfinished read"
+        );
+        drop(calls);
+        assert!(start.elapsed() < Duration::from_secs(12), "{result:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let calls = requests.lock().unwrap();
+    let reads: Vec<_> = calls
+        .iter()
+        .filter(|r| r["method"] == "_acpmux/events")
+        .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
+        .collect();
+    assert_eq!(reads, [0, 6]);
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|r| r["method"] == "session/cancel")
+            .count(),
+        usize::from(owner_stopped)
+    );
+    assert!(calls.iter().any(|r| r["method"] == "_acpmux/kill"));
+    let messages: Vec<_> = (0..chat.status().messages)
+        .map(|i| chat.message(i).unwrap().1)
+        .collect();
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|t| t.as_str() == "receipt QZ-318")
+            .count(),
+        1,
+        "{messages:?}"
+    );
+    assert_eq!(
+        messages.iter().filter(|t| t.as_str() == "x is 1.").count(),
+        1,
+        "{messages:?}"
+    );
 }

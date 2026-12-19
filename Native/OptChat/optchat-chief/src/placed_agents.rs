@@ -248,6 +248,16 @@ impl AgentPort for PlacedPort {
         self.port(session)
             .visit_event_pages(session, after, until, keep_reading, visit)
     }
+    fn recovery_pages(
+        &self,
+        session: &str,
+        after: u64,
+        pass: crate::acpmux::HistoryPass,
+        visit: &mut dyn FnMut(&[AcpmuxEvent]),
+    ) -> Result<(), String> {
+        self.port(session)
+            .recovery_pages(session, after, pass, visit)
+    }
     fn daemon(&self) -> Option<String> {
         self.home.daemon()
     }
@@ -298,6 +308,9 @@ impl AgentPort for PlacedPort {
     }
     fn cancel(&self, session: &str) -> Result<(), String> {
         self.port(session).cancel(session)
+    }
+    fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
+        self.port(session).cancel_for_recovery(session)
     }
     fn kill_processes(&self, session: &str) -> Result<usize, String> {
         self.port(session).kill_processes(session)

@@ -15,7 +15,10 @@ use serde_json::{Value, json};
 use crate::rpc::{Notification, RpcClient, RpcError};
 
 mod models;
+mod recovery;
 pub use models::ModelCatalog;
+pub use recovery::HistoryPass;
+pub(crate) use recovery::READING;
 
 /// Longest wait for one steer withdraw (`withdraw_steer`).
 const WITHDRAW_WAIT: Duration = Duration::from_secs(5);
@@ -346,6 +349,18 @@ pub trait AgentPort: Send + Sync {
         visit(self.events(session, after)?);
         Ok(())
     }
+    /// A recovery read may yield the event loop while keeping its RPC.
+    /// Each call starts at the caller's durable cursor.
+    fn recovery_pages(
+        &self,
+        session: &str,
+        after: u64,
+        _pass: HistoryPass,
+        visit: &mut dyn FnMut(&[AcpmuxEvent]),
+    ) -> Result<(), String> {
+        self.visit_event_pages(session, after, None, &|| true, &mut |page| visit(&page))
+    }
+
     /// The daemon this port talks to (its socket), recorded with each
     /// subagent: one Chief home can meet two daemons (the app's `~/.acpmux`
     /// and the home's own), and a session missing from this one may run on
@@ -422,6 +437,11 @@ pub trait AgentPort: Send + Sync {
     /// interrupt). The turn then ends with stop reason `cancelled`.
     fn cancel(&self, _session: &str) -> Result<(), String> {
         Err("cancel is not supported".into())
+    }
+    /// Stop during adoption. A slow drain may take multiple dispatches.
+    /// An acknowledgement belongs only to the link that delivered it.
+    fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
+        self.cancel(session)
     }
     /// Ends every background process of `session` that still runs
     /// (`_acpmux/process/list`, then `_acpmux/process/kill` of each): the
@@ -685,6 +705,7 @@ struct ActiveClient {
     interrupt_text: bool,
     resume: bool,
     listening: std::collections::HashSet<String>,
+    stopped_during_recovery: std::collections::HashSet<String>,
 }
 
 /// The real port: one connection at a time to the acpmux daemon.
@@ -693,6 +714,7 @@ pub struct Acpmux {
     /// Stop support belongs to this particular link. A replacement
     /// daemon may not understand the conditional close parameters.
     client: Mutex<Option<ActiveClient>>,
+    recovery: recovery::Reads,
     turns: Arc<Mutex<HashMap<String, TurnRoute>>>,
     receipts: Arc<Receipts>,
     /// The turn sessions' preset, used when installed (else a turn runs with
@@ -732,6 +754,7 @@ impl Acpmux {
         Acpmux {
             socket,
             client: Mutex::new(None),
+            recovery: recovery::Reads::default(),
             turns: Arc::new(Mutex::new(HashMap::new())),
             receipts: Arc::default(),
             preset,
@@ -945,6 +968,7 @@ impl Acpmux {
     }
 
     fn forget_listener(&self, session: &str) {
+        self.recovery.remove(session);
         if let Some(link) = self
             .client
             .lock()
@@ -952,6 +976,7 @@ impl Acpmux {
             .as_mut()
         {
             link.listening.remove(session);
+            link.stopped_during_recovery.remove(session);
         }
     }
 
@@ -1590,6 +1615,21 @@ pub fn events(client: &RpcClient, session: &str, after: u64) -> Result<Vec<Acpmu
     Ok(all)
 }
 
+const EVENT_LIMIT: u64 = 10_000;
+
+fn event_page(result: &Value, cursor: u64) -> (Vec<AcpmuxEvent>, bool, u64) {
+    let page: Vec<AcpmuxEvent> = result
+        .get("events")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| serde_json::from_value(e.clone()).ok())
+        .collect();
+    let more = result.get("hasMore") == Some(&json!(true)) || page.len() as u64 >= EVENT_LIMIT;
+    let last = page.iter().map(|e| e.seq).max().unwrap_or(cursor);
+    (page, more, last)
+}
+
 fn visit_event_pages(
     client: &RpcClient,
     session: &str,
@@ -1598,7 +1638,6 @@ fn visit_event_pages(
     keep_reading: &dyn Fn() -> bool,
     visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
 ) -> Result<(), String> {
-    const LIMIT: u64 = 10_000;
     let mut cursor = after;
     loop {
         // A final catch-up shares one deadline across all pages.
@@ -1617,20 +1656,12 @@ fn visit_event_pages(
         let result = client
             .request_watching(
                 "_acpmux/events",
-                json!({"sessionId": session, "afterSeq": cursor, "limit": LIMIT}),
+                json!({"sessionId": session, "afterSeq": cursor, "limit": EVENT_LIMIT}),
                 wait,
                 &mut |_| keep_reading(),
             )
             .map_err(|e| format!("events: {e}"))?;
-        let page: Vec<AcpmuxEvent> = result
-            .get("events")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|e| serde_json::from_value(e.clone()).ok())
-            .collect();
-        let more = result.get("hasMore") == Some(&json!(true)) || page.len() as u64 >= LIMIT;
-        let last = page.iter().map(|e| e.seq).max().unwrap_or(cursor);
+        let (page, more, last) = event_page(&result, cursor);
         visit(page);
         if !more {
             return Ok(());
@@ -1950,6 +1981,16 @@ impl AgentPort for Acpmux {
         visit_event_pages(&client, session, after, until, keep_reading, visit)
     }
 
+    fn recovery_pages(
+        &self,
+        session: &str,
+        after: u64,
+        pass: HistoryPass,
+        visit: &mut dyn FnMut(&[AcpmuxEvent]),
+    ) -> Result<(), String> {
+        self.recovery.read(self, session, after, pass, visit)
+    }
+
     fn daemon(&self) -> Option<String> {
         Some(same_daemon_key(&self.socket.display().to_string()))
     }
@@ -2136,6 +2177,40 @@ impl AgentPort for Acpmux {
             Ok(Resolved::None | Resolved::Several) => Ok(None),
             Err(InfoError::Refused(e) | InfoError::Unanswered(e)) => Err(e),
         }
+    }
+
+    fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
+        let client = {
+            let live = self
+                .client
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let link = live
+                .as_ref()
+                .filter(|l| !l.rpc.is_closed())
+                .ok_or("acpmux is not connected")?;
+            if link.stopped_during_recovery.contains(session) {
+                return Ok(());
+            }
+            link.rpc.clone()
+        };
+        client
+            .request_within(
+                "session/cancel",
+                json!({"sessionId":session}),
+                Duration::from_secs(1),
+            )
+            .map_err(|e| format!("cancel: {e}"))?;
+        let mut live = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let link = live
+            .as_mut()
+            .filter(|l| Arc::ptr_eq(&l.rpc, &client) && !client.is_closed())
+            .ok_or("acpmux changed while stopping the adopted session")?;
+        link.stopped_during_recovery.insert(session.to_owned());
+        Ok(())
     }
 
     fn cancel(&self, session: &str) -> Result<(), String> {

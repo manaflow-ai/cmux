@@ -157,7 +157,11 @@ impl RpcClient {
         self.send(method, params).1
     }
 
-    fn send(&self, method: &str, params: Value) -> (u64, Receiver<Result<Value, RpcError>>) {
+    pub(crate) fn send(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> (u64, Receiver<Result<Value, RpcError>>) {
         let (tx, rx) = channel();
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         {
@@ -246,7 +250,7 @@ impl RpcClient {
     }
 
     /// No one waits on request `id` any more: its answer, if one comes, is dropped.
-    fn forget(&self, id: u64) {
+    pub(crate) fn forget(&self, id: u64) {
         if let Some(map) = self
             .waiters
             .lock()

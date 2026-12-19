@@ -1,0 +1,168 @@
+//! The brain must stay available for Stop even when an adopted host
+//! takes longer than a dispatch slice to serve a page. Keep the in-flight
+//! request on the same link and poll it on the next adoption pass. No
+//! worker can write history or retire the session behind the brain's back.
+
+use super::{Acpmux, AcpmuxEvent, EVENT_LIMIT, RpcClient, RpcError, event_page};
+use crate::rpc::CONTROL_DEADLINE;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak, mpsc};
+use std::time::{Duration, Instant};
+
+pub(crate) const READING: &str = "events: waiting for an adoption page";
+const SLICE: Duration = Duration::from_millis(500);
+
+/// Independent readers. Never let a read made before Stop stand in
+/// for the drain after it, or a tool probe satisfy a retirement check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HistoryPass {
+    Probe,
+    Fold,
+    Drain,
+    Check,
+}
+
+#[derive(Default)]
+pub(super) struct Reads(Mutex<HashMap<(String, HistoryPass), Read>>);
+
+struct Read {
+    link: Weak<RpcClient>,
+    after: u64,
+    cursor: u64,
+    // Only non-final pages. A previous attempt may have committed a
+    // prefix but still need its open item to interpret the next page.
+    prefix: Vec<Vec<AcpmuxEvent>>,
+    resume: bool,
+    id: u64,
+    result: mpsc::Receiver<Result<Value, RpcError>>,
+    sent: Instant,
+}
+
+impl Drop for Read {
+    fn drop(&mut self) {
+        if let Some(client) = self.link.upgrade() {
+            client.forget(self.id);
+        }
+    }
+}
+
+impl Reads {
+    pub(super) fn remove(&self, session: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(id, _), _| id != session);
+    }
+
+    pub(super) fn read(
+        &self,
+        port: &Acpmux,
+        session: &str,
+        after: u64,
+        pass: HistoryPass,
+        visit: &mut dyn FnMut(&[AcpmuxEvent]),
+    ) -> Result<(), String> {
+        let by = Instant::now() + SLICE;
+        let (client, resume) = {
+            let live = port
+                .client
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let link = live
+                .as_ref()
+                .filter(|l| !l.rpc.is_closed())
+                .ok_or("acpmux is not connected")?;
+            (
+                link.rpc.clone(),
+                link.resume && !link.listening.contains(session),
+            )
+        };
+        let key = (session.to_owned(), pass);
+        let saved = {
+            let mut reads = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            reads.retain(|(id, p), r| {
+                r.link.ptr_eq(&Arc::downgrade(&client))
+                    && r.sent.elapsed() < CONTROL_DEADLINE
+                    && (id != session || pass != HistoryPass::Drain || *p == pass)
+            });
+            reads
+                .remove(&key)
+                .filter(|r| (r.after..=r.cursor).contains(&after))
+        };
+        let send = |cursor, resume| {
+            if resume {
+                client.send("session/resume", json!({"sessionId":session}))
+            } else {
+                client.send(
+                    "_acpmux/events",
+                    json!({"sessionId":session,"afterSeq":cursor,"limit":EVENT_LIMIT}),
+                )
+            }
+        };
+        let mut read = saved.unwrap_or_else(|| {
+            let (id, result) = send(after, resume);
+            Read {
+                link: Arc::downgrade(&client),
+                after,
+                cursor: after,
+                prefix: Vec::new(),
+                resume,
+                id,
+                result,
+                sent: Instant::now(),
+            }
+        });
+        read.after = after;
+        read.prefix
+            .retain(|page| page.iter().any(|event| event.seq > after));
+        for page in &read.prefix {
+            let first = page.partition_point(|event| event.seq <= after);
+            visit(&page[first..]);
+        }
+        loop {
+            let wait = by
+                .saturating_duration_since(Instant::now())
+                .min(CONTROL_DEADLINE.saturating_sub(read.sent.elapsed()));
+            let result = match read.result.recv_timeout(wait) {
+                Ok(answer) => answer.map_err(|e| format!("events: {e}"))?,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("events: connection closed".into());
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) if read.sent.elapsed() >= CONTROL_DEADLINE => {
+                    return Err("events: adoption page timed out".into());
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    self.0
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(key, read);
+                    return Err(READING.into());
+                }
+            };
+            if client.is_closed() {
+                return Err("events: connection closed".into());
+            }
+            if read.resume {
+                port.listening(&client, session);
+                read.resume = false;
+            } else {
+                let (page, more, last) = event_page(&result, read.cursor);
+                visit(&page);
+                if !more {
+                    return Ok(());
+                }
+                if last <= read.cursor {
+                    return Err("events: page advertised a successor but made no progress".into());
+                }
+                read.cursor = last;
+                read.prefix.push(page);
+            }
+            (read.id, read.result) = send(read.cursor, false);
+            read.sent = Instant::now();
+        }
+    }
+}
