@@ -1,5 +1,5 @@
 public import CmuxHomeRender
-import CmuxNextPages
+import CmuxNextCompat
 public import CoreGraphics
 public import Foundation
 import JavaScriptCore
