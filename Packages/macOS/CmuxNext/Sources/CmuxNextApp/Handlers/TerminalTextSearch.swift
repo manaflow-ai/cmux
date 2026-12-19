@@ -1,4 +1,5 @@
 package import CmuxNextDaemon
+package import CmuxNextPalette
 import Foundation
 
 /// Reads terminal text for Search All Windows: a terminal's retained
@@ -22,10 +23,7 @@ package nonisolated struct TerminalTextSearch {
     /// History rows read per terminal (the old app captured 4,000).
     package static let historyRows: UInt32 = 4_000
     /// Per request; a busy or unreachable daemon's terminals count as unread.
-    package static let timeout: Duration = .seconds(2)
-    /// Terminals read at once, so a search does not flood the connections
-    /// that also carry typing and output.
-    package static let concurrentReads = 8
+    package static let timeout: Duration = .seconds(2) // timeout: bound per-surface terminal text read during global search
 
     /// The last `historyRows` history rows, then the screen; nil when the
     /// daemon did not answer.
@@ -41,5 +39,10 @@ package nonisolated struct TerminalTextSearch {
         }
         guard let screen = try? await connection.request(ReadScreenRequest(surface: surface), timeout: timeout) else { return nil }
         return lines + screen.text.components(separatedBy: "\n")
+    }
+
+    /// Wraps `target` as a daemon-free reader closure for ``GlobalSearchCorpus``.
+    package static func reader(for target: Target) -> GlobalSearchCorpus.TerminalReader {
+        { await lines(of: target) }
     }
 }
