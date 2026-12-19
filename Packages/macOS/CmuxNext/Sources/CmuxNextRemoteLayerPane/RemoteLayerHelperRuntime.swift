@@ -144,7 +144,7 @@ public final class RemoteLayerHelperRuntime {
         channel = nil
         handle = nil
         processHelloSent = false
-        for id in Array(surfaces.keys) { closeSurface(id, notify: false) }
+        for id in Array(surfaces.keys) { closeSurface(id: id, notify: false) }
         generation += 1
     }
 
@@ -201,9 +201,10 @@ public final class RemoteLayerHelperRuntime {
         case .see?: level = .see
         case nil: level = .none
         }
-        _ = channel?.send(.access(.init(access: level, blocked: standing.blocked, socket: facts?.socket,
-                                       cli: facts?.cli, env: facts?.env)))
-        notify(.init(event: .accessChanged, access: level))
+        let access = RemoteLayerMessage.Access(access: level, blocked: standing.blocked, socket: facts?.socket,
+                                               cli: facts?.cli, env: facts?.env)
+        _ = channel?.send(.access(access))
+        notify(.init(event: .accessChanged, access: access))
     }
 
     fileprivate func openSurface(id: RemoteLayerSurfaceID, args: [String], hello: RemoteLayerMessage.Hello) -> Bool {
@@ -319,9 +320,13 @@ public final class RemoteLayerHelperRuntime {
         for endpoint in surfaces.values { endpoint.onClose(reason) }
         processHelloSent = false
         guard !stopped, (!surfaces.isEmpty || background) else { return }
+        let delay = restartBackoff.next()
         Task { [weak self] in
             guard let self else { return }
-            do { try await self.restartBackoff.wait(owner: "remote-layer.helper.restart") } catch { return }
+            do {
+                try await ContinuousClock().sleep(for: delay)
+                WakeupLedger.shared.record("remote-layer.helper.restart", reason: "backoff")
+            } catch { return }
             guard !self.stopped, (!self.surfaces.isEmpty || self.background) else { return }
             self.opened = Set(self.opens.keys)
             self.surfaceOpenSent.removeAll()
