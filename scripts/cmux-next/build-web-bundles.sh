@@ -294,10 +294,11 @@ if [ "$MODE" = from ]; then
   exit 0
 fi
 
-# The common case, a reload with no web change: the stamp still matches, so neither bun install nor
-# gen-strings runs (about 5 s on a warm tree). gen-strings' tables are made from inputs the source key
-# hashes, and installed node_modules means an earlier build here made them.
-if [ -z "$OUT_ROOT" ] && [ -z "$REPORT_DIR" ] && [ "$MODE" = build ] && [ -d "$ROOT/webviews/node_modules" ] && current; then
+# The common case, a reload with no web change (including a fresh worktree whose
+# bundles were restored via --from or the local cache without running bun install):
+# the stamp verifies every source and output digest, so skip bun install, local-cache
+# recopy, and the bundlers.
+if [ -z "$OUT_ROOT" ] && [ -z "$REPORT_DIR" ] && [ "$MODE" = build ] && current; then
   echo "web bundles are current ($(cut -c1-12 "$STAMP"))"
   exit 0
 fi
@@ -319,17 +320,40 @@ cd "$ROOT/webviews"
 if [ -f "$ROOT/scripts/cmux-next/lib/webviews-install.sh" ]; then
   . "$ROOT/scripts/cmux-next/lib/webviews-install.sh"
 else
-  webviews_install() { (cd "${1:-.}" && bun install --frozen-lockfile); }
+  webviews_install() { bun install --frozen-lockfile; }
 fi
 webviews_install >/dev/null
-# The strings tables are inputs of the pane and page bundles. They are build
-# output, ignored by git (#21946), made here from the commit's xcstrings
-# catalogs and settings schema, which the source key hashes; so a build still
-# ships only what a commit holds (cx-t3e5). A missing translation fails, unless
-# CMUX_STRINGS_BEST_EFFORT=1 (the autofix export jobs, whose bundles never ship).
-bun scripts/pages/gen-strings.mjs
-# githubRefsStore.ts's wasm, build output too (RFD 0048), from cmux-tui crate cmux-github-refs.
-bun scripts/gen-github-refs-wasm.mjs
+# The strings tables (inputs of the pane and page bundles, made from the commit's
+# xcstrings catalogs and settings schema; CMUX_STRINGS_BEST_EFFORT=1 skips strict
+# checks) and githubRefsStore.ts's wasm (RFD 0048, from cmux-tui crate
+# cmux-github-refs) are independent build outputs ignored by git; run them in parallel.
+GEN_LOGS="$(mktemp -d)"
+trap 'rm -rf "$GEN_LOGS"' EXIT
+(
+  status=0
+  bun scripts/pages/gen-strings.mjs > "$GEN_LOGS/gen-strings.log" 2>&1 || status=$?
+  printf '%s\n' "$status" > "$GEN_LOGS/gen-strings.rc"
+) &
+gen_strings_pid=$!
+(
+  status=0
+  bun scripts/gen-github-refs-wasm.mjs > "$GEN_LOGS/gen-github-refs-wasm.log" 2>&1 || status=$?
+  printf '%s\n' "$status" > "$GEN_LOGS/gen-github-refs-wasm.rc"
+) &
+gen_wasm_pid=$!
+wait "$gen_strings_pid" || true
+wait "$gen_wasm_pid" || true
+gen_strings_rc=1
+[ -s "$GEN_LOGS/gen-strings.rc" ] && read -r gen_strings_rc < "$GEN_LOGS/gen-strings.rc"
+gen_wasm_rc=1
+[ -s "$GEN_LOGS/gen-github-refs-wasm.rc" ] && read -r gen_wasm_rc < "$GEN_LOGS/gen-github-refs-wasm.rc"
+[ ! -s "$GEN_LOGS/gen-strings.log" ] || cat "$GEN_LOGS/gen-strings.log"
+[ ! -s "$GEN_LOGS/gen-github-refs-wasm.log" ] || cat "$GEN_LOGS/gen-github-refs-wasm.log"
+rm -rf "$GEN_LOGS"
+trap - EXIT
+if [ "$gen_strings_rc" != 0 ] || [ "$gen_wasm_rc" != 0 ]; then
+  exit 1
+fi
 cd "$ROOT"
 
 if [ -z "$OUT_ROOT" ] && [ -z "$REPORT_DIR" ] && [ "$MODE" = build ] && current; then
