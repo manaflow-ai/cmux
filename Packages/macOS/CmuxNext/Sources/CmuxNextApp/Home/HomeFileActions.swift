@@ -26,7 +26,7 @@ final class HomeFileActions: HomeFileHost {
             try? services.viewers.filesPanes.open(folder: file, focus: true)
         case .app?, .other?:
             reveal(file)
-        case .markdown?, .web?, .preview?, .editor?:
+        case .markdown?, .web?, .preview?, .editor?, .office?:
             services.linkOpener.openFile(file, from: services.windows.active?.focusedPane)
         case nil:
             break
