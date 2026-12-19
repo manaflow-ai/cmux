@@ -299,3 +299,50 @@ test("reportChatSnapshot scrolls the cached copy on wheel while live rows have n
   expect(doc.querySelector(SNAPSHOT_HOST_TAG)).toBeNull();
   expect(doc.getElementById("root")!.style.opacity).toBe("");
 });
+
+test("removeChatSnapshot carries wheel-scrolled row reading position from cached copy to live transcript", () => {
+  const { win, doc } = withDom(
+    '<!doctype html><body><main id="root" style="opacity: 0;"><div class="acpmux-scroll"></div></main></body>',
+  );
+  const host = doc.createElement(SNAPSHOT_HOST_TAG);
+  const shadow = host.attachShadow({ mode: "open" });
+  shadow.innerHTML =
+    '<div class="acpmux-scroll"><div class="acpmux-row" data-row-id="row-5">saved 5</div><div class="acpmux-row" data-row-id="row-6">saved 6</div></div>';
+  doc.body.appendChild(host);
+
+  const copyScroller = shadow.querySelector<HTMLElement>(".acpmux-scroll")!;
+  Object.defineProperty(copyScroller, "clientHeight", { configurable: true, value: 400 });
+  Object.defineProperty(copyScroller, "scrollHeight", { configurable: true, value: 2400 });
+  copyScroller.getBoundingClientRect = () => rect(0, 0, 800, 400);
+  const copyRow5 = shadow.querySelector<HTMLElement>('[data-row-id="row-5"]')!;
+  const copyRow6 = shadow.querySelector<HTMLElement>('[data-row-id="row-6"]')!;
+  copyRow5.getBoundingClientRect = () => rect(0, 20, 800, 80);
+  copyRow6.getBoundingClientRect = () => rect(0, 100, 800, 80);
+  copyScroller.scrollTop = 1800;
+
+  const liveScroller = doc.querySelector<HTMLElement>("#root .acpmux-scroll")!;
+  Object.defineProperty(liveScroller, "clientHeight", { configurable: true, value: 0 });
+
+  win[SNAPSHOT_SHOWN_GLOBAL] = { at: 0 };
+  reportChatSnapshot(() => Promise.resolve(null));
+
+  // Reader wheels up while live transcript has not laid out yet.
+  doc.body.dispatchEvent(new win.WheelEvent("wheel", { deltaY: -220, bubbles: true }));
+  expect(copyScroller.scrollTop).toBe(1580);
+
+  // Live transcript mounts at bottom (scrollTop 2000), so row-5 is 400px above the live viewport top.
+  Object.defineProperty(liveScroller, "clientHeight", { configurable: true, value: 400 });
+  Object.defineProperty(liveScroller, "scrollHeight", { configurable: true, value: 2400 });
+  liveScroller.scrollTop = 2000;
+  liveScroller.getBoundingClientRect = () => rect(0, 0, 800, 400);
+  liveScroller.innerHTML =
+    '<div class="acpmux-row" data-row-id="row-5">live 5</div><div class="acpmux-row" data-row-id="row-6">live 6</div>';
+  liveScroller.querySelector<HTMLElement>('[data-row-id="row-5"]')!.getBoundingClientRect = () =>
+    rect(0, -400, 800, 80);
+  liveScroller.querySelector<HTMLElement>('[data-row-id="row-6"]')!.getBoundingClientRect = () =>
+    rect(0, -320, 800, 80);
+
+  // Swap removes the copy and aligns liveScroller so row-5 stays at +20px (scrollTop 2000 + (-400 - 20) = 1580).
+  expect(removeChatSnapshot(doc)).toBe(true);
+  expect(liveScroller.scrollTop).toBe(1580);
+});

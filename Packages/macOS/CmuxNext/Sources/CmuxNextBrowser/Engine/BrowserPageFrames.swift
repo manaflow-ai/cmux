@@ -135,14 +135,14 @@ package final class BrowserPageFrames {
         let encoded: [(key: String, scale: Int, data: Data)]
         if safe.count == 1, let only = safe.first {
             let image = only.value.image, scale = only.value.scale, key = only.key
-            let data = try? await work.run(.userBlocking, mayBlock: .files) { Self.encoded(image) }
+            let data = try? await work.run(.userBlocking, mayBlock: .cpu) { Self.encoded(image) }
             encoded = data.map { [(key, scale, $0)] } ?? []
         } else {
             encoded = await withTaskGroup(of: (String, Int, Data)?.self) { group in
                 for (key, picture) in safe {
                     let image = picture.image, scale = picture.scale
                     group.addTask {
-                        guard let data = try? await work.run(.userBlocking, mayBlock: .files, { Self.encoded(image) }) else { return nil }
+                        guard let data = try? await work.run(.userBlocking, mayBlock: .cpu, { Self.encoded(image) }) else { return nil }
                         return (key, scale, data)
                     }
                 }
