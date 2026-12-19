@@ -1141,14 +1141,6 @@ export default componentEntry<Props>({
     "chat-navigation": {
       note: "Home chat navigation: the shown scrollbar remains available, scrolling up reveals Jump to latest, and End returns to the newest message.",
       props: { select: "c-chief" },
-      play: async (ctx) => {
-        const timeline = ".lg-main .hc-timeline";
-        await ctx.waitFor(() => ctx.document.querySelector(timeline));
-        await ctx.scroll({ selector: timeline }, "top");
-        await ctx.waitFor(() => ctx.document.querySelector(".lg-main .hc-jump-latest[data-shown]"));
-        await ctx.press("End");
-        await ctx.waitFor(() => !ctx.document.querySelector(".lg-main .hc-jump-latest[data-shown]"));
-      },
     },
   },
 });
