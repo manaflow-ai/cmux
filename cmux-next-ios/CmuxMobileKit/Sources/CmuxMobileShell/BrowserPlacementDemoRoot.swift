@@ -12,7 +12,7 @@ import UIKit
 /// browser-events demo transport) lists a new browser tab, the real rule
 /// (`NativeBrowserTabs.listed`, `BrowserPagePlacement`) places it, and the production
 /// TabsKit page shows it, on the phone in WebKit or streamed from the Mac.
-/// Launch with `-cmux-mobile-browser-placement public|html|signin|localhost|loopback|private|blank|macfile|unreadable`
+/// Launch with `-cmux-mobile-browser-placement public|html|imagereport|signin|localhost|loopback|private|blank|macfile|unreadable`
 /// and the setting as `-cmuxMobile.settings.browserOpenDefault automatic|phone|stream`. The tabs
 /// screen reads Settings › Horizontal tabs and `shell.toolbarPlacement` as a workspace does, so a
 /// page shows the same bottom row (`BrowserBottomRow`) it shows in the app. `nav-white|nav-dark|nav-black`
@@ -63,8 +63,8 @@ public struct BrowserPlacementDemoRoot: View {
             .tabsKitTheme(theme)
             .tint(CmuxMobileTheme.standard.colors.label.color)
             .preferredColorScheme(colorScheme)
-            // A `nav-*` frame is the row over the page alone.
-            .overlay(alignment: .top) { if !fixture.kind.hasPrefix("nav-") { caption } }
+            // A `nav-*` frame is the row over the page alone; so is the scrolled `imagereport`.
+            .overlay(alignment: .top) { if !fixture.kind.hasPrefix("nav-"), fixture.kind != "imagereport" { caption } }
             .task { await fixture.walkHistory() }
             // Again once a page went back to the mirror: the Mac's page shows behind the stream.
             .task(id: fixture.isOnPhone) {
@@ -147,6 +147,9 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         "nav-white": navAddress("nav-white", page: 1),
         "nav-dark": navAddress("nav-dark", page: 1),
         "nav-black": navAddress("nav-black", page: 1),
+        // An agent's self-contained report (BrowserImageReportScrollUITests): a dark page of large
+        // inline PNG screenshots, a video placeholder and a table, read from the Mac as `html` is.
+        "imagereport": "file:///Users/aziz/artifacts/mac-app-icon-setting/report.html",
     ]
 
     /// The Mac a `localhost-*` page belongs to: named as Aziz's (a long name the page's copy carries).
@@ -176,6 +179,7 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
             if url.path().hasPrefix("/private/tmp") {
                 throw DemoUnreadable()
             }
+            if kind == "imagereport" { return await BrowserPlacementDemoFixture.imageReportHTML() }
             return BrowserPlacementDemoFixture.reportHTML
         }
         let url = URL(string: address)
@@ -357,6 +361,85 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
             }
             try await Task.sleep(for: .milliseconds(400))
         } catch {}
+    }
+
+    /// The `imagereport` page: 20 large screenshots inline as PNG `data:` addresses (each drawn here,
+    /// 1600 x 1000 with text and shapes, so WebKit decodes a real PNG of a screenshot's size as it
+    /// comes on screen), a video placeholder and a table, on a dark page as agents' reports are.
+    nonisolated static func imageReportHTML() async -> String {
+        await Task.detached(priority: .userInitiated) {
+            var figures = ""
+            for index in 0..<20 {
+                let png = screenshotPNG(index).base64EncodedString()
+                figures += "<figure><img alt=\"Capture \(index + 1)\" src=\"data:image/png;base64,\(png)\">"
+                    + "<figcaption>Capture \(index + 1) · final fleet capture pending</figcaption></figure>\n"
+                if index == 9 {
+                    figures += "<h2>Recording</h2><div class=\"video\">▶</div>\n"
+                }
+            }
+            var rows = ""
+            for (name, text) in [("Implementation", "The setting's schema, migration, Settings UI, CLI, MCP and tests."),
+                                 ("Real capture", "The embedded Settings and Dock capture shows Dark selected with a Light system interface."),
+                                 ("Fleet", "The build reached packaging; a retry is running on a second worker and has not published yet."),
+                                 ("PR", "Open and unmerged."), ("Checks", "Green: 33 passed and 0 failed.")] {
+                rows += "<tr><th>\(name)</th><td>\(text)</td></tr>"
+            }
+            return """
+            <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>Mac App Icon Setting</title>
+            <style>
+            body{font-family:-apple-system,system-ui,sans-serif;margin:0;padding:120px 14px 140px;background:#0d0f12;color:#e8e8ea}
+            h1{font-size:26px;margin:0 0 8px} h2{font-size:19px;margin:28px 0 12px} p{color:#a8acb3}
+            figure{margin:0 0 18px;background:#171a1f;border:1px solid #262a31;border-radius:12px;overflow:hidden}
+            img{display:block;width:100%;height:auto} figcaption{font-size:12px;color:#8b9098;padding:8px 10px}
+            .video{height:200px;border:1px solid #262a31;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:40px}
+            table{border-collapse:collapse;width:100%;font-size:13px} th,td{border:1px solid #262a31;padding:10px;text-align:left;vertical-align:top}
+            </style></head><body>
+            <p>cmux 2.0 / macOS / Settings → Appearance</p><h1>Mac app icon</h1>
+            <p>Automatic, Light and Dark choices, with real captures of each permutation below.</p>
+            <h2>All requested permutations</h2>
+            \(figures)
+            <h2>Verification</h2><table>\(rows)</table>
+            </body></html>
+            """
+        }.value
+    }
+
+    /// One 1600 x 1000 screenshot-like PNG: a desktop gradient, a window with a sidebar and rows of
+    /// text, distinct per `index`.
+    nonisolated private static func screenshotPNG(_ index: Int) -> Data {
+        let size = CGSize(width: 1600, height: 1000)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            let cg = context.cgContext
+            let hue = CGFloat(index % 20) / 20
+            let colors = [UIColor(hue: hue, saturation: 0.55, brightness: 0.85, alpha: 1).cgColor,
+                          UIColor(hue: hue + 0.3, saturation: 0.6, brightness: 0.35, alpha: 1).cgColor] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+            }
+            // Speckle: a photo desktop does not compress to nothing.
+            var seed = UInt64(index + 1) &* 0x9E37_79B9_7F4A_7C15
+            for _ in 0..<6000 {
+                seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                let x = CGFloat(seed >> 40 & 0x7FF) / 2048 * size.width
+                let y = CGFloat(seed >> 20 & 0x3FF) / 1024 * size.height
+                UIColor(white: CGFloat(seed & 0xFF) / 255, alpha: 0.35).setFill()
+                cg.fill(CGRect(x: x, y: y, width: 6, height: 6))
+            }
+            let window = CGRect(x: 260, y: 140, width: 1080, height: 720)
+            UIColor(white: 0.96, alpha: 1).setFill()
+            UIBezierPath(roundedRect: window, cornerRadius: 18).fill()
+            UIColor(white: 0.88, alpha: 1).setFill()
+            cg.fill(CGRect(x: window.minX, y: window.minY + 18, width: 260, height: window.height - 36))
+            let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 22), .foregroundColor: UIColor.darkGray]
+            for row in 0..<16 {
+                ("Setting \(row + 1): app icon \(index % 3 == 0 ? "Automatic" : index % 3 == 1 ? "Light" : "Dark")" as NSString)
+                    .draw(at: CGPoint(x: window.minX + 300, y: window.minY + 40 + CGFloat(row) * 42), withAttributes: attributes)
+            }
+        }
     }
 
     static let reportHTML = """
