@@ -2,6 +2,7 @@ import Foundation
 
 extension RemoteLayerMessage: Codable {
     private enum TypeKey: String, CodingKey { case t }
+    private enum SurfaceKey: String, CodingKey { case t, id, message }
 
     public init(from decoder: any Decoder) throws {
         let type = try decoder.container(keyedBy: TypeKey.self).decode(String.self, forKey: .t)
@@ -37,11 +38,26 @@ extension RemoteLayerMessage: Codable {
         case "frame": self = .frame
         case "access": self = .access(try Access(from: decoder))
         case "accessRequest": self = .accessRequest(try AccessRequest(from: decoder))
+        case "surface.open": self = .surfaceOpen(try SurfaceOpen(from: decoder))
+        case "surface.close": self = .surfaceClose(try SurfaceClose(from: decoder))
+        case "surface": self = .surfaceState(try SurfaceState(from: decoder))
+        case "surface.request": self = .surfaceRequest(try SurfaceRequest(from: decoder))
+        case "surface.message":
+            let envelope = try SurfaceEnvelope(from: decoder)
+            self = .surface(id: envelope.id, message: envelope.message)
+        case "lifecycle": self = .lifecycle(try Lifecycle(from: decoder))
         default: self = .unknown(type)
         }
     }
 
     public func encode(to encoder: any Encoder) throws {
+        if case .surface(let id, let message) = self {
+            var surface = encoder.container(keyedBy: SurfaceKey.self)
+            try surface.encode(type, forKey: .t)
+            try surface.encode(id, forKey: .id)
+            try surface.encode(message, forKey: .message)
+            return
+        }
         var container = encoder.container(keyedBy: TypeKey.self)
         try container.encode(type, forKey: .t)
         // Each payload writes its keys into the same JSON object as `t`.
@@ -75,6 +91,12 @@ extension RemoteLayerMessage: Codable {
         case .picture(let p): try p.encode(to: encoder)
         case .access(let p): try p.encode(to: encoder)
         case .accessRequest(let p): try p.encode(to: encoder)
+        case .surface: break
+        case .surfaceOpen(let p): try p.encode(to: encoder)
+        case .surfaceClose(let p): try p.encode(to: encoder)
+        case .surfaceState(let p): try p.encode(to: encoder)
+        case .surfaceRequest(let p): try p.encode(to: encoder)
+        case .lifecycle(let p): try p.encode(to: encoder)
         case .quit, .frame, .unknown: break
         }
     }

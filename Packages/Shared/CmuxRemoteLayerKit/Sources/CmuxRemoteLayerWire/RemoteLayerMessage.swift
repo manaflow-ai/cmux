@@ -2,12 +2,15 @@ import Foundation
 
 /// The protocol's name and version, sent in ``RemoteLayerMessage/hello(_:)`` and ``RemoteLayerMessage/ready(_:)``.
 /// A helper that answers another major version is ended with an error state (PROTOCOL.md, "Versions").
-public let remoteLayerProtocolVersion = 1
+/// Version 2 adds helper-owned surfaces. Version 1 remains accepted so existing
+/// one-pane helpers continue to work unchanged.
+public let remoteLayerProtocolVersion = 2
+public let supportedRemoteLayerProtocolVersions: Set<Int> = [1, 2]
 
 /// One message between cmux (the host) and a helper. On the wire each is one line of JSON, an object whose `t`
 /// names the case and whose other keys are the payload's (PROTOCOL.md). Unknown `t` values decode as
 /// ``unknown(_:)`` so a newer peer's additions are skipped, never fatal.
-public enum RemoteLayerMessage: Equatable, Sendable {
+public indirect enum RemoteLayerMessage: Equatable, Sendable {
     // MARK: cmux -> helper
     case hello(Hello)
     case geometry(Geometry)
@@ -45,6 +48,23 @@ public enum RemoteLayerMessage: Equatable, Sendable {
     case frame
     /// Asks cmux to show the person its card for an access level (RemoteLayerAccessRequestMessage.swift).
     case accessRequest(AccessRequest)
+
+    // MARK: v2 helper runtime
+    /// A message addressed to one surface of a shared helper process. The
+    /// payload keeps the v1 message shape, so a v2 peer can route all of the
+    /// existing input, drawing and access messages without duplicating them.
+    case surface(id: String, message: RemoteLayerMessage)
+    /// Opens a surface in an already-running helper process.
+    case surfaceOpen(SurfaceOpen)
+    /// Closes one surface while leaving its helper process available to other
+    /// surfaces.
+    case surfaceClose(SurfaceClose)
+    /// Reports a surface lifecycle state.
+    case surfaceState(SurfaceState)
+    /// A helper asks cmux to create a pane for a new surface.
+    case surfaceRequest(SurfaceRequest)
+    /// App-level lifecycle notification shared by all surfaces.
+    case lifecycle(Lifecycle)
 
     case unknown(String)
 }
@@ -84,6 +104,12 @@ extension RemoteLayerMessage {
         case .picture: "picture"
         case .frame: "frame"
         case .accessRequest: "accessRequest"
+        case .surface: "surface.message"
+        case .surfaceOpen: "surface.open"
+        case .surfaceClose: "surface.close"
+        case .surfaceState: "surface"
+        case .surfaceRequest: "surface.request"
+        case .lifecycle: "lifecycle"
         case .unknown(let type): type
         }
     }
@@ -100,6 +126,7 @@ extension RemoteLayerMessage {
         case .drag(let d): d.seq
         case .accessibilityAction(let a): a.seq
         case .ping(let p): p.seq
+        case .surface(_, let message): message.inputSequence
         default: nil
         }
     }

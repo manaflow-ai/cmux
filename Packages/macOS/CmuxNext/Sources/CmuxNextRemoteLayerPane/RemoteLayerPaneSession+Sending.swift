@@ -26,6 +26,20 @@ extension RemoteLayerPaneSession {
             return
         }
         channel?.send(message)
+        if let surfaceID, case .focus(let focus) = message {
+            let state: RemoteLayerMessage.SurfaceStateValue = focus.focused ? .focused : .visible
+            surfaceHidden = false
+            _ = channel?.send(.surfaceState(.init(id: surfaceID, state: state)))
+        }
+    }
+
+    /// Updates the helper-owned lifecycle state for this pane. Hidden panes
+    /// stop frame and resize traffic in the helper SDK while they remain open.
+    public func setSurfaceState(_ state: RemoteLayerMessage.SurfaceStateValue,
+                                reason: RemoteLayerMessage.SurfaceStateReason? = nil) {
+        guard let channel, let surfaceID else { return }
+        surfaceHidden = state == .hidden || state == .closed || state == .unknown
+        _ = channel.send(.surfaceState(.init(id: surfaceID, state: state, reason: reason)))
     }
 
     /// Sends the pane's new place and size. A new size of a running helper that takes fences goes with one, from
@@ -33,6 +47,7 @@ extension RemoteLayerPaneSession {
     /// together with the helper's picture of it (``RemoteLayerPaneFences``); not in a window's `liveResize`.
     func sendGeometry(_ geometry: RemoteLayerMessage.Geometry, sizeChanged: Bool, deadline: UInt64? = nil, liveResize: Bool = false, fenceSource: @autoclosure () -> (any RemoteLayerFenceSource)?) {
         pictures.forget()
+        guard !surfaceHidden else { return }
         guard helloSent, let channel else { return sendHelloIfReady() }
         var geometry = geometry
         if sizeChanged, phase == .running, contextID != 0, let fence = resizing.fence(from: fenceSource(), deadline: deadline ?? DispatchTime.now().uptimeNanoseconds + 16_000_000, liveResize: liveResize) {
@@ -46,6 +61,10 @@ extension RemoteLayerPaneSession {
     func sendHelloIfReady() {
         guard let channel, !helloSent, var hello = view.hello() else { return }
         hello.cmux = access.hello
+        // A session without a shared runtime is the compatibility path. Its
+        // v1 hello lets old one-pane helpers negotiate down while v2 helpers
+        // still answer with a supported ready version.
+        if runtime == nil { hello.version = 1 }
         helloSent = channel.send(.hello(hello))
         // A ping right away: a helper that never answers is not responding, even before any input.
         if helloSent { send { .ping(.init(seq: $0)) } }

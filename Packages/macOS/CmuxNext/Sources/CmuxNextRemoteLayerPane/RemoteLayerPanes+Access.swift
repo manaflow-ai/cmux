@@ -8,6 +8,7 @@ extension RemoteLayerPanes {
     /// its code, and a tab may name that code by another path (a symbolic link, a copy).
     public func rereadAccess() async {
         for session in Array(sessions.values) { await session.readAccess() }
+        for runtime in runtimes.values { await runtime.refreshAccess() }
     }
 
     /// A pane's helper asked, over its own socket, for a level of access to cmux (`accessRequest`).

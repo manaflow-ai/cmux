@@ -18,9 +18,9 @@ The package has three products:
 
 ## Versions
 
-The protocol version is `1` (`remoteLayerProtocolVersion`). cmux sends it in `hello`; the helper sends its own in
-`ready`. cmux compares the two exactly: a helper whose `ready.version` differs is ended, and the pane shows it as
-crashed with "the helper speaks protocol N, cmux 1".
+The protocol version is `2` (`remoteLayerProtocolVersion`). Version `1` remains accepted for existing one-pane
+helpers. cmux sends its version in `hello`; the helper sends its own in `ready`. Version 2 makes one process the unit
+of a helper and represents every pane as a surface. Version 1 keeps the original one-pane connection.
 
 Messages with a `t` the reader doesn't know are skipped, and extra keys in a known message are ignored. New message
 types and new optional fields can therefore be added without a version change. Changing or removing a field, or
@@ -43,7 +43,8 @@ should exit (the SDK does, with status 0).
 - given an admission (`start(listen:admitting:)`), also asks it about each such peer, off the main thread, with the
   peer's audit token (`LOCAL_PEERTOKEN`, taken by the kernel at the peer's `connect`), and closes a connection it
   refuses; it takes no other connection while it asks. Without one, any process of the user is taken;
-- serves one pane at a time; when that pane closes, it waits for the next connection. It does not watch the socket
+- serves one helper connection; version 2 can host many surfaces on that connection. Version 1 waits for the current
+  pane to close before accepting the next one. It does not watch the socket
   meanwhile: a second connection waits in the backlog.
 
 cmux checks the same thing from its side: after connecting, it refuses a helper that runs as another user.
@@ -59,6 +60,42 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 - Coordinates are in points, measured from the pane's top-left corner, unless a field says otherwise.
 - `modifiers` is `NSEvent.ModifierFlags.rawValue`. Phases are `NSEvent.Phase.rawValue`. Drag operations are
   `NSDragOperation.rawValue`.
+
+## Helper runtime and surfaces
+
+Version 2 starts one process per helper and reuses it for every pane. The first pane sends `surface.open` with an id,
+geometry, appearance, focus and surface arguments. Later messages use a `surface.message` envelope containing that id
+and the existing v1 message as `message`. A helper can ask cmux for another pane with `surface.request`, which opens a
+new surface on the same process. Closing a surface sends `surface.close`.
+
+The helper sends one process-level `ready`. For each `surface.open`, it sends the resulting Core Animation `context`
+inside a message addressed to that surface. cmux keeps that context id with the surface, so another surface can be
+opened, resized, focused or hidden without replacing its sibling's hosted layer.
+
+The helper receives `surface` lifecycle messages with `state` `focused`, `visible`, `hidden` or `closed`. `reason` is
+one of `tab_switched`, `workspace_switched`, `window_minimized`, `occluded` or `app_hidden`. SDKs map an unknown
+future state to `unknown` and pause drawing. Hidden surfaces receive no frame or resize work.
+
+App lifecycle messages use `t: "lifecycle"` and an `event` of `appearance`, `cmuxActive`, `cmuxInactive`, `idle`,
+`resumed`, `willQuit` or `accessChanged`. `willQuit` gives the helper approximately two seconds to flush. Access,
+control socket, terminal daemon, events and notifications have the same values with or without a surface. A crashed
+background helper is restarted with exponential backoff while it still has a live surface.
+
+A signed helper can declare `CMUXHelperBackground` as a Boolean in its `Info.plist`. When the person's open-at-launch
+choice is enabled, cmux starts that helper during launch with the same access grant and keeps supervising it even while
+it has no surface. The default for helpers that declare the key is enabled. A pane opened later joins the process with
+its own `surface.open` arguments.
+
+The v2 additions use these shapes:
+
+| `t` | Fields | Direction |
+| --- | --- | --- |
+| `surface.open` | `id`, `geometry`, `appearance`, `focus`, `args` | cmux to helper |
+| `surface.close` | `id`, `reason` (optional) | cmux to helper |
+| `surface` | `id`, `state`, `reason` (optional) | cmux to helper |
+| `surface.message` | `id`, `message` (a v1 message object) | both directions |
+| `surface.request` | `args`, `title` (optional) | helper to cmux |
+| `lifecycle` | `event`, `appearance` or `access` when applicable | cmux to helper |
 
 ```json
 {"t":"ready","version":1,"pid":4242,"name":"Color Picker"}
@@ -729,7 +766,7 @@ its own environment only when cmux gave a level but no path.
 
 ### Older cmux
 
-The protocol version stays `1`. An older cmux sends no `hello.cmux` and no `access`: `isAvailable` is false, `access`
+An older cmux speaks protocol `1` and sends no `hello.cmux` or `access`: `isAvailable` is false, `access`
 is `.none`, and every call fails with `unavailable`. An older helper skips both, as it skips any message or field it
 does not know.
 

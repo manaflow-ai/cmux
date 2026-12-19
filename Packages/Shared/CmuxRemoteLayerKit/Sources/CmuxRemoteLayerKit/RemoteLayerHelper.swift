@@ -54,6 +54,20 @@ public final class RemoteLayerHelper {
     }
     /// A pane connected (true) or closed (false).
     public var onConnection: ((Bool) -> Void)?
+    /// Called when cmux opens, changes or closes a surface in this helper
+    /// process. A v1 helper can ignore these callbacks and keeps its original
+    /// one-pane behavior.
+    public var onSurfaceOpen: ((RemoteLayerMessage.SurfaceOpen) -> Void)?
+    public var onSurfaceState: ((RemoteLayerMessage.SurfaceState) -> Void)?
+    public var onSurfaceClosed: ((RemoteLayerMessage.SurfaceClose) -> Void)?
+    /// A helper can ask cmux to create another pane without starting another
+    /// helper process.
+    public var onSurfaceRequest: ((RemoteLayerMessage.SurfaceRequest) -> Void)?
+    /// App-level lifecycle callbacks. `onIdle` is true for idle and false for
+    /// resumed. Drawing is paused automatically while the active surface is
+    /// hidden.
+    public var onIdle: ((Bool) -> Void)?
+    public var onWillQuit: (() -> Void)?
     public private(set) var theme: Theme?
     /// cmux itself, for a helper the person gave access: its control methods, command line and events (``RemoteLayerCmux``).
     public let cmux = RemoteLayerCmux()
@@ -90,6 +104,10 @@ public final class RemoteLayerHelper {
     private var motion = RemoteLayerMotionBurst()
     /// When the accessibility tree was last sent (``RemoteLayerAccessibilityPacing``).
     private var accessibilitySent: DispatchTime?
+    private var activeSurfaceID: RemoteLayerSurfaceID?
+    private var hiddenSurfaceIDs = Set<RemoteLayerSurfaceID>()
+    private var drawingPaused = false
+    private var processCmuxAccess: RemoteLayerMessage.CmuxAccess?
 
     public init(name: String, view: NSView) {
         if !RemoteLayerApplication.adopt(RemoteLayerApplication.shared) {
@@ -171,7 +189,7 @@ public final class RemoteLayerHelper {
         frameSignal = RemoteLayerFrameSignal(interval: { [weak self] in
             self?.window.screen?.minimumRefreshInterval ?? 1.0 / 120
         }) { [weak self] in
-            guard let self, self.channel != nil else { return }
+            guard let self, self.channel != nil, !self.drawingPaused else { return }
             self.send(.frame)
         }
         if let fd {
@@ -202,6 +220,11 @@ public final class RemoteLayerHelper {
     /// Reports a problem; cmux shows `message` over the pane, and with `fatal` ends the helper.
     public func report(_ message: String, fatal: Bool = false) {
         send(.error(.init(message: message, fatal: fatal)))
+    }
+
+    /// Ask cmux to create a pane backed by this same helper process.
+    public func requestSurface(args: [String] = [], title: String? = nil) {
+        send(.surfaceRequest(.init(args: args, title: title)))
     }
 
     // MARK: Connection
@@ -245,6 +268,10 @@ public final class RemoteLayerHelper {
         fenceInbox = nil
         pendingGeometry = nil
         motion = RemoteLayerMotionBurst()
+        activeSurfaceID = nil
+        hiddenSurfaceIDs.removeAll()
+        processCmuxAccess = nil
+        drawingPaused = false
         window.hostActive = false
         window.hostFocused = false
         endLiveResize()
@@ -288,12 +315,24 @@ public final class RemoteLayerHelper {
     }
 
     private func send(_ message: RemoteLayerMessage) {
-        channel?.send(message)
+        guard let channel else { return }
+        // `ready` negotiates the process once. Every subsequent v2 message is
+        // addressed to the surface that caused the draw or input.
+        if let activeSurfaceID, message.type != "ready", message.type != "lifecycle", message.type != "surface.request" {
+            channel.send(.surface(id: activeSurfaceID, message: message))
+        } else {
+            channel.send(message)
+        }
     }
 
     // MARK: Messages
 
     private func handle(_ message: RemoteLayerMessage) {
+        if case .surface(let id, let nested) = message {
+            activeSurfaceID = id
+            handle(nested)
+            return
+        }
         if case .geometry(var geometry) = message {
             // Applied after the rest of this read: a live resize sends a geometry per frame, and a helper that falls
             // behind draws only the newest one. It carries the burst's newest fence, so the one commit that draws it
@@ -317,11 +356,44 @@ public final class RemoteLayerHelper {
         // Anything else (a click, a key, a scroll) comes after the motion before it.
         replayPendingMotion()
         switch message {
+        case .surfaceOpen(let open):
+            activeSurfaceID = open.id
+            hiddenSurfaceIDs.remove(open.id)
+            drawingPaused = false
+            onSurfaceOpen?(open)
+            handle(.hello(.init(geometry: open.geometry, appearance: open.appearance,
+                                focused: open.focus.focused, active: true, cmux: processCmuxAccess)))
+        case .surfaceClose(let close):
+            if activeSurfaceID == close.id { activeSurfaceID = nil }
+            hiddenSurfaceIDs.remove(close.id)
+            drawingPaused = activeSurfaceID.map { hiddenSurfaceIDs.contains($0) } ?? false
+            onSurfaceClosed?(close)
+        case .surfaceState(let state):
+            if state.state == .hidden || state.state == .closed || state.state == .unknown {
+                hiddenSurfaceIDs.insert(state.id)
+            } else {
+                hiddenSurfaceIDs.remove(state.id)
+            }
+            drawingPaused = activeSurfaceID.map { hiddenSurfaceIDs.contains($0) } ?? false
+            onSurfaceState?(state)
+        case .surfaceRequest(let request):
+            onSurfaceRequest?(request)
+        case .lifecycle(let lifecycle):
+            switch lifecycle.event {
+            case .idle: onIdle?(true)
+            case .resumed: onIdle?(false)
+            case .willQuit: onWillQuit?()
+            case .appearance: if let appearance = lifecycle.appearance { apply(appearance) }
+            default: break
+            }
+        case .surface:
+            break
         case .hello(let hello):
             window.hostActive = hello.active
             window.hostFocused = hello.focused
             canvasPlaced = hello.canvas == true
-            cmux.apply(hello.cmux)
+            processCmuxAccess = hello.cmux ?? processCmuxAccess
+            cmux.apply(processCmuxAccess)
             canvasFit = nil
             apply(hello.geometry, live: false)
             input.hover.refreshTrackingAreas(all: true)
@@ -369,6 +441,7 @@ public final class RemoteLayerHelper {
         case .access(let access):
             cmux.apply(access)
         case .quit:
+            onWillQuit?()
             channel?.close()
         default:
             break
@@ -609,6 +682,7 @@ public final class RemoteLayerHelper {
     /// After input or a layout pass: a new context id, the text state and the accessibility tree, sent when changed.
     private func contentChanged() {
         guard channel != nil else { return }
+        if drawingPaused { return }
         publishContext()
         let state = input.textState()
         if state != lastTextState {

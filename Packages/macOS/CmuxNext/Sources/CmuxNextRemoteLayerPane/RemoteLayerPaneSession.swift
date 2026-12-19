@@ -73,33 +73,35 @@ public final class RemoteLayerPaneSession {
     public var onUseBuild: ((RemoteLayerHelperSigner, NSEvent?) -> Void)?
 
     let launcher: any RemoteLayerHelperLaunching
+    /// When present, this session is one surface of a shared helper runtime.
+    let runtime: RemoteLayerHelperRuntime?
+    var surfaceID: RemoteLayerSurfaceID?
     @ObservationIgnored let access = RemoteLayerPaneAccess()
-    private(set) var channel: RemoteLayerMainChannel?
+    fileprivate(set) var channel: (any RemoteLayerSessionChannel)?
     /// Bumped per start, so late callbacks of an earlier helper change nothing.
-    private var generation = 0
+    fileprivate var generation = 0
     var sentSeq: UInt64 = 0
     private(set) var ackedSeq: UInt64 = 0
     private let clock: any Clock<Duration>
     private let hangTimer: DemandTimer
-    /// The input sequence the armed hang check waits for (nil: none armed).
     @ObservationIgnored private var hangWaitsFor: UInt64?
-    /// Ends a helper that has not said `ready` by ``readyTimeout``.
-    private let readyTimer: DemandTimer
-    /// The helper said `ready` on this connection: it speaks the protocol.
+    fileprivate let readyTimer: DemandTimer
     private var readySeen = false
-    /// The running helper's end, which its exit watcher marks (pid 0: none).
+    fileprivate var surfaceHidden = false
     @ObservationIgnored private var ending: RemoteLayerHelperEnding?
     var helloSent = false
-    @ObservationIgnored private var launching: Task<Void, Never>?
+    @ObservationIgnored fileprivate var launching: Task<Void, Never>?
     /// Screenshots waiting for the helper's picture (``picture(timeout:)``).
     @ObservationIgnored let pictures: RemoteLayerPictureRequests
     /// Resizes in step with the running helper (``RemoteLayerPaneResizing``).
     @ObservationIgnored let resizing: RemoteLayerPaneResizing
 
     public init(source: RemoteLayerHelperSource?, restored: Bool = false, launcher: any RemoteLayerHelperLaunching,
-                clock: any Clock<Duration> = ContinuousClock(), once: RemoteLayerHelperSigner? = nil) {
+                clock: any Clock<Duration> = ContinuousClock(), once: RemoteLayerHelperSigner? = nil,
+                runtime: RemoteLayerHelperRuntime? = nil) {
         self.source = source
         self.launcher = launcher
+        self.runtime = runtime
         self.clock = clock
         pictures = RemoteLayerPictureRequests(clock: clock)
         resizing = RemoteLayerPaneResizing(clock: clock)
@@ -128,6 +130,10 @@ public final class RemoteLayerPaneSession {
         lastError = nil
         endedByCmux = nil
         set(.starting)
+        if let runtime {
+            startShared(runtime, source: source, once: once, generation: generation)
+            return
+        }
         // task-owner: one launch at a time; `stop` cancels it and a late result of an earlier start is discarded.
         // Off main: the launcher checks the file, spawns or connects; its one step on main is `launched`.
         launching = Task { [weak self, launcher] in
@@ -199,13 +205,13 @@ public final class RemoteLayerPaneSession {
     public func forceQuit() -> pid_t {
         let killed = pid
         if endedByCmux == nil { endedByCmux = RemoteLayerStrings.forcedToQuit }
-        if killed > 0 { Darwin.kill(killed, SIGKILL) } else { channel?.close() }
+        if let runtime { runtime.forceQuit() }
+        else if killed > 0 { Darwin.kill(killed, SIGKILL) }
+        else { channel?.close() }
         return killed
     }
 
-    /// No `ready` by ``readyTimeout``: the program never connected, so cmux ends it as Force Quit does (a started one
-    /// is killed, an attached one's socket closed) and the pane shows why, with Reopen.
-    private func readyWaitEnded() {
+    fileprivate func readyWaitEnded() {
         guard !readySeen, channel != nil else { return }
         lastError = RemoteLayerStrings.didNotConnect
         endedByCmux = lastError
@@ -218,6 +224,7 @@ public final class RemoteLayerPaneSession {
         cancelHangCheck()
         readyTimer.cancel()
         readySeen = false
+        surfaceHidden = false
         if let channel {
             channel.send(.quit)
             channel.close()
@@ -226,8 +233,6 @@ public final class RemoteLayerPaneSession {
         pictures.failAll()
         resizing.end()
         if pid > 0, let ending {
-            // The helper got `quit`; one that ignores it has a moment, then is killed, even when the pane is gone by
-            // then (the timer keeps itself until it fires). One that exited is reaped and never signalled.
             let grace = DemandTimer(owner: "remote-layer.quit-grace", clock: clock)
             grace.schedule(after: Self.quitGrace) { [grace] in
                 _ = grace
@@ -244,16 +249,20 @@ public final class RemoteLayerPaneSession {
         generation += 1
     }
 
-    private func set(_ phase: Phase) {
+    fileprivate func set(_ phase: Phase) {
         guard phase != self.phase else { return }
         self.phase = phase
         view.showPhase(phase, name: name)
     }
 
-    private func handle(_ message: RemoteLayerMessage) {
+    fileprivate func handle(_ message: RemoteLayerMessage) {
+        if case .surface(_, let nested) = message {
+            handle(nested)
+            return
+        }
         switch message {
         case .ready(let ready):
-            guard ready.version == remoteLayerProtocolVersion else {
+            guard supportedRemoteLayerProtocolVersions.contains(ready.version) else {
                 lastError = "the helper speaks protocol \(ready.version), cmux \(remoteLayerProtocolVersion)"
                 endedByCmux = lastError
                 forceQuit()
@@ -331,11 +340,24 @@ public final class RemoteLayerPaneSession {
         hangTimer.cancel()
     }
 
-    private func channelClosed(_ reason: RemoteLayerChannel.CloseReason) {
+    fileprivate func channelClosed(_ reason: RemoteLayerChannel.CloseReason) {
         cancelHangCheck()
-        channel = nil
         pictures.failAll()
         resizing.end()
+        if runtime != nil {
+            // Keep the shared proxy attached. The supervisor delivers the replacement ready/context messages.
+            readySeen = false
+            readyTimer.schedule(after: Self.readyTimeout) { @MainActor [weak self] in
+                guard let self else { return }
+                self.readyWaitEnded()
+            }
+            helloSent = false
+            contextID = 0
+            view.show(contextID: 0)
+            set(.starting)
+            return
+        }
+        channel = nil
         switch reason {
         case .protocolError(let detail):
             lastError = "the helper broke the protocol: \(detail)"
@@ -349,7 +371,6 @@ public final class RemoteLayerPaneSession {
             break
         }
         if ending?.pid == 0 {
-            // Attached: no process to wait for. Not `pid == 0`, which a started helper's crash reaped first also reads.
             ended(.disconnected)
         }
     }
