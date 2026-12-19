@@ -86,6 +86,12 @@ fn interrupted() -> RpcError {
         .with_data(json!({"retryable":true}))
 }
 
+// No mesh fallback, move or unpin, even if the other socket closes.
+pub(super) fn failure(error: RpcError) -> (String, outbox::Next) {
+    let retry = error.data.as_ref().and_then(|d| d["retryable"].as_bool()) == Some(true);
+    (error.message, if retry { outbox::Next::Retry } else { outbox::Next::Fail })
+}
+
 fn exchange_error(error: anyhow::Error) -> RpcError {
     if error.is::<crate::client::TransportClosed>()
         || error

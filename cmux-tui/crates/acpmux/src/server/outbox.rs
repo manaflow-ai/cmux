@@ -833,11 +833,7 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
             Err(("the outbox could not be saved; tried again".to_owned(), Next::Retry))
         } else if bridge {
             link_unsent = false;
-            chief_bridge::deliver(hub, &request).await.map_err(|e| {
-                // No mesh fallback, move or unpin, even if the other socket closes.
-                let retry = e.data.as_ref().and_then(|d| d["retryable"].as_bool()) == Some(true);
-                (e.message, if retry { Next::Retry } else { Next::Fail })
-            })
+            chief_bridge::deliver(hub, &request).await.map_err(chief_bridge::failure)
         } else if request.pointer("/_meta/acpmux/forwardProjection").is_some() {
             // A projection reconciles with the receiver's log; it never uses the link to send.
             link_unsent = false;
