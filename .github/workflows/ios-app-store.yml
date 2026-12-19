@@ -78,7 +78,10 @@ jobs:
           import json, os, urllib.request
 
           api = "https://api.github.com/repos/manaflow-ai/cmux/actions/workflows/ios-app-store.yml/runs"
-          headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"]}
+          headers = {
+              "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+              "User-Agent": "cmux-store-update",
+          }
           build = "(" + os.environ["BUILD_NUMBER"] + ")"
           current = int(os.environ["GITHUB_RUN_ID"])
           matches = []
