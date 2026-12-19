@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50492092780",
+  "recorded_at": "2026-12-19T13:29:38Z",
+  "reason": "cmux-tui 08c7e94c974b changes the image's cmux-tui (pinned c70a33bc4c7d)",
+  "dry_run": false,
+  "cmux_tui": "08c7e94c974b65bb2ed4920763f33686c05e610e",
+  "fixes": [
+    {
+      "sha": "08c7e94c974b65bb2ed4920763f33686c05e610e",
+      "mergedAt": "2026-12-19T05:01:56-08:00",
+      "subject": "Fold Gemini sent messages and subagent replies inside Worked for without turn-end shift (#86886)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T13:29:38Z",
+    "snapshot_id": "sh-e04f6dd6b24f4d7abb5ecde13b89a4b0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50492092780): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c329a49891cbf912cd7ded5c697efce03e32cdc6",
+    "image": "cloud-native-auto-08c7e94c-50492092780-1",
+    "revision": "ci-50492092780-1",
+    "at": "2026-12-19T13:29:38Z"
+  },
+  "rolled_back": false
+}
