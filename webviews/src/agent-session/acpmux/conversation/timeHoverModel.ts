@@ -120,8 +120,21 @@ const SHORT_UNITS: readonly (readonly [Intl.RelativeTimeFormatUnit, number])[] =
 /** A marked time: its text, when it resolved to, and the message's own time it resolved from. */
 export type TimeToken = { source: string; at: number; messageAt?: number };
 
+// Every match of `DETECT` and `clockLists` contains either `\d:\d` (ISO, 24h, or H:MM) or
+// `\d\s?[AaPp]\.?[Mm]` (12h meridiem). Avoiding bare `T`/`Z`/`:` skips prose sentences like
+// "The ..." or "Note: ..." without running URL/link/regex scans.
+const MAY_HAVE_TIME = /\d(?::\d|\s?[AaPp]\.?[Mm])/;
+const TIME_TOKEN_RE = new RegExp(`${TOKEN_START}[^${TOKEN_END}]+${TOKEN_END}`, "g");
+
+/** Whether `text` contains an embedded time token produced by `decorateTimes`. */
+export function hasTimeToken(text: string): boolean {
+  return text.includes(TOKEN_START);
+}
+
 /** A UTC/ISO time embedded in rendered Markdown, represented without rescanning at render time. */
 export function decorateTimes(text: string, messageAt?: number): string {
+  if (!text || !MAY_HAVE_TIME.test(text)) return text;
+  if (!text.includes("`")) return decorateProse(text, messageAt);
   let out = "";
   let at = 0;
   while (at < text.length) {
@@ -143,7 +156,7 @@ export function decorateTimes(text: string, messageAt?: number): string {
 }
 
 function decorateProse(text: string, messageAt?: number): string {
-  if (!text || !/[:ZT]|\d\s?[AaPp]\.?[Mm]/.test(text)) return text;
+  if (!text || !MAY_HAVE_TIME.test(text)) return text;
   const ranges = mergeRanges([
     ...textLinks(text).map((link) => ({ start: link.start, end: link.end })),
     ...markdownDestinations(text),
@@ -430,10 +443,10 @@ function decodeToken(value: string): TimeToken | undefined {
 
 /** Split parser-created tokens from prose before link and mention processing. */
 export function splitTimeTokens(text: string): Array<string | TimeToken> {
+  if (!text.includes(TOKEN_START)) return [text];
   const out: Array<string | TimeToken> = [];
-  const token = new RegExp(`${TOKEN_START}[^${TOKEN_END}]+${TOKEN_END}`, "g");
   let from = 0;
-  for (const match of text.matchAll(token)) {
+  for (const match of text.matchAll(TIME_TOKEN_RE)) {
     if (match.index! > from) out.push(text.slice(from, match.index));
     const decoded = decodeToken(match[0]!);
     if (decoded) out.push(decoded);

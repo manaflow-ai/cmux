@@ -301,9 +301,10 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     }
 
     private func listedTab(_ id: String, workspace: String) async throws -> WorkspaceTab {
+        // Listed already (the Mac's change event came before its reply): no list round trip.
+        if let tree = sync.tree, let tab = Self.listed(id, in: workspace, tree: tree) { return tab }
         let tree = try await sync.listNow()
-        guard let tab = tree.workspaces.first(where: { $0.id == workspace })?.tabs.first(where: { $0.id == id })
-            ?? tree.workspaces.first(where: { $0.tabStubs.contains { $0.id == id } })?.tabs.first(where: { $0.id == id }) else {
+        guard let tab = Self.listed(id, in: workspace, tree: tree) else {
             throw WorkspaceCreationError("The new tab didn't appear on the Mac")
         }
         return tab

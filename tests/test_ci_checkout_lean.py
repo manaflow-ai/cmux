@@ -125,6 +125,100 @@ class CheckoutLeanTest(unittest.TestCase):
                     covered = any(drop.startswith("!/") and pattern[1:].startswith(drop[1:]) for drop in own[1:])
                     self.assertTrue(covered, f"{wf} :: {job}: own patterns must keep the table's drop {pattern}")
 
+    def test_ci_web_validation_jobs_keep_sparse_blob_none_checkouts(self):
+        """ci-web.yml validation jobs avoid full-tree checkouts while keeping every
+        shared Bun cache lockfile and required external input in their sparse patterns."""
+        doc = yaml.safe_load((WORKFLOWS / "ci-web.yml").read_text(encoding="utf-8")) or {}
+        shared_locks = (
+            "/web/bun.lock",
+            "/webviews/bun.lock",
+            "/cmux-tui/frontends/web/bun.lock",
+            "/scripts/react-doctor/bun.lock",
+            "/agent-chat/bun.lock",
+            "/backend/bun.lock",
+        )
+        allow_list_jobs = {
+            "web-typecheck": (
+                "/.gitmodules",
+                "/.github/actions/",
+                "/scripts/ci/",
+                "/web/",
+                "/config/iroh/managed-relay-catalog.json",
+                "/workers/presence/src/generated/managedRelayCatalog.ts",
+                *shared_locks[1:],
+            ),
+            "webviews-typecheck": (
+                "/.gitmodules",
+                "/.github/actions/",
+                "/.node-version",
+                "/scripts/ci/",
+                "/webviews/",
+                "/schemas/",
+                "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
+                "/release-notes/next/highlights/",
+                "/cmux-tui/rust-toolchain.toml",
+                "/cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+                "/cmux-tui/crates/cmux-github-refs/",
+                shared_locks[0],
+                *shared_locks[2:],
+            ),
+            "web-production-build": (
+                "/.gitmodules",
+                "/.github/actions/",
+                "/scripts/ci/",
+                "/web/",
+                "/CHANGELOG.md",
+                "/config/iroh/managed-relay-catalog.json",
+                "/workers/presence/src/generated/managedRelayCatalog.ts",
+                *shared_locks[1:],
+            ),
+            "web-instant-navigation": (
+                "/.gitmodules",
+                "/.github/actions/",
+                "/scripts/ci/",
+                "/web/",
+                "/CHANGELOG.md",
+                "/config/iroh/managed-relay-catalog.json",
+                "/workers/presence/src/generated/managedRelayCatalog.ts",
+                *shared_locks[1:],
+            ),
+            "web-db-migrations": (
+                "/.gitmodules",
+                "/.github/actions/",
+                "/scripts/ci/",
+                "/web/",
+                *shared_locks[1:],
+            ),
+        }
+        for job_id, must_include in allow_list_jobs.items():
+            with self.subTest(job=job_id):
+                checkout = next(
+                    step
+                    for step in doc["jobs"][job_id]["steps"]
+                    if str(step.get("uses", "")).startswith("actions/checkout@")
+                )
+                opts = checkout.get("with") or {}
+                self.assertEqual(opts.get("filter"), "blob:none")
+                self.assertIs(opts.get("sparse-checkout-cone-mode"), False)
+                entries = patterns(opts) or []
+                self.assertTrue(is_allow_list(opts), f"{job_id} should use an allow-list sparse checkout")
+                for pattern in must_include:
+                    self.assertIn(pattern, entries)
+
+        # web-tests (4 shards) keeps its lean blob:none checkout declared in checkout-lean.json.
+        wt_checkout = next(
+            step
+            for step in doc["jobs"]["web-tests"]["steps"]
+            if str(step.get("uses", "")).startswith("actions/checkout@")
+        )
+        wt_opts = wt_checkout.get("with") or {}
+        self.assertEqual(wt_opts.get("filter"), "blob:none")
+        self.assertTrue(is_lean(wt_opts, wanted(self.table, "ci-web.yml", "web-tests")))
+        wt_entries = patterns(wt_opts) or []
+        self.assertIn("!/cmux-next-ios/", wt_entries)
+        self.assertIn("!/webviews/", wt_entries)
+        self.assertIn("/webviews/bun.lock", wt_entries)
+
 
 def write() -> int:
     """Insert the table's patterns after `filter: blob:none` in each lean step that lacks them."""

@@ -23,6 +23,7 @@ import { continuesTurn, opensTurn } from "../turnStart";
 import { BACKGROUND_TURN, backgroundWeight } from "./backgroundTurns";
 import { toolGroups } from "./toolGroups";
 import { isVisiblyEmptyMessage } from "./visibleMessage";
+import { exactKeptPrefix, keptWith, noteKeptPrefix } from "./prefixFlatMap";
 
 /// One silent turn, as the hat lists it.
 export type SilentTurn = {
@@ -162,29 +163,38 @@ let lastSplit: { rows: readonly AcpmuxRow[]; split: SilentSplit } | undefined;
 /// pointer compare per row instead of reading every turn again. The running turn always stays
 /// (`working`), and a tail of inert rows (`inertTail`) moves no turn's bounds, so the split's
 /// drop set and silent turns are the same.
+function allInertFrom(rows: readonly AcpmuxRow[], from: number): boolean {
+  for (let at = from; at < rows.length; at += 1) if (!inertTail(rows[at]!)) return false;
+  return true;
+}
+
 export function splitSilentTurns(rows: AcpmuxRow[], working: boolean): SilentSplit {
   const last = lastSplit;
-  if (working && last && rows.length >= last.rows.length && last.rows !== rows) {
-    const prev = last.rows;
-    let same = 0;
-    while (same < prev.length && prev[same] === rows[same]) same += 1;
-    // Rows past `same` hold no prompt, so they sit in the chat's last turn, which runs and stays:
-    // the last split kept them as its own last rows (checked, never assumed).
-    const tailReusable =
-      same > 0 &&
-      prev.slice(same).every(inertTail) &&
-      rows.slice(same).every(inertTail) &&
-      (last.split.rows === prev || tailKept(prev, same, last.split.rows));
-    if (tailReusable) {
-      const split: SilentSplit =
-        last.split.rows === prev
-          ? { rows, silent: last.split.silent }
-          : {
-              rows: [...last.split.rows.slice(0, last.split.rows.length - (prev.length - same)), ...rows.slice(same)],
-              silent: last.split.silent,
-            };
-      lastSplit = { rows, split };
-      return split;
+  if (working && last) {
+    if (last.rows === rows) return last.split;
+    if (rows.length >= last.rows.length) {
+      const prev = last.rows;
+      const same = exactKeptPrefix(prev, rows);
+      // Rows past `same` hold no prompt, so they sit in the chat's last turn, which runs and stays:
+      // the last split kept them as its own last rows (checked, never assumed).
+      const tailReusable =
+        same > 0 &&
+        allInertFrom(prev, same) &&
+        allInertFrom(rows, same) &&
+        (last.split.rows === prev || tailKept(prev, same, last.split.rows));
+      if (tailReusable) {
+        let split: SilentSplit;
+        if (last.split.rows === prev) {
+          split = { rows, silent: last.split.silent };
+        } else {
+          const keep = last.split.rows.length - (prev.length - same);
+          const out = keptWith(last.split.rows, keep, rows.slice(same));
+          noteKeptPrefix(out, last.split.rows, keep, true);
+          split = { rows: out, silent: last.split.silent };
+        }
+        lastSplit = { rows, split };
+        return split;
+      }
     }
   }
   const split = splitSilentTurnsFull(rows, working);

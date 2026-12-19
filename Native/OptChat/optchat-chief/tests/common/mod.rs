@@ -602,7 +602,7 @@ pub struct Agents {
     pub prompt_sets: Vec<(String, String)>,
     /// Each turn's prompt blocks.
     pub prompts: Vec<Vec<Value>>,
-    /// Every `probe_models` request, in order.
+    /// Every harness requested for discovery on a catalog read, in order.
     pub probed: Vec<String>,
     pub prompt_ids: Vec<String>,
     pub events: BTreeMap<String, Vec<AcpmuxEvent>>,
@@ -1151,9 +1151,17 @@ impl AgentPort for FakeAgents {
             .collect())
     }
 
-    fn probe_models(&self, harness: &str) -> Result<(), String> {
-        self.inner.lock().unwrap().probed.push(harness.to_owned());
-        Ok(())
+    fn model_catalog(
+        &self,
+        _harness: &str,
+        probe: &[String],
+    ) -> Result<optchat_chief::acpmux::ModelCatalog, String> {
+        self.inner.lock().unwrap().probed.extend_from_slice(probe);
+        Ok(Default::default())
+    }
+
+    fn allows_pi_compaction(&self, home: &Path) -> Result<bool, String> {
+        Ok(self.harness_catalog()?["piCompaction"] == json!(home))
     }
 
     fn allows_opencode_compaction(

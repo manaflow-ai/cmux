@@ -530,7 +530,7 @@ struct WorkspaceHostBar: ViewModifier {
                         }
                     }
                     if showTitle {
-                        cmuxMobileToolbarItem(placement: .principal, hidden: true) {
+                        CmuxMobileToolbarItem(placement: .principal, hidden: true) {
                             WorkspaceGridTitle(source: source, shown: true)
                         }
                     }
