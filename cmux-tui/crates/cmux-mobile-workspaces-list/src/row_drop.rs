@@ -258,11 +258,15 @@ pub fn plan(reply: &[u8], pending: &[Pending], request: &DropRequest, key: &str)
     if place(mirror.shown(), &item) == before && same_archive(&shown, mirror.shown()) {
         return Outcome::Unchanged;
     }
-    let ops: Vec<Op> = applied
-        .get("ops")
-        .cloned()
-        .and_then(|ops| serde_json::from_value(ops).ok())
-        .unwrap_or_default();
+    // Ops this build cannot read would send nothing while the phone shows the move.
+    let Some(ops) =
+        applied.get("ops").cloned().and_then(|ops| serde_json::from_value::<Vec<Op>>(ops).ok())
+    else {
+        return Outcome::Refused("unreadable".to_string());
+    };
+    if ops.is_empty() {
+        return Outcome::Unchanged;
+    }
     Outcome::Move { ops, target: to, document: shown_reply(&mirror) }
 }
 

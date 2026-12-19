@@ -1869,10 +1869,17 @@ public final class WorkspaceSync {
         case .applied(let document):
             if let next = merged.arrangement {
                 reads.document = document
+                // A drop added or gone while this merged: drawn again from the Mac's document with
+                // the drops waiting now (else the row would jump back for a frame).
+                let moved = rowDrops.generation != drops.generation
                 rowDrops.macDocument = document
                 rowDrops.forget(merged.dropped)
                 documentEventsMerged += 1
                 arrangement = next
+                if moved {
+                    await showRowDrops()
+                    return
+                }
                 // As a list answered `unchanged` with a new arrangement (`refresh`).
                 let tree = await projection.rearrange(next)
                 guard self.client === client, !Task.isCancelled else { return }
@@ -1908,6 +1915,9 @@ public final class WorkspaceSync {
             ArrangementReads.arrangement(held, document: document == nil ? drops.drawn(source).document : source)
         }.value
         guard self.client === client, let next else { return false }
+        // The Mac's document or the drops moved while this was made (a merge landed): the drops
+        // waiting now, over the Mac's document now.
+        if rowDrops.generation != drops.generation, rowDrops.macDocument != nil { return await showRowDrops() }
         arrangement = next
         let tree = await projection.rearrange(next)
         guard self.client === client else { return false }
@@ -2043,12 +2053,17 @@ public final class WorkspaceSync {
         reads.document = made.follower == nil ? nil : document
         reads.follower = made.follower
         reads.documentStale = false
-        if made.arrangement.documentRows != nil { rowDrops.macDocument = document }
+        let moved = rowDrops.generation != drops.generation
+        let readDocument = made.arrangement.documentRows != nil
+        if readDocument { rowDrops.macDocument = document }
         rowDrops.forget(made.dropped)
         // A drop answered before this whole read is in the document now (one read from the
-        // follower's copy may not have it yet: it waits for the next whole read).
-        if readsDocument { rowDrops.forget(answered) }
+        // follower's copy may not have it yet, and a failed read has nothing: they wait for the
+        // next whole read).
+        if readsDocument, readDocument { rowDrops.forget(answered) }
         arrangement = made.arrangement
+        // A drop made while this read: drawn over the document just read.
+        if moved, readDocument, !rowDrops.isEmpty { await showRowDrops() }
         readReasons.read(macID: loadMac, personalBytes: personalReply?.data.count, unchanged: personalKept, documentRead: readsDocument)
     }
 

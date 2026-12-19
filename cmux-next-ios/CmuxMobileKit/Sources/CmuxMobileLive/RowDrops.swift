@@ -20,18 +20,28 @@ struct RowDrops: Sendable {
     private(set) var pending: [Drop] = []
     /// The Mac's own document as last read or merged, without the phone's drops: what a drop
     /// plans on and a refusal redraws from.
-    var macDocument: Data?
+    var macDocument: Data? {
+        didSet { generation &+= 1 }
+    }
+    /// Counts every change to what is drawn (the Mac's document, a drop added or gone): a drawing
+    /// made across an await from an older copy is drawn again when it moved.
+    private(set) var generation = 0
 
     var isEmpty: Bool { pending.isEmpty }
     var answeredKeys: Set<String> { Set(pending.filter(\.answered).map(\.key)) }
 
-    mutating func add(_ drop: Drop) { pending.append(drop) }
+    mutating func add(_ drop: Drop) {
+        pending.append(drop)
+        generation &+= 1
+    }
     mutating func answer(_ key: String) {
         if let at = pending.firstIndex(where: { $0.key == key }) { pending[at].answered = true }
     }
     mutating func forget<S: Sequence<String>>(_ keys: S) {
         let gone = Set(keys)
+        let before = pending.count
         if !gone.isEmpty { pending.removeAll { gone.contains($0.key) } }
+        if pending.count != before { generation &+= 1 }
     }
 
     /// `[{"key", "ops"}]`, oldest first.

@@ -133,8 +133,8 @@ extension WorkspaceCreator {
     /// Drag to reorder: `workspace` dropped at `gap`. The list already shows it there; the Mac's
     /// order with it shows at once and the Mac's answer settles it. A refusal puts it back and
     /// says why.
-    /// `answered`: true once the Mac took it (or nothing needed sending), false when it was
-    /// refused or could not be sent (the row is back where it was).
+    /// `answered`: true once the Mac took it, false when it was refused, could not be sent or
+    /// moved nothing (the row is back where it was).
     public func drop(_ workspace: Workspace, at gap: WorkspaceDropGap, answered: (@MainActor (Bool) -> Void)? = nil) {
         guard canDrag(workspace), !gap.isOwnPlace(of: workspace.id), let dropper else {
             answered?(false)
@@ -161,8 +161,12 @@ extension WorkspaceCreator {
         }
         track(workspace.id) { [weak self] in
             do {
-                _ = try await dropper.drop(workspace, at: gap, arranged: arranged)
-                answered?(true)
+                // False: nothing to move (the Mac's order already has it there); the row goes back.
+                let moved = try await dropper.drop(workspace, at: gap, arranged: arranged)
+                if !moved {
+                    for row in old { self?.store.updateWorkspace(row.id) { ($0.sidebarIndex, $0.group) = (row.sidebarIndex, row.group) } }
+                }
+                answered?(moved)
             } catch {
                 for row in old { self?.store.updateWorkspace(row.id) { ($0.sidebarIndex, $0.group) = (row.sidebarIndex, row.group) } }
                 let message = (error as? WorkspaceDropRefusal)?.message ?? Self.message(error)

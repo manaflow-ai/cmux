@@ -17,6 +17,8 @@ private let dragLog = Logger(subsystem: "dev.cmux.mobile", category: "workspaces
 /// model shows the row where it was dropped (the Mac's order with the drop, drawn at once), the
 /// list keeps holding: a model from before the drop never pulls the row back. A refusal, or no
 /// such model in `settleLimit`, shows the model as it is, animated: the row slides to the Mac's place.
+/// Once a model shows the drop, the list still holds any model that does not until the Mac answers,
+/// so a refusal's model slides the row back after the answer, never as a plain reorder before it.
 struct RowDrag {
     /// The dragged row's item id and its value.
     var id: String
@@ -43,6 +45,8 @@ struct DropSettle {
     var deadline: CFTimeInterval
     /// The Mac refused it, or it could not be sent: the next model shows at once, animated.
     var refused = false
+    /// The Mac took it: the next model that shows the drop ends the wait.
+    var answered = false
 }
 
 extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionViewDropDelegate {
@@ -63,23 +67,31 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
     /// shows yet. Releasing it animates the change.
     func holdsForRowDrag() -> Bool {
         if let drag = rowDrag, drag.began || drag.dropped { return true }
-        guard var settle = dropSettle else { return false }
+        guard let settle = dropSettle else { return false }
         let now = CACurrentMediaTime()
-        if !settle.refused, now < settle.deadline, let next = pending, !Self.shows(settle, in: next.sections) {
+        let shows = pending.map { Self.shows(settle, in: $0.sections) } ?? true
+        let waiting = !settle.refused && now < settle.deadline
+        if waiting, !shows {
             scheduleSettleCheck(at: settle.deadline)
             return true
         }
-        // Shown where it was dropped, refused, or past the limit: the model as it is. A model that
-        // still differs (the Mac's own place for it, or the place before a refusal) slides there.
-        if let next = pending, !Self.shows(settle, in: next.sections) {
+        // Shown where it was dropped, and the Mac has not answered yet: this model shows, and the
+        // wait goes on (a later model without the drop is held until the answer).
+        if waiting, !settle.answered { return false }
+        // Answered and shown, refused, or past the limit: the model as it is. A model that still
+        // differs (the Mac's own place for it, or the place before a refusal) slides there.
+        if !shows {
             pendingAnimated = true
             dragLog.debug("drop settled elsewhere: \(settle.id, privacy: .public) refused=\(settle.refused)")
         }
-        settle.deadline = 0
+        endSettle()
+        return false
+    }
+
+    private func endSettle() {
         dropSettle = nil
         dropSettleTimer?.invalidate()
         dropSettleTimer = nil
-        return false
     }
 
     /// Whether `sections` show the row where the list showed it dropped.
@@ -95,7 +107,12 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
     }
 
     private func scheduleSettleCheck(at deadline: CFTimeInterval) {
-        guard dropSettleTimer == nil else { return }
+        if let timer = dropSettleTimer {
+            // A deadline moved earlier (an accepted answer) gets its own check.
+            guard timer.fireDate.timeIntervalSinceNow > deadline - CACurrentMediaTime() + 0.01 else { return }
+            timer.invalidate()
+            dropSettleTimer = nil
+        }
         let delay = max(0.05, deadline - CACurrentMediaTime())
         dropSettleTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -112,18 +129,32 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
         applyPending()
     }
 
-    /// The owner's answer for a drop: refused (or not sent) shows the model it has at once.
+    /// The owner's answer for a drop. Taken: the Mac's document read after it is the model now (or
+    /// the next one). Refused, not sent or nothing to move: the model it has shows at once, animated;
+    /// with no model waiting, the last one handed over (the list moved the row itself).
     func dropAnswered(id: String, accepted: Bool) {
         guard var settle = dropSettle, settle.id == id else { return }
         if accepted {
-            // The Mac's document read after the answer is the model now (or the next one).
+            settle.answered = true
             settle.deadline = min(settle.deadline, CACurrentMediaTime() + 0.6)
-        } else {
-            settle.refused = true
+            dropSettle = settle
+            if pending == nil {
+                // The list shows the drop and no model waits: nothing left to settle.
+                endSettle()
+            } else {
+                releaseHeldModel()
+                if dropSettle != nil { scheduleSettleCheck(at: settle.deadline) }
+            }
+            return
         }
+        settle.refused = true
         dropSettle = settle
-        releaseHeldModel()
-        if pending == nil, accepted { scheduleSettleCheck(at: settle.deadline) }
+        if pending == nil, let last = lastModel {
+            pending = last
+            forgetShownModel()
+        }
+        pendingAnimated = true
+        if pending != nil { applyPending() } else { endSettle() }
     }
 
     // MARK: Lanes
@@ -167,6 +198,8 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
         guard let first = lane.first, let last = lane.last, at >= first, at <= last + 1 else { return nil }
         let aboveID = at > 0 && inLane(list[at - 1], of: drag, section: section) ? list[at - 1] : nil
         let belowID = at < list.count && inLane(list[at], of: drag, section: section) ? list[at] : nil
+        // Rows of another lane on both sides: no place of this row's.
+        guard aboveID != nil || belowID != nil else { return nil }
         var gap = WorkspaceDropGap(above: aboveID.flatMap(neighbor), below: belowID.flatMap(neighbor))
         // A gap that closes a group (under its last member, over a row outside it): the upper half
         // joins the group, the lower half stays out (the Mac's card edge).
@@ -195,14 +228,18 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
               let section = dataSource?.sectionIdentifier(for: path.section), case .group? = items[id],
               inLane(id, of: drag, section: section), let frame = view.cellForItem(at: path)?.frame, frame.height > 0 else { return nil }
         let fraction = (location.y - frame.minY) / frame.height
-        return (0.25...0.75).contains(fraction) ? id : nil
+        // The Mac's band, 25% to 75%; once in, it holds to 10% and 90% so the gap opening under the
+        // header does not flip the target back and forth at its edge.
+        let band: ClosedRange<CGFloat> = drag.intoHeader == id ? 0.1...0.9 : 0.25...0.75
+        return band.contains(fraction) ? id : nil
     }
 
     // MARK: Drag
 
     func collectionView(_ collectionView: UICollectionView, itemsForBeginning session: UIDragSession,
                         at indexPath: IndexPath) -> [UIDragItem] {
-        guard rowDrag == nil, let dataSource, let id = dataSource.itemIdentifier(for: indexPath),
+        // A lift that never began (the menu stayed and closed) leaves no drag behind.
+        guard rowDrag.map({ $0.began || $0.dropped }) != true, let dataSource, let id = dataSource.itemIdentifier(for: indexPath),
               let section = dataSource.sectionIdentifier(for: indexPath.section), let item = items[id], case .row = item,
               actions?.canDrag?(section, item) == true else { return [] }
         let provider = NSItemProvider()
@@ -334,14 +371,7 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
         let moved = sections != shownSections
         if moved {
             // The row lands in the gap in this frame.
-            var snapshot = NSDiffableDataSourceSnapshot<String, String>()
-            for section in sections {
-                snapshot.appendSections([section.id])
-                snapshot.appendItems(section.items, toSection: section.id)
-            }
-            shownSections = sections
-            deferredSections = nil
-            dataSource.apply(snapshot, animatingDifferences: false)
+            showDropped(sections)
             if hidden {
                 items[drag.id] = nil
             }
@@ -357,6 +387,21 @@ extension WorkspacesListController: UICollectionViewDragDelegate, UICollectionVi
         dragLog.debug("drop \(drag.id, privacy: .public) inner=\(gap.inner) into=\(gap.into ?? "-", privacy: .public)")
         let id = drag.id
         actions?.drop?(drag.item, gap) { [weak self] accepted in self?.dropAnswered(id: id, accepted: accepted) }
+    }
+
+    /// Shows `sections` (the shown order with the dropped row moved) at once, with no model.
+    func showDropped(_ sections: [ListSectionIDs]) {
+        guard let dataSource else { return }
+        var snapshot = NSDiffableDataSourceSnapshot<String, String>()
+        for section in sections {
+            snapshot.appendSections([section.id])
+            snapshot.appendItems(section.items, toSection: section.id)
+        }
+        shownSections = sections
+        deferredSections = nil
+        // The order shown is no model's now: the next one is compared whole.
+        forgetShownModel()
+        dataSource.apply(snapshot, animatingDifferences: false)
     }
 
     private func workspaceID(_ drag: RowDrag) -> String {

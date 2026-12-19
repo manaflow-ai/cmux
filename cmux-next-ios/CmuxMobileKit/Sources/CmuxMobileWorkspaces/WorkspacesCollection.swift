@@ -562,6 +562,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     var rowDrag: RowDrag?
     var dropSettle: DropSettle?
     var dropSettleTimer: Timer?
+    /// The last model applied, shown again when a drop the list made itself is refused.
+    var lastModel: WorkspacesListModel?
     var intoHighlight: UIView?
     /// Drags begun and drops made (tests).
     var rowDragBegan = 0
@@ -923,6 +925,15 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
     }
 
+    /// The order shown is no longer a model's (a drop the list made itself): the next model is
+    /// compared whole, never patched from it.
+    func forgetShownModel() {
+        shownVersion = -1
+        shownSerial = 0
+        pendingItems = nil
+        pendingMoves = []
+    }
+
     func applyPending() {
         applyScheduled = false
         // A drag on, or a drop no model shows yet: the model waits (WorkspacesCollection+Drag.swift).
@@ -941,6 +952,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         heights.textSize = collectionView?.traitCollection.preferredContentSizeCategory ?? .large
         guard let next = pending, let dataSource else { return }
         pending = nil
+        lastModel = next
         // The layout passes inside the apply see the new rows at the old offset (`applyingRows`):
         // the list asks for pages once the row being read is back in place.
         applyingRows = true
@@ -1939,7 +1951,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     func askForPages() {
         // (A model that waits for a fast scroll to slow shows the pages the list shows now: the
         // list still asks for the pages the scroll reaches, and that model never waits.)
-        guard rowDrag == nil, let collectionView, let dataSource, collectionView.window != nil, pending == nil || heldForFastSince != nil, !applyingRows,
+        guard rowDrag.map({ $0.began || $0.dropped }) != true, let collectionView, let dataSource, collectionView.window != nil, pending == nil || heldForFastSince != nil, !applyingRows,
               let pages = pageWindow, actions?.page != nil else { return }
         let screen = collectionView.bounds.height
         guard screen > 0 else { return }

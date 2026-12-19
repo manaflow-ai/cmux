@@ -54,7 +54,7 @@ import UIKit
     }
 
     private func shown(_ host: Host) -> [String] {
-        host.list.shownItemIDs(inSection: "recent").map { String($0.dropFirst(4)) }
+        host.list.shownItemIDs(inSection: "recent").map { String($0.dropFirst("ws.".count)) }
     }
 
     @Test func aMacReorderMidDragWaitsForTheDrop() {
@@ -96,7 +96,60 @@ import UIKit
         host.list.update(model: Self.model([1, 2, 3, 4, 0, 5]), actions: host.actions, animated: false, membershipKey: 1)
         turn()
         #expect(shown(host) == ["w1", "w2", "w3", "w4", "w0", "w5"])
+        // Shown, and the Mac has not answered: a model without the drop still waits.
+        #expect(host.list.dropSettle != nil)
+        host.list.update(model: Self.model([0, 1, 2, 3, 4, 5]), actions: host.actions, animated: false, membershipKey: 1)
+        turn()
+        #expect(shown(host) == ["w1", "w2", "w3", "w4", "w0", "w5"])
+        // Taken: the model the list has is the Mac's now.
+        host.list.update(model: Self.model([1, 2, 3, 4, 0, 5]), actions: host.actions, animated: false, membershipKey: 1)
+        host.list.dropAnswered(id: "ws.w0", accepted: true)
+        turn()
+        #expect(shown(host) == ["w1", "w2", "w3", "w4", "w0", "w5"])
         #expect(host.list.dropSettle == nil)
+    }
+
+    @Test func aRefusalAfterTheDropShowedSlidesBackOnTheAnswer() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        host.list.update(model: Self.model([1, 2, 0]), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        host.list.dropSettle = DropSettle(id: "ws.w0", above: "ws.w2", below: nil, hidden: false,
+                                          deadline: CACurrentMediaTime() + WorkspacesListController.settleLimit)
+        // The predicted order shows the drop; then the Mac's own order comes back (the send failed).
+        host.list.update(model: Self.model([1, 2, 0]), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.list.update(model: Self.model([0, 1, 2]), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        #expect(shown(host) == ["w1", "w2", "w0"], "the row went back before the answer, as a plain reorder")
+        let animated = host.list.animatedApplyCount
+        host.list.dropAnswered(id: "ws.w0", accepted: false)
+        turn()
+        #expect(shown(host) == ["w0", "w1", "w2"])
+        #expect(host.list.animatedApplyCount == animated + 1)
+    }
+
+    @Test func aDropRefusedBeforeAnyModelPutsTheLastModelBack() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        host.list.update(model: Self.model([0, 1, 2]), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        // The list moved w0 itself (as `performDropWith` does), and the plan refused it at once.
+        host.list.showDropped([ListSectionIDs(id: "recent", items: ["ws.w1", "ws.w2", "ws.w0"])])
+        host.list.dropSettle = DropSettle(id: "ws.w0", above: "ws.w2", below: nil, hidden: false,
+                                          deadline: CACurrentMediaTime() + WorkspacesListController.settleLimit)
+        #expect(shown(host) == ["w1", "w2", "w0"])
+        host.list.dropAnswered(id: "ws.w0", accepted: false)
+        turn()
+        #expect(shown(host) == ["w0", "w1", "w2"])
+        // A model patched from the one shown before the drop is compared whole, not patched onto the moved order.
+        var patched = Self.model([0, 1, 2])
+        patched.items["ws.w1"] = WorkspacesApplyPerFrameTests.row(1, title: "renamed")
+        host.list.update(model: patched, actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        #expect(shown(host) == ["w0", "w1", "w2"])
     }
 
     @Test func aRefusalSlidesTheRowBack() {
