@@ -116,14 +116,14 @@ actor CollabProjectTestServer {
             throw CollabError.server(status: 404, code: .notFound, rawCode: "collab.not_found", message: "not authorized for room")
         }
         let roomKey = "\(projectID)::\(channelID)::\(threadID)::\(workspaceID)"
-        let conn = FakeRoomConnection()
+        let conn = FakeRoomConnection(onSend: { _ in }, onClose: {})
         openRooms[roomKey, default: []].append((actor, conn))
         let existing = (events[roomKey] ?? []).filter { $0.seq > afterSeq }
         let nextSeq = (events[roomKey]?.last?.seq ?? 0) + 1
         let epoch = max(projMember.memberEpoch, wsMember.memberEpoch)
-        conn.pushServerFrame(jsonString(["v": 1, "t": "hello", "workspace_id": workspaceID, "channel_id": channelID, "member_epoch": epoch, "next_seq": nextSeq]))
+        conn.push(jsonString(["v": 1, "t": "hello", "workspace_id": workspaceID, "channel_id": channelID, "member_epoch": epoch, "next_seq": nextSeq]))
         for row in existing {
-            conn.pushServerFrame(jsonString(eventFrame(row)))
+            conn.push(jsonString(eventFrame(row)))
         }
         return conn
     }
@@ -306,7 +306,7 @@ actor CollabProjectTestServer {
             events[roomKey, default: []].append(row)
             let frame = jsonString(eventFrame(row))
             for peer in openRooms[roomKey] ?? [] where activeProjectMember(projectID: projectID, userID: peer.userID) != nil && activeWorkspaceShare(workspaceID: wsID, userID: peer.userID) != nil {
-                peer.connection.pushServerFrame(frame)
+                peer.connection.push(frame)
             }
             return ok(201, eventJSON(row))
         }
@@ -332,8 +332,8 @@ actor CollabProjectTestServer {
     private func revokeOpenSockets(matchingWorkspaceID wsID: String, userID: String, epoch: Int) {
         for (roomKey, peers) in openRooms where roomKey.hasSuffix("::\(wsID)") {
             for peer in peers where peer.userID == userID {
-                peer.connection.pushServerFrame(jsonString(["v": 1, "t": "revoked", "reason": "membership_revoked", "member_epoch": epoch]))
-                peer.connection.failReceive(with: CollabSocketClosed(code: 1008))
+                peer.connection.push(jsonString(["v": 1, "t": "revoked", "reason": "membership_revoked", "member_epoch": epoch]))
+                peer.connection.failWithClose(code: 1008)
             }
             openRooms[roomKey]?.removeAll { $0.userID == userID }
         }
@@ -342,8 +342,8 @@ actor CollabProjectTestServer {
     private func revokeOpenSockets(matchingProjectID projectID: String, userID: String, epoch: Int) {
         for (roomKey, peers) in openRooms where roomKey.hasPrefix("\(projectID)::") {
             for peer in peers where peer.userID == userID {
-                peer.connection.pushServerFrame(jsonString(["v": 1, "t": "revoked", "reason": "membership_revoked", "member_epoch": epoch]))
-                peer.connection.failReceive(with: CollabSocketClosed(code: 1008))
+                peer.connection.push(jsonString(["v": 1, "t": "revoked", "reason": "membership_revoked", "member_epoch": epoch]))
+                peer.connection.failWithClose(code: 1008)
             }
             openRooms[roomKey]?.removeAll { $0.userID == userID }
         }
