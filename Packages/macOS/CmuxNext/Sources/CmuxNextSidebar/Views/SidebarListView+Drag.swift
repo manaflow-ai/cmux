@@ -125,8 +125,8 @@ extension SidebarListViewComponents {
     }
     func updateDrag(windowPoint: NSPoint) {
         guard let drag else { return }
-        let started = CACurrentMediaTime()
-        defer { lastDragWorkMs = (CACurrentMediaTime() - started) * 1000 }
+        let started = dragReadBegins() // a move of the clip inside this read is not read again (`dragFollowsScroll`)
+        defer { dragReadEnded(since: started) }
         if SidebarListPinDrop.holds(self, drag, at: windowPoint) || offerHandoff(drag, windowPoint: windowPoint) || holdsDragOut(drag, windowPoint: windowPoint) { return }
         drag.lastWindowPoint = windowPoint
         defer { drag.readRevision = model.sectionsRevision } // set after this move's read, which may still weigh the last one's rows
