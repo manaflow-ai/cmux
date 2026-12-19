@@ -367,6 +367,13 @@ const focusIPhoneUse: PageFixtureStep = {
   selector: '[data-card="iphone-use"] [data-iphone-mode][data-checked] input',
   action: "focus",
 };
+/** The phone's connection options (Cable's checklist, Bluetooth's line) sit below the setting rows:
+ * scroll them into the capture. */
+const showConnectionOptions = async (ctx: Parameters<NonNullable<SettingsPageVariant["play"]>>[0]) => {
+  const selector = '[data-card="iphone-use"] [data-iphone-connection-option="cable"]';
+  await ctx.waitFor(() => ctx.document.querySelector(selector));
+  ctx.document.querySelector(selector)?.scrollIntoView({ block: "start" });
+};
 const focusIPhoneApprovals: PageFixtureStep = {
   selector: '[data-card="iphone-use"] [data-iphone-approval] button',
   action: "focus",
@@ -1854,6 +1861,7 @@ Object.assign(variants, {
       },
     },
     steps: [wait('[data-card="iphone-use"] [data-iphone-connection-option]'), focusIPhoneUse],
+    play: showConnectionOptions,
     note: "Automatic with Developer Mode off: Bluetooth in use, Cable's checklist stops at Developer Mode.",
   }),
   "iphone-use-connection-no-xcode": variant("iphoneUse", {
@@ -1866,6 +1874,7 @@ Object.assign(variants, {
       },
     },
     steps: [wait('[data-card="iphone-use"] [data-iphone-connection-option]'), focusIPhoneUse],
+    play: showConnectionOptions,
     note: "No Xcode yet: Bluetooth (ready) in use; Cable's first step is to install and open Xcode.",
   }),
   "iphone-use-connection-cable-ready": variant("iphoneUse", {
@@ -1878,6 +1887,7 @@ Object.assign(variants, {
       },
     },
     steps: [wait('[data-card="iphone-use"] [data-iphone-connection-option][data-active]'), focusIPhoneUse],
+    play: showConnectionOptions,
     note: "Every Cable step done: Automatic uses Cable (real touches, no AssistiveTouch) while Bluetooth still needs pairing.",
   }),
   "iphone-use-connection-cable-chosen": variant("iphoneUse", {
@@ -1891,6 +1901,7 @@ Object.assign(variants, {
     },
     options: { values: { "iphoneUse.connection": "cable" } },
     steps: [wait('[data-card="iphone-use"] [data-iphone-connection="cable"][data-checked]'), focusIPhoneUse],
+    play: showConnectionOptions,
     note: "Cable chosen: kept while its developer tools are not ready yet (no silent switch to Bluetooth).",
   }),
   "iphone-use-full-access": variant("iphoneUse", {
