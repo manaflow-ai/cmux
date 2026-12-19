@@ -435,7 +435,22 @@ fn apply_part(
                         .map(|line| repairs.labels.get(line).map_or(line, String::as_str))
                         .collect::<Vec<_>>()
                         .join("\n");
-                    let (kept, dropped) = cited_rules(&labeled, &old, person_ids);
+                    let (mut kept, mut dropped) = cited_rules(&labeled, &old, person_ids);
+                    // A canonical or whole-message proposal can also precede
+                    // an omitted withdrawal. Never admit it out of context.
+                    if kept.lines().any(|l| repairs.incomplete(l.trim())) {
+                        kept = kept
+                            .lines()
+                            .filter(|l| {
+                                if repairs.incomplete(l.trim()) {
+                                    dropped.push(l.trim().to_owned());
+                                    return false;
+                                }
+                                true
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                    }
                     // An accepted quote can fill the last gap in a proposal.
                     // It does not change the verifier's replacement decisions.
                     let partial = repairs.partial(!dropped.is_empty());

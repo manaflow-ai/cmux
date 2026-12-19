@@ -106,7 +106,20 @@ fn a_reviewer_cannot_promote_quoted_or_truncated_material_to_owner_rules() {
     use optchat_chief::dream::{self, DreamModel};
     struct Review(String);
     impl DreamModel for Review {
-        fn ask(&self, _: &str, _: &str) -> Result<(String, Option<f64>), String> {
+        fn ask(&self, _: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
+            if prompt.starts_with('[') {
+                // The old rule and the one eligible new message are
+                // visible for revocation review. No candidate survives.
+                let rows: serde_json::Value = serde_json::from_str(prompt).unwrap();
+                assert_eq!(rows.as_array().unwrap().len(), 2);
+                assert_eq!(rows[1]["msg"], 7);
+                assert_eq!(rows[1]["ownerMessage"], "Use UTC.");
+                assert!(!prompt.contains("Always CC Leo"));
+                return Ok((
+                    json!({"confirmed":[],"superseded":[],"revoked":[]}).to_string(),
+                    None,
+                ));
+            }
             let day = &self.0;
             let mut body = String::from("# Standing rules");
             for (id, quote) in [
@@ -228,7 +241,10 @@ fn a_numeric_repair_preserves_unmentioned_rules_and_skips_quoted_material() {
     impl DreamModel for Review {
         fn ask(&self, _: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
             if prompt.starts_with('[') {
-                return Ok((json!({"confirmed":[],"superseded":[]}).to_string(), None));
+                return Ok((
+                    json!({"confirmed":[],"superseded":[],"revoked":[]}).to_string(),
+                    None,
+                ));
             }
             Ok((
                 json!({"ops":[{"op":"write","path":"notes/standing-rules.md",
@@ -586,7 +602,7 @@ fn verify_mixed_rules(forgotten: bool) {
                     "by":format!("- \"Never CC Leo.\" (msg 3, {day})")
                 }]);
                 return Ok((
-                    json!({"confirmed":[],"superseded":superseded}).to_string(),
+                    json!({"confirmed":[],"superseded":superseded,"revoked":[]}).to_string(),
                     None,
                 ));
             }
@@ -754,6 +770,21 @@ fn confirming_a_repeated_rule_must_respect_a_later_withdrawal() {
 fn a_new_numeric_preference_cannot_outlive_a_withdrawal_in_the_same_window() {
     reconcile("new");
 }
+#[test]
+fn a_partial_rewrite_respects_the_withdrawal_of_an_earlier_canonical_proposal() {
+    reconcile("canonical_then_numeric");
+}
+
+#[test]
+fn a_withdrawal_still_counts_when_every_proposed_addition_was_rejected() {
+    reconcile("only_invalid");
+}
+
+#[test]
+fn a_missing_withdrawal_decision_cannot_confirm_or_checkpoint_an_older_quote() {
+    reconcile("no_revocations");
+}
+
 fn live_rule(case: &str, source: i32, day: &str) -> String {
     match case {
         "bullet" => format!("* \"Use UTC.\" (msg {source}, {day})"),
@@ -784,10 +815,10 @@ fn reconcile(case: &str) {
                     return Err("forgotten text must not be sent for verification".into());
                 }
                 let result = json!({"confirmed":[format!("- \"Use UTC.\" (msg 4, {day})")],
-                    "superseded":[{"prior":"- \"Always CC Leo.\" (msg 1, 2026-12-16)","by":replacement},
+                    "revoked":[],"superseded":[{"prior":"- \"Always CC Leo.\" (msg 1, 2026-12-16)","by":replacement},
                         {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)", "by":"invented text"}]});
                 let raw = match self.2 {
-                    "plain"|"smart"|"repeat"|"new"|"whole"|"bullet"|"legacy"|"overlap"|"older_withdrawal" => {
+                    "plain"|"smart"|"repeat"|"new"|"canonical_then_numeric"|"whole"|"bullet"|"legacy"|"overlap"|"older_withdrawal" => {
                         let (source,withdrawal)=if self.2=="older_withdrawal"{(4,3)}else{(3,4)};
                         let line=format!("- \"Use UTC.\" (msg {source}, {day})");
                         assert!(prompt.contains("Revoke my UTC rule."));
@@ -802,14 +833,15 @@ fn reconcile(case: &str) {
                             {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)","msg":4,"evidence":evidence}
                         ]}).to_string()
                     }
-                    "revoked" | "last" | "bad_date" | "forged" => {
+                    "revoked" | "last" | "bad_date" | "only_invalid" | "forged" => {
                         assert!(prompt.contains("Revoke my short dates rule."));
                         let evidence=if self.2!="forged" {"Revoke my short dates rule."} else {"I prefer long dates."};
                         json!({"confirmed":[],"superseded":[],"revoked":[
                             {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)","msg":3,"evidence":evidence}
                         ]}).to_string()
                     }
-                    "no_replacements" | "copied_full" =>json!({"confirmed":[format!("- \"Use UTC.\" (msg 4, {day})")],"superseded":[]}).to_string(),
+                    "no_revocations" => json!({"confirmed":[format!("- \"Use UTC.\" (msg 3, {day})")],"superseded":[]}).to_string(),
+                    "no_replacements" | "copied_full" =>json!({"confirmed":[format!("- \"Use UTC.\" (msg 4, {day})")],"superseded":[],"revoked":[]}).to_string(),
                     "truncated" => "{\"confirmed\":[".to_string(),
                     "missing" => "{}".to_string(),
                     "wrong_type" => json!({"confirmed":[1]}).to_string(),
@@ -831,7 +863,9 @@ fn reconcile(case: &str) {
                 "confirmed" => {
                     format!("# Standing rules\n{replacement}\n- \"Use UTC.\" (4, {day})")
                 }
-                "plain"|"smart"|"repeat"|"new"|"whole"|"bullet"|"legacy"|"overlap"=>format!("# Standing rules\n- \"Use UTC.\" (3, {day})"),
+                "only_invalid"=> "# Standing rules\n- \"Use UTC.\" (4, 2020-05-05)".into(),
+                "canonical_then_numeric"=>format!("# Standing rules\n- \"Use UTC.\" (msg 3, {day})\n- \"Use local dates.\" (5, {day})"),
+                "no_revocations"|"plain"|"smart"|"repeat"|"new"|"whole"|"bullet"|"legacy"|"overlap"=>format!("# Standing rules\n- \"Use UTC.\" (3, {day})"),
                 "older_withdrawal"|"last"=>format!("# Standing rules\n- \"Use UTC.\" (4, {day})"),
                 "bad_date"=>"# Standing rules\n- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use UTC.\" (4, 2020-05-05)".into(),
                 "no_replacements" | "copied_full" | "revoked" | "revoked_group" | "forged" => {
@@ -875,7 +909,7 @@ fn reconcile(case: &str) {
             )
             .unwrap();
     }
-    if case == "last" {
+    if matches!(case, "last" | "only_invalid") {
         files
             .write(
                 path,
@@ -886,7 +920,10 @@ fn reconcile(case: &str) {
             )
             .unwrap();
     }
-    if matches!(case, "revoked" | "last" | "bad_date" | "forged") {
+    if matches!(
+        case,
+        "revoked" | "last" | "bad_date" | "only_invalid" | "forged"
+    ) {
         rusqlite::Connection::open(&db)
             .unwrap()
             .execute(
@@ -909,6 +946,8 @@ fn reconcile(case: &str) {
     if matches!(
         case,
         "new"
+            | "canonical_then_numeric"
+            | "no_revocations"
             | "plain"
             | "smart"
             | "repeat"
@@ -923,7 +962,7 @@ fn reconcile(case: &str) {
         } else {
             (3, 4)
         };
-        if case != "new" {
+        if !matches!(case, "new" | "canonical_then_numeric" | "no_revocations") {
             files
                 .write(
                     path,
@@ -935,8 +974,11 @@ fn reconcile(case: &str) {
                 .unwrap();
         }
         let conn = rusqlite::Connection::open(&db).unwrap();
+        if case == "canonical_then_numeric" {
+            conn.execute("INSERT INTO messages SELECT 5,kind,date,'Use local dates.',NULL FROM messages WHERE id=4", []).unwrap();
+        }
         conn.execute(
-            if matches!(case, "whole" | "new") {
+            if matches!(case, "whole" | "new" | "canonical_then_numeric") {
                 "UPDATE messages SET text='Use UTC.' WHERE id=?1"
             } else {
                 "UPDATE messages SET text='One preference. Use UTC.' WHERE id=?1"
@@ -958,7 +1000,10 @@ fn reconcile(case: &str) {
         None,
         now,
     );
-    if matches!(case, "truncated" | "missing" | "wrong_type" | "retry") {
+    if matches!(
+        case,
+        "truncated" | "missing" | "wrong_type" | "retry" | "no_revocations"
+    ) {
         assert!(outcome.is_err(), "{outcome:?}");
         assert!(files.last_dream().unwrap().is_none());
         assert!(files.get("notes/scope.md").unwrap().is_none());
@@ -970,6 +1015,14 @@ fn reconcile(case: &str) {
     match case {
         "forget" => assert!(rules.is_none()),
         "fenced" => assert!(rules.unwrap().body.contains("Use UTC.")),
+        "only_invalid" => assert_eq!(rules.unwrap().body.trim(), "# Standing rules"),
+        "canonical_then_numeric" => {
+            let body = rules.unwrap().body;
+            assert!(
+                body.contains("Use local dates.") && !body.contains("Use UTC."),
+                "{body}"
+            );
+        }
         "new" => assert!(rules.is_none_or(|file| !file.body.contains("Use UTC."))),
         "older_withdrawal" => assert!(rules.unwrap().body.contains("Use UTC.")),
         "plain" | "smart" | "repeat" | "whole" | "bullet" | "legacy" | "overlap" | "last" => {
@@ -1067,13 +1120,14 @@ fn confirm_grouped(many: bool) {
                         })
                         .collect::<Vec<_>>();
                     assert!(confirmed.len() < invented.len());
+                    assert!(prompt.contains("Revoke my station 0 rule."));
                     return Ok((
-                        json!({"confirmed":invented,"superseded":[]}).to_string(),
+                        json!({"confirmed":invented,"superseded":[],"revoked":[]}).to_string(),
                         None,
                     ));
                 }
                 return Ok((
-                    json!({"confirmed":confirmed,"superseded":[]}).to_string(),
+                    json!({"confirmed":confirmed,"superseded":[],"revoked":[]}).to_string(),
                     None,
                 ));
             }
@@ -1097,6 +1151,9 @@ fn confirm_grouped(many: bool) {
         for j in if many { i..i + 1 } else { 0..6 } {
             text.push_str(&format!(" Always include station {j} in the report."));
         }
+        if many && i == 25 {
+            text.push_str(" Revoke my station 0 rule.");
+        }
         while text.len() < 1380 {
             text.push_str(" More project context.");
         }
@@ -1119,6 +1176,7 @@ fn confirm_grouped(many: bool) {
     let n = rules.matches("Always include station").count();
     if many {
         assert!(n > 0 && n < 26);
+        assert!(!rules.contains("Always include station 0 in the report."));
         assert_eq!(outcome.dropped.len(), 26 - n);
     } else {
         assert_eq!(n, 6, "{rules}");

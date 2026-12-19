@@ -95,6 +95,8 @@ fn label_citation<'a>(line: &str, part: &'a [Line]) -> Option<(String, Option<&'
 pub(super) struct Repairs {
     pub(super) reconciled: bool,
     pub(super) over_limit: bool,
+    /// Latest eligible owner message outside the bounded evidence suffix.
+    unseen_through: Option<u64>,
     pub(super) revoked: Vec<(String, u64)>,
     pub(super) labels: HashMap<String, String>,
     // Only exact pairs of proposed new rules and earlier omitted rules.
@@ -144,6 +146,12 @@ pub(super) fn rules(body: &str) -> impl Iterator<Item = &str> {
 }
 
 impl Repairs {
+    pub(super) fn incomplete(&self, line: &str) -> bool {
+        message_id(line)
+            .zip(self.unseen_through)
+            .is_some_and(|(n, cut)| n <= cut)
+    }
+
     pub(super) fn has_removals(&self) -> bool {
         !self.revoked.is_empty() || !self.replacements.is_empty()
     }
@@ -174,6 +182,7 @@ impl Repairs {
 
 struct Verification<'a> {
     payload: String,
+    unseen_through: Option<u64>,
     allowed: std::collections::HashSet<&'a str>,
     evidence: HashMap<u64, &'a str>,
 }
@@ -187,71 +196,67 @@ fn verification_prompt<'a>(
     part: &'a [Line],
 ) -> Option<Verification<'a>> {
     const LIMIT: usize = 32_768;
-    let mut groups = Vec::<(&Line, Vec<&str>)>::new();
-    let mut index = HashMap::new();
+    let mut groups = std::collections::BTreeMap::<u64, (&Line, Vec<&str>)>::new();
     for (_, rule, source) in pending {
-        let i = *index.entry(source.id).or_insert_with(|| {
-            groups.push((source, Vec::new()));
-            groups.len() - 1
-        });
-        if !groups[i].1.contains(&rule.as_str()) {
-            groups[i].1.push(rule);
+        let (_, candidates) = groups
+            .entry(source.id)
+            .or_insert_with(|| (source, Vec::new()));
+        if !candidates.contains(&rule.as_str()) {
+            candidates.push(rule);
+        }
+    }
+    // Spend the budget on a complete suffix, including messages without
+    // candidates. A later withdrawal must never lose its place to an
+    // earlier proposal. Keep the selected rows in chronological order.
+    if reconcile.is_some() {
+        for line in part.iter().filter(|line| eligible_evidence(line)) {
+            groups.entry(line.id).or_insert_with(|| (line, Vec::new()));
         }
     }
     let mut allowed = std::collections::HashSet::new();
-    let mut request = String::from("[");
-    if let Some(previous) = &reconcile {
-        request.push_str(&previous.to_string());
-        if request.len() + 1 > LIMIT {
-            return None;
-        }
-    }
     let mut evidence = HashMap::new();
-    for (source, candidates) in groups {
-        let mut value = json!({"msg":source.id,"message":source.text,"candidate":candidates[0]});
+    let mut unseen_through = None;
+    let mut rows = Vec::new();
+    let prefix = reconcile.map(|r| r.to_string());
+    let mut used = 2 + prefix.as_ref().map_or(0, String::len);
+    if used > LIMIT {
+        return None;
+    }
+    for (id, (source, candidates)) in groups.into_iter().rev() {
+        let mut value = if let Some(first) = candidates.first() {
+            json!({"msg":id,"message":source.text,"candidate":first})
+        } else {
+            json!({"msg":id,"ownerMessage":source.text})
+        };
         if candidates.len() > 1 {
             value["otherCandidates"] = json!(candidates[1..]);
         }
-        let group = value.to_string();
-        let comma = request.len() > 1;
-        if request.len() + usize::from(comma) + group.len() + 1 > LIMIT {
-            // An unsent candidate remains unverified. The normal
-            // rejection path reports it without exposing the quote.
-            continue;
+        let row = value.to_string();
+        used += row.len() + usize::from(prefix.is_some() || !rows.is_empty());
+        if used > LIMIT {
+            unseen_through = Some(id);
+            break;
         }
-        if comma {
-            request.push(',');
-        }
-        request.push_str(&group);
+        rows.push(row);
         allowed.extend(candidates);
-        evidence.insert(source.id, source.text.as_str());
+        evidence.insert(id, source.text.as_str());
     }
-    // An explicit revocation can have no replacement. Include only
-    // eligible evidence, newest first, within the same request budget.
-    if reconcile.is_some() {
-        for line in part.iter().rev().filter(|l| rule_source(l) && l.plain) {
-            let text = line.text.as_str();
-            if text.trim().is_empty()
-                || index.contains_key(&line.id)
-                || includes_quote(text)
-                || crate::agent_memory::notes::looks_secret(text)
-            {
-                continue;
-            }
-            let row = json!({"msg":line.id,"ownerMessage":text}).to_string();
-            if request.len() + row.len() + 2 <= LIMIT {
-                request.push(',');
-                request.push_str(&row);
-                evidence.insert(line.id, text);
-            }
-        }
-    }
-    request.push(']');
+    rows.extend(prefix);
+    rows.reverse();
     Some(Verification {
-        payload: request,
+        payload: format!("[{}]", rows.join(",")),
         allowed,
         evidence,
+        unseen_through,
     })
+}
+
+fn eligible_evidence(line: &Line) -> bool {
+    rule_source(line)
+        && line.plain
+        && !line.text.trim().is_empty()
+        && !includes_quote(&line.text)
+        && !crate::agent_memory::notes::looks_secret(&line.text)
 }
 
 fn verified(answer: &str) -> Result<Value, String> {
@@ -326,7 +331,7 @@ pub(super) fn citation_repairs(
     // eligible message might replace or withdraw them.
     let latest = part
         .iter()
-        .filter(|line| rule_source(line) && line.plain)
+        .filter(|line| eligible_evidence(line))
         .map(|line| line.id)
         .max();
     let mut prior: Vec<_> = rules(old)
@@ -349,7 +354,6 @@ pub(super) fn citation_repairs(
     for line in proposed
         .iter()
         .copied()
-        .filter(|s| repaired.values().any(|r| r == s))
         .chain(pending.iter().map(|(_, rule, _)| rule.as_str()))
     {
         if message_id(line).zip(latest).is_some_and(|(n, end)| n < end)
@@ -358,11 +362,10 @@ pub(super) fn citation_repairs(
             prior.push(line);
         }
     }
-    // At least one proposed rule must be plausible. A body made up
-    // entirely of unsafe or untraceable quotes cannot change this file.
-    let reconcile = (rules(&kept).next().is_some() || !pending.is_empty())
-        && !prior.is_empty()
-        && (!repaired.is_empty() || !rejected.is_empty());
+    // A withdrawal can be the only supported change. Even when all
+    // new additions are invalid, verify it against the actual owner.
+    let reconcile =
+        !prior.is_empty() && (!repaired.is_empty() || !rejected.is_empty() || !pending.is_empty());
     repairs.reconciled = reconcile;
     if !reconcile && pending.is_empty() {
         return Ok(repairs);
@@ -372,6 +375,7 @@ pub(super) fn citation_repairs(
         payload,
         allowed,
         evidence,
+        unseen_through,
     }) = verification_prompt(&pending, comparisons, part)
     else {
         // A partial comparison could restore a revoked rule. Leave the
@@ -379,6 +383,7 @@ pub(super) fn citation_repairs(
         repairs.over_limit = true;
         return Ok(repairs);
     };
+    repairs.unseen_through = unseen_through;
     // A withdrawal may be the only change. It still needs an exact
     // owner message, even if all new bullets were rejected locally.
     if allowed.is_empty() && (!reconcile || (proposed.is_empty() && evidence.is_empty())) {
@@ -400,24 +405,25 @@ pub(super) fn citation_repairs(
         }
     }
     if reconcile {
-        if let Some(rows) = result.get("revoked") {
-            for item in rows
-                .as_array()
-                .ok_or("dream: invalid revocation decisions")?
+        let rows = result
+            .get("revoked")
+            .ok_or("dream: missing revocation decisions")?;
+        for item in rows
+            .as_array()
+            .ok_or("dream: invalid revocation decisions")?
+        {
+            let (Some(from), Some(id), Some(text)) = (
+                item["prior"].as_str(),
+                item["msg"].as_u64(),
+                item["evidence"].as_str(),
+            ) else {
+                return Err("dream: invalid revocation decision".into());
+            };
+            if prior.contains(&from)
+                && evidence.get(&id) == Some(&text)
+                && message_id(from).is_some_and(|original| id > original)
             {
-                let (Some(from), Some(id), Some(text)) = (
-                    item["prior"].as_str(),
-                    item["msg"].as_u64(),
-                    item["evidence"].as_str(),
-                ) else {
-                    return Err("dream: invalid revocation decision".into());
-                };
-                if prior.contains(&from)
-                    && evidence.get(&id) == Some(&text)
-                    && message_id(from).is_some_and(|original| id > original)
-                {
-                    repairs.revoked.push((from.to_owned(), id));
-                }
+                repairs.revoked.push((from.to_owned(), id));
             }
         }
         let pairs = result["superseded"]
