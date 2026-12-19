@@ -23,10 +23,7 @@ package nonisolated struct TerminalTextSearch {
     /// History rows read per terminal (the old app captured 4,000).
     package static let historyRows: UInt32 = 4_000
     /// Per request; a busy or unreachable daemon's terminals count as unread.
-    package static let timeout: Duration = .seconds(2)
-    /// Terminals read at once, so a search does not flood the connections
-    /// that also carry typing and output.
-    package static let concurrentReads = 8
+    package static let timeout: Duration = .seconds(2) // timeout: bound per-surface terminal text read during global search
 
     /// The last `historyRows` history rows, then the screen; nil when the
     /// daemon did not answer.
