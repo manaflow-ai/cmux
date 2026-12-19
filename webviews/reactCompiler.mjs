@@ -86,7 +86,7 @@ export function reactWithCompiler(mode = reactCompilerMode()) {
 
 // Self-contained CJS worker script (kept inline so tests copying only reactCompiler.mjs stay standalone).
 // Loads @babel/core and babel-plugin-react-compiler once per worker and compiles files in parallel across
-// CPU cores during production builds instead of serializing all transforms on the main JS event loop.
+// CPU cores across both production builds and dev-server transforms instead of serializing on the main thread.
 const WORKER_SCRIPT = String.raw`"use strict";
 const { parentPort, workerData } = require("node:worker_threads");
 const babel = require(workerData.babelPath);
@@ -233,8 +233,9 @@ function createBabelWorkerPool(target) {
  * 1. A non-JSX `.ts`/`.js` fast skip (Babel does not enable JSX parsing on `.ts`/`.js`, so files
  *    without hook calls or `use memo` directives cannot be compiled by React Compiler).
  * 2. Persistent content-addressed disk caching when `CMUX_VITE_TRANSFORM_CACHE` is set.
- * 3. Parallel worker-thread execution and `sourceMaps: false` (when `build.sourcemap` is off)
- *    during production builds, with lazy worker spawn (0 workers when cache hits) and clean shutdown.
+ * 3. Parallel worker-thread execution (for both `build` and `serve` / dev-server warming, with
+ *    `sourceMaps: false` when `build.sourcemap` is off), lazy worker spawn (0 workers when cache hits),
+ *    and clean shutdown on `buildEnd`, `closeBundle`, and dev `server.close()`.
  * @template T
  * @param {T} pending the plugin, or the promise of it
  * @param {string} [dir]
@@ -270,17 +271,34 @@ function enhanceBabelPlugin(plugin, dir) {
     return origConfigResolved?.call(this, config);
   };
 
-  const origBuildEnd = plugin.buildEnd;
-  plugin.buildEnd = function (...args) {
+  const closePool = () => {
     pool?.close();
     pool = null;
+  };
+
+  const origConfigureServer = plugin.configureServer;
+  plugin.configureServer = function (server) {
+    server.httpServer?.once("close", closePool);
+    const origClose = server.close.bind(server);
+    server.close = async () => {
+      try {
+        return await origClose();
+      } finally {
+        closePool();
+      }
+    };
+    return origConfigureServer?.call(this, server);
+  };
+
+  const origBuildEnd = plugin.buildEnd;
+  plugin.buildEnd = function (...args) {
+    closePool();
     return origBuildEnd?.apply(this, args);
   };
 
   const origCloseBundle = plugin.closeBundle;
   plugin.closeBundle = function (...args) {
-    pool?.close();
-    pool = null;
+    closePool();
     return origCloseBundle?.apply(this, args);
   };
 
@@ -319,25 +337,21 @@ function enhanceBabelPlugin(plugin, dir) {
     }
 
     let result;
-    if (isBuild) {
-      pool ??= createBabelWorkerPool(REACT_COMPILER_TARGET);
-      if (pool) {
-        try {
-          result = await pool.transform(code, id, wantSourceMap);
-        } catch (err) {
-          if (err && typeof err === "object" && "message" in err && ("loc" in err || "code" in err)) {
-            this.error({
-              message: `[BabelError] ${String(err.message)}`,
-              loc: err.loc,
-              pos: err.pos,
-              cause: err,
-              pluginCode: `${String(err.code)}:${String(err.reasonCode)}`,
-            });
-          }
-          // Fall back to in-process transform if worker startup failed unexpectedly.
-          result = await origHandler.call(this, code, id, opts);
+    pool ??= createBabelWorkerPool(REACT_COMPILER_TARGET);
+    if (pool) {
+      try {
+        result = await pool.transform(code, id, wantSourceMap);
+      } catch (err) {
+        if (err && typeof err === "object" && "message" in err && ("loc" in err || "code" in err)) {
+          this.error({
+            message: `[BabelError] ${String(err.message)}`,
+            loc: err.loc,
+            pos: err.pos,
+            cause: err,
+            pluginCode: `${String(err.code)}:${String(err.reasonCode)}`,
+          });
         }
-      } else {
+        // Fall back to in-process transform if worker startup failed unexpectedly.
         result = await origHandler.call(this, code, id, opts);
       }
     } else {
