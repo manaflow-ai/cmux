@@ -13,11 +13,8 @@ enum PhoneHandlers {
         let page = PhonePageTab(phones: services.phones)
         services.pages.register(page) // at launch, so a restored tab finds it
         services.phones.feedbackSink = services.phoneFeedback
-        IPhoneUseActions.wire(services.phones, mode: { [weak services] in CmuxNextPhone.IPhoneUseMode(rawValue: services?.settings?.snapshot.iphoneUse.mode.rawValue ?? "") ?? .approvedPhones },
+        IPhoneUseActions.wire(services.phones, settings: { [weak services] in services?.settings?.snapshot.iphoneUse },
                               window: { [weak services] in services?.windows.active?.window }, activityChanged: { [weak services] in services?.menuBarExtra.iPhoneUseChanged() }) // the approval card shows over the window in front
-        services.phones.connectionPreference = { [weak services] in
-            CmuxNextPhone.IPhoneConnectionPreference(rawValue: services?.settings?.snapshot.iphoneUse.connection.rawValue ?? "") ?? .default
-        }
         IPhoneDriverWiring.register(services.phones, bluetooth: { [remote = services.cmuxRemote] in try await remote.iphoneBluetooth($0) })
 
         func work(_ id: ActionID, _ body: @escaping @MainActor (ActionInvocation, PhoneService) async throws -> Void) {

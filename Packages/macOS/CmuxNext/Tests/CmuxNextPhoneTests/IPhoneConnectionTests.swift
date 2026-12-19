@@ -99,6 +99,16 @@ import Testing
         #expect(fields["message"] == .string("message"))
     }
 
+    /// The phone service reads the person's `iphoneUse.connection` as it is now; no settings yet reads as Automatic.
+    @Test func theSettingIsThePreference() {
+        #expect(IPhoneUseActions.connectionPreference(nil) == .automatic)
+        for connection in IPhoneUseConnection.allCases {
+            var settings = IPhoneUseSettings()
+            settings.connection = connection
+            #expect(IPhoneUseActions.connectionPreference(settings).rawValue == connection.rawValue)
+        }
+    }
+
     /// The app offers Bluetooth alone until the Cable driver joins, so Automatic can't pick Cable yet.
     @Test func noCableDriverIsRegisteredYet() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "iphone-connection-\(UUID().uuidString)")
