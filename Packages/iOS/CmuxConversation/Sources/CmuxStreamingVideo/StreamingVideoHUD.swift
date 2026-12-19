@@ -53,6 +53,7 @@ public final class StreamingVideoHUD: UILabel {
         guard let player, let url else { return }
         let mode = StreamingVideo.isStream(url) ? "stream" : "whole"
         let first = StartTiming.firstFrameMs[ObjectIdentifier(player)].map { "\($0) ms" } ?? "…"
+        let seek = StartTiming.seekMs[ObjectIdentifier(player)].map { " · seek \($0) ms" } ?? ""
         let state = switch player.timeControlStatus {
         case .playing: "playing"
         case .paused: "paused"
@@ -68,9 +69,9 @@ public final class StreamingVideoHUD: UILabel {
                 String(format: "%.1f/%.1f MB", Double($0.heldBytes) / 1e6, Double($0.byteCount) / 1e6)
             } ?? String(format: "local file %.1f MB", Double(fileBytes) / 1e6)
             guard let self else { return }
-            let line = "\(mode) · first frame \(first) · \(held) · loaded to \(buffered) · \(state)\(failed)"
+            let line = "\(mode) · first frame \(first)\(seek) · \(held) · loaded to \(buffered) · \(state)\(failed)"
             self.text = " " + line + " "
-            self.accessibilityValue = "mode=\(mode) first_frame_ms=\(StartTiming.firstFrameMs[ObjectIdentifier(player)] ?? -1) state=\(state) bytes=\(fileBytes)\(failed) trace=\((stats?.trace ?? []).joined(separator: ","))"
+            self.accessibilityValue = "mode=\(mode) first_frame_ms=\(StartTiming.firstFrameMs[ObjectIdentifier(player)] ?? -1) seek_ms=\(StartTiming.seekMs[ObjectIdentifier(player)] ?? -1) state=\(state) bytes=\(fileBytes)\(failed) trace=\((stats?.trace ?? []).joined(separator: ","))"
             self.sizeToFit()
             self.invalidateIntrinsicContentSize()
             self.superview?.setNeedsLayout()
