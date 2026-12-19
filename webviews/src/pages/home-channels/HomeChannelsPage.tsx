@@ -49,7 +49,7 @@ import { PresenceStack } from "../../agent-session/acpmux/multiplayer/Faces";
 import type { HomeChannelsStore } from "./store";
 import { lastLiveReplies, threadObject, type ThreadObject } from "./threads";
 import { ThreadSheet } from "./ThreadSheet";
-import { Timeline } from "./Timeline";
+import { Timeline, requestHomeJumpToLatest } from "./Timeline";
 import type { HomeConversation, HomeMessage, HomeParticipant, HomeRun } from "./types";
 import { useHomeKeys } from "./useHomeKeys";
 import { useWebSwapHold } from "../shared/useWebSwapHold";
@@ -360,6 +360,7 @@ export function HomeChannelsPage({
   useHomeKeys({
     openPalette: () => setPalette(true),
     move: moveList,
+    jumpLatest: requestHomeJumpToLatest,
     escape: (inField) => {
       // The narrow list pane hides the conversation: its edit, run, thread and focus are not
       // what Escape closes there.
@@ -738,6 +739,7 @@ export function HomeChannelsPage({
                           onDiscard={(key) => store.discard(key)}
                           stamp={stamp}
                           empty={t("timeline.empty")}
+                          jumpShortcut
                           {...editActions("main")}
                         />
                         <LiveTyping

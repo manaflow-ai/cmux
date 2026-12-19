@@ -3800,6 +3800,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         working={working}
         onJumpLatest={onJumpLatest}
         needsYou={needsYou}
+        unreadCount={since.unreadCount}
       />
     </>
   );

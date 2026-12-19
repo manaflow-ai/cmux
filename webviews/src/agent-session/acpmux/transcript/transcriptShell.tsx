@@ -116,6 +116,7 @@ export type TranscriptShellDeps = {
   working: boolean;
   onJumpLatest: (focused: boolean) => void;
   needsYou: TranscriptNeedsYou | undefined;
+  unreadCount?: number;
 };
 
 /// The transcript's drawn tree around its rows: the scroller, the two minimaps, Find's bar, the spacer that holds the
@@ -192,6 +193,7 @@ export function drawTranscriptShell({
   working,
   onJumpLatest,
   needsYou,
+  unreadCount,
 }: TranscriptShellDeps) {
   return (
     <ReadOnlyBoundary readOnly={readOnly}>
@@ -387,6 +389,7 @@ export function drawTranscriptShell({
               onJump={onJumpLatest}
               lift={dockSpace}
               needsYou={needsYou}
+              unreadCount={unreadCount}
             />
           )}
         </RowMotionContexts>

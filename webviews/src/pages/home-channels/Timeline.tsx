@@ -4,7 +4,7 @@
 // and the running reply. Scrolling near the top asks the store for one older page. The keyboard's
 // current message (j/k) is kept in view (useKeepInView).
 import { WEB_SWAP_KEPT_SCROLL } from "../shared/webSwap";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import type { Strings } from "../shared/i18n";
 import { DraftRow, MessageRow } from "./MessageRow";
 import { PENDING_PREFIX, type TimelineRow } from "./model";
@@ -14,6 +14,13 @@ import type { HomeMessage, HomeParticipant } from "./types";
 import { useKeepInView } from "./useKeepInView";
 import { useTimelineWindow } from "./useTimelineWindow";
 import { intl } from "../../ui/intl";
+import { SHOWN_SCROLLER_ATTRIBUTE } from "../../scrollers";
+
+const HOME_JUMP_TO_LATEST = "cmux-home-jump-to-latest";
+
+export function requestHomeJumpToLatest(): void {
+  window.dispatchEvent(new Event(HOME_JUMP_TO_LATEST));
+}
 
 export interface TimelineProps {
   conversation?: string;
@@ -49,6 +56,8 @@ export interface TimelineProps {
   onRetry?(key: string): void;
   onDiscard?(key: string): void;
   stamp?(at: number): string;
+  /** The main timeline responds to the Home page's End / Cmd+Down shortcut. */
+  jumpShortcut?: boolean;
 }
 
 const estimate = (row: TimelineRow) =>
@@ -81,6 +90,7 @@ export function Timeline({
   onRetry,
   onDiscard,
   stamp,
+  jumpShortcut = false,
 }: TimelineProps) {
   const timeFormat = useMemo(
     () => intl.DateTimeFormat(strings.language, { hour: "numeric", minute: "2-digit" }),
@@ -90,15 +100,53 @@ export function Timeline({
     () => intl.DateTimeFormat(strings.language, { weekday: "long", month: "long", day: "numeric" }),
     [strings.language],
   );
-  const sized = useMemo(() => rows.map((row) => ({ key: row.key, estimate: estimate(row) })), [rows]);
+  const sized = useMemo(
+    () => {
+      const latestMessage = rows.findLastIndex((row) => row.kind === "message");
+      return rows.map((row, index) => ({
+        key: row.key,
+        estimate: estimate(row),
+        unread: row.kind === "message" && row.message.author !== me,
+        latest: index === latestMessage,
+      }));
+    },
+    [rows, me],
+  );
   // Destructured: `scroller` alone is the ref; the rest are plain render values.
-  const { items, total, scroller, measure, onScroll } = useTimelineWindow(sized, conversation, highlight);
+  const { items, total, scroller, measure, onScroll, behind, unreadCount, jumpToLatest } = useTimelineWindow(
+    sized,
+    conversation,
+    highlight,
+  );
   useKeepInView(scroller, focused);
+  useEffect(() => {
+    if (!jumpShortcut) return undefined;
+    const listener = () => jumpToLatest();
+    window.addEventListener(HOME_JUMP_TO_LATEST, listener);
+    return () => window.removeEventListener(HOME_JUMP_TO_LATEST, listener);
+  }, [jumpShortcut, jumpToLatest]);
   if (rows.length === 0)
     return <div className={`hc-timeline-empty ${className ?? ""}`}>{empty ?? strings.t("timeline.empty")}</div>;
   return (
-    <div className={`hc-timeline-frame ${className ?? ""}`}>
+    <div className={`hc-timeline-frame ${className ?? ""}`} data-timeline-behind={behind || undefined}>
       {loadingOlder && <div className="hc-older">{strings.t("timeline.loadingOlder")}</div>}
+      <button
+        type="button"
+        className="hc-jump-latest"
+        data-shown={behind ? "" : undefined}
+        aria-label={
+          unreadCount > 0 ? strings.format("unread.messages", String(unreadCount)) : strings.t("timeline.new")
+        }
+        title={strings.t("timeline.new")}
+        tabIndex={behind ? 0 : -1}
+        inert={!behind}
+        onClick={jumpToLatest}
+      >
+        <HomeIconDown />
+        {unreadCount > 0 && (
+          <span className="hc-jump-latest-count">{unreadCount > 999 ? "999+" : unreadCount}</span>
+        )}
+      </button>
       <div
         ref={scroller}
         className="hc-timeline"
@@ -109,6 +157,7 @@ export function Timeline({
         }}
         role="log"
         aria-live="polite"
+        {...{ [SHOWN_SCROLLER_ATTRIBUTE]: "" }}
       >
         <div className="hc-timeline-space" style={{ height: total }}>
           {/* visible-only-ok: `items` is the virtualizer's window (getVirtualItems), not the channel's messages. */}
@@ -182,6 +231,20 @@ export function Timeline({
         </div>
       </div>
     </div>
+  );
+}
+
+function HomeIconDown() {
+  return (
+    <svg className="hc-jump-latest-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M4 7.5 10 13.5l6-6"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
 
