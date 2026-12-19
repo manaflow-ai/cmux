@@ -458,6 +458,7 @@ impl Hub {
             open_tools: StdMutex::new(Default::default()),
             restoring_tools: StdMutex::new(None),
             unclosed_tools: StdMutex::new(Default::default()),
+            interrupt_after: StdMutex::new(None),
             loaded_replay: StdMutex::new(None),
             terminal_ran: AtomicBool::new(false),
             loop_detector: Default::default(),

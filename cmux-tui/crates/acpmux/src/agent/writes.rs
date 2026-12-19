@@ -22,7 +22,6 @@ impl ChildAgent {
         self.retired.try_lock().is_ok_and(|retired| !*retired)
             && !self.is_stopped()
             && !self.replay_pending()
-            && (self.recovery_replay_complete() || self.recovery_replay_retryable())
     }
 
     /// The caller holds the host link lease until the host replies.

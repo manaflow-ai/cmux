@@ -1369,3 +1369,64 @@ time.sleep(60)
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!accepted, "a delayed write would interrupt the wrong step");
 }
+
+/// The second line need not have an h yet. A single short pipe write
+/// can put both it and a preceding chunk into the stdout reader at once.
+async fn interrupt_with_unread_output(ack: bool, partial: bool) {
+    let dir = scratch("yield-buffered");
+    let mut launch = spec(&dir, "s-buffered");
+    launch.buffer_cap = 128;
+    launch.program = "python3".into();
+    launch.args = vec!["-c".into(), r#"
+import os,sys,json
+def line(update):
+    return json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-buffered","update":update}}).encode()+b"\n"
+text=line({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"t"*1024}})
+tool=line({"sessionUpdate":"tool_call","status":"in_progress","toolCallId":"work"})
+batch=text+(tool[:-1] if sys.argv[1]=="partial" else tool)
+assert os.write(1,batch)==len(batch)
+for msg in sys.stdin:
+    if "session/cancel" in msg:
+        open(sys.argv[2],"w").close()
+"#.into(),if partial {"partial"} else {"complete"}.into(),dir.join("bad-cancel").to_string_lossy().into_owned()];
+    let record = link::spawn(&launcher(), &launch).await.unwrap();
+    let lock = live_lock(&dir, &record);
+    let (link, _) = connected(&record, 0).await;
+    let budget = Duration::from_secs(4);
+    let (mut h, text) =
+        tokio::time::timeout(budget, link.entries.lock().await.recv()).await.unwrap().unwrap();
+    assert_eq!(chunk_text(&text).as_deref(), Some("t".repeat(1024).as_str()));
+    if ack {
+        link.ack(h).await.unwrap();
+    }
+    let accepted =
+        link.interrupt_text("s-buffered".into(), "step".into(), h, budget).await.unwrap();
+    if !ack {
+        link.ack(h).await.unwrap();
+    }
+    link.terminate(Duration::from_millis(500)).await.unwrap();
+    let rest = read_until(&link, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
+    wait_dead(lock).await;
+    let wrote = dir.join("bad-cancel").exists();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        !accepted
+            && !wrote
+            && !rest.iter().any(
+                |(_, entry)| matches!(entry,Entry::Tap{msg,..} if msg["method"]=="session/cancel")
+            ),
+        "cancel crossed unread stdout, ack={ack} partial={partial}"
+    );
+}
+#[tokio::test]
+async fn a_text_interrupt_refuses_a_tool_held_behind_the_unacknowledged_text() {
+    interrupt_with_unread_output(false, false).await;
+}
+#[tokio::test]
+async fn a_text_interrupt_refuses_the_tool_as_the_text_is_acknowledged() {
+    interrupt_with_unread_output(true, false).await;
+}
+#[tokio::test]
+async fn a_text_interrupt_refuses_even_a_partial_line_after_acknowledgement() {
+    interrupt_with_unread_output(true, true).await;
+}

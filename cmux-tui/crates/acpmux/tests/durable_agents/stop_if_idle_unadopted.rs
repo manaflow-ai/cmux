@@ -330,3 +330,47 @@ async fn a_text_interrupt_names_its_requester_after_a_second_controller_takes_ov
     });
     client.call("_acpmux/kill", json!({"sessionId":session})).await;
 }
+
+/// The previous daemon deliberately omitted a plan from the journal.
+/// Its adoption is uncertain. A subsequent prompt has a fresh boundary.
+#[tokio::test]
+async fn a_text_interrupt_after_a_filtered_plan_requires_a_fresh_turn() {
+    let mut daemon = Daemon::new("it-plan-gap", "approve-all");
+    let session = new_session(&daemon).await;
+    let gate = daemon.home.join("plan-yield");
+    make_fifo(&gate);
+    let prompt = |text: &str| json!({"sessionId":session, "prompt":[{"type":"text","text":text}]});
+    let mut first = daemon.rpc().await;
+    first.send("session/prompt", prompt(&format!("plan-gate: {}", gate.display()))).await;
+    daemon.wait_event(&session, "before the omitted plan", |e| chunk(e, "before-gate"));
+    // Let the host dispose of the unlogged plan before adoption.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    daemon.sigterm();
+    drop(first);
+    daemon.start();
+    let mut client = daemon.rpc().await;
+    let interrupt = |info: &Value| json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}});
+    let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+    let refusal = client.reply("session/cancel", interrupt(&info)).await;
+    assert_eq!(refusal["error"]["code"], -32030, "pre-gap text is unsafe: {refusal}");
+    std::fs::write(gate, b"finish").unwrap();
+    daemon.wait_event(&session, "previous prompt ends", |e| e["kind"] == "turn_result");
+    let mut second = daemon.rpc().await;
+    second.send("session/prompt", prompt("until-cancel")).await;
+    daemon.wait_event(&session, "fresh text", |e| chunk(e, "running"));
+    let start = std::time::Instant::now();
+    loop {
+        let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+        let reply = client.reply("session/cancel", interrupt(&info)).await;
+        if reply["result"]["accepted"] == true {
+            break;
+        }
+        assert_eq!(reply["error"]["code"], -32030, "{reply}");
+        assert!(start.elapsed() < Duration::from_secs(4), "old gap blocked fresh text: {reply}");
+        tokio::time::sleep(Duration::from_millis(35)).await;
+    }
+    daemon.wait_event(&session, "yielded fresh text", |e| {
+        e["kind"] == "turn_result" && e.to_string().contains("cancelled")
+    });
+    client.call("_acpmux/kill", json!({"sessionId":session})).await;
+}

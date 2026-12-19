@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 
 /// A host's own end once no daemon controls it ([`OrphanExit`]).
 mod input;
+mod output;
 type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
 mod orphan;
 use orphan::Orphan;
@@ -443,6 +444,7 @@ struct State {
     /// Includes unfenced lines. A failed write leaves its count set.
     writing: Arc<std::sync::atomic::AtomicUsize>,
     interrupt_writer: std::sync::Weak<tokio::sync::Mutex<Writer>>,
+    interrupt_reader: output::Fence,
     codex_turns: input::CodexTurns,
     translator: Option<Arc<Translator>>,
     /// `codex app-server` bridged in process (`codex_app_server.rs`).
@@ -599,7 +601,7 @@ impl Started {
         let (events_tx, mut events) = mpsc::channel::<Event>(1024);
         type Reader = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
         // With the agent holder, stdout is read through its ring (`custody.rs`).
-        let ring_reader = |pipe: OwnedFd, holder: &Holder| -> Result<Reader> {
+        let ring_reader = |pipe: OwnedFd, holder: &Holder| -> Result<output::Pipe> {
             let ring = holder.fds.ring.clone();
             Ok(Box::new(super::custody::RingPipe::new(pipe, ring, holder.replay_from)?))
         };
@@ -611,7 +613,7 @@ impl Started {
         };
         let (stdin, stdout, stderr, pgid, exit): (
             Writer,
-            Reader,
+            output::Pipe,
             Reader,
             Option<i32>,
             HarnessExit,
@@ -621,7 +623,7 @@ impl Started {
                 let stderr = child.stderr.take().context("harness stderr")?;
                 let stdin = child.stdin.take().context("harness stdin")?;
                 let pgid = child.id().map(|p| p as i32);
-                let stdout: Reader = match &holder {
+                let stdout: output::Pipe = match &holder {
                     Some(h) => ring_reader(stdout.into_owned_fd()?, h)?,
                     None => Box::new(stdout),
                 };
@@ -688,6 +690,7 @@ impl Started {
                 }
             }
         });
+        let (stdout, interrupt_reader) = output::track(stdout, replay_base);
         // stdout reader: one line per permit, so the loop stops reading (and
         // the harness blocks on its pipe) while the buffer is over its cap.
         let (pace_tx, mut pace_rx) = mpsc::channel::<()>(1);
@@ -869,6 +872,7 @@ impl Started {
             stdin_tx,
             writing,
             interrupt_writer,
+            interrupt_reader,
             codex_turns: Default::default(),
             translator,
             codex,
@@ -931,6 +935,9 @@ impl Started {
                 Event::Stdout(Some(_)) if state.exit_h.is_some() => {}
                 Event::Stderr(Some(_)) if state.exit_h.is_some() => {}
                 Event::Stdout(Some(line)) => {
+                    // The event loop processes this line before it can
+                    // take a controller request. A carry keeps it held.
+                    state.interrupt_reader.handled = line.1;
                     permit_out = false;
                     drain_gen += 1;
                     drain_armed = false;

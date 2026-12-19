@@ -72,6 +72,11 @@ impl Hub {
                 || !turn.accepted
                 || turn.turn_seq == 0
                 || turn.turn_seq > revision
+                || !(child.recovery_replay_complete()
+                    || child.recovery_replay_retryable()
+                    || session.interrupt_after.try_lock().is_ok_and(|floor| {
+                        floor.is_some_and(|(owner, through)| owner == child.generation && turn.turn_seq > through)
+                    }))
                 // Only after the writer installed tool tracking for this prompt.
                 || !session.stalled_counted.try_lock().is_ok_and(|seen|seen.as_ref()==Some(&turn.turn_id))
                 || unwritten.as_ref().is_some_and(|(id, _)| *id == turn.turn_id)

@@ -1442,8 +1442,14 @@ def handle_prompt(rid, params):
         return
     # "gate: PATH" streams "before-gate", blocks until the test writes to
     # the FIFO at PATH (no timers), then streams "after-gate" and ends.
-    if text.startswith("gate:"):
+    if text.startswith(("gate:", "plan-gate:")):
+        skip_plan = text.startswith("plan-gate:")
+        if skip_plan:
+            text = text[len("plan-"):]
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "before-gate"}})
+        if skip_plan:
+            # Acknowledged by the host, intentionally omitted from the journal.
+            update(sid, {"sessionUpdate": "plan", "entries": []})
         # The path ends where a hidden context block (`<cmux-rules-context>`) starts.
         with open(text[5:].split("<", 1)[0].strip()) as gate:
             gate.read()

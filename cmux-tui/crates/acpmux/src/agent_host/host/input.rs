@@ -51,7 +51,9 @@ impl State {
         let Some(pipe) = self.interrupt_writer.upgrade() else { return false };
         let Ok(mut pipe) = pipe.try_lock() else { return false };
         line.len() <= 512
-            && matches!(pipe.write(line.as_bytes()).now_or_never(), Some(Ok(n)) if n == line.len())
+            && self.interrupt_reader.while_quiet(|| {
+                matches!(pipe.write(line.as_bytes()).now_or_never(), Some(Ok(n)) if n == line.len())
+            })
     }
 
     /// Logs a line's receipt (`WRITTEN_METHOD`) as an entry, which reaches this controller or
@@ -93,6 +95,9 @@ impl State {
     // outbound tap advances that prefix before another frame can run.
     pub(super) async fn interrupt_text(&mut self, check: TextInterrupt) -> bool {
         if check.through != self.next_h
+            || self.output_held_back()
+            || self.read_all
+            || self.stdout_done
             || self.writing.load(std::sync::atomic::Ordering::Acquire) != 0
             || self.stdin_tx.is_closed()
             || self.codex.as_ref().is_some_and(|cx| !cx.can_yield_text())

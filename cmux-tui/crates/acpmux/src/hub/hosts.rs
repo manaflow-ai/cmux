@@ -857,6 +857,10 @@ impl Hub {
         // The retry checks the drained journal without rebuilding work. An intact prefix
         // can be checked again even if the work it described was still open at adoption.
         let recovery_retryable = intact;
+        // Filtered updates (for example a plan) have no hostSeq. An
+        // unexplained gap must still protect the recovered turn and
+        // must not authorize retirement or restart of the host.
+        let fresh_only = replayed && !intact && !work.receipts_unproven;
         let changes = session.status_changes.load(Ordering::SeqCst);
         self.recover_work(session, &child, &incarnation, work).await;
         if recovery_complete {
@@ -864,6 +868,12 @@ impl Hub {
         }
         if recovery_retryable {
             child.mark_recovery_replay_retryable();
+        }
+        if fresh_only {
+            // spawn_lock still excludes a new foreground prompt. Its
+            // turn_started, once accepted, has to follow this revision.
+            *session.interrupt_after.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((child.generation, session.seq.load(Ordering::SeqCst)));
         }
         // The status after recovery, not before it: set before, `ready` was logged and shown
         // between `host_adopted` and a turn the host still runs (an idle chat that was working).
