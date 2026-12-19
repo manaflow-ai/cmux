@@ -11,7 +11,7 @@ public final class AgentPanePictures {
     public typealias Keep = @MainActor (_ key: String, _ image: CGImage) -> Void
 
     /// A kept picture's longest side, in pixels: a hover card's thumbnail at most.
-    public static let side = 640
+    public static let side = 960
 
     /// A chat on screen pictured this recently is not pictured again on a hover.
     public static let freshness: Duration = .seconds(1)
