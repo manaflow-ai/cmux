@@ -44,6 +44,12 @@ const FIRST_PASS_AFTER: std::time::Duration = std::time::Duration::from_secs(60)
 const CLOSE_GRACE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 /// The most chats one pass takes; the rest go on the next.
 const PASS_MAX: usize = 200;
+/// Takes in a row that left a chat neither cold nor offloaded (its archive refused: `changed`,
+/// `busy`, `unread`, no log) after which a pass leaves it, until it runs a turn again.
+/// A developer Mac, 2026-12-08..10: 2,750 takes of 415 chats, 2,646 of them not cold, one chat
+/// taken 22 times, every 10 minutes (each chat that closed woke a pass after CLOSE_GRACE), and
+/// each `changed` one read and compressed the chat's whole log for nothing.
+pub(crate) const UNFINISHED_TAKES_MAX: usize = 3;
 /// Tags that keep a chat as it is: pinned, starred, side chats and asides.
 const KEPT_TAGS: [&str; 5] = ["pinned", "starred", "side", "aside", "lane.pinned"];
 /// Lease tags, with the value that holds (None: any value).
@@ -118,6 +124,28 @@ pub(crate) fn open_pull_request(
         let at = meta.pull_request_times.get(url).copied().unwrap_or(meta.created_at);
         now.saturating_sub(at) < super::review_queue::PR_WINDOW_MS
     })
+}
+
+/// From `lifecycle.jsonl`'s text: for each chat, when a pass took it without making it cold or
+/// offloading it (`bytesBefore` 0 and not `offloaded`). A line that does not parse is left out.
+pub(crate) fn unfinished_takes(log: &str) -> std::collections::HashMap<String, Vec<u64>> {
+    let mut takes: std::collections::HashMap<String, Vec<u64>> = Default::default();
+    for line in log.lines() {
+        let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
+        let (Some(id), Some(at)) = (row["id"].as_str(), row["at"].as_u64()) else { continue };
+        let cold = row["bytesBefore"].as_u64().unwrap_or(0) > 0;
+        let offloaded = row["offloaded"].as_bool().unwrap_or(false);
+        if !cold && !offloaded {
+            takes.entry(id.to_owned()).or_default().push(at);
+        }
+    }
+    takes
+}
+
+/// Whether a pass gives up on a chat last active at `active` that `takes` (its unfinished takes)
+/// already took [`UNFINISHED_TAKES_MAX`] times since.
+pub(crate) fn lifecycle_gave_up(takes: Option<&Vec<u64>>, active: u64) -> bool {
+    takes.is_some_and(|at| at.iter().filter(|at| **at >= active).count() >= UNFINISHED_TAKES_MAX)
 }
 
 /// One chat a pass took: its `lifecycle.jsonl` line and report row.
@@ -309,6 +337,11 @@ impl Hub {
         let cloud = self.store.cloud_configured();
         let mut sessions = self.session_handles();
         sessions.sort_by_key(|s| s.read_meta(last_active));
+        // The log is the memory of past takes, so it holds across daemon starts.
+        let unfinished = log
+            .and_then(|log| std::fs::read_to_string(log).ok())
+            .map(|text| unfinished_takes(&text))
+            .unwrap_or_default();
         let (mut archived, mut offloaded, mut before, mut after) = (0u64, 0u64, 0u64, 0u64);
         let mut chats = Vec::new();
         let mut skipped: BTreeMap<String, u64> = BTreeMap::new();
@@ -327,6 +360,10 @@ impl Hub {
                     continue;
                 }
             };
+            if lifecycle_gave_up(unfinished.get(&session.id), session.read_meta(last_active)) {
+                *skipped.entry("gave up".into()).or_default() += 1;
+                continue;
+            }
             if archived as usize >= PASS_MAX {
                 *skipped.entry("next pass".into()).or_default() += 1;
                 continue;
