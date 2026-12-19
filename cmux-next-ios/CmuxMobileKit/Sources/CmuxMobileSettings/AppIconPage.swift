@@ -94,10 +94,10 @@ struct AppIconPreview: View {
     var selected = false
     var side: CGFloat = 60
 
-    /// The Home Screen mask's corner radius over the icon's side: the continuous rounded rectangle that
-    /// fits ictool's renditions (the previews' alpha) to within a pixel at 1024 px. Not the old 22.4%,
-    /// which is about 9 px too tight at 180 px (AppIconPreviewGeometryTests).
-    static let cornerFraction: CGFloat = 0.265
+    /// The Home Screen mask's corner radius over the icon's side: SwiftUI's continuous rounded rectangle
+    /// fits the previews' alpha (ictool's renditions) best here, 16 of 32,400 px off at 180 px; the old
+    /// 22.4% stood out past the icon's corners (AppIconPreviewGeometryTests).
+    static let cornerFraction: CGFloat = 0.2575
     /// The clear gap between the icon and the ring, and the ring's width: a hairline-plus ring as iOS's
     /// own swatch and wallpaper pickers draw, in whole points so both edges land on pixels at 2x and 3x.
     static let ringGap: CGFloat = 3
