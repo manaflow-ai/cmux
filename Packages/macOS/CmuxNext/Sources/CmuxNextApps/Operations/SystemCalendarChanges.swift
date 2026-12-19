@@ -22,7 +22,7 @@ public final class SystemCalendarChanges {
     /// - Parameter center: The notification center EventKit posts on.
     public init(center: NotificationCenter = .default) {
         #if canImport(EventKit)
-        observation = MainActorObservation(.EKEventStoreChanged, center: center) { [weak self] in
+        observation = MainActorObservation(Notification.Name.EKEventStoreChanged, center: center) { [weak self] in
             self?.revision &+= 1
         }
         #endif

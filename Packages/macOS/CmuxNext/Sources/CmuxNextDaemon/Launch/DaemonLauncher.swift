@@ -453,12 +453,24 @@ public struct DaemonLauncher: Sendable {
     /// (``supportsReapGrace()``); a client without it refuses the option.
     static func ensureArguments(_ configuration: Configuration, reapGrace: Bool = true,
                                 progress: Bool = false, takeOverFrom: String? = nil) -> [String] {
-        ["--session", configuration.session, "--json", "server", "ensure"]
-            + (reapGrace ? ["--terminal-reap-grace-seconds", String(configuration.terminalReapGraceSeconds)] : [])
-            + (configuration.installKey == nil ? [] : ["--install-key-stdin"])
-            + (configuration.exitWithProcess.map { ["--exit-with-pid", String($0)] } ?? [])
-            + (progress ? ["--restore-progress"] : []) + pageListenerArguments(configuration)
-            + (takeOverFrom.map { ["--take-over-from", $0] } ?? [])
+        var args: [String] = ["--session", configuration.session, "--json", "server", "ensure"]
+        if reapGrace {
+            args.append(contentsOf: ["--terminal-reap-grace-seconds", String(configuration.terminalReapGraceSeconds)])
+        }
+        if configuration.installKey != nil {
+            args.append("--install-key-stdin")
+        }
+        if let pid = configuration.exitWithProcess {
+            args.append(contentsOf: ["--exit-with-pid", String(pid)])
+        }
+        if progress {
+            args.append("--restore-progress")
+        }
+        args.append(contentsOf: pageListenerArguments(configuration))
+        if let takeOverFrom {
+            args.append(contentsOf: ["--take-over-from", takeOverFrom])
+        }
+        return args
     }
 
     /// `server status`: the running owner, or nil when none runs (or the
