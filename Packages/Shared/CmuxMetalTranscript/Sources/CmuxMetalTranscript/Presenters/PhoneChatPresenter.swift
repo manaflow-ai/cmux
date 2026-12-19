@@ -478,7 +478,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
             case .table:
                 table(bytes, range, top: gapAbove, &out)
             case .codeLine:
-                codeLine(bytes, range, block, top: gapAbove, capped: row.flags.contains("c"), &out)
+                codeLine(bytes, range, block, top: gapAbove, &out)
             case .image:
                 image(block, item, row, &out)
             case .toolHeader, .toolLine, .toolMore, .diffLine:
@@ -577,37 +577,24 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
     /// One line of a code fence, in its card: a 40 pt header (glyph, language, copy) over the fence's first line,
     /// SF Mono 13 with UIKit's 0.46 em line spacing, 16 pt in, unwrapped (cut at the card's edge).
     private func codeLine(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, _ block: Block, top: CGFloat,
-                          capped cap: Bool, _ out: inout Out) {
+                          _ out: inout Out) {
         let firstLine = block.flags.contains(.firstInGroup)
-        var lastLine = block.flags.contains(.lastInGroup)
+        let lastLine = block.flags.contains(.lastInGroup)
         let language = CodeLanguage(rawValue: block.meta) ?? .plain
         let cardTop: CGFloat = firstLine ? top : 0
-        // UIKit caps a fence past 480 pt with "Show all N lines": the lines past the cap take no room, and the line
-        // at the cap is the card's foot.
-        if cap, !firstLine {
-            let shown = Int((codeCapHeight - 44 - 48) / codePitch)
-            // UIKit's test: the fence's lines at 1.46 em plus 20 pt past 480 pt.
-            let fits = Int((codeCapHeight - 20) / (codeSize * 1.46))
-            let index = Self.codeIndex(bytes, open: Int(block.extra), start: range.lowerBound, limit: fits) ?? Int.max
-            let total = index == Int.max ? Int.max : index + 1 + Self.linesAfter(bytes, range.upperBound, limit: fits + 1)
-            NSLog("METALCAP start=%d extra=%d idx=%d total=%d fits=%d shown=%d pitch=%f", range.lowerBound, Int(block.extra), index, total, fits, shown, Double(codePitch))
-            if total > fits {
-                if index > shown { out.height = 0; return }
-                if index == shown {
-                    let all = index + 1 + Self.linesAfter(bytes, range.upperBound, limit: Int.max)
-                    let foot = codeCapHeight - 44 - CGFloat(shown) * codePitch
-                    var label = TextLayoutEngine.layout(builder("Show all \(all) lines", subheadlineSemibold, Color.label),
-                                                        fonts: out.context.fonts, left: 0, top: foot - 48, width: out.width,
-                                                        lineHeight: .fixed(48), wrap: false)
-                    label.offset(dx: out.left + (out.width - label.maxLineWidth) / 2, dy: 0)
-                    out.add(label, selectable: false)
-                    cardSlice(&out, x: out.left, y: 0, width: out.width, height: foot, first: false, last: true,
-                              fill: Color.codeBackground, border: Color.border, radius: 20)
-                    out.height = foot
-                    return
-                }
-                if index == shown - 1 { lastLine = false }
-            }
+        // A capped fence's foot (`codeFoot`, the line the chat puts after the lines it keeps): "Show all N lines"
+        // centred in the rest of the card's 480 pt.
+        if !firstLine, lastLine, let (total, kept) = Self.parseCodeFoot(bytes, range) {
+            let foot = max(48, codeCapHeight - 44 - CGFloat(kept) * codePitch)
+            var label = TextLayoutEngine.layout(builder("Show all \(total) lines", subheadlineSemibold, Color.label),
+                                                fonts: out.context.fonts, left: 0, top: foot - 48, width: out.width,
+                                                lineHeight: .fixed(48), wrap: false)
+            label.offset(dx: out.left + (out.width - label.maxLineWidth) / 2, dy: 0)
+            out.add(label, selectable: false)
+            cardSlice(&out, x: out.left, y: 0, width: out.width, height: foot, first: false, last: true,
+                      fill: Color.codeBackground, border: Color.border, radius: 20)
+            out.height = foot
+            return
         }
         var y: CGFloat = cardTop
         let x = out.left, width = out.width
@@ -652,38 +639,23 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
     private let codeCapHeight: CGFloat = 480
     private var codePitch: CGFloat { monoLine + codeSize * 0.46 }
 
-    /// This code line's index in its fence (the scanner keeps the fence's opening line's offset in `extra`); nil
-    /// past `limit` + 1 lines.
-    static func codeIndex(_ bytes: UnsafeBufferPointer<UInt8>, open: Int, start: Int, limit: Int) -> Int? {
-        guard open >= 0, open < start, start <= bytes.count else { return nil }
-        var newlines = 0
-        var i = open
-        while i < start {
-            if bytes[i] == 10 {
-                newlines += 1
-                if newlines > limit + 2 { return nil }
-            }
-            i += 1
-        }
-        return max(0, newlines - 1)
+    /// The line a capped fence ends with: `codeFoot` then `total kept`.
+    public static let codeFoot = "\u{1F}show-all "
+
+    /// UIKit's cap on a fence of `lineCount` lines (13 pt mono at 1.46 em plus 20 pt past 480 pt): the lines the
+    /// card keeps, or nil when the fence fits.
+    public func cappedCodeLines(_ lineCount: Int) -> Int? {
+        guard CGFloat(lineCount) * codeSize * 1.46 + 20 > codeCapHeight else { return nil }
+        return max(1, Int((codeCapHeight - 44 - 48) / codePitch))
     }
 
-    /// The code lines after `end` up to the closing fence, counting no further than `limit`.
-    static func linesAfter(_ bytes: UnsafeBufferPointer<UInt8>, _ end: Int, limit: Int) -> Int {
-        var count = 0
-        var i = end + 1
-        while i < bytes.count, count < limit {
-            var j = i
-            while j < bytes.count, bytes[j] == 32 { j += 1 }
-            if j + 2 < bytes.count, (bytes[j] == UInt8(ascii: "`") && bytes[j + 1] == UInt8(ascii: "`") && bytes[j + 2] == UInt8(ascii: "`"))
-                || (bytes[j] == UInt8(ascii: "~") && bytes[j + 1] == UInt8(ascii: "~") && bytes[j + 2] == UInt8(ascii: "~")) {
-                return count
-            }
-            count += 1
-            while i < bytes.count, bytes[i] != 10 { i += 1 }
-            i += 1
-        }
-        return count
+    private static func parseCodeFoot(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>) -> (Int, Int)? {
+        guard range.count > 2, bytes[range.lowerBound] == 0x1F else { return nil }
+        let line = String(decoding: UnsafeBufferPointer(rebasing: bytes[range]), as: UTF8.self)
+        guard line.hasPrefix(codeFoot) else { return nil }
+        let numbers = line.dropFirst(codeFoot.count).split(separator: " ").compactMap { Int($0) }
+        guard numbers.count == 2 else { return nil }
+        return (numbers[0], numbers[1])
     }
 
     // MARK: Quiet lines: the session line, thoughts, tool rows

@@ -67,8 +67,8 @@ enum MetalChatRows {
                     let markdown = messages[messageID] ?? ""
                     let key = "m-\(messageID)"
                     emit(key, .message(markdown, row.gap)) {
-                        TranscriptItem(id: PhoneChatRowID(rowID: key, style: .answer, gap: row.gap, flags: "c").id, role: .assistant,
-                                       kind: .text, string: markdown)
+                        TranscriptItem(id: PhoneChatRowID(rowID: key, style: .answer, gap: row.gap).id, role: .assistant,
+                                       kind: .text, string: MetalChatLook.cappingFences(markdown))
                     }
                 case .prompt(_, let attachments, _, _), .incoming(_, let attachments, _):
                     var gap = row.gap

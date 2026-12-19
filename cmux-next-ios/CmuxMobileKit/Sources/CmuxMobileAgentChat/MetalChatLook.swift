@@ -22,8 +22,50 @@ enum MetalChatLook {
         return metrics
     }
 
+    /// One presenter for every phone transcript (it keeps no state per view).
+    static let presenter = PhoneChatPresenter()
+
     static func makeView() -> MetalTranscriptUIView? {
-        MetalTranscriptUIView(metrics: metrics, presenter: PhoneChatPresenter())
+        MetalTranscriptUIView(metrics: metrics, presenter: presenter)
+    }
+
+    /// `markdown` with each fence past UIKit's 480 pt cap cut to the lines the card shows, then the presenter's
+    /// "Show all N lines" foot (UIKit lays out only those lines too).
+    static func cappingFences(_ markdown: String) -> String {
+        guard markdown.contains("```") || markdown.contains("~~~") else { return markdown }
+        var out: [Substring] = []
+        var fence: (marker: Character, length: Int)?
+        var code: [Substring] = []
+        func flush(closing: Substring?) {
+            if let kept = presenter.cappedCodeLines(code.count) {
+                out += code.prefix(kept)
+                out.append(Substring(PhoneChatPresenter.codeFoot + "\(code.count) \(kept)"))
+            } else {
+                out += code
+            }
+            code = []
+            if let closing { out.append(closing) }
+        }
+        for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.drop { $0 == " " }
+            let run = trimmed.prefix { $0 == "`" || $0 == "~" }
+            if let open = fence {
+                if run.count >= open.length, run.allSatisfy({ $0 == open.marker }),
+                   trimmed.dropFirst(run.count).allSatisfy({ $0 == " " }) {
+                    flush(closing: line)
+                    fence = nil
+                } else {
+                    code.append(line)
+                }
+            } else if run.count >= 3, let marker = run.first, run.allSatisfy({ $0 == marker }) {
+                fence = (marker, run.count)
+                out.append(line)
+            } else {
+                out.append(line)
+            }
+        }
+        if fence != nil { flush(closing: nil) }
+        return out.joined(separator: "\n")
     }
 }
 #endif
