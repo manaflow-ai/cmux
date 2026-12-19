@@ -131,7 +131,15 @@ public final class BrowserTabModel: BrowserTabState {
 
     /// `dataStore`: the web data store the page uses (a Mac's pages use that Mac's own,
     /// `MacSignIns.dataStore(for:)`); nil: the app's default store.
+    #if DEBUG
+    /// Models made this launch, each a web view and its WebContent process (DemoFixturesOnceTests).
+    public private(set) static var made = 0
+    #endif
+
     public init(url: URL?, guardsMacAddresses: Bool = false, dataStore: WKWebsiteDataStore? = nil) {
+        #if DEBUG
+        Self.made += 1
+        #endif
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
         if let dataStore { configuration.websiteDataStore = dataStore }

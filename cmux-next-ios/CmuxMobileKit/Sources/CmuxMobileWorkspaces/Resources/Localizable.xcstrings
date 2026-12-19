@@ -1589,6 +1589,66 @@
         }
       }
     },
+    "mobile.workspaceGridMenu.archive": {
+      "comment": "Short title of a row in the tab grid's More menu, under the workspace's name: archive the workspace on its Mac.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Archive"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Archivieren"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Archiver"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أرشفة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Archivar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "封存"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "归档"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "보관"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "アーカイブ"}}
+      }
+    },
+    "mobile.workspaceGridMenu.unarchive": {
+      "comment": "Short title of a row in the tab grid's More menu, under the workspace's name: bring an archived workspace back.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Unarchive"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Aus Archiv holen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Désarchiver"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إلغاء الأرشفة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Desarchivar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "取消封存"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "取消归档"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "보관 해제"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "アーカイブ解除"}}
+      }
+    },
+    "mobile.workspaceGridMenu.archive.spoken": {
+      "comment": "VoiceOver label for a row of the tab grid's More menu, read in full in place of its short title.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Archive Workspace"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Workspace archivieren"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Archiver l’espace de travail"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أرشفة مساحة العمل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Archivar espacio de trabajo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "封存工作區"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "归档工作区"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "작업 공간 보관"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ワークスペースをアーカイブ"}}
+      }
+    },
+    "mobile.workspaceGridMenu.unarchive.spoken": {
+      "comment": "VoiceOver label for a row of the tab grid's More menu, read in full in place of its short title.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Unarchive Workspace"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Workspace aus Archiv holen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Désarchiver l’espace de travail"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إلغاء أرشفة مساحة العمل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Desarchivar espacio de trabajo"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "取消封存工作區"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "取消归档工作区"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "작업 공간 보관 해제"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ワークスペースのアーカイブを解除"}}
+      }
+    },
     "mobile.workspaceGridMenu.pin.spoken": {
       "comment": "VoiceOver label for a row of the tab grid's More menu, read in full in place of its short title.",
       "extractionState": "manual",

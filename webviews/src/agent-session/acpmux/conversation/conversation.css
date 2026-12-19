@@ -334,6 +334,8 @@ article.acpmux-row.acpmux-date {
   color: var(--cv-text-muted);
 }
 .cv-user {
+  position: relative;
+  z-index: var(--layer-raised);
   flex: 1;
   min-width: 0;
   display: flex;
@@ -1344,8 +1346,11 @@ img.cv-user__image {
 }
 :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block):is(:hover, :focus-within, [data-popup-within], [data-turn-revealed]),
 .acpmux-row:focus-visible :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block),
-.acpmux-spacer:has(.acpmux-row:hover) .acpmux-row:not(:hover):is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block),
-.acpmux-spacer:has(.acpmux-row:hover) .acpmux-row:not(:hover) :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block) {
+.acpmux-spacer:has(.acpmux-row:not(.acpmux-date, .acpmux-sinceDivider):hover)
+  .acpmux-row:not(:hover):is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block),
+.acpmux-spacer:has(.acpmux-row:not(.acpmux-date, .acpmux-sinceDivider):hover)
+  .acpmux-row:not(:hover)
+  :is(.cv-user, .acpmux-assistant, .acpmux-turnSummary, .cv-received, .cv-codeblock, .cv-shell, .cv-edit-diff, .cv-table-block) {
   --cv-reveal-delay: 0s;
 }
 /* A revealed row's buttons keep Claude's 24 squares side by side, and take the pointer
@@ -6629,9 +6634,33 @@ a.cv-sha:focus-visible {
    over that gap (at least the meta line's height), so nothing moves (Leo, 2026-10-21: a "Worked for 0s" row
    took a full line). The chat's last footer keeps that same gap, so its hidden controls never add a
    second band over the composer. */
+.cv-turn-actions:not(.cv-turn-actions--empty, .cv-reply-actions) {
+  position: relative;
+  z-index: var(--layer-raised);
+}
+/* Bridge the vertical gap above the turn footer's controls so moving down from the reply onto
+   Copy/Fork/etc. never drops hover, while keeping the blank right space open for gap drag-select. */
+.cv-turn-actions .cv-message-footer-row {
+  position: relative;
+}
+.cv-turn-actions:not(.cv-turn-actions--empty, .cv-reply-actions) .cv-message-footer-row::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: calc(var(--grid-gap-footer) + var(--grid-half-step));
+}
 .cv-turn-actions--empty {
   position: absolute;
+  z-index: var(--layer-raised);
   inset: 0 0 auto;
+}
+.acpmux-turnSummary .cv-turn-actions--empty .cv-message-footer-row::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: max(var(--grid-base), calc((var(--grid-gap-turn) - var(--cv-meta-row)) / 2 + var(--grid-base)));
 }
 .acpmux-row--last-footer .cv-turn-actions--empty {
   display: none;
@@ -6905,12 +6934,23 @@ a.cv-sha:focus-visible {
    the reader points at the reply or a button in it has keyboard focus. */
 .cv-reply-actions {
   position: absolute;
+  z-index: var(--layer-raised);
   /* Its left edge on the prose's: the first button's own margin (above) puts that glyph's ink on
      col-left. Only the end overhangs, so the last control's box can end past the column. */
   inset-inline: 0 calc(-1 * var(--cv-footer-overhang));
   top: calc(100% + var(--grid-gap-footer));
   margin: 0;
   opacity: 0;
+}
+/* Bridge the --grid-gap-footer vertical gap between an assistant reply and its hover action bar so
+   moving down toward Copy never drops .acpmux-assistant:hover, even when gapBelow is 0 or a
+   zero-height row follows. */
+.cv-reply-actions::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: calc(var(--grid-gap-footer) + var(--grid-half-step));
 }
 .acpmux-assistant:hover .cv-reply-actions,
 .acpmux-assistant[data-popup-within] .cv-reply-actions,
@@ -8935,6 +8975,28 @@ article.acpmux-row {
 article.acpmux-row:hover {
   z-index: 1;
 }
+/* User and assistant rows project overhanging hover action bars into the gap below them. Keep them
+   above zero-height divider/empty sibling rows even at rest, and strictly above every sibling row
+   while hovered, focused, or holding an open popup, so a following row's .acpmux-row__gap can never
+   steal hover or permanently occlude Copy/Edit/Fork. */
+article.acpmux-row.acpmux-user,
+article.acpmux-row.acpmux-assistant {
+  z-index: var(--layer-raised);
+}
+article.acpmux-row.acpmux-user:hover,
+article.acpmux-row.acpmux-user:focus-within,
+article.acpmux-row.acpmux-user[data-popup-within],
+article.acpmux-row.acpmux-assistant:hover,
+article.acpmux-row.acpmux-assistant:focus-within,
+article.acpmux-row.acpmux-assistant[data-popup-within] {
+  z-index: calc(var(--layer-raised) + 1);
+}
+article.acpmux-row.acpmux-date:hover,
+article.acpmux-row.acpmux-sinceDivider:hover,
+article.acpmux-row.acpmux-turnSummary:has(.cv-turn-actions--empty):hover,
+article.acpmux-row:not(:has(> :not(.acpmux-row__gap))):hover {
+  z-index: 0;
+}
 /* A row mounted away from the view (conversation/offscreenRows.ts): the page skips its contents
    until it comes near the viewport, its box as high as the transcript placed it (the row's inline
    contain-intrinsic-height). content-visibility brings paint containment along, which would clip the
@@ -9321,6 +9383,7 @@ button.cv-user__file-open:focus-visible {
 .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions,
 .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions {
   position: absolute;
+  z-index: var(--layer-raised);
   right: calc(-1 * var(--cv-action-inset));
   top: calc(100% + (var(--grid-gap-turn) - var(--cv-meta-row)) / 2);
   margin: 0;
@@ -9329,27 +9392,29 @@ button.cv-user__file-open:focus-visible {
 /* The prompt's band under its bubble, the bubble's width, down to the action row's bottom edge: the
    pointer going from anywhere on the bubble to a button of the row stays on the prompt the whole
    way, so the row never hides on the way (Lawrence, 2026-12-04, a clip: the upper of two messages
-   lost its row on the way to Copy, the gap there being the next row's). Never past the gap: the
-   next row starts there. It draws nothing and moves nothing. */
+   lost its row on the way to Copy, the gap there being the next row's). Starts --grid-half-step
+   inside the bubble's bottom padding (below any text) to prevent subpixel seams at fractional
+   interface scales. Never past the gap: the next row starts there. It draws nothing and moves nothing. */
 .cv-user__bubble::after {
   content: "";
   position: absolute;
   inset-inline: 0 calc(-1 * var(--cv-action-inset));
-  top: 100%;
-  height: var(--cv-user-band, calc((var(--grid-gap-turn) + var(--cv-meta-row)) / 2));
+  top: calc(100% - var(--grid-half-step));
+  height: calc(var(--cv-user-band, calc((var(--grid-gap-turn) + var(--cv-meta-row)) / 2)) + var(--grid-half-step));
 }
 /* Bridge the gap above the action row across its full width (including where a short bubble is
-   narrower than `just now` + buttons and across the trailing --cv-action-inset overhang), so
-   moving slowly from the bubble onto any action or pausing in the gap never drops .cv-user:hover. */
+   narrower than `just now` + buttons, across the bottom-right rounded corner, and across the
+   trailing --cv-action-inset overhang), overlapping --grid-base into the prompt bottom so moving
+   slowly from the bubble onto any action or pausing in the gap never drops .cv-user:hover. */
 .cv-user:not([data-steer-pending]) > .cv-user__actions::before,
 .cv-user > .cv-user__bubble ~ .cv-user__actions::before,
 .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
 .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
   content: "";
   position: absolute;
-  inset-inline: 0;
+  inset-inline: calc(-1 * var(--grid-base));
   bottom: 100%;
-  height: max(var(--grid-half-step), calc((var(--grid-gap-turn) - var(--cv-meta-row)) / 2 + var(--grid-half-step)));
+  height: max(var(--grid-base), calc((var(--grid-gap-turn) - var(--cv-meta-row)) / 2 + var(--grid-base)));
 }
 /* Over the live line the row sits in the block gap: the band stops where the gap does. */
 article.acpmux-row--before-indicator .cv-user__bubble {
@@ -9368,7 +9433,7 @@ article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-us
 article.acpmux-row--before-indicator .cv-user > .cv-user__bubble ~ .cv-user__actions::before,
 article.acpmux-row--before-indicator .cv-user:not([data-steer-pending]) > .cv-user__body > .cv-user__actions::before,
 article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubble ~ .cv-user__actions::before {
-  height: max(var(--grid-half-step), calc((var(--grid-gap-block) - var(--cv-meta-row)) / 2 + var(--grid-half-step)));
+  height: max(var(--grid-base), calc((var(--grid-gap-block) - var(--cv-meta-row)) / 2 + var(--grid-base)));
 }
 /* A person's own message right over another of theirs: the two stick together, the footer gap apart
    (transcriptGrid.ts), so the upper one's action row has no gap to sit in. It sits beside its bubble
@@ -9381,6 +9446,9 @@ article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubbl
   /* The row sits beside the bubble, the footer gap to the next: no band under the bubble. */
   article.acpmux-row--before-own-message .cv-user__bubble {
     --cv-user-band: 0px;
+  }
+  article.acpmux-row--before-own-message .cv-user__bubble::after {
+    content: none;
   }
   article.acpmux-row--before-own-message .cv-user:not([data-steer-pending]) > .cv-user__actions,
   article.acpmux-row--before-own-message .cv-user > .cv-user__bubble ~ .cv-user__actions,

@@ -184,7 +184,8 @@ test("a 2,000-turn chat draws a bounded number of ticks, and the keyboard reache
     const pitch = railPitch(list);
     const height = [...list.children].reduce(
       (sum, child) =>
-        sum + (child.querySelector("[data-tick]") ? pitch : Number.parseFloat((child as HTMLElement).style.height) || 0),
+        sum +
+        (child.querySelector("[data-tick]") ? pitch : Number.parseFloat((child as HTMLElement).style.height) || 0),
       0,
     );
     expect(height).toBe(TURNS * 10);
