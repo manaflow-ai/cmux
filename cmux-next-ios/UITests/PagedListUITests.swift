@@ -308,8 +308,10 @@ final class PagedListUITests: XCTestCase {
                            ("insert", "a newest row arrives"), ("banner", "a top banner shows"),
                            ("banner", "the top banner goes"), ("remove", "the reading row is removed"),
                            ("move", "the reading row moves to the newest end"), ("reload", "the first page is read again")] {
+            let reading = hud(app).reading
             let before = readableTops(app)
             XCTAssertFalse(before.isEmpty, "no rows on screen before \(name)")
+            let barBottom = app.navigationBars.firstMatch.frame.maxY
             app.buttons["lab.op.\(op)"].tap()
             settle(app.collectionViews["lab.list"].cells.firstMatch)
             if op == "reload" {
@@ -317,10 +319,15 @@ final class PagedListUITests: XCTestCase {
                 _ = XCTWaiter.wait(for: [XCTestExpectation(description: "the first page lands")], timeout: 1.5)
                 settle(app.collectionViews["lab.list"].cells.firstMatch)
             }
-            let after = readableTops(app)
+            // The rows being read before the change, wherever they are after it (under the bar counts too).
+            let after = rowTops(app)
             let common = Set(before.keys).intersection(after.keys)
             let moved = common.map { abs(after[$0]! - before[$0]!) }.max() ?? -1
-            results.append("{\"op\":\"\(name)\",\"rowsCompared\":\(common.count),\"shift\":\(moved)}")
+            func tops(_ d: [String: CGFloat]) -> String {
+                d.sorted { $0.value < $1.value }.map { "\($0.key.replacingOccurrences(of: "lab.row.", with: ""))@\(Int($0.value))" }.joined(separator: " ")
+            }
+            results.append("{\"op\":\"\(name)\",\"rowsCompared\":\(common.count),\"shift\":\(moved),\"reading\":\(reading.map(String.init) ?? "null"),"
+                           + "\"barBottom\":\(barBottom),\"before\":\"\(tops(before))\",\"after\":\"\(tops(after))\"}")
             attach(app, "\(direction)-keeps-\(op)")
             XCTAssertGreaterThanOrEqual(common.count, 2, "\(name): the rows being read are gone (\(before.keys.sorted()) → \(after.keys.sorted()))")
             XCTAssertLessThanOrEqual(moved, 0.5, "\(name) moved the rows being read by \(moved) pt")
@@ -341,11 +348,21 @@ final class PagedListUITests: XCTestCase {
         XCTAssertLessThanOrEqual(moved, 0.5, "a rotation and back moved the rows being read by \(moved) pt")
     }
 
-    /// Tops of the rows below the navigation bar: the rows being read (rows under the bar are not).
+    /// Tops of the rows being read: the list's reading row and the rows after it on screen
+    /// (``PagedListProbe/readingID``, the lab's `reading`). A row the reader's top edge cuts is above the reader in
+    /// the list's rules (the restore, each pass's hold, the frame-shift measure): an update that removes or moves the
+    /// reading row keeps the row after it, and the cut row above takes up the change, as in Messages. That edge is the
+    /// list's adjusted top inset, which can sit below the navigation bar's frame: a row whose top showed just under
+    /// the bar was compared here but cut for the list (#71347's 192 pt `.up` Move red). Without a reading row, the
+    /// rows below the navigation bar.
     @MainActor
     private func readableTops(_ app: XCUIApplication) -> [String: CGFloat] {
+        let tops = rowTops(app)
+        if let reading = hud(app).reading, let top = tops["lab.row.\(reading)"] {
+            return tops.filter { $0.value >= top - 0.5 }
+        }
         let barBottom = app.navigationBars.firstMatch.frame.maxY
-        return rowTops(app).filter { $0.value >= barBottom - 0.5 }
+        return tops.filter { $0.value >= barBottom - 0.5 }
     }
 
     // MARK: Flings
