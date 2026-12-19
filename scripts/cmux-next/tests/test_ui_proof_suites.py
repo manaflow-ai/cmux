@@ -318,6 +318,17 @@ class TestHostWorldFlowExecution(unittest.TestCase):
                 readback=True,
             )
             self.assertNotIn("--head", argv)
+            self.assertEqual(argv[argv.index("--source") + 1], "pr:86791")
+            pinned_argv = ui_proof_exec.build_look_command(
+                flow_path,
+                root / "look",
+                app_path=root / "Base.app",
+                pr="86791",
+                head="abcdef123456",
+            )
+            self.assertEqual(pinned_argv[pinned_argv.index("--source") + 1], "sha:abcdef123456")
+            self.assertEqual(pinned_argv[pinned_argv.index("--pr") + 1], "86791")
+            self.assertNotIn("--head", pinned_argv)
             hv_args = argv[3:]
             captured = {}
             orig = hv.command_look_recorded

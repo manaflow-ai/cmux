@@ -114,10 +114,10 @@ def build_look_command(
         raise ValueError("execute_suite requires app_path (--app) for `hot-verify.py look`")
     resolved_source = source
     if not resolved_source:
-        if pr:
-            resolved_source = f"pr:{pr}"
-        elif head:
+        if head:
             resolved_source = f"sha:{head}"
+        elif pr:
+            resolved_source = f"pr:{pr}"
         else:
             resolved_source = f"dir:{REPO_ROOT}"
     cmd = [
