@@ -74,17 +74,9 @@ use std::sync::atomic::AtomicU64;
 /// person's (`server/requests/person_stop.rs`).
 pub(crate) const PERSON_STOP_FEATURE: &str = "personStop";
 
-/// Local request-form session/cancel only. The caller must check this
-/// feature on its connection. Older daemons ignore the condition.
-pub(crate) const TEXT_FEATURE: &str = "cancelTextAtRevision";
-pub(crate) const TEXT_CONDITION: &str = "/_meta/acpmux/ifTextAtRevision";
-
-fn changed_text() -> RpcError {
-    RpcError::new(
-        super::stop_if_idle::NOT_IDLE_CODE,
-        "the turn changed or has work in flight: not interrupted",
-    )
-}
+#[path = "cancel_text.rs"]
+mod text;
+pub(crate) use text::{TEXT_CONDITION, TEXT_FEATURE};
 
 /// How long a cancelled turn waits for its agent's answer before acpmux ends it.
 const CANCEL_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -678,103 +670,6 @@ impl Hub {
         replacement: Option<&str>,
     ) -> Result<(), RpcError> {
         self.cancel_matching(session, replacement, None).await
-    }
-
-    /// A cooperative yield for an observed text turn, never a general Stop.
-    /// No delayed escalation, permission denial or following a carried
-    /// successor. A retry has to present the new revision and pass again.
-    pub(crate) async fn interrupt_text(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        revision: u64,
-    ) -> Result<(), RpcError> {
-        let _adoption = session.spawn_lock.try_lock().map_err(|_| changed_text())?;
-        let child =
-            session.child.try_lock().ok().and_then(|slot| slot.clone()).ok_or_else(changed_text)?;
-        // A generation can outlive a broken host connection. Pin the
-        // link while checking both the journal prefix and the reader.
-        let _link = child.try_hold_host_link().map_err(|_| changed_text())?;
-        let logged = child.logged_for_interrupt();
-        let ready = || child.can_interrupt();
-        if !ready()
-            || !matches!(
-                tokio::time::timeout(std::time::Duration::from_millis(500), async {
-                    child.is_alive().await
-                        && Self::drain_inbound(session).await
-                        && child.is_alive().await
-                        && child.prompt_pending().await
-                })
-                .await,
-                Ok(true)
-            )
-            || !ready()
-        {
-            return Err(changed_text());
-        }
-        let _input = session.input_handoff.try_lock().map_err(|_| changed_text())?;
-        let sid = session.meta().agent_session_id.ok_or_else(changed_text)?;
-        if child.translator.as_ref().is_some_and(|t| t.is_compacting())
-            || self.holds_work_below(session)
-            || session.has_pending_permissions()
-            || self.secrets.waiting_in(&session.id)
-        {
-            return Err(changed_text());
-        }
-        let target = {
-            use std::sync::atomic::Ordering::SeqCst;
-            // The tap sees a command before it acquires append_lock. A
-            // command behind the inbound barrier might not be in TurnInfo
-            // yet. Take all these locks without waiting or lock inversion.
-            let _append = session.append_lock.try_lock().ok_or_else(changed_text)?;
-            let slot = session.child.try_lock().map_err(|_| changed_text())?;
-            let active = session.turn.try_lock().map_err(|_| changed_text())?;
-            let turn = active.as_ref().ok_or_else(changed_text)?;
-            let tools = session.open_tools.try_lock().map_err(|_| changed_text())?;
-            let subagents = session.subagents.try_lock().map_err(|_| changed_text())?;
-            let unwritten = session.unwritten_prompt.try_lock().map_err(|_| changed_text())?;
-            let live = session.unclosed_tools.try_lock().map_err(|_| changed_text())?;
-            if slot.as_ref().is_none_or(|c| !Arc::ptr_eq(c, &child))
-                || !turn.accepted
-                || turn.turn_seq == 0
-                || turn.turn_seq > revision
-                // Only after the writer installed tool tracking for this prompt.
-                || !session.stalled_counted.try_lock().is_ok_and(|seen|seen.as_ref()==Some(&turn.turn_id))
-                || unwritten.as_ref().is_some_and(|(id, _)| *id == turn.turn_id)
-                || !session
-                    .stopping
-                    .try_lock()
-                    .is_ok_and(|stop| stop.as_deref() != Some(&turn.turn_id))
-                || !session.queue.try_lock().is_ok_and(|q| q.is_empty())
-                || !session.work_below_since.try_lock().is_ok_and(|since| *since == 0)
-                || !tools.is_empty()
-                // Also covers tools tapped between folding the adoption
-                // checkpoint and installing the recovered TurnInfo.
-                || live.values().any(|before| *before >= turn.turn_seq)
-                || subagents.running_count() != 0
-                || turn.doing.tool_in_flight()
-                || session.agent_requests.load(SeqCst) > 0
-                || session.asks_in_flight.load(SeqCst) > 0
-                || session.compacting.load(SeqCst)
-                || session.seq.load(SeqCst) != revision
-                || !session.meta.at_revision(revision)
-                || !ready()
-            {
-                return Err(changed_text());
-            }
-            turn.turn_id.clone()
-        };
-        // Unlike Stop, yielding must never advance the session's cancel
-        // epoch. A newer concurrent steer still belongs to its sender.
-        if !child
-            .interrupt_text(sid, target, logged, std::time::Duration::from_millis(500))
-            .await
-            .map_err(|e| RpcError::internal(e.to_string()))?
-        {
-            return Err(changed_text());
-        }
-        // The ordered outbound tap records the cause before even an
-        // immediate response. There is no state to mutate after the ack.
-        Ok(())
     }
 
     async fn cancel_matching(

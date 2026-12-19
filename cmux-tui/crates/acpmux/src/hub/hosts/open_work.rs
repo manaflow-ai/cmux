@@ -1,0 +1,121 @@
+//! Open work carried across host adoption and durable checkpoints.
+
+use super::*;
+
+/// What the session log says about the work in flight under one host
+/// incarnation when the previous controller stopped.
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(in crate::hub) struct OpenWork {
+    /// `turn_started` without `turn_result`: (seq, turnId, promptId, prompt,
+    /// client, control; a Web steer's `turn_control` raises it).
+    pub(super) turn: Option<(u64, String, String, String, String, Control)>,
+    /// Whether the open turn was started by the Cloud mobile relay.
+    pub(super) cloud_mobile_turn: bool,
+    /// That turn's line on the summary (`turn_started` `promptLine`, `prompt_line.rs`); `None`
+    /// for an older record.
+    pub(super) turn_line: Option<String>,
+    pub(super) turn_trigger: bool,
+    /// That turn went through the trust gate (`turn_started` `trustGate`; an older record's is
+    /// gated, the stricter): a continuation of it goes through it too (`auto_resume.rs`).
+    pub(super) turn_trust_gate: bool,
+    /// That turn was carried on from the turn before (`turn_started` `carried`,
+    /// `carried_turn.rs`): its prompt is the hub's own, and a steer is never it.
+    pub(super) turn_carried: bool,
+    /// The person's own prompt started this turn (`turn_started` `persons`).
+    pub(super) turn_persons: bool,
+    /// The last turn ended naming the turn it carried into (`turn_result` `carriedTo`, and when),
+    /// which never logged its start: the restart came in between.
+    pub(super) carry_next: Option<(String, Value, u64)>,
+    /// A Web steer raised the turn the open one carried into, before the open one's end was
+    /// logged (`turn_control` for another turn): that turn is a Web turn (`carried_turn.rs`).
+    pub(super) next_raised: bool,
+    /// When that turn started, Unix ms.
+    pub(super) turn_at: u64,
+    /// The activity and deadline class to restore in `watch_stalled_turn`.
+    pub(super) turn_activity: TurnActivity,
+    /// That turn's tool calls with no end logged (`stalled_turn.rs`).
+    pub(super) open_tools: std::collections::HashSet<String>,
+    /// A conditional interrupt written by the host for this open turn.
+    #[serde(default)]
+    pub(super) yielded: bool,
+    /// The `session/prompt` request id written to this host for that turn,
+    /// and its answer when it is already logged.
+    pub(super) prompt_request: Option<Value>,
+    pub(super) prompt_response: Option<Value>,
+    /// The steers written into that turn (`_meta.steer`), by request id with
+    /// their logged answer. A Claude Code steer is answered `steered` at once
+    /// and the turn runs on; a codex-acp turn answers only its last prompt,
+    /// so a steer's answer can be the one that ends the turn
+    /// (`steer_end.rs`). Never the turn's own prompt (`prompt_request`).
+    pub(super) steers: Vec<(Value, Option<Value>)>,
+    /// Of those, the hub's prompt id of each (`_meta.promptId`), by request id
+    /// (`Value::to_string`): one its agent answers `STEER_NO_TURN` goes back to the queue
+    /// (`unread_steer.rs`).
+    pub(super) steer_prompts: HashMap<String, String>,
+    /// Extension replies acknowledge an injection and can never end the turn.
+    #[serde(default, alias = "codex_steers")]
+    pub(super) extension_steers: std::collections::HashSet<String>,
+    /// An extension can refuse delivery after its original turn has closed.
+    /// Retain its wire id, prompt id and authoritative refusal until the
+    /// fallback is queued (or the sender withdraws it).
+    #[serde(default, alias = "late_codex")]
+    pub(super) late_extensions: std::collections::BTreeMap<String, (Value, String, Option<Value>)>,
+    /// Agent requests to this host with no logged answer: (id, method,
+    /// params, hostSeq).
+    pub(super) requests: Vec<(Value, String, Option<Value>, Option<u64>)>,
+    /// `permission_request` records by agent request id: (permissionId,
+    /// request, logged decision when there is one).
+    pub(in crate::hub) permissions: HashMap<String, (String, Value, Option<Value>)>,
+    /// When each of those was first asked, and under which turn, by permissionId: the review
+    /// index takes them before the ask is reissued, so a restored ask keeps its age and turn.
+    pub(in crate::hub) asked_at: HashMap<String, (u64, Option<String>)>,
+    /// Of those, the agent request ids whose logged decision an ancestor session gave
+    /// (`answeredBy.session`, `subsession_answer.rs`).
+    pub(super) ancestor_answers: std::collections::HashSet<String>,
+    /// Of those asked (`permissions`), the agent request ids the agent withdrew, before or after
+    /// their logged decision: under MDM's off a withdrawn ancestor's answer is never asked again
+    /// (review 130 of #23322).
+    pub(super) withdrawn_asks: std::collections::HashSet<String>,
+    /// Agent request ids withdrawn before their permission request was
+    /// recorded. These are scoped to the adopted host incarnation.
+    pub(in crate::hub) withdrawn: std::collections::HashSet<String>,
+    /// Permission records whose durable withdrawal has not yet been settled
+    /// with a `permission_decision` record.
+    pub(in crate::hub) cancelled_permissions: std::collections::HashSet<String>,
+    /// The receipts of the fenced lines its host took (`QUEUED_METHOD`, protocol 3) that have
+    /// no receipt logged (`WRITTEN_METHOD`): its harness may not have them yet.
+    pub(in crate::hub) unwritten: std::collections::BTreeSet<u64>,
+    /// `unwritten` proves nothing (fail closed): the log could not be read to its end, it has
+    /// no start of this incarnation, or one of those notes could not be read.
+    pub(in crate::hub) receipts_unproven: bool,
+    /// Largest `hostSeq` logged under this incarnation. Every entry kind is
+    /// logged in entry order before its ack, so this is the logged prefix.
+    pub(in crate::hub) last_host_seq: u64,
+    /// The remote floor's marks (`remote_floor.rs`): the turn it cancelled,
+    /// who started the last turn, and whether this harness process was given
+    /// a lasting grant ("allow always").
+    pub(super) floor_cancelled: Option<String>,
+    pub(super) last_control: Option<Control>,
+    /// The paired device that drove the last Web turn (`turn_started`/`turn_control`
+    /// `device`), and the open turn's: a restart keeps the owner's own phone on the floor.
+    pub(super) last_device: Option<String>,
+    pub(super) turn_device: Option<String>,
+    pub(super) harness_grant: bool,
+    /// A remote chain's Claude Code session whose current host has no
+    /// passed sandbox canary just before it started (`remote_sandbox.rs`).
+    pub(super) unsandboxed: bool,
+    /// What that turn does, from its logged updates under this incarnation: its tool calls in
+    /// flight, its latest tool and its plan step (`hub/activity.rs`).
+    pub(super) doing: crate::hub::activity::TurnActivity,
+    /// Whether the adopted host's main Claude turn was compacting when the
+    /// previous controller stopped. Recovered from its logged `compaction`
+    /// updates so Stop keeps the prompt-first path after a restart.
+    pub(super) compacting: bool,
+    /// The chat's process table as the adoption checkpoint keeps it (`journal.rs`
+    /// `keep_processes`): the adoption rebuilds the table from it (`recover_work`).
+    #[serde(skip)]
+    pub(in crate::hub) processes: Option<crate::hub::processes::SavedProcesses>,
+    /// The first record this fold read: past a resumed checkpoint's, or 0 for the whole log.
+    #[serde(skip)]
+    pub(in crate::hub) read_from: u64,
+}

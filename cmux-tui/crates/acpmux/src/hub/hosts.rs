@@ -21,6 +21,9 @@ mod permission_reask;
 mod pipeline;
 mod turn_answer;
 
+mod tool_gap;
+pub(super) use tool_gap::ToolGap;
+
 use turn_answer::{logged_response, response_result, steer_answer_ends_turn, turn_answer};
 
 /// How long adoption waits for the next replayed entry of one host to be logged before it recovers
@@ -42,123 +45,8 @@ fn replay_stalls() -> bool {
     }
 }
 
-/// What the session log says about the work in flight under one host
-/// incarnation when the previous controller stopped.
-#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
-pub(super) struct OpenWork {
-    /// `turn_started` without `turn_result`: (seq, turnId, promptId, prompt,
-    /// client, control; a Web steer's `turn_control` raises it).
-    turn: Option<(u64, String, String, String, String, Control)>,
-    /// Whether the open turn was started by the Cloud mobile relay.
-    cloud_mobile_turn: bool,
-    /// That turn's line on the summary (`turn_started` `promptLine`, `prompt_line.rs`); `None`
-    /// for an older record.
-    turn_line: Option<String>,
-    turn_trigger: bool,
-    /// That turn went through the trust gate (`turn_started` `trustGate`; an older record's is
-    /// gated, the stricter): a continuation of it goes through it too (`auto_resume.rs`).
-    turn_trust_gate: bool,
-    /// That turn was carried on from the turn before (`turn_started` `carried`,
-    /// `carried_turn.rs`): its prompt is the hub's own, and a steer is never it.
-    turn_carried: bool,
-    /// The person's own prompt started this turn (`turn_started` `persons`).
-    turn_persons: bool,
-    /// The last turn ended naming the turn it carried into (`turn_result` `carriedTo`, and when),
-    /// which never logged its start: the restart came in between.
-    carry_next: Option<(String, Value, u64)>,
-    /// A Web steer raised the turn the open one carried into, before the open one's end was
-    /// logged (`turn_control` for another turn): that turn is a Web turn (`carried_turn.rs`).
-    next_raised: bool,
-    /// When that turn started, Unix ms.
-    turn_at: u64,
-    /// The activity and deadline class to restore in `watch_stalled_turn`.
-    turn_activity: TurnActivity,
-    /// That turn's tool calls with no end logged (`stalled_turn.rs`).
-    open_tools: std::collections::HashSet<String>,
-    /// A conditional interrupt written by the host for this open turn.
-    #[serde(default)]
-    yielded: bool,
-    /// The `session/prompt` request id written to this host for that turn,
-    /// and its answer when it is already logged.
-    prompt_request: Option<Value>,
-    prompt_response: Option<Value>,
-    /// The steers written into that turn (`_meta.steer`), by request id with
-    /// their logged answer. A Claude Code steer is answered `steered` at once
-    /// and the turn runs on; a codex-acp turn answers only its last prompt,
-    /// so a steer's answer can be the one that ends the turn
-    /// (`steer_end.rs`). Never the turn's own prompt (`prompt_request`).
-    steers: Vec<(Value, Option<Value>)>,
-    /// Of those, the hub's prompt id of each (`_meta.promptId`), by request id
-    /// (`Value::to_string`): one its agent answers `STEER_NO_TURN` goes back to the queue
-    /// (`unread_steer.rs`).
-    steer_prompts: HashMap<String, String>,
-    /// Extension replies acknowledge an injection and can never end the turn.
-    #[serde(default, alias = "codex_steers")]
-    extension_steers: std::collections::HashSet<String>,
-    /// An extension can refuse delivery after its original turn has closed.
-    /// Retain its wire id, prompt id and authoritative refusal until the
-    /// fallback is queued (or the sender withdraws it).
-    #[serde(default, alias = "late_codex")]
-    late_extensions: std::collections::BTreeMap<String, (Value, String, Option<Value>)>,
-    /// Agent requests to this host with no logged answer: (id, method,
-    /// params, hostSeq).
-    requests: Vec<(Value, String, Option<Value>, Option<u64>)>,
-    /// `permission_request` records by agent request id: (permissionId,
-    /// request, logged decision when there is one).
-    pub(super) permissions: HashMap<String, (String, Value, Option<Value>)>,
-    /// When each of those was first asked, and under which turn, by permissionId: the review
-    /// index takes them before the ask is reissued, so a restored ask keeps its age and turn.
-    pub(super) asked_at: HashMap<String, (u64, Option<String>)>,
-    /// Of those, the agent request ids whose logged decision an ancestor session gave
-    /// (`answeredBy.session`, `subsession_answer.rs`).
-    ancestor_answers: std::collections::HashSet<String>,
-    /// Of those asked (`permissions`), the agent request ids the agent withdrew, before or after
-    /// their logged decision: under MDM's off a withdrawn ancestor's answer is never asked again
-    /// (review 130 of #23322).
-    withdrawn_asks: std::collections::HashSet<String>,
-    /// Agent request ids withdrawn before their permission request was
-    /// recorded. These are scoped to the adopted host incarnation.
-    pub(super) withdrawn: std::collections::HashSet<String>,
-    /// Permission records whose durable withdrawal has not yet been settled
-    /// with a `permission_decision` record.
-    pub(super) cancelled_permissions: std::collections::HashSet<String>,
-    /// The receipts of the fenced lines its host took (`QUEUED_METHOD`, protocol 3) that have
-    /// no receipt logged (`WRITTEN_METHOD`): its harness may not have them yet.
-    pub(super) unwritten: std::collections::BTreeSet<u64>,
-    /// `unwritten` proves nothing (fail closed): the log could not be read to its end, it has
-    /// no start of this incarnation, or one of those notes could not be read.
-    pub(super) receipts_unproven: bool,
-    /// Largest `hostSeq` logged under this incarnation. Every entry kind is
-    /// logged in entry order before its ack, so this is the logged prefix.
-    pub(super) last_host_seq: u64,
-    /// The remote floor's marks (`remote_floor.rs`): the turn it cancelled,
-    /// who started the last turn, and whether this harness process was given
-    /// a lasting grant ("allow always").
-    floor_cancelled: Option<String>,
-    last_control: Option<Control>,
-    /// The paired device that drove the last Web turn (`turn_started`/`turn_control`
-    /// `device`), and the open turn's: a restart keeps the owner's own phone on the floor.
-    last_device: Option<String>,
-    turn_device: Option<String>,
-    harness_grant: bool,
-    /// A remote chain's Claude Code session whose current host has no
-    /// passed sandbox canary just before it started (`remote_sandbox.rs`).
-    unsandboxed: bool,
-    /// What that turn does, from its logged updates under this incarnation: its tool calls in
-    /// flight, its latest tool and its plan step (`hub/activity.rs`).
-    doing: super::activity::TurnActivity,
-    /// Whether the adopted host's main Claude turn was compacting when the
-    /// previous controller stopped. Recovered from its logged `compaction`
-    /// updates so Stop keeps the prompt-first path after a restart.
-    compacting: bool,
-    /// The chat's process table as the adoption checkpoint keeps it (`journal.rs`
-    /// `keep_processes`): the adoption rebuilds the table from it (`recover_work`).
-    #[serde(skip)]
-    pub(super) processes: Option<super::processes::SavedProcesses>,
-    /// The first record this fold read: past a resumed checkpoint's, or 0 for the whole log.
-    #[serde(skip)]
-    pub(super) read_from: u64,
-}
+mod open_work;
+pub(super) use open_work::OpenWork;
 
 impl OpenWork {
     fn can_end_replayed_host(&self) -> bool {
@@ -822,6 +710,7 @@ impl Hub {
         // So is the turn its log has open: the replay's model work is that turn's, not one the
         // person did not start, until recovery below rebuilds it (`background_turn.rs`).
         let _adopted_turn = self.hold_adopted_turn(session, turn_open);
+        let _restoring = ToolGap::begin(session);
         let tap = self.session_tap(session);
         let caller_token = record.caller_token.clone();
         let attached = ChildAgent::attach_hosted(
@@ -1115,42 +1004,51 @@ impl Hub {
                     session
                         .awaiting_reply
                         .store(work.turn_persons && !work.turn_trigger, Ordering::SeqCst);
-                    *session.turn.lock().unwrap() = Some(TurnInfo {
-                        trigger: work.turn_trigger,
-                        started_at,
-                        client,
-                        masked_preview: super::auto_resume::shown_line(&line),
-                        prompt_preview: prompt,
-                        turn_id: turn_id.clone(),
-                        prompt_id: prompt_id.clone(),
-                        turn_seq,
-                        // Who prompted (`turn_started`); an older record without it is Web.
-                        control,
-                        doing: work.doing.clone(),
-                        // A restart keeps no provenance of the turn: its History line stays.
-                        notice: false,
-                        // As logged (`turn_started` `persons`); an older record's takes notices.
-                        persons: work.turn_persons,
-                        accepted: true,
-                        device: device.clone(),
-                    });
-                    work.restore_yield(session, &turn_id);
-                    if work.turn_trigger {
-                        self.restore_trigger_background(session, &turn_id);
+                    {
+                        // Serialize installation with the next tool tap. Once
+                        // released the ordinary trackers see every update.
+                        let mut gap =
+                            session.restoring_tools.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(gap) = gap.take() {
+                            gap.apply(&mut work);
+                        }
+                        *session.turn.lock().unwrap() = Some(TurnInfo {
+                            trigger: work.turn_trigger,
+                            started_at,
+                            client,
+                            masked_preview: super::auto_resume::shown_line(&line),
+                            prompt_preview: prompt,
+                            turn_id: turn_id.clone(),
+                            prompt_id: prompt_id.clone(),
+                            turn_seq,
+                            // Who prompted (`turn_started`); an older record without it is Web.
+                            control,
+                            doing: work.doing.clone(),
+                            // A restart keeps no provenance of the turn: its History line stays.
+                            notice: false,
+                            // As logged (`turn_started` `persons`); an older record's takes notices.
+                            persons: work.turn_persons,
+                            accepted: true,
+                            device: device.clone(),
+                        });
+                        work.restore_yield(session, &turn_id);
+                        if work.turn_trigger {
+                            self.restore_trigger_background(session, &turn_id);
+                        }
+                        // A Web turn in flight in an agent the sandbox did not start, or in a mode only
+                        // a machine's Full access allows, does not go on; nor a Local one of the phone
+                        // served as the app whose Full access ended (`carried_turn.rs`).
+                        self.recovered_floor(session, control, device.as_deref());
+                        *session.open_tools.lock().unwrap_or_else(|e| e.into_inner()) =
+                            work.open_tools.clone();
+                        self.watch_stalled_turn(
+                            session,
+                            Some(TurnActivity {
+                                at: work.turn_activity.at.max(started_at),
+                                ..work.turn_activity
+                            }),
+                        );
                     }
-                    // A Web turn in flight in an agent the sandbox did not start, or in a mode only
-                    // a machine's Full access allows, does not go on; nor a Local one of the phone
-                    // served as the app whose Full access ended (`carried_turn.rs`).
-                    self.recovered_floor(session, control, device.as_deref());
-                    *session.open_tools.lock().unwrap_or_else(|e| e.into_inner()) =
-                        work.open_tools.clone();
-                    self.watch_stalled_turn(
-                        session,
-                        Some(TurnActivity {
-                            at: work.turn_activity.at.max(started_at),
-                            ..work.turn_activity
-                        }),
-                    );
                     self.set_status(session, NotWaiting::Running);
                     // Its cap counts from its start, as logged (`turn_cap.rs`).
                     self.arm_turn_cap(session, &turn_id);

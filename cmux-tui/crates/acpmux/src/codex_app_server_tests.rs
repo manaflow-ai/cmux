@@ -353,6 +353,21 @@ fn running_translator() -> Arc<Translator> {
 
 #[cfg(unix)]
 #[test]
+fn a_text_interrupt_waits_for_commands_held_by_broker_login() {
+    let tr = running_translator();
+    assert!(tr.can_yield_text());
+    tr.auth.lock().unwrap().login_id = Some(json!("login"));
+    assert!(!tr.can_yield_text());
+    let command = json!({"id":"pending","method":"item/commandExecution/requestApproval","params":{"threadId":"thread","itemId":"item","command":"pwd"}});
+    assert!(tap_kind(&command).is_none());
+    assert!(tr.from_server(&command).is_empty());
+    assert!(!tr.auth.lock().unwrap().held.is_empty());
+    tr.auth.lock().unwrap().login_id = None;
+    assert!(!tr.can_yield_text());
+}
+
+#[cfg(unix)]
+#[test]
 fn pending_login_never_queues_cancellation() {
     let tr = running_translator();
     let file = AccessFile {

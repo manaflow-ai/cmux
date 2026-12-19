@@ -12,6 +12,7 @@ use tokio::net::UnixListener;
 use tokio::sync::mpsc;
 
 /// A host's own end once no daemon controls it ([`OrphanExit`]).
+mod input;
 mod orphan;
 use orphan::Orphan;
 
@@ -438,6 +439,8 @@ struct State {
     /// Unbounded: a harness that stops reading never blocks the loop; what
     /// waits here is bounded by the controller, which waits for answers.
     stdin_tx: mpsc::UnboundedSender<Stdin>,
+    /// Includes unfenced lines. A failed write leaves its count set.
+    writing: Arc<std::sync::atomic::AtomicUsize>,
     translator: Option<Arc<Translator>>,
     /// `codex app-server` bridged in process (`codex_app_server.rs`).
     codex: Option<Arc<crate::codex_app_server::Translator>>,
@@ -646,6 +649,8 @@ impl Started {
 
         // stdin writer: a full pipe never blocks the event loop.
         let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<Stdin>();
+        let writing = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let flushing = writing.clone();
         let written = events_tx.clone();
         // task-owner: ends with the queue (the host's state) or the harness's stdin.
         tokio::spawn(async move {
@@ -658,6 +663,7 @@ impl Started {
                         {
                             break;
                         }
+                        flushing.fetch_sub(1, std::sync::atomic::Ordering::Release);
                     }
                     // Every line queued before it is written.
                     Stdin::Receipt(receipt) => {
@@ -856,6 +862,7 @@ impl Started {
             pending_conns: Vec::new(),
             controller: None,
             stdin_tx,
+            writing,
             translator,
             codex,
             pgid,
@@ -1526,118 +1533,7 @@ impl State {
             )
             .to_value(),
         });
-        let _ = self.stdin_tx.send(Stdin::Line(crate::codex_app_server::line(&line)));
-    }
-
-    /// Logs a line's receipt (`WRITTEN_METHOD`) as an entry, which reaches this controller or
-    /// the next one exactly once.
-    fn receipt(&mut self, receipt: u64, written: bool) {
-        self.orphan.unwritten = self.orphan.unwritten.saturating_sub(1);
-        let note = serde_json::json!({"receipt": receipt, "written": written});
-        self.push(Entry::Tap {
-            dir: TapDir::Out,
-            msg: Message::notification(super::WRITTEN_METHOD, note).to_value(),
-        });
-    }
-
-    /// The translator's stdin replies worked out off the stdout reader ([`Event::ClaudeReplies`]).
-    async fn write_late_claude_replies(&mut self) {
-        let Some(tr) = self.translator.clone() else { return };
-        match contained(tr.take_stdin_replies()).await {
-            Ok(replies) => replies.into_iter().for_each(|l| self.write_claude_line(l)),
-            Err(why) => self.translator_panicked("Claude", &why),
-        }
-    }
-
-    fn write_claude_line(&mut self, line: Value) {
-        self.push(Entry::Tap {
-            dir: TapDir::Out,
-            msg: Message::notification("claude.stdin", line.clone()).to_value(),
-        });
-        let mut s = line.to_string();
-        s.push('\n');
-        let _ = self.stdin_tx.send(Stdin::Line(s));
-    }
-
-    // Only the controller's exact observed prefix is eligible. The
-    // outbound tap advances that prefix before another frame can run.
-    async fn interrupt_text(&mut self, check: TextInterrupt) -> bool {
-        if check.through != self.next_h {
-            return false;
-        }
-        let cancel = Message::notification(
-            crate::rpc::method::SESSION_CANCEL,
-            serde_json::json!({"sessionId": check.session_id}),
-        );
-        let mut tap = cancel.to_value();
-        let Some(params) = tap.get_mut("params").and_then(Value::as_object_mut) else {
-            return false;
-        };
-        params.insert("_meta".into(), serde_json::json!({"acpmux":{"yieldedTurn":check.turn_id}}));
-        if let Some(tr) = self.translator.clone() {
-            let Some(line) = tr.yield_text_step().await else { return false };
-            self.push(Entry::Tap { dir: TapDir::Out, msg: tap });
-            self.write_claude_line(line);
-        } else {
-            self.forward_line(cancel, tap).await;
-        }
-        true
-    }
-
-    async fn on_line(&mut self, msg: Value) {
-        let Ok(message) = Message::from_value(msg) else { return };
-        let tap = message.to_value();
-        self.forward_line(message, tap).await;
-    }
-
-    async fn forward_line(&mut self, message: Message, tap: Value) {
-        if let Message::Request { id, .. } = &message
-            && let Some(n) = id.as_i64()
-        {
-            self.max_out_id = self.max_out_id.max(n);
-        }
-        self.orphan.note_request(&message);
-        if let Some(cx) = self.codex.clone() {
-            self.push(Entry::Tap { dir: TapDir::Out, msg: crate::codex_app_server::redact(&tap) });
-            // Answers and updates the translator gives itself go out as if Codex sent them.
-            match contained_sync(|| cx.from_client(&message.to_value())) {
-                Ok(outs) => self.codex_out(outs),
-                Err(why) => {
-                    self.translator_panicked("Codex", &why);
-                    self.request_failed(&message);
-                }
-            }
-            return;
-        }
-        let Some(tr) = self.translator.clone() else {
-            self.push(Entry::Tap { dir: TapDir::Out, msg: tap });
-            let _ = self.stdin_tx.send(Stdin::Line(message.to_line()));
-            return;
-        };
-        self.push(Entry::Tap { dir: TapDir::Out, msg: tap });
-        let outbound = match contained(tr.outbound(&message)).await {
-            Ok(outbound) => outbound,
-            Err(why) => {
-                self.translator_panicked("Claude", &why);
-                return self.request_failed(&message);
-            }
-        };
-        match outbound {
-            Outbound::Lines(lines) => {
-                for l in lines {
-                    self.write_claude_line(l);
-                }
-            }
-            // An immediate local answer, as if Claude replied.
-            Outbound::Reply(reply) => self.push(Entry::In { msg: reply.to_value() }),
-            // Written first, so Claude Code reads them; then answered without it.
-            Outbound::LinesThenReply(lines, reply) => {
-                for l in lines {
-                    self.write_claude_line(l);
-                }
-                self.push(Entry::In { msg: reply.to_value() });
-            }
-        }
+        self.send_line(crate::codex_app_server::line(&line));
     }
 
     async fn on_frame(&mut self, id: u64, frame: Option<ControllerFrame>) {

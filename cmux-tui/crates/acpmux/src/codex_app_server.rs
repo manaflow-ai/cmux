@@ -271,6 +271,22 @@ impl Translator {
         self.outgoing(out)
     }
 
+    /// During broker sign-in even a new command may not have a host
+    /// entry yet. Only an explicit Stop bypasses that gate.
+    pub(crate) fn can_yield_text(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.auth.try_lock().is_ok_and(|auth| {
+                !auth.pending()
+                    && auth.failed.is_none()
+                    && auth.held.is_empty()
+                    && auth.held_client.is_empty()
+            })
+        }
+        #[cfg(not(unix))]
+        true
+    }
+
     fn translate_client(&self, msg: &Value) -> Vec<Out> {
         #[cfg(unix)]
         {

@@ -654,6 +654,7 @@ impl Translator {
     /// cancellation would also withdraw a steer already sent to Claude.
     pub(crate) async fn yield_text_step(&self) -> Option<Value> {
         if !self.in_turn.load(Ordering::SeqCst)
+            || self.prompt_echo.lock().await.is_some()
             || self.prompt_queued.load(Ordering::SeqCst)
             || self.holding().is_some()
             || self.cancelled.load(Ordering::SeqCst)

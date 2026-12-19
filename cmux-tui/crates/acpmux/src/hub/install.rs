@@ -456,6 +456,7 @@ impl Hub {
             alive_logged_at: 0.into(),
             stalled_recheck: AtomicU64::new(0),
             open_tools: StdMutex::new(Default::default()),
+            restoring_tools: StdMutex::new(None),
             unclosed_tools: StdMutex::new(Default::default()),
             loaded_replay: StdMutex::new(None),
             terminal_ran: AtomicBool::new(false),

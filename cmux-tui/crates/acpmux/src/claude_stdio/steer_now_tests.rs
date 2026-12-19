@@ -486,6 +486,7 @@ async fn yielding_a_text_step_preserves_unread_steers_in_both_orders() {
         let Outbound::Lines(first) = t.outbound(&prompt(1, "name a fruit", json!({}))).await else {
             panic!()
         };
+        assert!(t.yield_text_step().await.is_none(), "unread prompt");
         t.inbound(&echo(&first[0])).await;
         let correction = prompt(2, "reply PINEAPPLE", json!({"steer":true,"promptId":"p-2"}));
         if early {

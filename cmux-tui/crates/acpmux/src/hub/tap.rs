@@ -211,6 +211,9 @@ impl Hub {
                 && let Message::Notification { method, params: Some(p) } = msg
                 && method == crate::rpc::method::SESSION_UPDATE
             {
+                if let Some(h) = host_seq {
+                    super::hosts::ToolGap::observe(&tap_session, p, h);
+                }
                 tap_hub.note_tool_update(&tap_session, &p["update"]);
                 if !tap_session.loading.load(Ordering::SeqCst) {
                     tap_hub.note_verify(&tap_session, &p["update"]);

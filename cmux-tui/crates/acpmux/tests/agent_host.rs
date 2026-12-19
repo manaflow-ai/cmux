@@ -1311,3 +1311,24 @@ async fn a_text_interrupt_compares_the_hosts_latest_entry_even_when_the_reader_i
     wait_dead(lock).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn a_text_interrupt_cannot_wait_behind_unwritten_input_without_a_fence() {
+    let dir = scratch("yield-paused");
+    let record = link::spawn(&launcher(), &never_reader(&dir, "s-paused")).await.unwrap();
+    let lock = live_lock(&dir, &record);
+    let (link, _) = connected(&record, 0).await;
+    let mut logged = 0;
+    link.line(big_line()).await.unwrap();
+    read_until(&link, &mut logged, |e| matches!(e,Entry::Tap{msg,..} if msg["method"]=="note"))
+        .await;
+    let accepted = link
+        .interrupt_text("s-paused".into(), "paused".into(), logged, Duration::from_secs(3))
+        .await
+        .unwrap();
+    link.terminate(Duration::from_millis(500)).await.unwrap();
+    read_until(&link, &mut logged, |e| matches!(e, Entry::Exit { .. })).await;
+    wait_dead(lock).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!accepted, "the writer cannot flush a prior line");
+}
