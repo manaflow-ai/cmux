@@ -245,7 +245,7 @@ struct ChatNativeLayout: @unchecked Sendable {
     /// sides and bottom, capped at 480 pt with "Show all N lines".
     private static func codeLayout(language: String?, code: String, expanded: Bool, width: CGFloat, styles: NativeTextStyles,
                                    wrapCode: Bool) -> ChatNativeLayout {
-        let codeSize = styles.scaled(CmuxMobileChatPresentation.standard.codeFontSize)
+        let codeSize = styles.scaled(CmuxMobileChatPresentation.standard.codeFontSize, relativeTo: .body)
         let font = UIFont.monospacedSystemFont(ofSize: codeSize, weight: .regular)
         let lang = language?.lowercased() ?? ""
         let lineCount = code.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
