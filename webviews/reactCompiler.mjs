@@ -135,7 +135,32 @@ parentPort.on("message", ({ seq, code, id, sourceMaps }) => {
 });
 `;
 
-function createBabelWorkerPool(target) {
+const DEFAULT_BABEL_WORKER_IDLE_MS = 20_000;
+
+function makePoolClosedError() {
+  return Object.assign(new Error("Babel worker pool closed"), { poolClosed: true });
+}
+
+/**
+ * Cap worker count by detected CPU parallelism, `CMUX_CI_CPU_BUDGET` (cgroup/CI shard budget), and 6.
+ * @param {Record<string, string | undefined>} [env]
+ * @param {number} [parallelism]
+ */
+export function resolveMaxBabelWorkers(env = process.env, parallelism) {
+  const detected =
+    parallelism ?? (typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length);
+  const rawBudget = env?.CMUX_CI_CPU_BUDGET;
+  const budget =
+    typeof rawBudget === "string" && /^[1-9]\d*$/.test(rawBudget.trim()) ? Number.parseInt(rawBudget.trim(), 10) : null;
+  const effective = budget === null ? detected : Math.min(detected, budget);
+  return Math.max(1, Math.min(effective, 6));
+}
+
+/**
+ * @param {string} target
+ * @param {{ idleTimeoutMs?: number; maxWorkers?: number; onWorkerExit?: (code: number) => void }} [options]
+ */
+export function createBabelWorkerPool(target, options = {}) {
   const req = createRequire(import.meta.url);
   let babelPath;
   let compilerPath;
@@ -145,23 +170,53 @@ function createBabelWorkerPool(target) {
   } catch {
     return null;
   }
-  const parallelism = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
-  const maxWorkers = Math.max(1, Math.min(parallelism, 6));
+  const maxWorkers = options.maxWorkers ?? resolveMaxBabelWorkers();
   if (maxWorkers <= 1) return null;
+  const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_BABEL_WORKER_IDLE_MS;
+  const onWorkerExit = options.onWorkerExit;
 
-  /** @type {Array<{ worker: Worker, busy: boolean, task: null | { resolve: Function, reject: Function } }>} */
+  /** @type {Array<{ worker: Worker, busy: boolean, task: null | { resolve: Function, reject: Function }, idleTimer: ReturnType<typeof setTimeout> | null }>} */
   const slots = [];
   /** @type {Array<{ code: string, id: string, sourceMaps: boolean, resolve: Function, reject: Function }>} */
   const queue = [];
   let seq = 0;
   let closed = false;
 
+  const clearIdleTimer = (slot) => {
+    if (slot.idleTimer !== null) {
+      clearTimeout(slot.idleTimer);
+      slot.idleTimer = null;
+    }
+  };
+
+  const scheduleIdleTimer = (slot) => {
+    clearIdleTimer(slot);
+    if (closed || slot.busy || idleTimeoutMs <= 0) return;
+    const timer = setTimeout(() => {
+      slot.idleTimer = null;
+      if (closed || slot.busy) return;
+      const index = slots.indexOf(slot);
+      if (index !== -1) slots.splice(index, 1);
+      slot.worker.terminate().catch(() => {});
+    }, idleTimeoutMs);
+    timer.unref?.();
+    slot.idleTimer = timer;
+  };
+
   const dispatch = (slot) => {
+    clearIdleTimer(slot);
+    if (closed) {
+      slot.busy = false;
+      slot.task = null;
+      slot.worker.unref();
+      return;
+    }
     const next = queue.shift();
     if (!next) {
       slot.busy = false;
       slot.task = null;
       slot.worker.unref();
+      scheduleIdleTimer(slot);
       return;
     }
     slot.busy = true;
@@ -175,7 +230,7 @@ function createBabelWorkerPool(target) {
       eval: true,
       workerData: { babelPath, compilerPath, target },
     });
-    const slot = { worker, busy: false, task: null };
+    const slot = { worker, busy: false, task: null, idleTimer: null };
     worker.on("message", (msg) => {
       const task = slot.task;
       slot.task = null;
@@ -186,13 +241,27 @@ function createBabelWorkerPool(target) {
       if (!closed) dispatch(slot);
     });
     worker.on("error", (err) => {
+      clearIdleTimer(slot);
       const task = slot.task;
       slot.task = null;
       slot.busy = false;
       const index = slots.indexOf(slot);
       if (index !== -1) slots.splice(index, 1);
       if (task) task.reject(err);
-      drain();
+      if (!closed) drain();
+    });
+    worker.on("exit", (code) => {
+      clearIdleTimer(slot);
+      const task = slot.task;
+      slot.task = null;
+      slot.busy = false;
+      const index = slots.indexOf(slot);
+      if (index !== -1) slots.splice(index, 1);
+      if (task) {
+        task.reject(closed ? makePoolClosedError() : new Error(`Babel worker exited unexpectedly (${code})`));
+      }
+      onWorkerExit?.(code);
+      if (!closed) drain();
     });
     worker.unref();
     slots.push(slot);
@@ -200,6 +269,7 @@ function createBabelWorkerPool(target) {
   };
 
   const drain = () => {
+    if (closed) return;
     while (queue.length > 0) {
       const idle = slots.find((slot) => !slot.busy);
       if (idle) {
@@ -214,14 +284,28 @@ function createBabelWorkerPool(target) {
 
   return {
     transform(code, id, sourceMaps) {
+      if (closed) return Promise.reject(makePoolClosedError());
       return new Promise((resolve, reject) => {
         queue.push({ code, id, sourceMaps, resolve, reject });
         drain();
       });
     },
+    activeWorkers() {
+      return slots.length;
+    },
     close() {
+      if (closed) return;
       closed = true;
+      const err = makePoolClosedError();
+      for (const entry of queue.splice(0)) {
+        entry.reject(err);
+      }
       for (const slot of slots.splice(0)) {
+        clearIdleTimer(slot);
+        const task = slot.task;
+        slot.task = null;
+        slot.busy = false;
+        if (task) task.reject(err);
         slot.worker.terminate().catch(() => {});
       }
     },
@@ -261,6 +345,7 @@ function enhanceBabelPlugin(plugin, dir) {
 
   let isBuild = false;
   let wantSourceMap = true;
+  let disposed = false;
   /** @type {ReturnType<typeof createBabelWorkerPool>} */
   let pool = null;
 
@@ -268,10 +353,18 @@ function enhanceBabelPlugin(plugin, dir) {
   plugin.configResolved = function (config) {
     isBuild = config.command === "build";
     wantSourceMap = isBuild ? Boolean(config.build?.sourcemap) : true;
+    disposed = false;
     return origConfigResolved?.call(this, config);
   };
 
+  const origBuildStart = plugin.buildStart;
+  plugin.buildStart = function (...args) {
+    disposed = false;
+    return origBuildStart?.apply(this, args);
+  };
+
   const closePool = () => {
+    disposed = true;
     pool?.close();
     pool = null;
   };
@@ -281,6 +374,7 @@ function enhanceBabelPlugin(plugin, dir) {
     server.httpServer?.once("close", closePool);
     const origClose = server.close.bind(server);
     server.close = async () => {
+      closePool();
       try {
         return await origClose();
       } finally {
@@ -336,12 +430,19 @@ function enhanceBabelPlugin(plugin, dir) {
       } catch {}
     }
 
+    if (disposed) {
+      throw makePoolClosedError();
+    }
+
     let result;
     pool ??= createBabelWorkerPool(REACT_COMPILER_TARGET);
     if (pool) {
       try {
         result = await pool.transform(code, id, wantSourceMap);
       } catch (err) {
+        if (disposed || (err && typeof err === "object" && "poolClosed" in err && err.poolClosed)) {
+          throw err;
+        }
         if (err && typeof err === "object" && "message" in err && ("loc" in err || "code" in err)) {
           this.error({
             message: `[BabelError] ${String(err.message)}`,
