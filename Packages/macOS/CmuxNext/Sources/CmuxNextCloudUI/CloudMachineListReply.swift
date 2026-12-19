@@ -1,5 +1,6 @@
 public import CmuxNextActions
 public import CmuxNextCloud
+public import CmuxNextDaemonService
 import Foundation
 
 /// The stable action result shape shared by `cmux cloud list-machines` and VM shortcuts.
