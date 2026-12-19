@@ -1230,6 +1230,7 @@ class FastGatesAndGuardsSparseCheckouts(unittest.TestCase):
                 "/webviews/",
                 "/schemas/",
                 "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
+                "/Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json",
                 "/Packages/Shared/",
                 "/release-notes/",
                 "/web/bun.lock",

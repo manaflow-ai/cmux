@@ -2305,6 +2305,7 @@ jobs:
             /Packages/Shared/
             /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json
             /first-party-apps/
             /design/icons/neko-candidates/
             /Native/OptChat/optchat-chief/inspector/
