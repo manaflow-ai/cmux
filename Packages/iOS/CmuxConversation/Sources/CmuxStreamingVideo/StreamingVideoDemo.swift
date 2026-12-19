@@ -55,6 +55,25 @@ public struct StreamingVideoDemo {
             guard count > 0 else { return Data() }
             try await Task.sleep(for: StreamingVideoDemo.roundTrip)
             try await DemoLink.shared.pass(count)
+            return try part(offset, count)
+        }
+
+        /// As the Mac's `file-preview` sends a range: one round trip, then each 64 KiB as it crosses.
+        public func read(offset: Int64, length: Int, receive: @Sendable (Data) async throws -> Void) async throws {
+            let count = Int(min(Int64(length), byteCount - offset))
+            guard count > 0 else { return }
+            try await Task.sleep(for: StreamingVideoDemo.roundTrip)
+            var at = offset
+            let end = offset + Int64(count)
+            while at < end {
+                let piece = Int(min(64 * 1024, end - at))
+                try await DemoLink.shared.pass(piece)
+                try await receive(try part(at, piece))
+                at += Int64(piece)
+            }
+        }
+
+        private func part(_ offset: Int64, _ count: Int) throws -> Data {
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
             try handle.seek(toOffset: UInt64(offset))

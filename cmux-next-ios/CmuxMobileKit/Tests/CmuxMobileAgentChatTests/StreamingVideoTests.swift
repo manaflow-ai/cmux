@@ -60,6 +60,29 @@ final class MemorySource: StreamingVideoSource, @unchecked Sendable {
     }
 }
 
+/// A source that sends a range as it reads it: the first 64 KiB at once, the rest after 5 s.
+final class SlowTailSource: StreamingVideoSource, @unchecked Sendable {
+    let bytes: Data
+    let cacheKey = UUID().uuidString
+    let contentType = "public.mpeg-4"
+    init(count: Int) { bytes = Data((0..<count).map { UInt8(truncatingIfNeeded: $0 &* 13 &+ 1) }) }
+    var byteCount: Int64 { Int64(bytes.count) }
+
+    func read(offset: Int64, length: Int) async throws -> Data {
+        let end = min(byteCount, offset + Int64(length))
+        return bytes.subdata(in: Int(offset)..<Int(end))
+    }
+
+    func read(offset: Int64, length: Int, receive: @Sendable (Data) async throws -> Void) async throws {
+        let end = min(byteCount, offset + Int64(length))
+        let first = min(end, offset + 64 * 1024)
+        try await receive(bytes.subdata(in: Int(offset)..<Int(first)))
+        guard first < end else { return }
+        try await Task.sleep(for: .seconds(5))
+        try await receive(bytes.subdata(in: Int(first)..<Int(end)))
+    }
+}
+
 private func tempDirectory() -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("streaming-video-tests-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -124,10 +147,11 @@ private func tempDirectory() -> URL {
         await cache.discard()
     }
 
-    /// Each read from the Mac is a round trip; one chunk at a time capped a stream at a chunk per
-    /// round trip (about 1 Mbit/s over the relay on Aziz's iPhone, 2026-12-17). The read ahead keeps
-    /// several in flight, so playing through eight chunks costs about two round trips, not eight.
-    @Test func theReadAheadKeepsSeveralReadsInFlight() async throws {
+    /// Each request to the Mac is a round trip; one chunk at a time capped a stream at a chunk per
+    /// round trip (about 1 Mbit/s over the relay on Aziz's iPhone, 2026-12-17). A stream now reads
+    /// ahead in long ordered runs, the next one out while the last is half played, so playing
+    /// through eight chunks costs a few round trips, not eight.
+    @Test func playingOnReadsAheadInFewRoundTrips() async throws {
         let source = MemorySource(count: 16 * 64 * 1024)
         source.delay = .milliseconds(200)
         let cache = StreamingVideoCache(source: source, chunkBytes: 64 * 1024, directory: tempDirectory(),
@@ -139,32 +163,44 @@ private func tempDirectory() -> URL {
             #expect(bytes == source.bytes.subdata(in: Int(offset)..<Int(offset) + 64 * 1024))
             offset += 64 * 1024
         }
-        #expect(source.maxInFlight == 5)
-        #expect(ContinuousClock.now - started < .milliseconds(1000))
-        // Every chunk was read once.
-        #expect(Set(source.reads.map(\.lowerBound)).count == source.reads.count)
+        #expect(ContinuousClock.now - started < .milliseconds(1200))
+        #expect(source.reads.count <= 6)
+        // No byte was read twice.
+        let total = source.reads.reduce(0) { $0 + ($1.upperBound - $1.lowerBound) }
+        #expect(ByteRanges(source.reads).byteCount == total)
         await cache.discard()
     }
 
-    /// A miss (a seek, or the movie's index at the file's end before the first frame) leaves the read
-    /// ahead: those reads are cancelled, so the chunk the player waits on has the link to itself.
+    /// A miss (a seek) leaves the read ahead of the old place: its run is cancelled, so the bytes
+    /// the player waits on have the link to themselves.
     @Test func aSeekCancelsTheOldReadAhead() async throws {
         let chunk = 64 * 1024
         let source = MemorySource(count: 64 * chunk)
-        // The chunks past the second are slow: they are still coming when the person seeks.
         let cache = StreamingVideoCache(source: source, chunkBytes: chunk, directory: tempDirectory(),
                                         readAheadBytes: Int64(4 * chunk))
-        // The head, then the player's next read: the read ahead past it starts (chunks 2 to 5).
-        _ = try await cache.data(offset: 0, length: 10)
-        source.delayAt = { offset in offset > Int64(chunk) && offset < Int64(32 * chunk) ? .seconds(30) : .zero }
-        _ = try await cache.data(offset: Int64(chunk), length: 10)
+        // The start (chunks 0 to 3) comes at once; the read ahead past it is slow, and still coming
+        // when the person seeks.
+        source.delayAt = { offset in offset >= Int64(4 * chunk) && offset < Int64(32 * chunk) ? .seconds(30) : .zero }
+        _ = try await cache.data(offset: Int64(3 * chunk), length: 10)
         let started = ContinuousClock.now
         let far = try await cache.data(offset: Int64(40 * chunk), length: 10)
         #expect(far == source.bytes.subdata(in: 40 * chunk..<40 * chunk + 10))
         #expect(ContinuousClock.now - started < .seconds(2))
-        // The old place's read ahead (chunks 2 to 5) was dropped.
-        for _ in 0..<50 where source.cancelled < 4 { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(source.cancelled == 4)
+        for _ in 0..<50 where source.cancelled < 1 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(source.cancelled >= 1)
+        await cache.discard()
+    }
+
+    /// An ordered read hands its bytes over as they land: the player's first part is answered
+    /// before the read's last byte comes.
+    @Test func aLongReadAnswersItsFirstBytesFirst() async throws {
+        let source = SlowTailSource(count: 4 * 64 * 1024)
+        let cache = StreamingVideoCache(source: source, chunkBytes: 64 * 1024, directory: tempDirectory(),
+                                        readAheadBytes: 4 * 64 * 1024)
+        let started = ContinuousClock.now
+        let first = try await cache.data(offset: 0, length: 1000)
+        #expect(first == source.bytes.prefix(1000))
+        #expect(ContinuousClock.now - started < .seconds(2))
         await cache.discard()
     }
 
@@ -196,24 +232,31 @@ private func tempDirectory() -> URL {
         #expect(StreamingVideoCache.indexOffset(after: Data([1, 2, 3]), fileSize: 100) == nil)
     }
 
-    /// The first frame needs the head and the index. With the index at the end (a Mac's screen
-    /// recording), the player found it missing only after the head, and then waited behind the read
-    /// ahead (2.5 s to the first frame on a 16 Mbit/s link, 1.4 s before the read ahead). The head
-    /// now names the index's chunk, which is fetched at once, and the read ahead waits for it.
-    @Test func theHeadFetchesTheIndexBeforeAnyReadAhead() async throws {
+    /// The first frame needs the head and the index. A new stream reads its end beside its start
+    /// (where a recording written as it went keeps its index), so the index is held before the
+    /// player asks for it.
+    @Test func aNewStreamReadsItsEndBesideItsStart() async throws {
         let source = MemorySource(bytes: Self.movieWithIndexAtTheEnd())
         let cache = StreamingVideoCache(source: source, chunkBytes: 64 * 1024, directory: tempDirectory(),
                                         readAheadBytes: 4 * 64 * 1024)
-        _ = try await cache.data(offset: 0, length: 64 * 1024)
-        // The index's chunk (851,968 to 917,504) is read beside the head, unasked.
-        for _ in 0..<50 where await !cache.heldRanges.contains(851_968..<917_504) {
+        _ = try await cache.data(offset: 0, length: 10)
+        for _ in 0..<50 where await !cache.heldRanges.contains(900_000..<1_000_000) {
             try await Task.sleep(for: .milliseconds(20))
         }
-        #expect(source.reads == [0..<65_536, 851_968..<917_504])
-        // Then the player's next read, and the read ahead past it.
-        _ = try await cache.data(offset: 65_536, length: 10)
-        for _ in 0..<50 where source.reads.count < 7 { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(source.reads.count == 7)
+        #expect(await cache.heldRanges.contains(900_000..<1_000_000))
+        await cache.discard()
+    }
+
+    /// An index the end's read does not reach (a long movie): the head names it, and it is read at once.
+    @Test func theHeadNamesAnIndexTheEndDoesNotReach() async throws {
+        let source = MemorySource(bytes: Self.movieWithIndexAtTheEnd(size: 1_000_000, mediaEnd: 500_000))
+        let cache = StreamingVideoCache(source: source, chunkBytes: 64 * 1024, directory: tempDirectory(),
+                                        readAheadBytes: 4 * 64 * 1024)
+        _ = try await cache.data(offset: 0, length: 10)
+        for _ in 0..<50 where await !cache.heldRanges.contains(500_000..<500_008) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(await cache.heldRanges.contains(500_000..<500_008))
         await cache.discard()
     }
 

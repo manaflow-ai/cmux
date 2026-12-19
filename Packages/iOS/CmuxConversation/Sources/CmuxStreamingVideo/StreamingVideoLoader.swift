@@ -52,7 +52,8 @@ final class StreamingVideoLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
                 while offset < end {
                     try Task.checkCancellation()
                     // To the next chunk boundary: each piece is answered as soon as its chunk lands.
-                    let boundary = (offset / Int64(cache.chunkBytes) + 1) * Int64(cache.chunkBytes)
+                    let piece = Int64(StreamingVideoPolicy.answerBytes)
+                    let boundary = (offset / piece + 1) * piece
                     let length = Int(min(end, boundary) - offset)
                     let bytes = try await cache.data(offset: offset, length: length)
                     guard !bytes.isEmpty else { throw StreamingVideoError.malformed }

@@ -17,6 +17,34 @@ public protocol StreamingVideoSource: Sendable {
     /// ``StreamingVideoError/changed`` when the file is no longer the one this source was opened
     /// on, and any other error for a read that may work again (a link that dropped).
     func read(offset: Int64, length: Int) async throws -> Data
+    /// The bytes from `offset` to `offset + length` (cut at the file's end), handed to `receive`
+    /// in order as they come, so a long read plays from its first bytes. The default reads in
+    /// pieces of ``StreamingVideoPolicy/pieceBytes`` with the next piece's request already out
+    /// (one round trip per piece hidden behind the piece before); a source whose transport sends a
+    /// range as it reads it (`file-preview`) hands over each part as it lands.
+    func read(offset: Int64, length: Int, receive: @Sendable (Data) async throws -> Void) async throws
+}
+
+extension StreamingVideoSource {
+    public func read(offset: Int64, length: Int, receive: @Sendable (Data) async throws -> Void) async throws {
+        let end = min(byteCount, offset + Int64(length))
+        guard offset < end else { return }
+        let piece = Int64(StreamingVideoPolicy.pieceBytes)
+        var at = offset
+        var data = try await read(offset: at, length: Int(min(piece, end - at)))
+        while true {
+            guard !data.isEmpty else { throw StreamingVideoError.malformed }
+            let next = at + Int64(data.count)
+            guard next < end else {
+                try await receive(data)
+                return
+            }
+            async let following = read(offset: next, length: Int(min(piece, end - next)))
+            try await receive(data)
+            data = try await following
+            at = next
+        }
+    }
 }
 
 public enum StreamingVideoError: Error, Sendable, Equatable {
@@ -74,14 +102,17 @@ public struct StreamingVideoPolicy {
     /// How long a read waits for its source to come back (a link that dropped and reconnects)
     /// before the player is told the video failed: the file preview's idle limit.
     public static let retryWindow: Duration = .seconds(20)
-    /// How far past the bytes the player asks for a stream fetches at the same time. 6 MiB is about
-    /// six seconds of an 8 Mbit/s phone recording: enough reads in flight to fill a relayed link
-    /// whose round trip is a few hundred milliseconds, and little to throw away after a seek.
+    /// How far one ordered read of a stream reaches past the byte that started it, and so how far
+    /// ahead of the player the next starts (half of it). 6 MiB is about six seconds of an 8 Mbit/s
+    /// phone recording: the next read's round trip hides behind 3 MiB still coming, and little
+    /// is thrown away after a seek.
     public static var readAheadBytes: Int64 {
         #if DEBUG
         // The streaming runs compare with and without it (`cmux-mobile-video-read-ahead-bytes`, 0: none).
-        if let set = UserDefaults.standard.object(forKey: "cmux-mobile-video-read-ahead-bytes") as? NSNumber {
-            return max(0, set.int64Value)
+        // A launch argument arrives as a string, a stored default as a number: read both.
+        if let set = UserDefaults.standard.object(forKey: "cmux-mobile-video-read-ahead-bytes"),
+           let bytes = Int64("\(set)") {
+            return max(0, bytes)
         }
         #endif
         return 6 << 20
@@ -91,13 +122,22 @@ public struct StreamingVideoPolicy {
     public static var fastStart: Bool {
         #if DEBUG
         // The streaming runs compare both (`cmux-mobile-video-fast-start`, 0: wait as before).
-        if let set = UserDefaults.standard.object(forKey: "cmux-mobile-video-fast-start") as? NSNumber {
-            return set.boolValue
+        if let set = UserDefaults.standard.object(forKey: "cmux-mobile-video-fast-start") {
+            return !["0", "false", "NO"].contains("\(set)")
         }
         #endif
         return true
     }
 
+    /// How much the player is answered at a time as a run's bytes land (256 KiB: about a third of
+    /// a second of an 8 Mbit/s recording, so its buffered bar moves smoothly).
+    public static let answerBytes = 256 * 1024
     /// The most reads one stream has in flight at once.
-    public static let maximumParallelReads = 6
+    public static let maximumParallelReads = 4
+    /// What one request of a source that answers whole requests asks for (``StreamingVideoSource``'s
+    /// default ordered read).
+    public static let pieceBytes = 512 * 1024
+    /// What a new stream reads from its end beside its start: where a recording written as it went
+    /// keeps its index (`moov`), which the first frame needs. At most 1 MiB, an eighth of the file.
+    public static func tailBytes(of byteCount: Int64) -> Int64 { min(1 << 20, byteCount / 8) }
 }

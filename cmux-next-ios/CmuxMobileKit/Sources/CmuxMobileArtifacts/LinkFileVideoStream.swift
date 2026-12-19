@@ -20,6 +20,14 @@ struct LinkFileVideoStreamSource: StreamingVideoSource {
     var cacheKey: String { "file-preview:\(macName):\(path):\(byteCount):\(modified):\(tag ?? "")" }
 
     func read(offset: Int64, length: Int) async throws -> Data {
+        let collected = Collected()
+        try await read(offset: offset, length: length) { collected.append($0) }
+        return collected.data
+    }
+
+    /// The Mac sends a range as it reads it: each part goes to `receive` as it lands (at least
+    /// 64 KiB at a time, the rest at the end), so a long read plays from its first bytes.
+    func read(offset: Int64, length: Int, receive: @Sendable (Data) async throws -> Void) async throws {
         guard let link = await link() else {
             throw StreamingVideoError.unavailable("Connect to \(macName) to keep playing \((path as NSString).lastPathComponent).")
         }
@@ -33,25 +41,40 @@ struct LinkFileVideoStreamSource: StreamingVideoSource {
                 throw StreamingVideoError.changed
             }
             let expected = Int(min(Int64(length), byteCount - offset))
-            var data = Data()
-            data.reserveCapacity(expected)
+            var sent = 0
+            var pending = Data()
             while let chunk = try await LinkFileArtifactSource.receive(channel, within: LinkFileArtifactSource.idleTimeout, macName: macName) {
                 try Task.checkCancellation()
-                data.append(chunk)
-                guard data.count <= expected else { throw StreamingVideoError.malformed }
+                pending.append(chunk)
+                guard sent + pending.count <= expected else { throw StreamingVideoError.malformed }
+                if pending.count >= 64 * 1024 {
+                    sent += pending.count
+                    try await receive(pending)
+                    pending = Data()
+                }
             }
             if let closed = channel.closedBy, !closed.code.isEmpty, closed.code != "eof" {
                 throw StreamingVideoError.unavailable(LinkFileArtifactSource.unavailable(closed, path: path, macName: macName).localizedDescription)
             }
-            guard data.count == expected else { throw StreamingVideoError.unavailable("\(macName) stopped sending this video.") }
-            return data
+            if !pending.isEmpty {
+                sent += pending.count
+                try await receive(pending)
+            }
+            guard sent == expected else { throw StreamingVideoError.unavailable("\(macName) stopped sending this video.") }
         } catch {
             await channel.close(code: "cancelled", reason: "stream read ended")
             throw error
         }
     }
 
-    /// Whether a read's header is the stream's file, answered from `offset`.
+    /// Bytes gathered from an ordered read.
+    private final class Collected: @unchecked Sendable {
+        private let lock = NSLock()
+        private var bytes = Data()
+        func append(_ data: Data) { lock.withLock { bytes.append(data) } }
+        var data: Data { lock.withLock { bytes } }
+    }
+
     static func continues(_ header: LinkFileArtifactSource.PreviewHeader, byteCount: Int64, modified: Int64,
                           tag: String?, offset: Int64) -> Bool {
         header.size == byteCount && (header.offset ?? 0) == offset && header.modified == modified
