@@ -143,6 +143,8 @@ test_helper() {
     || fail "$name single-arch failed" "$(cat "$work/single.out")"
   grep -qx "aarch64-apple-darwin $work/target" "$cargo_log" \
     || fail "$name single-arch changed CARGO_TARGET_DIR" "$(cat "$cargo_log")"
+  grep -Eq '^sha256=[0-9a-f]{64}$' "$out_bin.ref" \
+    || fail "$name single-arch .ref missing 64-hex sha256" "$(cat "$out_bin.ref" 2>&1 || true)"
 
   # 2. Cached rerun preserves inode even when $out_bin is read-only.
   local ino1
@@ -187,6 +189,8 @@ test_helper() {
     "$bin_name" "$work/target" "$bin_name" "$work/target")"
   [[ "$(cat "$uni_bin")" == "$want_uni" ]] \
     || fail "$name universal output mismatch (order/content)" "$(cat "$uni_bin")"
+  grep -Eq '^sha256=[0-9a-f]{64}$' "$uni_bin.ref" \
+    || fail "$name universal .ref missing 64-hex sha256" "$(cat "$uni_bin.ref" 2>&1 || true)"
 
   # 5. A failing target in a parallel universal build fails and publishes no cache entry.
   local fail_cache="$work/fail-cache"

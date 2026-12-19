@@ -138,7 +138,7 @@ deliver() {
     # Preserve unchanged regular executables (inode/signature); remove symlinks
     # or stale Mach-O binaries before copying so cp never follows a link or
     # overwrites a signed executable in place.
-    if ! { [[ -x "$output" && ! -L "$output" ]] && cmp -s "$cache_bin" "$output"; }; then
+    if ! { [[ -f "$output" && -x "$output" && ! -L "$output" ]] && cmp -s "$cache_bin" "$output"; }; then
       rm -f "$output"
       cp -f "$cache_bin" "$output"
       chmod 755 "$output"

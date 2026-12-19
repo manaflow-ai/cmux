@@ -112,7 +112,7 @@ cache_bin="$cache_dir/cmux-screen-sharing"
 copy_output() {
   [[ -n "$output" && "$output" != "$cache_bin" ]] || return 0
   mkdir -p "$(dirname "$output")"
-  if ! { [[ -x "$output" && ! -L "$output" ]] && cmp -s "$cache_bin" "$output"; }; then
+  if ! { [[ -f "$output" && -x "$output" && ! -L "$output" ]] && cmp -s "$cache_bin" "$output"; }; then
     rm -f "$output"
     cp -f "$cache_bin" "$output"
     chmod 755 "$output"
@@ -195,7 +195,9 @@ rm -f "$staged"
 if [[ ${#slices[@]} -eq 1 ]]; then cp "${slices[0]}" "$staged"; else lipo -create "${slices[@]}" -output "$staged"; fi
 chmod 755 "$staged"
 mv -f "$staged" "$cache_bin"
+bin_sha="$(sha256 < "$cache_bin" | awk '{print $1}')"
+[[ -n "$bin_sha" ]] || { echo "error: failed to compute sha256 for $cache_bin" >&2; exit 1; }
 printf '%s\n' "key=$source_key" "commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || true)" "archs=$archs" \
-  "sha256=$(sha256 < "$cache_bin" | awk '{print $1}')" > "$cache_bin.ref"
+  "sha256=$bin_sha" > "$cache_bin.ref"
 copy_output
 if [[ "$print_path" -eq 1 ]]; then printf '%s\n' "$cache_bin"; else echo "Screen Sharing helper built at $cache_bin"; fi

@@ -70,7 +70,8 @@ for input in "${inputs[@]}"; do
 done
 key_material+="$(git -C "$repo_root" diff HEAD -- "${inputs[@]}" 2>/dev/null || true)"
 key_material+="$(git -C "$repo_root" ls-files --others --exclude-standard -- "${inputs[@]}" 2>/dev/null || true)"
-source_key="$(printf '%s' "$key_material" | shasum -a 256 | cut -c1-16)"
+if command -v shasum >/dev/null 2>&1; then sha256() { shasum -a 256; }; else sha256() { sha256sum; }; fi
+source_key="$(printf '%s' "$key_material" | sha256 | cut -c1-16)"
 
 normalize_archs() {
   local raw="${CMUX_NEXT_MOBILE_HOST_ARCHS:-${ARCHS:-}}"
@@ -97,7 +98,7 @@ cache_bin="$cache_dir/cmux-mobile-host"
 copy_output() {
   [[ -n "$output" && "$output" != "$cache_bin" ]] || return 0
   mkdir -p "$(dirname "$output")"
-  if ! { [[ -x "$output" && ! -L "$output" ]] && cmp -s "$cache_bin" "$output"; }; then
+  if ! { [[ -f "$output" && -x "$output" && ! -L "$output" ]] && cmp -s "$cache_bin" "$output"; }; then
     rm -f "$output"
     cp -f "$cache_bin" "$output"
     chmod 755 "$output"
@@ -179,7 +180,9 @@ rm -f "$staged"
 if [[ ${#slices[@]} -eq 1 ]]; then cp "${slices[0]}" "$staged"; else lipo -create "${slices[@]}" -output "$staged"; fi
 chmod 755 "$staged"
 mv -f "$staged" "$cache_bin"
+bin_sha="$(sha256 < "$cache_bin" | awk '{print $1}')"
+[[ -n "$bin_sha" ]] || { echo "error: failed to compute sha256 for $cache_bin" >&2; exit 1; }
 printf '%s\n' "key=$source_key" "commit=$(git -C "$repo_root" rev-parse HEAD 2>/dev/null || true)" "archs=$archs" \
-  "sha256=$(sha256 < "$cache_bin" | awk '{print $1}')" > "$cache_bin.ref"
+  "sha256=$bin_sha" > "$cache_bin.ref"
 copy_output
 if [[ "$print_path" -eq 1 ]]; then printf '%s\n' "$cache_bin"; else echo "cmux-mobile-host built at $cache_bin"; fi
