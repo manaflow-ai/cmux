@@ -17,7 +17,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # Default stays strict: no helper and no URL is an error, and the message
 # names the opt-in so a contributor is not left at a dead end.
-unset CMUX_DEV_BACKEND_URL CMUX_DEV_BACKEND_MODE
+unset CMUX_DEV_BACKEND_URL CMUX_DEV_BACKEND_MODE CMUX_DEV_BACKEND_TAILSCALE_HOST
 if out="$(cmux_resolve_tagged_backend probe "$CHECKOUT" "$LOCAL_ORIGIN" 2>&1)"; then
   fail "default mode resolved '$out' without the shared backend helper"
 fi
@@ -32,7 +32,7 @@ out="$(CMUX_DEV_BACKEND_MODE=local cmux_resolve_tagged_backend probe "$CHECKOUT"
 echo "PASS: CMUX_DEV_BACKEND_MODE=local resolves the local dev origin"
 
 # Local mode must not quietly accept a shared URL, and an unknown mode is an error.
-if CMUX_DEV_BACKEND_MODE=local CMUX_DEV_BACKEND_URL="https://cmux-dev-backend-1.tail137216.ts.net:3800/" \
+if CMUX_DEV_BACKEND_MODE=local CMUX_DEV_BACKEND_URL="https://dev-backend.example.ts.net:3800/" \
     cmux_resolve_tagged_backend probe "$CHECKOUT" "$LOCAL_ORIGIN" >/dev/null 2>&1; then
   fail "local mode accepted CMUX_DEV_BACKEND_URL"
 fi
@@ -41,10 +41,44 @@ if CMUX_DEV_BACKEND_MODE=bogus cmux_resolve_tagged_backend probe "$CHECKOUT" "$L
 fi
 echo "PASS: local mode rejects a shared URL, and unknown modes are rejected"
 
+# A helper cannot establish trust for its own hostname. Unregistered hosts
+# require explicit configuration even when the helper is available.
+cat > "$CHECKOUT/scripts/dev-backend.sh" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  start) exit 0 ;;
+  url) printf '%s\n' 'https://helper-backend.example.ts.net:3800' ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$CHECKOUT/scripts/dev-backend.sh"
+if out="$(cmux_resolve_tagged_backend probe "$CHECKOUT" "$LOCAL_ORIGIN" 2>&1)"; then
+  fail "helper URL established trust without CMUX_DEV_BACKEND_TAILSCALE_HOST: $out"
+fi
+[[ "$out" == *"CMUX_DEV_BACKEND_TAILSCALE_HOST"* ]] \
+  || fail "missing trusted host error was unclear: $out"
+echo "PASS: unregistered helper output is rejected without a trusted host"
+
+# Exercise the URL-only hosted workflow with a synthetic host in place of the registered pin.
+(
+  sed 's/8873fcf4aa75a346334ac3892033ca0551272e422fff4a59561b54da461a05c2/4f16cf301ae2bbd9acebd1ec4441444d9f1bf7c7c2b8f91026e8ed96381a6dba/' \
+    "$ROOT_DIR/scripts/lib/dev-backend-origin.sh" > "$CHECKOUT/hosted.sh"
+  # shellcheck source=/dev/null
+  source "$CHECKOUT/hosted.sh"
+  export CMUX_DEV_BACKEND_URL=https://dev-backend.example.ts.net:3800
+  out="$(cmux_resolve_tagged_backend probe "$CHECKOUT" "$LOCAL_ORIGIN")" || fail "registered host rejected"
+  [[ "$out" == "$CMUX_DEV_BACKEND_URL/" ]] || fail "unexpected hosted origin: $out"
+  if CMUX_DEV_BACKEND_TAILSCALE_HOST=other.example.ts.net \
+      cmux_resolve_tagged_backend probe "$CHECKOUT" "$LOCAL_ORIGIN" >/dev/null 2>&1; then
+    fail "the default pin overrode an explicitly configured host"
+  fi
+)
+echo "PASS: URL-only hosted builds require the registered host and respect explicit configuration"
+
 # The shared path is unchanged: a valid tailnet URL still resolves.
-out="$(CMUX_DEV_BACKEND_URL="https://cmux-dev-backend-1.tail137216.ts.net:3800" \
+out="$(CMUX_DEV_BACKEND_TAILSCALE_HOST=dev-backend.example.ts.net CMUX_DEV_BACKEND_URL="https://dev-backend.example.ts.net:3800" \
   cmux_resolve_tagged_backend probe "$CHECKOUT" "$LOCAL_ORIGIN")" || fail "shared URL no longer resolves"
-[[ "$out" == "https://cmux-dev-backend-1.tail137216.ts.net:3800/" ]] || fail "shared URL resolved to '$out'"
+[[ "$out" == "https://dev-backend.example.ts.net:3800/" ]] || fail "shared URL resolved to '$out'"
 echo "PASS: the shared backend path is unchanged"
 
 # The caller contract in reload.sh. The resolver tests above would still pass if

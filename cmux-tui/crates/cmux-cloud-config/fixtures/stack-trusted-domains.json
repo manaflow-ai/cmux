@@ -17,7 +17,7 @@
   },
   "probes": [
     { "project": "development", "origin": "https://cmux-staging.vercel.app", "accepted": false },
-    { "project": "development", "origin": "https://cmux-dev-backend-1.tail137216.ts.net:4123", "accepted": false },
+    { "project": "development", "origin": "https://dev-backend.example.ts.net:4123", "accepted": false },
     { "project": "development", "origin": "https://cmux.com", "accepted": false },
     { "project": "development", "origin": "http://127.0.0.1:53111", "accepted": true },
     { "project": "development", "origin": "http://localhost:3777", "accepted": true },

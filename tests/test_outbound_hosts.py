@@ -257,8 +257,8 @@ class Matcher(unittest.TestCase):
                          {"ssh.github.com", "hf.co"})
         self.assertEqual(self.hosts('export const TOP_SITES = ["twitch.tv", "bbc.co.uk"];', "webviews/src/a.ts"),
                          {"twitch.tv", "bbc.co.uk"})
-        self.assertEqual(self.hosts('let u = "http://cmux-lawrences-mac-mini.tail137216.ts.net:31415"'),
-                         {"cmux-lawrences-mac-mini.tail137216.ts.net"})
+        self.assertEqual(self.hosts('let u = "http://team-mini.example.ts.net:31415"'),
+                         {"team-mini.example.ts.net"})
 
     def test_hosts_built_from_parts_are_found(self):
         self.assertEqual(self.hosts("site = `https://${site}.atlassian.net`;", "webviews/src/a.ts"), {"*.atlassian.net"})

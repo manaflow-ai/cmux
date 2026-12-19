@@ -53,14 +53,6 @@ pub mod harness {
     /// acpmux's kind for its own Claude Code adapter.
     pub const CLAUDE_STDIO: &str = "claude-stdio";
 
-    /// The team subrouter's addresses (a `claude` profile with one of them as
-    /// `ANTHROPIC_BASE_URL` is the subrouter route too).
-    pub const TEAM_SUBROUTER_URLS: [&str; 3] = [
-        "http://cmux-lawrences-mac-mini:31415",
-        "http://cmux-lawrences-mac-mini.tail137216.ts.net:31415",
-        "http://100.89.225.106:31415",
-    ];
-
     /// An admitted harness: the profile a session asks for and what acpmux
     /// says it runs.
     #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]

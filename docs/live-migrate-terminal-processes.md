@@ -98,7 +98,7 @@ and Terminal.app have no such API.
   close and hangs up its jobs. This works in a lab only. It is not a product
   route.
 
-### 6. Linux (cmux-dev-backend-1, kernel 7.0, ptrace_scope=1): works
+### 6. Linux (dev-backend, kernel 7.0, ptrace_scope=1): works
 
 reptyr was built from source in `~/lm` and given `cap_sys_ptrace` on that one
 binary. Nothing else on the system changed.

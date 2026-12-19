@@ -21,6 +21,7 @@ cmux-egress = { path = "../cmux-egress", default-features = false, features = ["
 cmux-build-space.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 reqwest = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 url.workspace = true

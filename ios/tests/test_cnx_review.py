@@ -30,6 +30,7 @@ SIM = ROOT / 'scripts/ci/cmux-next-ios-sim.sh'
 PHONE = '00008140-001E3C840E8B001C'
 TAG = 'cnx-test-v1'
 SHA = 'a' * 40
+TEST_TAILNET_SUFFIX = '.example.ts.net'
 
 
 # macOS's own bash (3.2) where it exists: review.sh runs under it, and 3.2 aborts on an empty
@@ -39,8 +40,10 @@ BASH = '/bin/bash' if os.path.exists('/bin/bash') else 'bash'
 
 def bash(script, env=None, timeout=60):
     # Its own process group, so a timeout ends the script and every child it started (a fake recorder too).
+    environment = dict(os.environ, CMUX_TEAM_TAILNET_SUFFIX=TEST_TAILNET_SUFFIX)
+    environment.update(env or {})
     with subprocess.Popen([BASH, '-c', script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                          env=dict(os.environ, **(env or {})), start_new_session=True) as p:
+                          env=environment, start_new_session=True) as p:
         try:
             out, err = p.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -363,15 +366,17 @@ if phone_launch_and_check {PHONE} client-1 {session} "{focus_mac}"; then echo "P
         r, _, _ = self.launch('restored', {'paired_macs': []})
         self.assertIn('FAIL: restored launch: not on the tagged Mac yet (the phone has picked no Mac so far)', r.stdout)
 
-    STACK = 'https://cmux-dev-backend-1.tail137216.ts.net:3850'
+    STACK = 'https://dev-backend.example.ts.net:3850'
 
     def test_the_first_launch_names_the_tags_backend_and_the_relaunch_must_keep_it(self):
         r, _, env = self.launch('auto_login', {**self.linked, 'cloud_backend': self.STACK}, backend=self.STACK)
         self.assertIn('PASS: signed in (auto_login)', r.stdout, r.stderr)
         self.assertEqual(env['DEVICECTL_CHILD_CMUX_NEXT_CLOUD_BACKEND'], self.STACK)
+        self.assertEqual(env['DEVICECTL_CHILD_CMUX_TEAM_TAILNET_SUFFIX'], TEST_TAILNET_SUFFIX)
         r, _, env = self.launch('restored', {**self.linked, 'cloud_backend': self.STACK}, backend=self.STACK)
         self.assertIn('PASS: signed in (restored)', r.stdout, r.stderr)
         self.assertNotIn('DEVICECTL_CHILD_CMUX_NEXT_CLOUD_BACKEND', env, 'the relaunch carries nothing; the app kept it')
+        self.assertEqual(env['DEVICECTL_CHILD_CMUX_TEAM_TAILNET_SUFFIX'], TEST_TAILNET_SUFFIX)
 
     def test_an_app_on_another_backend_fails(self):
         r, _, _ = self.launch('restored', {**self.linked, 'cloud_backend': 'https://cloud-api-staging.cmux.dev'},
@@ -381,7 +386,7 @@ if phone_launch_and_check {PHONE} client-1 {session} "{focus_mac}"; then echo "P
         r, _, _ = self.launch('restored', {**self.linked, 'cloud_backend': ''}, backend=self.STACK)
         self.assertIn('FAIL: restored launch: the receipt names no cloud_backend', r.stdout)
 
-    STACK_MOBILE = 'https://cmux-dev-backend-1.tail137216.ts.net:3851'
+    STACK_MOBILE = 'https://dev-backend.example.ts.net:3851'
 
     def test_a_tag_stack_launch_must_use_the_stacks_own_mobile_worker(self):
         # The tag's Mac registers with the stack's mobile Worker: a phone on the shared one never finds it.
@@ -441,6 +446,7 @@ if phone_launch_and_check {PHONE} client-1 {session} "{focus_mac}"; then echo "P
         r, argv, env = self.launch('relay-only', turn)
         self.assertIn('PASS: signed in (restored), paired and linked with cmux DEV cnx over WireGuard, via TURN', r.stdout, r.stderr)
         self.assertEqual(env['DEVICECTL_CHILD_CMUX_MOBILE_DEV_RELAY_ONLY'], '1')
+        self.assertEqual(env['DEVICECTL_CHILD_CMUX_TEAM_TAILNET_SUFFIX'], TEST_TAILNET_SUFFIX)
         for key in ('DEVICECTL_CHILD_CMUX_MOBILE_STACK_EMAIL', 'DEVICECTL_CHILD_CMUX_MOBILE_STACK_PASSWORD',
                     'DEVICECTL_CHILD_CMUX_MOBILE_PAIR_URL', 'DEVICECTL_CHILD_CMUX_NEXT_CLOUD_BACKEND'):
             self.assertNotIn(key, env, 'the relay-only relaunch is the person\'s cold launch plus the relay switch')
@@ -481,7 +487,7 @@ def load_review_mac():
 
 class BackendTests(unittest.TestCase):
     """--backend: the allowlist, the Mac's backend.json, the report and retry, and the Mac's own answer."""
-    STACK = 'https://cmux-dev-backend-1.tail137216.ts.net:3850'
+    STACK = 'https://dev-backend.example.ts.net:3850'
 
     def test_only_the_shared_dev_deployment_and_tailnet_origins_are_allowed(self):
         m = load_review_mac()
@@ -489,21 +495,40 @@ class BackendTests(unittest.TestCase):
                             (m.DEVELOPMENT_API + '/', m.DEVELOPMENT_API),
                             ('preview-7', 'https://cmux-api-preview-7.debussy.workers.dev'),
                             (self.STACK + '/', self.STACK),
-                            ('https://cmux-dev-backend-1.tail137216.ts.net', 'https://cmux-dev-backend-1.tail137216.ts.net'),
+                            ('https://dev-backend.example.ts.net', 'https://dev-backend.example.ts.net'),
                             ('https://API.s7.wdev.cmux.dev/', 'https://api.s7.wdev.cmux.dev')]:
-            self.assertEqual(m.backend_origin(value), want, value)
+            self.assertEqual(m.backend_origin(value, TEST_TAILNET_SUFFIX), want, value)
         for value in ['https://attacker.example', 'https://cloud-api.cmux.dev', 'prod', 'staging',
-                      'http://cmux-dev-backend-1.tail137216.ts.net:3850', 'https://ts.net', 'https://tail137216.ts.net',
-                      'https://cmux-dev-backend-1.tail137216.ts.net.attacker.example', self.STACK + '/v1',
-                      self.STACK + '?x=1', 'https://user@cmux-dev-backend-1.tail137216.ts.net', 'https://a_b.tail.ts.net',
+                      'http://dev-backend.example.ts.net:3850', 'https://ts.net', 'https://example.ts.net',
+                      'https://dev-backend.example.ts.net.attacker.example', self.STACK + '/v1',
+                      self.STACK + '?x=1', 'https://user@dev-backend.example.ts.net', 'https://a_b.tail.ts.net',
                       'https://100.70.231.80', 'preview-0', 'http://localhost:8787', '',
                       'https://mobile.s7.wdev.cmux.dev', 'https://api.s7.wdev.cmux.dev:8443', 'http://api.s7.wdev.cmux.dev',
                       'https://api.s7777.wdev.cmux.dev', 'https://api.s7.wdev.cmux.dev.attacker.example', 'https://wdev.cmux.dev',
                       # another tailnet's machine (a Funnel name is public), or a name under ours that is no machine
-                      'https://cmux-dev-backend-1.tail9999.ts.net:3850', 'https://evil.ts.net', 'https://a.b.tail137216.ts.net',
+                      'https://dev-backend.tail9999.ts.net:3850', 'https://evil.ts.net', 'https://a.b.example.ts.net',
                       'https://api.s7.other.cmux.dev', 'https://cmux.dev']:
             with self.assertRaises(ValueError, msg=value):
-                m.backend_origin(value)
+                m.backend_origin(value, TEST_TAILNET_SUFFIX)
+
+        for suffix in [None, '', 'example.ts.net', '.example.ts.net.']:
+            with self.assertRaises(ValueError, msg=suffix):
+                m.backend_origin(self.STACK, suffix)
+
+    def test_phone_keeps_the_validated_suffix_for_home_screen_launches(self):
+        with tempfile.TemporaryDirectory() as app:
+            path = Path(app) / 'Info.plist'
+            path.write_bytes(plistlib.dumps({'CFBundleIdentifier': 'dev.test'}))
+            command = ['python3', '-I', str(MAC_PY), 'phone-backend', app]
+            for suffix in ('', '.example.ts.net.', 'example.ts.net'):
+                result = subprocess.run(command, env=dict(os.environ, CMUX_TEAM_TAILNET_SUFFIX=suffix),
+                                        capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn('CMUXTeamTailnetSuffix', plistlib.loads(path.read_bytes()))
+            subprocess.run(command, env=dict(os.environ, CMUX_TEAM_TAILNET_SUFFIX=TEST_TAILNET_SUFFIX), check=True)
+            self.assertEqual(plistlib.loads(path.read_bytes()), {
+                'CFBundleIdentifier': 'dev.test', 'CMUXTeamTailnetSuffix': TEST_TAILNET_SUFFIX,
+            })
 
     def test_backend_json_is_written_privately_replaced_and_removed(self):
         m = load_review_mac()
@@ -547,7 +572,7 @@ class BackendTests(unittest.TestCase):
         self.assertIn(f'URL={self.STACK}\n', r.stdout, r.stderr)
         self.assertIn(f'--backend {self.STACK}/', r.stdout)
         public = self.resolve('tag-stack', '#!/bin/sh\ncase "$*" in *--public*--service*) echo https://mobile.s7.wdev.cmux.dev ;; '
-                              '*--public*) echo https://api.s7.wdev.cmux.dev ;; *--service*) echo https://cmux-dev-backend-1.tail137216.ts.net:3851 ;; '
+                              '*--public*) echo https://api.s7.wdev.cmux.dev ;; *--service*) echo https://dev-backend.example.ts.net:3851 ;; '
                               f'*) echo {self.STACK} ;; esac\n')
         self.assertIn(f'URL={self.STACK}\n', public.stdout, public.stderr)
         self.assertIn("the phone: https://api.s7.wdev.cmux.dev (its public origin)", public.stdout)
@@ -589,25 +614,25 @@ class BackendTests(unittest.TestCase):
 
     def test_the_default_brings_the_tags_stack_up_and_points_both_apps_at_it(self):
         body = ('case "$*" in up*) echo "== up in 31 s" ;; *--public*--service*) echo https://mobile.s7.wdev.cmux.dev ;; '
-                '*--public*) echo https://api.s7.wdev.cmux.dev ;; *--service*) echo https://cmux-dev-backend-1.tail137216.ts.net:3851 ;; '
+                '*--public*) echo https://api.s7.wdev.cmux.dev ;; *--service*) echo https://dev-backend.example.ts.net:3851 ;; '
                 f'*) echo {self.STACK} ;; esac\n')
         r, calls = self.default(body)
         self.assertEqual(calls.splitlines()[0], f'up --tag {TAG}', calls)
         self.assertIn(f'URL={self.STACK}\n', r.stdout, r.stderr)  # the Mac: the tailnet origin
         self.assertIn('PHONE=https://api.s7.wdev.cmux.dev\n', r.stdout)  # the phone: the public one
         self.assertIn('LAUNCH=https://api.s7.wdev.cmux.dev\n', r.stdout)
-        self.assertIn('MOBILE=https://cmux-dev-backend-1.tail137216.ts.net:3851\n', r.stdout)
+        self.assertIn('MOBILE=https://dev-backend.example.ts.net:3851\n', r.stdout)
         self.assertIn("this tag's stack: API, mobile Worker and device hub, default)", r.stdout)
 
     def test_a_stack_that_does_not_come_up_falls_back_to_the_shared_workers_and_says_why(self):
-        r, calls = self.default('case "$*" in up*) echo "cloud-dev-stack: ssh: connect to host cmux-dev-backend-1: timed out" >&2; exit 1 ;; '
+        r, calls = self.default('case "$*" in up*) echo "cloud-dev-stack: ssh: connect to host dev-backend: timed out" >&2; exit 1 ;; '
                                 f'*) echo {self.STACK} ;; esac\n')
         self.assertEqual(r.returncode, 0, r.stderr)  # the hand-off still finishes
         self.assertEqual(calls.splitlines(), [f'up --tag {TAG}'], 'no url read after a failed up')
         self.assertIn('URL=\n', r.stdout)
         self.assertIn('LAUNCH=default\n', r.stdout)  # the phone's kept override is cleared
         self.assertIn('REPORT=shared dev Workers (FALLBACK: this tag\'s stack did not come up: cloud-dev-stack: ssh: connect to host '
-                      'cmux-dev-backend-1: timed out', r.stdout)
+                      'dev-backend: timed out', r.stdout)
         # An up that passed but names an origin outside the allowlist falls back too.
         r, _ = self.default('case "$*" in up*) exit 0 ;; *) echo https://attacker.example ;; esac\n')
         self.assertIn('URL=\n', r.stdout, r.stderr)
@@ -1454,6 +1479,8 @@ class PhoneReviewFocusTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / 'device/CmuxMobileApp.app').mkdir(parents=True)
+            info = root / 'device/CmuxMobileApp.app/Info.plist'
+            info.write_bytes(plistlib.dumps({}))
             (root / 'bin').mkdir()
             xcrun = root / 'bin/xcrun'
             xcrun.write_text('#!/bin/sh\nexit 0\n')
@@ -1461,15 +1488,20 @@ class PhoneReviewFocusTests(unittest.TestCase):
             script = f"""
 set -euo pipefail
 source "{REVIEW}"
+BACKEND_URL=https://dev-backend.example.ts.net:3850
 BUNDLE_ID=dev.cmux.mobile.{TAG} STATE="{root}" TAG_STATE="{root}" MAC_SOCKET=/nonexistent SLUG={TAG} SHA={SHA} MAC_DEVICE_ID=mac-tagged
 REPO_ROOT="{root}"; mkdir -p "$REPO_ROOT/scripts"; printf '#!/bin/sh\\nexit 0\\n' > "$REPO_ROOT/scripts/ios-device-process.sh"; chmod +x "$REPO_ROOT/scripts/ios-device-process.sh"
 mac_py() {{ echo "MAC_PY $1" >> "{root}/calls"; command /usr/bin/python3 -I "{MAC_PY}" "$@"; }}
+ditto() {{ cp -R "$1" "$2"; }}
 sign_app() {{ echo '{{}}'; }}
 phone_launch_and_check() {{ echo "LAUNCH $3 ${{4:-}}" >> "{root}/calls"; [[ {1 if launch_ok else 0} -eq 1 ]] || {{ PHONE_REASON=x; return 1; }}; PHONE_VERDICT=ok; }}
 mac_sees_phone() {{ return 0; }}
 if phone_review {PHONE} iPhone; then echo PASS; else echo "FAIL $PHONE_REASON"; fi
 """
             r = bash(script, {'PATH': f"{root / 'bin'}:{os.environ['PATH']}"})
+            copy = root / f'phone-{PHONE}/CmuxMobileApp.app/Info.plist'
+            self.assertEqual(plistlib.loads(copy.read_bytes())['CMUXTeamTailnetSuffix'], TEST_TAILNET_SUFFIX)
+            self.assertEqual(plistlib.loads(info.read_bytes()), {})
             calls = (root / 'calls').read_text() if (root / 'calls').exists() else ''
             return r, calls
 
@@ -1968,6 +2000,7 @@ source "{REVIEW}"
 PHONE_MODE={mode} BUNDLE_ID=dev.cmux.mobile.{TAG} SHA={SHA} SLUG={TAG} STATE="{root}" TAG_STATE="{root}"
 REPO_ROOT="{root}" MAC_SOCKET=/x MAC_DEVICE_ID=mac-tagged CNX_REVIEW_RECEIPT_TIMEOUT=2 CNX_REVIEW_ALLOW_TIMEOUT=2 MAC_BUILD_SPACE="{mac_space}"
 PERSONAL_EMAIL=me@example.com PERSONAL_PASSWORD=pw-secret PERSONAL_ACCOUNT=me@example.com
+ditto() {{ cp -R "$1" "$2"; }}
 sign_app() {{ echo '{{}}'; }}
 mac_py() {{
   case "$1" in

@@ -54,7 +54,7 @@ env:
   # once (ios-e2e secrets CMUX_E2E_TLS_CERT/KEY); no node carries the name,
   # and each runner maps it in /etc/hosts to this run's backend
   # (docs/ci/ios-e2e.md#tls).
-  CMUX_E2E_BACKEND_NAME: cmux-e2e-backend.tail137216.ts.net
+  CMUX_E2E_BACKEND_NAME: ${{ vars.CMUX_E2E_BACKEND_NAME }}
   # Released by the macOS job over Tailscale SSH (no GitHub API polling).
   CMUX_E2E_BACKEND_DONE_FILE: /tmp/e2e-backend-done-${{ github.run_id }}-${{ github.run_attempt }}
   # iroh-relay release the backend serves: the version manaflow-ai/cmux-relay

@@ -638,6 +638,10 @@ fn the_default_is_the_users_own_login_even_with_a_coderouter_route() {
             .as_str()
             .unwrap()
             .to_owned();
+    assert_eq!(
+        optchat_chief::usage::payer_provider("native", Some(&legacy_url)),
+        ("platform", "cmux-router")
+    );
     let routed_fallback = json!({"harnesses": {
         "claude": {
             "kind": "claude-stdio",

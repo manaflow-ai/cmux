@@ -8,7 +8,7 @@ fn run(pairs: &[(&str, &str)], launcher: bool) -> Option<String> {
     custom_headers(|k| env.get(k).cloned(), launcher, person)
 }
 
-const GATEWAY: (&str, &str) = ("ANTHROPIC_BASE_URL", "http://sr2-gateway.tail137216.ts.net:4016");
+const GATEWAY: (&str, &str) = ("ANTHROPIC_BASE_URL", "http://sr2-gateway.example.ts.net:4016");
 
 #[test]
 fn a_persons_chat_on_the_gateway_asks_for_the_reserve() {
