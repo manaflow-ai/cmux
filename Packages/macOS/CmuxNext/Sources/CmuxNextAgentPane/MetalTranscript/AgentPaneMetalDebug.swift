@@ -1,0 +1,97 @@
+#if DEBUG || CMUX_BENCH_HOOKS
+import AppKit
+import CmuxMetalTranscript
+import CmuxMetalTranscriptCore
+public import CmuxNextSettings
+
+/// `debug.metal_transcript` (DEBUG builds) and the launch hook: the Metal transcript prototype's debug window and the
+/// switch beside the React pane. Windows open with `orderFrontRegardless` (never activating the app).
+///
+/// `action`: `open` (`fixture`, default `mixed-10k`; `size` for the huge sets; `appearance` `light`|`dark`; `screen`, a
+/// screen's name; `width`, `height`; `stream`: append the `stream` fixture to the newest item at 30 chunks a second),
+/// `bench` (`fixtures`, comma separated; `out`, the JSON path), `close`, `live` (`enabled`: the Metal transcript beside
+/// every agent chat pane), `state`.
+@MainActor
+public struct AgentPaneMetalDebug {
+    private static var stream: (bytes: [UInt8], at: Int)?
+
+    /// Opens the debug window on `CMUX_METAL_TRANSCRIPT_FIXTURE` or runs `CMUX_METAL_TRANSCRIPT_BENCH`, if set.
+    public static func openFromEnvironment() { MetalTranscriptDebugWindow.openFromEnvironment() }
+
+    public static func handle(_ params: [String: JSONValue]) -> JSONValue {
+        switch params["action"]?.stringValue ?? "state" {
+        case "open":
+            guard let screen = open(params) else { return .object(["error": .string("no Metal device")]) }
+            let fixture = params["fixture"]?.stringValue ?? "mixed-10k"
+            let size = params["size"]?.intValue
+            screen.view.setItems(TranscriptFixtures.Set(name: fixture, size: size).map { TranscriptFixtures.items($0) } ?? [])
+            if params["stream"]?.boolValue == true { startStream(screen.view) }
+            return state()
+        case "bench":
+            guard let screen = open(params) else { return .object(["error": .string("no Metal device")]) }
+            let fixtures = (params["fixtures"]?.stringValue ?? "mixed-1k").split(separator: ",").map(String.init)
+            if let out = params["out"]?.stringValue { setenv("CMUX_METAL_TRANSCRIPT_BENCH_OUT", out, 1) }
+            screen.runBench(fixtures)
+            return state()
+        case "close":
+            MetalTranscriptDebugWindow.shared?.window.close()
+            return state()
+        case "live":
+            AgentPaneMetalSide.setEnabled(params["enabled"]?.boolValue ?? !AgentPaneMetalSide.enabled)
+            return state()
+        default:
+            return state()
+        }
+    }
+
+    private static func open(_ params: [String: JSONValue]) -> MetalTranscriptDebugWindow? {
+        MetalTranscriptDebugWindow.shared?.window.close()
+        let size = CGSize(width: params["width"]?.doubleValue ?? 1440, height: params["height"]?.doubleValue ?? 900)
+        guard let screen = MetalTranscriptDebugWindow(size: size) else { return nil }
+        MetalTranscriptDebugWindow.shared = screen
+        if let appearance = params["appearance"]?.stringValue {
+            screen.window.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
+        }
+        if let name = params["screen"]?.stringValue,
+           let target = NSScreen.screens.first(where: { $0.localizedName.localizedCaseInsensitiveContains(name) }) {
+            let visible = target.visibleFrame
+            screen.window.setFrameOrigin(NSPoint(x: visible.minX + 40, y: visible.maxY - screen.window.frame.height - 40))
+        }
+        screen.show()
+        return screen
+    }
+
+    private static func startStream(_ view: MetalTranscriptNSView) {
+        let text = TranscriptFixtures.items(.stream(bytes: 200_000)).first?.text ?? []
+        stream = (text, 0)
+        var last: CFTimeInterval = 0
+        view.onTick = { [weak view] link in
+            guard let view, var feed = stream, feed.at < feed.bytes.count, link.timestamp - last >= 1.0 / 30 else { return }
+            last = link.timestamp
+            let end = min(feed.bytes.count, feed.at + 48)
+            view.appendText(Array(feed.bytes[feed.at..<end]))
+            feed.at = end
+            stream = feed
+        }
+    }
+
+    private static func state() -> JSONValue {
+        var out: [String: JSONValue] = ["live": .bool(AgentPaneMetalSide.enabled),
+                                        "live_panes": .number(Double(AgentPaneMetalSide.paneCount))]
+        if let screen = MetalTranscriptDebugWindow.shared, screen.window.isVisible {
+            let frame = screen.window.frame
+            out["window"] = .object([
+                "number": .number(Double(screen.window.windowNumber)),
+                "frame": .array([frame.minX, frame.minY, frame.width, frame.height].map { .number(Double($0)) }),
+                "screen": .string(screen.window.screen?.localizedName ?? ""),
+                "max_fps": .number(Double(screen.window.screen?.maximumFramesPerSecond ?? 0)),
+                "blocks": .number(Double(screen.view.surface.document.blockCount)),
+            ])
+        }
+        out["screens"] = .array(NSScreen.screens.map {
+            .object(["name": .string($0.localizedName), "max_fps": .number(Double($0.maximumFramesPerSecond))])
+        })
+        return .object(out)
+    }
+}
+#endif

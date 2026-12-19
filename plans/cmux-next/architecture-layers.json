@@ -202,6 +202,8 @@
     "CmuxSpinner": {"layer": "ui", "package": "Packages/Shared/CmuxSpinner", "note": "the shared spinner layer and its UIKit, AppKit and SwiftUI views"},
     "CmuxScreenKitUI": {"layer": "ui", "package": "Packages/Shared/CmuxScreenKit", "note": "SwiftUI screen views"},
     "CmuxMobileSupport": {"layer": "ui", "package": "Packages/iOS/CmuxMobileSupport", "note": "SwiftUI and UIKit iOS support"},
+    "CmuxMetalTranscript": {"layer": "ui", "package": "Packages/Shared/CmuxMetalTranscript", "note": "Metal agent-chat transcript prototype (DEBUG, beside the React pane)"},
+    "CmuxMetalTranscriptCore": {"layer": "core", "package": "Packages/Shared/CmuxMetalTranscript", "note": "the Metal transcript's document, layout and fixtures"},
     "MessagesLabHome": {"layer": "ui", "package": "Packages/Shared/CmuxMessagesLab", "note": "vendored AppKit Home transcript"},
     "MessagesLabSidebar": {"layer": "ui", "package": "Packages/Shared/CmuxMessagesLab", "note": "vendored AppKit conversation list"}
   },

@@ -15,6 +15,7 @@
     "CmuxHomeRender": "Packages/Shared/CmuxHomeRender",
     "CmuxLiveCode": "Packages/Shared/CmuxLiveCode",
     "CmuxMessagesLab": "Packages/Shared/CmuxMessagesLab",
+    "CmuxMetalTranscript": "Packages/Shared/CmuxMetalTranscript",
     "CmuxPagePushBound": "Packages/Shared/CmuxPagePushBound",
     "CmuxRemoteLayerKit": "Packages/Shared/CmuxRemoteLayerKit",
     "CmuxScreenKit": "Packages/Shared/CmuxScreenKit",
@@ -227,6 +228,7 @@
       "packages": [
         "CmuxAppAttest",
         "CmuxEgress",
+        "CmuxMetalTranscript",
         "CmuxPagePushBound"
       ]
     },
