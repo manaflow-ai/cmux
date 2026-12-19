@@ -610,7 +610,18 @@ impl Brain {
                     // an unconfirmed Stop still blocks replacement.
                     // Keep Stop aimed at a live session through an
                     // unreadable page or an unavailable close guard.
-                    let preserve = was_running || was_active;
+                    // Ready or Idle can precede adoption of a live
+                    // host. An unreadable journal cannot disprove a
+                    // command already observed on the previous link.
+                    let active_command = observed != Some(SessionStatus::Closed)
+                        && !orphan.owner_stopped
+                        && [
+                            crate::state::active_key(&orphan.session),
+                            crate::state::terminal_key(&orphan.session),
+                        ]
+                        .iter()
+                        .any(|key| !matches!(self.chat.state(key), Ok(None)));
+                    let preserve = was_running || was_active || active_command;
                     if preserve && current_conversation {
                         running = true;
                         self.adopted_turn = Some(orphan.session.clone());

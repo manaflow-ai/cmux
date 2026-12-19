@@ -363,3 +363,92 @@ fn an_idle_receipt_can_be_recovered_after_a_new_owner_question() {
     assert_ne!(a.prompt_sessions[0], a.prompt_sessions[1]);
     assert_eq!(a.ended.iter().filter(|s| **s == first).count(), 1);
 }
+
+#[test]
+fn a_stale_idle_status_and_missing_pages_do_not_release_a_command() {
+    check_unconfirmed_command(true);
+}
+
+#[test]
+fn an_open_command_without_output_survives_a_stale_idle_status() {
+    check_unconfirmed_command(false);
+}
+
+fn check_unconfirmed_command(output: bool) {
+    let mut h = Harness::new(Box::new(|turn, blocks| {
+        if turn == 0 {
+            open_turn()(turn, blocks)
+        } else {
+            default_script()(turn, blocks)
+        }
+    }));
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "Run the command once");
+    h.step_to_prompts(1);
+    let mut command = vec![update(
+        "tool_call",
+        json!({"toolCallId":"one","title":"Bash","status":"in_progress","rawInput":{"command":"deploy"}}),
+    )];
+    if output {
+        command.push(update("tool_call_update",json!({"toolCallId":"one","status":"in_progress","_meta":{"terminal_output":{"terminal_id":"one","data":"receipt 832"}}})));
+    }
+    h.agents.push_events("s1", command);
+    let deadline = Instant::now() + WAIT;
+    while if output {
+        h.chat.state("fold-terminal/s1").unwrap().is_none()
+    } else {
+        !h.log().iter().any(|(_, text)| text.contains("deploy"))
+    } {
+        assert!(Instant::now() < deadline);
+        h.poll_step();
+    }
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.session_status.insert("s1".into(), "idle".into());
+        a.conditional_busy = true;
+        a.events_error = Some("still adopting the command".into());
+        a.answer_error = Some(optchat_chief::acpmux::UNCONFIRMED.into());
+    }
+    h.agents.hold(false);
+    wait_for_outcome(&mut h);
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    let before = h.agents.inner.lock().unwrap().failed_event_reads;
+    while h.agents.inner.lock().unwrap().failed_event_reads == before {
+        assert!(Instant::now() < deadline);
+        h.poll_step();
+        h.brain.on_timer();
+    }
+    h.say("user_local", "Check the command before continuing");
+    let until = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < until {
+        h.poll_step();
+        h.brain.on_timer();
+        assert_eq!(
+            h.agents.inner.lock().unwrap().prompts.len(),
+            1,
+            "replaced a live command"
+        );
+    }
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.conditional_busy = false;
+        a.events_error = None;
+    }
+    h.agents.append_events(
+        "s1",
+        vec![
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{}}),
+        ],
+    );
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    h.step_to_prompts(2);
+    h.settle_posts();
+    assert!(h.brain.state().orphans.is_empty());
+    assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, ["s1", "s2"]);
+}

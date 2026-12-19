@@ -11,6 +11,7 @@ use cmux_chief::acp::SessionStatus;
 #[derive(Clone, Copy)]
 pub(super) struct Pending {
     terminal: Option<u64>,
+    active: Option<u64>,
     moved: Option<u64>,
     background: Option<u64>,
     completed: Option<u64>,
@@ -21,6 +22,7 @@ impl Pending {
     pub(super) fn of(fold: &TurnFold) -> Self {
         Self {
             terminal: fold.terminal_after(),
+            active: fold.active_after(),
             moved: fold.moved_after,
             background: fold.background_after(),
             completed: fold.completed_after,
@@ -28,8 +30,14 @@ impl Pending {
         }
     }
 
-    fn read(chat: &OptChat, session: &str, after: u64) -> Result<Self, String> {
-        let read = |key: String| -> Result<Option<u64>, String> {
+    fn read(
+        chat: &OptChat,
+        session: &str,
+        after: u64,
+        stopped: bool,
+        log: &dyn Fn(&str),
+    ) -> Result<Self, String> {
+        let cursor = |key: String| -> Result<Option<u64>, String> {
             chat.state(&key)
                 .map_err(|e| format!("reading pending cursor {key}: {e}"))?
                 .map(|s| {
@@ -40,8 +48,18 @@ impl Pending {
                 })
                 .transpose()
         };
+        // Stop has already been delivered. A malformed cursor cannot
+        // block recovery of the other buffers, or strand Home forever.
+        let read = |key| match cursor(key) {
+            Err(error) if stopped && chat.status().fatal.is_none() => {
+                log(&error);
+                Ok(None)
+            }
+            result => result,
+        };
         Ok(Self {
             terminal: read(crate::state::terminal_key(session))?,
+            active: read(crate::state::active_key(session))?,
             moved: read(crate::state::moved_key(session))?,
             background: read(crate::state::background_key(session))?,
             completed: read(crate::state::completed_key(session))?,
@@ -66,6 +84,12 @@ impl Pending {
             writes.push((
                 crate::state::background_key(session),
                 Some(after.to_string()),
+            ));
+        }
+        if self.active != fold.active_after() {
+            writes.push((
+                crate::state::active_key(session),
+                fold.active_after().map(|n| n.to_string()),
             ));
         }
         if self.terminal != fold.terminal_after() {
@@ -383,6 +407,7 @@ fn publish_saved(chat: &OptChat, session: &str, retain: Option<u64>) -> Result<(
             (crate::state::draft_key(session), None),
             (crate::state::reply_key(session), None),
             (crate::state::terminal_key(session), None),
+            (crate::state::active_key(session), None),
             (crate::state::fold_key(session), Some(after.to_string())),
         ]
     } else {
@@ -449,12 +474,13 @@ fn fold_orphan(
         .after
         .max(crate::state::folded(chat, &orphan.session));
     let mut fold = TurnFold::after(after);
-    let pending = Pending::read(chat, &orphan.session, after)?;
+    let pending = Pending::read(chat, &orphan.session, after, orphan.owner_stopped, log)?;
     fold.moved_after = pending.moved;
     fold.background_after = pending.background;
     let replay = pending
         .terminal
         .into_iter()
+        .chain(pending.active)
         .chain(pending.reply)
         .chain(pending.completed)
         .chain(pending.moved)
@@ -487,6 +513,7 @@ fn fold_orphan(
                         prior,
                         pending.reply.is_some(),
                         pending.terminal.is_some(),
+                        pending.active.is_some(),
                     );
                 }
                 entries.extend(fold.apply_history(&event));
@@ -503,10 +530,13 @@ fn fold_orphan(
             if saved.terminal.is_some() {
                 cursors.push((crate::state::partial_key(&orphan.session), None));
             }
-            if saved.reply.is_some() && saved.reply != fold.reply_after() {
+            // The same reply cursor can now span a longer draft. A
+            // crash before staging it must never publish the old prefix.
+            if saved.reply.is_some() {
                 cursors.push((crate::state::draft_key(&orphan.session), None));
             }
             write = append_folded(chat, &orphan.session, &entries, fold.seq(), cursors, log);
+            optchat_host::fault("orphan:after-fold");
             saved = Pending::of(&fold);
         },
     );
@@ -516,7 +546,12 @@ fn fold_orphan(
         return read.map(|_| (after, false));
     }
     if let Some(prior) = prefix {
-        fold.restore_pending(prior, pending.reply.is_some(), pending.terminal.is_some());
+        fold.restore_pending(
+            prior,
+            pending.reply.is_some(),
+            pending.terminal.is_some(),
+            pending.active.is_some(),
+        );
     }
     let working = fold.tool_running() || fold.terminal_after().is_some();
     // Retirement may still report Busy after a successful read.

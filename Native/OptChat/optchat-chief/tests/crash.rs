@@ -390,3 +390,62 @@ fn a_pending_turn_and_its_items_survive_a_restart_in_the_database() {
     assert_eq!(sends.len(), 1, "{sends:?}");
     assert!(!sends[0].1.starts_with("(interrupted"), "{sends:?}");
 }
+
+fn two_part_reply() -> Vec<Value> {
+    ["ans", "wer"]
+        .into_iter()
+        .map(|s| {
+            update(
+                "agent_message_chunk",
+                json!({"messageId":"same","content":{"type":"text","text":s}}),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn stale_reply_crash_child() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    child(default_script(), |h| {
+        h.chat
+            .put_state(&[
+                ("fold-reply/old".into(), Some("0".into())),
+                ("fold-draft/old".into(), Some("ans".into())),
+            ])
+            .unwrap();
+        let orphan = Orphan {
+            session: "old".into(),
+            after: 1,
+            owner_stopped: false,
+        };
+        h.agents.set_events("old", two_part_reply());
+        h.agents.inner.lock().unwrap().conditional_busy = true;
+        let _ = adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {});
+    });
+}
+
+#[test]
+fn a_crash_after_extending_a_draft_never_purges_its_newer_page_on_stop() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    if std::env::var_os(CRASH_DIR).is_some() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("stale_reply_crash_child", "orphan:after-fold", work.path());
+    assert!(aborted);
+    let h = restart(&home, default_script(), &[]);
+    let orphan = Orphan {
+        session: "old".into(),
+        after: 1,
+        owner_stopped: true,
+    };
+    h.agents.set_events("old", two_part_reply());
+    h.agents.inner.lock().unwrap().events_error = Some("missing first read".into());
+    assert!(adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).is_err());
+    assert_eq!(h.agents.inner.lock().unwrap().cancels, ["old"]);
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    h.agents.inner.lock().unwrap().events_error = None;
+    adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
+    assert_eq!(h.log(), [("talk".into(), "answer".into())]);
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["old"]);
+}

@@ -153,6 +153,9 @@ pub struct TurnFold {
     /// One cursor per active terminal. Distinct first output events have
     /// distinct sequence numbers. Completed calls are never scanned.
     terminal_cursors: std::collections::BTreeSet<u64>,
+    /// Open calls, including a command with no terminal or output yet.
+    /// Each live call began at a distinct sequence in the journal.
+    active_calls: std::collections::BTreeSet<u64>,
     /// Earliest output needed on crash recovery to recognize a repeat
     /// exit at a new sequence. Store one offset, never an ID list.
     pub(crate) completed_after: Option<u64>,
@@ -249,6 +252,10 @@ impl TurnFold {
         self.terminal_cursors.first().copied()
     }
 
+    pub(crate) fn active_after(&self) -> Option<u64> {
+        self.active_calls.first().and_then(|n| n.checked_sub(1))
+    }
+
     pub(crate) fn reply_after(&self) -> Option<u64> {
         self.talk_after
     }
@@ -258,7 +265,13 @@ impl TurnFold {
     /// The prefix's completed entries
     /// already belong to the previous host. A lost link can have flushed
     /// the reply even when a terminal still needs its earlier output.
-    pub(crate) fn restore_pending(&mut self, prior: Self, reply: bool, terminal: bool) {
+    pub(crate) fn restore_pending(
+        &mut self,
+        prior: Self,
+        reply: bool,
+        terminal: bool,
+        active: bool,
+    ) {
         if reply {
             self.talk = prior.talk;
             self.talk_message = prior.talk_message;
@@ -273,9 +286,13 @@ impl TurnFold {
             .tools
             .into_iter()
             .filter(|(_, tool)| {
-                tool.used_terminal || (terminal && !tool.done && tool.terminal.after.is_some())
+                tool.used_terminal
+                    || (!tool.done && (active || (terminal && tool.terminal.after.is_some())))
             })
             .collect();
+        if active {
+            self.active_calls = prior.active_calls;
+        }
         self.terminal_cursors = self
             .tools
             .values()
@@ -796,6 +813,7 @@ impl TurnFold {
                         .and_then(Value::as_str)
                         .and_then(stop_error)
                 };
+                self.active_calls.clear();
                 self.ended = Some(Ended { error });
                 self.result_after_end = false;
             }
@@ -970,6 +988,9 @@ impl TurnFold {
         let tool = self.tools.entry(id.clone()).or_default();
         if tool.first_seq == 0 {
             tool.first_seq = self.last_seq;
+            if self.last_seq != 0 {
+                self.active_calls.insert(self.last_seq);
+            }
         }
         tool.started = tool.started.or(at);
         if !tool.done {
@@ -994,6 +1015,9 @@ impl TurnFold {
         let tool = self.tools.entry(id.clone()).or_default();
         if tool.first_seq == 0 {
             tool.first_seq = self.last_seq;
+            if self.last_seq != 0 {
+                self.active_calls.insert(self.last_seq);
+            }
         }
         if unknown && tool_name(update).is_none() && !update.get("rawInput").is_some_and(has_input)
         {
@@ -1057,6 +1081,7 @@ impl TurnFold {
             } else {
                 log_tool(tool, out);
             }
+            self.active_calls.remove(&tool.first_seq);
             tool.done = true;
             tool.failed = failed;
             self.tools_done += 1;
@@ -1237,7 +1262,7 @@ mod recovery_tests {
                         pending.apply_history(event);
                     }
                 }
-                restored.restore_pending(pending, true, false);
+                restored.restore_pending(pending, true, false, false);
             }
             for event in &events[cut..] {
                 written.extend(restored.apply_history(event));

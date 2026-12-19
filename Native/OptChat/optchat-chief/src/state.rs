@@ -43,6 +43,11 @@ pub(crate) fn terminal_key(session: &str) -> String {
     format!("fold-terminal/{session}")
 }
 
+/// A command may have started before any output or terminal ID arrived.
+pub(crate) fn active_key(session: &str) -> String {
+    format!("fold-active/{session}")
+}
+
 pub(crate) fn completed_key(session: &str) -> String {
     format!("fold-completed/{session}")
 }
@@ -67,10 +72,11 @@ pub(crate) fn background_key(session: &str) -> String {
     format!("fold-background/{session}")
 }
 
-pub(crate) fn forget_fold(session: &str) -> [StateWrite; 8] {
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 9] {
     [
         (fold_key(session), None),
         (terminal_key(session), None),
+        (active_key(session), None),
         (completed_key(session), None),
         (reply_key(session), None),
         (partial_key(session), None),

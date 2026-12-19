@@ -1363,6 +1363,14 @@ fn an_owner_stop_keeps_the_only_reply_cursor_after_a_failed_first_read() {
         after: 2,
         owner_stopped: true,
     };
+    // A different corrupt cursor cannot mask this valid one.
+    rusqlite::Connection::open(h.chat.db_path())
+        .unwrap()
+        .execute(
+            "INSERT INTO state (key,value) VALUES ('fold-terminal/pi-9',x'FF')",
+            [],
+        )
+        .unwrap();
     let key = "fold-reply/pi-9";
     h.chat.put_state(&[(key.into(), Some("1".into()))]).unwrap();
     h.agents.append_events(
