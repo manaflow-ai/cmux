@@ -42,7 +42,7 @@ use cmux_cloud_start_core::list_wait::{ListWait, list_wait};
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
-use super::{GlobalArgs, OutputMode, UsageError};
+use super::{GlobalArgs, OutputMode, UsageError, agents::chat::ReadFrom};
 
 /// The longest `--wait` takes by default, and at most.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(900);
@@ -338,18 +338,18 @@ pub(super) fn send_existing(
 /// The newest records `cmux chat read` reads of a chat on a Cloud VM, in one exec.
 pub(super) const READ_EVENTS: u64 = 2000;
 
-/// `cmux chat read SESSION` for a chat on a Cloud VM (chat_send.rs): its transcript after `after`, at most
+/// `cmux chat read SESSION` for a chat on a Cloud VM (chat_send.rs): a transcript page of at most
 /// `limit` items, in `cmux chat read`'s page shape, from the records the machine's acpmux prints.
 pub(super) fn read_existing(
     global: &GlobalArgs,
     machine_id: &str,
     session: &str,
-    after: u64,
+    from: ReadFrom,
     limit: usize,
 ) -> i32 {
     let mut runner = SelfRunner::new(global);
     let outcome = direct::on_route(global, &mut runner, |runner| {
-        read_on(runner, machine_id, session, after, limit)
+        read_on(runner, machine_id, session, from, limit)
     });
     match outcome {
         Outcome::Done(page) => super::wire::print_local_success(&page, global.output),
@@ -365,7 +365,7 @@ pub(super) fn read_on(
     runner: &mut dyn Runner,
     machine_id: &str,
     session: &str,
-    after: u64,
+    from: ReadFrom,
     limit: usize,
 ) -> Outcome {
     let script = format!(
@@ -396,7 +396,7 @@ pub(super) fn read_on(
         .collect();
     let first = events.first().and_then(|event| event.get("seq")).and_then(Value::as_u64);
     let more_before = events.len() as u64 >= READ_EVENTS && first.is_some_and(|seq| seq > 1);
-    let mut page = super::agents::chat::page_of_events(session, &events, after, limit, more_before);
+    let mut page = super::agents::chat::page_of_events(session, &events, from, limit, more_before);
     page.set("machine_id", json!(machine_id));
     Outcome::Done(page)
 }

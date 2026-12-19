@@ -40,6 +40,8 @@ pub(crate) struct AppControlMessages {
     pub timeout: &'static str,
     pub timeout_next: &'static str,
     pub waiting_progress: &'static str,
+    pub chat_read_help: &'static str,
+    pub chat_read_conflict: &'static str,
     pub agents_waiting_progress: &'static str,
     /// A request past its read window while the app still answers: it is busy, not gone (#32724).
     pub app_busy_waiting: &'static str,
@@ -607,6 +609,8 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
     timeout: "the cmux app did not answer within {seconds} s",
     timeout_next: "the cmux app at {path} did not answer {what} within {seconds} s. Run `{next}` to check that cmux is running and responsive, or reopen cmux.",
     waiting_progress: "waiting for the cmux app to run {what} ({elapsed} s of {total} s)",
+    chat_read_help: "\n\nReads the oldest items first. Use --tail for the newest items in chronological order.\n--limit sets the item count (default 50, max 200). Pass next_after to --after to continue.",
+    chat_read_conflict: "agents chat read: use either --tail or --after",
     agents_waiting_progress: "waiting for {what} ({elapsed} s of {total} s)",
     app_busy_waiting: "the cmux app is busy; still waiting for {what} ({elapsed} s)",
     remote_confirm_still_open: "no answer yet in cmux: the dialog stays open there, and Allow still makes the change. `cmux remote-host status` shows whether it did.",
