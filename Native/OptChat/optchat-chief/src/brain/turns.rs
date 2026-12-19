@@ -564,6 +564,7 @@ impl Brain {
         // Who this turn speaks for (rights_gate.rs): the hook and the audit.
         self.begin_turn_people(&items, &key);
         self.turn_denied.clear();
+        self.counted_denials.clear();
         self.repeat_denials = 0;
         self.interrupt.set_gate(self.turn_ask);
         // The Chief's permission mode for an owner turn (cmux#37392). A
@@ -1927,6 +1928,7 @@ impl Brain {
         }
         self.turn_ask = false;
         self.turn_denied.clear();
+        self.counted_denials.clear();
         self.repeat_denials = 0;
         self.interrupt.set_gate(false);
         let needs_adoption = outcome.orphan.is_some() && self.agents_up;
@@ -2088,6 +2090,16 @@ impl Brain {
         });
         self.stop_wanted = false;
         self.save_with(extra);
+        // Notifications for the tail of the last page may have reached
+        // us before this session was registered as a kept session.
+        if let Some(session) = self
+            .kept
+            .as_ref()
+            .filter(|k| k.asks_after.is_some())
+            .map(|k| k.kept.session.clone())
+        {
+            self.read_background(&session);
+        }
         if needs_adoption {
             self.adopt_orphans(false);
         }
@@ -2438,6 +2450,7 @@ impl Brain {
         }
         self.turn_ask = false;
         self.turn_denied.clear();
+        self.counted_denials.clear();
         self.repeat_denials = 0;
         self.denial_stopped = None;
         self.interrupt.set_gate(false);
@@ -2952,6 +2965,9 @@ mod first_words_tests {
 pub(super) struct KeptTurn {
     pub kept: turn::Kept,
     pub(super) asks_after: Option<u64>,
+    /// A missed wake at the end of a report may be its last. Retry only
+    /// while this exact session is kept; reconnect also reads it afresh.
+    pub(super) retry_read: Option<(std::time::Instant, u32)>,
     /// The session's shape (`keep_sig`): a turn of another shape starts fresh.
     pub sig: u64,
     /// The stable identity of the frozen view's parts at the end of the turn.
@@ -2997,6 +3013,7 @@ impl KeptTurn {
         }
         Some(KeptTurn {
             asks_after: saved.asks_after,
+            retry_read: None,
             kept: turn::Kept {
                 session: saved.session.clone(),
                 after: saved.after,
@@ -3251,10 +3268,14 @@ impl Brain {
         let moved =
             outcome.drain_only || self.moved.as_deref() == Some(key) || self.interrupt.moved_work();
         if moved {
-            self.state
+            let reports = self
+                .state
                 .moved_reports
                 .entry(kept.session.clone())
                 .or_insert_with(|| super::MovedReports::new(kept.after, conversation));
+            if let Some(cursor) = outcome.follow_after {
+                reports.asks_after = Some(reports.asks_after.map_or(cursor, |was| was.min(cursor)));
+            }
             // Foreground receipt recovery must commit before the
             // follower can close this session.
             if outcome.orphan.is_none() {
@@ -3268,7 +3289,8 @@ impl Brain {
             {
                 self.state.kept_session = Some(kept.session.clone());
                 let turn = KeptTurn {
-                    asks_after: None,
+                    asks_after: outcome.follow_after,
+                    retry_read: None,
                     kept,
                     sig,
                     view_identity,

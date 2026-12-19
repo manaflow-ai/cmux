@@ -188,6 +188,12 @@ impl Brain {
     /// what it was refused stops ([`REPEATS_BEFORE_STOP`]).
     fn refuse_as(&mut self, pending: &Pending, why: DenyWhy, approver: &'static str) {
         self.refuse_by(pending, approver);
+        let key = (pending.session_id.clone(), pending.permission_id.clone());
+        if let Some(&seq) = self.turn_asks.get(&key)
+            && !self.counted_denials.insert((key.0, key.1, seq))
+        {
+            return;
+        }
         self.count_denial(
             &pending.tool,
             pending.request.pointer("/toolCall/rawInput"),

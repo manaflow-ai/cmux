@@ -516,6 +516,9 @@ pub struct TurnOutcome {
     /// A confirmed background move owns the session, but the foreground
     /// cannot reuse it (for example, a lost final background page).
     pub drain_only: bool,
+    /// The foreground's last page also contained a background bracket
+    /// or an unanswered permission. The follower needs to read it now.
+    pub follow_after: Option<u64>,
     /// The host stopped the turn at its cost limit: the estimated dollars.
     pub budget_stopped: Option<f64>,
     /// The turn failed before its prompt reached a harness (its session did
@@ -1862,11 +1865,7 @@ pub fn run_with_drafts(
     let drain_only = !interrupt.ends_session() && moved.is_none() && moved_work;
     let kept = ((reusable && start.keep) || drain_only).then(|| Kept {
         session: session.clone(),
-        after: if drain_only {
-            fold.background_after().unwrap_or(fold.seq())
-        } else {
-            fold.seq()
-        },
+        after: fold.background_after().unwrap_or(fold.seq()),
         cost_total: cost.map(micros),
         context: fold
             .requests()
@@ -1954,6 +1953,11 @@ pub fn run_with_drafts(
         unstarted: false,
         no_replay: no_replay || unconfirmed || moved_work,
         drain_only,
+        follow_after: fold
+            .background_after()
+            .into_iter()
+            .chain(fold.asks_after())
+            .min(),
         error,
         orphan,
         harness: Some(Box::new(admitted)),

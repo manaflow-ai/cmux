@@ -1333,6 +1333,9 @@ pub struct Brain {
     /// Answer at most once per permission receipt on a connection,
     /// including when the live notification and the journal race.
     turn_asks: HashMap<(String, String), u64>,
+    /// Refusal delivery may need retry after a reconnect. Only a new
+    /// request, including a reissued ID at a new sequence, counts again.
+    counted_denials: HashSet<(String, String, u64)>,
     connection_generation: u64,
     /// A confirmed idle session with a missing receipt gets an immediate
     /// adoption and a timed retry before it can wait for the next link.
@@ -1558,6 +1561,7 @@ impl Brain {
             adopted_turn: None,
             adopted_tools: HashMap::new(),
             turn_asks: HashMap::new(),
+            counted_denials: HashSet::new(),
             connection_generation: 0,
             idle_misses: HashMap::new(),
             orphan_wait: None,
@@ -1895,6 +1899,9 @@ impl Brain {
             self.handoff_at,
             self.steer_due.as_ref().map(|(at, _)| *at),
             self.reaction_wake.due(),
+            self.kept
+                .as_ref()
+                .and_then(|k| k.retry_read.map(|(at, _)| at)),
             self.state
                 .moved_reports
                 .values()

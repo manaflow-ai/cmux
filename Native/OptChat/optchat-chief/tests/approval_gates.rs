@@ -1974,3 +1974,39 @@ fn four_missed_turn_asks_count_each_first_foreground_refusal_once() {
     h.agents.hold(false);
     h.settle();
 }
+
+#[test]
+fn one_missed_request_across_four_real_reconnects_cannot_stop_a_sibling() {
+    let mut h = shared(started());
+    teammate_turn(&mut h, "@Chief clean up");
+    let Input::Agents(notice) = permission("p1", "Bash", json!({"command":"make clean"})) else {
+        unreachable!()
+    };
+    let AgentEvent::Permission { request, .. } = *notice else {
+        unreachable!()
+    };
+    h.agents.inner.lock().unwrap().reject_answers = 3;
+    h.agents.append_events("s1",vec![
+        update("tool_call",json!({"toolCallId":"sibling","title":"Bash","status":"in_progress","rawInput":{"command":"make build"}})),
+        json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"p1","request":request}})
+    ]);
+    for _ in 0..4 {
+        h.brain.step(Input::from(AgentEvent::Down));
+        h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        while let Ok(input) = h.rx.recv_timeout(Duration::from_millis(130)) {
+            h.brain.step(input);
+        }
+    }
+    assert!(
+        h.agents.inner.lock().unwrap().cancels.is_empty(),
+        "a single refusal was counted repeatedly"
+    );
+    assert_eq!(answered(&h, "p1"), Some(Some("reject".into())));
+    assert_eq!(h.agents.inner.lock().unwrap().responses.len(), 1);
+    h.agents.append_events("s1",vec![
+        json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"p1","outcome":{"outcome":"selected","optionId":"reject"}}}),
+        update("tool_call_update",json!({"toolCallId":"sibling","status":"completed"})),
+        json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}})
+    ]);
+    finish(&mut h);
+}

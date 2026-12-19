@@ -43,7 +43,7 @@ pub struct Reports {
     /// An unanswered permission may precede a published report. On a
     /// restart reread just its receipts, without posting the report twice.
     #[serde(skip_serializing_if = "Option::is_none")]
-    asks_after: Option<u64>,
+    pub(super) asks_after: Option<u64>,
     conversation: Option<String>,
     /// Process exit and the model's subsequent report are separate records.
     pending: BTreeSet<String>,
@@ -212,6 +212,11 @@ impl Brain {
         else {
             return;
         };
+        let attempts = self
+            .kept
+            .as_mut()
+            .and_then(|k| k.retry_read.take())
+            .map_or(0, |(_, n)| n);
         // Like a moved session, a kept session needs to subscribe on
         // the replacement transport before reading the backlog.
         let mut events = Vec::new();
@@ -222,6 +227,12 @@ impl Brain {
             &|| true,
             &mut |page| events.extend(page),
         ) {
+            if !e.contains("no session matches")
+                && let Some(k) = self.kept.as_mut()
+            {
+                let delay = Duration::from_millis(250u64 << attempts.min(7));
+                k.retry_read = Some((Instant::now() + delay, attempts.saturating_add(1)));
+            }
             (self.log)(&format!("reading the turn session's background turn: {e}"));
             return;
         }
@@ -335,6 +346,14 @@ impl Brain {
     }
 
     pub(super) fn retry_reports(&mut self, now: Instant) {
+        if let Some(session) = self
+            .kept
+            .as_ref()
+            .filter(|k| k.retry_read.is_some_and(|(at, _)| at <= now))
+            .map(|k| k.kept.session.clone())
+        {
+            self.read_background(&session);
+        }
         let due: Vec<_> = self
             .state
             .moved_reports

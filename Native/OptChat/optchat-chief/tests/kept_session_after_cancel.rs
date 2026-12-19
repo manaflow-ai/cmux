@@ -1730,3 +1730,66 @@ fn a_moved_only_report_reconciles_a_pending_summary_alone() {
     h.settle_posts();
     assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
 }
+
+#[test]
+fn a_kept_foreground_final_page_hands_early_approval_and_bracket_to_the_reader() {
+    use serde_json::json;
+    let base = default_script();
+    let mut h = harness(Box::new(move |turn, blocks| {
+        let mut events = base(turn, blocks);
+        if turn == 0 {
+            events.extend([
+                json!({"dir":"mux","kind":"turn_result","msg":{"status":"completed"}}),
+                json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"early","trigger":"task_notification"}}),
+                json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"late","request":{"options":[{"kind":"reject_once","optionId":"decline"}]}}}),
+            ]);
+        }
+        events
+    }));
+    h.connect();
+    h.say("user_local", "follow a background task");
+    h.settle_posts();
+    assert!(h.brain.state().kept_turn.is_some());
+    assert!(h.brain.state().moved_reports.is_empty());
+    assert_eq!(
+        h.agents.inner.lock().unwrap().responses,
+        vec![("s1".into(), "late".into(), Some("decline".into()))]
+    );
+    h.agents.append_events("s1",vec![
+        json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"late","outcome":{"outcome":"selected","optionId":"decline"}}}),
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"Normal report."}})),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"early","trigger":"task_notification","quiet":false,"reason":"result"}}),
+    ]);
+    report_ended(&mut h);
+    report_ended(&mut h);
+    h.settle_posts();
+    assert_eq!(posted(&h, "Normal report."), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().responses.len(), 1);
+}
+
+#[test]
+fn kept_reporting_retries_its_last_notification_without_another_reconnect() {
+    use serde_json::json;
+    let mut h = harness(default_script());
+    h.connect();
+    h.say("user_local", "follow this work");
+    h.settle_posts();
+    assert!(h.brain.state().kept_turn.is_some());
+    h.agents.append_events("s1",vec![
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"single","trigger":"task_notification"}}),
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"Retried report."}})),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"single","trigger":"task_notification","quiet":false,"reason":"result"}}),
+    ]);
+    h.agents.inner.lock().unwrap().events_error = Some("events unavailable".to_string());
+    report_ended(&mut h);
+    h.agents.inner.lock().unwrap().events_error = None;
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    while posted(&h, "Retried report.") == 0 && std::time::Instant::now() < until {
+        tick(&mut h);
+    }
+    h.settle_posts();
+    assert_eq!(posted(&h, "Retried report."), 1);
+    report_ended(&mut h);
+    h.settle_posts();
+    assert_eq!(posted(&h, "Retried report."), 1);
+}
