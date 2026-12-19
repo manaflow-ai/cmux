@@ -64,7 +64,7 @@ public struct FirstRunChoices: Sendable, Equatable {
     public var material: FirstRunMaterial?
     /// Where a new chat runs (`agentPane.newChatsIn`); this Mac unless the person picks Cloud.
     public var chatsRunIn: ChatsRunIn
-    /// The window chrome style (`appearance.chromeStyle`): Flat, Shell, or Connected Tab Sheet.
+    /// The window chrome style (`appearance.chromeStyle`): Classic, Flat, Shell, or Connected Tab Sheet.
     public var chromeStyle: ChromeStyle
 
     /// GUI-first, Default density, no background, the theme's opacity and material: what a person
