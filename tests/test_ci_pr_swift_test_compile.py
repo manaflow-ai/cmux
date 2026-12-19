@@ -24,7 +24,8 @@ class PullRequestSwiftTestCompile(unittest.TestCase):
 
     def test_a_same_repo_pull_request_with_test_packages_runs_it(self):
         cond = job()["if"]
-        self.assertIn("needs.compile-route.outputs.swift_test_packages != ''", cond)
+        # pr-router.yml's route job hands the packages in (inputs.compile_*, RFD 0019); a dispatch reads compile-route.
+        self.assertIn("(inputs.compile_swift_test_packages || needs.compile-route.outputs.swift_test_packages) != ''", cond)
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", cond)
 
     def test_a_pull_request_hands_the_wait_to_the_controller(self):
