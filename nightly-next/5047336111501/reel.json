@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "build": "5047336111501",
+  "notes": "notes/5047336111501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86829,
+      "title": "iOS: restore the iOS 18 build for tabs and toolbars",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86870,
+      "title": "build-app-ffi: cache native-static-libs beside persistent target to avoid relinking lib.rs",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86874,
+      "title": "perf(preflight): speed up check-no-godfiles and swift_source_mask, fix --file cd error",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86865,
+      "title": "perf(ci): speed up web, react-apps, compile-preflight, compile-ts, and changed-tests workflows",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86866,
+      "title": "webviews: parallelize read-only checks in run-check-pieces.py",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86824,
+      "title": "fix(acpmux): emit steer_read and split reply segment on Antigravity steer handoff",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86867,
+      "title": "perf(ci): speed up static check scripts (retry prompts, connection notices, motion)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86845,
+      "title": "fix(chief): keep OpenCode models that load after the first probe",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86791,
+      "title": "feat(ui-proof): add cmux computer-use capture backend and Host-World suite execution",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86832,
+      "title": "fix(composer): queue plain Return FIFO behind existing unpaused follow-up",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86832/hv-e305af435b24-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86847,
+      "title": "ci: use sparse blob:none checkouts for web validation and typecheck jobs",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86849,
+      "title": "Document Chief interruptions, memory previews, size retries and review counts",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86834,
+      "title": "fix(chief): spend less on long memory drafts and distinguish summary work from reviews",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86826,
+      "title": "fix(next): theme Now Playing card glass and guard against unthemed glass",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86826/hv-017f4504b952-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
