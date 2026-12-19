@@ -75,6 +75,11 @@ public final class DeviceDirectory {
         return listing?.devices.first { $0.kind == "phone" && $0.name == name && $0.id.hasPrefix(Self.pairedPrefix) }
     }
 
+    /// Phone `phoneID`'s Full access switch as the last listing has it; nil when the listing has no record of it.
+    public func phoneFullAccess(_ phoneID: String) -> Bool? {
+        phoneRecord(phoneID)?.fullAccess
+    }
+
     /// Reads the list and the activity again; a read already running makes this a no-op.
     public func refresh() async {
         guard !reading else { return }

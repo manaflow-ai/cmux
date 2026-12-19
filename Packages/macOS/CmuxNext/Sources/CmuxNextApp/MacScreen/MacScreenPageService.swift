@@ -10,6 +10,7 @@ import CmuxNextDaemon
 import CmuxNextDevices
 import CmuxNextIcons
 import CmuxNextMacScreen
+import CmuxNextMobileHost
 import CmuxNextServer
 import CmuxNextSettings
 import Foundation
@@ -183,6 +184,16 @@ extension AppServices {
             host?.consentChanged { consent?.macScreenPermits($0) ?? false }
         }
         pages.deviceSetup.runner = MacScreenDeviceSetup.runner(daemon: services.daemon)
+        // SECURITY: a phone this Mac approved, with Full access on, sees and controls it with no prompt (cmux-next-ios
+        // SECURITY.md, "Screen Sharing from an approved phone"); its Full access is read fresh for each request.
+        pages.approval.pairedPhones = { [weak services] in
+            guard let services else { return [] }
+            let phones = services.iphone.approvedPhones
+            guard !phones.isEmpty else { return [] }
+            let directory = services.devices
+            _ = await directory.readDevices()
+            return phones.map { MacScreenApprovedPhone(name: $0.name, fullAccess: directory.phoneFullAccess($0.id)) }
+        }
         return pages
     }
 

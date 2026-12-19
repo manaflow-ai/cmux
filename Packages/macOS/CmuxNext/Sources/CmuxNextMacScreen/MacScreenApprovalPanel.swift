@@ -27,6 +27,17 @@ public final class MacScreenApprovalPrompt {
     @ObservationIgnored var hub: @MainActor () -> DeviceHub? = { nil }
     /// Requests answered or expired here, which the hub may still list for a moment.
     @ObservationIgnored private var settled: Set<String> = []
+    /// SECURITY: the phones this Mac paired, each with its Full access switch (the app reads them fresh for each
+    /// request). A request from one of them with Full access on is allowed at once and never shows
+    /// (``MacScreenApprovedPhone``, cmux-next-ios SECURITY.md "Screen Sharing from an approved phone"). Nil: every
+    /// request shows.
+    @ObservationIgnored public var pairedPhones: (@MainActor () async -> [MacScreenApprovedPhone])?
+    /// Requests the approved-phone check passed to the person (the only ones the panel shows).
+    @ObservationIgnored private var asked: Set<String> = []
+    /// Requests the approved-phone check is still deciding.
+    @ObservationIgnored private var screening: Set<String> = []
+    /// The hub's pending requests as last seen, shown again once a check passes one on.
+    @ObservationIgnored private var latest: [SessionRequest] = []
     @ObservationIgnored private var panel: MacScreenApprovalPanel?
     @ObservationIgnored private let expiry = DemandTimer(owner: "mac-screen.approval-expiry")
     @ObservationIgnored private var watch: Task<Void, Never>?
@@ -56,6 +67,8 @@ public final class MacScreenApprovalPrompt {
         watch?.cancel()
         watch = nil
         settled = []
+        asked = []
+        screening = []
         update(hub?.pendingRequests ?? [])
         guard let hub else { return }
         watch = Task { [weak self] in
@@ -68,7 +81,11 @@ public final class MacScreenApprovalPrompt {
 
     /// The hub's pending requests changed: show the oldest unanswered one.
     func update(_ requests: [SessionRequest]) {
-        let open = requests.filter { !settled.contains($0.id) }
+        latest = requests
+        for request in requests where !settled.contains(request.id) && !asked.contains(request.id) {
+            screen(request)
+        }
+        let open = requests.filter { !settled.contains($0.id) && asked.contains($0.id) }
         let next = open.first { $0.id == current?.id } ?? open.first
         guard next?.id != current?.id else { return }
         current = next
@@ -109,6 +126,59 @@ public final class MacScreenApprovalPrompt {
                 self.error = L.t("macScreen.approval.failed", "The answer did not reach the device hub. Try again.")
             }
         }
+    }
+
+    /// A new request goes past the approved-phone check first: allowed at once, it settles and never shows;
+    /// otherwise (or with no check set, or no hub) it joins the requests the panel asks about.
+    private func screen(_ request: SessionRequest) {
+        guard let pairedPhones, let hub = hub() else {
+            asked.insert(request.id)
+            return
+        }
+        guard screening.insert(request.id).inserted else { return }
+        let viewerOnHub = viewerOnHub, allowAtOnce = allowAtOnce
+        // task-owner: one approved-phone check per request; it settles the request or hands it to the panel
+        Task { [weak self] in
+            let viewer = await viewerOnHub(hub, request)
+            let answer = MacScreenApprovedPhone.answer(request, viewerPlatform: viewer.platform, stored: viewer.stored,
+                                                       phones: await pairedPhones())
+            var allowed = false
+            if let answer { allowed = await allowAtOnce(hub, request, answer) }
+            guard let self else { return }
+            screening.remove(request.id)
+            if allowed {
+                settle(request.id, hub: hub)
+            } else {
+                asked.insert(request.id)
+                update(latest)
+            }
+        }
+    }
+
+    /// The viewer's platform on the hub (nil when unlisted) and the access this Mac stored for it (nil: none);
+    /// tests replace it.
+    @ObservationIgnored var viewerOnHub: @MainActor (DeviceHub, SessionRequest) async -> (platform: DevicePlatform?, stored: DeviceScope?) = { hub, request in
+        // A phone that registered moments ago may not be listed yet: read the devices once.
+        if !hub.devices.contains(where: { $0.id == request.viewerId }) { await hub.refreshDevices() }
+        return (hub.devices.first { $0.id == request.viewerId }?.platform,
+                hub.permissions[hub.identity.id]?.first { $0.viewerId == request.viewerId }?.scope)
+    }
+
+    /// Tells the hub an approved phone's answer (the panel's Allow at Full Control); true when answered or the
+    /// request is already over, false to ask the person instead. Tests replace it.
+    @ObservationIgnored var allowAtOnce: @MainActor (DeviceHub, SessionRequest, MacScreenApprovedPhone.Answer) async -> Bool = { hub, request, answer in
+        do {
+            try await hub.decide(request, decision: answer.decision, scope: answer.scope)
+        } catch let failure as DeviceHubError where failure.code == .sessionNotPending || failure.code == .notFound {
+            return true
+        } catch {
+            return false
+        }
+        // Allow at Full Control on a View request: the session stays View, the stored access becomes Full.
+        if let thenPermission = answer.thenPermission {
+            try? await hub.setPermission(host: hub.identity.id, viewer: request.viewerId, scope: thenPermission)
+        }
+        return true
     }
 
     func settle(_ id: String, hub: DeviceHub) {

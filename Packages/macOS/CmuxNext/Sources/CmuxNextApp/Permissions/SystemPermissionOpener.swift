@@ -7,7 +7,8 @@ import CmuxNextSettings
 /// Takes the person to a grant after they pressed Continue on the card:
 /// the Computer Use window for the grants cmux Remote holds, the System
 /// Settings list for Full Disk Access, macOS's one prompt for camera,
-/// microphone and automation. Computer use kinds first turn Computer Use
+/// microphone, automation and an undecided Files & Folders grant (the Files &
+/// Folders list once it was refused). Computer use kinds first turn Computer Use
 /// on when it is off, so cmux Remote, which needs the grant, runs.
 @MainActor
 final class SystemPermissionOpener: PermissionSettingsOpening {
@@ -45,6 +46,29 @@ final class SystemPermissionOpener: PermissionSettingsOpening {
         case .fullDiskAccess:
             guard let url = kind.settingsURL else { return }
             openURL(url)
+        case .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive:
+            // task-owner: one macOS prompt or one System Settings open; the probe's next read sees the answer.
+            Task { await grantFolder(kind) }
         }
+    }
+
+    /// ``open(_:target:)``, returning once it is done: for a Files & Folders grant after the
+    /// person answered macOS's prompt (Settings > Mobile re-reads then).
+    func grant(_ kind: PermissionKind) async {
+        guard kind.isFolder else { return open(kind, target: nil) }
+        await grantFolder(kind)
+    }
+
+    /// An undecided grant: cmux opens the folder, which makes macOS ask once. A refused or
+    /// unreadable one, or nothing to open (no external drive mounted): the Files & Folders list.
+    private func grantFolder(_ kind: PermissionKind) async {
+        let access = SystemPermissionAccess()
+        switch await access.folderAccess(kind) {
+        case .granted: return
+        case .notDetermined: if await access.askForFolder(kind) { return }
+        case .denied, .unknown: break
+        }
+        guard let url = kind.settingsURL else { return }
+        openURL(url)
     }
 }

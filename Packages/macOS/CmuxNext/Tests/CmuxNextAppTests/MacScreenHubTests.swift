@@ -1457,6 +1457,82 @@ struct MacScreenApprovalPanelTests {
     }
 }
 
+/// Screen Sharing from an approved phone (cmux-next-ios SECURITY.md, T45): a phone this Mac paired with Full access on
+/// sees and controls the Mac with no prompt, remembered as the prompt's Allow at Full Control; every other requester
+/// still gets the prompt.
+@MainActor @Suite(.closesItsWindows)
+struct MacScreenApprovedPhoneTests {
+    /// The prompt following `hub`, with the viewer listed on it as `platform`, the paired `phones`, and the hub's
+    /// answers recorded instead of sent.
+    private static func prompt(hub: DeviceHub, platform: DevicePlatform?, stored: DeviceScope? = nil,
+                               phones: [MacScreenApprovedPhone]) -> (MacScreenApprovalPrompt, Answers) {
+        let prompt = MacScreenApprovalPrompt()
+        let answers = Answers()
+        prompt.hub = { hub }
+        prompt.pairedPhones = { phones }
+        prompt.viewerOnHub = { _, _ in (platform, stored) }
+        prompt.allowAtOnce = { _, request, answer in
+            answers.items.append("\(request.id) \(answer.decision.rawValue) \(answer.scope.rawValue) \(answer.thenPermission?.rawValue ?? "-")")
+            return true
+        }
+        return (prompt, answers)
+    }
+
+    @MainActor final class Answers { var items: [String] = [] }
+
+    /// Lets the prompt's check run until `done` holds (it awaits nothing but the test's own closures).
+    private static func settle(_ done: () -> Bool) async {
+        for _ in 0..<1_000 where !done() { await Task.yield() }
+    }
+
+    @Test func anApprovedFullAccessPhoneIsAllowedWithNoPrompt() async {
+        let hub = testHub()
+        let (prompt, answers) = Self.prompt(hub: hub, platform: .ios, stored: .view,
+                                            phones: [MacScreenApprovedPhone(name: "Aziz's iPhone", fullAccess: true)])
+        defer { prompt.update([]) }
+        prompt.update([SessionRequest(id: "full", viewerId: "phone", viewerName: "Aziz's iPhone", scope: .full)])
+        #expect(prompt.panelFrame == nil)
+        await Self.settle { answers.items.count == 1 }
+        prompt.update([SessionRequest(id: "view", viewerId: "phone", viewerName: "Aziz's iPhone", scope: .view)])
+        await Self.settle { answers.items.count == 2 }
+        // Full Control at once; a View request stores Full, so the move to control never asks again.
+        #expect(answers.items == ["full always full -", "view always view full"])
+        #expect(prompt.current == nil)
+        #expect(prompt.panelFrame == nil)
+    }
+
+    /// Why it asks, the viewer's platform on the hub, the paired phone, and the access stored for the viewer.
+    nonisolated static let others: [(String, DevicePlatform, MacScreenApprovedPhone, DeviceScope?)] = [
+        ("full access off", .ios, MacScreenApprovedPhone(name: "Aziz's iPhone", fullAccess: false), nil),
+        ("full access unread", .ios, MacScreenApprovedPhone(name: "Aziz's iPhone", fullAccess: nil), nil),
+        ("another phone", .ios, MacScreenApprovedPhone(name: "Other iPhone", fullAccess: true), nil),
+        ("a machine", .macos, MacScreenApprovedPhone(name: "Aziz's iPhone", fullAccess: true), nil),
+        ("person chose Ask", .ios, MacScreenApprovedPhone(name: "Aziz's iPhone", fullAccess: true), DeviceScope.ask),
+    ]
+
+    @Test(arguments: others)
+    func everyOtherRequesterStillGetsThePrompt(_ why: String, platform: DevicePlatform, phone: MacScreenApprovedPhone,
+                                                stored: DeviceScope?) async throws {
+        let hub = testHub()
+        let (prompt, answers) = Self.prompt(hub: hub, platform: platform, stored: stored, phones: [phone])
+        defer { prompt.update([]) }
+        let request = SessionRequest(id: "s1", viewerId: "viewer", viewerName: "Aziz's iPhone", scope: .full)
+        prompt.update([request])
+        await Self.settle { prompt.current != nil }
+        #expect(prompt.current == request, "\(why)")
+        _ = try #require(prompt.panelFrame)
+        #expect(answers.items.isEmpty)
+    }
+
+    @Test func withNoPairedPhonesSetEveryRequestShowsAtOnce() throws {
+        let prompt = MacScreenApprovalPrompt()
+        defer { prompt.update([]) }
+        prompt.hub = { testHub() }
+        prompt.update([SessionRequest(id: "s1", viewerId: "v1", viewerName: "Laptop", scope: .view)])
+        _ = try #require(prompt.panelFrame)
+    }
+}
+
 /// The viewer picks the protocol with its offer: a WebRTC offer (the iPhone's
 /// Screen Sharing viewer) is served by the WebRTC host, never by cmux.rd/1.
 struct MacScreenRdHostRoutingTests {

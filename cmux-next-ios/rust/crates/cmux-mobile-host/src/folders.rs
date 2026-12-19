@@ -22,15 +22,20 @@
 //! - **Never more than the Mac app can read.** hostd runs as the app's child
 //!   (same user, the app as its macOS responsible process), so the system's
 //!   own checks stand; a read the system refuses is `unreadable`.
-//! - **No macOS privacy prompt from a phone** (LAUNCH-NO-TCC-PROMPTS). The
-//!   folders macOS guards (`acpmux/data/protected-folders.json`: Desktop,
-//!   Documents, Downloads, Pictures, Music, Movies, iCloud Drive, cloud
-//!   storage, app data, other and network volumes) are opened only while the
-//!   app has Full Disk Access, which hostd checks the way the app's Agent
-//!   permissions page does (opening the TCC database: refused, never asked).
-//!   Otherwise they list as locked (`privacy`) and are never touched: every
-//!   path is checked a component at a time before hostd looks at it, and a
-//!   stat of the protected folder itself raises no prompt.
+//! - **Never fewer rights than the Mac app, never a prompt from a phone**
+//!   (LAUNCH-NO-TCC-PROMPTS; Aziz, 2026-12-19: "the iOS app should have the same full access the
+//!   Mac app has"). A folder macOS guards (`acpmux/data/protected-folders.json`: Desktop,
+//!   Documents, Downloads, Pictures, Music, Movies, iCloud Drive, cloud storage, app data, other
+//!   and network volumes) opens for a phone exactly when it opens for the app without asking:
+//!   the app holds Full Disk Access (checked as the app's Agent permissions page does: the TCC
+//!   database opens only with it) or that folder's own grant (Files & Folders: Desktop,
+//!   Documents, Downloads, removable and network volumes, File Provider; asked with
+//!   `TCCAccessPreflight`, which never prompts, [`tcc`]). Pictures, Music, Movies and other apps'
+//!   data have no grant of their own here and wait for Full Disk Access. Any other protected
+//!   folder lists as locked (`privacy`, with its `locked_kind` and `locked_service`) and is never
+//!   touched, whatever shares it (a tab's or Chat Folder too): every path is checked a component
+//!   at a time before hostd looks at it, and a stat of the protected folder itself raises no
+//!   prompt. `status` and `list` say which kinds are open (`grants`) next to `full_disk`.
 //! - **No escape.** A path is absolute (or `~`), has no `..`, and resolves one
 //!   component at a time: each prefix and each symlink target is checked
 //!   (case-insensitively, as APFS compares names) before hostd stats it, at
@@ -58,6 +63,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::services::Refusal;
+
+/// The app's per-folder privacy grants, asked without a prompt.
+#[path = "tcc.rs"]
+pub mod tcc;
 
 /// The service name.
 pub const SERVICE: &str = "folders";
@@ -304,25 +313,32 @@ pub fn forget_phone(phone: &str) {
 
 // MARK: - Scope
 
-/// Why a path is closed to a phone: macOS guards it with a privacy prompt, and the app has no
-/// Full Disk Access (no prompt from a phone). Nothing else closes a path (T45).
+/// Why a path is closed to a phone: macOS guards it with a privacy prompt, and the app holds
+/// neither Full Disk Access nor that folder's own grant (no prompt from a phone). Nothing else
+/// closes a path (T45).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Closed {
-    /// A folder macOS guards, of this kind (Documents, Desktop, ...).
+    /// A folder macOS guards, of this kind (`documents`, `desktop`, ...).
     Privacy(&'static str),
 }
 
 impl Closed {
-    fn refusal(self) -> Refusal {
+    /// The `privacy` refusal: the message names the folder and the exact grant, and the refusal
+    /// carries its kind and TCC service.
+    pub fn refusal(self) -> Refusal {
         let Closed::Privacy(kind) = self;
-        Refusal::new(
-            "privacy",
-            format!("macOS protects this folder ({kind}); give cmux Full Disk Access on this Mac to see it"),
-        )
+        let lock = tcc::Lock::of(kind);
+        Refusal { lock: Some(lock), ..Refusal::new("privacy", lock.message()) }
     }
 
     fn word(self) -> &'static str {
         "privacy"
+    }
+
+    /// The folder's kind and TCC service.
+    pub fn lock(self) -> tcc::Lock {
+        let Closed::Privacy(kind) = self;
+        tcc::Lock::of(kind)
     }
 }
 
@@ -379,12 +395,25 @@ fn under(path: &str, root: &str) -> bool {
     path == root || (path.starts_with(root) && path.as_bytes().get(root.len()) == Some(&b'/'))
 }
 
-/// What a phone may reach on this Mac now: the home folder (stored spelling) and
-/// whether the app has Full Disk Access.
+/// Every kind of protected folder, once each, in the list's order.
+pub fn protected_kinds() -> Vec<&'static str> {
+    let mut kinds: Vec<&'static str> = Vec::new();
+    for (_, kind, _) in protected().unwrap_or_default() {
+        if !kinds.contains(kind) {
+            kinds.push(*kind);
+        }
+    }
+    kinds
+}
+
+/// What a phone may reach on this Mac now: the home folder (stored spelling), whether the app
+/// has Full Disk Access, and which protected kinds' own grants it holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scope {
     pub home: PathBuf,
     pub full_disk: bool,
+    /// The protected kinds (`documents`, ...) whose own grant the app holds ([`tcc::service`]).
+    pub granted: std::collections::BTreeSet<&'static str>,
 }
 
 /// Whether the app (hostd's responsible process) has Full Disk Access: the TCC
@@ -394,7 +423,26 @@ fn probe_full_disk(home: &Path) -> bool {
 }
 
 impl Scope {
-    /// This Mac's scope, the Full Disk Access probe cached for 30 s.
+    /// The scope of `home`, each protected kind's grant asked of `granted` (its TCC service):
+    /// [`tcc::granted`] on this Mac, a fake in tests.
+    pub fn probe(home: PathBuf, full_disk: bool, granted: impl Fn(&'static str) -> bool) -> Scope {
+        let granted =
+            protected_kinds().into_iter().filter(|kind| tcc::service(kind).is_some_and(&granted)).collect();
+        Scope { home, full_disk, granted }
+    }
+
+    /// Whether a protected folder of `kind` opens now: Full Disk Access or its own grant.
+    pub fn opens(&self, kind: &str) -> bool {
+        self.full_disk || self.granted.contains(kind)
+    }
+
+    /// Every protected kind and whether it opens now ([`Scope::opens`]): the `grants` of
+    /// `status` and `list`.
+    pub fn grants(&self) -> std::collections::BTreeMap<&'static str, bool> {
+        protected_kinds().into_iter().map(|kind| (kind, self.opens(kind))).collect()
+    }
+
+    /// This Mac's scope, the Full Disk Access and per-folder grant probes cached for 30 s.
     pub fn current() -> Result<Scope, Refusal> {
         static CACHE: Mutex<Option<(Instant, Scope)>> = Mutex::new(None);
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
@@ -408,12 +456,13 @@ impl Scope {
             .map(PathBuf::from)
             .and_then(|home| crate::services::stored_spelling(&home))
             .ok_or_else(|| Refusal::new("unavailable", "this Mac's home folder is unknown"))?;
-        let scope = Scope { full_disk: probe_full_disk(&home), home };
+        let scope = Scope::probe(home.clone(), probe_full_disk(&home), tcc::granted);
         *cache = Some((Instant::now(), scope.clone()));
         Ok(scope)
     }
 
-    /// Whether `path` (absolute, normalized, no `..`) is closed to a phone.
+    /// Whether `path` (absolute, normalized, no `..`) is closed to a phone: inside a protected
+    /// folder whose kind does not open ([`Scope::opens`]).
     pub fn closed(&self, path: &Path) -> Option<Closed> {
         let folded = fold(path);
         // The data volume's firmlinked spelling of the same folders (`/System/Volumes/Data/Users/…`
@@ -429,6 +478,9 @@ impl Scope {
         let home = fold(&self.home);
         let Some(list) = protected() else { return Some(Closed::Privacy("folders macOS protects")) };
         list.iter().find_map(|(entry, kind, in_home)| {
+            if self.granted.contains(kind) {
+                return None;
+            }
             let root = if *in_home { format!("{home}/{entry}") } else { entry.clone() };
             under(&path, &root).then_some(Closed::Privacy(kind))
         })
@@ -551,6 +603,12 @@ pub struct Entry {
     /// `privacy` (see [`Closed`]): shown, never opened.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locked: Option<&'static str>,
+    /// A locked folder's protected kind (`documents`, ...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locked_kind: Option<&'static str>,
+    /// The TCC service whose grant opens a locked folder; absent: only Full Disk Access does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locked_service: Option<&'static str>,
 }
 
 /// One `list` answer.
@@ -562,6 +620,8 @@ pub struct Listing {
     pub parent: Option<String>,
     pub home: String,
     pub full_disk: bool,
+    /// Every protected kind and whether it opens now ([`Scope::grants`]).
+    pub grants: std::collections::BTreeMap<&'static str, bool>,
     pub entries: Vec<Entry>,
     pub truncated: bool,
 }
@@ -686,13 +746,16 @@ pub fn list_folder(scope: &Scope, resolved: &Path, hidden: bool) -> Result<Listi
             "other"
         };
         let child = real.join(name);
+        let closed = scope.closed(&child);
         entries.push(Entry {
             name: name.to_owned(),
             kind,
             size: (kind == "file").then(|| u64::try_from(stat.st_size).unwrap_or(0)),
             modified_ms: Some(modified_seconds(&stat).saturating_mul(1000)),
             hidden: hidden_item,
-            locked: scope.closed(&child).map(Closed::word),
+            locked: closed.map(Closed::word),
+            locked_kind: closed.map(|c| c.lock().kind),
+            locked_service: closed.and_then(|c| c.lock().service),
         });
     }
     entries.sort_by(|a, b| {
@@ -713,6 +776,7 @@ pub fn list_folder(scope: &Scope, resolved: &Path, hidden: bool) -> Result<Listi
         path: text(&real),
         home: text(&scope.home),
         full_disk: scope.full_disk,
+        grants: scope.grants(),
         entries,
         truncated,
     })
@@ -722,13 +786,35 @@ pub fn list_folder(scope: &Scope, resolved: &Path, hidden: bool) -> Result<Listi
 
 /// A file of this Mac a phone reads (`file`, `file-preview`) outside the folders the Mac
 /// shares with it anyway: any file the app can read, dotfiles too (T45), except inside a
-/// folder macOS guards while the app has no Full Disk Access ([`Scope::closed`]).
+/// folder macOS guards that the app may not open without asking ([`Scope::closed`]).
 pub fn confine_file(scope: &Scope, requested: &str) -> Result<PathBuf, Refusal> {
     if !requested.starts_with('/') {
         return Err(Refusal::new("bad_request", "path must be absolute"));
     }
     let lexical = scope.requested(requested)?;
     scope.resolve(&lexical)
+}
+
+/// A phone's `file` path, before anything shares it: `privacy` when it names a file inside a
+/// protected folder that does not open, even a tab's or a Chat Folder's (opening it would ask
+/// the person on the Mac, and the phone would wait for that click). A path that is not absolute
+/// passes here; the caller refuses it.
+pub fn phone_may_open(scope: &Scope, requested: &str) -> Result<(), Refusal> {
+    match scope.requested(requested) {
+        Ok(lexical) => match scope.closed(&lexical) {
+            Some(closed) => Err(closed.refusal()),
+            None => Ok(()),
+        },
+        Err(_) => Ok(()),
+    }
+}
+
+/// [`phone_may_open`] on a resolved path (its links followed).
+pub fn phone_may_open_resolved(scope: &Scope, resolved: &Path) -> Result<(), Refusal> {
+    match scope.closed(resolved) {
+        Some(closed) => Err(closed.refusal()),
+        None => Ok(()),
+    }
 }
 
 /// [`confine_file`]'s check again on the opened file's real path.
@@ -781,7 +867,8 @@ pub fn answer(
         "status" => {
             let scope = scope()?;
             Ok(json!({"v": 1, "granted": grants.holds(asker.phone, identity_key),
-                      "home": scope.home.to_string_lossy(), "full_disk": scope.full_disk}))
+                      "home": scope.home.to_string_lossy(), "full_disk": scope.full_disk,
+                      "grants": scope.grants()}))
         }
         "grant" => {
             let trigger = arg(args, "trigger").unwrap_or_default();
@@ -794,9 +881,8 @@ pub fn answer(
             )?;
             tracing::info!(phone = asker.phone, "a phone recorded its folder alert");
             let scope = scope()?;
-            Ok(
-                json!({"v": 1, "granted": true, "home": scope.home.to_string_lossy(), "full_disk": scope.full_disk}),
-            )
+            Ok(json!({"v": 1, "granted": true, "home": scope.home.to_string_lossy(),
+                      "full_disk": scope.full_disk, "grants": scope.grants()}))
         }
         "revoke" => {
             let held = grants.revoke(asker.phone)?;

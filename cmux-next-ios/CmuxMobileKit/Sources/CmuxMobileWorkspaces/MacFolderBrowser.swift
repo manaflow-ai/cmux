@@ -251,7 +251,7 @@ struct MacFolderPage: View {
     @ViewBuilder private func footer(_ listing: MacFolderListing) -> some View {
         let lines = Self.footerLines(listing, macName: session.macName)
         if !lines.isEmpty {
-            // At most three lines, each its own sentence: one Text, not a list.
+            // A few lines, each its own sentence or settings path: one Text, not a list.
             Text(lines.joined(separator: "\n\n"))
             .accessibilityIdentifier("folders.footer")
         }
@@ -343,7 +343,19 @@ struct MacFolderPage: View {
     /// Why some items don't open, and what the Mac left out.
     static func footerLines(_ listing: MacFolderListing, macName: String) -> [String] {
         var lines: [String] = []
-        if listing.entries.contains(where: { $0.locked == .privacy }) {
+        let locked = listing.entries.compactMap { entry in entry.privacyAccess.map { (entry, $0) } }
+        // Folders their own Files & Folders switch opens (a Mac that names it): which ones, and where.
+        var named: [String] = []
+        for (entry, access) in locked {
+            guard case .filesAndFolders(let kind) = access else { continue }
+            let name = kind.flatMap(MacPrivacyAccess.folderName(kind:)) ?? entry.name
+            if !named.contains(name) { named.append(name) }
+        }
+        if !named.isEmpty {
+            lines.append(MacPrivacyAccess.allowTitle(folders: named, macName: macName))
+            lines.append(MacPrivacyAccess.filesAndFolders(kind: nil).settingsPath)
+        }
+        if locked.contains(where: { $0.1 == .fullDisk }) {
             lines.append(String(localized: "Folders macOS protects, such as Desktop and Documents, open after you give cmux Full Disk Access on \(macName): System Settings > Privacy & Security > Full Disk Access."))
         }
         if listing.truncated {
@@ -448,7 +460,9 @@ struct MacFolderRow: View {
 
     private var detail: String? {
         switch entry.locked {
-        case .privacy: return String(localized: "Needs Full Disk Access")
+        case .privacy:
+            if case .filesAndFolders = entry.privacyAccess { return MacPrivacyAccess.needsFilesAndFolders }
+            return String(localized: "Needs Full Disk Access")
         case nil: break
         }
         var parts: [String] = []

@@ -118,6 +118,25 @@ fn the_stateless_rules_answer() {
         a["answer"],
         json!({"decision": "always", "scope": "view", "then_permission": "full"})
     );
+    let phone = m
+        .call(
+            "rd_hub_phone_request",
+            json!({"requested": "view", "viewer_name": "iPhone", "viewer_platform": "ios", "stored": "view",
+                   "phones": [{"name": "iPhone", "full_access": true}]}),
+        )
+        .unwrap();
+    assert_eq!(
+        phone,
+        json!({"why": "approved_phone", "answer": {"decision": "always", "scope": "view", "then_permission": "full"}})
+    );
+    let machine = m
+        .call(
+            "rd_hub_phone_request",
+            json!({"requested": "full", "viewer_name": "iPhone", "viewer_platform": "macos",
+                   "phones": [{"name": "iPhone", "full_access": true}]}),
+        )
+        .unwrap();
+    assert_eq!(machine, json!({"why": "not_a_phone", "answer": null}));
     let levels = m.call("rd_hub_access", Value::Null).unwrap();
     assert_eq!(levels["levels"].as_array().unwrap().len(), 4);
     assert_eq!(levels["choices"][0]["title"]["text"], "Deny");

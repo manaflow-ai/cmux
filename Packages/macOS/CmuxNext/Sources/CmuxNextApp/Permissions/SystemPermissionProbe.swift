@@ -9,7 +9,8 @@ import Foundation
 /// the helper's grants come from Computer Use Setup (`permissions_status`
 /// in the helper), Full Disk Access from opening the TCC database for
 /// reading, camera and microphone from `AVCaptureDevice`, automation from
-/// `AEDeterminePermissionToAutomateTarget` without asking.
+/// `AEDeterminePermissionToAutomateTarget` without asking, Files & Folders
+/// from TCC's preflight (``FolderAccessCheck``).
 ///
 /// Changes: the app becoming active (the person comes back from System
 /// Settings), macOS's Accessibility trust notification, and each change of
@@ -43,6 +44,8 @@ final class SystemPermissionProbe: PermissionProbe {
         case .automation:
             guard let target else { return .unknown }
             return await SystemPermissionAccess().automation(of: target, ask: false)
+        case .desktopFolder, .documentsFolder, .downloadsFolder, .removableVolumes, .networkVolumes, .iCloudDrive:
+            return await SystemPermissionAccess().folderAccess(kind)
         }
     }
 

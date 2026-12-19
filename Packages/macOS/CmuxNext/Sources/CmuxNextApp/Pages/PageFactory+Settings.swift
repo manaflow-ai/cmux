@@ -182,6 +182,7 @@ extension PageFactory {
                       PageRoute(prefix: WorktreeSetupPageRoute.prefix, provider: WorktreeSetupPageRoute(connection: { [weak services] in services?.machines.local.connection }, pickFolder: { [weak services] in await services?.viewers.picker.open(.init(choose: .folders))?.first }, gitHubRepos: { [picker = CloudGitHubPicker(auth: services.cloud.auth, identity: services.cloud.installIdentity)] in await picker.repos(query: $0) })),
                       PageRoute(prefix: ExtensionSettingsPageRoute.prefix, provider: ExtensionSettingsPageRoute(apps: services.apps.client) { [weak services] in services?.machines.local.connection }),
                       PageRoute(prefix: "cmux.settings.mobile.", provider: MobilePageProvider(host: services.iphone)),
+                      PageRoute(prefix: PhoneAccessPageRoute.prefix, provider: PhoneAccessPageRoute(checklist: { [weak services] in services?.agentPermissions.phoneAccess })),
                       PageRoute(prefix: ChannelsPageProvider.prefix,
                                 provider: ChannelsPageProvider(updater: services.updater, daemon: { @MainActor [weak services, daemons = services.acpmuxDaemons] in
                                     guard let environment = services.flatMap(QuitAgents.environment) else { return nil }
