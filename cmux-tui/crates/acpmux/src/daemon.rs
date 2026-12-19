@@ -479,8 +479,8 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // Bind before durable startup work, so clients can connect independently of journal replay.
     // Requests wait for the hub and launch tokens; agent spawns wait for `finish_startup`.
     // A restart's exec in place keeps the listener, whose backlog held the dials meanwhile: no
-    // stale-socket removal, no bind. A take-over serves the listeners the daemon it took over
-    // from handed it (`daemon/listener_handover.rs`): the same sockets, whose queues never closed.
+    // stale-socket removal, no bind. A take-over keeps the old queue for dials in flight
+    // and publishes its own Unix listener so fresh connections identify this process.
     #[cfg(unix)]
     let mut taken_over = listener_handover::take_received();
     // A restart that stopped the last daemon (a service manager's, `daemon restart`'s): the
@@ -499,28 +499,9 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         }
     }
     #[cfg(unix)]
-    let unix_listener = match (
-        handed.unix(&socket_path()),
-        taken_over.unix.map(|l| listener_handover::usable(l, &socket_path())),
-    ) {
-        (Some(listener), _) => listener,
-        (None, Some(Ok(l))) => {
-            tracing::info!(
-                "serving {} handed over by the previous daemon",
-                socket_path().display()
-            );
-            tokio::net::UnixListener::from_std(l)?
-        }
-        // A handed listener this start does not serve is closed (`usable` drops it) before it
-        // binds: kept open, it answers the connect that looks for a live daemon at the socket.
-        (None, other) => {
-            if let Some(Err(why)) = other {
-                tracing::warn!("the handed-over listener is not served ({why}); binding instead");
-            }
-            let ours_or_gone = listener_handover::listener_is_ours_or_gone;
-            crate::server::bind_daemon_unix(&socket_path(), ours_or_gone).await?
-        }
-    };
+    let (unix_listener, backlog) =
+        listener_handover::activate(&socket_path(), handed.unix(&socket_path()), taken_over.unix)
+            .await?;
     #[cfg(not(unix))]
     let unix_listener = crate::server::bind_unix(&socket_path()).await?;
     #[cfg(unix)]
@@ -1115,6 +1096,12 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     #[cfg(unix)]
     let unix =
         tokio::spawn(socket_rebind::serve(hub.clone(), unix_listener, rebound_rx, v2.clone()));
+    #[cfg(unix)]
+    if let Some(backlog) = backlog {
+        listener_handover::drain(backlog, |stream| {
+            crate::server::serve_accepted_restored(hub.clone(), stream, v2.clone(), None);
+        });
+    }
     // A socket that drops slow senders is bound again (`daemon/socket_probe.rs`). The hub's scope
     // owns the task (its close cancels and joins it); it still ends with this function.
     #[cfg(unix)]
@@ -1822,7 +1809,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     // The lock is free: the next daemon starts, and its carrier's registration replaces this one's.
     crate::server::machine_enroll::end_carrier_handover(&hub).await;
-    tracing::info!("stopped");
+    login_placement::stopped(handing_off);
     Ok(())
 }
 

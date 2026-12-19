@@ -412,6 +412,8 @@ pub(crate) struct AcpmuxLink {
     /// A reply waited for past its call's timeout ([`AcpmuxLink::call_while_alive_or_late`]): `close`
     /// leaves the socket open for it, and the wait closes it when it ends.
     late: AtomicBool,
+    /// This acpmux's `initialize` reply, read once (`list_gate`'s `hello`).
+    hello: OnceLock<Value>,
     /// The capability ids this acpmux serves, read once (`list_gate`'s `capabilities`).
     capabilities: OnceLock<Vec<String>>,
 }
@@ -454,6 +456,7 @@ impl AcpmuxLink {
             next_id: AtomicU64::new(1),
             closed: Arc::new(AtomicBool::new(false)),
             late: AtomicBool::new(false),
+            hello: OnceLock::new(),
             capabilities: OnceLock::new(),
         });
         let pending = link.pending.clone();

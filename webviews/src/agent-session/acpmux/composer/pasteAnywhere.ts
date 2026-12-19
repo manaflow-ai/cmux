@@ -27,7 +27,7 @@ const TEXTLESS_INPUTS = new Set([
   "submit",
 ]);
 /// A modal dialog keeps the keyboard: nothing in it hands a paste to the composer behind it.
-const MODAL = 'dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"]';
+const MODAL = 'dialog[open], [role="dialog"][aria-modal="true"], [role="alertdialog"], .cv-annotation-editor';
 
 function elementOf(target: EventTarget | null): Element | null {
   if (!target || typeof (target as Node).nodeType !== "number") return null;

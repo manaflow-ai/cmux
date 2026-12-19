@@ -38,8 +38,8 @@ work, and macOS may ask once for keychain access or a permission. Your data is n
 ## What to check after the update
 
 1. About cmux shows version 1.0.0 (build 116). The app is still `/Applications/cmux.app`.
-2. cmux asks "Import your classic cmux workspaces?" with the count of workspaces and browser tabs. After
-   Import, a toast says "Workspaces from classic cmux are open." Check your windows, workspaces, groups
+2. cmux brings classic's workspaces over without asking; a toast says "Workspaces from classic cmux are
+   open." (with workspaces of your own already here: "...were added at the bottom of the sidebar."). Check your windows, workspaces, groups
    (name, color, collapsed), pins, colors, splits and tab names; terminals open in their folders.
 3. The sidebar lists your workspaces. If it shows none, check `"sidebar": {"showProjects": false}` in
    `~/.config/cmux/cmux-next.json` (an earlier nightly-next can leave it; B14 in the runbook).

@@ -35,18 +35,39 @@ impl Mux {
         mutation: &WorkspaceMutation,
         explicit_name: bool,
     ) -> anyhow::Result<WorkspacePlacement> {
-        self.create_empty_workspace_with_mutation_inner(
-            name,
-            requested_key,
-            None,
-            expected_generation,
-            expected_revision,
-            mutation,
-            true,
-            crate::state::home_store::EmptyWorkspaceMark::None,
-            true,
-            explicit_name,
-        )
+        use crate::state::created_by::{CreatedBy, CreatorKind};
+
+        // Chief uses the raw create so a subagent or an adopted chat keeps
+        // its workspace key. Like an agent workspace.create without a creator
+        // workspace, it should neither select the new row nor inherit the
+        // person's selected group. Origin is only a placement hint. The
+        // connection's actor still authorizes and owns the mutation.
+        let create = |focus| {
+            self.create_empty_workspace_with_mutation_inner(
+                name,
+                requested_key,
+                None,
+                expected_generation,
+                expected_revision,
+                mutation,
+                true,
+                crate::state::home_store::EmptyWorkspaceMark::None,
+                focus,
+                explicit_name,
+            )
+        };
+        if mutation.origin != "optchat-chief" {
+            return create(true);
+        }
+        CreatedBy {
+            kind: CreatorKind::Agent,
+            workspace: None,
+            session: None,
+            session_name: None,
+            host: None,
+            purpose: None,
+        }
+        .scoped(|| create(false))
     }
 
     /// Stage an empty workspace for a resource effect. `mark` (ephemeral,

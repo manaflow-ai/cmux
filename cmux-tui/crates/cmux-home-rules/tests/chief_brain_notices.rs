@@ -126,6 +126,18 @@ fn a_trace_line_carries_the_same_fields() {
 }
 
 #[test]
+fn a_trace_line_names_the_model_that_answered() {
+    // No model chosen: the turn asked for none and Claude Code answered on Sonnet (build 117,
+    // the Chief card said Opus 5.5). An older trace names only the model asked for.
+    let served = r#"{"ev":"turn.end","harness":"claude","model":null,"served_model":"claude-sonnet-5-5","ms":1}"#;
+    let t = op("engine_turn_from_line", json!({"line": served}))["turn"].clone();
+    assert_eq!(t["model"], json!("claude-sonnet-5-5"));
+    let asked = r#"{"ev":"turn.end","harness":"claude","model":"claude-opus-5-5","ms":1}"#;
+    let t = op("engine_turn_from_line", json!({"line": asked}))["turn"].clone();
+    assert_eq!(t["model"], json!("claude-opus-5-5"));
+}
+
+#[test]
 fn recent_turns_are_the_last_turn_ends_newest_first() {
     let line = |n: u32| format!(r#"{{"ev":"turn.end","harness":"h{n}","ms":1}}"#);
     let today = format!("{}\n{{\"ev\":\"turn.start\"}}\n{}\n\n", line(1), line(2));

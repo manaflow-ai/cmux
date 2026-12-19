@@ -152,6 +152,7 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `idle` | app idle | default session | no |
 | `idle-compare` | app idle | default session | no |
 | `ios-pagedlist` | iOS lists (the shared PagedList) | 24 scroll cases under a flood, edits and inserts; 100,000 rows in a 300-row window | no (after merge: `cmux-next-ios-pagedlist-stress.yml` on a feat-cmux-next push that changes the list, or a dispatch; it fails only when the row being read moves over 0.5 pt or a case measures nothing; pull requests skip it since #72470) |
+| `ios-terminal-scroll` | iOS terminal (scroll, Jump to bottom, the frame's placement) | a busy agent CLI (360 lines a second) and a 10 Mbit/s flood, scrolled by a script and by a finger | no (a pull request that changes the terminal's scroll runs the same suite as the FlowSuite flow `terminal-scroll-while-streaming`, which fails only on blank or misplaced frames, a reader's rows moving, or a gesture left in the wrong state; frame times are reported) |
 | `large-session` | sidebar, new tab, new workspace and launch at a long session's size (`scripts/cmux-next/large-session-bench.py`) | small vs large session, mock Codex | no |
 | `launch` | launch | default session | no |
 | `launch-background` | launch | default session | no |
@@ -162,8 +163,10 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `local-chat` | agent chat | one chat | no |
 | `local-summary` | on-device session summary model | 30 labeled sessions | no |
 | `localization-discovery` | localization tooling | excluded dependency trees (#63387) | no |
+| `make-gif-mem` | GIF encoder peak memory | synthetic 60 s clip at 1440×900, GIF at 720 px and 50 fps | no |
 | `mcp-fanout` | agents | N chats | no |
 | `mobile-flows` | iOS | per flow | no |
+| `native-app-build` | macOS CmuxNextApp compilation | cold, unchanged, incremental and warm-dependency builds | no |
 | `newtab` | tabs | idle and loaded | no |
 | `nightly-publication-clock` | Nightly publication (workflow start to the public arm64 appcast write, `scripts/measure/nightly-publication-clock.py`) | one Nightly run | no |
 | `omnibar` | omnibar | n/a | no |
@@ -179,6 +182,7 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `projection-way-back` | cloud | N files | no |
 | `published-idle` | apps | n/a | no |
 | `rivals` | launch | n/a | no |
+| `rust-leaf-rebuild` | Rust incremental compilation | standalone leaf tests without a prior product build | no |
 | `screen-share` | screen share | n/a | no |
 | `session-benches` | acpmux daemon | long session | no |
 | `snappy` | agent chat | one chat | no |

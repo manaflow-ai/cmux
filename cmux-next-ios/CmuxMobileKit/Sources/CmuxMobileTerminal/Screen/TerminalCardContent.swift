@@ -7,30 +7,28 @@ public enum TerminalCardContent: Equatable, Sendable {
     case connecting
     /// The page's snapshot (the session started in this launch).
     case snapshot
-    /// The Mac's screen as text, fetched for a tab not opened in this launch.
+    /// The Mac's screen as text, for a tab that has no frame of its page at all.
     case screenText
-    /// A frame saved in an earlier launch, for a tab not opened in this
-    /// launch, until the Mac's screen arrives: drawn dimmed, never as the
-    /// current screen (VERIFY-round8 Claim 8: old Codex output shown while
-    /// the Mac had moved on).
+    /// A frame of the page kept for a tab not opened in this launch (saved in an earlier
+    /// launch): the terminal as this phone draws it, shown as it is. It may be out of date; the
+    /// Mac's screen as text never replaces it (one colour, the Mac's width; 2026-12-15: a
+    /// card is the tab as it would open).
     case savedFrame
     /// The static labeled placeholder.
     case placeholder
 
-    /// `screenTextIsNewer`: the Mac's screen text arrived after the page's
-    /// last snapshot (a started tab whose page is off screen while the grid
-    /// shows, D6): the text is the current screen then.
+    /// A frame of the page wins wherever there is one: `screenText` (and `screenTextIsNewer`,
+    /// a started tab's text that arrived after its last snapshot) only fills a card with none.
     public static func choose(sessionStarted: Bool, connecting: Bool, hasSnapshot: Bool, screenText: String?,
                               screenTextIsNewer: Bool = false) -> Self {
+        let hasText = screenText?.contains(where: { !$0.isWhitespace }) ?? false
         if sessionStarted {
             if connecting { return .connecting }
-            if screenTextIsNewer, let screenText, screenText.contains(where: { !$0.isWhitespace }) { return .screenText }
-            return hasSnapshot ? .snapshot : .placeholder
+            if hasSnapshot { return .snapshot }
+            return screenTextIsNewer && hasText ? .screenText : .placeholder
         }
-        // Not opened in this launch: a saved frame may be from long ago (or a
-        // blank first frame); the Mac's screen now is the truth.
-        if let screenText, screenText.contains(where: { !$0.isWhitespace }) { return .screenText }
-        return hasSnapshot ? .savedFrame : .placeholder
+        if hasSnapshot { return .savedFrame }
+        return hasText ? .screenText : .placeholder
     }
 
     /// A frozen preview's choice (the quick slide's dock): the page's own frame wherever there is
@@ -262,6 +260,23 @@ public struct TerminalCardCrop: Equatable, Sendable {
     public var visibleHeight: CGFloat { width * aspect }
     /// The image's top in the card view (0 or negative).
     public var imageTop: CGFloat { min(0, visibleHeight - (imageHeight - max(0, bottomTrim))) }
+
+    /// What TabsKit moves the page, and a card drawn from the page's top, up by so the card shows
+    /// this crop (`TabsDataSource.zoomContentOffset`): the same place `imageTop` puts the frame,
+    /// reached by the kit, which moves there with the zoom's scale instead of in one frame.
+    public var anchorOffset: CGFloat { -imageTop }
+
+    /// The band at a still's bottom the card leaves below its edge: the page's `chrome` (the
+    /// toolbar inset and the dock, where a still draws nothing), or more when the rows drawn end
+    /// sooner (`rowsEnd`: their end as a fraction of the still's height, `TerminalFrameKeep.rowsEnd`),
+    /// less `margin` kept under the last row. So the card ends under the newest row, and a still
+    /// whose rows fit the card is shown from its top, as the page shows it. Before, a shell with a
+    /// few lines of output had a card cut to the page's bottom: its first rows were off the card's
+    /// top, an idle prompt's card was empty, and the page slid up as it shrank onto its card.
+    public static func bottomTrim(chrome: CGFloat, imageHeight: CGFloat, rowsEnd: CGFloat?, margin: CGFloat) -> CGFloat {
+        guard let rowsEnd else { return max(0, chrome) }
+        return max(0, chrome, imageHeight * (1 - min(1, max(0, rowsEnd))) - margin)
+    }
 
     /// Where the page's frame goes: the grid card's crop (`imageTop`), or at the top as the page
     /// shows it (`asPage`: the quick slide's frozen preview, laid out at the page's size).

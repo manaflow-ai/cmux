@@ -105,4 +105,21 @@ import Testing
         let shared = sharedCoverage(pv.outline(in: box))
         expectSameShape(covered, shared, "quote, outgoing \(outgoing), long \(long)")
     }
+
+    /// `HomeBubbleStyle.path` (used by Meet Chief onboarding bubbles) matches the transcript's `BubblePath.make`
+    /// outline pixel for pixel, including 1-line half-circle ends and the hanging tail inside the body span.
+    @Test(arguments: [(1, true, true), (1, false, true), (2, true, true), (2, false, true), (1, true, false), (2, false, false)] as [(Int, Bool, Bool)])
+    func homeBubbleStyleMatchesTranscriptOutline(lines: Int, outgoing: Bool, tail: Bool) {
+        let h = Fixture.lineHeight * CGFloat(lines) + 2 * Fixture.bubblePadY
+        let body = CGRect(x: 40, y: 20, width: lines == 1 ? 35 : 220, height: h)
+        let stylePath = HomeBubbleStyle.path(body: body, outgoing: outgoing, tail: tail, scale: 1)
+        let expected = BubblePath.make(body: body, outgoing: outgoing, tail: tail, circularEnds: lines == 1)
+        let got = sharedCoverage(UIBezierPath(cgPath: stylePath))
+        let want = sharedCoverage(expected)
+        expectSameShape(got, want, "HomeBubbleStyle \(lines)-line outgoing \(outgoing) tail \(tail)")
+        let box = stylePath.boundingBoxOfPath
+        #expect(abs(box.minX - body.minX) < 0.01 && abs(box.maxX - body.maxX) < 0.01)
+        let expectedDrop = tail ? HomeBubbleStyle.tailDrop(outgoing: outgoing) : 0
+        #expect(abs(box.maxY - (body.maxY + expectedDrop)) < 0.05)
+    }
 }

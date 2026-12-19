@@ -19,10 +19,13 @@ export function permissionReading(state: PermissionClientState | undefined) {
 
 /// Runs the chat-wide work for `state` and says whether a failed read has lasted past the deadline
 /// (the panel's one quiet line). `enabled` false runs nothing, for a panel whose pane runs it.
+/// `attached` false holds auto-retry and the quiet line until the chat's own attach answers on a
+/// live link, so a restarting or blank unattached pane never flashes a permission-read banner.
 export function usePermissionUpkeep(
   state: PermissionClientState | undefined,
   actions: Actions,
   enabled = true,
+  attached = true,
 ): boolean {
   const stateRef = useRef(state);
   const actionsRef = useRef(actions);
@@ -63,10 +66,11 @@ export function usePermissionUpkeep(
     };
   }, [enabled]);
   const { reading, failed } = permissionReading(state);
+  const active = enabled && attached;
   const { stillTrying } = useAutoRetry(
-    enabled && failed ? state?.error : undefined,
+    active && failed ? state?.error : undefined,
     () => actionsRef.current.onRefresh(),
-    { busy: !!state?.loading || !!state?.busy },
+    { busy: active && (!!state?.loading || !!state?.busy) },
   );
-  return enabled && reading && stillTrying;
+  return active && reading && stillTrying;
 }

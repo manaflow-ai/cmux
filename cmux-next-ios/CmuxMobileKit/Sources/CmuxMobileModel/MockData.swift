@@ -174,6 +174,9 @@ extension AppStore {
         // CMUX_MOBILE_MOCK_GROUPS=1: the Mac Studio's rows in its sidebar order, with two of its
         // workspace groups (GroupCollapseUITests).
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_GROUPS"] == "1" { all = Self.mockGroups(all) }
+        // CMUX_MOBILE_MOCK_ARCHIVE_PIN=1 (with the groups): the Mac's archive and pin-in-group marks
+        // (ArchivePinInGroupUITests).
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_ARCHIVE_PIN"] == "1" { all = Self.mockArchivePin(all) }
         return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all, feed: feed, tabMemory: tabMemory, groupFolds: groupFolds)
     }
 
@@ -266,6 +269,11 @@ extension AppStore {
                 WorkspaceLayout.Pane(id: 1, tabIDs: tabs.map(\.id), activeTabID: tabs[active].id, isFocused: true),
             ], root: .pane(1))])
         }
+        // CMUX_MOBILE_MOCK_STRIP_TITLE=TITLE: the workspace's name ("_" stands for a space), for the
+        // grid's top bar with a three-letter name and a sixty-character one (TabSelectBarUITests).
+        if let title = environment["CMUX_MOBILE_MOCK_STRIP_TITLE"], !title.isEmpty {
+            workspace.title = title.replacingOccurrences(of: "_", with: " ")
+        }
         return workspace
     }
 
@@ -284,6 +292,29 @@ extension AppStore {
     /// `CMUX_MOBILE_MOCK_GROUPS=1`): Ship and Docs, which hold rows, then the two empty groups.
     public static var mockListedGroups: [String: [MacWorkspaceGroup]] {
         ["mac-studio": [mockShipGroup, mockDocsGroup, mockLaterGroup, mockArchiveGroup]]
+    }
+
+    /// The Mac's marks on the grouped mock rows, in the order its document keeps them: in Ship,
+    /// cmux-next-ios pinned inside the group (first), then cmux.com, then fleet archived (last);
+    /// Docs archived as a group, so both its rows draw dimmed.
+    public static func mockArchivePin(_ rows: [Workspace]) -> [Workspace] {
+        let web = rows.first { $0.id == "ws-web" }?.sidebarIndex
+        let ios = rows.first { $0.id == "ws-ios" }?.sidebarIndex
+        return rows.map { row in
+            var row = row
+            switch row.id {
+            case "ws-ios":
+                row.isPinnedInGroup = true
+                row.sidebarIndex = web ?? row.sidebarIndex
+            case "ws-web": row.sidebarIndex = ios ?? row.sidebarIndex
+            case "ws-infra": row.isArchived = true
+            case "ws-design", "ws-blog":
+                row.isArchived = true
+                row.group?.isArchived = true
+            default: break
+            }
+            return row
+        }
     }
 
     public static func mockGroups(_ rows: [Workspace]) -> [Workspace] {

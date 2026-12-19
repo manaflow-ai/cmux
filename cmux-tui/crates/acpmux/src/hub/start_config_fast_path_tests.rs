@@ -1,0 +1,216 @@
+//! `new_session` skips redundant `session/set_model` and effort `session/set_config_option`
+//! RPC round trips when a freshly started or warm-pooled harness already reports the requested
+//! start model and effort, while still sending them whenever the model changes or differs.
+
+use super::*;
+use crate::config::{Config, StoreMode};
+use std::path::{Path, PathBuf};
+
+const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+
+fn bare_meta() -> SessionMeta {
+    serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "s-1",
+        "name": "test",
+        "harness": "codex",
+        "cwd": "/tmp",
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn cold_start_uses_only_the_active_models_reported_levels() {
+    let mut meta = bare_meta();
+    meta.config_options = Some(
+        json!([
+            {"id":"model","currentValue":"astra"},
+            {"id":"reasoning_effort","options":[{"value":"ultra"}]}
+        ])
+        .into(),
+    );
+    assert!(session_offers(&meta, "astra", "ultra"));
+    assert!(!session_offers(&meta, "sol", "ultra"));
+    assert!(!session_offers(&meta, "astra", "persistent"));
+}
+
+#[test]
+fn already_on_start_model_matches_reported_legacy_and_config_option() {
+    let mut meta = bare_meta();
+    assert!(!already_on_start_model(&meta, "gpt-6.2-sol"));
+
+    // Legacy ACP `models.currentModelId` match (Codex / Antigravity / Gemini).
+    meta.models = Some(json!({
+        "currentModelId": "gpt-6.2-sol",
+        "availableModels": [{"modelId": "gpt-6.2-sol", "name": "GPT-6.2 Sol"}]
+    }));
+    assert!(already_on_start_model(&meta, "gpt-6.2-sol"));
+    assert!(!already_on_start_model(&meta, "gpt-6-luna"));
+
+    // Config-option `"model"` match with consistent legacy field.
+    meta.config_options = Some(
+        json!([
+            {
+                "id": "model",
+                "category": "model",
+                "type": "select",
+                "currentValue": "gpt-6.2-sol",
+                "options": [
+                    {"value": "gpt-6.2-sol", "name": "GPT-6.2 Sol"},
+                    {"value": "gpt-6-luna", "name": "GPT-6 Luna"}
+                ]
+            }
+        ])
+        .into(),
+    );
+    assert!(already_on_start_model(&meta, "gpt-6.2-sol"));
+    assert!(!already_on_start_model(&meta, "gpt-6-luna"));
+
+    // Disagreeing legacy `models.currentModelId` forces the RPC so both stay in sync.
+    meta.models = Some(json!({"currentModelId": "gpt-6-luna"}));
+    assert!(!already_on_start_model(&meta, "gpt-6.2-sol"));
+}
+
+#[test]
+fn already_on_start_effort_handles_all_effort_ids_and_model_changes() {
+    for option_id in ["effort", "reasoning_effort", "thinking_level", "thought_level"] {
+        let mut meta = bare_meta();
+        meta.config_options = Some(
+            json!([
+                {"id": option_id, "currentValue": "high"}
+            ])
+            .into(),
+        );
+        assert!(already_on_start_effort(&meta, "high", false), "option {option_id}");
+        assert!(!already_on_start_effort(&meta, "medium", false), "option {option_id}");
+        assert!(
+            !already_on_start_effort(&meta, "high", true),
+            "model change must force effort re-assertion for {option_id}"
+        );
+    }
+
+    let mut ultra = bare_meta();
+    ultra.config_options = Some(
+        json!([
+            {"id": crate::claude_stdio::ULTRACODE_OPTION, "currentValue": "on"},
+            {"id": "effort", "currentValue": "xhigh"}
+        ])
+        .into(),
+    );
+    assert!(already_on_start_effort(&ultra, "ultracode", false));
+    assert!(!already_on_start_effort(&ultra, "xhigh", false));
+    assert!(!already_on_start_effort(&ultra, "ultracode", true));
+}
+
+fn picker_hub(
+    models: &str,
+    default_model: Option<&str>,
+    default_effort: Option<&str>,
+    pooled: bool,
+) -> (Arc<Hub>, tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = dir.path().join("calls.jsonl");
+    let mut defaults = serde_json::Map::new();
+    if let Some(m) = default_model {
+        defaults.insert("model".into(), json!(m));
+    }
+    if let Some(e) = default_effort {
+        defaults.insert("effort".into(), json!(e));
+    }
+    let cfg_val = json!({
+        "harnesses": {
+            "codex": {
+                "argv": ["python3", FAKE],
+                "env": {
+                    "FAKE_PICKER": "1",
+                    "FAKE_MODELS": models,
+                    "FAKE_CALLS": calls.to_str().unwrap(),
+                    "CODEX_HOME": dir.path().join("codex-home").to_str().unwrap()
+                }
+            }
+        },
+        "defaultHarness": "codex",
+        "permissionPolicy": "approve-all",
+        "defaults": {"codex": defaults},
+        "pool": {"enabled": pooled, "debounceMs": 0}
+    });
+    let mut cfg: Config = serde_json::from_value(cfg_val).unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    (hub, dir, calls)
+}
+
+fn read_calls(calls: &Path) -> Vec<(String, String)> {
+    let text = std::fs::read_to_string(calls).unwrap_or_default();
+    text.lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .map(|v| match v["method"].as_str().unwrap() {
+            "session/set_model" => {
+                ("model".to_owned(), v["params"]["modelId"].as_str().unwrap().to_owned())
+            }
+            _ => (
+                v["params"]["configId"].as_str().unwrap().to_owned(),
+                v["params"]["value"].as_str().unwrap().to_owned(),
+            ),
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn matching_start_model_and_effort_send_zero_config_rpcs() {
+    let (hub, _dir, calls) =
+        picker_hub("gpt-6.2-sol,gpt-6-luna", Some("gpt-6.2-sol"), Some("high"), false);
+    let req = NewRequest {
+        harness: Some("codex".into()),
+        cwd: Some(std::env::temp_dir()),
+        ..NewRequest::default()
+    };
+    let session = hub.new_session(req).await.unwrap();
+    assert_eq!(read_calls(&calls), Vec::<(String, String)>::new());
+    let applied = session.applied.lock().unwrap().clone();
+    assert_eq!(applied.model.as_deref(), Some("gpt-6.2-sol"));
+    assert_eq!(applied.effort.as_deref(), Some("high"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mismatched_start_model_still_sets_model_and_reasserts_effort() {
+    // Harness starts on gpt-6-luna with effort=high; chat asks for gpt-6.2-sol + effort=high.
+    // Because the model changed, effort must still be re-asserted after session/set_model.
+    let (hub, _dir, calls) =
+        picker_hub("gpt-6-luna,gpt-6.2-sol", Some("gpt-6.2-sol"), Some("high"), false);
+    let req = NewRequest {
+        harness: Some("codex".into()),
+        cwd: Some(std::env::temp_dir()),
+        ..NewRequest::default()
+    };
+    let _session = hub.new_session(req).await.unwrap();
+    assert_eq!(
+        read_calls(&calls),
+        vec![
+            ("model".to_owned(), "gpt-6.2-sol".to_owned()),
+            ("effort".to_owned(), "high".to_owned()),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn matching_model_with_mismatched_effort_only_sets_effort() {
+    // Harness starts on gpt-6.2-sol with effort=high; chat asks for gpt-6.2-sol + effort=medium.
+    // Only effort differs, so session/set_model is skipped and only effort is sent.
+    let (hub, _dir, calls) =
+        picker_hub("gpt-6.2-sol,gpt-6-luna", Some("gpt-6.2-sol"), Some("medium"), false);
+    let req = NewRequest {
+        harness: Some("codex".into()),
+        cwd: Some(std::env::temp_dir()),
+        ..NewRequest::default()
+    };
+    let session = hub.new_session(req).await.unwrap();
+    assert_eq!(read_calls(&calls), vec![("effort".to_owned(), "medium".to_owned())]);
+    let applied = session.applied.lock().unwrap().clone();
+    assert_eq!(applied.model.as_deref(), Some("gpt-6.2-sol"));
+    assert_eq!(applied.effort.as_deref(), Some("medium"));
+}

@@ -44,6 +44,8 @@ import {
   useRef,
   useState,
   type ReactNode,
+  memo,
+  type RefObject,
 } from "react";
 import { formatDuration, spanDuration } from "../conversation/turns";
 import { Bot, Check, ChevronLeft, Close, Copy, Expand, TerminalSquare } from "../conversation/icons";
@@ -60,7 +62,8 @@ import { useNow } from "../subagents/subagentGroupModel";
 import { useOwnLog, type OwnLogChat, type ReadOwnLog } from "../subagents/subagentOwnLog";
 import type { WorkflowAgent } from "../summary/workflow";
 import type { TranscriptRead } from "../summary/workflowTranscript";
-import { useWorkflowTranscript } from "../summary/useWorkflowTranscript";
+import { useSubagentTranscript, useWorkflowTranscript } from "../summary/useWorkflowTranscript";
+import type { Subagent } from "../subagents/subagent";
 import {
   anyRunning,
   isLive,
@@ -70,11 +73,19 @@ import {
   type BackgroundTask,
   type StopTarget,
 } from "./backgroundTasks";
-import { FOCUS_FRESH_MS } from "./openBackgroundTasks";
+import { BackgroundTaskOutputView } from "./BackgroundTaskOutputView";
+import { FOCUS_FRESH_MS, matchesBackgroundFocus, type BackgroundFocus } from "./openBackgroundTasks";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { NestedAgents } from "./subagentTranscriptModel";
 import "./backgroundTasks.css";
-import { FINISHED_PAGE, type PanelSection, panelSections } from "./backgroundTasksPanelModel";
+import {
+  FINISHED_PAGE,
+  type PanelSection,
+  panelSections,
+  FINISHED_LOAD_MORE_THRESHOLD,
+  FINISHED_ROW_PX,
+  finishedWindowRange,
+} from "./backgroundTasksPanelModel";
 import { Clock } from "../../../ui/Typography";
 
 /// Whether this chat's subagents stop on their own (Claude Code's do; App.tsx `stopsSubagents`): a
@@ -93,7 +104,15 @@ const ReadsOutput = createContext(true);
 /// How a subagent's own records are read (App.tsx `readSubagentLog`) when the snapshot's view of it
 /// holds none of its rows, or it finished and the view may hold only its end: the drill-in then
 /// draws them, as the subagent's pane does (subagents/subagentOwnLog.ts `needsOwnLog`).
-export type OwnLogReads = { chat: OwnLogChat; read: ReadOwnLog; connected: boolean };
+export type OwnLogReads = {
+  chat: OwnLogChat;
+  read: ReadOwnLog;
+  connected: boolean;
+  /// On-demand `_acpmux/subagent_transcript` readback for harnesses whose child steps are not
+  /// streamed into the chat log (Antigravity `invoke_subagent` children).
+  readTranscript?: TranscriptRead;
+  connection?: string;
+};
 const NO_READ: ReadOwnLog = () => Promise.resolve([]);
 
 /// `agentId` is a subagent's id, or for a workflow's agent (`workflow`) its workflow pane id.
@@ -114,6 +133,10 @@ export function BackgroundTasksPanel({
   onClearFinished,
   onExpand,
   onClose,
+  omittedFinished = 0,
+  hasMoreFinished = false,
+  loadingMoreFinished = false,
+  onLoadMoreFinished,
   onOpenSession,
   onOpenCommand,
 }: {
@@ -126,10 +149,10 @@ export function BackgroundTasksPanel({
   expanded?: boolean;
   /// A gallery or a test opens on a transcript.
   initialDrill?: Drill;
-  /// The latest request to open on one of the chat's own commands (openBackgroundTasks.ts, Session
-  /// Info's row): each new one steps back to the list, opens the command's heading and card, and
-  /// brings the card into view. One already old when the panel first draws is history.
-  focus?: { toolCallId: string; at: number };
+  /// The latest request to open on one of the chat's background commands (openBackgroundTasks.ts):
+  /// each new one opens directly into the Background Task Output view for that command. One already
+  /// old when the panel first draws is history.
+  focus?: Pick<BackgroundFocus, "toolCallId" | "processId" | "taskId" | "at">;
   stopsAgents?: boolean;
   /// The host reads a command's output (BackgroundTaskOutputContext); off, its card shows the command.
   readsOutput?: boolean;
@@ -146,6 +169,14 @@ export function BackgroundTasksPanel({
   onClose?(): void;
   /// A started chat's row opens that chat; unset leaves it plain text.
   onOpenSession?(sessionId: string): void;
+  /// Finished commands remaining on the daemon outside the loaded pages, added to the Finished count.
+  omittedFinished?: number;
+  /// Whether additional finished pages can be fetched progressively on scroll.
+  hasMoreFinished?: boolean;
+  /// Whether a finished-page fetch is currently in flight.
+  loadingMoreFinished?: boolean;
+  /// Requests the next newest-first page of finished commands when scrolling near the loaded tail.
+  onLoadMoreFinished?(): void;
   /// A command's row opens its terminal; unset leaves it plain text.
   onOpenCommand?(task: BackgroundTask): void;
 }) {
@@ -164,25 +195,44 @@ export function BackgroundTasksPanel({
   if (!workflow && stack.some((entry) => entry.workflow)) setStack(stack.filter((entry) => !entry.workflow));
   // The request the panel acts on, and the latest one it has seen.
   const [target, setTarget] = useState(() => (focus && Date.now() - focus.at < FOCUS_FRESH_MS ? focus : undefined));
+  const [commandDrill, setCommandDrill] = useState<
+    Pick<BackgroundFocus, "toolCallId" | "processId" | "taskId"> | undefined
+  >(() => (focus && Date.now() - focus.at < FOCUS_FRESH_MS ? focus : undefined));
   const [seenFocus, setSeenFocus] = useState(focus?.at);
   if (focus && focus.at !== seenFocus) {
     setSeenFocus(focus.at);
     setTarget(focus);
+    setCommandDrill(focus);
     if (stack.length > 0) setStack([]);
   }
   const drill = stack.at(-1);
+  const drilledCommand = useMemo(
+    () => (commandDrill ? commandOf(groups, commandDrill) : undefined),
+    [groups, commandDrill],
+  );
+  const showingCommand = commandDrill !== undefined && drilledCommand !== undefined;
   const list = useRef<HTMLDivElement>(null);
   const listScroll = useRef(0);
-  // The list stays mounted (hidden) under a transcript, so its open groups, folds and Show more
-  // stay as they were; Back puts its scroll where it was before the paint, so it never jumps.
+  // The list stays mounted (hidden) under a transcript or output view, so its open groups, folds
+  // and Show more stay as they were; Back puts its scroll where it was before the paint.
   useLayoutEffect(() => {
-    if (!drill && list.current) list.current.scrollTop = listScroll.current;
-  }, [drill]);
+    if (!drill && !showingCommand && list.current) list.current.scrollTop = listScroll.current;
+  }, [drill, showingCommand]);
   const open = (next: Drill) => {
-    if (!drill) listScroll.current = list.current?.scrollTop ?? 0;
+    if (!drill && !showingCommand) listScroll.current = list.current?.scrollTop ?? 0;
+    setCommandDrill(undefined);
     setStack((now) => [...now, next]);
   };
-  const back = () => setStack((now) => now.slice(0, -1));
+  const inspectCommand = (task: BackgroundTask) => {
+    if (!drill && !showingCommand) listScroll.current = list.current?.scrollTop ?? 0;
+    if (stack.length > 0) setStack([]);
+    setCommandDrill({ taskId: task.id, toolCallId: task.toolCallId, processId: task.processId });
+  };
+  const closeCommand = () => setCommandDrill(undefined);
+  const back = () => {
+    if (showingCommand) return closeCommand();
+    setStack((now) => now.slice(0, -1));
+  };
   const nested = {
     open: (agentId: string) => open({ agentId }),
     stop: (agentId: string, name: string) => (
@@ -190,15 +240,18 @@ export function BackgroundTasksPanel({
     ),
   };
   const finished = useMemo(() => finishedGroupIds(groups), [groups]);
-  const sections = useMemo(() => panelSections(groups), [groups]);
+  const sections = useMemo(() => panelSections(groups, omittedFinished), [groups, omittedFinished]);
   const drilled = drill && agentOf(groups, drill.agentId);
   // A subagent's drill-in: the snapshot's view of it, else (or, once it finished, when fuller) its
   // own records, the rule its pane follows (Leo, 2026-11-12: "NO MESSAGES DISPLAYED?").
   const drillAgent = drill && !drill.workflow ? drill.agentId : undefined;
   const viewRows = drillAgent ? views?.[drillAgent] : undefined;
   const drillRunning = drilled?.state === "running";
+  const drillPullsTranscript = Boolean(
+    drillAgent && !viewRows?.length && drilled?.transcriptAgentId && ownLog?.readTranscript && ownLog?.chat.session,
+  );
   const own = useOwnLog(
-    ownLog && drillAgent && (!viewRows?.length || !drillRunning) ? drillAgent : undefined,
+    ownLog && drillAgent && !drillPullsTranscript && (!viewRows?.length || !drillRunning) ? drillAgent : undefined,
     ownLog?.chat ?? {},
     ownLog?.read ?? NO_READ,
     ownLog?.connected ?? false,
@@ -206,56 +259,123 @@ export function BackgroundTasksPanel({
   const ownRows = drillAgent ? own.log?.views[drillAgent] : undefined;
   const drillRows =
     viewRows?.length && (drillRunning || (ownRows?.length ?? 0) <= viewRows.length) ? viewRows : (ownRows ?? []);
+  const commandDuration = drilledCommand
+    ? time(t, drilledCommand.startedAt, drilledCommand.endedAt, now, drilledCommand.state === "running")
+    : undefined;
+  const commandStateLabel = drilledCommand ? t(TASK_STATE_LABEL[drilledCommand.state]) : undefined;
+  const commandFacts =
+    commandStateLabel && commandDuration
+      ? `${commandStateLabel} · ${commandDuration}`
+      : (commandDuration ?? commandStateLabel);
+  const commandTools = drilledCommand ? (
+    <>
+      {drilledCommand.stop && onStop && (
+        <StopSlot target={drilledCommand.stop} name={drilledCommand.title} onStop={onStop} />
+      )}
+      <Button
+        variant="ghost"
+        type="button"
+        className="acpmux-bg__icon"
+        size="sm"
+        icon
+        aria-label={t("backgroundTasks.title")}
+        title={t("backgroundTasks.title")}
+        onClick={closeCommand}
+      >
+        <Icon name="view.list" size={14} row />
+      </Button>
+    </>
+  ) : undefined;
   return (
     <StopsAgents.Provider value={stopsAgents}>
       <ReadsOutput.Provider value={readsOutput}>
         <Workflows.Provider value={workflow}>
           <PanelFrame
-            title={drill ? (drilled?.name ?? drill.agentId) : t("backgroundTasks.title")}
-            facts={drilled ? time(t, drilled.startedAt, drilled.endedAt, now, drilled.state === "running") : undefined}
-            back={drill ? back : undefined}
+            title={
+              showingCommand
+                ? t("backgroundTasks.outputTitle")
+                : drill
+                  ? (drilled?.name ?? drill.agentId)
+                  : t("backgroundTasks.title")
+            }
+            facts={
+              showingCommand
+                ? commandFacts
+                : drilled
+                  ? time(t, drilled.startedAt, drilled.endedAt, now, drilled.state === "running")
+                  : undefined
+            }
+            back={showingCommand || drill ? back : undefined}
             backLabel={t("backgroundTasks.back")}
+            tools={showingCommand ? commandTools : undefined}
             expanded={expanded}
             onExpand={onExpand}
             onClose={onClose}
           >
-            <div ref={list} className="acpmux-bg__list" hidden={drill !== undefined}>
-              {groups.length === 0
+            <div ref={list} className="acpmux-bg__list" hidden={drill !== undefined || showingCommand}>
+              {sections.length === 0
                 ? // Nothing while the list loads, no loading words (Leo, 2026-11-27: "unnecesssary message").
                   !loading && <p className="acpmux-bg__empty">{t("backgroundTasks.empty")}</p>
                 : sections.map((section) => (
                     <Section
                       key={section.id}
                       id={section.id}
-                      count={section.groups.length + section.commands.length}
+                      count={
+                        section.groups.length +
+                        section.commands.length +
+                        (section.id === "finished" ? omittedFinished : 0)
+                      }
                       openAt={focusedIn(section.commands, target)}
                       onClear={
                         section.id === "finished" && finished.length > 0 ? () => onClearFinished(finished) : undefined
                       }
-                    >
-                      {section.commands.map((task) => (
-                        <TaskRow
-                          key={task.id}
-                          task={task}
-                          openAt={focusedIn([task], target)}
-                          now={now}
-                          onDrill={open}
-                          onStop={onStop}
-                          onOpenCommand={onOpenCommand}
-                        />
-                      ))}
-                      {section.groups.map((group) => (
-                        <GroupBlock
-                          key={group.id}
-                          group={group}
-                          now={now}
-                          onDrill={open}
-                          onStop={onStop}
-                          onOpenSession={onOpenSession}
-                          onOpenCommand={onOpenCommand}
-                        />
-                      ))}
-                    </Section>
+                      renderBody={() =>
+                        section.id === "finished" ? (
+                          <VirtualizedFinishedRows
+                            commands={section.commands}
+                            groups={section.groups}
+                            listRef={list}
+                            target={target}
+                            omittedFinished={omittedFinished}
+                            hasMoreFinished={hasMoreFinished}
+                            loadingMoreFinished={loadingMoreFinished}
+                            onLoadMoreFinished={onLoadMoreFinished}
+                            onDrill={open}
+                            onInspectCommand={inspectCommand}
+                            onStop={onStop}
+                            onOpenSession={onOpenSession}
+                            onOpenCommand={onOpenCommand}
+                          />
+                        ) : (
+                          <>
+                            {section.commands.map((task) => (
+                              <TaskRow
+                                key={task.id}
+                                task={task}
+                                openAt={focusedIn([task], target)}
+                                now={now}
+                                onDrill={open}
+                                onInspectCommand={inspectCommand}
+                                onStop={onStop}
+                                onOpenCommand={onOpenCommand}
+                              />
+                            ))}
+                            {section.groups.map((group) => (
+                              <GroupBlock
+                                key={group.id}
+                                group={group}
+                                now={now}
+                                onDrill={open}
+                                onInspectCommand={inspectCommand}
+                                onStop={onStop}
+                                onOpenSession={onOpenSession}
+                                onOpenCommand={onOpenCommand}
+                              />
+                            ))}
+                          </>
+                        )
+                      }
+                    />
                   ))}
             </div>
             {drill?.workflow && workflow && (
@@ -271,7 +391,21 @@ export function BackgroundTasksPanel({
                 />
               </NestedAgents.Provider>
             )}
-            {drill && !drill.workflow && (
+            {drill && !drill.workflow && drillPullsTranscript && ownLog?.readTranscript && (
+              <NestedAgents.Provider value={nested}>
+                <PulledSubagentTranscript
+                  key={`${stack.length}:${drill.agentId}:${drilled!.transcriptAgentId}`}
+                  paneId={drill.agentId}
+                  sessionId={ownLog.chat.session}
+                  agentId={drilled!.transcriptAgentId!}
+                  agent={drilled!.subagent}
+                  running={drillRunning}
+                  read={ownLog.readTranscript}
+                  connection={ownLog.connection ?? ""}
+                />
+              </NestedAgents.Provider>
+            )}
+            {drill && !drill.workflow && !drillPullsTranscript && (
               <NestedAgents.Provider value={nested}>
                 <SubagentTranscript
                   key={`${stack.length}:${drill.agentId}`}
@@ -280,6 +414,16 @@ export function BackgroundTasksPanel({
                   anchor={drill.rowId}
                 />
               </NestedAgents.Provider>
+            )}
+            {showingCommand && drilledCommand && (
+              <BackgroundTaskOutputView
+                key={drilledCommand.id}
+                task={drilledCommand}
+                readsOutput={readsOutput}
+                onOpenTerminal={
+                  onOpenCommand && drilledCommand.toolCallId ? () => onOpenCommand(drilledCommand) : undefined
+                }
+              />
             )}
           </PanelFrame>
         </Workflows.Provider>
@@ -297,7 +441,7 @@ function Section({
   count,
   openAt,
   onClear,
-  children,
+  renderBody,
 }: {
   id: PanelSection["id"];
   count: number;
@@ -306,7 +450,9 @@ function Section({
   /// Finished only: clears the ended groups. A text button on the heading's own line, shown while the
   /// heading is hovered or has focus (Leo, 2026-11-24: "there is for some reason a garbage can").
   onClear?(): void;
-  children: ReactNode;
+  /// Rendered lazily only while `open` is true so collapsed sections with tens of thousands of
+  /// finished tasks do zero JSX allocation on render or clock ticks.
+  renderBody(): ReactNode;
 }) {
   const t = useT();
   const [open, setOpen] = useState(id === "running" || openAt !== undefined);
@@ -341,9 +487,177 @@ function Section({
       </div>
       {open && (
         <StopColumn.Provider value={id === "running"}>
-          <div className="acpmux-bg__rows">{children}</div>
+          <div className="acpmux-bg__rows">{renderBody()}</div>
         </StopColumn.Provider>
       )}
+    </div>
+  );
+}
+
+type FinishedEntry =
+  | { kind: "command"; id: string; task: BackgroundTask }
+  | { kind: "group"; id: string; group: BackgroundGroup };
+
+const MemoFinishedEntry = memo(function MemoFinishedEntry({
+  entry,
+  openAt,
+  onDrill,
+  onInspectCommand,
+  onStop,
+  onOpenSession,
+  onOpenCommand,
+}: {
+  entry: FinishedEntry;
+  openAt?: number;
+  onDrill(drill: Drill): void;
+  onInspectCommand(task: BackgroundTask): void;
+  onStop?(target: StopTarget): Promise<unknown>;
+  onOpenSession?(sessionId: string): void;
+  onOpenCommand?(task: BackgroundTask): void;
+}) {
+  if (entry.kind === "command") {
+    return (
+      <TaskRow
+        task={entry.task}
+        openAt={openAt}
+        now={0}
+        onDrill={onDrill}
+        onInspectCommand={onInspectCommand}
+        onStop={onStop}
+        onOpenCommand={onOpenCommand}
+      />
+    );
+  }
+  return (
+    <GroupBlock
+      group={entry.group}
+      now={0}
+      onDrill={onDrill}
+      onInspectCommand={onInspectCommand}
+      onStop={onStop}
+      onOpenSession={onOpenSession}
+      onOpenCommand={onOpenCommand}
+    />
+  );
+});
+
+/// O(1) virtualized viewport window for the Finished section: mounts only the visible rows
+/// (<= 30 DOM nodes at desktop viewport heights) regardless of whether there are 50 or 50,000+
+/// finished commands, and progressively streams older pages from the daemon as the reader scrolls.
+function VirtualizedFinishedRows({
+  commands,
+  groups,
+  listRef,
+  target,
+  omittedFinished,
+  hasMoreFinished,
+  loadingMoreFinished,
+  onLoadMoreFinished,
+  onDrill,
+  onInspectCommand,
+  onStop,
+  onOpenSession,
+  onOpenCommand,
+}: {
+  commands: readonly BackgroundTask[];
+  groups: readonly BackgroundGroup[];
+  listRef: RefObject<HTMLDivElement | null>;
+  target?: Pick<BackgroundFocus, "toolCallId" | "processId" | "taskId" | "at">;
+  omittedFinished: number;
+  hasMoreFinished: boolean;
+  loadingMoreFinished: boolean;
+  onLoadMoreFinished?(): void;
+  onDrill(drill: Drill): void;
+  onInspectCommand(task: BackgroundTask): void;
+  onStop?(target: StopTarget): Promise<unknown>;
+  onOpenSession?(sessionId: string): void;
+  onOpenCommand?(task: BackgroundTask): void;
+}) {
+  const entries = useMemo<FinishedEntry[]>(() => {
+    const out: FinishedEntry[] = [];
+    for (const task of commands) out.push({ kind: "command", id: task.id, task });
+    for (const group of groups) out.push({ kind: "group", id: group.id, group });
+    return out;
+  }, [commands, groups]);
+
+  const focusIndex = useMemo(() => {
+    if (!target) return undefined;
+    const idx = entries.findIndex((entry) => entry.kind === "command" && matchesBackgroundFocus(entry.task, target));
+    return idx >= 0 ? idx : undefined;
+  }, [entries, target]);
+
+  const hostRef = useRef<HTMLDivElement>(null);
+  const readMetrics = useCallback(() => {
+    const scroller = listRef.current;
+    const viewport = scroller?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 640) || 640;
+    const scrollTop = scroller?.scrollTop ?? 0;
+    const offsetTop = hostRef.current?.offsetTop ?? 0;
+    return { scrollTop, viewport, offsetTop };
+  }, [listRef]);
+
+  const [windowRange, setWindowRange] = useState(() => {
+    const { scrollTop, viewport, offsetTop } = readMetrics();
+    return finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, focusIndex);
+  });
+
+  // Keep the mounted window synced with scroll at 120Hz via rAF coalescing and passive listener.
+  useEffect(() => {
+    const scroller = listRef.current;
+    const update = () => {
+      const { scrollTop, viewport, offsetTop } = readMetrics();
+      const next = finishedWindowRange(entries.length, scrollTop, viewport, offsetTop, focusIndex);
+      setWindowRange((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
+    };
+    update();
+    if (!scroller) return;
+    let raf = 0;
+    const onScroll = () => {
+      if (raf !== 0) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        update();
+      });
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      if (raf !== 0) window.cancelAnimationFrame(raf);
+    };
+  }, [listRef, entries.length, focusIndex, readMetrics]);
+
+  // Clamp window if entries shrank (e.g. Clear finished).
+  const start = Math.min(windowRange.start, entries.length);
+  const end = Math.min(Math.max(start, windowRange.end), entries.length);
+
+  // Progressively load the next newest-first page from the daemon when approaching the loaded tail.
+  useEffect(() => {
+    if (!hasMoreFinished || loadingMoreFinished || !onLoadMoreFinished) return;
+    if (entries.length === 0 || end >= entries.length - FINISHED_LOAD_MORE_THRESHOLD) {
+      onLoadMoreFinished();
+    }
+  }, [entries.length, end, hasMoreFinished, loadingMoreFinished, onLoadMoreFinished]);
+
+  const visibleEntries = entries.slice(start, end);
+  const topPx = start * FINISHED_ROW_PX;
+  const remainingCount = Math.max(0, entries.length - end) + omittedFinished;
+  const bottomPx = remainingCount * FINISHED_ROW_PX;
+
+  return (
+    <div ref={hostRef} className="acpmux-bg__virtual" data-total-finished={entries.length + omittedFinished}>
+      {topPx > 0 && <div className="acpmux-bg__spacer" style={{ height: topPx }} aria-hidden="true" />}
+      {visibleEntries.map((entry) => (
+        <MemoFinishedEntry
+          key={entry.id}
+          entry={entry}
+          openAt={entry.kind === "command" ? focusedIn([entry.task], target) : undefined}
+          onDrill={onDrill}
+          onInspectCommand={onInspectCommand}
+          onStop={onStop}
+          onOpenSession={onOpenSession}
+          onOpenCommand={onOpenCommand}
+        />
+      ))}
+      {bottomPx > 0 && <div className="acpmux-bg__spacer" style={{ height: bottomPx }} aria-hidden="true" />}
     </div>
   );
 }
@@ -352,25 +666,101 @@ function Section({
 /// row's time ends on the row's right edge.
 const StopColumn = createContext(false);
 
+const TASK_STATE_LABEL = {
+  running: "bgTask.state.running",
+  done: "bgTask.state.completed",
+  failed: "bgTask.state.failed",
+  stopped: "bgTask.state.stopped",
+} as const;
+
+/// Finds the background command matching `focus` across every group (the chat's own commands and
+/// any subagent's commands).
+function commandOf(
+  groups: readonly BackgroundGroup[],
+  focus: Pick<BackgroundFocus, "toolCallId" | "processId" | "taskId">,
+): BackgroundTask | undefined {
+  for (const group of groups) {
+    for (const task of group.running) {
+      if (task.kind === "command" && matchesBackgroundFocus(task, focus)) return task;
+    }
+    for (const task of group.finished) {
+      if (task.kind === "command" && matchesBackgroundFocus(task, focus)) return task;
+    }
+  }
+  return undefined;
+}
+
 /// The time of the request (`focus`) that names one of `tasks`, if one does.
-const focusedIn = (tasks: readonly BackgroundTask[], focus: { toolCallId: string; at: number } | undefined) =>
-  focus && tasks.some((task) => task.toolCallId === focus.toolCallId) ? focus.at : undefined;
+const focusedIn = (
+  tasks: readonly BackgroundTask[],
+  focus: Pick<BackgroundFocus, "toolCallId" | "processId" | "taskId" | "at"> | undefined,
+) => (focus && tasks.some((task) => matchesBackgroundFocus(task, focus)) ? focus.at : undefined);
 
 /// The group a subagent is, or the one it is a task of.
-type Drilled = { name: string; state: BackgroundState; startedAt?: number; endedAt?: number; workflow?: WorkflowAgent };
+type Drilled = {
+  name: string;
+  state: BackgroundState;
+  startedAt?: number;
+  endedAt?: number;
+  workflow?: WorkflowAgent;
+  transcriptAgentId?: string;
+  subagent?: Subagent;
+};
 
 function agentOf(groups: readonly BackgroundGroup[], agentId: string): Drilled | undefined {
   for (const group of groups) {
     const span = (of: { startedAt?: number; endedAt?: number }) => ({ startedAt: of.startedAt, endedAt: of.endedAt });
-    if (group.agentId === agentId) return { name: group.name, state: group.state, ...span(group) };
+    if (group.agentId === agentId)
+      return {
+        name: group.name,
+        state: group.state,
+        ...span(group),
+        ...(group.transcriptAgentId ? { transcriptAgentId: group.transcriptAgentId, subagent: group.subagent } : {}),
+      };
     for (const task of [...group.running, ...group.finished]) {
       if (task.kind === "agent" && task.agentId === agentId)
-        return { name: task.title, state: task.state, ...span(task) };
+        return {
+          name: task.title,
+          state: task.state,
+          ...span(task),
+          ...(task.transcriptAgentId ? { transcriptAgentId: task.transcriptAgentId, subagent: task.subagent } : {}),
+        };
       if (task.workflow?.pane === agentId)
         return { name: task.title, state: task.state, workflow: task.workflow.agent, ...span(task) };
     }
   }
   return undefined;
+}
+
+/// On-demand transcript drill-in for a non-workflow subagent (Antigravity `invoke_subagent`).
+function PulledSubagentTranscript({
+  paneId,
+  sessionId,
+  agentId,
+  agent,
+  running,
+  read,
+  connection,
+}: {
+  paneId: string;
+  sessionId: string | undefined;
+  agentId: string;
+  agent?: Subagent;
+  running: boolean;
+  read: TranscriptRead;
+  connection: string;
+}) {
+  const transcript = useSubagentTranscript(paneId, sessionId, agentId, agent, read, connection);
+  const rows = useMemo(() => (transcript.rows ?? []).filter((row) => row.kind !== "notice"), [transcript.rows]);
+  const notice = transcript.rows?.find((row) => row.kind === "notice")?.text;
+  return (
+    <SubagentTranscript
+      rows={rows}
+      running={running}
+      notice={notice}
+      onLoadOlder={transcript.canLoadOlder ? transcript.loadOlder : undefined}
+    />
+  );
 }
 
 /// A workflow agent's transcript, read through acpmux as the app's workflow pane reads it. Its rows
@@ -411,16 +801,19 @@ function PanelFrame({
   facts,
   back,
   backLabel,
+  tools,
   expanded,
   onExpand,
   onClose,
   children,
 }: {
   title: string;
-  /// After the title, muted: a drilled agent's time.
+  /// After the title, muted: a drilled agent's time or a command's status and elapsed time.
   facts?: string;
   back?: () => void;
   backLabel?: string;
+  /// Extra trailing header actions (e.g. Stop and Back-to-list in the Background Task Output view).
+  tools?: ReactNode;
   expanded: boolean;
   /// Unset (the panel is a tab of its own, backgroundPane.ts), no Expand button.
   onExpand?(): void;
@@ -468,6 +861,7 @@ function PanelFrame({
           <h2 className="acpmux-bg__title">{title}</h2>
           {facts && <span className="acpmux-bg__facts">{facts}</span>}
           <span className="acpmux-bg__tools">
+            {tools}
             {onExpand && (
               <Button
                 variant="ghost"
@@ -524,6 +918,7 @@ function GroupBlock({
   group,
   now,
   onDrill,
+  onInspectCommand,
   onStop,
   onOpenSession,
   onOpenCommand,
@@ -531,6 +926,7 @@ function GroupBlock({
   group: BackgroundGroup;
   now: number;
   onDrill(drill: Drill): void;
+  onInspectCommand(task: BackgroundTask): void;
   onStop?(target: StopTarget): Promise<unknown>;
   onOpenSession?(sessionId: string): void;
   onOpenCommand?(task: BackgroundTask): void;
@@ -574,12 +970,26 @@ function GroupBlock({
       />
       {beside && beside.running.length + beside.finished.length > 0 && (
         <div className="acpmux-bg__kids">
-          <TaskList group={beside} now={now} onDrill={onDrill} onStop={onStop} onOpenCommand={onOpenCommand} />
+          <TaskList
+            group={beside}
+            now={now}
+            onDrill={onDrill}
+            onInspectCommand={onInspectCommand}
+            onStop={onStop}
+            onOpenCommand={onOpenCommand}
+          />
         </div>
       )}
       {folds && open && (
         <div className="acpmux-bg__kids">
-          <TaskList group={group} now={now} onDrill={onDrill} onStop={onStop} onOpenCommand={onOpenCommand} />
+          <TaskList
+            group={group}
+            now={now}
+            onDrill={onDrill}
+            onInspectCommand={onInspectCommand}
+            onStop={onStop}
+            onOpenCommand={onOpenCommand}
+          />
         </div>
       )}
     </div>
@@ -646,12 +1056,14 @@ function TaskList({
   group,
   now,
   onDrill,
+  onInspectCommand,
   onStop,
   onOpenCommand,
 }: {
   group: BackgroundGroup;
   now: number;
   onDrill(drill: Drill): void;
+  onInspectCommand(task: BackgroundTask): void;
   onStop?(target: StopTarget): Promise<unknown>;
   onOpenCommand?(task: BackgroundTask): void;
 }) {
@@ -667,7 +1079,15 @@ function TaskList({
     if (parent !== undefined) kids.set(parent, [...(kids.get(parent) ?? []), task]);
   }
   const taskRow = (task: BackgroundTask) => (
-    <TaskRow key={task.id} task={task} now={now} onDrill={onDrill} onStop={onStop} onOpenCommand={onOpenCommand} />
+    <TaskRow
+      key={task.id}
+      task={task}
+      now={now}
+      onDrill={onDrill}
+      onInspectCommand={onInspectCommand}
+      onStop={onStop}
+      onOpenCommand={onOpenCommand}
+    />
   );
   const row = (task: BackgroundTask) => {
     const under = kids.get(task.id);
@@ -704,6 +1124,7 @@ function TaskRow({
   openAt,
   now,
   onDrill,
+  onInspectCommand,
   onStop,
   onOpenCommand,
 }: {
@@ -712,6 +1133,7 @@ function TaskRow({
   openAt?: number;
   now: number;
   onDrill(drill: Drill): void;
+  onInspectCommand(task: BackgroundTask): void;
   onStop?(target: StopTarget): Promise<unknown>;
   onOpenCommand?(task: BackgroundTask): void;
 }) {
@@ -719,13 +1141,22 @@ function TaskRow({
   const agentId = task.agentId;
   const pane = useContext(Workflows) ? task.workflow?.pane : undefined;
   if (task.kind === "command" && task.command !== undefined && !agentId && !pane)
-    return <CommandItem task={task} openAt={openAt} now={now} onStop={onStop} onOpenCommand={onOpenCommand} />;
+    return (
+      <CommandItem
+        task={task}
+        openAt={openAt}
+        now={now}
+        onInspect={() => onInspectCommand(task)}
+        onStop={onStop}
+        onOpenCommand={onOpenCommand}
+      />
+    );
   const opens = agentId
     ? () => onDrill({ agentId, rowId: task.kind === "agent" ? undefined : task.rowId })
     : pane
       ? () => onDrill({ agentId: pane, workflow: true })
-      : task.kind === "command" && onOpenCommand
-        ? () => onOpenCommand(task)
+      : task.kind === "command"
+        ? () => onInspectCommand(task)
         : undefined;
   return (
     <div className="acpmux-bg__item">
@@ -756,12 +1187,14 @@ function CommandItem({
   task,
   openAt,
   now,
+  onInspect,
   onStop,
   onOpenCommand,
 }: {
   task: BackgroundTask;
   openAt?: number;
   now: number;
+  onInspect(): void;
   onStop?(target: StopTarget): Promise<unknown>;
   onOpenCommand?(task: BackgroundTask): void;
 }) {
@@ -778,7 +1211,7 @@ function CommandItem({
   const item = useRef<HTMLDivElement>(null);
   // Brought into view once per request, before the paint, so the list never shows it elsewhere first.
   useLayoutEffect(() => {
-    if (openAt !== undefined) item.current?.scrollIntoView({ block: "nearest" });
+    if (openAt !== undefined) item.current?.scrollIntoView?.({ block: "nearest" });
   }, [openAt]);
   const read = useLiveBackgroundTaskOutput(task.toolCallId, task.processId, open && readsOutput);
   const output = readsOutput ? read.output : undefined;
@@ -811,6 +1244,9 @@ function CommandItem({
           <div className="acpmux-bg__command-line">
             <ShellCommand command={task.command!} />
             <span className="acpmux-bg__command-actions">
+              <Button variant="ghost" type="button" size="sm" className="acpmux-bg__command-action" onClick={onInspect}>
+                {t("bgTask.showOutput")}
+              </Button>
               {output && <CopyOutput text={stripAnsi(output)} />}
               {terminal && (
                 <Button

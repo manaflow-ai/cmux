@@ -466,11 +466,14 @@ fn personal_and_last_resort_machines_come_from_the_registry() {
         "apps": {"aliases": ["red"], "roles": ["leo-apps"], "lanes": {}},
         "spare": {"aliases": ["sixteen"], "lanes": {"last_resort": true}},
         "maybe": {"lanes": {"last_resort": "yes"}},
-        "lane": {"roles": ["session-host"], "lanes": {"last_resort": false}}}});
-    for name in ["cosmic", "MBP.local", "desk", "apps", "red"] {
+        "lane": {"roles": ["session-host"], "lanes": {"last_resort": false}},
+        "owner": {"roles": [], "placement": "owner-only", "lanes": {"max_lanes": 16}},
+        "held": {"lanes": {"auto_place": false}},
+        "shared": {"placement": "shared-interactive", "lanes": {"auto_place": true}}}});
+    for name in ["cosmic", "MBP.local", "desk", "apps", "red", "owner", "held"] {
         assert!(personal(Some(&reg), name), "{name}");
     }
-    for name in ["spare", "lane", "unlisted"] {
+    for name in ["spare", "lane", "shared", "unlisted"] {
         assert!(!personal(Some(&reg), name), "{name}");
     }
     assert!(!interactive(Some(&reg), "apps"), "leo-apps alone is not a machine a person works at");

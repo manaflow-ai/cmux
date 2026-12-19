@@ -114,13 +114,13 @@ public nonisolated struct ImportSuggestionStrings: Sendable {
 
     // MARK: Buttons
 
-    static var importButton: String { String(localized: "importSuggestions.button.import", defaultValue: "Import", table: "ImportSuggestions", bundle: .localizedModule) }
+    public static var importButton: String { String(localized: "importSuggestions.button.import", defaultValue: "Import", table: "ImportSuggestions", bundle: .localizedModule) }
     static var showChats: String { String(localized: "importSuggestions.button.showChats", defaultValue: "Show Chats", table: "ImportSuggestions", bundle: .localizedModule) }
     static var importWorkspaces: String { String(localized: "importSuggestions.button.importWorkspaces", defaultValue: "Import Workspaces", table: "ImportSuggestions", bundle: .localizedModule) }
     static var importAgain: String { String(localized: "importSuggestions.button.importAgain", defaultValue: "Import Again", table: "ImportSuggestions", bundle: .localizedModule) }
     static var importColors: String { String(localized: "importSuggestions.button.importColors", defaultValue: "Import Colors", table: "ImportSuggestions", bundle: .localizedModule) }
     static var review: String { String(localized: "importSuggestions.button.review", defaultValue: "Review", table: "ImportSuggestions", bundle: .localizedModule) }
-    static var notNow: String { String(localized: "importSuggestions.button.notNow", defaultValue: "Not Now", table: "ImportSuggestions", bundle: .localizedModule) }
+    public static var notNow: String { String(localized: "importSuggestions.button.notNow", defaultValue: "Not Now", table: "ImportSuggestions", bundle: .localizedModule) }
     static var resume: String { String(localized: "importSuggestions.button.resume", defaultValue: "Resume", table: "ImportSuggestions", bundle: .localizedModule) }
     // retry-prompt-ok: running an import again reads another app's data and may ask for Full Disk Access or a keychain password
     static var retry: String { String(localized: "importSuggestions.button.retry", defaultValue: "Try Again", table: "ImportSuggestions", bundle: .localizedModule) }
@@ -202,9 +202,74 @@ public nonisolated struct ImportSuggestionStrings: Sendable {
         switch action {
         case .resume: resume
         case .retry: retry
+        case .replace: replaceConfirm
         case .start, .dismiss, .restore, .more, .open, .hide: importButton
         }
     }
+    // MARK: Another cmux install (`cmux import`)
+
+    /// The dry run's items this build lacks, and what Import makes ("12 new").
+    static func installNew(_ count: Int) -> String {
+        String(localized: "importSuggestions.facts.installNew", defaultValue: "\(count) new", table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    /// The dry run's items this build has with another value ("3 different").
+    static func installDiffer(_ count: Int) -> String {
+        String(localized: "importSuggestions.facts.installDiffer", defaultValue: "\(count) different", table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    public static func install(_ name: String) -> String {
+        String(localized: "importSuggestions.benefit.install",
+               defaultValue: "Your settings, keybindings, themes and setup from \(name) come over. Values you already set here are kept.",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    static var replaceButton: String {
+        String(localized: "importSuggestions.button.replace", defaultValue: "Replace Differing…", table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    /// Replace Differing…'s question.
+    public static func replaceTitle(_ name: String) -> String {
+        String(localized: "importSuggestions.replace.title", defaultValue: "Use differing values from \(name)?",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    public static func replaceDetail(_ name: String) -> String {
+        String(localized: "importSuggestions.replace.detail", defaultValue: "Where a value here differs, Replace takes the one from \(name).",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    public static var replaceBackup: String {
+        String(localized: "importSuggestions.replace.backup", defaultValue: "Every file it changes is backed up first.",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    public static var replaceConfirm: String {
+        String(localized: "importSuggestions.button.replaceConfirm", defaultValue: "Replace", table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    static var doneInstall: String {
+        String(localized: "importSuggestions.status.doneInstall", defaultValue: "Imported. Values you set here were kept.",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    static var doneInstallReplaced: String {
+        String(localized: "importSuggestions.status.doneInstallReplaced", defaultValue: "Imported, with differing values replaced. A backup was kept.",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    /// The first launch's offer ("Bring your setup from cmux NIGHTLY?").
+    public static func offerTitle(_ name: String) -> String {
+        String(localized: "importSuggestions.offer.title", defaultValue: "Bring your setup from \(name)?", table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    public static var offerLater: String {
+        String(localized: "importSuggestions.offer.later", defaultValue: "You can import any time from Settings › Import.",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    /// The offer when Ghostty's config is the only source.
+    public static var offerGhostty: String {
+        String(localized: "importSuggestions.offer.ghostty",
+               defaultValue: "Ghostty’s font, theme, cursor and opacity become cmux settings. Values you already set here are kept.",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    public static func offerDone(_ name: String) -> String {
+        String(localized: "importSuggestions.offer.done", defaultValue: "Imported your setup from \(name).", table: "ImportSuggestions", bundle: .localizedModule)
+    }
+    public static func offerFailed(_ name: String) -> String {
+        String(localized: "importSuggestions.offer.failed", defaultValue: "Some of the setup from \(name) didn’t come over. Settings › Import shows what’s left.",
+               table: "ImportSuggestions", bundle: .localizedModule)
+    }
+
     public static var cardsOff: String { String(localized: "importSuggestions.refusal.off", defaultValue: "Import suggestions are turned off in Debug Settings.", table: "ImportSuggestions", bundle: .localizedModule) }
 
     /// "history, cookies and bookmarks" in the person's language.

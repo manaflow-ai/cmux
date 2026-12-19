@@ -281,6 +281,11 @@ export class SubagentFold {
     // Resumed-harness replay (a Codex thread's old agents): spawn time is the replay's.
     const replayed = typeof event.kind === "string" && event.kind.endsWith(".replay");
     const recoveryMark = event.msg?._acpmuxRecovery === true;
+    // Antigravity's `invoke_subagent` always launches a background child conversation that outlives
+    // its parent turn. Stamp `background: true` here as well so already-logged sessions (written
+    // before acpmux marked every non-failed `invoke_subagent` as background) never flip live
+    // children to "finished" when the parent turn completes or replays on reload.
+    const antigravityInvoke = update?.name === "invoke_subagent";
     for (const change of events) {
       if (typeof change?.id !== "string" || this.rootThreads.has(change.id)) continue;
       const rootRepair =
@@ -300,17 +305,17 @@ export class SubagentFold {
       const authoritative =
         sender !== undefined &&
         (this.rootThreads.has(sender) || (this.agents.has(sender) && this.canParent(change.id, sender)));
+      let applied = normalized;
+      if (antigravityInvoke && change.state !== "failed" && applied.background !== true) {
+        applied = { ...applied, background: true };
+      }
       // A record from a daemon's own restart recovery (acpmux `RECOVERY_MARK`) is an end after the
       // fact like `recovered`, even if an older acpmux wrote none (retry settle,
       // `settle_subagent_retries`; cmux#52916).
-      this.apply(
-        recoveryMark && change.state !== "running" ? { ...normalized, __recovered: true } : normalized,
-        event,
-        spawn,
-        authoritative,
-        unseenStart,
-        replayed,
-      );
+      if (recoveryMark && change.state !== "running") {
+        applied = { ...applied, __recovered: true };
+      }
+      this.apply(applied, event, spawn, authoritative, unseenStart, replayed);
     }
     // An update tagged with the chat's own session is the chat's (``isChat``).
     const owner = tag !== undefined && !this.isChat(tag) ? this.agents.get(tag) : undefined;
@@ -396,6 +401,12 @@ export class SubagentFold {
       if (call) this.collabCalls.add(call);
       return true;
     }
+    // Antigravity `send_message` updates the target subagent (waking it) while still rendering its
+    // own message row in the transcript via MessageCard.
+    const isAntigravitySend =
+      update?.name === "send_message" ||
+      (typeof update?.title === "string" && /^(?:run\s+)?send_message$/i.test(update.title.trim()));
+    if (isAntigravitySend && (!call || !this.spawnCalls.has(call))) return false;
     return events.length > 0;
   }
 
@@ -1240,9 +1251,10 @@ export class SubagentFold {
     const agent = id ? this.agents.get(id) : undefined;
     if (!agent) return;
     let changed = false;
-    const input = update?.rawInput;
+    const input = update?.rawInput ?? update?.args;
     if (input && typeof input === "object") {
-      if (input.isolation === "worktree" && !agent.isolated) {
+      const workspace = text(input.Workspace ?? input.workspace)?.toLowerCase();
+      if ((input.isolation === "worktree" || workspace === "branch" || workspace === "share") && !agent.isolated) {
         agent.isolated = true;
         changed = true;
       }
@@ -1251,10 +1263,10 @@ export class SubagentFold {
         agent.cwd = cwd;
         changed = true;
       }
-      // The model the call asked for (Claude's Agent `model`: alias or release); none or `inherit`
-      // runs on the chat's (SubagentForkChips.tsx).
-      const spawnModel = text(input.model);
-      if (spawnModel && spawnModel !== "inherit" && agent.spawnModel !== spawnModel) {
+      // The model the call asked for (Claude's Agent `model` or Antigravity `Model`: alias or
+      // release); none or `inherit` runs on the chat's (SubagentForkChips.tsx).
+      const spawnModel = text(input.model ?? input.Model);
+      if (spawnModel && spawnModel.toLowerCase() !== "inherit" && agent.spawnModel !== spawnModel) {
         agent.spawnModel = spawnModel;
         changed = true;
       }
@@ -1262,7 +1274,7 @@ export class SubagentFold {
     for (const part of Array.isArray(update?.content) ? update.content : []) {
       const said = part?.content?.text;
       if (typeof said !== "string") continue;
-      const found = agent.agentId ? undefined : agentIdIn(said);
+      const found = agent.agentId ? undefined : (agentIdIn(said) ?? conversationIdIn(said));
       if (found) {
         agent.agentId = found;
         changed = true;
@@ -1270,6 +1282,17 @@ export class SubagentFold {
       const worktree = worktreeIn(said);
       if (worktree && (worktree.path !== agent.worktree?.path || worktree.branch !== agent.worktree?.branch)) {
         agent.worktree = worktree;
+        changed = true;
+      }
+    }
+    if (!agent.agentId && update?.rawOutput !== undefined) {
+      const raw = update.rawOutput;
+      const fromRaw =
+        typeof raw === "string"
+          ? (agentIdIn(raw) ?? conversationIdIn(raw))
+          : text(raw?.conversationId ?? raw?.conversation_id);
+      if (fromRaw) {
+        agent.agentId = fromRaw;
         changed = true;
       }
     }
@@ -1337,6 +1360,13 @@ export class SubagentFold {
 /// last, as Claude appends it after the report, which may itself say `agentId:`.
 export function agentIdIn(text: string): string | undefined {
   return [...text.matchAll(/\bagentId:\s*([A-Za-z0-9_-]+)/g)].at(-1)?.[1];
+}
+
+/// The child conversationId an Antigravity `invoke_subagent` result names (`"conversationId": "..."`
+/// or `conversationId: ...`), so `AgentNamesContext` and `AgentOpenContext` map a `send_message`
+/// recipient UUID back to the subagent's role and view even when daemon metadata omitted `agentId`.
+export function conversationIdIn(text: string): string | undefined {
+  return [...text.matchAll(/"?conversationId"?\s*:\s*"?([A-Za-z0-9_-]+)"?/g)].at(-1)?.[1];
 }
 
 /// The worktree a Claude Code Agent call's result reports for a subagent that ran in one and

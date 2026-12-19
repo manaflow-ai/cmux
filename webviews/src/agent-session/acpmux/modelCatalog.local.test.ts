@@ -440,7 +440,9 @@ test("the Antigravity picker shows agy's reported models with the Antigravity ma
   const { buildPickerCatalog } = await import("./modelCatalogData");
   const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
   const { agentBrand } = await import("../shared/agentBrand");
-  expect(BUNDLED_MODEL_CATALOG.harnesses.some(({ id }) => id === "antigravity")).toBe(false);
+  const bundledAgy = BUNDLED_MODEL_CATALOG.harnesses.find(({ id }) => id === "antigravity");
+  expect(bundledAgy?.modelSource).toBe("probe");
+  expect(bundledAgy?.models).toEqual([]);
   // agy 1.5.16's `session/new` model option, in its order.
   const reported = [
     { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
@@ -619,4 +621,45 @@ test("the live Grok reasoning option applies to the selected model only", async 
   const models = picker.harnesses.find((entry) => entry.id === "grok")!.models;
   expect(models.find((model) => model.id === "grok-4.7")?.efforts).toEqual(["low", "high"]);
   expect(models.find((model) => model.id === "grok-build-0.1")?.efforts).toEqual([]);
+});
+
+test("a profile's current default follows its menu and an explicit choice takes priority", async () => {
+  const { buildPickerCatalog } = await import("./modelCatalogData");
+  const { BUNDLED_MODEL_CATALOG } = await import("./bundledModelCatalog");
+  const astra = "gpt-6.3-astra";
+  const sol = "gpt-6.2-sol";
+  const start = {
+    model: sol,
+    effort: "high",
+    newTab: { model: astra, modelSource: "harness" as const, effort: "ultra" },
+  };
+  const acpmux = mergeModelCatalog(
+    { harnesses: { codex: { family: "codex", start }, grok: { family: "grok" } } },
+    {
+      harnesses: [
+        {
+          harness: "codex",
+          topModels: [sol, astra],
+          models: [
+            { id: sol },
+            {
+              id: astra,
+              isDefault: true,
+              efforts: ["low", "ultra", "persistent"],
+              defaultEffort: "low",
+            },
+          ],
+        },
+        { harness: "grok", topModels: ["grok-4.7"], models: [{ id: "grok-4.7" }] },
+      ],
+    },
+  );
+  expect(acpmux.find((entry) => entry.id === "codex")?.start).toEqual(start);
+  const picker = (user?: unknown) => buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux, user });
+  const codex = picker().harnesses.find((h) => h.id === "codex")!;
+  expect(codex.defaultModel).toBe(astra);
+  expect(codex.models.find((model) => model.id === astra)?.efforts).toEqual(["low", "ultra", "persistent"]);
+  expect(picker().harnesses.find((h) => h.id === "grok")?.defaultModel).toBe("grok-4.7");
+  const overridden = picker({ harnesses: { codex: { defaultModel: sol } } });
+  expect(overridden.harnesses.find((h) => h.id === "codex")?.defaultModel).toBe(sol);
 });

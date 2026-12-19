@@ -119,6 +119,7 @@ CALLS_PROBE = [
     {"input_tokens": 2, "cache_creation_input_tokens": 663, "cache_read_input_tokens": 132466, "output_tokens": 392},
 ]
 import os
+import json
 import sys
 import uuid
 import threading
@@ -203,8 +204,45 @@ def is_cmux_guidance(block):
 
 def command_text(content):
     """Match fixture commands on the person's text, retaining wire messages unchanged."""
-    return "".join(b.get("text", "") for b in content
-                    if isinstance(b, dict) and not is_cmux_guidance(b))
+    return unwrap_product_wrappers("".join(b.get("text", "") for b in content
+                    if isinstance(b, dict) and not is_cmux_guidance(b)))
+
+
+def unwrap_product_wrappers(text):
+    """Return fixture words after removing the product's delivery envelopes."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompt_wrappers.json")
+    try:
+        with open(path) as f:
+            markers = tuple(json.load(f))
+    except (OSError, ValueError):
+        markers = ("[cmux agent message", "<cross-session-message", "[inbox digest]", "[inbox]",
+                   "[notice from ", "From another agent (")
+    starts = lambda marker: any(stripped.startswith(marker) for marker in markers)
+    for _ in range(8):
+        stripped = text.strip()
+        if starts("[cmux agent message"):
+            start = stripped.find("\n---\n")
+            end = stripped.find("\n--- end of message", start + 5)
+            if start >= 0 and end >= 0:
+                text = stripped[start + len("\n---\n"):end]
+                continue
+        if starts("<cross-session-message"):
+            start = stripped.find(">")
+            end = stripped.find("</cross-session-message>", start + 1)
+            if start >= 0 and end >= 0:
+                text = stripped[start + 1:end]
+                continue
+        if starts("From another agent (") or starts("[notice from ") or starts("[inbox]"):
+            text = stripped.split("\n", 1)[1] if "\n" in stripped else ""
+            continue
+        if starts("[inbox digest]"):
+            lines = stripped.splitlines()
+            nested = next((i for i, line in enumerate(lines[1:], 1)
+                           if any(line.startswith(marker) for marker in markers)), None)
+            text = "\n".join(lines[nested:] if nested is not None else lines[1:])
+            continue
+        return text
+    return text
 
 
 def without_sender_line(said):

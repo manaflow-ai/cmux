@@ -352,23 +352,21 @@ pub(super) fn take_agent(args: &[String]) -> Option<(Vec<String>, Option<String>
     Some((kept, agent))
 }
 
-/// The agent's name when the caller gave none: `CMUX_AGENT_NAME`, else
-/// Claude (`CLAUDECODE`) or Codex (`CODEX_SANDBOX`, `CODEX_THREAD_ID`).
+/// The agent's name when the caller gave none: `CMUX_AGENT_NAME`, else the
+/// agent `agent_claim` recognizes from its environment (`Claude`, `Codex`, …).
 pub(super) fn agent_from_env(get: impl Fn(&str) -> Option<String>) -> Option<String> {
     if let Some(name) = get("CMUX_AGENT_NAME") {
         let name = name.trim();
         return (!name.is_empty()).then(|| name.to_owned());
     }
-    if get("CLAUDECODE").is_some_and(|value| !value.is_empty()) {
-        return Some("Claude".into());
+    match super::agent_claim::agent_claim(get)?.as_str() {
+        "claude" => Some("Claude".into()),
+        "codex" => Some("Codex".into()),
+        "opencode" => Some("OpenCode".into()),
+        "gemini" => Some("Gemini".into()),
+        "agent" => None,
+        other => Some(other.to_owned()),
     }
-    if get("CODEX_SANDBOX")
-        .or_else(|| get("CODEX_THREAD_ID"))
-        .is_some_and(|value| !value.is_empty())
-    {
-        return Some("Codex".into());
-    }
-    None
 }
 
 /// Positional words and `--flags` in any order; a valued flag takes the next word.

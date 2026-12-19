@@ -1,5 +1,6 @@
 {
   "name": "stop-and-send",
+  "fakeHarness": {"id": "claude"},
   "why": "Queue a follow-up during a running turn, press Command-Return and follow the same message through delivery and the agent’s reply.",
   "paths": [
     "webviews/src/agent-session/acpmux/ComposerQueue.tsx",
