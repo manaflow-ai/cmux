@@ -146,7 +146,7 @@ export function LinkHoverCard({
     >
       <div className="cv-link-preview__content" {...hover.card}>
         {pullRequest ? (
-          <PullRequestCardBody url={href} known={pullRequest} open={hover.open} head={head} />
+          <PullRequestCardBody key={href} url={href} known={pullRequest} open={hover.open} head={head} />
         ) : (
           head(siteTitle ?? host, mark, addressBeyond(href, host, siteTitle ?? host))
         )}
