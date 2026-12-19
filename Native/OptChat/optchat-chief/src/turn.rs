@@ -1864,7 +1864,11 @@ pub fn run_with_drafts(
     // A known background bracket can outlive the foreground even
     // without a move. If also orphaned, adoption folds the remaining
     // foreground pages before the background reader starts.
-    let ordinary_report = !moved_work && fold.background_after().is_some();
+    // An unread successor to a settled prompt may contain the very
+    // first report or permission request. Deliver the foreground answer,
+    // and let the report reader decide when conditional close is safe.
+    let unread_tail = can_follow && fold.ended().is_some() && missing_page.get().is_some();
+    let ordinary_report = !moved_work && (fold.background_after().is_some() || unread_tail);
     let drain_only = !interrupt.ends_session()
         && moved.is_none()
         && (moved_work || (ordinary_report && !(reusable && start.keep)));

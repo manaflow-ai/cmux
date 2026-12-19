@@ -44,6 +44,7 @@ struct Tool {
     logged: bool,
     /// The `echo` entry is in the log.
     done: bool,
+    failed: bool,
 }
 
 /// Token counts of one Messages API response (or a turn's sum): the type
@@ -214,12 +215,12 @@ impl TurnFold {
         }
     }
 
-    /// Whether the fold saw a call of the Chief's own `send` or `reply`
-    /// tool (it posted itself).
+    /// Only a successful post can stand in for the final report.
+    /// A refused post explicitly asks the model to return final text.
     pub fn posted_itself(&self) -> bool {
         self.tools.values().any(|t| {
             let name = t.name.rsplit("__").next().unwrap_or(&t.name);
-            t.done && matches!(name, "send" | "reply")
+            t.done && !t.failed && matches!(name, "send" | "reply")
         })
     }
 
@@ -972,6 +973,7 @@ impl TurnFold {
                 log_tool(tool, out);
             }
             tool.done = true;
+            tool.failed = failed;
             self.tools_done += 1;
             self.tools_failed += usize::from(failed);
             self.traces.push(ToolTrace {

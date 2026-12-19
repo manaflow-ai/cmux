@@ -2354,3 +2354,97 @@ fn overlapping_reports_hooks_and_stop_stay_with_the_calling_turn() {
     h.settle_posts();
     assert_eq!(posted(&h, "A current answer."), 1);
 }
+
+fn report_with_post(h: &Harness, name: &str, status: &str) {
+    let full = format!("mcp__optchat__{name}");
+    h.agents.append_events("s2",vec![
+        update("tool_call",serde_json::json!({"toolCallId":"send-1","title":full,"status":"in_progress","rawInput":{"text":"Your second report."}})),
+        update("tool_call_update",serde_json::json!({"toolCallId":"send-1","status":status,"content":[{"type":"content","content":{"type":"text","text":if status=="failed"{"Return the report as final text"}else{"outcome: sent"}}}]})),
+    ]);
+}
+
+#[test]
+fn overlapping_reports_failed_send_and_reply_preserve_the_final_answer() {
+    for name in ["send", "reply"] {
+        let mut h = two_open_reports();
+        report_with_post(&h, name, "failed");
+        observed_bracket(&mut h, "s2", "ended", "Your second report.");
+        reported(&mut h, "Your second report.");
+        h.settle_posts();
+        assert_eq!(posted(&h, "Your second report."), 1);
+    }
+}
+
+#[test]
+fn overlapping_reports_a_delivered_post_still_suppresses_a_duplicate() {
+    let mut h = two_open_reports();
+    report_with_post(&h, "send", "completed");
+    observed_bracket(&mut h, "s2", "ended", "Your second report.");
+    h.settle_posts();
+    let end = h.agents.inner.lock().unwrap().events["s2"]
+        .last()
+        .unwrap()
+        .seq;
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while h
+        .brain
+        .state()
+        .kept_turn
+        .as_ref()
+        .is_none_or(|turn| turn.after < end)
+    {
+        assert!(std::time::Instant::now() < deadline);
+        tick(&mut h);
+    }
+    h.settle_posts();
+    assert_eq!(posted(&h, "Your second report."), 0);
+}
+
+#[test]
+fn an_unread_successor_reveals_the_first_report_and_an_open_permission() {
+    use serde_json::json;
+    let mut h = harness(default_script());
+    h.connect();
+    h.say("user_local", "run the task");
+    let bracket = |state: &str| json!({"dir":"mux","kind":"background_turn","msg":{"state":state,"id":"hidden","trigger":"scheduled","quiet":false,"reason":"result"}});
+    loop {
+        let mut input = h.rx.recv_timeout(WAIT).unwrap();
+        if let Input::TurnEnded {
+            ref mut outcome, ..
+        } = input
+        {
+            // Same outcome as the wire test for a gap after a confirmed
+            // turn_result. The missing page is readable on the next read.
+            outcome.ordinary_report = true;
+            outcome.drain_only = true;
+            assert!(outcome.kept.is_some());
+            h.agents.append_events("s1",vec![
+                bracket("started"),
+                json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"unseen","request":{"options":[{"kind":"reject_once","optionId":"decline"}]}}}),
+            ]);
+            h.brain.step(input);
+            break;
+        }
+        h.brain.step(input);
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while h.agents.inner.lock().unwrap().responses.is_empty() {
+        assert!(std::time::Instant::now() < deadline);
+        tick(&mut h);
+    }
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    h.agents.append_events("s1",vec![
+        json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"unseen","outcome":{"outcome":"selected","optionId":"decline"}}}),
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"A recovered answer."}})),
+        bracket("ended"),
+    ]);
+    report_ended(&mut h);
+    reported(&mut h, "A recovered answer.");
+    h.settle_posts();
+    let a = h.agents.inner.lock().unwrap();
+    assert_eq!(
+        a.responses,
+        vec![("s1".into(), "unseen".into(), Some("decline".into()))]
+    );
+    assert_eq!(a.ended, ["s1"]);
+}

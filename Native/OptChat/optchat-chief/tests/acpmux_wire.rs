@@ -1016,12 +1016,17 @@ fn check_carry_move(prompt: &str, moved: bool) {
     );
     let ordinary = prompt == "carry-report-final-gap";
     if prompt.ends_with("final-gap") {
-        assert_eq!(
+        // Waiting on the first unseen page may itself be a report
+        // or permission. The old expectation purged the journal there.
+        assert!(
             outcome.kept.is_some(),
-            moved || ordinary,
-            "movement must survive without foreground reuse"
+            "a missing tail needs its own reader"
         );
-        assert_eq!(outcome.drain_only, moved || ordinary);
+        assert!(outcome.drain_only, "this prompt must not be reused");
+        if !ordinary && !moved {
+            assert_eq!(outcome.kept.as_ref().unwrap().after, 15);
+            assert!(outcome.no_replay);
+        }
         if ordinary {
             assert_eq!(outcome.kept.as_ref().unwrap().after, 15);
             assert_eq!(outcome.follow_after, Some(15));
@@ -1061,9 +1066,9 @@ fn check_carry_move(prompt: &str, moved: bool) {
             reads.iter().filter(|&&seq| seq == through).count() <= 4,
             "{reads:?}"
         );
-        assert_eq!(
-            requests.iter().any(|r| r["method"] == "_acpmux/kill"),
-            !(moved || ordinary)
+        assert!(
+            !requests.iter().any(|r| r["method"] == "_acpmux/kill"),
+            "a waiting harness cannot be purged before its missing receipt"
         );
         assert_eq!(
             requests
