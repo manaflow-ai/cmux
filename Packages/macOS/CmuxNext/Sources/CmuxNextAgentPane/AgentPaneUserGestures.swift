@@ -10,7 +10,7 @@ import CmuxNextCompat
 /// covers a prompt held while a harness starts). Page script cannot set it.
 @MainActor public final class AgentPaneUserGestures {
     public static let lifetime: TimeInterval = 30
-    private var last: TimeInterval?
+    private var last: TimeInterval? { didSet { if last == nil, oldValue != nil { spentPageGesture = now() } } } // a spent credit spends its click's page-host gesture too
     /// The same gesture's scope-add credit.
     private var lastScope: TimeInterval?
     /// The same gesture's upload credit: one Enter pays for its send and for the upload of a file
@@ -18,7 +18,10 @@ import CmuxNextCompat
     /// (Leo, 2026-11-06: the send held for that file came back "Not sent: it needs your own key
     /// press or click."). Only the person's own gesture gives it; posted input never does.
     private var lastUpload: TimeInterval?
-    private let now: @MainActor () -> TimeInterval
+    let now: @MainActor () -> TimeInterval
+    /// The person ledger's check of a page-host gesture, and when a grant last spent one (``consume(pageGesture:)``).
+    public var personBacks: (@MainActor (TimeInterval) -> Bool)?
+    var spentPageGesture: TimeInterval?
 
     public init(now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.now = now
@@ -132,10 +135,6 @@ import CmuxNextCompat
     }
 
     public var isAvailable: Bool { last.map { now() - $0 <= Self.lifetime } ?? false }
-
-    /// The clock gestures are timed on (the system uptime; tests set it): a credit a gesture left
-    /// (``AgentPaneTransport/startCredit``) is timed on it too.
-    var uptime: TimeInterval { now() }
 
     /// Uses the gesture's scope-add credit (one attach of a session that is not yet the pane's):
     /// true once per recorded gesture; the grant credit stays.
