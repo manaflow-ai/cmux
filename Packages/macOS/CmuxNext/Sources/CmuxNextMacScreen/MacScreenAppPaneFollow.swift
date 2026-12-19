@@ -175,10 +175,10 @@ struct MacScreenWindowFrame {
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position) == .success,
               AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &size) == .success,
               let position, let size, CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+        let position = unsafeDowncast(position, to: AXValue.self)
+        let size = unsafeDowncast(size, to: AXValue.self)
         var origin = CGPoint.zero, extent = CGSize.zero
-        // swiftlint:disable force_cast
-        guard AXValueGetValue(position as! AXValue, .cgPoint, &origin), AXValueGetValue(size as! AXValue, .cgSize, &extent) else { return nil }
-        // swiftlint:enable force_cast
+        guard AXValueGetValue(position, .cgPoint, &origin), AXValueGetValue(size, .cgSize, &extent) else { return nil }
         return CGRect(origin: origin, size: extent)
     }
 
