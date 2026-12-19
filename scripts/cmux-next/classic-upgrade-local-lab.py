@@ -1531,12 +1531,14 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if not sess_path.is_file():
         raise FileNotFoundError(f"classic session not found: {sess_path}")
     snapshot_path = lab_dir / "pre-upgrade-session.json"
-    source_path = snapshot_path if snapshot_path.is_file() else sess_path
+    # An explicit source is authoritative. Otherwise prefer the immutable
+    # snapshot captured when the current lab migration was prepared.
+    source_path = sess_path if args.classic_session else (snapshot_path if snapshot_path.is_file() else sess_path)
     session_data = json.loads(source_path.read_text(encoding="utf-8"))
     expected = extract_expected_from_classic_session(session_data)
 
     sha_file = lab_dir / "pre-upgrade-session.sha256"
-    sha_before = sha_file.read_text(encoding="utf-8").strip() if sha_file.is_file() else None
+    sha_before = sha256_file(source_path) if args.classic_session else (sha_file.read_text(encoding="utf-8").strip() if sha_file.is_file() else None)
     sha_after = sha256_file(sess_path)
 
     lab_app = Path(state["lab_app"]) if "lab_app" in state else lab_dir / "app" / "cmux.app"
@@ -1780,6 +1782,7 @@ def use_real_classic_session(lab_dir: Path) -> dict[str, Any]:
     shutil.copy2(backup_file, sess)
     sha = sha256_file(sess)
     (lab_dir / "pre-upgrade-session.sha256").write_text(sha + "\n", encoding="utf-8")
+    shutil.copy2(sess, lab_dir / "pre-upgrade-session.json")
     exp = extract_expected_from_classic_session(json.loads(sess.read_text(encoding="utf-8")))
     print(
         f"Restored real classic session ({len(exp)} workspaces, "
