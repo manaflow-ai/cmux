@@ -32,6 +32,9 @@ public final class SidebarMirror {
     /// What a call that answered does to `Views`: nothing, its request is the list's, or it was a read aside.
     private nonisolated enum Viewing { case none, drawn, aside }
 
+    /// The `marks` op's answers for the rows an arrange listed (`SidebarDocProjection.arrange`), kept across sets.
+    let marks = RustSidebarDocMarks()
+
     /// Why an intent was not applied (`cross_machine`, `provider_owned`, ...).
     public nonisolated struct Refusal: Error, Hashable, Sendable {
         public var code: String

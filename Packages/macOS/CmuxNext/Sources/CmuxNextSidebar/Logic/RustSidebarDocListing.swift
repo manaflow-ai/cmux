@@ -49,7 +49,7 @@ nonisolated enum RustSidebarDocListing {
 
     /// `{op: "marks", ...}`: each row's archived and pinned-in-group marks.
     struct MarksRequest: Encodable {
-        struct Row: Encodable { var item: String?; var in_group: Bool }
+        struct Row: Encodable, Hashable { var item: String?; var in_group: Bool }
         let op = "marks"
         var rows: [Row]
         var archived: [String]
