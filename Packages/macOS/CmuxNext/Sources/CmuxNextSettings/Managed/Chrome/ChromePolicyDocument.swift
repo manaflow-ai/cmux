@@ -35,6 +35,8 @@ public nonisolated struct ChromePolicyDocument: Sendable, Equatable {
         "DefaultSearchProviderEnabled", "DefaultSearchProviderSearchURL", "DefaultSearchProviderSuggestURL",
         "DefaultSearchProviderName", "NewTabPageLocation", "PasswordManagerEnabled",
         "URLBlocklist", "URLAllowlist", "ExtensionInstallForcelist",
+        // These policies also need to reach cmux-owned menus and WebKit tabs.
+        "DeveloperToolsAvailability", "IncognitoModeAvailability", "DownloadRestrictions",
     ]
 
     public var isEmpty: Bool { mandatory.isEmpty && recommended.isEmpty }
