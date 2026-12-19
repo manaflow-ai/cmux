@@ -890,6 +890,17 @@ enum AgentChatGalleryFixtures {
             ], draft: "Plan the relay change."),
             .init(id: "composer-codex", group: g, title: "Codex composer (model pill, full access mode)", harness: .codex,
                   events: finished + [.update(.currentMode("full-access"))], draft: "Push it."),
+            .init(id: "provider-routing", group: g, title: "Provider account routing (available and unavailable accounts)",
+                  events: finished + [
+                      .accountsAvailable([
+                          AgentAccountChoice(id: "claude-login", name: "Claude Code login", email: "cli@example.test",
+                                             kind: "claude-login", enabled: true, signedIn: true, builtin: true, active: true),
+                          AgentAccountChoice(id: "claude-work", name: "Work subscription", email: "work@example.test",
+                                             kind: "direct-subscription"),
+                          AgentAccountChoice(id: "claude-personal", name: "Personal API", email: "personal@example.test",
+                                             kind: "direct-api-key", enabled: false, signedIn: false),
+                      ], family: "claude"),
+                  ], draft: "Route this follow-up through the work account."),
             .init(id: "context-full", group: g, title: "Context nearly full (ring at 96%)", events: finished, usage: 192_000, draft: "Keep going."),
             .init(id: "working", group: g, title: "Agent working: Working label and Stop in the capsule", status: .running,
                   events: prompt("t1", "Fix the reconnect delay.") + [think("Reading the dialer first."), call(read("r1", MockScript.dialerPath)),
