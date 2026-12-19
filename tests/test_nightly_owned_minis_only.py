@@ -224,8 +224,12 @@ RC_DRY_POOL = "mac-std"
 
 
 def without_rc_dry(runs_on: str) -> str:
-    """runs-on past its leading rc-dry clause (exactly RC_DRY_CLAUSE, which names only RC_DRY_POOL); unchanged without one."""
-    return RC_DRY_CLAUSE.sub("${{ ", runs_on, count=1)
+    """runs-on past its leading rc-dry clause (exactly RC_DRY_CLAUSE, which names only RC_DRY_POOL); unchanged without one.
+
+    The clause is matched at the start only and cut off there, so no text later in the expression, a string literal
+    included, can be rewritten (tests/test_ci_expression_scans.py refuses a regex substitution on `${{` text)."""
+    clause = RC_DRY_CLAUSE.match(runs_on)
+    return "${{ " + runs_on[clause.end():] if clause else runs_on
 
 
 NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
