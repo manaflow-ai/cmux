@@ -80,7 +80,7 @@ public nonisolated struct AgentTreeCompaction: Equatable, Sendable {
     public init(slots: [AgentTreeNode]) { self.slots = slots }
 
     fileprivate var appJSON: AppJSON {
-        ["active": slots.count, "slots": .array(slots.map(\.appJSON))]
+        ["active": .number(Double(slots.count)), "slots": .array(slots.map(\.appJSON))]
     }
 }
 
