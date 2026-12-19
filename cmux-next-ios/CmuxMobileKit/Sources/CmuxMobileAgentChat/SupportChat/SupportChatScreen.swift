@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxSpinner
 import SwiftUI
 import UIKit
 
@@ -42,7 +43,7 @@ public struct SupportChatScreen: View {
                 } else if store.isEmpty, store.phase == .ready {
                     SupportChatIntro(disabled: false)
                 } else if store.isEmpty {
-                    ProgressView()
+                    CmuxSpinner(role: .page)
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -212,7 +213,7 @@ struct SupportBubbleRow: View {
             switch item.state {
             case .sending:
                 HStack(spacing: 6) {
-                    ProgressView().controlSize(.mini)
+                    CmuxSpinner(role: .button).controlSize(.mini)
                     Text(SupportChatCopy.sending)
                 }
                 .statusLine()
@@ -265,7 +266,7 @@ struct SupportAttachmentView: View {
                 if let data, let image = UIImage(data: data) {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
-                    Color.cmuxMobileFill.overlay { ProgressView() }
+                    Color.cmuxMobileFill.overlay { CmuxSpinner(role: .page) }
                 }
             }
             .frame(width: 200, height: 150)

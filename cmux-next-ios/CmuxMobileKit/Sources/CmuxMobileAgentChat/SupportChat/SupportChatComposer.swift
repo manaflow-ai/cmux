@@ -106,6 +106,7 @@ struct SupportChatComposer: View {
     private var attachmentStrip: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
+                // visible-only: at most 3 attachments per message (the service refuses more), so the strip never holds a long list.
                 ForEach(attachments) { attachment in
                     AttachmentThumb(attachment: attachment.thumb, remove: {
                         attachments.removeAll { $0.id == attachment.id }
