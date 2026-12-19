@@ -6,7 +6,6 @@ import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextFloating
 import CmuxNextKeys
-import CmuxNextMobileHost
 import CmuxNextNotifications
 import CmuxNextSettings
 import CmuxNextTerminal

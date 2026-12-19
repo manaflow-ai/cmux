@@ -30,6 +30,7 @@ import CmuxNextHomeEngine
 import CmuxNextIcons
 import CmuxNextKeepAwake
 import CmuxNextKeys
+import CmuxNextNotifications
 import CmuxNextLiveCode
 import CmuxNextPalette
 import CmuxNextAccounts
