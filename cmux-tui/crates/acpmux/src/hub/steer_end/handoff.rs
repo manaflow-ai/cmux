@@ -199,7 +199,8 @@ impl Drop for HandoffSlot {
             };
             h.live.remove(&g);
             h.tap_live.remove(&g);
-            let fallback = if !h.handed_off && h.live.is_empty() { h.fallback.take() } else { None };
+            let fallback =
+                if !h.handed_off && h.live.is_empty() { h.fallback.take() } else { None };
             release_idle(&mut all, &self.session_id);
             fallback
         };

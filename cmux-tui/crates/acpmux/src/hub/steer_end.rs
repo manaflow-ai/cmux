@@ -21,8 +21,8 @@ pub(super) use wire::{
 
 mod handoff;
 use handoff::HandoffOutcome;
-pub(in crate::hub) use handoff::{clear_handoffs_for_handoff, mark_handoffs_for_handoff};
 pub(super) use handoff::{HandoffSlot, adopt_handoffs, adopted_handoff_answer};
+pub(in crate::hub) use handoff::{clear_handoffs_for_handoff, mark_handoffs_for_handoff};
 
 /// Whether an agent's answer to a steer says that the turn ended.
 fn ends_turn(answer: &Value) -> bool {
