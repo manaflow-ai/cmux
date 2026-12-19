@@ -100,10 +100,14 @@ extension WorkspacesList {
         // the row shows, read from the store as the menu opens (`AppStore.showsUnread`), never the
         // Mac's flag alone (a workspace opened here shows read while the Mac still counts it unread).
         let unread = store.showsUnread(store.workspace(id: ws.id) ?? ws)
-        items.append(action(WorkspaceActionCopy.unreadTitle(unread: unread), WorkspaceActionCopy.unreadSymbol(unread: unread)) {
+        // The short words fit one line beside Pin and Archive ("Mark Workspace as Unread" wrapped to
+        // two and pushed Close Workspace below the menu's fold); VoiceOver reads the full words.
+        let mark = action(WorkspaceGridMenu.unreadTitle(unread: unread), WorkspaceActionCopy.unreadSymbol(unread: unread)) {
             theme.haptics.selection()
             creator.setUnread(ws, !unread)
-        })
+        }
+        mark.accessibilityLabel = WorkspaceActionCopy.unreadTitle(unread: unread)
+        items.append(mark)
         // Archive / Unarchive Workspace, beside Pin as in the Mac's row menu.
         if creator.canArchive(ws) {
             items.append(action(WorkspaceActionCopy.archiveTitle(archived: ws.isArchived), WorkspaceActionCopy.archiveSymbol(archived: ws.isArchived)) {
