@@ -93,6 +93,27 @@ class FastGateCheckPathsLandTest(unittest.TestCase):
                 self.assertNotIn(step, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
 
 
+class UiShellsScenesAndScaleFixtureHarnessStepMigrationTest(unittest.TestCase):
+    def test_steps_route_and_workflows_skip_on_feat_cmux_next_prs(self) -> None:
+        table = ci_steps.load()
+        cases = (
+            ("ui-shells-scenes", "Prototypes/UiLayerHost/Sources/UiGallery/Tour.swift",
+             "cmux-next-ui-shells.yml", "scenes"),
+            ("scale-fixture-harness", "scripts/cmux-next/scale-fixture-bench.py",
+             "cmux-next-scale-fixture.yml", "harness"),
+        )
+        for step_name, probe_path, wf_name, job_name in cases:
+            with self.subTest(step=step_name):
+                step = table.steps[step_name]
+                self.assertEqual(step.job, "linux")
+                self.assertTrue(step.land_gate)
+                self.assertIn(step_name, ci_steps.route(table, [probe_path], pr_scope=True).get("linux", []))
+                self.assertIn(step_name, ci_steps.controller_land_gates(table, [probe_path]))
+                self.assertNotIn(step_name, ci_steps.route(table, ["docs/unrelated.md"], pr_scope=True).get("linux", []))
+                wf = yaml.safe_load((ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8"))
+                self.assertIn("github.base_ref != 'feat-cmux-next'", str(wf["jobs"][job_name].get("if", "")))
+
+
 class ControllerLandGatesTest(unittest.TestCase):
     """controller_land_gates is what feat-parity-check.sh land-gates runs at every landing head, label or not.
     cmux#75070 and #73232 changed cmux-next.yml without its structure test and landed on three controller checks that
@@ -1884,6 +1905,29 @@ class StepEnvTest(unittest.TestCase):
         self.assertNotIn("CARGO_INCREMENTAL", ci_steps.step_env({"PATH": "/usr/bin"}, "/t"))
         self.assertNotIn("CARGO_INCREMENTAL",
                          ci_steps.step_env({"GITHUB_ACTIONS": "true", "RUNNER_OS": "macOS"}, "/t"))
+
+
+class ChatIndexAndRelayBenchStepMigrationTest(unittest.TestCase):
+    def test_chat_index_and_relay_bench_route_at_land_and_skip_feat_cmux_next_prs(self) -> None:
+        table = ci_steps.load()
+        cases = (
+            ("cmux-chat-index-bench", "cmux-chat-index-bench.yml",
+             "cmux-tui/crates/cmux-chat-index/src/lib.rs", "cmux-tui/crates/cmux-relay/src/lib.rs"),
+            ("cmux-relay-bench", "cmux-relay-bench.yml",
+             "cmux-tui/crates/cmux-relay/src/lib.rs", "cmux-tui/crates/cmux-chat-index/src/lib.rs"),
+        )
+        for step_name, wf_name, hit_path, miss_path in cases:
+            with self.subTest(step=step_name):
+                step = table.steps[step_name]
+                self.assertEqual(step.job, "linux")
+                self.assertEqual(step.tier, "push")
+                self.assertTrue(step.land_gate)
+                self.assertTrue(step.alone)
+                self.assertIn("rust", step.needs)
+                self.assertIn(step_name, ci_steps.route(table, [hit_path], pr_scope=True).get("linux", []))
+                self.assertNotIn(step_name, ci_steps.route(table, [miss_path], pr_scope=True).get("linux", []))
+                wf = yaml.safe_load((ROOT / ".github" / "workflows" / wf_name).read_text(encoding="utf-8"))
+                self.assertIn("github.base_ref != 'feat-cmux-next'", str(wf["jobs"]["bench"].get("if", "")))
 
 
 class SetupTest(unittest.TestCase):
