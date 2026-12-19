@@ -348,7 +348,7 @@ public final class MacScreenDevicesSettings {
         let resolved = ffiCache.deviceRow(for: device, isMe: isMe, bundlePath: bundlePath, retainingIn: &nextCache)
         return State.Device(id: device.id, name: device.name, platform: resolved.platform,
                             fingerprint: device.fingerprint.map(DeviceIdentity.displayFingerprint), fingerprintFull: device.fingerprint, online: isMe || device.online,
-                            presence: resolved.presence, thisDevice: isMe, sharesText: device.macScreenShared ? L.t("devices.shares", "Shares Mac Screen") : nil,
+                            presence: resolved.presence, thisDevice: isMe, sharesText: device.macScreenShared ? ffiCache.sharesText(bundlePath: bundlePath) : nil,
                             access: isMe ? nil : hub.scope(host: me, viewer: device.id).rawValue,
                             screenAction: resolved.screenAction, removeConfirm: resolved.removeConfirm,
                             kind: device.kind ?? (device.platform == .ios ? "iphone" : nil))

@@ -125,6 +125,8 @@ struct MacScreenDevicesSettingsCacheTests {
         #expect(settings.ffiCache.deviceRowFFIDecodes == 40)
         #expect(settings.ffiCache.modeTextFFIDecodes == 2)
         #expect(settings.ffiCache.historyFFIDecodes == 1)
+        #expect(settings.ffiCache.sharesTextLocalizations == 1)
+        #expect(first.others.contains { $0.sharesText == "Shares Mac Screen" })
 
         // 10 repeated state snapshots with unchanged fleet data must perform zero extra FFI decodes.
         for _ in 0 ..< 10 {
@@ -134,6 +136,7 @@ struct MacScreenDevicesSettingsCacheTests {
         #expect(settings.ffiCache.deviceRowFFIDecodes == 40)
         #expect(settings.ffiCache.modeTextFFIDecodes == 2)
         #expect(settings.ffiCache.historyFFIDecodes == 1)
+        #expect(settings.ffiCache.sharesTextLocalizations == 1)
     }
 
     /// Flipping one device's online status must re-decode only that changed row, and removing devices must prune the cache.
