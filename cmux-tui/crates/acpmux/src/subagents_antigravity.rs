@@ -7,14 +7,14 @@
 //! their subagent so they stay out of the parent transcript and never split a streaming reply.
 //!
 //! - `invoke_subagent`: `rawInput`/`args` holds `Role`, `TypeName`, `Prompt` (and optional `Model`).
-//!   The call completes once agy has started the child (~1 s in) and its output (`content` /
-//!   `rawOutput`) carries a JSON block with `conversationId` and `logAbsoluteUri`. When a real
-//!   child `conversationId` is present, we record it as `agentId` (mapping
-//!   `conversationId <-> toolCallId`) and mark the subagent `background: true` so it survives
-//!   parent turn end while live transcript tailing & reconciliation (`hub/antigravity_subagents.rs`),
-//!   `_acpmux/subagent_transcript`, `send_message`, and `manage_subagents` all resolve back to the
-//!   same subagent. Calls without a `conversationId` stay foreground and end with the parent turn,
-//!   and a failed call ends failed immediately.
+//!   Every non-failed `invoke_subagent` launches an independent background child conversation that
+//!   outlives its parent turn, so we always mark it `background: true` immediately (even before a
+//!   `conversationId` arrives or when newer `agy acp` builds omit `rawOutput`/`content` on call
+//!   completion). When a real child `conversationId` is present or resolved from disk
+//!   (`hub/antigravity_subagents.rs`), we record it as `agentId` (mapping
+//!   `conversationId <-> toolCallId`) for live transcript tailing & reconciliation,
+//!   `_acpmux/subagent_transcript`, `send_message`, and `manage_subagents`. A failed call ends
+//!   failed immediately.
 //! - `send_message`: targeting a known subagent's `conversationId` marks it `running` again and
 //!   updates its `action` preview (and populates `_meta.acpmux.recipient`).
 //! - `manage_subagents`: completed `kill` / `kill_all` transitions the targeted running Antigravity
@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 /// Metadata kept for a running `invoke_subagent` call whose child `conversationId` was omitted
 /// from the ACP wire update, so disk resolution (`hub/antigravity_subagents.rs`) can match the
 /// child conversation back to its spawning call id.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(super) struct PendingSpawn {
     pub(super) prompt: Option<String>,
     pub(super) role: Option<String>,
@@ -46,7 +46,7 @@ pub(super) struct State {
     pub(super) workflows: HashSet<String>,
     #[serde(skip)]
     pub(super) pending_manage: HashMap<String, Value>,
-    #[serde(skip)]
+    #[serde(default)]
     pub(super) pending_spawns: HashMap<String, PendingSpawn>,
     #[serde(skip)]
     pub(super) brief_emitted: HashSet<String>,
@@ -56,6 +56,9 @@ impl State {
     pub(super) fn adopt(&mut self, other: Self) {
         self.agents.extend(other.agents);
         self.workflows.extend(other.workflows);
+        for (call, pending) in other.pending_spawns {
+            self.pending_spawns.entry(call).or_insert(pending);
+        }
     }
 }
 
@@ -384,15 +387,16 @@ impl SubagentTree {
                 .filter(|id| is_plain_id(id))
                 .map(str::to_owned)
         });
+        if !failed {
+            // Antigravity's `invoke_subagent` always launches a background child conversation that
+            // outlives its parent turn (even before `conversationId` arrives or when `agy acp`
+            // omits `rawOutput`/`content` on call completion), so it must never be falsely marked
+            // finished when the parent turn ends.
+            event.insert("background".into(), json!(true));
+        }
         if let Some(cid) = cid {
             self.antigravity.pending_spawns.remove(call);
             event.insert("agentId".into(), json!(cid));
-            if !failed {
-                // With a real child conversation id, acpmux tracks and reconciles completion from
-                // the child's transcript (`hub/antigravity_subagents.rs`), so it survives parent
-                // turn end instead of being falsely marked done when the parent turn finishes.
-                event.insert("background".into(), json!(true));
-            }
         } else if failed {
             self.antigravity.pending_spawns.remove(call);
         } else {
