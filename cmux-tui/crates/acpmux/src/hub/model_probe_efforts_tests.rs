@@ -40,6 +40,33 @@ fn a_probe_only_reads_new_options_from_its_own_session() {
 }
 
 #[test]
+fn a_provider_update_queued_with_session_new_reaches_the_first_walk_step() {
+    let reports = EarlyOptions::default();
+    let update = json!({"sessionId":"s1","update":{
+        "sessionUpdate":"config_option_update","configOptions":[{
+            "id":"model","currentValue":"b","options":[{"value":"a"},{"value":"b"}]
+        }]
+    }});
+    reports.note(&update);
+    let mut initial = reports.into_answer(json!({"sessionId":"s1","configOptions":[{
+        "id":"model","currentValue":"a","options":[{"value":"a"}]
+    }]}));
+    let pending = reports.take_for("s1").expect("the walk can still read the new choices");
+    assert_eq!(discovered_models(&mut initial, &pending), ["b"]);
+    assert_eq!(initial["configOptions"][0]["currentValue"], "a");
+}
+
+#[test]
+fn another_sessions_early_options_never_supply_a_missing_model() {
+    let reports = EarlyOptions::default();
+    reports.note(&json!({"sessionId":"other","update":{
+        "sessionUpdate":"config_option_update","configOptions":[{"id":"model"}]
+    }}));
+    let answer = json!({"sessionId":"s1","configOptions":[]});
+    assert_eq!(reports.into_answer(answer.clone()), answer);
+}
+
+#[test]
 fn the_walk_asks_for_every_listed_model_but_the_running_one() {
     let options = [json!({
         "id": "model", "category": "model", "type": "select", "currentValue": "opencode/big-pickle",

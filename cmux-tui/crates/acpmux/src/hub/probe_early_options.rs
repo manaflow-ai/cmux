@@ -43,11 +43,22 @@ impl EarlyOptions {
 
     /// `session_new` with each option the agent named in an update and its answer lacks.
     pub(super) fn into_answer(&self, mut session_new: Value) -> Value {
-        let Some(ReportedOptions { options: early, .. }) =
-            self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
-        else {
-            return session_new;
+        // The reader can already have tapped the notification that follows
+        // session/new. Leave it available for the first effort walk step,
+        // even when both messages carry a model option.
+        let early = {
+            let seen = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(update) = seen.as_ref() else { return session_new };
+            if let Some(id) = update.session.as_deref()
+                && session_new.get("sessionId").and_then(Value::as_str) != Some(id)
+            {
+                return session_new;
+            }
+            update.options.clone()
         };
+        if early.is_empty() {
+            return session_new;
+        }
         let Some(answer) = session_new.as_object_mut() else {
             return session_new;
         };
