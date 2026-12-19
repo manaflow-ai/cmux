@@ -58,6 +58,46 @@ public struct TerminalTextSelection: Equatable, Sendable {
                                      head: TerminalCellPoint(row: point.row, column: upper))
     }
 
+    /// What a long press at `point` selects: the whole link under it, its other rows
+    /// included (a URL a program broke over rows), else the word (``word(at:line:columns:)``).
+    /// A press on a blank cell takes a link in the same column on the row below or above:
+    /// a finger's touch reads a little above where the person aimed, and a short row's blank
+    /// end sits right over the long path an agent printed on the next row (T124).
+    /// `line` reads a row's text; `link` finds the link that covers a cell.
+    public static func pressed(at point: TerminalCellPoint, line: (Int) -> String?, columns: Int,
+                               link: (TerminalCellPoint) -> TerminalLink?) -> TerminalTextSelection {
+        if let found = link(point) { return covering(found) }
+        let word = word(at: point, line: line(point.row) ?? "", columns: columns)
+        guard word.anchor == word.head, !isWordCharacter(character(of: line(point.row), at: point.column)) else { return word }
+        for row in [point.row + 1, point.row - 1] {
+            if let found = link(TerminalCellPoint(row: row, column: point.column)) { return covering(found) }
+        }
+        return word
+    }
+
+    private static func character(of line: String?, at column: Int) -> Character {
+        guard let line, column >= 0 else { return " " }
+        let characters = Array(line)
+        return column < characters.count ? characters[column] : " "
+    }
+
+    /// Every cell of `link`, from its first row's start to its last row's end.
+    public static func covering(_ link: TerminalLink) -> TerminalTextSelection {
+        guard let first = link.segments.first, let last = link.segments.last else {
+            return TerminalTextSelection(anchor: TerminalCellPoint(row: 0, column: 0), head: TerminalCellPoint(row: 0, column: 0))
+        }
+        return TerminalTextSelection(anchor: TerminalCellPoint(row: first.row, column: first.start),
+                                     head: TerminalCellPoint(row: last.row, column: last.end))
+    }
+
+    /// This selection (what a long press took) as the finger moves on to `point` before it
+    /// lifts: inside it nothing changes, so a finger that trembles keeps the whole word or link;
+    /// past either end the selection grows from the other end to the finger.
+    public func extended(to point: TerminalCellPoint) -> TerminalTextSelection {
+        if point >= start, point <= end { return self }
+        return point > end ? TerminalTextSelection(anchor: start, head: point) : TerminalTextSelection(anchor: end, head: point)
+    }
+
     /// The whole document: `originRow` to the row before `endRow`.
     public static func all(originRow: Int, endRow: Int, columns: Int) -> TerminalTextSelection {
         TerminalTextSelection(anchor: TerminalCellPoint(row: originRow, column: 0),

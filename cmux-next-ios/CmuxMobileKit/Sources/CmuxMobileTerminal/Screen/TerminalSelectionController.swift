@@ -3,7 +3,7 @@ import UIKit
 
 /// Text selection over the terminal's rows, scrollback included (G-14,
 /// T-SEL-01/02), with iOS conventions: a long press selects the word under the
-/// finger (moving the finger then extends it), two handles move either end,
+/// finger, or all of a link under it (moving the finger past it extends it), two handles move either end,
 /// and the edit menu offers Copy and Select All, and Open Link and Copy Link when
 /// the selection touches a link (any part of it). A tap clears it. The
 /// highlight lives in the scroll view's content, so it scrolls with the rows.
@@ -33,6 +33,9 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
     /// rows or an OSC 8 link included (``TerminalSelectionLink``); nil for none or several.
     /// Read when the edit menu opens: the selection's own cells, wherever its handles went.
     var linkIn: (TerminalTextSelection) -> URL? = { _ in nil }
+    /// The link that covers a cell, a URL a program broke over rows included
+    /// (``TerminalLinkFinder/link(row:column:)``): a long press on it selects all of it.
+    var linkAt: (TerminalCellPoint) -> TerminalLink? = { _ in nil }
     /// The menu's rows for that link (``TerminalLinkRoute/menu(for:reach:)``).
     var linkMenu: (URL) -> [TerminalLinkMenuItem] = { _ in [] }
     /// Opens a link the way the menu row says (``TerminalLinkRoute``).
@@ -70,6 +73,8 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
     private var menu: UIEditMenuInteraction?
     private(set) var longPress: UILongPressGestureRecognizer?
     private var dragging: TerminalTextSelection.Handle?
+    /// What the running long press selected when it began (the word or link under the finger).
+    private var pressedSelection: TerminalTextSelection?
     /// Edge autoscroll (G-14): the finger in the scroll view's frame, the
     /// part being moved (a handle, or the long press's head), the display link.
     private let autoscroll = TerminalSelectionAutoscroll()
@@ -159,13 +164,15 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
         case .began:
             guard let cell = cellAt(point) else { return }
             showsHandles = true
-            selection = TerminalTextSelection.word(at: cell, line: rowText(cell.row) ?? "", columns: columns())
+            let pressed = TerminalTextSelection.pressed(at: cell, line: rowText, columns: columns(), link: linkAt)
+            pressedSelection = pressed
+            selection = pressed
             UISelectionFeedbackGenerator().selectionChanged()
         case .changed:
-            // Moving after the press extends the selection, like a drag-select.
-            guard var current = selection, let cell = cellAt(point) else { return }
-            current.head = cell
-            selection = current
+            // Moving past what the press took extends it, like a drag-select; a finger that
+            // trembles inside it keeps the whole word or link.
+            guard let pressed = pressedSelection, let cell = cellAt(point) else { return }
+            selection = pressed.extended(to: cell)
             trackAutoscroll(finger: point, movesHead: true)
         case .ended:
             stopAutoscroll()

@@ -1,5 +1,6 @@
 import CmuxMobileAgentChat
 import CmuxMobileModel
+import CmuxMobileTerminal
 import CmuxMobileTransport
 import Foundation
 import OSLog
@@ -1061,9 +1062,25 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// A link tapped in a terminal (the Mac's Cmd-click, `TerminalHostDelegate.openWeb`):
     /// `new-browser-tab {url, pane}` in the terminal's own pane, so the page opens beside it in
     /// the same workspace. Any scheme: the Mac decides (T45).
+    /// A `~/…` path an agent printed (`TerminalSelectionLink.homeURL`) opens under the Mac's home
+    /// folder (``macFileURL(_:known:)``).
     public func openLink(_ url: URL, besides tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab {
-        try await newBrowserTab(url, besides: tab, in: workspace)
+        guard let resolved = Self.macFileURL(url, known: Set((sync.tree?.directories ?? [:]).values)) else {
+            throw WorkspaceCreationError(Self.unknownHome, isForPerson: true)
+        }
+        return try await newBrowserTab(resolved, besides: tab, in: workspace)
     }
+
+    /// `url` as the Mac opens it: a `~/…` path under its home folder, read from its workspace
+    /// folders as a chat's folder is (``macFolder(_:known:)``); any other link as it is. Nil for
+    /// a `~/…` path when no folder of the Mac's says where its home is.
+    nonisolated static func macFileURL(_ url: URL, known: Set<String>) -> URL? {
+        guard let path = TerminalSelectionLink.homePath(url) else { return url }
+        return macFolder(path, known: known).map { URL(fileURLWithPath: $0) }
+    }
+
+    /// A `~/…` path the phone can't place on the Mac (no workspace folder of the Mac's names its home).
+    nonisolated static let unknownHome = "cmux couldn't tell which folder on the Mac ~ stands for."
 
     /// `new-browser-tab {url, pane}` in `tab`'s pane, returned once the Mac lists the new tab.
     private func newBrowserTab(_ url: URL, besides tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab {
