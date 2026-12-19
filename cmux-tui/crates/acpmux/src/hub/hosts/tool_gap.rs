@@ -7,8 +7,8 @@ use super::*;
 /// after the journal snapshot must supersede the restored open call.
 #[derive(Default)]
 pub(in crate::hub) struct ToolGap {
-    own: Option<String>,
-    changes: std::collections::HashMap<String, (u64, bool)>,
+    roots: Vec<String>,
+    changes: std::collections::HashMap<(String, String), (u64, bool)>,
 }
 
 pub(super) struct RestoringTools<'a>(&'a Session);
@@ -21,9 +21,18 @@ impl Drop for RestoringTools<'_> {
 
 impl ToolGap {
     pub(super) fn begin(session: &Session) -> RestoringTools<'_> {
-        let own = session.read_meta(|m| m.agent_session_id.clone());
+        let mut roots = session.read_meta(|m| {
+            m.retired_agent_session_ids
+                .iter()
+                .chain(m.agent_session_id.iter())
+                .cloned()
+                .collect::<Vec<_>>()
+        });
+        // Hosted Claude sends updates using the ACP ID. A newer
+        // native root does not turn old root IDs into subagents.
+        roots.push(session.id.clone());
         *session.restoring_tools.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(Self { own, ..Default::default() });
+            Some(Self { roots, ..Default::default() });
         RestoringTools(session)
     }
 
@@ -40,26 +49,39 @@ impl ToolGap {
         }
         let mut pending = session.restoring_tools.lock().unwrap_or_else(|e| e.into_inner());
         let Some(gap) = pending.as_mut() else { return };
-        if let Some(own) = gap.own.as_deref()
-            && params.get("sessionId").and_then(Value::as_str).is_some_and(|s| s != own)
-        {
-            return;
-        }
-        if gap.changes.len() < 1024 || gap.changes.contains_key(id) {
-            gap.changes.insert(id.to_owned(), (h, matches!(status, Some("completed" | "failed"))));
+        let owner = params.get("sessionId").and_then(Value::as_str).unwrap_or_default();
+        let key = (id.to_owned(), owner.to_owned());
+        if gap.changes.len() < 1024 || gap.changes.contains_key(&key) {
+            gap.changes.insert(key, (h, matches!(status, Some("completed" | "failed"))));
         }
     }
 
     pub(super) fn apply(self, work: &mut OpenWork) {
-        for (id, (h, ended)) in self.changes {
+        let mut changes: Vec<_> = self.changes.into_iter().collect();
+        changes.sort_unstable_by_key(|(_, (h, _))| *h);
+        for ((id, owner), (h, ended)) in changes {
             if h <= work.last_host_seq {
                 continue;
             }
             let status = if ended { "completed" } else { "in_progress" };
             let update =
                 json!({"sessionUpdate":"tool_call_update","toolCallId":id,"status":status});
-            crate::hub::stalled_turn::track_tool(&mut work.open_tools, &update);
-            work.doing.note(&update, crate::store::now_ms());
+            // Journal activity counts all outstanding tools. A child's
+            // completion cannot close a same-named live parent call.
+            let root = owner.is_empty()
+                || self.roots.contains(&owner)
+                || work.doing_sources.get(&id) == Some(&owner);
+            if root || !ended || !work.doing.open_tools.contains(&id) {
+                crate::hub::stalled_turn::track_tool(&mut work.open_tools, &update);
+            }
+            if root {
+                work.doing.note(&update, crate::store::now_ms());
+                if ended {
+                    work.doing_sources.remove(&id);
+                } else {
+                    work.doing_sources.insert(id, owner);
+                }
+            }
         }
     }
 }

@@ -482,19 +482,20 @@ async fn a_persons_stop_after_the_watchdogs_is_the_persons() {
 async fn yielding_a_text_step_preserves_unread_steers_in_both_orders() {
     for early in [true, false] {
         let t = Translator::new("acp-1".into(), "default", "haiku", "default");
-        assert!(t.yield_text_step().await.is_none());
+        assert!(t.yield_text_step(|_| true).await.is_none());
         let Outbound::Lines(first) = t.outbound(&prompt(1, "name a fruit", json!({}))).await else {
             panic!()
         };
-        assert!(t.yield_text_step().await.is_none(), "unread prompt");
+        assert!(t.yield_text_step(|_| true).await.is_none(), "unread prompt");
         t.inbound(&echo(&first[0])).await;
         let correction = prompt(2, "reply PINEAPPLE", json!({"steer":true,"promptId":"p-2"}));
         if early {
             assert!(matches!(t.outbound(&correction).await, Outbound::Lines(_)));
         }
-        let line = t.yield_text_step().await.expect("a running text step");
+        assert!(t.yield_text_step(|_| false).await.is_none(), "no sticky stop on a full pipe");
+        let line = t.yield_text_step(|_| true).await.expect("a running text step");
         assert!(is_interrupt(&line));
-        assert!(t.yield_text_step().await.is_none(), "one interrupt per step");
+        assert!(t.yield_text_step(|_| true).await.is_none(), "one interrupt per step");
         if !early {
             assert!(matches!(t.outbound(&correction).await, Outbound::Lines(_)));
         }
@@ -505,7 +506,7 @@ async fn yielding_a_text_step_preserves_unread_steers_in_both_orders() {
             json!(["p-2"]),
             "{early}: {ended}"
         );
-        assert!(t.yield_text_step().await.is_none(), "held steer");
+        assert!(t.yield_text_step(|_| true).await.is_none(), "held steer");
     }
 }
 
@@ -513,5 +514,5 @@ async fn yielding_a_text_step_preserves_unread_steers_in_both_orders() {
 async fn a_claude_tool_in_flight_blocks_yield_even_before_the_hub_sees_it() {
     let t = Translator::new("acp-1".into(), "default", "haiku", "default");
     turn_with(&t, shell("toolu_sh", false)).await;
-    assert!(t.yield_text_step().await.is_none());
+    assert!(t.yield_text_step(|_| true).await.is_none());
 }

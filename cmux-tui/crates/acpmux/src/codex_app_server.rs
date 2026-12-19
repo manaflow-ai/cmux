@@ -274,6 +274,9 @@ impl Translator {
     /// During broker sign-in even a new command may not have a host
     /// entry yet. Only an explicit Stop bypasses that gate.
     pub(crate) fn can_yield_text(&self) -> bool {
+        if !self.provider.try_lock().is_ok_and(|pin| !pin.pending()) {
+            return false;
+        }
         #[cfg(unix)]
         {
             self.auth.try_lock().is_ok_and(|auth| {

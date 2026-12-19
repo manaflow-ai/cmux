@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 
 /// A host's own end once no daemon controls it ([`OrphanExit`]).
 mod input;
+type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
 mod orphan;
 use orphan::Orphan;
 
@@ -441,6 +442,8 @@ struct State {
     stdin_tx: mpsc::UnboundedSender<Stdin>,
     /// Includes unfenced lines. A failed write leaves its count set.
     writing: Arc<std::sync::atomic::AtomicUsize>,
+    interrupt_writer: std::sync::Weak<tokio::sync::Mutex<Writer>>,
+    codex_turns: input::CodexTurns,
     translator: Option<Arc<Translator>>,
     /// `codex app-server` bridged in process (`codex_app_server.rs`).
     codex: Option<Arc<crate::codex_app_server::Translator>>,
@@ -594,7 +597,6 @@ impl Started {
         // after a host crash as well as on orderly shutdown.
         let _broker_relay = crate::codex_app_server::broker_cache::start_session_relay(&spec);
         let (events_tx, mut events) = mpsc::channel::<Event>(1024);
-        type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
         type Reader = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
         // With the agent holder, stdout is read through its ring (`custody.rs`).
         let ring_reader = |pipe: OwnedFd, holder: &Holder| -> Result<Reader> {
@@ -651,18 +653,21 @@ impl Started {
         let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<Stdin>();
         let writing = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let flushing = writing.clone();
+        let stdin = Arc::new(tokio::sync::Mutex::new(stdin));
+        let interrupt_writer = Arc::downgrade(&stdin);
         let written = events_tx.clone();
         // task-owner: ends with the queue (the host's state) or the harness's stdin.
         tokio::spawn(async move {
-            let mut stdin = stdin;
             while let Some(item) = stdin_rx.recv().await {
                 match item {
                     Stdin::Line(line) => {
+                        let mut stdin = stdin.lock().await;
                         if stdin.write_all(line.as_bytes()).await.is_err()
                             || stdin.flush().await.is_err()
                         {
                             break;
                         }
+                        drop(stdin);
                         flushing.fetch_sub(1, std::sync::atomic::Ordering::Release);
                     }
                     // Every line queued before it is written.
@@ -863,6 +868,8 @@ impl Started {
             controller: None,
             stdin_tx,
             writing,
+            interrupt_writer,
+            codex_turns: Default::default(),
             translator,
             codex,
             pgid,
@@ -1385,6 +1392,7 @@ impl State {
                     return;
                 }
             };
+            self.codex_turns.observe(&raw);
             if let Some(kind) = crate::codex_app_server::tap_kind(&raw) {
                 self.push(Entry::Tap {
                     dir: TapDir::In,

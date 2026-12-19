@@ -462,3 +462,17 @@ fn a_gateway_launchers_codex_app_server_is_a_launch() {
     assert!(!is_profile_launcher(&words(&["sr2-codex", "app-server"])));
     assert!(!is_profile_launcher(&words(&["codex", "app-server"])));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_text_interrupt_waits_for_the_provider_pin() {
+    let tr = running_translator();
+    let out =
+        tr.provider().outgoing(vec![Out::Server(json!({"method":"thread/fork","id":"fork"}))]);
+    assert!(!tr.can_yield_text(), "a config/read would delay the interrupt");
+    let Out::Server(ask) = out.first().unwrap() else { unreachable!() };
+    let reply = json!({"id": ask["id"], "result":{"config":{"model_provider":"openai"}}});
+    let resumed = tr.provider().answer(&reply).unwrap();
+    assert_eq!(resumed.len(), 1);
+    assert!(tr.can_yield_text());
+}

@@ -652,7 +652,10 @@ impl Translator {
 
     /// Yield a single live step for a correction. Stop's sticky
     /// cancellation would also withdraw a steer already sent to Claude.
-    pub(crate) async fn yield_text_step(&self) -> Option<Value> {
+    pub(crate) async fn yield_text_step(
+        &self,
+        write: impl FnOnce(&Value) -> bool,
+    ) -> Option<Value> {
         if !self.in_turn.load(Ordering::SeqCst)
             || self.prompt_echo.lock().await.is_some()
             || self.prompt_queued.load(Ordering::SeqCst)
@@ -665,7 +668,12 @@ impl Translator {
         {
             return None;
         }
-        Some(self.step_interrupt(None))
+        let line = self.interrupt_line(None);
+        if !write(&line) {
+            return None;
+        }
+        self.note_step_interrupt();
+        Some(line)
     }
 
     /// The interrupt that stops Claude Code's current step for a steer sent now: unlike a Stop
@@ -673,9 +681,17 @@ impl Translator {
     /// steer, which runs as a turn of its own (`carry.rs`). Its ack answers `answer`
     /// (`MUX_STEP_NOW`), when one waits for it.
     pub(super) fn step_interrupt(&self, answer: Option<&Id>) -> Value {
+        self.note_step_interrupt();
+        self.interrupt_line(answer)
+    }
+
+    fn note_step_interrupt(&self) {
         self.step_stopped.store(true, Ordering::SeqCst);
         // A person's stop unless the caller names acpmux after this (`MUX_STEP_NOW`'s `by`).
         *self.step_by.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    fn interrupt_line(&self, answer: Option<&Id>) -> Value {
         let request_id = match answer {
             Some(id) => format!("now-{id}"),
             None => format!("int-{}", self.next_control.fetch_add(1, Ordering::SeqCst)),

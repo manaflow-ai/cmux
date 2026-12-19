@@ -2,7 +2,58 @@
 
 use super::*;
 
+/// Only live native turn IDs can be interrupted. Sending a generic
+/// session/cancel through the Codex translator can also drain queued
+/// steering, arm a future turn or cancel a different thread.
+#[derive(Default)]
+pub(super) struct CodexTurns(std::collections::HashMap<String, String>);
+
+impl CodexTurns {
+    pub(super) fn observe(&mut self, raw: &Value) {
+        let Some(thread) = raw.pointer("/params/threadId").and_then(Value::as_str) else { return };
+        match raw.get("method").and_then(Value::as_str) {
+            Some("turn/started") => {
+                self.0.remove(thread);
+                if self.0.len() < 256
+                    && let Some(turn) = raw.pointer("/params/turn/id").and_then(Value::as_str)
+                    && !turn.is_empty()
+                {
+                    self.0.insert(thread.to_owned(), turn.to_owned());
+                }
+            }
+            Some("turn/completed") => {
+                self.0.remove(thread);
+            }
+            _ => {}
+        }
+    }
+
+    fn interrupt(&mut self, thread: &str, write: impl FnOnce(&str) -> bool) -> Option<Value> {
+        let turn = self.0.get(thread)?;
+        let msg = serde_json::json!({
+            "jsonrpc":"2.0", "id":format!("cmux.yield.{}", uuid::Uuid::now_v7()),
+            "method":"turn/interrupt", "params":{"threadId":thread,"turnId":turn},
+        });
+        if !write(&crate::codex_app_server::line(&msg)) {
+            return None;
+        }
+        self.0.remove(thread);
+        Some(msg)
+    }
+}
+
 impl State {
+    /// Both writers are unbuffered, nonblocking Unix pipes. A single
+    /// write within the POSIX minimum PIPE_BUF either fits now or writes
+    /// nothing. Never leave a stale cancellation on the writer queue.
+    fn write_now(&self, line: &str) -> bool {
+        use futures::FutureExt;
+        let Some(pipe) = self.interrupt_writer.upgrade() else { return false };
+        let Ok(mut pipe) = pipe.try_lock() else { return false };
+        line.len() <= 512
+            && matches!(pipe.write(line.as_bytes()).now_or_never(), Some(Ok(n)) if n == line.len())
+    }
+
     /// Logs a line's receipt (`WRITTEN_METHOD`) as an entry, which reaches this controller or
     /// the next one exactly once.
     pub(super) fn receipt(&mut self, receipt: u64, written: bool) {
@@ -57,12 +108,29 @@ impl State {
             return false;
         };
         params.insert("_meta".into(), serde_json::json!({"acpmux":{"yieldedTurn":check.turn_id}}));
-        if let Some(tr) = self.translator.clone() {
-            let Some(line) = tr.yield_text_step().await else { return false };
-            self.push(Entry::Tap { dir: TapDir::Out, msg: tap });
-            self.write_claude_line(line);
+        let extra = if let Some(tr) = self.translator.clone() {
+            let Some(line) = tr.yield_text_step(|v| self.write_now(&format!("{v}\n"))).await else {
+                return false;
+            };
+            Some(Message::notification("claude.stdin", line))
+        } else if self.codex.is_some() {
+            let mut turns = std::mem::take(&mut self.codex_turns);
+            let line = turns.interrupt(&check.session_id, |s| self.write_now(s));
+            self.codex_turns = turns;
+            let Some(line) = line else { return false };
+            Some(Message::notification(
+                crate::codex_app_server::STDIN_KIND,
+                crate::codex_app_server::redact(&line),
+            ))
         } else {
-            self.forward_line(cancel, tap).await;
+            if !self.write_now(&cancel.to_line()) {
+                return false;
+            }
+            None
+        };
+        self.push(Entry::Tap { dir: TapDir::Out, msg: tap });
+        if let Some(extra) = extra {
+            self.push(Entry::Tap { dir: TapDir::Out, msg: extra.to_value() });
         }
         true
     }
@@ -122,4 +190,28 @@ impl State {
             }
         }
     }
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[test]
+fn a_text_interrupt_targets_only_the_running_codex_thread_once_and_never_a_future_turn() {
+    let mut turns = CodexTurns::default();
+    let start = |id: &str| serde_json::json!({"method":"turn/started","params":{"threadId":id,"turn":{"id":format!("native-{id}")}}});
+    assert!(turns.interrupt("root", |_| true).is_none());
+    turns.observe(&start("root"));
+    turns.observe(&start("sub"));
+    assert!(turns.interrupt("root", |_| false).is_none());
+    let mut written = String::new();
+    let sent = turns
+        .interrupt("root", |s| {
+            written = s.to_owned();
+            true
+        })
+        .unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&written).unwrap(), sent);
+    assert_eq!(sent["method"], "turn/interrupt");
+    assert_eq!(sent["params"], serde_json::json!({"threadId":"root","turnId":"native-root"}));
+    assert!(turns.interrupt("root", |_| true).is_none());
+    turns.observe(&serde_json::json!({"method":"turn/completed","params":{"threadId":"sub","turn":{"id":"native-sub"}}}));
+    assert!(turns.interrupt("sub", |_| true).is_none());
 }

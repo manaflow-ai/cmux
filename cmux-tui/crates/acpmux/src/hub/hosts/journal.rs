@@ -600,6 +600,7 @@ impl WorkFold {
                 work.next_raised = false;
                 work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
+                work.doing_sources.clear();
                 work.yielded = false;
                 work.prompt_request = None;
                 work.prompt_response = None;
@@ -655,6 +656,7 @@ impl WorkFold {
                 // (`open_work_reads`), so none of them may outlive it here.
                 work.turn_activity = TurnActivity::default();
                 work.open_tools.clear();
+                work.doing_sources.clear();
                 work.yielded = false;
                 work.prompt_request = None;
                 work.prompt_response = None;
@@ -667,7 +669,17 @@ impl WorkFold {
             ("in", "tool_call" | "tool_call_update" | "plan")
                 if current && work.turn.is_some() && !subagents_own =>
             {
-                work.doing.note(e.msg.pointer("/params/update").unwrap_or(&Value::Null), e.at);
+                let update = e.msg.pointer("/params/update").unwrap_or(&Value::Null);
+                work.doing.note(update, e.at);
+                if let Some(id) = update.get("toolCallId").and_then(Value::as_str) {
+                    if !work.doing.open_tools.contains(id) {
+                        work.doing_sources.remove(id);
+                    } else if let Some(owner) =
+                        e.msg.pointer("/params/sessionId").and_then(Value::as_str)
+                    {
+                        work.doing_sources.insert(id.to_owned(), owner.to_owned());
+                    }
+                }
             }
             ("in", "compaction") if current && work.turn.is_some() && !subagents_own => {
                 match e.msg.pointer("/params/update/state").and_then(Value::as_str) {

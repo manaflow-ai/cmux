@@ -65,6 +65,8 @@ mod disallowed_tools;
 #[path = "watches.rs"]
 mod watches;
 
+mod targets;
+use targets::{resolved_session, route_ask_below, route_bare_key};
 mod attach_options;
 use attach_options::{attach_shows, hold_attach_filter};
 
@@ -202,17 +204,6 @@ pub(super) fn attach(hub: &Hub, conn: &Conn, id: &str) {
             s.meta().agent_session_id,
             hub.started_at,
         ));
-    }
-}
-
-fn resolved_session(
-    hub: &Hub,
-    resolved: Option<&Arc<crate::hub::Session>>,
-    params: &Value,
-) -> Result<Arc<crate::hub::Session>, RpcError> {
-    match resolved {
-        Some(session) => Ok(session.clone()),
-        None => hub.resolve(session_key(params)?),
     }
 }
 
@@ -808,63 +799,6 @@ fn caller_sends_no_files(
 /// `request.sessionId`) for the route [`Hub::key_route`] finds. A method that names no session
 /// or answers itself for a peer's session (`peer_forward.rs`) keeps its params as they are, and
 /// so does `keep`, whose `sessionId` is an exact id this connection owns (`ephemeral.rs`).
-/// A permission answer sent to a chat for an ask pending in an open sub-session below it (the
-/// parent's page draws its children's asks, `hub/asks_below.rs`) names that sub-session from here
-/// on, so every check below is the child's own, as if it had been sent there. Only on this
-/// machine's socket and the app's own pane (`Origin::LocalApp`): the answer still needs what an
-/// answer to the child needs (the person, or a proof); a key that does not resolve, or an ask
-/// pending in the named chat, stays as it was.
-fn route_ask_below(hub: &Arc<Hub>, m: &str, params: &mut Value) {
-    if m != method::MUX_PERMISSION_RESPOND {
-        return;
-    }
-    let Some(field) = ["sessionId", "session"].into_iter().find(|f| params[*f].is_string()) else {
-        return;
-    };
-    let (Some(key), Some(pid)) = (params[field].as_str(), params["permissionId"].as_str()) else {
-        return;
-    };
-    if let Ok(session) = hub.resolve(key)
-        && let Some(child) = hub.asking_below(&session, pid)
-    {
-        params[field] = Value::String(child);
-    }
-}
-
-fn route_bare_key(hub: &Arc<Hub>, m: &str, params: &mut Value) -> Result<(), RpcError> {
-    // A machine named in another case or by a prefix (`new --host`, `dispatch --host`) reads as
-    // the one peer it names, by the same rule (`Hub::host_route`).
-    let host = match m {
-        method::SESSION_NEW | method::MUX_HARNESSES | method::MUX_HARNESS_HEALTH => {
-            params.pointer_mut("/_meta/acpmux/peer")
-        }
-        method::MUX_DISPATCH => {
-            let field = ["host", "target"].into_iter().find(|f| params[*f].is_string());
-            field.and_then(|f| params.get_mut(f))
-        }
-        _ => None,
-    };
-    if let Some(slot) = host
-        && let Some(peer) = slot.as_str().map(|h| hub.host_route(h)).transpose()?.flatten()
-    {
-        *slot = Value::String(peer);
-    }
-    let slot = if m == method::MUX_SEND_QUEUE {
-        params.pointer_mut("/request/sessionId")
-    } else if m != method::MUX_KEEP && super::peer_forward::names_a_session(m) {
-        let field = ["sessionId", "session"].into_iter().find(|f| params[*f].is_string());
-        field.and_then(|f| params.get_mut(f))
-    } else {
-        None
-    };
-    let Some(slot) = slot else { return Ok(()) };
-    let Some(key) = slot.as_str() else { return Ok(()) };
-    if let Some(route) = hub.key_route(key)? {
-        *slot = Value::String(route);
-    }
-    Ok(())
-}
-
 /// Whether a `session/new` starts a sub-session: it names a parent, or omits one
 /// and comes from an agent's own session (`ParentAsk::Caller` resolves to it).
 fn starts_sub_session(ask: Option<crate::hub::lineage::ParentAsk>, agent_caller: bool) -> bool {

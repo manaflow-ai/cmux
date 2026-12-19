@@ -35,6 +35,10 @@ pub(in crate::hub) struct OpenWork {
     pub(super) turn_activity: TurnActivity,
     /// That turn's tool calls with no end logged (`stalled_turn.rs`).
     pub(super) open_tools: std::collections::HashSet<String>,
+    /// Source of a live call the journal counted in the root activity.
+    /// The adapter may send a distinct ID before a child is announced.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub(super) doing_sources: std::collections::HashMap<String, String>,
     /// A conditional interrupt written by the host for this open turn.
     #[serde(default)]
     pub(super) yielded: bool,

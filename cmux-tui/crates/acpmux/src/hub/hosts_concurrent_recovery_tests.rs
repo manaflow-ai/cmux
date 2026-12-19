@@ -89,3 +89,71 @@ async fn a_command_finishing_during_recovery_leaves_only_current_work_open() {
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[tokio::test]
+async fn child_and_earlier_root_exits_during_the_recovery_fold_clear_the_correct_calls() {
+    let mut log = Log { records: Vec::new(), host_seq: 0 };
+    log.push("mux", "host_started", json!({"incarnation":"inc"}), false);
+    log.turn(1, 0);
+    let calls = [("own", "claude"), ("old-root", "older"), ("sub", "child")];
+    for (owner, id) in calls {
+        log.update_of(
+            owner,
+            json!({"sessionUpdate":"tool_call","toolCallId":id,"status":"in_progress"}),
+        );
+    }
+    let (hub, root) = hub_with_meta(
+        1,
+        &log,
+        json!({"agentSessionId":"own","retiredAgentSessionIds":["old-root"]}),
+    )
+    .await;
+    let session = hub.resolve("chat0").unwrap();
+    let _restoring = ToolGap::begin(&session);
+    let s = session.clone();
+    let through = log.host_seq;
+    crate::hub::hosts::journal::AFTER_RECOVERY_FOLD.with(|hook|hook.set(Some(Box::new(move||{
+        for (i,(owner,id)) in [("chat0","claude"),("old-root","older"),("sub","child")].into_iter().enumerate(){
+            let p=json!({"sessionId":owner,"update":{"sessionUpdate":"tool_call_update","toolCallId":id,"status":"completed"}});
+            ToolGap::observe(&s,&p,through+1+i as u64);
+        }
+    }))));
+    let mut work = hub.recovery_work(&session, "inc", through);
+    assert_eq!(work.open_tools.len(), 3);
+    session.restoring_tools.lock().unwrap().take().unwrap().apply(&mut work);
+    assert!(work.open_tools.is_empty(), "{:?}", work.open_tools);
+    assert!(!work.doing.tool_in_flight(), "{:?}", work.doing);
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn a_known_child_finishing_during_the_recovery_fold_cannot_finish_the_parent() {
+    let mut log = Log { records: Vec::new(), host_seq: 0 };
+    log.push("mux", "host_started", json!({"incarnation":"inc"}), false);
+    log.turn(1, 0);
+    log.update(json!({"sessionUpdate":"tool_call","toolCallId":"spawn","status":"completed","rawInput":{"prompt":"check"},"_meta":{"codex":{"collaboration":{"tool":"spawnAgent","receiverThreadIds":["sub"]}}}}));
+    log.update(json!({"sessionUpdate":"tool_call","toolCallId":"parent","status":"in_progress"}));
+    log.update_of(
+        "sub",
+        json!({"sessionUpdate":"tool_call","toolCallId":"child","status":"in_progress"}),
+    );
+    let (hub, root) = hub_with_meta(1, &log, json!({"agentSessionId":"own"})).await;
+    let session = hub.resolve("chat0").unwrap();
+    let _guard = ToolGap::begin(&session);
+    let mut work = hub.recovery_work(&session, "inc", log.host_seq);
+    assert!(work.open_tools.contains("child"));
+    assert!(!work.doing.open_tools.contains("child"));
+    for (i, id) in ["child", "parent"].into_iter().enumerate() {
+        ToolGap::observe(
+            &session,
+            &json!({"sessionId":"sub","update":{"sessionUpdate":"tool_call_update","toolCallId":id,"status":"completed"}}),
+            log.host_seq + 1 + i as u64,
+        );
+    }
+    session.restoring_tools.lock().unwrap().take().unwrap().apply(&mut work);
+    assert_eq!(work.open_tools, ["parent".to_owned()].into_iter().collect());
+    assert!(work.doing.open_tools.contains("parent"));
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(root);
+}

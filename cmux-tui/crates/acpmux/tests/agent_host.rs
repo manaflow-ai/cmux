@@ -1332,3 +1332,40 @@ async fn a_text_interrupt_cannot_wait_behind_unwritten_input_without_a_fence() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!accepted, "the writer cannot flush a prior line");
 }
+
+/// The previous frame fitted exactly. No frame is queued, but a new
+/// interrupt must never wait until some unrelated later step drains it.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_text_interrupt_does_not_queue_on_an_already_full_pipe() {
+    let dir = scratch("yield-full");
+    let mut launch = never_reader(&dir, "s-full");
+    let script = dir.join("agent-full");
+    write_executable(
+        &script,
+        r#"#!/usr/bin/env python3
+import fcntl, os, time
+writer = os.open("/proc/self/fd/0", os.O_WRONLY | os.O_NONBLOCK)
+size = fcntl.fcntl(0, fcntl.F_GETPIPE_SZ)
+assert os.write(writer, b"x" * size) == size
+print('{"jsonrpc":"2.0","method":"full","params":{}}',flush=True)
+time.sleep(60)
+"#,
+    );
+    launch.program = script.to_string_lossy().into_owned();
+    let record = link::spawn(&launcher(), &launch).await.unwrap();
+    let lock = live_lock(&dir, &record);
+    let (link, _) = connected(&record, 0).await;
+    let mut logged = 0;
+    read_until(&link, &mut logged, |e| matches!(e,Entry::In{msg,..} if msg["method"]=="full"))
+        .await;
+    let accepted = link
+        .interrupt_text("s-full".into(), "full".into(), logged, Duration::from_secs(3))
+        .await
+        .unwrap();
+    link.terminate(Duration::from_millis(500)).await.unwrap();
+    read_until(&link, &mut logged, |e| matches!(e, Entry::Exit { .. })).await;
+    wait_dead(lock).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!accepted, "a delayed write would interrupt the wrong step");
+}
