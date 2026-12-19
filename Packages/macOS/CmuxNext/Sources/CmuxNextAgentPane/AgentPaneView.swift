@@ -664,7 +664,7 @@ public final class AgentPaneView: NSView {
         model.transport.deliver = nil
         model.transport.onOtherInstall = nil
         model.transport.recoverPersonProof = nil
-        model.transport.onRemoteApprovalsOff = nil
+        model.transport.onRemoteApprovalsOff = nil; model.transport.remoteFullAccess.onNeeded = nil
         model.transport.onPeerApprovalsOff = nil
         model.onTabRowToolMenuRequested = nil
         unbindTabRowPopups()

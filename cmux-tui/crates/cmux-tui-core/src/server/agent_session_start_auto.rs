@@ -53,3 +53,16 @@ pub(super) fn begin_cloud_default_mode<'a>(
 ) -> Option<InFlight<'a>> {
     link.begin("session/set_mode", json!({"sessionId": session, "modeId": mode})).ok()
 }
+
+/// Whether an SSH peer has both the keyed proof and the app's explicit local Full access grant.
+pub(super) fn remote_full_access_grant(
+    owner_cloud: bool,
+    phone: bool,
+    require_person_key: bool,
+    permission_mode: Option<&str>,
+) -> bool {
+    !owner_cloud
+        && !phone
+        && require_person_key
+        && matches!(permission_mode, Some("fullAccess" | "standard"))
+}

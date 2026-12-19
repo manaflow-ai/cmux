@@ -402,7 +402,7 @@ extension AgentTabStore {
                 host.approvals = AgentPaneRemoteApprovals(machineID: link.machineID, label: link.host.label, restart: { [weak services, weak link] in
                     guard let services, let link else { return .failed("") }
                     return await services.ssh.restartWithApprovals(link)
-                }, prepare: { [weak services, weak link] preparation in
+                }, grantFullAccess: { [weak services, weak link] in guard let services, let link else { return false }; return await AcpmuxRemotePersonKeys.shared.authenticateAndGrantFullAccess(machine: link.machineID, authenticate: { await LocalDeviceOwnerAuthenticator().authenticate(reason: "allow this SSH machine's agent chats to edit files and run commands without asking") }, restart: { await services.ssh.restartWithApprovals(link) == nil }) }, prepare: { [weak services, weak link] preparation in
                     guard let services, let link else { return false }
                     return await services.ssh.restartWithApprovalsIfIdle(link, preparation)
                 })

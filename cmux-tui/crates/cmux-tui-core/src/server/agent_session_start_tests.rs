@@ -16,6 +16,12 @@ fn an_owner_cloud_start_takes_the_persons_permission_mode() {
     assert_eq!(start_policy(false, true, Some("fullAccess")), None);
     assert_eq!(start_policy(false, true, None), None);
     assert_eq!(start_policy(false, false, Some("fullAccess")), Some("ask"));
+    assert!(!remote_full_access_grant(false, false, false, Some("fullAccess")));
+    assert!(!remote_full_access_grant(false, false, true, Some("ask")));
+    assert!(!remote_full_access_grant(true, false, true, Some("fullAccess")));
+    assert!(!remote_full_access_grant(false, true, true, Some("fullAccess")));
+    assert!(remote_full_access_grant(false, false, true, Some("fullAccess")));
+    assert!(remote_full_access_grant(false, false, true, Some("standard")));
     let parsed = |mode: &str| {
         serde_json::from_value::<StartParams>(
             json!({"surface": 1, "cwd": "/w", "permission_mode": mode}),

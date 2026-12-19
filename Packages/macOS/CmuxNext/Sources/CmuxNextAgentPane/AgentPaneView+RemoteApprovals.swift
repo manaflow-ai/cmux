@@ -20,6 +20,20 @@ extension AgentPaneView {
                             button: restart == nil ? nil : Self.remoteApprovalsRestart, action: restart)
     }
 
+    /// A remote SSH mode switch tried to widen an ungranted chat. The daemon remains in its
+    /// asking mode until the person authenticates locally and explicitly grants this machine.
+    func showRemoteFullAccessGrant(_ approvals: AgentPaneRemoteApprovals) {
+        guard remoteApprovalsNotice == nil || peerApprovalsReason != nil else { return }
+        hideRemoteApprovalsOff()
+        remoteApprovals = approvals
+        showApprovalsNotice(title: Self.remoteFullAccessTitle(approvals.label),
+                            detail: Self.remoteFullAccessDetail(approvals.label),
+                            button: approvals.grantFullAccess == nil ? nil : Self.remoteFullAccessGrant,
+                            action: approvals.grantFullAccess == nil ? nil : { [weak self] notice in
+            self?.grantRemoteFullAccess(notice)
+        })
+    }
+
     /// Peer-route approvals: a peer of this Mac's agent daemon did not count this Mac's allow.
     /// Not enrolled there: the notice names the peer and offers to enroll this Mac (`acpmux host
     /// approvals enroll`); the person then chooses Allow once again. An Always allow: the notice
@@ -126,6 +140,27 @@ extension AgentPaneView {
             notice.buttonEnabled = true
             notice.detail = Self.remoteApprovalsRestartFailed(approvals.label, failure)
             self.pushPaneNotices()
+        }
+    }
+
+    private func grantRemoteFullAccess(_ notice: AgentPaneNotice) {
+        guard let approvals = remoteApprovals, remoteApprovalsNotice === notice,
+              let grant = approvals.grantFullAccess else { return }
+        notice.buttonEnabled = false
+        pushPaneNotices()
+        // task-owner: one authenticated grant per click; the grant is bound to the daemon run
+        // by the app-side key store and never sent as a page capability.
+        // main-hop-allow: this bounded, user-clicked authentication result only updates this pane's notice.
+        Task { @MainActor [weak self, weak notice] in
+            let granted = await grant()
+            guard let self, let notice, self.remoteApprovalsNotice === notice else { return }
+            guard granted else {
+                notice.buttonEnabled = true
+                notice.detail = Self.remoteFullAccessGrantFailed
+                self.pushPaneNotices()
+                return
+            }
+            self.hideRemoteApprovalsOff()
         }
     }
 }
