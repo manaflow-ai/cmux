@@ -1,0 +1,87 @@
+name: Classic migration end-to-end (staging)
+
+# The classic -> NEXT migration as a paying customer sees it, on classic staging and NEXT staging:
+# scripts/cmux-next/classic-migrate/e2e.ts. Tagged test accounts only (migration-test-<label>), a Pro upgrade in the
+# payment provider's TEST mode, classic VMs with a real workspace, NEXT sign-in and entitlement, dry run, migrate,
+# the workspace read back byte for byte on NEXT, an idempotent re-run, new sign-ups and upgrades on both sides, the
+# billing check, rollback, and a teardown of everything it made. Manual dispatch only; never production.
+#
+# The migrate step needs the NEXT staging platform's internal token (PLATFORM_STAGING_INTERNAL_TOKEN, environment
+# cloud-vm-staging, cmuxterm-hq#8793). STRIPE_TEST_KEY (a TEST mode key) is optional: without it the upgrade is the
+# plan mirror alone and the billing checks report blocked. A blocked check fails the run: only all-pass is a pass.
+on:
+  # The push on its own path only registers the workflow on feat-cmux-next (a dispatch of an unregistered workflow
+  # answers 404); the job runs on dispatch alone, so a merge never makes staging accounts.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/classic-migration-e2e.yml]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Resource tag, migration-test-<label>
+        required: false
+        default: migration-test-ci
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: classic-migration-e2e
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 90
+    environment: cloud-vm-staging
+    env:
+      NEXT_PUBLIC_STACK_PROJECT_ID: ${{ vars.NEXT_PUBLIC_STACK_PROJECT_ID }}
+      NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: ${{ vars.NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY }}
+      STACK_SECRET_SERVER_KEY: ${{ secrets.STACK_SECRET_SERVER_KEY }}
+      CLASSIC_DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      CLASSIC_DB_HOST_ALLOW: ${{ vars.CLASSIC_DB_HOST_ALLOW }}
+      INTERNAL_TOKEN: ${{ secrets.PLATFORM_STAGING_INTERNAL_TOKEN }}
+      STRIPE_TEST_KEY: ${{ secrets.STRIPE_TEST_KEY }}
+      STRIPE_TEST_PRO_PRICE: ${{ vars.STRIPE_TEST_PRO_PRICE }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') }}
+
+      - name: End to end
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          bun scripts/cmux-next/classic-migrate/e2e.ts --out "$RUNNER_TEMP/classic-migration-e2e" --tag "$TAG"
+
+      # e2e.ts tears down in its own run; this repeats it from the state file after a cancel, timeout or crash.
+      - name: Teardown
+        if: ${{ always() }}
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          bun scripts/cmux-next/classic-migrate/e2e.ts --out "$RUNNER_TEMP/classic-migration-e2e" --tag "$TAG" --teardown-only
+
+      - name: Upload result
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: classic-migration-e2e
+          path: |
+            ${{ runner.temp }}/classic-migration-e2e/e2e.json
+            ${{ runner.temp }}/classic-migration-e2e/e2e.md
+            ${{ runner.temp }}/classic-migration-e2e/ledgers/*.jsonl
+          if-no-files-found: warn
+          retention-days: 7  # retention-class: report
