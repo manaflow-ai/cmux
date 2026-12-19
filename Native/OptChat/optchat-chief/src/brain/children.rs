@@ -113,6 +113,7 @@ impl Brain {
             AgentEvent::Down => {
                 self.agents_up = false;
                 self.connection_generation = self.connection_generation.wrapping_add(1);
+                self.denial_checks.clear();
                 self.turn_asks.clear();
             }
             AgentEvent::Ended => self.daemon_ended(),
@@ -458,7 +459,10 @@ impl Brain {
         }
         // A correction queued during the link outage has the same
         // priority as one received after adoption.
-        let force = force || self.queue.iter().any(super::Queued::is_owner_message);
+        let force = force
+            || self.force_orphan_read
+            || self.queue.iter().any(super::Queued::is_owner_message);
+        self.force_orphan_read = false;
         let orphans = std::mem::take(&mut self.state.orphans);
         let mut gone = Vec::new();
         let mut running = false;
@@ -513,7 +517,11 @@ impl Brain {
                 result => result.map(|s| s.is_some_and(busy)),
             }
             .unwrap_or_else(|e| {
-                (self.log)(&format!("checking adopted session {}: {e}", orphan.session));
+                if e == crate::acpmux::READING {
+                    self.force_orphan_read |= force;
+                } else {
+                    (self.log)(&format!("checking adopted session {}: {e}", orphan.session));
+                }
                 self.orphan_retry =
                     Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
                 true
@@ -613,7 +621,7 @@ impl Brain {
                 // fully committed needs only cleanup. Keep it protected
                 // from the reaper until a later capable link can close
                 // it, without blocking the resume or polling forever.
-                Ok(crate::turn::Adoption::Deferred) if idle_session => {
+                Ok(crate::turn::Adoption::Deferred) if idle_session || orphan.owner_stopped => {
                     self.idle_misses.insert(orphan.session.clone(), 2);
                     self.state.orphan_replies.remove(&orphan.session);
                     self.state.orphans.push(orphan);
@@ -628,7 +636,20 @@ impl Brain {
                     self.state.orphans.push(orphan);
                 }
                 Err(e) => {
-                    (self.log)(&format!("orphan turn session {}: {e}", orphan.session));
+                    let reading = e == crate::acpmux::READING;
+                    if reading {
+                        self.force_orphan_read |= force;
+                    } else {
+                        (self.log)(&format!("orphan turn session {}: {e}", orphan.session));
+                    }
+                    // Pending RPC slices aren't failures. A confirmed Stop
+                    // followed by a closed/idle session can release Home
+                    // after real read failures without purging the journal.
+                    let idle = idle
+                        || (orphan.owner_stopped
+                            && !reading
+                            && matches!(self.agents.recovery_session(&orphan.session), Ok(Some(ref info)) if info.status==SessionStatus::Closed ||
+                            (info.status==SessionStatus::Idle && !crate::state::uncommitted_work(&self.chat,&orphan.session))));
                     // An unavailable receipt on an idle daemon should
                     // not lock up Home or cause a perpetual polling loop.
                     // Keep it on disk and retry on a session change or
@@ -653,11 +674,11 @@ impl Brain {
                         running = true;
                         self.adopted_turn = Some(orphan.session.clone());
                     }
-                    if idle && !preserve {
+                    if idle && !preserve && !reading {
                         self.idle_misses
                             .insert(orphan.session.clone(), misses.saturating_add(1));
                     }
-                    if e == crate::acpmux::READING || preserve || !idle || misses == 0 {
+                    if reading || preserve || !idle || misses == 0 {
                         self.orphan_retry =
                             Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
                     }

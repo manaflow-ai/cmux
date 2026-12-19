@@ -253,10 +253,11 @@ impl AgentPort for PlacedPort {
         session: &str,
         after: u64,
         pass: crate::acpmux::HistoryPass,
-        visit: &mut dyn FnMut(&[AcpmuxEvent]),
+        progress: &mut crate::fold::TurnFold,
+        visit: &mut dyn FnMut(&mut crate::fold::TurnFold, &[AcpmuxEvent]),
     ) -> Result<(), String> {
         self.port(session)
-            .recovery_pages(session, after, pass, visit)
+            .recovery_pages(session, after, pass, progress, visit)
     }
     fn daemon(&self) -> Option<String> {
         self.home.daemon()

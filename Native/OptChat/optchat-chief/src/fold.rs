@@ -327,6 +327,23 @@ impl TurnFold {
         entries
     }
 
+    /// A slow page can outlive the link. Store a bounded preview
+    /// without consuming the incremental fold that still awaits an exit.
+    pub(crate) fn pending_terminals(&self) -> Vec<String> {
+        let mut pending: Vec<_> = self
+            .tools
+            .values()
+            .filter(|tool| !tool.done && tool.terminal.has_output())
+            .map(|tool| &tool.terminal)
+            .collect();
+        pending.sort_by_key(|t| t.after);
+        pending
+            .into_iter()
+            .cloned()
+            .map(TerminalOutput::incomplete)
+            .collect()
+    }
+
     /// An orphan must sometimes end before the adapter reports an exit.
     /// Preserve receipts already printed without claiming the call succeeded.
     pub(crate) fn take_incomplete_terminals(&mut self) -> Vec<String> {

@@ -193,6 +193,8 @@ fn serve_with_history(
                 let mut hidden_tool = 0;
                 let mut final_failures = 0;
                 let mut first_failures = 0;
+                let mut delayed_snapshot = false;
+                let mut refused_cancel = false;
                 let mut resumed = false;
                 let mut page_ready_at = None;
                 let mut carried_page_lost = false;
@@ -244,6 +246,24 @@ fn serve_with_history(
                             send(deferred_answer.take().unwrap());
                         }
                         "session/cancel" if unknown.contains(&"text-only") => {
+                            send(
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32030,"message":"revision moved"}}),
+                            );
+                        }
+                        "session/cancel"
+                            if unknown.contains(&"cancel-outage") && !refused_cancel =>
+                        {
+                            refused_cancel = true;
+                            send(
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"host moving"}}),
+                            );
+                        }
+                        "_acpmux/kill"
+                            if unknown.contains(&"stale-drain")
+                                && req["params"]["ifIdle"] == true
+                                && req["params"]["expectRevision"]
+                                    != events.last().unwrap()["seq"] =>
+                        {
                             send(
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32030,"message":"revision moved"}}),
                             );
@@ -621,6 +641,23 @@ fn serve_with_history(
                                 send(
                                     json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"history unavailable"}}),
                                 );
+                                continue;
+                            }
+                            if prompt.is_some_and(|p| p == "stale-drain") {
+                                if !delayed_snapshot {
+                                    delayed_snapshot = true;
+                                    let mut late = conn.try_clone().unwrap();
+                                    let snapshot =
+                                        reply(json!({"events":&events[..6],"hasMore":false}));
+                                    std::thread::spawn(move || {
+                                        std::thread::sleep(Duration::from_millis(725));
+                                        let _ = writeln!(late, "{snapshot}");
+                                    });
+                                } else {
+                                    send(reply(
+                                        json!({"events":&events[after as usize..],"hasMore":false}),
+                                    ));
+                                }
                                 continue;
                             }
                             if prompt.is_some_and(|p| p == "orphan-slow") {
@@ -3318,4 +3355,78 @@ fn slow_adoption(owner_stopped: bool) {
         1,
         "{messages:?}"
     );
+}
+
+#[test]
+fn stop_after_an_outage_must_recheck_a_slow_snapshot_before_purge() {
+    stale_drain(true);
+}
+
+#[test]
+fn stop_after_a_successful_cancel_needs_the_exit_that_landed_while_reading() {
+    stale_drain(false);
+}
+
+fn stale_drain(outage: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut events = turn_events("stale-drain");
+    streamed_exit(&mut events);
+    let last = events.last().unwrap()["seq"].clone();
+    serve_with_history(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        if outage {
+            &["guarded-close", "stale-drain", "cancel-outage"]
+        } else {
+            &["guarded-close", "stale-drain"]
+        },
+        events,
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let orphan = turn::Orphan {
+        session: "s-1".into(),
+        after: 0,
+        owner_stopped: true,
+    };
+    let start = std::time::Instant::now();
+    loop {
+        let result = turn::adopt_orphan(&*port, &chat, &orphan, &|_| {});
+        if result.is_ok() {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(6), "{result:?}");
+        std::thread::sleep(Duration::from_millis(80));
+    }
+    let messages: Vec<_> = (0..chat.status().messages)
+        .map(|i| chat.message(i).unwrap().1)
+        .collect();
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|s| s.as_str() == "receipt QZ-318")
+            .count(),
+        1,
+        "{messages:?}"
+    );
+    let calls = requests.lock().unwrap();
+    let closes: Vec<_> = calls
+        .iter()
+        .filter(|r| r["method"] == "_acpmux/kill")
+        .collect();
+    assert!(closes.iter().all(|r| r["params"]["ifIdle"] == true));
+    assert_eq!(closes.last().unwrap()["params"]["expectRevision"], last);
+    if outage {
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|r| r["method"] == "session/cancel")
+                .count(),
+            2
+        );
+    }
 }

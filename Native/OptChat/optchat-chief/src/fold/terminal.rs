@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, VecDeque};
 use optchat_core::CAP;
 use serde_json::Value;
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct TerminalOutput {
     /// Some bridges allocate a separate ID for this call's terminal.
     binding: Option<String>,

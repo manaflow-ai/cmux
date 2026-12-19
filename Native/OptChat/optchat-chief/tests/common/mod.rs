@@ -644,6 +644,9 @@ pub struct Agents {
     /// The next this many `cancel` calls are recorded but change nothing
     /// (a cancel that reached acpmux before the prompt did).
     pub ignore_cancels: usize,
+    // An adopted host normally finishes before the next history read.
+    // Set this to model an acknowledged cancel with work still running.
+    pub delay_recovered_stop: bool,
     /// The next `cancel` calls are recorded and fail with these texts, one
     /// each, in order (acpmux refused the cancel).
     pub cancel_errors_once: std::collections::VecDeque<String>,
@@ -1485,6 +1488,20 @@ impl AgentPort for FakeAgents {
         } else {
             self.interrupt_text(session, revision).map(|()| false)
         }
+    }
+
+    fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
+        let ignored = self.inner.lock().unwrap().ignore_cancels > 0;
+        self.cancel(session)?;
+        let mut inner = self.inner.lock().unwrap();
+        if !ignored
+            && !inner.delay_recovered_stop
+            && let Some(status) = inner.session_status.get_mut(session)
+            && matches!(status.as_str(), "running" | "waiting" | "starting")
+        {
+            *status = "idle".into();
+        }
+        Ok(())
     }
 
     fn cancel(&self, session: &str) -> Result<(), String> {

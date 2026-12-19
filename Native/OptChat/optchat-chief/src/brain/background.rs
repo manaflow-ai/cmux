@@ -404,7 +404,7 @@ impl Brain {
                     let result = agents.visit_event_pages(
                         &session,
                         from,
-                        Some(Instant::now() + Duration::from_secs(5)),
+                        Some(Instant::now() + crate::rpc::CONTROL_DEADLINE),
                         &|| true,
                         &mut |page| events.extend(page),
                     );

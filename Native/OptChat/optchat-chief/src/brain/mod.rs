@@ -147,7 +147,7 @@ pub enum Input {
         session: String,
         connection: u64,
         expected: Vec<(String, u64, u64)>,
-        asks: Vec<(String, u64, serde_json::Value)>,
+        asks: Option<Vec<(String, u64, serde_json::Value)>>,
     },
     /// A native turn is between tool calls: the brain logs what is queued
     /// and answers with the texts to deliver (section 7).
@@ -1301,6 +1301,9 @@ pub struct Brain {
     /// Permission requests the host left open, denied once overdue
     /// (`approvals::deny_overdue_permissions_at`).
     unanswered: Vec<approvals::Unanswered>,
+    // A slow journal check owns its current retry token until the
+    // answer is consumed or the connection is replaced.
+    denial_checks: std::collections::HashSet<String>,
     /// Subagent prompts whose refused allow the person was told about
     /// (`control answer`): the line is posted once per prompt.
     approval_told: HashSet<String>,
@@ -1355,6 +1358,8 @@ pub struct Brain {
     idle_misses: HashMap<String, u8>,
     /// Recheck a busy adopted turn on expiry, even without a status event.
     orphan_wait: Option<Instant>,
+    /// A deadline-forced probe may span several dispatches.
+    force_orphan_read: bool,
     /// Retry failed adoption without shortening a busy session’s grace period.
     orphan_retry: Option<Instant>,
     /// When a turn an upstream error cut may run again (None: now).
@@ -1555,6 +1560,7 @@ impl Brain {
             tool_stopped: false,
             denial_stopped: None,
             unanswered: Vec::new(),
+            denial_checks: Default::default(),
             approval_told: HashSet::new(),
             previewer: None,
             memory_files: None,
@@ -1578,6 +1584,7 @@ impl Brain {
             connection_generation: 0,
             idle_misses: HashMap::new(),
             orphan_wait: None,
+            force_orphan_read: false,
             orphan_retry: None,
             upstream_backoff: turns::UPSTREAM_RESUME_BACKOFF.to_vec(),
             network_poll: crate::auto_resume::NETWORK_POLL,
@@ -2118,7 +2125,10 @@ impl Brain {
                 asks,
             } => {
                 if self.agents_up && self.connection_generation == connection {
-                    self.retry_denials(&session, expected, asks);
+                    self.denial_checks.remove(&session);
+                    if let Some(asks) = asks {
+                        self.retry_denials(&session, expected, asks);
+                    }
                 }
             }
             Input::Boundary { key, reply } => {

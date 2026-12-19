@@ -2163,3 +2163,150 @@ fn a_stopped_session_may_have_an_unseen_receipt_even_without_a_saved_cursor() {
     adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
     assert_eq!(h.log().iter().filter(|(_, t)| t == "PUB-968").count(), 1);
 }
+
+#[test]
+fn a_stopped_reply_stays_open_until_its_retirement_is_confirmed() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    let h = Harness::new(default_script());
+    let orphan = Orphan {
+        session: "pi-close".into(),
+        after: 0,
+        owner_stopped: true,
+    };
+    let chunk = |piece: &str| {
+        update(
+            "agent_message_chunk",
+            json!({"messageId":"same","content":{"type":"text","text":piece}}),
+        )
+    };
+    h.agents.append_events(
+        &orphan.session,
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            chunk("ans"),
+        ],
+    );
+    h.agents.inner.lock().unwrap().end_error = Some("link lost".into());
+    assert!(adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).is_err());
+    h.agents.inner.lock().unwrap().end_error = None;
+    h.agents.append_events(
+        &orphan.session,
+        vec![
+            chunk("wer"),
+            json!({"dir":"mux","kind":"turn_end","msg":{}}),
+        ],
+    );
+    adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
+    let log = h.log();
+    assert_eq!(
+        log.iter().filter(|(_, s)| s == "answer").count(),
+        1,
+        "{log:?}"
+    );
+    assert!(!log.iter().any(|(_, s)| s == "ans" || s == "wer"));
+}
+
+#[test]
+fn an_acknowledged_stop_waits_for_exit_before_retiring_an_adopted_session() {
+    let (mut h, session) = queued_after_handoff("running", false, true);
+    h.agents.inner.lock().unwrap().delay_recovered_stop = true;
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    drain(&mut h, Duration::from_millis(250));
+    {
+        let a = h.agents.inner.lock().unwrap();
+        assert!(a.cancels.contains(&session));
+        assert!(!a.ended.contains(&session));
+        assert_eq!(a.prompts.len(), 1);
+    }
+    h.agents.append_events(
+        &session,
+        vec![
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{}}),
+        ],
+    );
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_status
+        .insert(session.clone(), "idle".into());
+    h.connect();
+    drain(&mut h, Duration::from_millis(400));
+    let a = h.agents.inner.lock().unwrap();
+    assert!(a.ended.contains(&session));
+    assert_eq!(a.prompts.len(), 2);
+    drop(a);
+    assert_eq!(h.log().iter().filter(|(_, t)| t == "PUB-968").count(), 1);
+}
+
+#[test]
+fn a_slow_permission_retry_cannot_be_invalidated_by_its_own_timer() {
+    for failed in [false, true] {
+        let mut h = Harness::new(cut_first_script());
+        h.agents.hold(true);
+        h.connect();
+        h.say("user_local", "run once");
+        h.step_to_prompts(1);
+        let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+        h.agents.inner.lock().unwrap().reject_answers = 1;
+        h.agents.append_events(&session,vec![json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"slow","request":{"options":[{"kind":"reject_once","optionId":"reject-slow"}]}}})]);
+        h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        drain(&mut h, Duration::from_millis(150));
+        let before = {
+            let mut a = h.agents.inner.lock().unwrap();
+            assert_eq!(a.reject_answers, 0);
+            if failed {
+                a.events_error = Some("events: host moving".into());
+            }
+            a.history_reads.len()
+        };
+        let start = u64::MAX / 2;
+        h.brain.deny_overdue_permissions_at(start);
+        // An answer waiting in the inbox is still in flight from the
+        // timer's perspective. Hold it across a second full backoff.
+        let checked = loop {
+            let input =
+                h.rx.recv_timeout(Duration::from_secs(3))
+                    .expect("check did not complete");
+            if matches!(input, Input::CheckedDenials { .. }) {
+                break input;
+            }
+            h.brain.step(input);
+        };
+        h.brain.deny_overdue_permissions_at(start + 180_000);
+        h.brain.step(checked);
+        if !failed {
+            assert_eq!(
+                h.agents.inner.lock().unwrap().responses.len(),
+                1,
+                "timer invalidated a live check"
+            );
+        } else {
+            assert!(h.agents.inner.lock().unwrap().responses.is_empty());
+            h.agents.inner.lock().unwrap().events_error = None;
+            h.brain.deny_overdue_permissions_at(start + 360_000);
+        }
+        drain(&mut h, Duration::from_millis(100));
+        {
+            let a = h.agents.inner.lock().unwrap();
+            assert_eq!(
+                a.history_reads.len() - before,
+                1 + usize::from(failed),
+                "duplicate request"
+            );
+            assert_eq!(
+                a.responses,
+                vec![(session.clone(), "slow".into(), Some("reject-slow".into()))]
+            );
+        }
+        h.agents.hold(false);
+        h.agents.release();
+        drain(&mut h, Duration::from_millis(150));
+    }
+}

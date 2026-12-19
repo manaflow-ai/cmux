@@ -356,9 +356,12 @@ pub trait AgentPort: Send + Sync {
         session: &str,
         after: u64,
         _pass: HistoryPass,
-        visit: &mut dyn FnMut(&[AcpmuxEvent]),
+        progress: &mut crate::fold::TurnFold,
+        visit: &mut dyn FnMut(&mut crate::fold::TurnFold, &[AcpmuxEvent]),
     ) -> Result<(), String> {
-        self.visit_event_pages(session, after, None, &|| true, &mut |page| visit(&page))
+        self.visit_event_pages(session, after, None, &|| true, &mut |page| {
+            visit(progress, &page)
+        })
     }
 
     /// The daemon this port talks to (its socket), recorded with each
@@ -1986,9 +1989,11 @@ impl AgentPort for Acpmux {
         session: &str,
         after: u64,
         pass: HistoryPass,
-        visit: &mut dyn FnMut(&[AcpmuxEvent]),
+        progress: &mut crate::fold::TurnFold,
+        visit: &mut dyn FnMut(&mut crate::fold::TurnFold, &[AcpmuxEvent]),
     ) -> Result<(), String> {
-        self.recovery.read(self, session, after, pass, visit)
+        self.recovery
+            .read(self, session, after, pass, progress, visit)
     }
 
     fn daemon(&self) -> Option<String> {
@@ -2210,6 +2215,10 @@ impl AgentPort for Acpmux {
             .filter(|l| Arc::ptr_eq(&l.rpc, &client) && !client.is_closed())
             .ok_or("acpmux changed while stopping the adopted session")?;
         link.stopped_during_recovery.insert(session.to_owned());
+        drop(live);
+        // An earlier, unconfirmed Stop may have issued a drain before
+        // this acknowledgement. Its snapshot no longer covers this Stop.
+        self.recovery.remove(session);
         Ok(())
     }
 

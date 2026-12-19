@@ -904,6 +904,24 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
     restored.step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
         Vec::new(),
     )));
+    // The host is ignoring cancels. Re-deliver the durable stop, but
+    // never purge a running journal before its last events can arrive.
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        assert!(a.cancels.iter().filter(|s| **s == session).count() >= 2);
+        assert!(a.ended.is_empty());
+        assert!(
+            restored
+                .state()
+                .orphans
+                .iter()
+                .any(|o| o.session == session && o.owner_stopped)
+        );
+        a.session_status.insert(session.clone(), "idle".into());
+    }
+    restored.step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
+        Vec::new(),
+    )));
     let ended = h.agents.inner.lock().unwrap().ended.clone();
     h.agents.hold(false);
     assert_eq!(

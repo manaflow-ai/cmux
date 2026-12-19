@@ -572,3 +572,35 @@ fn check_after_restart(stop: bool, cancel_fails: bool) {
     reopened.settle_posts();
     assert!(reopened.brain.state().orphans.is_empty());
 }
+
+#[test]
+fn pending_idle_history_reads_are_not_failed_receipts() {
+    let mut h = Harness::new(default_script());
+    h.connect();
+    h.agents.inner.lock().unwrap().events_error =
+        Some("events: waiting for an adoption page".into());
+    h.say("user_local", "Do this once");
+    wait_for_outcome(&mut h);
+    // Drive two complete retry rounds, regardless of how many direct
+    // attempts the live turn made before handing off its session.
+    let end = Instant::now() + Duration::from_millis(4400);
+    while Instant::now() < end {
+        h.poll_step();
+        h.brain.on_timer();
+    }
+    h.say("user_local", "Hold this until the journal arrives");
+    let until = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < until {
+        h.poll_step();
+        h.brain.on_timer();
+    }
+    assert_eq!(
+        h.agents.inner.lock().unwrap().prompts.len(),
+        1,
+        "replaced a session while the first page was pending"
+    );
+    h.agents.inner.lock().unwrap().events_error = None;
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    h.step_to_prompts(2);
+    h.settle_posts();
+}

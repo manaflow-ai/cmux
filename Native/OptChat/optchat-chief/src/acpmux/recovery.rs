@@ -30,9 +30,9 @@ struct Read {
     link: Weak<RpcClient>,
     after: u64,
     cursor: u64,
-    // Only non-final pages. A previous attempt may have committed a
-    // prefix but still need its open item to interpret the next page.
-    prefix: Vec<Vec<AcpmuxEvent>>,
+    // Keep the incremental fold alongside the pending request. Never
+    // retain raw event pages or replay a growing prefix on each poll.
+    progress: Option<Box<crate::fold::TurnFold>>,
     resume: bool,
     id: u64,
     result: mpsc::Receiver<Result<Value, RpcError>>,
@@ -61,7 +61,8 @@ impl Reads {
         session: &str,
         after: u64,
         pass: HistoryPass,
-        visit: &mut dyn FnMut(&[AcpmuxEvent]),
+        progress: &mut crate::fold::TurnFold,
+        visit: &mut dyn FnMut(&mut crate::fold::TurnFold, &[AcpmuxEvent]),
     ) -> Result<(), String> {
         let by = Instant::now() + SLICE;
         let (client, resume) = {
@@ -89,9 +90,10 @@ impl Reads {
                     && r.sent.elapsed() < CONTROL_DEADLINE
                     && (id != session || pass != HistoryPass::Drain || *p == pass)
             });
-            reads
-                .remove(&key)
-                .filter(|r| (r.after..=r.cursor).contains(&after))
+            reads.remove(&key).filter(|r| {
+                (r.after..=r.cursor).contains(&after)
+                    && (pass != HistoryPass::Probe || r.cursor == after)
+            })
         };
         let send = |cursor, resume| {
             if resume {
@@ -109,7 +111,7 @@ impl Reads {
                 link: Arc::downgrade(&client),
                 after,
                 cursor: after,
-                prefix: Vec::new(),
+                progress: None,
                 resume,
                 id,
                 result,
@@ -117,11 +119,8 @@ impl Reads {
             }
         });
         read.after = after;
-        read.prefix
-            .retain(|page| page.iter().any(|event| event.seq > after));
-        for page in &read.prefix {
-            let first = page.partition_point(|event| event.seq <= after);
-            visit(&page[first..]);
+        if let Some(saved) = read.progress.take() {
+            *progress = *saved;
         }
         loop {
             let wait = by
@@ -136,6 +135,11 @@ impl Reads {
                     return Err("events: adoption page timed out".into());
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
+                    // The brain already owns a running probe and uses
+                    // its live state to prevent replay across a restart.
+                    if pass != HistoryPass::Probe {
+                        read.progress = Some(Box::new(std::mem::take(progress)));
+                    }
                     self.0
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -151,7 +155,7 @@ impl Reads {
                 read.resume = false;
             } else {
                 let (page, more, last) = event_page(&result, read.cursor);
-                visit(&page);
+                visit(progress, &page);
                 if !more {
                     return Ok(());
                 }
@@ -159,7 +163,6 @@ impl Reads {
                     return Err("events: page advertised a successor but made no progress".into());
                 }
                 read.cursor = last;
-                read.prefix.push(page);
             }
             (read.id, read.result) = send(read.cursor, false);
             read.sent = Instant::now();

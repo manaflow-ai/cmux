@@ -558,7 +558,12 @@ impl Brain {
 
     /// When the oldest watched request is due, on the run loop's clock.
     pub(super) fn next_unanswered_due(&self) -> Option<Instant> {
-        let due = self.unanswered.iter().map(|u| u.due_ms).min()?;
+        let due = self
+            .unanswered
+            .iter()
+            .filter(|u| !self.checking_denial(u))
+            .map(|u| u.due_ms)
+            .min()?;
         let now = (self.clock)();
         Some(Instant::now() + Duration::from_millis(due.saturating_sub(now)))
     }
@@ -566,7 +571,7 @@ impl Brain {
     /// Check approvals off the brain thread, once per affected session.
     /// A lost reply may already have closed the request. Never reuse an
     /// option ID from a different issuance of the same permission.
-    fn check_denials(&self, session: String, expected: Vec<(String, u64, u64)>) {
+    fn check_denials(&mut self, session: String, expected: Vec<(String, u64, u64)>) {
         let Some(after) = expected
             .iter()
             .map(|(_, seq, _)| seq.saturating_sub(1))
@@ -578,6 +583,7 @@ impl Brain {
         let connection = self.connection_generation;
         let tx = self.tx.clone();
         let log = self.log.clone();
+        let key = session.clone();
         let started = std::thread::Builder::new()
             .name("chief-approval-check".into())
             .spawn(move || {
@@ -585,7 +591,7 @@ impl Brain {
                 let result = agents.visit_event_pages(
                     &session,
                     after,
-                    Some(Instant::now() + Duration::from_secs(2)),
+                    Some(Instant::now() + crate::rpc::CONTROL_DEADLINE),
                     &|| true,
                     &mut |page| {
                         for event in page.iter().filter(|event| event.valid && event.seq > after) {
@@ -594,11 +600,11 @@ impl Brain {
                     },
                 );
                 let asks = match result {
-                    Ok(()) => fold.open_asks(),
-                    Err(e) if e.contains("no session matches") => Vec::new(),
+                    Ok(()) => Some(fold.open_asks()),
+                    Err(e) if e.contains("no session matches") => Some(Vec::new()),
                     Err(e) => {
                         log(&format!("checking unanswered requests of {session}: {e}"));
-                        return;
+                        None
                     }
                 };
                 let _ = tx.send(super::Input::CheckedDenials {
@@ -610,7 +616,13 @@ impl Brain {
             });
         if let Err(e) = started {
             (self.log)(&format!("starting permission check: {e}"));
+        } else {
+            self.denial_checks.insert(key);
         }
+    }
+
+    fn checking_denial(&self, u: &Unanswered) -> bool {
+        u.receipt.is_some() && self.denial_checks.contains(&u.pending.session_id)
     }
 
     pub(super) fn retry_denials(
@@ -652,7 +664,7 @@ impl Brain {
         let limit = crate::approval::PERMISSION_WAIT.as_millis() as u64;
         let (due, keep): (Vec<Unanswered>, Vec<Unanswered>) = std::mem::take(&mut self.unanswered)
             .into_iter()
-            .partition(|u| u.due_ms <= now_ms);
+            .partition(|u| u.due_ms <= now_ms && !self.checking_denial(u));
         self.unanswered = keep;
         let mut checks = std::collections::HashMap::<String, Vec<_>>::new();
         for mut u in due {
