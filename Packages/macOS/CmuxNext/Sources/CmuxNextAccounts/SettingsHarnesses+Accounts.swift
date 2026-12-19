@@ -118,11 +118,11 @@ extension SettingsHarnesses {
         do {
             let data = try await callAccounts(environment, .accounts, [:])
             guard mine == generation else { return }
-            accounts = SettingsProviderAccount.list(data)
+            replaceAccounts(with: SettingsProviderAccount.list(data))
             accountsRead += 1
         } catch let error as AcpmuxRPCError where error.isMethodMissing {
             guard mine == generation else { return }
-            accounts = nil
+            replaceAccounts(with: nil)
         } catch {}
     }
 

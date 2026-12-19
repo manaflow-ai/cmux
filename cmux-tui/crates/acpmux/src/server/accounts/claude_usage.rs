@@ -37,6 +37,18 @@ pub(super) struct Credentials {
     plan: Option<String>,
 }
 
+impl Credentials {
+    /// A new login can reuse the same folder. Compare access tokens using a process-local
+    /// fingerprint, never the token itself. Neither goes to disk or into a usage reply.
+    pub(super) fn cache_identity(&self) -> u64 {
+        use std::hash::{BuildHasher as _, RandomState};
+        use std::sync::LazyLock;
+
+        static HASHER: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+        HASHER.hash_one(self.token.as_str())
+    }
+}
+
 /// The Keychain service Claude Code keeps the login of `folder` under: the default one for its
 /// own folder (None), else the service with the first 8 hex digits of the SHA-256 of the folder
 /// path (NFC) appended, as Claude Code names it for a `CLAUDE_CONFIG_DIR`.

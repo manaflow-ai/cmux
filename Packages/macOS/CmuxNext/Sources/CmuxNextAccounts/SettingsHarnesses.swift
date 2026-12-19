@@ -43,8 +43,8 @@ public final class SettingsHarnesses {
     var signInReadiness: JSONValue?
     /// Each account's plan usage limits read at rest, by id (SettingsHarnesses+AccountUsage.swift).
     var accountUsage: [String: JSONValue] = [:]
-    /// Accounts whose usage read is running: a refresh meanwhile starts no second Codex for one.
-    @ObservationIgnored var usageReading: Set<String> = []
+    /// The refresh that owns each in-flight read. A replaced login invalidates its old read.
+    @ObservationIgnored var usageReading: [String: Int] = [:]
     /// Accounts whose sign-in or sign-out was typed into a terminal tab: Settings coming forward reads
     /// them back (`focus`), as Accounts does for its logins.
     @ObservationIgnored var pendingLogins: Set<String> = []
