@@ -5,7 +5,7 @@ import Foundation
 /// (`contract.md` §9): independent per-project and per-workspace ACLs, `chief_context` as `String | null`,
 /// separate channels/links/threads, per-workspace event & WebSocket rooms, live revocation, and epoch-3 regrant.
 actor CollabProjectTestServer {
-    struct ProjectRecord {
+    nonisolated struct ProjectRecord {
         var id: String
         var name: String
         var chiefContext: String?
@@ -13,7 +13,7 @@ actor CollabProjectTestServer {
         var createdAt: String
     }
 
-    struct ChannelRecord {
+    nonisolated struct ChannelRecord {
         var id: String
         var projectID: String
         var name: String
@@ -21,7 +21,7 @@ actor CollabProjectTestServer {
         var createdAt: String
     }
 
-    struct ThreadRecord {
+    nonisolated struct ThreadRecord {
         var id: String
         var projectID: String
         var channelID: String
@@ -29,7 +29,7 @@ actor CollabProjectTestServer {
         var createdAt: String
     }
 
-    struct MemberRow {
+    nonisolated struct MemberRow {
         var userID: String
         var role: String
         var memberEpoch: Int
@@ -37,7 +37,7 @@ actor CollabProjectTestServer {
         var revokedAt: String?
     }
 
-    struct EventRow {
+    nonisolated struct EventRow {
         var seq: Int64
         var eventID: String
         var idempotencyKey: String
@@ -373,16 +373,14 @@ actor CollabProjectTestServer {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private final class ServerTransport: CollabHTTPTransport {
+    private nonisolated struct ServerTransport: CollabHTTPTransport {
         let server: CollabProjectTestServer
-        init(server: CollabProjectTestServer) { self.server = server }
         func send(_ request: URLRequest) async throws -> (status: Int, data: Data) { await server.handleHTTP(request) }
     }
 
-    private final class ServerConnector: CollabSocketConnector {
+    private nonisolated struct ServerConnector: CollabSocketConnector {
         let server: CollabProjectTestServer
         let token: String
-        init(server: CollabProjectTestServer, token: String) { self.server = server; self.token = token }
         func connect(workspaceID: String, channelID: String, afterSeq: Int64) async throws -> any CollabSocketConnection {
             try await server.openSocket(token: token, target: .legacyChannel(workspaceID: workspaceID, channelID: channelID), afterSeq: afterSeq)
         }

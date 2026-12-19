@@ -1,7 +1,7 @@
 public import Foundation
 
 /// Section 9 primary project-first wire encoders and decoders (`contract.md` §9).
-extension CollabWireCodec {
+nonisolated extension CollabWireCodec {
     // MARK: - Projects & members
 
     /// Decodes `GET /v1/collab/projects` (`role` and `member_epoch` strictly required; `chief_context` is `String | null`).

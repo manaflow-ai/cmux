@@ -18,7 +18,7 @@ public nonisolated protocol CollabSocketConnector: Sendable {
     func connect(target: CollabRoomTarget, afterSeq: Int64) async throws -> any CollabSocketConnection
 }
 
-public extension CollabSocketConnector {
+public nonisolated extension CollabSocketConnector {
     func connect(target: CollabRoomTarget, afterSeq: Int64) async throws -> any CollabSocketConnection {
         switch target {
         case let .legacyChannel(workspaceID, channelID):
