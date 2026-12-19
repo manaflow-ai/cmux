@@ -96,6 +96,7 @@ fn serve_with(
                 let mut out = conn.try_clone().unwrap();
                 let mut events: Vec<Value> = Vec::new();
                 let mut deferred_answer = None;
+                let mut hidden_tool = 0;
                 let mut send = |v: Value| writeln!(out, "{v}").unwrap();
                 for line in BufReader::new(conn).lines() {
                     let Ok(line) = line else { return };
@@ -182,7 +183,15 @@ fn serve_with(
                                 .unwrap()
                                 .to_owned();
                             events = turn_events(&prompt_id);
-                            for e in &events {
+                            // One notification wakes the reader. No further
+                            // signal can rescue a missed interrupt retry.
+                            let notify = if prompt_id == "cancel-gap" {
+                                hidden_tool = 4;
+                                &events[4..5]
+                            } else {
+                                &events[..]
+                            };
+                            for e in notify {
                                 if e["dir"] == "in" {
                                     let mut params = e["msg"]["params"].clone();
                                     params["sessionId"] = json!("s-1");
@@ -200,14 +209,52 @@ fn serve_with(
                                 }
                             }
                             let answer = reply(json!({"stopReason":"end_turn"}));
-                            if prompt_id == "paged-live" {
+                            if prompt_id == "paged-live" || prompt_id == "cancel-gap" {
                                 deferred_answer = Some(answer);
                             } else {
                                 send(answer);
                             }
                         }
+                        "session/cancel" if hidden_tool > 0 => {
+                            hidden_tool = 0;
+                            send(reply(json!({})));
+                            send(deferred_answer.take().unwrap());
+                        }
                         "_acpmux/events" => {
                             let after = req["params"]["afterSeq"].as_u64().unwrap();
+                            if hidden_tool > 0 {
+                                match after {
+                                    0 => send(reply(json!({"events": &events[..5]}))),
+                                    5 => send(reply(
+                                        json!({"events": &events[5..6], "hasMore":true}),
+                                    )),
+                                    6 if hidden_tool > 1 => {
+                                        hidden_tool -= 1;
+                                        send(
+                                            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"unread tool page"}}),
+                                        );
+                                    }
+                                    6 => {
+                                        // The unread page held a second tool.
+                                        // It has finished by the successful retry.
+                                        let mut next = events[4..].to_vec();
+                                        for (i, e) in next.iter_mut().enumerate() {
+                                            e["seq"] = json!(i + 7);
+                                            if i < 2 {
+                                                e["msg"]["params"]["update"]["toolCallId"] =
+                                                    json!("tc2");
+                                            }
+                                        }
+                                        events.truncate(6);
+                                        events.extend_from_slice(&next);
+                                        hidden_tool = 0;
+                                        send(reply(json!({"events":next})));
+                                        send(deferred_answer.take().unwrap());
+                                    }
+                                    _ => unreachable!(),
+                                }
+                                continue;
+                            }
                             // The live reader gets the first page, loses the
                             // second, then hears the prompt has completed.
                             if deferred_answer.is_some() && after == 0 {
@@ -272,6 +319,83 @@ fn recovery_consumes_each_acpmux_page_before_requesting_the_next() {
     assert_eq!(seqs, [1, 2, 3]);
 }
 
+fn paged_start(dir: &std::path::Path, id: &str) -> TurnStart {
+    TurnStart {
+        key: "turn:paged".into(),
+        prompt_id: id.into(),
+        session: SessionSpec {
+            name: id.into(),
+            cwd: dir.join("session"),
+            harness: "claude-sr".into(),
+            policy: "approve-all".into(),
+            ..Default::default()
+        },
+        blocks: turn_blocks("<chat>\n</chat>", &["what is x?".into()]),
+        limit: Some(std::time::Duration::from_secs(10)),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_correction_does_not_cancel_a_hidden_tool_after_a_partial_read() {
+    interrupt_during_a_gap(false);
+}
+
+#[test]
+fn explicit_stop_still_cancels_despite_a_partial_read() {
+    interrupt_during_a_gap(true);
+}
+
+fn interrupt_during_a_gap(hard: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let interrupt = Interrupt::new();
+    let outcome = turn::run(
+        &*port,
+        &chat,
+        &paged_start(dir.path(), "cancel-gap"),
+        &interrupt,
+        &|_| {},
+        &|_, seq| {
+            if seq == 5 {
+                if hard {
+                    interrupt.request_hard();
+                } else {
+                    interrupt.request_resumable();
+                }
+            }
+        },
+        &optchat_chief::trace::Trace::off(),
+    );
+    let requests = requests.lock().unwrap();
+    let cancel = requests
+        .iter()
+        .position(|r| r["method"] == "session/cancel");
+    let reads: Vec<_> = requests
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r["method"] == "_acpmux/events" && r["params"]["afterSeq"] == 6)
+        .map(|(i, _)| i)
+        .collect();
+    if hard {
+        assert!(cancel.is_some_and(|i| i < *reads.get(1).unwrap_or(&usize::MAX)));
+    } else {
+        assert_eq!(cancel, None, "a partial read does not prove tool safety");
+        assert_eq!(outcome.error, None);
+        assert_eq!(reads.len(), 4, "recover even without new notifications");
+        assert_eq!(chat.status().messages, 6);
+    }
+}
+
 #[test]
 fn live_catch_up_persists_page_one_before_a_failed_second_page_then_resumes() {
     let dir = tempfile::tempdir().unwrap();
@@ -285,20 +409,7 @@ fn live_catch_up_persists_page_one_before_a_failed_second_page_then_resumes() {
     let port = Acpmux::new(socket, None, Vec::new());
     connect(&port);
     let chat = common::open_chat(&dir.path().join("chat"));
-    let start = TurnStart {
-        key: "turn:paged".into(),
-        prompt_id: "paged-live".into(),
-        session: SessionSpec {
-            name: "paged-live".into(),
-            cwd: dir.path().join("session"),
-            harness: "claude-sr".into(),
-            policy: "approve-all".into(),
-            ..Default::default()
-        },
-        blocks: turn_blocks("<chat>\n</chat>", &["what is x?".into()]),
-        limit: Some(std::time::Duration::from_secs(10)),
-        ..Default::default()
-    };
+    let start = paged_start(dir.path(), "paged-live");
     let page_one = std::cell::Cell::new(false);
     let outcome = turn::run(
         &*port,

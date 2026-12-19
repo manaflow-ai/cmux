@@ -186,10 +186,7 @@ fn failed_stream_fits_the_budget_with_a_single_marker_and_reports_truncation() {
     let text = echo(&result);
     assert!(text.starts_with("error: start") && text.contains("end"));
     assert!(text.contains('9'));
-    assert_eq!(
-        text.matches("[... terminal output truncated ...]").count(),
-        1
-    );
+    assert_eq!(text.matches("[...]").count(), 1);
     assert!(text.chars().count() <= CAP);
     let steps = fold.take_run_steps(Instant::now(), true);
     let tool = &steps.iter().find(|s| s["kind"] == "tool").unwrap()["tool"];

@@ -950,16 +950,18 @@ pub fn run_with_drafts(
     let fetch = |fold: &mut TurnFold| -> Result<(), String> {
         // Publish and commit each page before requesting another. If the
         // next request fails, the next fetch resumes after the last commit.
-        agents.visit_event_pages(&session, fold.seq(), &mut |page| {
+        let read = agents.visit_event_pages(&session, fold.seq(), &mut |page| {
             let before = fold.seq();
             let pending = fold.terminal_after();
             let mut entries = Vec::new();
             for event in page {
                 entries.extend(fold.apply(&event));
             }
-            // The brain reads it when a person's steer is past its deadline: a
-            // running call is never cut for a message (`brain/steer.rs`).
-            interrupt.set_tool_running(fold.tool_running());
+            // A tool can begin on the very next page. Tell the steer timer
+            // about starts at once, but clear the flag only after a full read.
+            if fold.tool_running() {
+                interrupt.set_tool_running(true);
+            }
             crate::trace::tools(trace, &scope, fold.take_tool_traces());
             if fold.seq() != before {
                 // The entries and the position they reach, in one transaction.
@@ -986,7 +988,11 @@ pub fn run_with_drafts(
                     }
                 }
             }
-        })
+        });
+        if read.is_ok() {
+            interrupt.set_tool_running(fold.tool_running());
+        }
+        read
     };
     let mut last_fetch = Instant::now();
     let mut stream_due: Option<Instant> = None;
@@ -1016,17 +1022,24 @@ pub fn run_with_drafts(
         // tool call finish (Claude Code's interrupt would abort it), and
         // send the stop again until the turn ends. Read the newest events
         // first: a tool may have started since the last fetch.
-        if interrupt.is_set()
-            && last_cancel.is_none()
-            && fold.ended().is_none()
+        let requested = interrupt.is_set() && fold.ended().is_none();
+        let due = last_cancel.is_none_or(|t| t.elapsed() >= CANCEL_RESEND);
+        let mut retry_read = None;
+        if requested
+            && due
+            && !interrupt.is_hard()
             && let Err(e) = fetch(&mut fold)
         {
+            // The last delivered page may finish one tool just before
+            // another begins. A gap is not evidence that it is safe to
+            // cancel. Retry even when there is no further notification.
             log(&format!("turn {}: {e}", start.key));
+            retry_read = Some(Instant::now() + CANCEL_RESEND);
         }
-        let stopping = interrupt.is_set()
+        let stopping = requested
             && fold.ended().is_none()
-            && (interrupt.is_hard() || !fold.tool_running());
-        if stopping && last_cancel.is_none_or(|t| t.elapsed() >= CANCEL_RESEND) {
+            && (interrupt.is_hard() || (retry_read.is_none() && !fold.tool_running()));
+        if stopping && due {
             if last_cancel.is_none() {
                 log(&format!(
                     "turn {}: a new message arrived; interrupting session {session}",
@@ -1038,7 +1051,10 @@ pub fn run_with_drafts(
             }
             last_cancel = Some(Instant::now());
         }
-        let resend = last_cancel.filter(|_| stopping).map(|t| t + CANCEL_RESEND);
+        let resend = last_cancel
+            .filter(|_| stopping)
+            .map(|t| t + CANCEL_RESEND)
+            .or(retry_read);
         // A turn that waits on a permission request is idle too: its
         // running tool is not at work, and nobody may ever answer.
         let idle_at = start

@@ -66,7 +66,7 @@ impl TerminalOutput {
         let extra = status.len() + if failed { "error: ".len() } else { 0 };
         let truncated = self.seen + extra > CAP;
         if truncated {
-            let marker = "\n[... terminal output truncated ...]\n";
+            let marker = "\n[...]\n";
             self.head.push_str(marker);
             let keep = CAP - CAP / 2 - marker.len() - extra;
             self.tail.drain(..self.tail.len() - keep);
