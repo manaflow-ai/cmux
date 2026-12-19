@@ -177,6 +177,12 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
     /// goes (the key window). Returns whether the key was consumed.
     func interceptKeyDown(_ event: NSEvent, in window: NSWindow?, heldBefore: Bool = false) -> Bool { // perf-hot: 0.5ms key-dispatch (every key-down of the process)
         guard event.type == .keyDown else { return false }
+        if let window, let setup = services?.onboarding.setupModalController, setup.ownsInput(in: window) {
+            lastInterception = nil
+            cancelChord()
+            trace?("setup modal")
+            return setup.consumesKeyDown(event, in: window)
+        }
         services?.linkHints.noteKeyDown(event, in: window) // whether the page had it (Chromium sends back a key it left unhandled)
         // A key it offered to a WebKit page and the page sent back unhandled runs the action held for it; any other
         // key-down the dispatcher already decided (sent again: a view's doCommand re-sending a chord, a replayed
