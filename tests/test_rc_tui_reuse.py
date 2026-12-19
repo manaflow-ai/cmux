@@ -114,6 +114,36 @@ class TestRcTuiReuseInspect(unittest.TestCase):
         self.assertEqual(out["rc_reuse_commit"], self.UNIV_SHA)
         self.assertEqual(out["rc_reuse_x86_64_commit"], self.UNIV_SHA)
 
+    def test_versioned_rc_builds_both_slices_before_first_publication(self) -> None:
+        store = _make_prefix_manifests(self.UNIV_SHA, rc_tui_reuse.ALL_TARGETS)
+        store[f"https://files.cmux.com/cmux-tui/tree/{self.TREE_KEY}/universal.json"] = {
+            "key": self.TREE_KEY, "commit": self.UNIV_SHA, "manifest": "manifest.json",
+        }
+        for ref, mode in (
+            ("refs/heads/rc/v2.0.0-rc6", "full"),
+            ("refs/heads/rc/v2.0.0", "full"),
+            ("refs/heads/rc-dry/v2.0.0-rc6", "reuse-universal"),
+            ("refs/heads/feat-cmux-next", "reuse-universal"),
+        ):
+            with self.subTest(ref=ref):
+                out = rc_tui_reuse.inspect_rc_reuse(
+                    tree_key=self.TREE_KEY, sha=self.RC_SHA, tree_ready=True, ref=ref, fetch_json=self._fetcher(store)
+                )
+                self.assertEqual(out["rc_build_mode"], mode)
+                if mode == "full":
+                    self.assertEqual(out["rc_target_set"], "")
+                    self.assertEqual(out["rc_reuse_commit"], "")
+                    self.assertEqual(out["rc_reuse_x86_64_commit"], "")
+
+    def test_versioned_rc_preserves_write_once_manifest(self) -> None:
+        for targets, mode in ((rc_tui_reuse.BASE_TARGETS, "x86_64-only"), (rc_tui_reuse.ALL_TARGETS, "skip")):
+            with self.subTest(mode=mode):
+                out = rc_tui_reuse.inspect_rc_reuse(
+                    tree_key=self.TREE_KEY, sha=self.RC_SHA, tree_ready=True, ref="refs/heads/rc/v2.0.0-rc5",
+                    fetch_json=self._fetcher(_make_prefix_manifests(self.RC_SHA, targets)),
+                )
+                self.assertEqual(out["rc_build_mode"], mode)
+
     def test_arm64_only_commit_manifest_supplements_with_x86_64_only(self) -> None:
         # Run 48672197757 race: feat-cmux-next already wrote arm64-only cmux-tui/$SHA/manifest.json.
         store = _make_prefix_manifests(self.BASE_SHA, rc_tui_reuse.BASE_TARGETS)
