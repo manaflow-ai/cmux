@@ -3,24 +3,66 @@ import CmuxNextPages
 import CmuxNextSettings
 import Foundation
 
-/// Link targets and the `[[` completion list of a file page: relative to the tab's own file,
-/// symlinks resolved before every folder check. The file system work (symlink resolution, the
-/// folder listing, the existence checks) runs off the main actor; the page state it feeds
-/// (`linked`, the granted folders) stays on it.
+/// Link resolution, link opening and `[[` completion for a file page. File-system work runs off
+/// the main actor (``MarkdownLinkResolution``); page grants (`linked`, `documents`) stay here.
 extension FilePageProvider {
-    /// The real path of a relative link target of the tab's file, inside its folder or a workspace root.
-    nonisolated static func target(_ relative: String, from base: URL, roots: FileWorkspaceRoots?) -> URL? {
-        guard !relative.isEmpty, !relative.hasPrefix("/"), !relative.contains("\u{0}") else { return nil }
-        let real = base.deletingLastPathComponent().appending(path: relative).standardizedFileURL.resolvingSymlinksInPath()
-        let folder = base.deletingLastPathComponent().path
-        guard real.path.hasPrefix(folder + "/") || roots?.contains(real.path) == true else { return nil }
-        return real
-    }
-
-    /// `from` (links resolved) must be the tab's file.
     nonisolated static func linkBase(from: URL, file: URL?) throws -> URL {
         guard let file, from.resolvingSymlinksInPath() == file else { throw PageError.invalidParams("from is not this page's file") }
         return file
+    }
+
+    @concurrent nonisolated private static func exists(_ url: URL) async -> Bool {
+        FileManager.default.fileExists(atPath: url.path)
+    }
+
+    func openLink(_ params: JSONValue, host: any FilePageHosting, userGesture: Bool) async throws {
+        guard let href = params["href"]?.stringValue else { throw PageError.invalidParams("href is required") }
+        if kind == .markdown, params["kind"]?.stringValue == "file" {
+            guard files.isLocal else { throw PageError(code: kind.op("forbidden"), message: try path(params["target"]).path) }
+            let target = canonical(try path(params["target"]))
+            if !inGrantedFolder(target) {
+                guard await host.confirmOpen(target, userGesture: userGesture) else { throw PageError.cancelled }
+                guard await Self.exists(target) else { throw PageError(code: kind.op("not_found"), message: target.path) }
+                userChose(target)
+            } else {
+                guard await Self.exists(target) else { throw PageError(code: kind.op("not_found"), message: target.path) }
+            }
+            return host.openFile(target)
+        }
+        if params["kind"]?.stringValue == "app" {
+            guard let url = URL(string: href), host.openAppLink(url) else {
+                throw PageError.invalidParams("not a cmux link this app opens")
+            }
+            return
+        }
+        guard let url = URL(string: href), let scheme = url.scheme?.lowercased(),
+              ["http", "https", "mailto", "tel"].contains(scheme) else {
+            throw PageError.invalidParams("links open only http(s), mailto: and tel:")
+        }
+        host.openExternal(url)
+    }
+
+    func resolveLinks(_ params: JSONValue, host: any FilePageHosting) async throws -> JSONValue {
+        let base = try Self.linkBase(from: try path(params["from"]), file: file)
+        var requested: [String] = []
+        for case .string(let entry) in (params["paths"]?.arrayValue ?? []).prefix(500) { requested.append(entry) }
+        let entries = await MarkdownLinkResolution.resolve(requested, from: base, roots: host.roots)
+        var links: [String: JSONValue] = [:]
+        for (raw, entry) in entries {
+            var obj: [String: JSONValue] = ["exists": .bool(entry.exists)]
+            if let resolvedPath = entry.path { obj["path"] = .string(resolvedPath) }
+            if let entryKind = entry.kind { obj["kind"] = .string(entryKind.rawValue) }
+            if entry.outside { obj["outside"] = true }
+            if entry.exists, entry.kind == .markdown, let resolvedPath = entry.path {
+                if inGrantedFolder(URL(fileURLWithPath: resolvedPath)) {
+                    linked.insert(resolvedPath)
+                } else {
+                    obj["outside"] = true
+                }
+            }
+            links[raw] = .object(obj)
+        }
+        return ["links": .object(links)]
     }
 
     func listFiles(_ params: JSONValue) async throws -> JSONValue {
@@ -30,19 +72,15 @@ extension FilePageProvider {
         return ["entries": .array(entries.map(JSONValue.string))]
     }
 
-    /// The `[[` completion entries under `prefix`: folders first, then names in Finder order, at
-    /// most `listLimit`.
     @concurrent nonisolated static func listEntries(from: URL, file: URL?, prefix: String) async throws -> [String] {
         let base = try linkBase(from: from, file: file)
         guard !prefix.hasPrefix("/"), !prefix.split(separator: "/").contains("..") else { return [] }
         let folderPart = prefix.lastIndex(of: "/").map { String(prefix[...$0]) } ?? ""
         let start = String(prefix.dropFirst(folderPart.count)).lowercased()
-        // Symlinks resolved before the folder check: a link in the folder may point anywhere.
         let root = LocalFilePageFiles.resolved(base.deletingLastPathComponent())
         let directory = folderPart.isEmpty ? root : LocalFilePageFiles.resolved(root.appending(path: folderPart, directoryHint: .isDirectory))
         guard directory.path == root.path || directory.path.hasPrefix(root.path + "/") else { return [] }
         let names: [String] = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        // Typed steps: the one chain took 0.4 s to type-check on Xcode 26.6.
         let shown: [String] = names.filter { (name: String) -> Bool in
             !name.hasPrefix(".") && name != "node_modules" && name.lowercased().hasPrefix(start)
         }
@@ -58,29 +96,5 @@ extension FilePageProvider {
         return ordered.prefix(listLimit).map { (entry: (name: String, isDirectory: Bool)) -> String in
             "\(folderPart)\(entry.name)\(entry.isDirectory ? "/" : "")"
         }
-    }
-
-    /// What `resolveLinks` found for each relative path, and the real paths of the Markdown files
-    /// among them (the caller grants those inside a granted folder).
-    @concurrent nonisolated static func resolve(_ relatives: [String], from: URL, file: URL?,
-                                                roots: FileWorkspaceRoots?) async throws -> (links: [String: JSONValue], markdown: [String]) {
-        let base = try linkBase(from: from, file: file)
-        var links: [String: JSONValue] = [:]
-        var markdown: [String] = []
-        for relative in relatives {
-            guard let real = target(relative, from: base, roots: roots) else {
-                links[relative] = ["exists": false]
-                continue
-            }
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: real.path, isDirectory: &isDirectory) else {
-                links[relative] = ["exists": false, "path": .string(real.path)]
-                continue
-            }
-            let kind = isDirectory.boolValue ? "directory" : FilePageKind.isMarkdown(real) ? "markdown" : "file"
-            if kind == "markdown" { markdown.append(real.path) }
-            links[relative] = ["exists": true, "path": .string(real.path), "kind": .string(kind)]
-        }
-        return (links, markdown)
     }
 }

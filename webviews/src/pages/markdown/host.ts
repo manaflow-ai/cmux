@@ -12,7 +12,7 @@
 //   - `cmux.markdown.runBlock {path, command}` (runbook.ts) types `command` into a new terminal beside the page, in the file's git repo (else its folder); `cmux.markdown.runAll {path, prompt}` opens an agent chat there with `prompt`. Both need the click's gesture and this page's `path`;
 //   - `cmux.markdown.history {canBack, canForward}` after each link-history change, for the omnibar's Back/Forward;
 //   - page commands (cmux.page.command): `save` (Cmd-S), `back` (Cmd-[), `forward` (Cmd-]), `reload` (Cmd-R: re-read disk, keep scroll), `open` (`text` absolute path: new history entry), `link` (Cmd-K: popover on selection).
-// Origin-served resources (strict PageCSP allows nothing else): `<assetBase><path relative to file's folder>` images; `<libBase>ondine.js`, `mermaid.js`, `vega.js` (vega.min.js then vega-lite.min.js) diagrams; `<remoteImageBase><base64url of URL>` guarded remote images, after the reader approves the document (or enables automatic loading).
+// Origin-served resources (strict PageCSP allows nothing else): `<assetBase><path relative to file's folder>` and `<assetBase>?path=<encoded absolute path>` local images; `<libBase>ondine.js`, `mermaid.js`, `vega.js` (vega.min.js then vega-lite.min.js) diagrams; `<remoteImageBase><base64url of URL>` guarded remote images, after the reader approves the document (or enables automatic loading).
 import type { DiffViewerAppearance } from "../../appearance";
 
 export const MARKDOWN_CONFIG_OP = "cmux.markdown.config";
@@ -149,12 +149,69 @@ export function isMarkdownConfig(value: unknown): value is MarkdownConfig {
   return typeof config?.path === "string" && typeof config.text === "string" && typeof config.hash === "string";
 }
 
-/** Image URL for `src`: relative paths via the asset base, http(s) via the remote image base; empty before the reader approves the document, since returning the original URL would make privacy depend on CSP. */
+/** Decoded local POSIX path of a `file://` URL (`file:///...` or `file://localhost/...`), or null for any other URL. */
+export function parseFileURL(raw: string): string | null {
+  const value = raw.trim();
+  if (!/^file:\/\/(?:localhost)?\//i.test(value) || /[\u0000-\u001f\u007f]/.test(value)) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "file:") return null;
+  const host = url.hostname.toLowerCase();
+  if (host !== "" && host !== "localhost") return null;
+  if (url.username || url.password || url.port) return null;
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    return null;
+  }
+  if (!pathname.startsWith("/") || /[\u0000-\u001f\u007f]/.test(pathname)) return null;
+  return pathname;
+}
+
+function hasDotSegment(rawPath: string): boolean {
+  return rawPath.split("/").some((segment) => {
+    const decoded = safeDecode(segment);
+    return decoded === ".." || decoded === ".";
+  });
+}
+
+/** Normalized absolute local path from a `file://` URL or `/...` image src, or null if invalid/traversing. */
+function absoluteLocalImagePath(value: string): string | null {
+  const isFileURL = /^file:\/\/(?:localhost)?\//i.test(value);
+  if (isFileURL) {
+    const rawPath = value.replace(/^file:\/\/(?:localhost)?/i, "").replace(/[?#].*$/, "");
+    if (hasDotSegment(rawPath)) return null;
+  }
+  const fromFileURL = parseFileURL(value);
+  const decoded =
+    fromFileURL !== null
+      ? fromFileURL
+      : value.startsWith("/") && !value.startsWith("//")
+        ? value
+            .replace(/[?#].*$/, "")
+            .split("/")
+            .map((segment) => safeDecode(segment))
+            .join("/")
+        : null;
+  if (!decoded || !decoded.startsWith("/") || /[\u0000-\u001f\u007f]/.test(decoded)) return null;
+  const segments = decoded.split("/").filter(Boolean);
+  if (segments.length === 0 || segments.includes("..") || segments.includes(".")) return null;
+  return `/${segments.join("/")}`;
+}
+
+/** Image URL for `src`: relative and local absolute/`file://` paths via the asset base, http(s) via the remote image base; empty before the reader approves the document, since returning the original URL would make privacy depend on CSP. */
 export function resolveImageURL(src: string, assetBase: string | undefined, remoteImageBase?: string): string {
   const value = src.trim();
   if (!value) return "";
   if (/^(data:image\/|blob:)/i.test(value)) return value;
   if (/^https?:\/\//i.test(value)) return remoteImageBase ? remoteImageURL(value, remoteImageBase) : "";
+  const absolute = absoluteLocalImagePath(value);
+  if (absolute) return assetBase ? `${assetBase}?path=${encodeURIComponent(absolute)}` : "";
   if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("//")) return "";
   if (!assetBase) return "";
   // Segments stay as written (encoded or not); `..` escapes are rejected.

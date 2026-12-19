@@ -22,7 +22,7 @@ const APP_LINKS = [
 ];
 const UNSAFE = [
   "javascript:alert(1)",
-  "file:///etc/passwd",
+  "file://otherhost/etc/passwd",
   "data:text/html,<b>x</b>",
   "vbscript:msgbox",
   "ssh://host",
@@ -35,6 +35,7 @@ test("the Markdown page classifies cmux app links as app links and keeps other s
   for (const href of APP_LINKS) expect(parseLink(href).kind).toBe("app");
   for (const href of UNSAFE) expect(parseLink(href).kind).toBe("unsafe");
   expect(parseLink("https://cmux.dev").kind).toBe("external");
+  expect(parseLink("file:///Users/demo/preview.html").kind).toBe("file");
   expect(parseLink(`cmux://agent/claude/${"a".repeat(256)}`).kind).toBe("app");
   expect(parseLink(`cmux://agent/claude/${"a".repeat(257)}`).kind).toBe("unsafe");
 });
@@ -64,7 +65,7 @@ test("the agent pane draws cmux app links as links and nothing else that is not 
     expect(linkHref(href)).toBe(href);
     expect(safeHref(href)).toBeUndefined();
   }
-  for (const href of UNSAFE) expect(linkHref(href)).toBeUndefined();
+  for (const href of [...UNSAFE, "file:///etc/passwd"]) expect(linkHref(href)).toBeUndefined();
   expect(linkHref("https://cmux.dev/")).toBe("https://cmux.dev/");
 });
 
