@@ -514,6 +514,9 @@ impl Hub {
                         if stopped {
                             let cause = self.take_stop_cause(session, turn_id, carries_on);
                             o.insert("stopCause".into(), Value::from(cause.as_str()));
+                            if cause == crate::hub::stop_cause::StopCause::TextYield {
+                                o.insert("textYield".into(), Value::Bool(true));
+                            }
                         }
                     }
                     self.write_turn_result(session, msg, git);

@@ -167,6 +167,7 @@ async fn a_text_interrupt_on_a_replacement_daemon_yields_only_text() {
             let result = daemon.wait_event(&session, "turn result", |e| e["kind"] == "turn_result");
             assert!(result.to_string().contains("cancelled"), "{result}");
             assert_eq!(result["msg"]["stopCause"], "requested", "{result}");
+            assert_eq!(result["msg"]["textYield"], true, "{result}");
             assert!(alive(pid));
             let next = client
                 .call(

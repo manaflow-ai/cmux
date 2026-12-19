@@ -4,7 +4,8 @@ use super::*;
 
 #[tokio::test]
 async fn a_text_interrupt_compares_the_hosts_latest_entry_even_when_the_reader_is_behind() {
-    let dir = scratch("interrupt-text");
+    let scratch = daemon_env::Scratch::new("yi");
+    let dir = scratch.path().to_path_buf();
     let record = link::spawn(&launcher(), &spec(&dir, "s-interrupt")).await.expect("spawn host");
     let lock = live_lock(&dir, &record);
     let (first, adopted) = connected(&record, 0).await;
@@ -61,12 +62,12 @@ async fn a_text_interrupt_compares_the_hosts_latest_entry_even_when_the_reader_i
     first.terminate(Duration::from_millis(500)).await.unwrap();
     read_until(&first, &mut logged, |e| matches!(e, Entry::Exit { .. })).await;
     wait_dead(lock).await;
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]
 async fn a_text_interrupt_cannot_wait_behind_unwritten_input_without_a_fence() {
-    let dir = scratch("yield-paused");
+    let scratch = daemon_env::Scratch::new("yi");
+    let dir = scratch.path().to_path_buf();
     let record = link::spawn(&launcher(), &never_reader(&dir, "s-paused")).await.unwrap();
     let lock = live_lock(&dir, &record);
     let (link, _) = connected(&record, 0).await;
@@ -81,7 +82,6 @@ async fn a_text_interrupt_cannot_wait_behind_unwritten_input_without_a_fence() {
     link.terminate(Duration::from_millis(500)).await.unwrap();
     read_until(&link, &mut logged, |e| matches!(e, Entry::Exit { .. })).await;
     wait_dead(lock).await;
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(!accepted, "the writer cannot flush a prior line");
 }
 
@@ -90,7 +90,8 @@ async fn a_text_interrupt_cannot_wait_behind_unwritten_input_without_a_fence() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_text_interrupt_does_not_queue_on_an_already_full_pipe() {
-    let dir = scratch("yield-full");
+    let scratch = daemon_env::Scratch::new("yi");
+    let dir = scratch.path().to_path_buf();
     let mut launch = never_reader(&dir, "s-full");
     let script = dir.join("agent-full");
     write_executable(
@@ -118,14 +119,14 @@ time.sleep(60)
     link.terminate(Duration::from_millis(500)).await.unwrap();
     read_until(&link, &mut logged, |e| matches!(e, Entry::Exit { .. })).await;
     wait_dead(lock).await;
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(!accepted, "a delayed write would interrupt the wrong step");
 }
 
 /// The second line need not have an h yet. A single short pipe write
 /// can put both it and a preceding chunk into the stdout reader at once.
 async fn interrupt_with_unread_output(ack: bool, partial: bool) {
-    let dir = scratch("yield-buffered");
+    let scratch = daemon_env::Scratch::new("yi");
+    let dir = scratch.path().to_path_buf();
     let mut launch = spec(&dir, "s-buffered");
     launch.buffer_cap = 128;
     launch.program = "python3".into();
@@ -160,7 +161,6 @@ for msg in sys.stdin:
     let rest = read_until(&link, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
     wait_dead(lock).await;
     let wrote = dir.join("bad-cancel").exists();
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(
         !accepted
             && !wrote
@@ -184,7 +184,8 @@ async fn a_text_interrupt_refuses_even_a_partial_line_after_acknowledgement() {
 }
 
 async fn dropped_tool_blocks_interrupt(case: &str) {
-    let dir = scratch(case);
+    let scratch = daemon_env::Scratch::new("yi");
+    let dir = scratch.path().to_path_buf();
     let mut launch = spec(&dir, "s-dropped");
     if case == "replacement" {
         launch.holder = Some(agent_host::HolderSpec::default());
@@ -265,7 +266,6 @@ for s in sys.stdin:
     link.terminate(Duration::from_millis(500)).await.unwrap();
     read_until(&link, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
     wait_dead(lock).await;
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(!first, "an interrupt crossed a discarded {case} line");
     assert!(next, "genuinely new prompt remained blocked in {case}");
 }
@@ -303,7 +303,8 @@ async fn a_text_interrupt_refuses_an_untrackable_tool_start() {
 /// The harness keeps running if its host stalls. No further output,
 /// registered work or journal entry reveals the command it starts.
 async fn silent_harness_at_delivery(stall: bool, shell: bool) {
-    let dir = scratch("silent-yield");
+    let scratch = daemon_env::Scratch::new("yi");
+    let dir = scratch.path().to_path_buf();
     let mut launch = spec(&dir, "s-late");
     launch.program = "python3".into();
     launch.args=vec!["-c".into(),r#"
@@ -363,7 +364,6 @@ for line in sys.stdin:
     link.terminate(Duration::from_millis(500)).await.unwrap();
     read_until(&link, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
     wait_dead(lock).await;
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(after, before, "cancel was delivered, stall={stall} shell={shell}");
 }
 
@@ -404,7 +404,8 @@ fn a_text_interrupt_cannot_be_read_as_an_unchecked_legacy_query() {
 
 #[tokio::test]
 async fn a_text_interrupt_waits_for_approval_delivery_at_the_host() {
-    let dir = scratch("awaiting-response");
+    let scratch = daemon_env::Scratch::new("yi");
+    let dir = scratch.path().to_path_buf();
     let mut launch = spec(&dir, "s-ask");
     launch.program = "python3".into();
     launch.args=vec!["-c".into(),r#"
@@ -445,7 +446,6 @@ for line in sys.stdin:
     link.terminate(Duration::from_millis(500)).await.unwrap();
     read_until(&link, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
     wait_dead(lock).await;
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(!early, "cancel got ahead of an undelivered approval");
     assert!(delivered, "the answer was delivered but the step remained protected");
 }
@@ -453,13 +453,14 @@ for line in sys.stdin:
 /// The session advertises one stdio server. An idle server is not
 /// in-flight work. A job the server started is, even with no ACP tool.
 async fn server_at_yield(idle: bool, job: bool) {
-    let dir = scratch("ur");
+    let scratch = daemon_env::Scratch::new("yi");
+    let dir = scratch.path().to_path_buf();
     let mut launch = spec(&dir, "s-y");
     if idle {
         launch.orphan_exit = Some(agent_host::OrphanExit {
             idle_ms: 60000,
             servers: Vec::new(),
-            path: "/bin:/usr/bin".into(),
+            path: launch.env.iter().find(|(k, _)| k == "PATH").unwrap().1.clone(),
             cwd: dir.clone(),
         });
     }
@@ -509,7 +510,6 @@ time.sleep(120)
     link.terminate(Duration::from_millis(500)).await.unwrap();
     read_until(&link, &mut logged, |e| matches!(e, Entry::Exit { .. })).await;
     wait_dead(lock).await;
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(accepted, !job, "idle hibernation={idle}, child job={job}");
 }
 

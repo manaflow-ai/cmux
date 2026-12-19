@@ -24,6 +24,9 @@ use super::{Hub, Session};
 pub(crate) enum StopCause {
     Person,
     Requested,
+    /// Also "requested" on the wire. Only this variant leaves a refused
+    /// correction eligible for replay after a host handoff.
+    TextYield,
     Message,
     Moved,
     Quit,
@@ -36,7 +39,7 @@ impl StopCause {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             StopCause::Person => "person",
-            StopCause::Requested => "requested",
+            StopCause::Requested | StopCause::TextYield => "requested",
             StopCause::Message => "message",
             StopCause::Moved => "moved",
             StopCause::Quit => "quit",
@@ -47,14 +50,19 @@ impl StopCause {
 }
 
 /// What a turn's noted cause becomes when `cause` is noted for turn `turn_id`: the person's
-/// Stop of the same turn is never replaced; any other note takes the place of what was there.
+/// Stop of the same turn is never replaced. A yield never overwrites
+/// any Stop, even when its earlier outbound marker is replayed late.
 pub(super) fn noted(
     current: Option<(String, StopCause)>,
     turn_id: &str,
     cause: StopCause,
 ) -> (String, StopCause) {
     match current {
-        Some((turn, StopCause::Person)) if turn == turn_id => (turn, StopCause::Person),
+        Some((turn, prior))
+            if turn == turn_id && (prior == StopCause::Person || cause == StopCause::TextYield) =>
+        {
+            (turn, prior)
+        }
         _ => (turn_id.to_owned(), cause),
     }
 }
@@ -83,8 +91,8 @@ pub(super) fn note_yield(session: &Session, turn_id: &str) -> bool {
         return false;
     }
     let mut slot = session.stop_cause.lock().unwrap_or_else(|e| e.into_inner());
-    let next = noted(slot.take(), turn_id, StopCause::Requested);
-    let requested = next.1 == StopCause::Requested;
+    let next = noted(slot.take(), turn_id, StopCause::TextYield);
+    let requested = next.1 == StopCause::TextYield;
     *slot = Some(next);
     requested
 }

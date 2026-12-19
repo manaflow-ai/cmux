@@ -109,9 +109,16 @@ impl Hub {
                         && active.msg.get("turnId").is_some()
                         && active.msg.get("turnId") == e.msg.get("turnId")
                     {
-                        stopped |= e.msg.get("stopReason").and_then(Value::as_str)
-                            == Some("cancelled")
-                            || e.msg.get("status").and_then(Value::as_str) == Some("cancelled");
+                        // A conditional text yield cancels the old response
+                        // without retracting an accepted correction. A real
+                        // Stop still wins, including the epoch check below.
+                        let yielded = e.msg.get("textYield") == Some(&Value::Bool(true))
+                            && e.msg.get("stopCause").and_then(Value::as_str) == Some("requested");
+                        stopped |= !yielded
+                            && (e.msg.get("stopReason").and_then(Value::as_str)
+                                == Some("cancelled")
+                                || e.msg.get("status").and_then(Value::as_str)
+                                    == Some("cancelled"));
                     }
                 } else if e.dir == "mux"
                     && e.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id)

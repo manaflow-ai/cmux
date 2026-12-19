@@ -63,6 +63,40 @@ async fn a_cancelled_watch_leaves_the_steer_for_the_next_daemon() {
 }
 
 #[tokio::test]
+async fn a_text_interrupt_requeues_a_refused_steer_once_after_recovery() {
+    for logged in [false, true] {
+        for (cause, yielded, expected) in [
+            ("requested", true, 1),
+            ("person", true, 0),
+            ("requested", false, 0),
+            ("agent", false, 0),
+        ] {
+            let (hub, session) = hub_with_a_steer();
+            let (agent, answer) = tokio::sync::oneshot::channel();
+            let watched = (!logged)
+                .then(|| hub.unread_steer_runs_next(&session, Some("p-1".into()), answer, true));
+            hub.append(
+                &session,
+                "mux",
+                "turn_result",
+                json!({"turnId":"t-1","stopReason":"cancelled","status":"cancelled",
+                       "stopCause":cause,"textYield":yielded}),
+            );
+            let result = json!({"outcome":"promptRequired"});
+            if let Some(watched) = watched {
+                agent.send(Ok(result.clone())).unwrap();
+                assert!(watched.await.unwrap().is_err());
+            }
+            let log = json!({"jsonrpc":"2.0","id":7,"result":result});
+            for _ in 0..2 {
+                hub.steer_answered_unread(&session, Some("p-1"), &log, true);
+                assert_eq!(queued(&hub, &session), expected, "{logged} {cause} {yielded}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn codex_recovery_restores_a_logged_prompt_required_once() {
     let (hub, session) = hub_with_a_steer();
     let logged = json!({"jsonrpc":"2.0","id":7,"result":{"outcome":"promptRequired"}});
