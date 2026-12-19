@@ -13109,7 +13109,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another cmux daemon on %1$@ owns this session. Use a different session name, then choose Retry."
+            "value": "Another cmux on %1$@ holds this session. Update cmux on %1$@, then choose Retry."
           }
         },
         "ar": {
