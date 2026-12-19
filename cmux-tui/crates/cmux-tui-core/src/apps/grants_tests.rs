@@ -67,6 +67,10 @@ fn cmux_next_agent_tree_list_admits_only_the_agent_tree_read_grant() {
         table.check("agent_tree.list", &json!({}), &grant(&["agent_tree:read"])),
         Decision::Allow(OpClass::Read),
     );
+    let tree = grant(&["agent_tree:read"]);
+    for op in ["agent.list", "agent_chat.list", "chief.list", "agent_tree.write"] {
+        assert!(!matches!(table.check(op, &json!({}), &tree), Decision::Allow(_)), "{op}");
+    }
     for scopes in [vec![], vec!["agent:read"], vec!["agent_chat:read"], vec!["workspace:read"]] {
         assert!(matches!(
             table.check("agent_tree.list", &json!({}), &grant(&scopes)),

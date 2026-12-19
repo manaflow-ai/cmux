@@ -199,6 +199,33 @@ fn agent_tree_requires_its_own_grant_on_every_page_call() {
     assert!(f.router.calls.lock().unwrap().is_empty());
 }
 
+#[test]
+fn agent_tree_page_round_trips_through_the_verified_provider_as_a_read() {
+    use super::provider_channel::{PROVIDER, next_request, provider};
+
+    let f = web_fixture();
+    install_with_read(&f);
+    f.set("allow-tree", WEB_APP, Origin::User, |o| {
+        o.grant = Some(("agent_tree:read".into(), true));
+    })
+    .unwrap();
+    let requests = provider(&f, &["agent_tree"]);
+    let (respond, rx) = responder();
+    let call = json!({"id": "tree", "op": "agent_tree.list", "params": {}});
+    f.supervisor.page_call(CLIENT, WEB_APP, "page", &call.to_string(), respond);
+    let request = next_request(&requests);
+    assert_eq!(request["app"], WEB_APP);
+    assert_eq!(request["op"], "agent_tree.list");
+    assert_eq!(request["origin"], "script");
+    assert!(request["idempotency_key"].is_null());
+    let tree = json!({"chiefs": [], "nodes": [], "compaction": {"active": 0, "slots": []}});
+    let id = request["request_id"].as_u64().unwrap();
+    f.supervisor.provider_result(PROVIDER, id, true, json!({"value": tree})).unwrap();
+    let answer = rx.recv_timeout(Duration::from_secs(10)).expect("tree answered").unwrap();
+    assert_eq!(answer, json!({"id": "tree", "ok": true, "value": tree}));
+    assert!(f.router.calls.lock().unwrap().is_empty());
+}
+
 /// How a test takes back an app's access: its name and the change.
 type Revocation = (&'static str, fn(&mut SetOp));
 

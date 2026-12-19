@@ -1316,7 +1316,10 @@ impl AcpmuxCompactor {
             tags: {
                 let mut tags =
                     crate::acpmux::chief_tags(&self.spec.chief, crate::acpmux::COMPACTOR_ROLE);
-                tags.insert(crate::acpmux::CHIEF_SLOT_TAG.into(), preset_slot.to_string());
+                tags.insert(
+                    crate::acpmux::CHIEF_SLOT_TAG.into(),
+                    preset_slot.to_string(),
+                );
                 tags
             },
             env: Default::default(),
