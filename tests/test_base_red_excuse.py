@@ -5783,10 +5783,13 @@ class RollupsFromNeeds(unittest.TestCase):
             "needs that are not a list": (dict(ci=CI_YML.replace("needs: [web, fast-guards]", "needs: {web: 1}")),
                                           "not jobs of its workflow"),
             "a rollup with no needs": (dict(ci=CI_YML.replace("needs: [web, fast-guards], ", "")), "needs no job"),
-            "a name with an expression inside": (dict(
-                ci=CI_YML.replace("name: CI fast guards", 'name: "CI ${{ matrix.x }} guards"')), "not a fixed name"),
-            "an expression before the last part": (dict(guards=GUARDS_YML.replace(
-                "workflow-guard-tests / ${{ matrix.group }}", '"workflow-guard-tests / ${{ matrix.group }} / x"')),
+            # A matrix key between fixed words is a name shape now (MATRIX_INFIX_NAME), so these two are refused for
+            # what they hold, not for where the expression sits.
+            "a name over a matrix key the job lacks": (dict(
+                ci=CI_YML.replace("name: CI fast guards", 'name: "CI ${{ matrix.x }} guards"')),
+                "not one matrix key over fixed values"),
+            "an expression that is no matrix key before the last part": (dict(guards=GUARDS_YML.replace(
+                "workflow-guard-tests / ${{ matrix.group }}", '"workflow-guard-tests / ${{ github.ref }} / x"')),
                 "not a fixed name"),
             "a route if of another shape": (dict(guards=GUARDS_YML.replace(
                 tests_if, "if: ${{ inputs.linux_guard_tests == 'true' || github.event_name == 'push' }}")),
@@ -5807,6 +5810,19 @@ class RollupsFromNeeds(unittest.TestCase):
         for why, (files, said) in cases.items():
             with self.subTest(why), self.assertRaisesRegex(excuse.Refused, said):
                 self.derive(**files)
+
+    def test_a_matrix_key_between_fixed_words_names_one_job_per_fixed_value(self):
+        # cmux-infra ci.yml's lints-shard, 'lints ${{ matrix.shard }} of 4': Actions names its jobs 'lints 1 of 4' and
+        # so on, so they match exactly. Over a computed matrix a prefix 'lints ' would match every other lints job.
+        job = {"name": "lints ${{ matrix.shard }} of 4", "runs-on": "x", "steps": [],
+               "strategy": {"matrix": {"shard": [1, 2, 3, 4]}}}
+        self.assertEqual(excuse._check_matcher("lints-shard", job, "ci.yml"),
+                         {"exact": ["lints 1 of 4", "lints 2 of 4", "lints 3 of 4", "lints 4 of 4"], "prefixes": []})
+        job = {**job, "strategy": {"matrix": {"include": [{"shard": "a"}, {"shard": "b"}]}}}
+        self.assertEqual(excuse._check_matcher("lints-shard", job, "ci.yml")["exact"], ["lints a of 4", "lints b of 4"])
+        computed = {**job, "strategy": {"matrix": {"shard": "${{ fromJSON(needs.scope.outputs.shards) }}"}}}
+        with self.assertRaisesRegex(excuse.Refused, "not one matrix key over fixed values"):
+            excuse._check_matcher("lints-shard", computed, "ci.yml")
 
     def test_a_matrix_name_over_a_computed_include_matches_its_rendered_names_by_prefix(self):
         # ci-web.yml react-apps-check-shard (#48561): a pull request runs only the shards its tests reach, so

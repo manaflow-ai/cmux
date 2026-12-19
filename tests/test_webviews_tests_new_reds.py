@@ -147,7 +147,9 @@ class Wrapper(unittest.TestCase):
         self.assertEqual(done.returncode, 1, out)
         self.assertIn("::error title=Webview test red on this change::test/agent-pane-peer-chat.test.ts > a chat on an SSH "
                       "machine > counts its running turn from the prompt and offers no machine switch mid-chat", out)
-        self.assertIn("::error title=Webview test red on this change::test/agent-pane-working-counts.test.ts > (unnamed)", out)
+        # A `(fail) (unnamed)` is bun's name for a failure outside any test (a hook, a failed import): the file's red,
+        # named by its file alone (webviews_test_results.py HOOK_FAILURE), never a test called "(unnamed)".
+        self.assertRegex(out, r"(?m)^::error title=Webview test red on this change::test/agent-pane-working-counts\.test\.ts$")
         self.assertEqual(out.count("::error title=Webview test red on this change::"), 2, out)
         self.assertIn("::warning title=Webview test red on the base too::test/agent-pane-ctrl-b-background.test.ts > "
                       "a Codex chat shows no hint and keeps Ctrl-B", out)
@@ -171,8 +173,13 @@ class Wrapper(unittest.TestCase):
         for broken in ("CRASH\n", "HANG\n"):
             with self.subTest(broken.strip()):
                 done, out = self.run_pr({"test/a.test.ts": broken}, {"test/a.test.ts": body(["new red"])}, file_timeout="2")
-                self.assertEqual(done.returncode, 1, out)
-                self.assertIn("::error title=Webview test red on this change::test/a.test.ts > new red", out)
+                # It ran none of its tests, so the red has no base result: neither the base's nor the change's, but
+                # unknown, deferred to the merge gate (guards_new_reds.py, kind `unknown`; cmux#81642).
+                self.assertEqual(done.returncode, 1, out)  # an unknown red still fails the step (guards_new_reds.py exit)
+                self.assertIn("::warning title=Webview test base result unavailable::test/a.test.ts > new red", out)
+                self.assertIn("webview test red step (unknown): test/a.test.ts > new red", out)
+                self.assertNotIn("Webview test red on this change::test/a.test.ts", out)
+                self.assertNotIn("Webview test red on the base too::test/a.test.ts", out)
 
     def test_the_base_reruns_every_red_file_whatever_the_shard(self):
         files = {f"test/{n}.test.ts": body(["old red"]) for n in "abcd"}
