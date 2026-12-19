@@ -86,8 +86,14 @@ fn bind_chief(
         let cli = route
             .get("CMUX_BIN")
             .map(std::path::PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .ok_or("no CLI for the owning Chief")?;
+            .filter(|p| crate::agent_tools::gateway_cli(p))
+            .or_else(|| {
+                crate::agent_tools::gateway_cli(&launch.command).then(|| launch.command.clone())
+            })
+            .ok_or("no MCP-capable CLI for the owning Chief")?;
+        for key in ["CMUX_BIN", "CMUX_TUI_CLI", "CMUX_BUNDLED_CLI_PATH"] {
+            keys.insert(key.to_owned(), cli.display().to_string());
+        }
         launch.command = cli;
     }
     for (_, text) in launch.env.iter_mut().filter(|(k, _)| k == crate::agent_tools::UPSTREAMS_ENV) {
@@ -386,8 +392,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_chief_route_rebinds_a_pre_upgrade_launch_and_its_own_tools_only() {
+        let owned = tempfile::tempdir().unwrap();
+        let cli = owned.path().join("cmux");
+        crate::test_exec::write_executable(&cli, "#!/bin/sh\n[ \"$*\" = 'help mcp' ]\n");
         let route = std::collections::BTreeMap::from([
-            ("CMUX_BIN".to_owned(), "/owned/bin/cmux".to_owned()),
+            ("CMUX_BIN".to_owned(), cli.display().to_string()),
             ("CMUX_SOCKET_PATH".to_owned(), "/owned/state/app.sock".to_owned()),
             ("CMUX_TUI_SOCKET".to_owned(), "/owned/state/app-daemon.sock".to_owned()),
             ("CMUX_CHIEF_OWNER_SOCKET".to_owned(), "/owned/optchat/owner.sock".to_owned()),
@@ -421,7 +430,7 @@ mod tests {
             .unwrap();
             assert_eq!(
                 launch.command,
-                std::path::Path::new(if standalone { "/tools/acpmux" } else { "/owned/bin/cmux" })
+                if standalone { std::path::Path::new("/tools/acpmux") } else { cli.as_path() }
             );
             let env: std::collections::HashMap<_, _> = launch.env.into_iter().collect();
             assert_eq!(env["CMUX_CHIEF_OWNER_SOCKET"], "/owned/optchat/owner.sock");
@@ -429,10 +438,10 @@ mod tests {
             assert_eq!(env["CMUX_MCP_TOOLS"], "pr_state");
             assert!(!env.contains_key(crate::config::chief_builtins::APP_ROUTE));
             let p: Value = serde_json::from_str(&env[crate::agent_tools::UPSTREAMS_ENV]).unwrap();
-            assert_eq!(p[0]["env"]["CMUX_BIN"], "/owned/bin/cmux");
+            assert_eq!(p[0]["env"]["CMUX_BIN"], cli.display().to_string());
             assert_eq!(p[0]["env"]["ACPMUX_SOCKET"], "/owned/acpmux.sock");
             assert_eq!(p[0]["env"]["CMUX_MCP_TOOLS"], "pr_state");
-            assert_eq!(p[0]["shared"]["env"]["CMUX_BIN"], "/owned/bin/cmux");
+            assert_eq!(p[0]["shared"]["env"]["CMUX_BIN"], cli.display().to_string());
             assert_eq!(p[1], specs[1]);
         }
     }
@@ -475,12 +484,30 @@ mod tests {
             &serde_json::to_vec(&json!({"launch":kept})).unwrap(),
         )
         .unwrap();
+        assert!(g.chat(session).is_none(), "pre-boot request must not install inherited routes");
+        let valid = "chat-preboot";
+        let mut prior = meta.clone();
+        prior.id = valid.into();
+        prior.name = valid.into();
+        store.save(&prior).unwrap();
+        crate::agent_tools::write_private(
+            &super::super::launch_path(home, valid),
+            &serde_json::to_vec(&json!({"launch":kept})).unwrap(),
+        )
+        .unwrap();
+        let request = g.for_request(valid);
+        tokio::pin!(request);
         assert!(
-            g.for_request(session).await.is_none(),
-            "pre-boot request must not install inherited routes"
+            tokio::time::timeout(Duration::from_millis(50), &mut request).await.is_err(),
+            "returned no such chat during handoff"
         );
         let hub = crate::hub::Hub::new(cfg, store);
-        g.sessions.as_ref().unwrap().set(Arc::downgrade(&hub)).unwrap();
+        g.sessions.as_ref().unwrap().send_replace(Some(Arc::downgrade(&hub)));
+        let ready = tokio::time::timeout(Duration::from_secs(2), request)
+            .await
+            .unwrap()
+            .expect("already authenticated request");
+        assert_eq!(ready.kept.lock().unwrap().launch, kept);
         assert!(g.for_request(session).await.is_none(), "unregistered session");
         meta.preset = Some("optchat-chief-codex-2e448bc2".into());
         meta.session_env.insert("MUX_HOME".into(), "/other/chief".into());
@@ -491,5 +518,32 @@ mod tests {
         let chat = g.for_request(session).await.expect("ordinary session");
         assert_eq!(chat.kept.lock().unwrap().launch, kept);
         assert!(Arc::ptr_eq(&chat, &g.for_request(session).await.unwrap()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chief_route_keeps_a_working_carrier_when_the_sibling_is_static() {
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("cmux");
+        let sibling = root.path().join("static");
+        crate::test_exec::write_executable(&original, "#!/bin/sh\n[ \"$*\" = 'help mcp' ]\n");
+        crate::test_exec::write_executable(&sibling, "#!/bin/sh\n[ \"$*\" != 'help mcp' ]\n");
+        for candidate in [sibling.display().to_string(), String::new()] {
+            let mut launch = Launch {
+                command: original.clone(),
+                args: vec!["mcp".into(), "serve".into()],
+                env: vec![],
+                cwd: None,
+            };
+            let route = std::collections::BTreeMap::from([
+                ("CMUX_BIN".to_owned(), candidate),
+                ("CMUX_SOCKET_PATH".to_owned(), "/owned/state/app.sock".to_owned()),
+            ]);
+            bind_chief(&mut launch, &route, root.path(), &root.path().join("socket")).unwrap();
+            assert_eq!(launch.command, original);
+            let env: std::collections::HashMap<_, _> = launch.env.into_iter().collect();
+            assert_eq!(env["CMUX_BIN"], original.display().to_string());
+            assert_eq!(env["CMUX_SOCKET_PATH"], "/owned/state/app.sock");
+        }
     }
 }

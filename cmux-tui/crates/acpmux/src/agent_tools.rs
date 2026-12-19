@@ -581,6 +581,13 @@ pub fn cmux_cli() -> Option<PathBuf> {
     Some(dir.join("cmux")).filter(|path| is_executable(path))
 }
 
+/// Use the same bounded, per-binary probe for a kept gateway
+/// as for a fresh registration.
+#[cfg(unix)]
+pub(crate) fn gateway_cli(path: &Path) -> bool {
+    path.is_absolute() && cmux_mcp::serves_mcp(path)
+}
+
 /// A verified app launch may use an external acpmux without a
 /// sibling CLI. Only the original app may supply this fallback.
 #[cfg(unix)]

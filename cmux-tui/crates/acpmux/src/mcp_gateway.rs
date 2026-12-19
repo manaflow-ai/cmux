@@ -274,7 +274,7 @@ pub struct Gateway {
     chats: Mutex<HashMap<String, Arc<Chat>>>,
     // Only the daemon recovers real sessions. It binds before the hub
     // is constructed, so an earlier port can receive requests first.
-    sessions: Option<OnceLock<std::sync::Weak<crate::hub::Hub>>>,
+    sessions: Option<tokio::sync::watch::Sender<Option<std::sync::Weak<crate::hub::Hub>>>>,
     /// Looks for idle servers made ([`reap`]); tests read it.
     reap_passes: AtomicUsize,
     /// A chat had a request: [`reap`] looks again while it may hold a server.
@@ -544,7 +544,7 @@ fn pooled_ended_on(gateway: Option<&Gateway>, home: &Path, session: &str, claime
 /// after their authoritative session store is available.
 pub(crate) fn attach_sessions(hub: &Arc<crate::hub::Hub>) {
     if let Some(slot) = GATEWAY.get().and_then(|g| g.sessions.as_ref()) {
-        let _ = slot.set(Arc::downgrade(hub));
+        slot.send_replace(Some(Arc::downgrade(hub)));
     }
 }
 
@@ -670,7 +670,7 @@ async fn bind_inner(
         idle,
         scope: Arc::new(cmux_scope::Scope::new("mcp gateway")),
         chats: Mutex::new(HashMap::new()),
-        sessions: daemon.then(OnceLock::new),
+        sessions: daemon.then(|| tokio::sync::watch::channel(None).0),
         reap_passes: AtomicUsize::new(0),
         used: Arc::new(tokio::sync::Notify::new()),
         shared: Arc::default(),
@@ -1059,6 +1059,16 @@ impl Gateway {
         if let Some(chat) = self.chats.lock().unwrap_or_else(PoisonError::into_inner).get(session) {
             return Some(chat.clone());
         }
+        // A client can be waiting on a handed-over socket before the
+        // new daemon has attached its session store. Don't turn that
+        // normal startup gap into a permanent "no such chat".
+        #[cfg(unix)]
+        if let Some(sessions) = &self.sessions {
+            let mut ready = sessions.subscribe();
+            if ready.borrow_and_update().is_none() {
+                ready.changed().await.ok()?;
+            }
+        }
         let gateway = self.clone();
         let session = session.to_owned();
         tokio::task::spawn_blocking(move || gateway.chat(&session)).await.ok()?
@@ -1073,17 +1083,14 @@ impl Gateway {
         // includes journal records not yet checkpointed to session.json.
         #[cfg(unix)]
         let meta = if let Some(sessions) = &self.sessions {
-            let hub = sessions.get()?.upgrade()?;
+            let hub = sessions.borrow().as_ref()?.upgrade()?;
             Some(hub.store.load(session).ok()??)
         } else {
             None
         };
-        let mut chats = self.chats.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(chat) = chats.get(session) {
-            return Some(chat.clone());
-        }
         let file = launch_path(&self.home, session);
-        let kept: Kept = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
+        let bytes = std::fs::read(&file).ok()?;
+        let kept: Kept = serde_json::from_slice(&bytes).ok()?;
         #[cfg(unix)]
         let kept = if let Some(meta) = meta {
             let mut kept = kept;
@@ -1102,6 +1109,15 @@ impl Gateway {
         } else {
             kept
         };
+        // Resolving an older launch can probe the CLI. A registration
+        // or deletion in the meantime wins. No other chat waits on it.
+        let mut chats = self.chats.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(chat) = chats.get(session) {
+            return Some(chat.clone());
+        }
+        if std::fs::read(&file).ok()? != bytes {
+            return None;
+        }
         let chat = Arc::new(Chat::new(session, file, kept, self));
         chats.insert(session.to_owned(), chat.clone());
         Some(chat)
