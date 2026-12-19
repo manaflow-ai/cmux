@@ -11,8 +11,8 @@ import { routing, type Locale } from "@/i18n/routing";
 const size = { width: 1200, height: 630 };
 
 const S = 2; // render at 2x for sharper images on social platforms
-const SCREENSHOT_INSET = 40;
-const SCREENSHOT_RADIUS = 18;
+const CARD_INSET = 40;
+const CARD_RADIUS = 18;
 
 export async function openGraphImageResponse(
   locale: string,
@@ -37,19 +37,9 @@ async function readBundledFont(filename: string): Promise<ArrayBuffer> {
 async function renderOpenGraphImage(locale: string) {
   const tagline = openGraphImageTagline(locale);
   const localeFont = openGraphLocaleFonts[locale as Locale];
-  const [logoData, screenshotData, geistRegular, geistSemiBold, localeFontData] =
+  const [logoData, geistRegular, geistSemiBold, localeFontData] =
     await Promise.all([
       readFile(join(process.cwd(), "public", "logo.png")),
-      readFile(
-        join(
-          process.cwd(),
-          "app",
-          "[locale]",
-          "(landing)",
-          "assets",
-          "landing-image.png",
-        )
-      ),
       readBundledFont(openGraphTaglineFallbackFont),
       readBundledFont("geist-semibold.ttf"),
       localeFont
@@ -58,7 +48,6 @@ async function renderOpenGraphImage(locale: string) {
     ]);
 
   const logoSrc = `data:image/png;base64,${logoData.toString("base64")}`;
-  const screenshotSrc = `data:image/png;base64,${screenshotData.toString("base64")}`;
   const fonts = [];
   fonts.push({
     name: "Geist",
@@ -103,31 +92,151 @@ async function renderOpenGraphImage(locale: string) {
             flex: 1,
           }}
         >
-          {/* Screenshot */}
+          {/* HTML-rendered workspace preview */}
           <div
             style={{
               display: "flex",
+              flexDirection: "column",
               flex: 1,
               overflow: "hidden",
               position: "relative",
-              margin: `${SCREENSHOT_INSET * S}px ${SCREENSHOT_INSET * S}px 0`,
-              borderRadius: SCREENSHOT_RADIUS * S,
+              margin: `${CARD_INSET * S}px ${CARD_INSET * S}px 0`,
+              borderRadius: CARD_RADIUS * S,
+              border: `${1 * S}px solid #343740`,
+              backgroundColor: "#15171d",
+              boxShadow: `0 ${20 * S}px ${60 * S}px rgba(0,0,0,0.35)`,
             }}
           >
-            <img
-              src={screenshotSrc}
-              width={(size.width - SCREENSHOT_INSET * 2) * S}
-              alt=""
-            />
+            <div
+              style={{
+                height: 58 * S,
+                display: "flex",
+                alignItems: "center",
+                gap: 10 * S,
+                padding: `0 ${20 * S}px`,
+                borderBottom: `${1 * S}px solid #2c2f38`,
+                backgroundColor: "#1d2027",
+              }}
+            >
+              {["#ff6b6b", "#ffd166", "#57d68d"].map((color) => (
+                <div
+                  key={color}
+                  style={{
+                    width: 12 * S,
+                    height: 12 * S,
+                    display: "flex",
+                    borderRadius: 999,
+                    backgroundColor: color,
+                  }}
+                />
+              ))}
+              <div
+                style={{
+                  display: "flex",
+                  marginLeft: 18 * S,
+                  color: "#8d94a5",
+                  fontSize: 18 * S,
+                }}
+              >
+                cmux workspace
+              </div>
+            </div>
+            <div
+              style={{
+                display: "flex",
+                flex: 1,
+                padding: 22 * S,
+                gap: 22 * S,
+              }}
+            >
+              <div
+                style={{
+                  width: 185 * S,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 14 * S,
+                  padding: 16 * S,
+                  borderRadius: 12 * S,
+                  backgroundColor: "#1d2028",
+                }}
+              >
+                <div style={{ display: "flex", color: "#f2f4f8", fontSize: 20 * S, fontWeight: 600 }}>
+                  Workspaces
+                </div>
+                {["Launch plan", "cmux.com", "Research"].map((name, index) => (
+                  <div
+                    key={name}
+                    style={{
+                      display: "flex",
+                      padding: `${10 * S}px ${12 * S}px`,
+                      borderRadius: 8 * S,
+                      color: index === 0 ? "#f3f5ff" : "#8d94a5",
+                      backgroundColor: index === 0 ? "#303a67" : "transparent",
+                      fontSize: 17 * S,
+                    }}
+                  >
+                    {name}
+                  </div>
+                ))}
+              </div>
+              <div
+                style={{
+                  flex: 1,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 18 * S,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    flex: 1,
+                    flexDirection: "column",
+                    padding: 20 * S,
+                    borderRadius: 12 * S,
+                    backgroundColor: "#0d0f13",
+                    border: `${1 * S}px solid #2b303a`,
+                    fontFamily: "monospace",
+                    fontSize: 18 * S,
+                    lineHeight: 1.55,
+                    color: "#b4f6d0",
+                  }}
+                >
+                  <div style={{ display: "flex", color: "#7d86a1" }}>~/cmux.com</div>
+                  <div style={{ display: "flex" }}>$ git status --short</div>
+                  <div style={{ display: "flex", color: "#8ad9ff" }}>Ready to build together.</div>
+                  <div style={{ display: "flex", color: "#7d86a1" }}>$ _</div>
+                </div>
+                <div style={{ display: "flex", gap: 18 * S, height: 92 * S }}>
+                  {["Terminal", "Browser", "Tasks"].map((label, index) => (
+                    <div
+                      key={label}
+                      style={{
+                        flex: 1,
+                        display: "flex",
+                        alignItems: "center",
+                        padding: `0 ${18 * S}px`,
+                        borderRadius: 10 * S,
+                        color: index === 0 ? "#d9ddff" : "#a4abba",
+                        backgroundColor: index === 0 ? "#283052" : "#20242c",
+                        fontSize: 19 * S,
+                      }}
+                    >
+                      {label}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
             <div
               style={{
                 position: "absolute",
                 bottom: 0,
                 left: 0,
                 right: 0,
-                height: 320 * S,
+                height: 150 * S,
                 background:
-                  "linear-gradient(to bottom, rgba(10,10,10,0), rgba(10,10,10,1))",
+                  "linear-gradient(to bottom, rgba(10,10,10,0), rgba(10,10,10,0.8))",
               }}
             />
           </div>

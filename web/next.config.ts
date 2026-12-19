@@ -242,7 +242,6 @@ const nextConfig: NextConfig = {
     ],
     "**/opengraph-image": [
       "./app/lib/open-graph-fonts/**/*",
-      "./app/**/assets/landing-image.png",
       "./public/logo.png",
     ],
     "**/browser-opengraph-image": ["./public/logo.png"],

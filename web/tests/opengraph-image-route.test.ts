@@ -125,6 +125,16 @@ describe("Open Graph image discovery", () => {
     );
   }
 
+  test("renders the workspace preview at the social card dimensions", async () => {
+    const response = await renderLocaleOpenGraphImage("en");
+    const body = new Uint8Array(await response.arrayBuffer());
+    const metadata = await sharp(body).metadata();
+
+    expect(metadata.format).toBe("png");
+    expect(metadata.width).toBe(2400);
+    expect(metadata.height).toBe(1260);
+  });
+
   for (const locale of routing.locales) {
     test(`bundled fonts cover every ${locale} tagline code point`, async () => {
       const localeFont = openGraphLocaleFonts[locale];
@@ -157,7 +167,7 @@ describe("Open Graph image discovery", () => {
     });
   }
 
-  test("insets the screenshot from the card edges", async () => {
+  test("insets the rendered workspace card from the image edges", async () => {
     const response = await renderLocaleOpenGraphImage("en");
     const body = new Uint8Array(await response.arrayBuffer());
     const { data } = await sharp(body)
