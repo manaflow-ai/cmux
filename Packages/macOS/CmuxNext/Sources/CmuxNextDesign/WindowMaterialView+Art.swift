@@ -10,6 +10,16 @@ extension WindowMaterialView {
         showArt(image, crossfade: artImage !== image)
     }
 
+    /// Keep the source of the visible picture while the next one decodes.
+    /// A material change must never resurface the canceled blur's source.
+    func cancelPendingArtBlur() -> NSImage? {
+        artBlurJob?.cancel()
+        artBlurJob = nil
+        guard let contents = artView.layer?.contents else { return nil }
+        if let copy = blurredArt, contents as AnyObject === copy.image { return copy.source }
+        return artImage
+    }
+
     /// Start the fade only when both endpoints have their final material.
     func displayArtContents(_ contents: Any?, crossfade: Bool) {
         guard let layer = artView.layer else { return }

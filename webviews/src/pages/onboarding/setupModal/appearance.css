@@ -74,7 +74,6 @@
 .sm-appearance label {
   position: relative;
   min-width: 0;
-  cursor: pointer;
   transition:
     background-color var(--ap-ease),
     color var(--ap-ease);
@@ -86,7 +85,6 @@
   height: 100%;
   margin: 0;
   opacity: 0;
-  cursor: pointer;
   z-index: var(--layer-raised);
 }
 .sm-appearance :is(label:not(.ui-size-rail-stop):has(:focus-visible), button:focus-visible) {

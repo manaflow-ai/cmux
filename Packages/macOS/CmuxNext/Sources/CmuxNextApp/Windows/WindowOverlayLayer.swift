@@ -77,12 +77,7 @@ final class WindowOverlayLayer {
     init(window: NSWindow) {
         self.window = window
         catchers = DividerMouseCatchers(window: window)
-        // Native resize handles also need modal changes before the first
-        // page window appears, including when all pages are in-tree.
-        host.onBlockingChange = { [weak self] in
-            guard let self, !self.isTornDown else { return }
-            self.syncCatchers()
-        }
+        host.onBlockingChange = { [weak self] in if let self, !self.isTornDown { self.syncCatchers() } }
         let center = NotificationCenter.default
         // An occluder (the sidebar) moved: pages re-read their occlusion rects.
         // The sidebar reports from WindowRootView.layout(): inside the

@@ -36,7 +36,6 @@
   border-radius: var(--ds-radius-sm);
   color: inherit;
   font: var(--weight-emphasis) var(--text-caption)/1 var(--font-ui);
-  cursor: pointer;
 }
 .ui-size-rail-end:last-child {
   font-size: var(--text-title);
@@ -74,7 +73,6 @@
   width: 100%;
   height: 100%;
   opacity: 0;
-  cursor: pointer;
 }
 .ui-size-rail-stop span {
   width: 5px;

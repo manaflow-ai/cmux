@@ -256,7 +256,6 @@
   background: transparent;
   white-space: nowrap;
   line-height: normal;
-  cursor: pointer;
   transition:
     background-color var(--cmux-motion-micro) var(--cmux-ease-out),
     color var(--cmux-motion-micro) var(--cmux-ease-out);

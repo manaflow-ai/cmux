@@ -348,18 +348,7 @@ public final class WindowMaterialView: NSView {
         // The desktop moved on (a new picture, a Space with its own, another display): it reloads.
         let desktopMoved = followsDesktop && (loadedDesktopGeneration != wallpaper.generation || loadedDesktop != shown)
         let changingArt = loadedSelection != backdrop.selection || loadedArt != backdrop.art || loadedTexture != backdrop.texture || flipped || desktopMoved
-        if changingArt, let job = artBlurJob {
-            job.cancel()
-            artBlurJob = nil
-            // If the next picture still needs decoding, a material change must
-            // apply to the visible picture, never to the canceled blur's source.
-            if let copy = blurredArt, artView.layer?.contents as AnyObject? === copy.image {
-                artImage = copy.source
-            } else if artView.layer?.contents == nil {
-                artImage = nil
-            }
-        }
-        // Even a cached picture must use the new radius on its first frame.
+        if changingArt, artBlurJob != nil { artImage = cancelPendingArtBlur() }
         applyArtBlur(backdrop.artBlurRadius)
         if changingArt {
             loadedSelection = backdrop.selection

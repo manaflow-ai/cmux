@@ -172,9 +172,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
         facts.hasMarkedText && !event.modifierFlags.contains(.command)
     }
 
-    /// Runs from `CmuxApplication.sendEvent` for every key-down of the
-    /// process, before any window or responder. `window` is where the key
-    /// goes (the key window). Returns whether the key was consumed.
+    /// Before window or responder dispatch. Returns true if the key was consumed.
     func interceptKeyDown(_ event: NSEvent, in window: NSWindow?, heldBefore: Bool = false) -> Bool { // perf-hot: 0.5ms key-dispatch (every key-down of the process)
         guard event.type == .keyDown else { return false }
         if let window, let setup = services?.onboarding.setupModalController, setup.ownsInput(in: window) {
@@ -184,9 +182,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
             return setup.consumesKeyDown(event, in: window)
         }
         services?.linkHints.noteKeyDown(event, in: window) // whether the page had it (Chromium sends back a key it left unhandled)
-        // A key it offered to a WebKit page and the page sent back unhandled runs the action held for it; any other
-        // key-down the dispatcher already decided (sent again: a view's doCommand re-sending a chord, a replayed
-        // dispatch) goes on to AppKit's dispatch, so its action never runs a second time.
+        // Only an unhandled key returned from WebKit can run its held action again.
         if decided.contains(event) { return runResentPageKey(event) }
         if !heldBefore, menuPickKeys.capture(event) { trace?("hold: menu pick"); return true } // `heldBefore`: a hold runs the key again; it was typed before the menu, and the hold's rule gets it
         if answersBlockingDialog(event, in: window) { trace?("dialog: blocking"); return true }  // never the view's under the dialog
@@ -195,10 +191,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
         // Set again only when this key runs an action (debug.key reports it).
         lastInterception = nil
         if cancelsMissedModal(event, in: window) { trace?("dialog: cancel missed modal"); return true }
-        if runsUndoToast(event, in: window) {
-            trace?("undo toast: Cmd-Z ran the toast")
-            return true
-        }
+        if runsUndoToast(event, in: window) { trace?("undo toast: Cmd-Z ran the toast"); return true }
         // The Keyboard Shortcuts page records keys: its window's keys go to the recorder.
         if let keyRecorder, keyRecorder(event, window) {
             cancelChord()

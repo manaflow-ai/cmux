@@ -1614,7 +1614,6 @@
 
 :root[data-settings-look="refined"] .settings [data-work-style-picker] .thumb-opt {
   position: relative;
-  cursor: pointer;
 }
 
 :root[data-settings-look="refined"] .settings [data-work-style-picker] .thumb-opt:has(:disabled) {

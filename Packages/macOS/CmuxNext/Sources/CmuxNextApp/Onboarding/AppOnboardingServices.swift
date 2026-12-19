@@ -34,6 +34,10 @@ final class AppOnboardingServices: OnboardingServices {
 
     /// Folder grants: a browser's profiles are read only after the person picked its folder.
     private let folderAccess = BrowserFolderAccess()
+
+    static let profileUpload = ProtectedProfileUpload(safariRead: { store in
+        await MacScreenHelper.bundled()?.safariImportData(store)
+    })
     private(set) var safariImportHelperURL: URL?
 
     /// None while `browser.import.enabled` is off: nothing reads another browser's folders.
