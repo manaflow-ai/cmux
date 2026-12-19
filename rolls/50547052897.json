@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50547052897",
+  "recorded_at": "2026-12-19T22:31:09Z",
+  "reason": "cmux-tui 0db4b7bafb51 changes the image's cmux-tui (pinned f2db76798bb3)",
+  "dry_run": false,
+  "cmux_tui": "0db4b7bafb5158676e0f8a3ec3459f4e78db2653",
+  "fixes": [
+    {
+      "sha": "1f380f4e94dd9392e5204f948edba7ca0a69c2b0",
+      "mergedAt": "2026-12-19T21:46:33Z",
+      "subject": "build(cmux-redact): move secret_scan into cmux-redact library and invert acpmux dependency (#87107)"
+    },
+    {
+      "sha": "a70bf55b67bd655bf1a79780d464a8a30d2dc38f",
+      "mergedAt": "2026-12-19T21:41:55Z",
+      "subject": "fix(cmux-next): validate native pane layout (#87020)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T22:31:09Z",
+    "snapshot_id": "sh-c65d61d0cc3340e6adc4dcab548f8c85",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50547052897): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "20e0ded3123109666a1a87942f21776b974ec879",
+    "image": "cloud-native-auto-0db4b7ba-50547052897-1",
+    "revision": "ci-50547052897-1",
+    "at": "2026-12-19T22:31:09Z"
+  },
+  "rolled_back": false
+}
