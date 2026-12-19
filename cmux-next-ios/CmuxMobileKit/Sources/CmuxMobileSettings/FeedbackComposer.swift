@@ -311,7 +311,7 @@ struct FeedbackComposer: View {
     private var attachmentStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                // The server and UI cap this horizontal strip at 10 attachments.
+                // visible-only: the server and UI cap this horizontal strip at 10 attachments.
                 ForEach(attachments) { attachment in
                     FeedbackAttachmentChip(attachment: attachment) {
                         attachments.removeAll { $0.id == attachment.id }
