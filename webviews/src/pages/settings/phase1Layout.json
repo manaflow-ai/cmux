@@ -482,6 +482,11 @@
               "summary": "Follow macOS appearance or lock cmux to Light or Dark."
             },
             {
+              "key": "app.appIcon",
+              "title": "App icon",
+              "summary": "Follow macOS or use a light or dark Dock icon."
+            },
+            {
               "key": "appearance.theme",
               "title": "Color scheme",
               "summary": "Palette applied to windows, panels and terminals."

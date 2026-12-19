@@ -114,6 +114,58 @@
           ]
         },
         {
+          "key": "app.appIcon",
+          "note": "The Dock icon. Automatic leaves the icon to macOS, independent of the cmux interface theme.",
+          "title": {
+            "key": "settings.app.appIcon",
+            "text": "App icon"
+          },
+          "help": {
+            "key": "settings.app.appIcon.help",
+            "text": "Follow macOS or use a light or dark Dock icon."
+          },
+          "summary": {
+            "key": "settings.app.appIcon.help",
+            "text": "Follow macOS or use a light or dark Dock icon."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "automatic",
+              "title": {
+                "key": "settings.choice.appIcon.automatic",
+                "text": "Automatic"
+              }
+            },
+            {
+              "value": "light",
+              "title": {
+                "key": "settings.choice.appearanceMode.light",
+                "text": "Light"
+              }
+            },
+            {
+              "value": "dark",
+              "title": {
+                "key": "settings.choice.appearanceMode.dark",
+                "text": "Dark"
+              }
+            }
+          ],
+          "swift_enum": {
+            "name": "AppIconMode"
+          },
+          "swift_owner": "AppIconMode",
+          "default": "automatic",
+          "keywords": [
+            "dock",
+            "icon",
+            "light",
+            "dark",
+            "system"
+          ]
+        },
+        {
           "key": "appearance.theme",
           "note": "cmux's color scheme: one light and one dark scheme, stored as light:<Light>,dark:<Dark>; the resolved Interface theme (appearance.mode, System following macOS) picks the slot. A single name is placed in the slot its luminance says (cmux-config theme_sides.rs); unset is the Ghostty config's theme.",
           "title": {

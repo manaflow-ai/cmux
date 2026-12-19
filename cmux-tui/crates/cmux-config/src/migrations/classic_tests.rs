@@ -309,6 +309,7 @@ fn classic_settings_window_choices_come_over() {
     // One entry each: a single `json!` object this big passes serde_json's macro recursion limit.
     let own: Value = Value::Object(
         [
+            ("appIconMode", json!("dark")),
             ("appearanceMode", json!("light")),
             ("newWorkspacePlacement", json!("end")),
             ("workspacePresentationMode", json!("minimal")),
@@ -363,6 +364,7 @@ fn classic_settings_window_choices_come_over() {
         root = crate::value::with_value(&root, value.clone(), path);
     }
     let expected = [
+        ("app.appIcon", json!("dark")),
         ("appearance.mode", json!("light")),
         ("workspaces.newPlacement", json!("bottom")),
         ("navigation.history.scope", json!("everything")),
