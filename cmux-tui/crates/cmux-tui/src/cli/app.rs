@@ -1327,7 +1327,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 && let Some(line) = human_reply::line(method, &params, &value, global)
             {
                 print!("{line}");
-                return Ran::Done(0);
+                return Ran::Done(helper::doctor_status(method, &value, 0));
             }
             let code = super::wire::print_local_success(&value, global.output);
             // Explain grey areas of a masked capture.
@@ -1336,7 +1336,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
             {
                 println!("{note}");
             }
-            Ran::Done(code)
+            Ran::Done(helper::doctor_status(method, &value, code))
         }
         // `not_found` sans `reason`: no CLI action; with one, a missing target (error).
         Err(error)
