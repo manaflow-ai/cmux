@@ -54,7 +54,11 @@ export function settleSummary(samples: readonly unknown[]) {
 
 const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 800;
-const DEFAULT_DEVICE_SCALE = 2;
+/** GALLERY_DEVICE_SCALE sets it (1 to 3): the Mac parity reference draws at its screen's scale, 1 on a fleet Mac's virtual screen. */
+const DEFAULT_DEVICE_SCALE = (() => {
+  const value = Number(process.env.GALLERY_DEVICE_SCALE ?? "2");
+  return Number.isFinite(value) && value >= 1 && value <= 3 ? value : 2;
+})();
 const DEFAULT_CAPTURE_CONTEXT = 32;
 /** A VM pauses itself after this much network idleness (at most 300 s, coordinator rule
  * 2026-10-07); the run's own pause by exact id is the primary path. */
