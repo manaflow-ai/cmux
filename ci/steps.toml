@@ -1347,6 +1347,8 @@ inputs = [
   "scripts/ci/parallel_artifact_download.py",
   "scripts/ci/deadline_http.py",
   "tests/test_ci_parallel_artifact_transport.py",
+  ".github/workflows/nightly.yml",
+  "tests/test_nightly_grafted_variant_fetch.py",
   "scripts/ci/node_product_cache.py",
   "docs/ci/node-product-cache-maintenance.md",
   "scripts/ci/peer_product_source.py",
@@ -1370,6 +1372,7 @@ python3 tests/test_ci_r2_artifact.py
 python3 tests/test_ci_r2_canary.py
 python3 tests/test_relocate_package_framework_rpaths.py
 python3 tests/test_ci_parallel_artifact_transport.py
+python3 tests/test_nightly_grafted_variant_fetch.py
 '''
 
 [step.ci-artifact-worker]
