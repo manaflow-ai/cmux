@@ -662,12 +662,9 @@ impl SubagentTree {
                 let state = s(update, "state").unwrap_or_else(|| "completed".into());
                 let Some(mut event) = self.spawn(&id, owner) else { return vec![] };
                 event.insert("state".into(), json!(state));
-                // Why it ended, when the harness says (`paused`: a Claude workflow
-                // whose run a resume can pick up again by its `runId`).
                 if let Some(reason) = s(update, "reason") {
                     event.insert("reason".into(), json!(reason));
                 }
-                // A failed Claude agent's error, and the agent id SendMessage resumes it by.
                 for key in ["agentId", "error", "model", "effort", "lastMessage"] {
                     if let Some(v) = s(update, key) {
                         event.insert(
@@ -685,8 +682,9 @@ impl SubagentTree {
                 if let Some(tokens) = update.get("tokens").and_then(Value::as_u64) {
                     event.insert("tokens".into(), json!(tokens));
                 }
-                // An end acpmux wrote after the fact (`expiry.rs`): when it really ended and
-                // started, and that it was recovered, so a client draws it where it ended.
+                if let Some(msgs) = update.get("parentMessages").filter(|v| v.is_array()) {
+                    event.insert("parentMessages".into(), msgs.clone());
+                }
                 for key in ["endedAt", "startedAt"] {
                     if let Some(at) = update.get(key).and_then(Value::as_u64) {
                         event.insert(key.into(), json!(at));
@@ -729,6 +727,7 @@ impl SubagentTree {
                     "lastMessage",
                     "last_message",
                     "agentId",
+                    "parentMessages",
                 ] {
                     if let Some(v) = update.get(key).filter(|v| !v.is_null()) {
                         let key = if key == "reasoningEffort" {

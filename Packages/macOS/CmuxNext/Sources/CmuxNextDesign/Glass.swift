@@ -95,7 +95,7 @@ public struct Glass {
     ) -> GlassPanelView {
         let glass = GlassPanelView(style: style, cornerRadius: cornerRadius, interactive: interactive, activeLook: activeLook)
         glass.translatesAutoresizingMaskIntoConstraints = false
-        glass.tintColor = level.tint(Palette.glassTint)
+        glass.themeTintLevel = level
         glass.contentView = content
         return glass
     }

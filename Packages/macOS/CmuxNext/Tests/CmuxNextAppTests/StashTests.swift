@@ -300,7 +300,7 @@ struct StashTests {
             keepAlive = self
         }
 
-        var localDaemon: DaemonService { app.localDaemon }
+        var localDaemon: any DaemonServiceEndpoint { app.localDaemon }
         var stashImportEngine: String { app.stashImportEngine }
 
         var stashRestorePane: ResourceID? {

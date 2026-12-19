@@ -6,7 +6,8 @@ import OSLog
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "tabs")
 
 /// Where `NativeBrowserTabs` keeps what it remembers between launches: the pages shown on this
-/// iPhone, the tabs whose first placement was decided, and the Macs it has listed tabs of.
+/// iPhone, the tabs placed under the Open New Pages choice of now (and that choice), the tabs the
+/// person put somewhere themselves, and the Macs it has listed tabs of.
 ///
 /// They were three values in `UserDefaults`, each written whole and at once when one tab changed.
 /// Two of them grow with the Macs' open browser tabs, and preferences are no place for that: a
@@ -26,6 +27,10 @@ struct NativeBrowserTabsDisk: Sendable {
         /// Each placed tab with the turn it was last seen in (the lowest was not seen for longest).
         var placed: [String: UInt64] = [:]
         var seededMacs: Set<String> = []
+        /// Where the person put tabs themselves (Open on iPhone, Mirror from Mac, a page browsed here).
+        var chosen: [String: BrowserPagePlacement.Target] = [:]
+        /// The Open New Pages choice the placed tabs were placed under (nil: a build before it was kept).
+        var placedUnder: BrowserOpenDefault?
     }
 
     struct Loaded: Sendable {
@@ -43,6 +48,9 @@ struct NativeBrowserTabsDisk: Sendable {
         var placed: [(key: String, seen: UInt64)] = []
         var placedGone: [String] = []
         var macs: [String] = []
+        var chosen: [(key: String, target: BrowserPagePlacement.Target)] = []
+        var chosenGone: [String] = []
+        var placedUnder: BrowserOpenDefault?
     }
 
     enum Outcome: Sendable {
@@ -141,6 +149,13 @@ private final class Database: @unchecked Sendable {
         "CREATE TABLE IF NOT EXISTS page(key TEXT PRIMARY KEY, url TEXT, browsed INTEGER NOT NULL, by_rule INTEGER, hand_off INTEGER) WITHOUT ROWID",
         "CREATE TABLE IF NOT EXISTS placed(key TEXT PRIMARY KEY, seen INTEGER NOT NULL) WITHOUT ROWID",
         "CREATE TABLE IF NOT EXISTS mac(id TEXT PRIMARY KEY) WITHOUT ROWID",
+    ] + added
+
+    /// Tables added after version 1, made where missing: a database an earlier build wrote reads
+    /// as having none of their rows, and an earlier build reading this one never looks at them.
+    private static let added = [
+        "CREATE TABLE IF NOT EXISTS chosen(key TEXT PRIMARY KEY, target TEXT NOT NULL) WITHOUT ROWID",
+        "CREATE TABLE IF NOT EXISTS rule(name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
     ]
 
     private let url: URL
@@ -169,7 +184,14 @@ private final class Database: @unchecked Sendable {
             let macs = opened.each("SELECT id FROM mac") { row in
                 saved.seededMacs.insert(row.text(0))
             }
-            guard pages, placed, macs else { return discard(opened, version: version) ? .absent : .unreadable }
+            let added = Self.added.allSatisfy { opened.run($0) }
+            let chosen = added && opened.each("SELECT key, target FROM chosen") { row in
+                if let target = BrowserPagePlacement.Target(rawValue: row.text(1)) { saved.chosen[row.text(0)] = target }
+            }
+            let rule = added && opened.each("SELECT value FROM rule WHERE name = 'placedUnder'") { row in
+                saved.placedUnder = BrowserOpenDefault(rawValue: row.text(0))
+            }
+            guard pages, placed, macs, chosen, rule else { return discard(opened, version: version) ? .absent : .unreadable }
             file = opened
             return .rows(saved)
         }
@@ -184,6 +206,8 @@ private final class Database: @unchecked Sendable {
                     guard Self.schema.allSatisfy({ file.run($0) }) else { return false }
                     file.version = Self.formatVersion
                     guard file.version == Self.formatVersion else { return false }
+                } else if !changes.chosen.isEmpty || !changes.chosenGone.isEmpty || changes.placedUnder != nil {
+                    guard Self.added.allSatisfy({ file.run($0) }) else { return false }
                 }
                 for (key, entry) in changes.entries {
                     guard file.run("INSERT OR REPLACE INTO page(key, url, browsed, by_rule, hand_off) VALUES(?, ?, ?, ?, ?)",
@@ -201,6 +225,15 @@ private final class Database: @unchecked Sendable {
                 }
                 for id in changes.macs {
                     guard file.run("INSERT OR IGNORE INTO mac(id) VALUES(?)", [.text(id)]) else { return false }
+                }
+                for (key, target) in changes.chosen {
+                    guard file.run("INSERT OR REPLACE INTO chosen(key, target) VALUES(?, ?)", [.text(key), .text(target.rawValue)]) else { return false }
+                }
+                for key in changes.chosenGone {
+                    guard file.run("DELETE FROM chosen WHERE key = ?", [.text(key)]) else { return false }
+                }
+                if let placedUnder = changes.placedUnder {
+                    guard file.run("INSERT OR REPLACE INTO rule(name, value) VALUES('placedUnder', ?)", [.text(placedUnder.rawValue)]) else { return false }
                 }
                 return true
             }

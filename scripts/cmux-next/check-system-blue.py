@@ -30,6 +30,7 @@ blue, period", #22345); its two literals are its baseline row.
   python3 scripts/cmux-next/check-system-blue.py [--root DIR] [--baseline FILE] [--update-baseline]
 """
 import argparse
+import functools
 import math
 import os
 import re
@@ -98,31 +99,50 @@ def oklch(r, g, b):
     return math.hypot(a, bb), math.degrees(math.atan2(bb, a)) % 360
 
 
+@functools.lru_cache(maxsize=4096)
 def is_blue(r, g, b):
     chroma, hue = oklch(r, g, b)
     return chroma >= 0.08 and 220 <= hue <= 275
 
 
 def hits(path, text):
+    is_swift = path.endswith(".swift")
+    is_css = path.endswith(".css")
+    has_swift = is_swift and ("Color" in text or "Blue" in text or "blue" in text) and bool(SWIFT_API.search(text))
+    has_css = is_css and bool(CSS_SYSTEM.search(text))
+    has_hex = "#" in text and bool(HEX.search(text))
+    has_rgb = "rgb" in text and bool(RGB.search(text))
+    if not (has_swift or has_css or has_hex or has_rgb):
+        return 0
     count = 0
     for line in text.splitlines():
         if COMMENT.match(line):
             continue
-        if path.endswith(".swift"):
+        if has_swift:
             count += len(SWIFT_API.findall(line))
-        if path.endswith(".css"):
+        if has_css:
             count += len(CSS_SYSTEM.findall(line))
-        for match in HEX.finditer(line):
-            digits = match.group(1)
-            if len(digits) <= 4:
-                digits = "".join(c * 2 for c in digits)
-            if is_blue(*(int(digits[i : i + 2], 16) for i in (0, 2, 4))):
-                count += 1
-        for match in RGB.finditer(line):
-            channels = [int(value) for value in match.groups()]
-            if max(channels) <= 255 and is_blue(*channels):
-                count += 1
+        if has_hex and "#" in line:
+            for match in HEX.finditer(line):
+                digits = match.group(1)
+                if len(digits) <= 4:
+                    digits = "".join(c * 2 for c in digits)
+                if is_blue(*(int(digits[i : i + 2], 16) for i in (0, 2, 4))):
+                    count += 1
+        if has_rgb and "rgb" in line:
+            for match in RGB.finditer(line):
+                channels = [int(value) for value in match.groups()]
+                if max(channels) <= 255 and is_blue(*channels):
+                    count += 1
     return count
+
+
+_SKIP_DIR_NAMES = frozenset(("node_modules", "generated", ".build", "Tests"))
+_CSS_BYTES = (b"Color", b"Highlight", b"LinkText", b"SelectedItem", b"-webkit-focus-ring-color", b"-apple-system-")
+_SWIFT_API_BYTES = re.compile(SWIFT_API.pattern.encode("ascii"))
+_CSS_SYSTEM_BYTES = re.compile(CSS_SYSTEM.pattern.encode("ascii"))
+_HEX_BYTES = re.compile(HEX.pattern.encode("ascii"))
+_RGB_BYTES = re.compile(RGB.pattern.encode("ascii"))
 
 
 def scan(root):
@@ -130,16 +150,38 @@ def scan(root):
     for tree in TREES:
         base = os.path.join(root, tree)
         for directory, dirs, files in os.walk(base):
-            dirs[:] = [d for d in dirs if d not in ("node_modules", "generated", ".build", "Tests")]
+            rel_dir = os.path.relpath(directory, root)
+            prefix = "" if rel_dir == "." else rel_dir + "/"
+            dirs[:] = [
+                d for d in dirs
+                if d not in _SKIP_DIR_NAMES and not (prefix + d + "/").startswith(SKIP)
+            ]
             for name in files:
                 if not name.endswith(EXTENSIONS) or ".gallery." in name or ".test." in name:
                     continue
-                full = os.path.join(directory, name)
-                rel = os.path.relpath(full, root)
+                rel = prefix + name
                 if rel.startswith(SKIP):
                     continue
-                with open(full, encoding="utf-8", errors="replace") as handle:
-                    count = hits(rel, handle.read())
+                full = os.path.join(directory, name)
+                with open(full, "rb") as handle:
+                    raw = handle.read()
+                may_match = (
+                    (b"#" in raw and bool(_HEX_BYTES.search(raw)))
+                    or (b"rgb" in raw and bool(_RGB_BYTES.search(raw)))
+                    or (
+                        name.endswith(".swift")
+                        and (b"Color" in raw or b"Blue" in raw or b"blue" in raw)
+                        and bool(_SWIFT_API_BYTES.search(raw))
+                    )
+                    or (
+                        name.endswith(".css")
+                        and any(tok in raw for tok in _CSS_BYTES)
+                        and bool(_CSS_SYSTEM_BYTES.search(raw))
+                    )
+                )
+                if not may_match:
+                    continue
+                count = hits(rel, raw.decode("utf-8", errors="replace"))
                 if count:
                     counts[rel] = count
     return counts

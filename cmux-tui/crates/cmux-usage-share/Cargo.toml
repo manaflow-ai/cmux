@@ -9,7 +9,8 @@ description = "Opt-in team usage sharing for acpmux: one record per agent turn (
 
 [dependencies]
 chrono.workspace = true
-cmux-config.workspace = true
+# Only `config_path`, `jsonc`, and `value`: skip plist, notify, chrono-tz, regex, schema.
+cmux-config = { path = "../cmux-config", default-features = false }
 getrandom.workspace = true
 hex.workspace = true
 serde = { workspace = true, features = ["derive"] }

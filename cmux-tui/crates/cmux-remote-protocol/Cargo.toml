@@ -10,13 +10,21 @@ description = "Provider-neutral wire and workspace protocol for cmux remote sess
 [lints]
 workspace = true
 
+[features]
+default = ["schema"]
+# JSON Schema derivation (`schemars::JsonSchema`) and the Workspace API schema
+# manifest (`api`). Wire-only callers (such as the Cloudflare Durable Object
+# WASM relay) disable this to skip `schemars`, `schemars_derive`, `ref-cast`,
+# `ref-cast-impl`, `dyn-clone`, and 59+ `JsonSchema` macro expansions.
+schema = ["dep:schemars"]
+
 [dependencies]
 base64.workspace = true
 # A path dep, not `workspace = true`: relays/cloudflare-do builds this crate under its own workspace.
 cmux-braid-class = { path = "../cmux-braid-class" }
 serde.workspace = true
 serde_json.workspace = true
-schemars = { version = "1.2", features = ["uuid1"] }
+schemars = { version = "1.2", features = ["uuid1"], optional = true }
 # Wire types only parse and serialize UUIDs. Random UUID generation belongs in
 # native clients so this crate remains usable by the Cloudflare Worker target.
 uuid = { version = "1", default-features = false, features = ["serde"] }

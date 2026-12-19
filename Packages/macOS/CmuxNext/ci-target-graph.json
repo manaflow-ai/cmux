@@ -15,6 +15,7 @@
     "CmuxLiveCode": "Packages/Shared/CmuxLiveCode",
     "CmuxMessagesLab": "Packages/Shared/CmuxMessagesLab",
     "CmuxPagePushBound": "Packages/Shared/CmuxPagePushBound",
+    "CmuxRemoteLayerKit": "Packages/Shared/CmuxRemoteLayerKit",
     "CmuxScreenKit": "Packages/Shared/CmuxScreenKit",
     "CmuxSentryTelemetry": "Packages/Shared/CmuxSentryTelemetry",
     "CmuxTheme": "Packages/Shared/CmuxTheme",
@@ -414,6 +415,7 @@
         "CmuxNextRemote",
         "CmuxNextRemoteBrowser",
         "CmuxNextRemoteFetch",
+        "CmuxNextRemoteLayerPane",
         "CmuxNextRemoteLocalhost",
         "CmuxNextRemoteLocalhostService",
         "CmuxNextRemoteView",
@@ -1794,7 +1796,6 @@
       "targets": [
         "CCmuxAppFFI",
         "CmuxNextActions",
-        "CmuxNextBridge",
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextSettings",
@@ -2148,7 +2149,6 @@
         "CCmuxAppFFI",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDaemonService",
         "CmuxNextSettings"
       ],
       "packages": []
@@ -2241,6 +2241,41 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLayer",
       "targets": [],
       "packages": []
+    },
+    "CmuxNextRemoteLayerPane": {
+      "kind": "regular",
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLayerPane",
+      "targets": [
+        "CmuxNextCompat",
+        "CmuxNextControl",
+        "CmuxNextDaemon",
+        "CmuxNextDesign",
+        "CmuxNextDevices",
+        "CmuxNextRemoteLayer",
+        "CmuxNextScreenshots",
+        "CmuxNextSettings",
+        "CmuxNextTabs",
+        "CmuxNextWakeups"
+      ],
+      "packages": [
+        "CmuxRemoteLayerKit",
+        "CmuxTheme"
+      ]
+    },
+    "CmuxNextRemoteLayerPaneTests": {
+      "kind": "test",
+      "path": "Packages/macOS/CmuxNext/Tests/CmuxNextRemoteLayerPaneTests",
+      "targets": [
+        "CmuxNextCompat",
+        "CmuxNextControl",
+        "CmuxNextRemoteLayerPane",
+        "CmuxNextSettings",
+        "CmuxNextWakeupsTestSupport"
+      ],
+      "packages": [
+        "CmuxRemoteLayerKit"
+      ],
+      "reads": []
     },
     "CmuxNextRemoteLocalhost": {
       "kind": "regular",
@@ -2523,8 +2558,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextStash",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextDaemon",
-        "CmuxNextDaemonService"
+        "CmuxNextDaemon"
       ],
       "packages": []
     },

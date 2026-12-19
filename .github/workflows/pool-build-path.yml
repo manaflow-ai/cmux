@@ -101,6 +101,8 @@ on:
       - "cmux-tui/crates/cmux-url-input/**"
       - "cmux-tui/crates/cmux-vnc/**"
       - "cmux-tui/crates/cmux-wallpaper/**"
+      - "cmux-tui/crates/cmux-wallpaper-manifest/**"
+      - "cmux-tui/crates/cmux-wallpaper-signature/**"
       - "cmux-tui/crates/cmux-window-rules/**"
       - "cmux-tui/rust-toolchain.toml"
       - ".cargo/config.toml"

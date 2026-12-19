@@ -1,5 +1,6 @@
 import CmuxMobileAgentChat
 import CmuxMobileModel
+import CmuxMobileTerminal
 import CmuxMobileTransport
 import Foundation
 import OSLog
@@ -38,6 +39,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// Every whole catalog this Mac answered (``agentCatalog(on:)``: New Task, a chat's agent picker,
     /// a new chat's picker): the coordinator keeps the last one, so a new chat's picker shows it at once.
     var catalogRead: (@MainActor (_ macID: String, _ catalog: AgentCatalog) -> Void)?
+    /// Every catalog the Mac answers, models or not: its New Agent Chat trio (`NewChatTrios`).
+    var trioRead: (@MainActor (_ macID: String, _ catalog: AgentCatalog) -> Void)?
     /// Each Mac's newest catalog this connection read (``agentCatalog(on:models:)``), which carries what
     /// its New Tab picked last (acpmux `lastPicks`): New Agent Chat's plain tap opens in its last started
     /// folder (``options(on:)``) and a start fills what nobody picked from it (``macsLastCatalog(_:)``).
@@ -552,6 +555,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         let catalog = AgentCatalog(harnesses: harnesses, models: models)
         lastCatalogs[macID] = catalog
         if models != nil { catalogRead?(macID, catalog) }
+        // Every answer carries the New Agent Chat trio, with or without models.
+        trioRead?(macID, catalog)
         return catalog
     }
 
@@ -1177,9 +1182,28 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// A link tapped in a terminal (the Mac's Cmd-click, `TerminalHostDelegate.openWeb`):
     /// `new-browser-tab {url, pane}` in the terminal's own pane, so the page opens beside it in
     /// the same workspace. Any scheme: the Mac decides (T45).
+    /// A `~/…` path an agent printed (`TerminalSelectionLink.homeURL`) opens under the Mac's home
+    /// folder (``macFileURL(_:known:)``).
     public func openLink(_ url: URL, besides tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab {
-        try await newBrowserTab(url, besides: tab, in: workspace)
+        let directories = sync.tree?.directories ?? [:]
+        guard let resolved = Self.macFileURL(url, terminalFolder: directories[tab.id], known: Set(directories.values)) else {
+            throw WorkspaceCreationError(Self.unknownHome, isForPerson: true)
+        }
+        return try await newBrowserTab(resolved, besides: tab, in: workspace)
     }
+
+    /// `url` as the Mac opens it: a `~/…` path under the home folder of the terminal that
+    /// printed it (its working folder, `terminalFolder`, when that is under a home folder), else
+    /// the home most of the Mac's workspace folders sit in (``macFolder(_:known:)``); any other
+    /// link as it is. Nil for a `~/…` path when no folder says where the home is.
+    nonisolated static func macFileURL(_ url: URL, terminalFolder: String? = nil, known: Set<String>) -> URL? {
+        guard let path = TerminalSelectionLink.homePath(url) else { return url }
+        let own = terminalFolder.flatMap { macHome(of: $0) }.map { Set([$0]) }
+        return macFolder(path, known: own ?? known).map { URL(fileURLWithPath: $0) }
+    }
+
+    /// A `~/…` path the phone can't place on the Mac (no workspace folder of the Mac's names its home).
+    nonisolated static let unknownHome = "cmux couldn't tell which folder on the Mac ~ stands for."
 
     /// `new-browser-tab {url, pane}` in `tab`'s pane, returned once the Mac lists the new tab.
     private func newBrowserTab(_ url: URL, besides tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab {
