@@ -2977,17 +2977,6 @@ jobs:
               --name "$name" --inputs "$key" --run-id "$GITHUB_RUN_ID" || cp "$history" "$history.shared"
           python3 "$runner/webviews_test_history.py" known "$history.shared" --inputs "$key" --names "$HEAD_RESULTS" \
             --out "$RUNNER_TEMP/base-known.json" > "$RUNNER_TEMP/base-replay-files"
-          # The merge parent's verdict (webviews-base-verdict.yml, once per feat-cmux-next commit, in parallel shards): its
-          # results join react-apps-base-early's in the same directory. A verdict run still going is waited on up to
-          # 600 s; none, or one unread, only leaves its files to replay.
-          mkdir -p "$RUNNER_TEMP/base-early"
-          timeout 660 python3 "$runner/webviews_test_history.py" fetch-verdict "$RUNNER_TEMP/base-early" --repo "$GITHUB_REPOSITORY" \
-            --sha "$(git rev-parse HEAD)" --wait 600 || echo "the base verdict is unread: its files replay"
-          # The files react-apps-base-early or the verdict already ran on this merge parent take their results
-          # (early-known leaves both files as they were on any failure, so they replay).
-          python3 "$runner/webviews_test_history.py" early-known "$RUNNER_TEMP/base-early" --sha "$(git rev-parse HEAD)" \
-            --replay "$RUNNER_TEMP/base-replay-files" --known "$RUNNER_TEMP/base-known.json" ||
-            echo "the early base results are unread: their files replay"
           # A file whose head reds are all flaky on the base only warns, whatever its replay says (guards_new_reds.py
           # --flaky), so it is not replayed; the compare step below adds to this list, never drops from it.
           flaky="$RUNNER_TEMP/flaky-on-base"
@@ -2996,6 +2985,21 @@ jobs:
             --log-dir "$RUNNER_TEMP/head-results/raw-logs" >> "$flaky" || :
           python3 "$runner/webviews_test_history.py" flaky-only "$flaky" --replay "$RUNNER_TEMP/base-replay-files" \
             --names "$HEAD_RESULTS" || echo "the flaky list is unread: its files replay"
+          # Only unresolved files can use a pending verdict. On #86648 the
+          # sole remaining file was flaky and this wait cost the full 600 s.
+          if [ -s "$RUNNER_TEMP/base-replay-files" ]; then
+            # The merge parent's verdict (webviews-base-verdict.yml, once per feat-cmux-next commit, in parallel shards): its
+            # results join react-apps-base-early's in the same directory. A verdict run still going is waited on up to
+            # 600 s; none, or one unread, only leaves its files to replay.
+            mkdir -p "$RUNNER_TEMP/base-early"
+            timeout 660 python3 "$runner/webviews_test_history.py" fetch-verdict "$RUNNER_TEMP/base-early" --repo "$GITHUB_REPOSITORY" \
+              --sha "$(git rev-parse HEAD)" --wait 600 || echo "the base verdict is unread: its files replay"
+          fi
+          # The files react-apps-base-early or the verdict already ran on this merge parent take their results
+          # (early-known leaves both files as they were on any failure, so they replay).
+          python3 "$runner/webviews_test_history.py" early-known "$RUNNER_TEMP/base-early" --sha "$(git rev-parse HEAD)" \
+            --replay "$RUNNER_TEMP/base-replay-files" --known "$RUNNER_TEMP/base-known.json" ||
+            echo "the early base results are unread: their files replay"
           count="$(grep -c . "$RUNNER_TEMP/base-replay-files" || true)"
           echo "the base's push history and early run answer for $(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$RUNNER_TEMP/base-known.json") red tests at inputs $key; $count files still replay"
           echo "replay=$count" >> "${GITHUB_OUTPUT:-/dev/null}"
