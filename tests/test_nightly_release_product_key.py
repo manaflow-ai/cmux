@@ -178,6 +178,14 @@ class Namespaces(unittest.TestCase):
         result = self.lookup(record_setup(7, reuse.NIGHTLY_NEXT), reuse.NIGHTLY_NEXT)
         self.assertEqual(result["hit"], "true", result)
 
+    def test_a_record_from_the_called_build_job_is_a_hit(self):
+        # nightly.yml calls build-nightly-app from nightly-build-app.yml, so the jobs API names it
+        # "build-nightly-app / build-nightly-app" (cmux#82665); runs from before the split keep the plain name.
+        for name in ("build-nightly-app", "build-nightly-app / build-nightly-app"):
+            with self.subTest(name=name):
+                api = record_setup(7, reuse.NIGHTLY_NEXT, jobs=[{**JOB, "name": name}])
+                self.assertEqual(self.lookup(api, reuse.NIGHTLY_NEXT)["hit"], "true")
+
     def test_a_dev_record_is_never_taken_as_a_nightly_product(self):
         result = self.lookup(record_setup(7, reuse.DEV), reuse.NIGHTLY_NEXT)
         self.assertEqual(result["hit"], "false")

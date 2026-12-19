@@ -102,7 +102,9 @@ NIGHTLY_NEXT = Lane(
     workflow_path=".github/workflows/nightly.yml",
     branch="nightly-next",
     events=("push",),
-    producer_jobs=("build-nightly-app",),
+    # nightly.yml calls build-nightly-app from nightly-build-app.yml, so the jobs API names it
+    # "build-nightly-app / build-nightly-app"; runs from before that split name it "build-nightly-app".
+    producer_jobs=("build-nightly-app", "build-nightly-app / build-nightly-app"),
     fresh_builder=True,
 )
 
