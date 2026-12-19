@@ -1235,6 +1235,20 @@ impl State {
         if let Some(key) = self.spec.launch_key(self.launch_key_index) {
             redact_launch_key(&mut entry, key);
         }
+        // The hub tracks live tools by string ID. Retain untrackable
+        // starts as uncertainty even when the envelope was valid ACP.
+        if let Entry::In { msg } = &entry
+            && msg.get("method").and_then(Value::as_str) == Some(crate::rpc::method::SESSION_UPDATE)
+            && let Some(update) = msg.pointer("/params/update")
+            && matches!(
+                update.get("sessionUpdate").and_then(Value::as_str),
+                Some("tool_call" | "tool_call_update")
+            )
+            && !matches!(update.get("status").and_then(Value::as_str), Some("completed" | "failed"))
+            && update.get("toolCallId").and_then(Value::as_str).is_none_or(str::is_empty)
+        {
+            self.uncertain_output = true;
+        }
         self.orphan.note_entry(&entry, self.translator.is_none());
         let h = self.next_h + 1;
         // One serialization per entry: the bytes are sent and kept (perf100: the entry was

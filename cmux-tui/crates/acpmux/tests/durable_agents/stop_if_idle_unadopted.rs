@@ -351,15 +351,35 @@ async fn a_text_interrupt_after_a_filtered_plan_requires_a_fresh_turn() {
     let mut daemon = Daemon::new("it-plan-gap", "approve-all");
     let session = new_session(&daemon).await;
     let gate = daemon.home.join("plan-yield");
+    let plan = gate.with_extension("plan");
+    make_fifo(&plan);
     make_fifo(&gate);
     let prompt = |text: &str| json!({"sessionId":session, "prompt":[{"type":"text","text":text}]});
     let mut first = daemon.rpc().await;
     first.send("session/prompt", prompt(&format!("plan-gate: {}", gate.display()))).await;
     daemon.wait_event(&session, "before the omitted plan", |e| chunk(e, "before-gate"));
-    // Let the host dispose of the unlogged plan before adoption.
-    tokio::time::sleep(Duration::from_millis(200)).await;
     daemon.sigterm();
     drop(first);
+    // Reproduce an omitted, acknowledged entry explicitly. The old
+    // daemon is gone before we take the link. Never race its reader.
+    let record = serde_json::from_value(daemon.host_record(&session)).unwrap();
+    use acpmux::agent_host::{Entry, link};
+    let link::Connect::Ready(controller, _) = link::connect(record, 0).await.unwrap() else {
+        panic!("the fixture needs a compatible host");
+    };
+    std::fs::write(&plan, b"issue plan").unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut entries = controller.entries.lock().await;
+        loop {
+            let (h, entry) = entries.recv().await.expect("host connected");
+            if matches!(entry, Entry::In { msg } if msg.pointer("/params/update/sessionUpdate").and_then(Value::as_str)==Some("plan")) {
+                controller.ack(h).await.unwrap();
+                break;
+            }
+        }
+    }).await.expect("plan received and acknowledged");
+    controller.detach().await.unwrap();
+    drop(controller);
     daemon.start();
     let mut client = daemon.rpc().await;
     daemon.wait_event(&session, "host adopted", |e| e["kind"] == "host_adopted");
@@ -388,4 +408,40 @@ async fn a_text_interrupt_after_a_filtered_plan_requires_a_fresh_turn() {
         e["kind"] == "turn_result" && e.to_string().contains("cancelled")
     });
     client.call("_acpmux/kill", json!({"sessionId":session})).await;
+}
+
+/// An ACP agent can start a shell before publishing a tool call.
+#[tokio::test]
+async fn a_text_interrupt_protects_an_unreported_subprocess() {
+    let daemon = Daemon::new("it-child-yield", "approve-all");
+    let session = new_session(&daemon).await;
+    let out = daemon.home.join("probe");
+    let gate = out.with_extension("gate");
+    make_fifo(&gate);
+    let mut first = daemon.rpc().await;
+    let text = format!("class-wait: {}", out.display());
+    first
+        .send("session/prompt", json!({"sessionId":session,"prompt":[{"type":"text","text":text}]}))
+        .await;
+    let start = std::time::Instant::now();
+    while !out.exists() {
+        assert!(start.elapsed() < Duration::from_secs(10), "missing child");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let child: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
+    std::fs::write(&gate, b"chunk").unwrap();
+    daemon.wait_event(&session, "text with a child", |e| chunk(e, "done"));
+    let mut client = daemon.rpc().await;
+    let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+    assert!(alive(child["sleeper"].as_i64().unwrap()));
+    let reply = client
+        .reply(
+            "session/cancel",
+            json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}}),
+        )
+        .await;
+    std::fs::write(&gate, b"finish").unwrap();
+    daemon.wait_event(&session, "agent finished", |e| e["kind"] == "turn_result");
+    client.call("_acpmux/kill", json!({"sessionId":session})).await;
+    assert_eq!(reply["error"]["code"], -32030, "crossed an unreported subprocess: {reply}");
 }

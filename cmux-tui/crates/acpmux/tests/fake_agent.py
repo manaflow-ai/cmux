@@ -1448,7 +1448,9 @@ def handle_prompt(rid, params):
             text = text[len("plan-"):]
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "before-gate"}})
         if skip_plan:
-            # Acknowledged by the host, intentionally omitted from the journal.
+            # Only the fixture controller, after shutdown, receives this plan.
+            with open(text[5:].split("<", 1)[0].strip() + ".plan") as plan:
+                plan.read()
             update(sid, {"sessionUpdate": "plan", "entries": []})
         # The path ends where a hidden context block (`<cmux-rules-context>`) starts.
         with open(text[5:].split("<", 1)[0].strip()) as gate:

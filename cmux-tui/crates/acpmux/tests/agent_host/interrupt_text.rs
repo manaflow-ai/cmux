@@ -203,6 +203,8 @@ for s in sys.stdin:
                 sys.stdout.buffer.write(b'x'*(1<<20))
             sys.stdout.buffer.write(b'"}}}\n')
             sys.stdout.buffer.flush()
+        elif sys.argv[1]=="invalid-id":
+            print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-dropped","update":{"sessionUpdate":"tool_call","status":"in_progress","toolCallId":1729}}}),flush=True)
         else:
             print('{"jsonrpc":"2.0","method":"session/update","params":broken}',flush=True)
     print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-dropped","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ready"}}}}),flush=True)
@@ -215,7 +217,11 @@ for s in sys.stdin:
     let prompt = json!({"sessionId":"s-dropped","prompt":[{"type":"text","text":"hi"}]});
     request(&link, 1, "session/prompt", prompt.clone()).await;
     let entries = read_until(&link, &mut h, |e| chunk_text(e).as_deref() == Some("ready")).await;
-    assert!(entries.iter().any(|(_, e)| matches!(e, Entry::Err { .. })));
+    if case == "invalid-id" {
+        assert!(entries.iter().any(|(_,e)| matches!(e,Entry::In{msg} if msg.pointer("/params/update/toolCallId")==Some(&json!(1729)))));
+    } else {
+        assert!(entries.iter().any(|(_, e)| matches!(e, Entry::Err { .. })));
+    }
     let (link, lock) = if case == "replacement" {
         // The new host has the same stdout, without a copy of the prior
         // diagnostics or cancellations. Inherited work stays protected.
@@ -238,9 +244,14 @@ for s in sys.stdin:
     } else {
         (link, lock)
     };
-    if case == "steered" {
+    if matches!(case, "steered" | "carried") {
         let mut steer = prompt.clone();
-        steer["_meta"] = json!({"steer":true});
+        if case == "carried" {
+            steer["prompt"] = json!([]);
+            steer["_meta"] = json!({"carried":true});
+        } else {
+            steer["_meta"] = json!({"steer":true});
+        }
         request(&link, 2, "session/prompt", steer).await;
         read_until(&link, &mut h, |e| chunk_text(e).as_deref() == Some("ready")).await;
     }
@@ -277,4 +288,14 @@ async fn a_text_interrupt_after_a_steer_still_protects_a_dropped_tool() {
 #[tokio::test]
 async fn a_text_interrupt_after_host_replacement_protects_the_inherited_turn() {
     dropped_tool_blocks_interrupt("replacement").await;
+}
+
+#[tokio::test]
+async fn a_text_interrupt_after_a_carry_protects_a_dropped_tool() {
+    dropped_tool_blocks_interrupt("carried").await;
+}
+
+#[tokio::test]
+async fn a_text_interrupt_refuses_an_untrackable_tool_start() {
+    dropped_tool_blocks_interrupt("invalid-id").await;
 }

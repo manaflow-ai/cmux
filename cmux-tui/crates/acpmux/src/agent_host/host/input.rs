@@ -157,12 +157,14 @@ impl State {
         {
             self.max_out_id = self.max_out_id.max(n);
         }
-        // Keep the same boundary as the agent's pending prompt. A
-        // session/prompt steer is another message to the live step.
-        if let Message::Request { method, params, .. } = &message
+        // Only a fresh prompt starts a new step. A steer adds input to
+        // the same step. Claude's carried prompt merely adopts work that
+        // could have emitted a tool before the controller reconnected.
+        if let Message::Request { method, params: Some(params), .. } = &message
             && method == crate::rpc::method::SESSION_PROMPT
-            && params.as_ref().and_then(|p| p.pointer("/_meta/steer")).and_then(Value::as_bool)
-                != Some(true)
+            && params.get("prompt").and_then(Value::as_array).is_some_and(|v| !v.is_empty())
+            && params.pointer("/_meta/steer").and_then(Value::as_bool) != Some(true)
+            && params.pointer("/_meta/carried").and_then(Value::as_bool) != Some(true)
         {
             self.uncertain_output = false;
         }
