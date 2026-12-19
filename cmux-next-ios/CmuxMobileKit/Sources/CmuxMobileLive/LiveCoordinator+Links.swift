@@ -24,6 +24,10 @@ extension LiveCoordinator {
 
     /// Connects a new Mac session to the coordinator.
     func wire(_ session: MacSession) {
+        session.onSurfacesChanged = { [weak self, weak session] in
+            guard let self, let session, self.sessions[session.macID] === session else { return }
+            self.noteTerminalSurfacesChanged()
+        }
         session.link.onSignal = { [weak self, weak session] signal in
             guard let self, let session, !session.macID.isEmpty else { return }
             switch signal {
