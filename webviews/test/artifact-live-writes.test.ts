@@ -88,6 +88,21 @@ test("rows replaced on reconnect that end before the shown write never move the 
   expect(live.read([...replay, row(write("w3", "Shipped", { endedAt: 30 }))]).artifact.code).toBe(doc("Shipped"));
 });
 
+test("identical rewrites advance the replay cutoff without changing the visible revision", () => {
+  const first = write("same-first", "Original", { endedAt: 10 });
+  const live = new WrittenArtifactLive(opened(first), [row(first)]);
+  const before = live.read([row(first)]).artifact;
+  const middle = write("same-middle", "Intermediate", { endedAt: 20 });
+  const repeated = write("same-repeated", "Original", { endedAt: 30 });
+  const after = live.read([row(first), row(middle), row(repeated)]).artifact;
+  expect(after).toBe(before);
+  // A reconnect can return an older same-body write before an intermediate version.
+  expect(live.read([row(first)]).artifact).toBe(before);
+  expect(live.read([row(middle)]).artifact).toBe(before);
+  const newer = write("same-newer", "Newest", { endedAt: 40 });
+  expect(live.read([row(newer)]).artifact.code).toBe(doc("Newest"));
+});
+
 test("concurrent writes: the last completed write wins, not the last row", () => {
   // The first call started first but ended last, so its contents are the file's.
   const slow = write("slow", "Slow, ended last", { startedAt: 1, endedAt: 40 });
