@@ -64,7 +64,9 @@ impl Provider {
         model: &str,
         purpose: super::Purpose,
     ) -> Result<Option<Self>, super::ModelError> {
-        if owner.model().as_deref() != Some(model) {
+        // The review has its own live selection guard. A summary
+        // fallback cannot override the independently selected model.
+        if matches!(purpose, super::Purpose::Summary) && owner.model().as_deref() != Some(model) {
             return Ok(None);
         }
         let harness = &owner.spec.harness;

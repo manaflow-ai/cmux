@@ -870,3 +870,31 @@ fn pi_review_checks_the_pinned_hosts_live_pick_again_just_before_sending() {
             .any(|row| row["node"] == "memory_review" && row["prompts"] == 0)
     );
 }
+
+#[test]
+fn pi_review_on_another_model_keeps_the_summary_session_warm() {
+    use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+    use crate::compactor::{Warm, slot_preset};
+    let dir = tempfile::tempdir().unwrap();
+    let (owner, http) = server_for(dir.path(), "pi", MODEL, vec![]);
+    // Another Family::Other summarizer can have the same slot range.
+    // The mock rejects any request to end its warm session.
+    owner.slots.put_warm(Warm {
+        id: "warm-summary".into(),
+        slot: 0,
+        cwd: dir.path().join("shared"),
+        preset: slot_preset(&owner.spec.preset, owner.spec.slot_offset),
+        key: 23,
+        system: None,
+    });
+    let ask = JudgeAsk {
+        harness: Some("pi".into()),
+        model: Some("direct:morph-ultra/morph-dsv41flash-1214".into()),
+        effort: None,
+        prompt: "review".into(),
+    };
+    let result = owner.pi_memory_review(&ask, JudgePurpose::MemoryReview, Some(&|| false));
+    assert_eq!(owner.slots.take_warm(23).unwrap().id, "warm-summary");
+    assert!(result.unwrap().unwrap_err().contains("route changed"));
+    assert!(http.join().unwrap().is_empty());
+}

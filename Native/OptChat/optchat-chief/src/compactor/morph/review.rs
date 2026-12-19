@@ -30,25 +30,21 @@ impl AcpmuxCompactor {
         // A pinned harness may be using a different model for summaries.
         // Construct only the text client and share its quota, never its
         // credentials, cached sessions, or agent fallback.
+        // A temporary compactor would own the shared warm sessions
+        // and drain them when dropped. A text client owns no sessions.
         let other;
-        let owner = if self.morph.as_ref().is_some_and(|route| route.model == name) {
-            self
+        let http = if let Some(http) = self.morph.as_ref().filter(|route| route.model == name) {
+            http
         } else {
-            let mut spec = self.spec.clone();
-            spec.model = Some(name.into());
-            spec.effort = None;
-            spec.fast = false;
-            other = Self::new(self.port.clone(), spec, self.slots.clone())
-                .with_trace(self.trace.clone())
-                .with_text_provider();
-            &other
+            other = Morph::for_model(self, name, Box::new(Provider::load));
+            let Some(http) = other.as_ref() else {
+                return Some(Err(
+                    "The selected Pi memory review model is unavailable.".to_owned()
+                ));
+            };
+            http
         };
-        let Some(http) = owner.morph.as_ref().filter(|http| http.model == name) else {
-            return Some(Err(
-                "The selected Pi memory review model is unavailable.".to_owned()
-            ));
-        };
-        Some(http.review(owner, &ask.prompt, current))
+        Some(http.review(self, &ask.prompt, current))
     }
 }
 

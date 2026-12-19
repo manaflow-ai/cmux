@@ -143,7 +143,10 @@ impl Morph {
         {
             return None;
         }
-        let model = spec.model.as_deref()?;
+        Self::for_model(owner, spec.model.as_deref()?, Box::new(load))
+    }
+
+    fn for_model(owner: &AcpmuxCompactor, model: &str, resolve: Box<Resolve>) -> Option<Self> {
         let id = model
             .strip_prefix("direct:")
             .unwrap_or(model)
@@ -154,10 +157,10 @@ impl Morph {
             .for_model(id, owner.slots.lock().max_active)?;
         Some(Self {
             model: model.to_owned(),
-            resolve: Box::new(load),
+            resolve,
             agent: ureq::AgentBuilder::new()
                 .redirects(0)
-                .timeout(spec.timeout)
+                .timeout(owner.spec.timeout)
                 .build(),
             budget,
             generation: AtomicU64::new(0),
