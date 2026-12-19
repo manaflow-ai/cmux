@@ -600,11 +600,23 @@
 .acpmux-minimap__rail[data-rest-tick="squeeze"] .acpmux-minimap__gap {
   background-size: calc(min(26px, 100%) * 0.2308) var(--acpmux-minimap-pitch);
 }
+/* Undrawn count-only history (ThreadMinimap `Spacer` pending): no tick of its own, so no resting tick
+   painted in its place either (Leo, 2026-12-13: "maybe we should justnot have the scrol rail skeleton
+   placeholder drawn"). */
+.acpmux-minimap__gap--pending,
+.acpmux-minimap__rail[data-rest-tick="squeeze"] .acpmux-minimap__gap--pending {
+  background: none;
+}
 /* A tick's list item (its place among every prompt for assistive tech): a plain block around its
    tick, so it takes the tick's pitch and the list's rows stay where they were. */
 .acpmux-minimap__entry {
   flex: none;
   display: block;
+}
+/* Count-only history reserves its row without drawing a skeleton tick. The named prompt paints one
+   tick when the page arrives, avoiding a doubled rail during loading-to-loaded reconciliation. */
+.acpmux-minimap__entry--pending {
+  height: var(--acpmux-minimap-pitch);
 }
 /* On the right edge (railSide.ts: Settings > Agent Chat > Prompt Rail Side, or the rail's right-click
    menu) the rail is the left one mirrored (design/session-rail.md): its narrow-pane hover strip sits at

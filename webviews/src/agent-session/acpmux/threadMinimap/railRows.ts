@@ -83,6 +83,11 @@ export function pendingTurn(sessionId: string, at: number): MinimapTurn {
   };
 }
 
+/// Count-only rows reserve geometry while history is loading and have no visual tick of their own.
+export function isPendingRailRow(row: MinimapTick): boolean {
+  return "pending" in row && row.pending === true;
+}
+
 /// Indexed prompts the rail has named, by index, per index and chat: a drawn row keeps its turn from render to
 /// render (the tick's memo and its spoken label read it by identity). At most NAMED_KEPT a chat, about a few
 /// screens of a tall rail; past that the cache starts over.
