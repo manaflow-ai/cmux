@@ -382,8 +382,13 @@ public actor AgentSessionAttachClient {
             if claudeAuth == .own { params["claude_machine_login"] = true }
             if claudeAuth == .team { params["claude_team_route"] = true }
         }
-        // The person's start mode, which the daemon reads only on their own Cloud VM (`agent-session-start-permission-mode-v1`).
-        if callerOwnsVM, servesPermissionMode, let mode = startPermissionMode(permissionMode) { params["permission_mode"] = mode }
+        // The person's start mode is safe on their own Cloud VM or on a verified keyed SSH
+        // start (`agent-session-start-permission-mode-v1`). Unkeyed SSH starts retain the
+        // daemon's asking policy.
+        let keyedStart = personKey != nil && servesKeyedReason
+        if (callerOwnsVM || keyedStart), servesPermissionMode, let mode = startPermissionMode(permissionMode) {
+            params["permission_mode"] = mode
+        }
         // The mode pick goes only with the owner word: the daemon applies it on the caller's own
         // Cloud VM and nowhere else.
         if callerOwnsVM, servesVMKind, servesStartMode, let startMode, !startMode.isEmpty { params["mode"] = startMode }

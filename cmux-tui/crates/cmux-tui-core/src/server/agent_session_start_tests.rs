@@ -6,16 +6,20 @@ use super::*;
 /// from before the param keep `ask`; the person's phone never gets a forced `ask`.
 #[test]
 fn an_owner_cloud_start_takes_the_persons_permission_mode() {
-    assert_eq!(start_policy(true, false, Some("fullAccess")), None);
-    assert_eq!(start_policy(true, false, Some("standard")), None);
-    assert_eq!(start_policy(true, false, Some("ask")), Some("ask"));
-    assert_eq!(start_policy(true, false, None), Some("ask"));
+    assert_eq!(start_policy(true, false, Some("fullAccess"), false), None);
+    assert_eq!(start_policy(true, false, Some("standard"), false), None);
+    assert_eq!(start_policy(true, false, Some("ask"), false), Some("ask"));
+    assert_eq!(start_policy(true, false, None, false), Some("ask"));
     // The person's phone starts as the person's app does: their default on their own VM, else
     // acpmux's start level (no forced `ask`).
-    assert_eq!(start_policy(true, true, Some("fullAccess")), None);
-    assert_eq!(start_policy(false, true, Some("fullAccess")), None);
-    assert_eq!(start_policy(false, true, None), None);
-    assert_eq!(start_policy(false, false, Some("fullAccess")), Some("ask"));
+    assert_eq!(start_policy(true, true, Some("fullAccess"), false), None);
+    assert_eq!(start_policy(false, true, Some("fullAccess"), false), None);
+    assert_eq!(start_policy(false, true, None, false), None);
+    assert_eq!(start_policy(false, false, Some("fullAccess"), false), Some("ask"));
+    assert_eq!(start_policy(false, false, Some("fullAccess"), true), None);
+    assert_eq!(start_policy(false, false, Some("standard"), true), None);
+    assert_eq!(start_policy(false, false, Some("ask"), true), Some("ask"));
+    assert_eq!(start_policy(false, false, None, true), Some("ask"));
     let parsed = |mode: &str| {
         serde_json::from_value::<StartParams>(
             json!({"surface": 1, "cwd": "/w", "permission_mode": mode}),
@@ -24,6 +28,26 @@ fn an_owner_cloud_start_takes_the_persons_permission_mode() {
     };
     assert_eq!(parsed("fullAccess").ok(), Some(true));
     assert_eq!(parsed("bypassPermissions").ok(), Some(false));
+}
+
+/// A keyed SSH start keeps the mode acpmux selected at `session/new`; only an unkeyed remote
+/// start needs the asking-mode settle that protects Mac and SSH starts.
+#[test]
+fn a_keyed_ssh_start_keeps_its_start_mode() {
+    assert!(keeps_start_mode(false, false, true));
+    assert!(keeps_start_mode(false, true, false));
+    assert!(keeps_start_mode(true, false, false));
+    assert!(!keeps_start_mode(false, false, false));
+}
+
+/// Keyed SSH standard follows the owner Cloud settlement path, while Full access keeps the
+/// machine's configured mode and an unkeyed start cannot request either behavior.
+#[test]
+fn a_keyed_ssh_standard_start_settles_away_from_full_access() {
+    assert!(uses_standard_mode_settlement(false, true, Some("standard")));
+    assert!(uses_standard_mode_settlement(true, false, Some("standard")));
+    assert!(!uses_standard_mode_settlement(false, true, Some("fullAccess")));
+    assert!(!uses_standard_mode_settlement(false, false, Some("standard")));
 }
 
 /// cmux#66059: a start that names Auto at `session/new` sends no `session/set_mode` (its 5 s wait was the
