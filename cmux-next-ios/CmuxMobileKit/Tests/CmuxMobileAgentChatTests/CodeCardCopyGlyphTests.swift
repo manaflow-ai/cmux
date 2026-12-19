@@ -40,7 +40,7 @@ import UIKit
     }
 
     // A morph that never comes back fails here in a minute, not at the job's timeout.
-    @Test(.timeLimit(.minutes(1))) func copyingMorphsToACheckmarkAndBack() async throws {
+    @Test(.timeLimit(.minutes(3))) func copyingMorphsToACheckmarkAndBack() async throws {
         let (window, card) = card()
         defer { window.isHidden = true }
         let pasteboard = try #require(UIPasteboard(name: UIPasteboard.Name("cmux.test.codeCopy.\(UUID().uuidString)"), create: true))

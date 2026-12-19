@@ -6,7 +6,7 @@ import Testing
     private static let before = Data(#"{"event":"title-changed","surface":1,"title":"before"}"#.utf8)
     private static let after = Data(#"{"event":"title-changed","surface":1,"title":"after"}"#.utf8)
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(3)))
     func snapshotReplyAndEventsShareWireOrderWithinOneRead() async throws {
         let link = MockMacLink { _, bytes in
             guard let request = try? JSONSerialization.jsonObject(with: bytes.dropLast()) as? [String: Any],
@@ -33,7 +33,7 @@ import Testing
         #expect(await unused.next() == nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(3)))
     func batchReplyPositionsIncludeEventsAndKeepRequestOrder() async throws {
         let writes = Counter()
         let link = MockMacLink { _, bytes in
@@ -65,7 +65,7 @@ import Testing
         #expect(await events.next()?.data == nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.timeLimit(.minutes(3)))
     func defaultStreamStillReturnsOriginalEventAndReplyBytes() async throws {
         let link = MockMacLink { _, bytes in
             guard let request = try? JSONSerialization.jsonObject(with: bytes.dropLast()) as? [String: Any],

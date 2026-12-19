@@ -4,7 +4,7 @@ import Testing
 
 /// The daemon channel's line reading (DaemonClient.readLoop and route): lines split anywhere across chunks,
 /// many lines in one chunk, and a multi-MB replay line searched once, never again from its start per chunk.
-@Suite(.timeLimit(.minutes(1))) struct DaemonClientLineReadingTests {
+@Suite(.timeLimit(.minutes(3))) struct DaemonClientLineReadingTests {
     /// A replay line of 4 MB in 16 KiB chunks: every byte is searched for its newline about once. Before,
     /// each chunk searched the line from its start (about 128 MB here, a second of CPU on an M5 Max).
     @Test func aLongLineInManyChunksIsSearchedOnce() async throws {

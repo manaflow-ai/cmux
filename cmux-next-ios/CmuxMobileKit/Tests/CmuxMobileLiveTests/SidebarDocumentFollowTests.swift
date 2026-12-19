@@ -18,7 +18,7 @@ import Testing
 /// `server/tests/sidebar_doc_deltas.rs` prints them): the follower refuses a document it would not
 /// write back row for row.
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(1))) struct SidebarDocumentFollowTests {
+@Suite(.serialized, .timeLimit(.minutes(3))) struct SidebarDocumentFollowTests {
     static let capabilities = [ArrangementReads.documentDeltasCapability, ArrangementReads.personalKnownCapability]
 
     static func item(_ ws: String, order: String) -> String {

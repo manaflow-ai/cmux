@@ -6,7 +6,7 @@ import Testing
 /// The open chat's older pages kept on disk (Aziz, 2026-12-11: "fetch all pages ... and keep them
 /// ready on disk so that the user has to wait for new pages less often"): what is kept is read
 /// back as the Mac sent it, never read from the Mac twice, bounded, and gone when the log changes.
-@Suite(.timeLimit(.minutes(1))) struct AgentChatPageCacheTests {
+@Suite(.timeLimit(.minutes(3))) struct AgentChatPageCacheTests {
     static func folder() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "agent-pages-\(UUID().uuidString)", directoryHint: .isDirectory)
     }

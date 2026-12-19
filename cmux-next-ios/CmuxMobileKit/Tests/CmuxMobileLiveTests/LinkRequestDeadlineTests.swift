@@ -4,7 +4,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileLive
 
-@Suite(.timeLimit(.minutes(1))) struct LinkRequestDeadlineTests {
+@Suite(.timeLimit(.minutes(3))) struct LinkRequestDeadlineTests {
     static func pairing() -> LinkPairing {
         let keys = PhoneKeys(userID: "u1", service: "test.deadline.\(UUID())", store: MemorySecretStore(), enclave: false)
         return LinkPairing(keys: keys, phoneID: MacPinTests.phone, name: "iPhone", pins: MacPins(file: nil))

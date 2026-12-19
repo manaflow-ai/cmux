@@ -117,7 +117,7 @@ import Testing
     /// A message in an open chat Chief's lane refuses (`session/prompt`): it comes back to the
     /// composer with the phone's sentence naming the chat's Mac. A refusal of this iPhone, not of
     /// the channel: no fresh channel is asked for and the message is not held for one.
-    @Test(.timeLimit(.minutes(1))) func aMessageChiefsLaneRefusesComesBackInThePhonesWords() async throws {
+    @Test(.timeLimit(.minutes(3))) func aMessageChiefsLaneRefusesComesBackInThePhonesWords() async throws {
         for refusal in Self.refusals {
             #expect(!AcpmuxHub.isChannelFailure(AcpmuxConnection.RPCError(code: -32003, message: refusal.english,
                                                                            reason: refusal.reason)), "\(refusal.reason)")

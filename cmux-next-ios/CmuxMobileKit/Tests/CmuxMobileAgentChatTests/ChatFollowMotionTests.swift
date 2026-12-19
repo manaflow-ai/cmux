@@ -42,13 +42,44 @@ import UIKit
             return frames
         }
 
+        private var done: ((Frame) -> Bool)?
+        private var finished: CheckedContinuation<Void, Never>?
+
+        /// Every frame until one meets `done`: a move is read to its end, however long a loaded main thread
+        /// stretches it (1.2 s of wall clock ended a jump short of the bottom, pr pipeline / ios, jobs
+        /// 153653478660 and 153550348853). `hangGuard` only catches a move that never ends.
+        func record(until done: @escaping (Frame) -> Bool, hangGuard: Duration = .seconds(60)) async -> [Frame] {
+            frames = []
+            self.done = done
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+            let backstop = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: hangGuard) // test: a hang guard, not a time the move is expected to take
+                self?.finish()
+            }
+            await withCheckedContinuation { finished = $0 }
+            backstop.cancel()
+            return frames
+        }
+
+        private func finish() {
+            link?.invalidate()
+            link = nil
+            done = nil
+            finished?.resume()
+            finished = nil
+        }
+
         @objc private func tick(_ link: CADisplayLink) {
             // What this frame commits: the layout pass that runs before the commit, run now.
             scroll.window?.layoutIfNeeded()
             let bottom = scroll.contentSize.height + scroll.contentInset.bottom - scroll.bounds.height
             // The time the frame is shown, the clock the chase steps by (`chaseFrame`): a frame aimed
             // two vsyncs out carries two steps, and its time says so.
-            frames.append(Frame(time: link.targetTimestamp, offset: scroll.contentOffset.y, bottom: bottom))
+            let frame = Frame(time: link.targetTimestamp, offset: scroll.contentOffset.y, bottom: bottom)
+            frames.append(frame)
+            if let done, done(frame) { finish() }
         }
     }
 
@@ -69,6 +100,11 @@ import UIKit
         /// Each display frame for `seconds`.
         func drawn(_ seconds: Double) async -> [Frame] {
             await FrameRecorder(scroll).record(for: seconds)
+        }
+
+        /// The drawn frames until one meets `done`.
+        func drawn(until done: @escaping (Frame) -> Bool) async -> [Frame] {
+            await FrameRecorder(scroll).record(until: done)
         }
 
         /// The fastest step the chase drew while `body` ran, per 60 Hz frame of the time it covers
@@ -168,7 +204,8 @@ import UIKit
         let speed = await transcript.chaseSpeed {
             transcript.controller.scrollTranscript(toTop: false, animated: true)
             called = transcript.scroll.contentOffset.y
-            drawn = await transcript.drawn(1.2)
+            // Until the chase lands on the newest row, not for a fixed time.
+            drawn = await transcript.drawn { abs($0.offset - $0.bottom) < 1 }
         }
         // No cut and no snap in the call itself: the chase draws the move.
         #expect(abs(called - start) < 1, "the call moved nothing: \(called) from \(start)")

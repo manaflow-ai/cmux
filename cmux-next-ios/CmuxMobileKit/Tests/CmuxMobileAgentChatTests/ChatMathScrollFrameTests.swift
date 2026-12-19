@@ -427,7 +427,8 @@ import UIKit
         #expect(given.isEmpty, "the body's owner was given a height while the transcript moved: \(given)")
         // The finger lifts. Still: it goes in once the transcript has rested (`WebMarkdownPlaces.rest`).
         transcript.benchTracking = false
-        await Self.wait(seconds: 2, in: rig.window) { host.waitingHeight == nil }
+        // A hang guard, not a bound: on a loaded simulator the rest flush runs late (pr pipeline / ios, 2026-12-15).
+        await Self.wait(seconds: 30, in: rig.window) { host.waitingHeight == nil }
         #expect(host.waitingHeight == nil, "the held height did not go in once the transcript rested")
         #expect(given.count == 1 && given.first?.height == height, "the held height went in once: \(given)")
         #expect(given.first?.moving == false, "the held height went in while the transcript still read as moving")

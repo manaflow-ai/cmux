@@ -10,7 +10,8 @@ import UIKit
 public final class TerminalTabHost {
     public let model: TerminalModel
     private(set) lazy var controller: TerminalViewController = {
-        let controller = TerminalViewController(model: self.model, chrome: .embedded)
+        let controller = TerminalViewController(model: self.model, chrome: .embedded,
+                                                keyboardNotifications: self.keyboardNotifications)
         self.controllerMade = true
         // Made while the tab grid has the screen: its dock comes in as a fade once the page is
         // shown, as a page made before does (`TerminalZoomDock`).
@@ -37,8 +38,18 @@ public final class TerminalTabHost {
     /// A turn of the main queue is asked for to settle the page's input (`settleInputAfterPass`).
     private var settleOwed = false
 
+    /// Where the page's keyboard notifications come from (`TerminalViewController.keyboardNotifications`).
+    let keyboardNotifications: NotificationCenter
+
     public init(model: TerminalModel) {
         self.model = model
+        keyboardNotifications = .default
+    }
+
+    /// Tests: a page that hears the keyboard on `keyboardNotifications` alone.
+    init(model: TerminalModel, keyboardNotifications: NotificationCenter) {
+        self.model = model
+        self.keyboardNotifications = keyboardNotifications
     }
 
     /// A page's home was made: the controller moves into it (from a page being replaced).

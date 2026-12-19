@@ -473,7 +473,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     /// An input ACK can disarm a probe while that probe's ping write is still
     /// blocked in the link. Cancelling that probe must preserve the healthy
     /// channel so the next keystroke can use it.
-    @Test(.timeLimit(.minutes(1))) func anInputAckDisarmsABlockedProbeWithoutClosingTheChannel() async throws {
+    @Test(.timeLimit(.minutes(3))) func anInputAckDisarmsABlockedProbeWithoutClosingTheChannel() async throws {
         let channel = ProbeCancellationChannel()
         let session = DaemonTerminalSession.patient(surface: 7) {
             DaemonClient(channel: channel)
@@ -518,7 +518,7 @@ final class FakeTerminalDaemon: @unchecked Sendable {
     /// TUI scroll tail: a lost reply must not stop input after a few frames
     /// (later sends keep the reverse direction moving, so the loss is
     /// repaired by duplicate ACKs): at least 32 sends may be unanswered.
-    @Test(.timeLimit(.minutes(1))) func manyUnansweredSendsStillGoOut() async throws {
+    @Test(.timeLimit(.minutes(3))) func manyUnansweredSendsStillGoOut() async throws {
         let daemon = FakeTerminalDaemon()
         daemon.unansweredSends = true
         let (written, didWrite) = AsyncStream<Void>.makeStream()
@@ -1691,7 +1691,7 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
     }
 
     /// (i) The daemon closes the attach channel; the link is up.
-    @Test(.timeLimit(.minutes(1))) func aClosedChannelReattachesByItself() async throws {
+    @Test(.timeLimit(.minutes(3))) func aClosedChannelReattachesByItself() async throws {
         let clock = LinkTestClock()
         defer { clock.stop() }
         let daemon = FakeTerminalDaemon()
@@ -1802,7 +1802,7 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
 
     /// (ii) The attach channel goes silent (its writes vanish) with a key on
     /// its way; the link is up.
-    @Test(.timeLimit(.minutes(1))) func aSilentChannelWithAKeyOnItsWayReattachesByItself() async throws {
+    @Test(.timeLimit(.minutes(3))) func aSilentChannelWithAKeyOnItsWayReattachesByItself() async throws {
         let clock = LinkTestClock()
         defer { clock.stop() }
         let daemon = FakeTerminalDaemon()
@@ -1848,7 +1848,7 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
     }
 
     /// (ii, idle) The attach channel goes silent with nothing typed; the link is up.
-    @Test(.timeLimit(.minutes(1))) func aSilentIdleChannelReattachesByItself() async throws {
+    @Test(.timeLimit(.minutes(3))) func aSilentIdleChannelReattachesByItself() async throws {
         let clock = LinkTestClock()
         defer { clock.stop() }
         let daemon = FakeTerminalDaemon()
@@ -1877,7 +1877,7 @@ final class MutableChannel: LinkChannel, @unchecked Sendable {
 
     /// A healthy idle terminal is never torn down by its own liveness check: the check pings the
     /// quiet channel, the Mac answers, and the channel stays.
-    @Test(.timeLimit(.minutes(1))) func aHealthyQuietChannelStaysAttached() async throws {
+    @Test(.timeLimit(.minutes(3))) func aHealthyQuietChannelStaysAttached() async throws {
         let clock = LinkTestClock()
         defer { clock.stop() }
         let daemon = FakeTerminalDaemon()

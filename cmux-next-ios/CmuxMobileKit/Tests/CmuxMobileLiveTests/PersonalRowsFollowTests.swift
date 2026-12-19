@@ -17,7 +17,7 @@ import Testing
 /// The events here are in the daemon's own shape (cmux-tui-core `server/personal_follow.rs`,
 /// cmux-layout-reducer `personal_rows.rs`).
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(1))) struct PersonalRowsFollowTests {
+@Suite(.serialized, .timeLimit(.minutes(3))) struct PersonalRowsFollowTests {
     static let capabilities = [ArrangementReads.personalKnownCapability, ArrangementReads.personalDeltasCapability]
 
     /// A `list-personal` reply: the workspaces in `order`.

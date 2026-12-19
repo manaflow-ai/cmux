@@ -8,7 +8,7 @@ import Testing
 /// `DeflatedMessage.channelArgs`): the mobile host sends each daemon line of 16 KiB or more as one
 /// envelope with no newline after it, and smaller lines as text. The client reads both, in order,
 /// split anywhere across chunks, with newline bytes inside an envelope's deflate stream.
-@Suite(.timeLimit(.minutes(1))) struct DaemonClientDeflateTests {
+@Suite(.timeLimit(.minutes(3))) struct DaemonClientDeflateTests {
     /// A page of workspace rows as `list-workspaces` sends it, and its envelope, grown until the
     /// deflate stream holds a newline byte (what a newline search would split it at).
     static func page(id: String) -> (text: Data, envelope: Data) {

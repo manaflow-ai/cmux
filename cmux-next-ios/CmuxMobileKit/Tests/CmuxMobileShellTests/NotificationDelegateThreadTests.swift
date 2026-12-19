@@ -13,7 +13,7 @@ import UserNotifications
 /// and UIKit aborts updating the app snapshot there. These call the delegate
 /// the way UIKit does, through the Objective-C selector, and require the
 /// handler on the main thread.
-@MainActor @Suite(.timeLimit(.minutes(1))) struct NotificationDelegateThreadTests {
+@MainActor @Suite(.timeLimit(.minutes(3))) struct NotificationDelegateThreadTests {
     static let didReceive = NSSelectorFromString("userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:")
     static let willPresent = NSSelectorFromString("userNotificationCenter:willPresentNotification:withCompletionHandler:")
 

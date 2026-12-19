@@ -187,6 +187,21 @@ final class GridTestClock: Clock, @unchecked Sendable {
         pending.forEach { $0.continuation.resume(throwing: CancellationError()) }
     }
 
+    /// How many sleeps would end within `duration` from now.
+    func sleeping(endingWithin duration: Duration) -> Int {
+        lock.withLock { sleepers.filter { $0.deadline <= instant.advanced(by: duration) }.count }
+    }
+
+    /// `advance(by:)` once something sleeps on this clock that the move ends. A task that asks for its
+    /// sleep after the move would sleep the whole duration again from the new instant, and a fixed count
+    /// of yields does not make sure it asked first: on a loaded test process it had not (ClosedUnderYouTests,
+    /// pr pipeline / ios, 2026-12-16, job 153721774605). `hangGuard` only catches a sleep that never comes.
+    @MainActor func advanceOnceAsleep(by duration: Duration, hangGuard: Duration = .seconds(60)) async {
+        let end = ContinuousClock.now + hangGuard // test: a hang guard, not a time the sleep is expected to take
+        while sleeping(endingWithin: duration) == 0, ContinuousClock.now < end { await Task.yield() }
+        advance(by: duration)
+    }
+
     func advance(by duration: Duration) {
         let due = lock.withLock {
             instant = instant.advanced(by: duration)

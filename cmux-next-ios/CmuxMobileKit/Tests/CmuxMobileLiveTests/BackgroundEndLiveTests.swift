@@ -10,7 +10,7 @@ import Testing
 /// composer, for 50 to 400 ms before the Mac's line replaced it. Each change a reader applies is
 /// what a frame can show: none may draw acpmux's words as the person's message.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct BackgroundEndLiveTests {
+@Suite(.timeLimit(.minutes(3))) struct BackgroundEndLiveTests {
     final class Quiet: AgentSessionSource {
         let summary = ChatOpenSnapshotLiveTests.summary
         func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { $0.finish() } }

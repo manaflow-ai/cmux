@@ -117,10 +117,11 @@ import UIKit
     }
 
     /// Latencies in milliseconds, one per echoed key; `firstAtPrompt` gets
-    /// those of the keys typed first at the prompt a Return brought back.
+    /// those of the keys typed first at the prompt a Return brought back;
+    /// `drawn` gets how many keys prediction drew a glyph for (counted, not timed).
     static func run(
         roundTripMs: Int, loss: Double, predict: Bool, seed: UInt64,
-        diagnostics: inout [String], firstAtPrompt: inout [Double]
+        diagnostics: inout [String], firstAtPrompt: inout [Double], drawn: inout Int
     ) async throws -> [Double] {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.isHidden = false
@@ -190,6 +191,7 @@ import UIKit
                 + "echoLatencyUs=\(prediction.engine.echoLatencyUs().map(String.init) ?? "nil") columns=\(surface.predictionCursor()?.columns ?? -1)")
             print(diagnostics.last ?? "")
         }
+        drawn += predictedAt.count
         surface.onInput = nil
         surface.onPresent = nil
         return latencies
@@ -200,31 +202,72 @@ import UIKit
         return sorted[Int((Double(sorted.count - 1) * fraction).rounded())]
     }
 
+    /// One loss rate's runs, prediction off then on.
+    struct Rows {
+        var before: [Double] = []
+        var after: [Double] = []
+        var predicted: [Double] = []
+        var firstOff: [Double] = []
+        var firstOn: [Double] = []
+        /// Keys prediction drew a glyph for, with it off (none) and on.
+        var drawnOff = 0
+        var drawnOn = 0
+        var seen = Comment(rawValue: "")
+    }
+
+    static func measure(roundTripMs: Int, loss: Double, report: inout [String]) async throws -> Rows {
+        var rows = Rows()
+        for seed in UInt64(1)...1 {
+            rows.before += try await run(roundTripMs: roundTripMs, loss: loss, predict: false, seed: seed, diagnostics: &report,
+                                         firstAtPrompt: &rows.firstOff, drawn: &rows.drawnOff)
+            let on = try await run(roundTripMs: roundTripMs, loss: loss, predict: true, seed: seed, diagnostics: &report,
+                                    firstAtPrompt: &rows.firstOn, drawn: &rows.drawnOn)
+            rows.after += on
+            rows.predicted += on.filter { $0 < Double(roundTripMs) / 2 }
+        }
+        func fmt(_ value: Double) -> String { String(format: "%.1f", value) }
+        let (before, after, predicted) = (rows.before, rows.after, rows.predicted)
+        report.append("PREDICTION-LATENCY rtt=\(roundTripMs)ms loss=\(Int(loss * 100))% keys=\(after.count) "
+            + "p50 \(fmt(percentile(before, 0.5)))->\(fmt(percentile(after, 0.5))) "
+            + "p95 \(fmt(percentile(before, 0.95)))->\(fmt(percentile(after, 0.95))) "
+            + "max \(fmt(before.max() ?? 0))->\(fmt(after.max() ?? 0)) ms "
+            + "shown-before-echo \(predicted.count)/\(after.count) p50 \(predicted.isEmpty ? "-" : fmt(percentile(predicted, 0.5))) ms "
+            + "drawn \(rows.drawnOff)->\(rows.drawnOn) "
+            + "first-key-at-prompt \(rows.firstOff.map(fmt).joined(separator: ","))->\(rows.firstOn.map(fmt).joined(separator: ",")) ms")
+        print(report.last ?? "")
+        rows.seen = Comment(rawValue: report.suffix(4).joined(separator: " | "))
+        return rows
+    }
+
+    /// What prediction does, counted, not timed: every kit suite runs in this
+    /// process at once and shares the main thread, so a frame budget here
+    /// reads the neighbours' work (CI, 2026-12-15: first key at the prompt
+    /// 105.5 ms beside the other suites). The times are
+    /// `keystrokeToGlyphTimes`, measured alone. Every key's echo is on
+    /// screen (`run`); with prediction on, a 100 ms or longer link gets glyphs drawn ahead,
+    /// and the keys typed first at a prompt are measured.
     @Test(arguments: [0, 100, 300])
     func keystrokeToGlyph(roundTripMs: Int) async throws {
         var report: [String] = []
         defer { Attachment.record(report.joined(separator: "\n"), named: "prediction-latency-\(roundTripMs)ms.txt") }
         for loss in [0.0, 0.02] {
-            var before: [Double] = []
-            var after: [Double] = []
-            var predicted: [Double] = []
-            var firstOff: [Double] = []
-            var firstOn: [Double] = []
-            for seed in UInt64(1)...1 {
-                before += try await Self.run(roundTripMs: roundTripMs, loss: loss, predict: false, seed: seed, diagnostics: &report, firstAtPrompt: &firstOff)
-                let run = try await Self.run(roundTripMs: roundTripMs, loss: loss, predict: true, seed: seed, diagnostics: &report, firstAtPrompt: &firstOn)
-                after += run
-                predicted += run.filter { $0 < Double(roundTripMs) / 2 }
-            }
-            func fmt(_ value: Double) -> String { String(format: "%.1f", value) }
-            report.append("PREDICTION-LATENCY rtt=\(roundTripMs)ms loss=\(Int(loss * 100))% keys=\(after.count) "
-                + "p50 \(fmt(Self.percentile(before, 0.5)))->\(fmt(Self.percentile(after, 0.5))) "
-                + "p95 \(fmt(Self.percentile(before, 0.95)))->\(fmt(Self.percentile(after, 0.95))) "
-                + "max \(fmt(before.max() ?? 0))->\(fmt(after.max() ?? 0)) ms "
-                + "shown-before-echo \(predicted.count)/\(after.count) p50 \(predicted.isEmpty ? "-" : fmt(Self.percentile(predicted, 0.5))) ms "
-                + "first-key-at-prompt \(firstOff.map(fmt).joined(separator: ","))->\(firstOn.map(fmt).joined(separator: ",")) ms")
-            print(report.last ?? "")
-            let seen = Comment(rawValue: report.suffix(4).joined(separator: " | "))
+            let rows = try await Self.measure(roundTripMs: roundTripMs, loss: loss, report: &report)
+            #expect(rows.after.count == rows.before.count, rows.seen)
+            if roundTripMs >= 100, loss == 0 { #expect(rows.drawnOn > 0, rows.seen) }
+            if roundTripMs >= 100 { #expect(!rows.firstOn.isEmpty, rows.seen) }
+        }
+    }
+
+    /// The times, in a run of their own (`scripts/ci/ios_kit_measured_alone.py`).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "keystroke-to-glyph milliseconds against a 60 Hz frame: runs alone, CMUX_KIT_MEASURED_ALONE=1"),
+          arguments: [0, 100, 300])
+    func keystrokeToGlyphTimes(roundTripMs: Int) async throws {
+        var report: [String] = []
+        defer { Attachment.record(report.joined(separator: "\n"), named: "prediction-latency-alone-\(roundTripMs)ms.txt") }
+        for loss in [0.0, 0.02] {
+            let rows = try await Self.measure(roundTripMs: roundTripMs, loss: loss, report: &report)
+            let (before, after, predicted, firstOn, seen) = (rows.before, rows.after, rows.predicted, rows.firstOn, rows.seen)
             // On a link with no lag to hide (0 ms) nothing is drawn, so the two
             // runs differ only by simulator noise. Elsewhere prediction never
             // makes a key slower (5 % and one 120 Hz frame cover run-to-run

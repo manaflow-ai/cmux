@@ -355,7 +355,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// moves the reader without it.
     var keepsReaderInLayout = true
 
-    init(context: FeedRowContext, swipe: FeedSwipeCoordinator, control: FeedListControl) {
+    /// `keyboardNotifications`: where the keyboard's frames come from. A test gives a center of its own, so its
+    /// list hears only the frames it posts, never another suite's keyboard in the same test process.
+    init(context: FeedRowContext, swipe: FeedSwipeCoordinator, control: FeedListControl,
+         keyboardNotifications: NotificationCenter = .default) {
         self.context = context
         self.swipe = swipe
         self.control = control
@@ -364,8 +367,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         headerSizer.sizingOptions = []
         headerSizer.view.backgroundColor = .clear
         observeSwipe()
-        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)),
-                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        keyboardNotifications.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)),
+                                          name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
 
     // MARK: Building the view

@@ -95,7 +95,7 @@ struct ChiefComposerFieldSurfaceTests {
     /// behind the field it is the system's glass, on every system; back on the newest message, with
     /// the plain background behind it, iOS 26 draws a tall draft's one-line look again. A draft of
     /// one line is the system's glass in both places: nothing to swap, so its rim never changes.
-    @Test(.timeLimit(.minutes(1))) func theFieldIsGlassWhileMessagesAreBehindIt() async throws {
+    @Test(.timeLimit(.minutes(3))) func theFieldIsGlassWhileMessagesAreBehindIt() async throws {
         let messages = (1...60).map {
             ConversationMessage(id: "m\($0)", seq: $0, clientMessageID: nil, senderID: "chief", sentAt: Date(timeIntervalSince1970: Double($0)),
                                 text: "Message \($0), long enough to fill a bubble and scroll the transcript.")

@@ -22,7 +22,7 @@ import Testing
     /// The free-space reading is file-system work (37 to 57 ms on an iPhone 16 Plus, 2026-12-11): the
     /// sample that asks for it does not wait for it, the reading runs away from the main thread, and
     /// a later sample carries it.
-    @Test(.timeLimit(.minutes(1))) func freeDiskSpaceIsReadAwayFromTheMainThread() async {
+    @Test(.timeLimit(.minutes(3))) func freeDiskSpaceIsReadAwayFromTheMainThread() async {
         let (threads, said) = AsyncStream<Bool>.makeStream()
         let probe = SystemResourceProbe(memoryWarnings: { 0 }, includesDiskSpace: true) {
             said.yield(pthread_main_np() != 0)
@@ -36,7 +36,7 @@ import Testing
     }
 
     /// The probe the app makes: its reading is the system's own.
-    @Test(.timeLimit(.minutes(1))) func theSystemsFreeSpaceArrivesInALaterSample() async {
+    @Test(.timeLimit(.minutes(3))) func theSystemsFreeSpaceArrivesInALaterSample() async {
         let probe = SystemResourceProbe(memoryWarnings: { 0 }, includesDiskSpace: true)
         _ = probe.sample()
         await probe.diskRead?.value

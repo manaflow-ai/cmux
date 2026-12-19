@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileLive
 
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.timeLimit(.minutes(3)))
 @MainActor
 struct PushRegistrationTests {
     private let original = PushRegistration.Preferences(kinds: ["question"], previews: false)

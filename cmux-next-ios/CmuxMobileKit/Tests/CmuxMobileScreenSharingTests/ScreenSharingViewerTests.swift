@@ -9,7 +9,7 @@ import Testing
 /// The phone's side of a device hub session (PROTOCOL.md, Session flow): what
 /// the viewer shows for each answer and push, and that every session it leaves
 /// is ended on the hub.
-@MainActor @Suite(.timeLimit(.minutes(1))) struct ScreenSharingViewerTests {
+@MainActor @Suite(.timeLimit(.minutes(3))) struct ScreenSharingViewerTests {
     let hostID = "4f6b8a2c-1d3e-4b5a-8c7d-9e0f1a2b3c4d"
 
     /// + › Screen Sharing names the workspace's Mac: the hub's Mac name matches it with

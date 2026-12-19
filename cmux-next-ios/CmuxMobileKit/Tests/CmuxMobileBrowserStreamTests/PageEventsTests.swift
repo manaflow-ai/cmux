@@ -351,7 +351,7 @@ import Testing
     /// The page crashed or its session closed (`rb.state` crashed / closed, `rb.closed`): the
     /// open dialog, `<select>` and context menu go with it, unanswered, as the Mac's viewer
     /// closes them (cmux-remote-browser `Client::session`). A live or paused page keeps them.
-    @Test(.timeLimit(.minutes(1)),
+    @Test(.timeLimit(.minutes(3)),
           arguments: [#"{"t":"rb.state","state":"crashed"}"#, #"{"t":"rb.state","state":"closed"}"#,
                       #"{"t":"rb.closed","reason":"viewer_closed"}"#])
     func aPageThatCrashedOrClosedTakesItsDialogAndMenusWithIt(_ end: String) async throws {

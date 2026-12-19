@@ -134,7 +134,7 @@ import Testing
     /// The sync hands a close on before the list without it. A terminal the Mac's daemon runs
     /// itself closes on exit with its close event first and `surface-exited` after (the daemon's
     /// own order): the close is said at once, then why.
-    @MainActor @Test(.timeLimit(.minutes(1))) func theSyncSaysACloseBeforeTheListWithoutItThenWhy() async throws {
+    @MainActor @Test(.timeLimit(.minutes(3))) func theSyncSaysACloseBeforeTheListWithoutItThenWhy() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 3, rows: 3))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         await sync.bind(daemon, macID: "mac", owner: MockMacLink())
@@ -165,7 +165,7 @@ import Testing
     }
 
     /// The order an older daemon used: the program's end first, then the tab's close.
-    @MainActor @Test(.timeLimit(.minutes(1))) func anEndSaidBeforeTheCloseSaysWhyWithIt() async throws {
+    @MainActor @Test(.timeLimit(.minutes(3))) func anEndSaidBeforeTheCloseSaysWhyWithIt() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 3, rows: 3))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         await sync.bind(daemon, macID: "mac", owner: MockMacLink())
@@ -187,7 +187,7 @@ import Testing
 
     /// A close kills the tab's program (`end.kind` `signaled`): its end, after the close, is not
     /// why it closed, and says nothing more (Cmd-W on a terminal the daemon runs stays "closed on").
-    @MainActor @Test(.timeLimit(.minutes(1))) func aProgramKilledByItsCloseSaysNothingMore() async throws {
+    @MainActor @Test(.timeLimit(.minutes(3))) func aProgramKilledByItsCloseSaysNothingMore() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 3, rows: 3))
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         await sync.bind(daemon, macID: "mac", owner: MockMacLink())

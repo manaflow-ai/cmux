@@ -11,7 +11,7 @@ import UIKit
 /// when none of its frames waits, so one frame stuck on a stopped link would hold every later
 /// change (agent states, chat asks, the Feed's lists) while the phone is locked.
 @MainActor
-@Suite(.timeLimit(.minutes(1))) struct NextDisplayFrameTests {
+@Suite(.timeLimit(.minutes(3))) struct NextDisplayFrameTests {
     #if os(iOS)
     /// Each test's own scheduler and notification center: no other suite's frames, and no other
     /// suite's app-state posts.

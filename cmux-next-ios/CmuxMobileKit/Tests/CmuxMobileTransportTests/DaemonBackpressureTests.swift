@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileTransport
 
-@Suite(.timeLimit(.minutes(1))) struct DaemonBackpressureTests {
+@Suite(.timeLimit(.minutes(3))) struct DaemonBackpressureTests {
     @Test func slowEventReaderStopsReceivingFromTheLink() async throws {
         let line = Data(#"{"event":"output"}"#.utf8)
         let channel = BackpressureChannel()

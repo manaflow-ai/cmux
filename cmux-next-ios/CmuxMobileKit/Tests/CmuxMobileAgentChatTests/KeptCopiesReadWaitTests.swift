@@ -35,7 +35,7 @@ import Testing
         return done.wait(timeout: .now() + seconds) == .success && answer.isRight
     }
 
-    @Test(.timeLimit(.minutes(1))) func aReadDoesNotWaitForAnotherFilesBytesToBeWritten() throws {
+    @Test(.timeLimit(.minutes(3))) func aReadDoesNotWaitForAnotherFilesBytesToBeWritten() throws {
         let cache = PreviewCopyCache(root: Self.root())
         defer { cache.clear() }
         cache.keep(scope: "s", path: "shown", tag: "t1", data: Data(repeating: 7, count: 4096))
@@ -61,7 +61,7 @@ import Testing
         #expect(cache.kept(scope: "s", path: "arriving").flatMap { cache.data(of: $0) } == Data([1, 2, 3]))
     }
 
-    @Test(.timeLimit(.minutes(1))) func aReadDoesNotWaitWhileTheKeptFilesAreCounted() throws {
+    @Test(.timeLimit(.minutes(3))) func aReadDoesNotWaitWhileTheKeptFilesAreCounted() throws {
         let cache = PreviewCopyCache(root: Self.root())
         defer { cache.clear() }
         cache.keep(scope: "s", path: "shown", tag: "t1", data: Data(repeating: 7, count: 4096))

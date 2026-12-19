@@ -86,6 +86,14 @@ import SwiftUI
         for _ in 0..<20 { await Task.yield() }
     }
 
+    /// Until `done`, on the main actor's turns: what a grace's end does lands a few hops after the clock
+    /// moves, and a fixed count of yields was not enough on a loaded test process. `hangGuard` only
+    /// catches a change that never comes.
+    static func until(hangGuard: Duration = .seconds(60), _ done: () -> Bool) async {
+        let end = ContinuousClock.now + hangGuard // test: a hang guard, not a time the change is expected to take
+        while !done(), ContinuousClock.now < end { await Task.yield() }
+    }
+
     /// TabsKit's own rule for an emptied list (`TabsView`, `onChange(of: tabs.isEmpty)`: "Closing
     /// the last tab opens a fresh one, as Safari does"): it asks the Mac for a new tab. Run after
     /// each list the screen takes, as the view would.
@@ -117,9 +125,8 @@ import SwiftUI
         rig.source.refreshTabs()
         #expect(rig.source.activeTabID == "t-zsh", "a list that only lacks it moves nothing")
         #expect(rig.source.closeNotice == nil)
-        await Self.settle()
-        rig.clock.advance(by: WorkspaceTabsSource.selectionHoldGrace)
-        await Self.settle()
+        await rig.clock.advanceOnceAsleep(by: WorkspaceTabsSource.selectionHoldGrace)
+        await Self.until { rig.source.closeNotice != nil }
         #expect(rig.source.activeTabID == "t-docs")
         #expect(rig.source.closeNotice?.reason == .gone)
         #expect(rig.source.closeNotice?.text == "“zsh” is no longer on Aziz's Mac Studio")
@@ -222,9 +229,8 @@ import SwiftUI
         rig.source.refreshTabs()
         #expect(rig.exits.count == 0)
         #expect(!rig.source.tabs.isEmpty, "no blank page while it may come back")
-        await Self.settle()
-        rig.clock.advance(by: WorkspaceTabsSource.reconnectGrace)
-        await Self.settle()
+        await rig.clock.advanceOnceAsleep(by: WorkspaceTabsSource.reconnectGrace)
+        await Self.until { rig.exits.count == 1 }
         #expect(rig.exits.count == 1)
         #expect(rig.store.closeNotice?.reason == .gone)
     }
@@ -245,9 +251,8 @@ import SwiftUI
         rig.source.refreshTabs()
         #expect(rig.exits.count == 0)
         #expect(rig.source.tabs.map(\.id) == ["t-design"], "held")
-        await Self.settle()
-        rig.clock.advance(by: WorkspaceTabsSource.selectionHoldGrace)
-        await Self.settle()
+        await rig.clock.advanceOnceAsleep(by: WorkspaceTabsSource.selectionHoldGrace)
+        await Self.until { rig.exits.count == 1 }
         #expect(rig.exits.count == 1)
         #expect(!rig.source.tabs.isEmpty, "never empty, so no new tab is opened on the Mac")
     }
@@ -308,9 +313,11 @@ import SwiftUI
             }
             rig.source.refreshTabs()
             await Self.tabsViewEmptyListRule(rig.source)
-            await Self.settle()
-            rig.clock.advance(by: WorkspaceTabsSource.reconnectGrace)
-            await Self.settle()
+            // A scene that already went back has no grace left to end.
+            if rig.exits.count == 0 {
+                await rig.clock.advanceOnceAsleep(by: WorkspaceTabsSource.reconnectGrace)
+                await Self.until { rig.exits.count == 1 }
+            }
             rig.source.refreshTabs()
             await Self.tabsViewEmptyListRule(rig.source)
             #expect(rig.exits.count == 1, "\(scene): back to Workspaces")
