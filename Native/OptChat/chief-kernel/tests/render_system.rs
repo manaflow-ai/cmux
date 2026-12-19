@@ -3,6 +3,7 @@
 //! prompt into the kernel changes no byte, and the Cloud Chief can drop its
 //! own copy (`chief-brain/prompts.ts`).
 
+use chief_kernel::prompt::Tools;
 use chief_kernel::{prompt::compactor_system_text, render_system};
 use serde_json::json;
 
@@ -268,7 +269,7 @@ fn flat(text: &str) -> String {
 
 #[test]
 fn local_shell_instructions_use_the_builds_cli_despite_login_path_changes() {
-    use chief_kernel::prompt::{Tools, subagent_system_text, system_text};
+    use chief_kernel::prompt::{subagent_system_text, system_text};
     let bundled = r#""${CMUX_BUNDLED_CLI_PATH:-cmux}""#;
     for tools in [Tools::Mcp, Tools::Cli("/app/bin/chief".into())] {
         let text = flat(&system_text(
