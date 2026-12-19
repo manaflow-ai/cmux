@@ -7,7 +7,12 @@ import { afterAll, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { createServer } from "vite";
-import { reactWithCompiler } from "../reactCompiler.mjs";
+import {
+  createBabelWorkerPool,
+  REACT_COMPILER_TARGET,
+  reactWithCompiler,
+  resolveMaxBabelWorkers,
+} from "../reactCompiler.mjs";
 
 // Inside webviews/ (git ignores tmp-*/), so the module resolves react/compiler-runtime from its node_modules.
 const scratch = fs.mkdtempSync(path.join(import.meta.dir, "..", "tmp-react-compiler-cache-"));
@@ -166,5 +171,91 @@ test("concurrent dev-server transforms emit React Compiler output with sourcemap
     }
   } finally {
     await server.close();
+  }
+});
+
+test("resolveMaxBabelWorkers caps workers by CMUX_CI_CPU_BUDGET and 6", () => {
+  expect(resolveMaxBabelWorkers({}, 16)).toBe(6);
+  expect(resolveMaxBabelWorkers({}, 3)).toBe(3);
+  expect(resolveMaxBabelWorkers({ CMUX_CI_CPU_BUDGET: "2" }, 16)).toBe(2);
+  expect(resolveMaxBabelWorkers({ CMUX_CI_CPU_BUDGET: "1" }, 16)).toBe(1);
+  expect(resolveMaxBabelWorkers({ CMUX_CI_CPU_BUDGET: "12" }, 16)).toBe(6);
+  expect(resolveMaxBabelWorkers({ CMUX_CI_CPU_BUDGET: "12" }, 4)).toBe(4);
+  expect(resolveMaxBabelWorkers({ CMUX_CI_CPU_BUDGET: "0" }, 4)).toBe(4);
+  expect(resolveMaxBabelWorkers({ CMUX_CI_CPU_BUDGET: "invalid" }, 4)).toBe(4);
+});
+
+test("in-flight dev-server transforms settle promptly when server.close() runs concurrently", async () => {
+  const closeDir = path.join(scratch, "close-race");
+  fs.mkdirSync(closeDir, { recursive: true });
+  const names = ["RaceA.tsx", "RaceB.tsx", "RaceC.tsx", "RaceD.tsx"];
+  for (const name of names) {
+    const comp = name.replace(/\.tsx$/, "");
+    fs.writeFileSync(
+      path.join(closeDir, name),
+      `export function ${comp}({ count }: { count: number }) { return <span>{count}</span>; }\n`,
+    );
+  }
+  delete process.env.CMUX_VITE_TRANSFORM_CACHE;
+  const server = await createServer({
+    configFile: false,
+    root: closeDir,
+    cacheDir: path.join(scratch, "vite-close-race"),
+    plugins: reactWithCompiler(),
+    server: { middlewareMode: true, hmr: false, ws: false, preTransformRequests: false },
+    optimizeDeps: { noDiscovery: true, include: [] },
+    logLevel: "error",
+  });
+  const pending = names.map((name) => server.transformRequest(`/${name}`));
+  const [, settled] = await Promise.all([server.close(), Promise.allSettled(pending)]);
+  expect(settled).toHaveLength(names.length);
+  for (const outcome of settled) {
+    expect(outcome.status === "fulfilled" || outcome.status === "rejected").toBe(true);
+  }
+});
+
+test("Babel worker pool rejects on close, retires idle workers, and respawns on demand", async () => {
+  let resolveExit!: () => void;
+  const exited = new Promise<void>((resolve) => {
+    resolveExit = resolve;
+  });
+  const pool = createBabelWorkerPool(REACT_COMPILER_TARGET, {
+    idleTimeoutMs: 50,
+    maxWorkers: 2,
+    onWorkerExit: () => resolveExit(),
+  });
+  expect(pool).not.toBeNull();
+  try {
+    const first = await pool!.transform(
+      "export function IdleBox({ text }: { text: string }) { return <div>{text}</div>; }\n",
+      "/IdleBox.tsx",
+      true,
+    );
+    expect(first?.code).toContain("const $ = _c(");
+    expect(pool!.activeWorkers()).toBe(1);
+
+    await exited;
+    expect(pool!.activeWorkers()).toBe(0);
+
+    const respawned = await pool!.transform(
+      "export function RespawnBox({ text }: { text: string }) { return <div>{text}</div>; }\n",
+      "/RespawnBox.tsx",
+      true,
+    );
+    expect(respawned?.code).toContain("const $ = _c(");
+    expect(pool!.activeWorkers()).toBe(1);
+
+    const inflight = pool!.transform(
+      "export function CancelledBox({ text }: { text: string }) { return <div>{text}</div>; }\n",
+      "/CancelledBox.tsx",
+      true,
+    );
+    pool!.close();
+    await expect(inflight).rejects.toThrow("Babel worker pool closed");
+    await expect(pool!.transform("export const x = 1;\n", "/AfterClose.tsx", true)).rejects.toThrow(
+      "Babel worker pool closed",
+    );
+  } finally {
+    pool!.close();
   }
 });
