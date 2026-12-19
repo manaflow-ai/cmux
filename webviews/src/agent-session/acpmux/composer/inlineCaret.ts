@@ -124,6 +124,7 @@ export function inlineCaretPlugin(): Plugin {
       const caret = document.createElement("span");
       caret.className = "acpmux-md-caret";
       caret.setAttribute("aria-hidden", "true");
+      let host: HTMLElement | null = null;
       let field: HTMLElement | null = null;
       let stopFieldEvents: (() => void) | undefined;
       let last = "";
@@ -144,25 +145,27 @@ export function inlineCaretPlugin(): Plugin {
         if (!line || !view.hasFocus()) return hide();
         const block = view.nodeDOM(line.pos);
         if (!(block instanceof HTMLElement)) return hide();
-        if (!field) {
+        if (!host) {
           field = view.dom.closest<HTMLElement>(".acpmux-md-field") ?? view.dom.parentElement;
-          field?.append(caret);
-          if (field) {
+          host = view.dom.closest<HTMLElement>(".acpmux-md-root") ?? field;
+          host?.append(caret);
+          if (host) {
             const redraw = () => {
               last = "";
               draw();
             };
-            field.addEventListener("scroll", redraw, { passive: true });
+            const scroller = field;
+            if (scroller === host) scroller.addEventListener("scroll", redraw, { passive: true });
             for (const type of ["compositionstart", "compositionupdate", "compositionend"])
               view.dom.addEventListener(type, redraw);
             stopFieldEvents = () => {
-              field?.removeEventListener("scroll", redraw);
+              if (scroller === host) scroller?.removeEventListener("scroll", redraw);
               for (const type of ["compositionstart", "compositionupdate", "compositionend"])
                 view.dom.removeEventListener(type, redraw);
             };
           }
         }
-        if (!field) return hide();
+        if (!host) return hide();
         // Each chip on the caret's line too: a chip's view draws its box after the transaction that
         // placed it (its picture, its name), and the caret placed beside its empty box stood at the
         // line's start until the field itself resized (Leo, 2026-11-22: "there's a breif moment where
@@ -175,15 +178,16 @@ export function inlineCaretPlugin(): Plugin {
               observed.add(chip);
               observer.observe(chip);
             }
-        const box = field.getBoundingClientRect();
-        const scale = field.offsetWidth > 0 ? box.width / field.offsetWidth || 1 : 1;
+        const box = host.getBoundingClientRect();
+        const scale = host.offsetWidth > 0 ? box.width / host.offsetWidth || 1 : 1;
         const place = caretPlace(view, block, scale);
         if (!place) return hide();
-        // In the field's scrolled content, so a scroll carries the caret with the text.
+        // Placed inside .acpmux-md-root (when present) so both scroll and fieldGrowth's subpixel
+        // content translate carry the caret in lockstep with the text.
         const width = parseFloat(getComputedStyle(caret).width) || 2;
-        // Viewport px back to the field's own CSS px, where its absolute children are placed.
-        const left = (place.x - box.left) / scale - width / 2 - field.clientLeft + field.scrollLeft;
-        const top = (place.top - box.top) / scale - field.clientTop + field.scrollTop;
+        // Viewport px back to the host's own CSS px, where its absolute children are placed.
+        const left = (place.x - box.left) / scale - width / 2 - host.clientLeft + host.scrollLeft;
+        const top = (place.top - box.top) / scale - host.clientTop + host.scrollTop;
         const height = (place.bottom - place.top) / scale;
         const color = getComputedStyle(view.dom).caretColor;
         const key = `${left}:${top}:${height}:${color}`;

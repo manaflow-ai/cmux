@@ -79,6 +79,12 @@ type Motion = {
   /** The running animation; replaced, at the same time on the same curve, when an edit keeps its end. */
   animation: Animation;
   keyframes: Keyframe[];
+  /** Paired main-thread subpixel `top` animation on the content wrapper (.acpmux-md-root,
+   *  position: relative) so uncapped upward growth and mid-motion reversals hold text and caret
+   *  steady in exact lockstep with `field` height (avoiding both integer scrollTop quantization
+   *  jitter and WebKit compositor translate-vs-layout desync). */
+  contentAnimation?: Animation;
+  contentKeyframes?: Keyframe[];
   timing: KeyframeAnimationOptions;
   /** The height it lands on (px). */
   to: number;
@@ -157,6 +163,30 @@ const moving = new WeakMap<HTMLElement, Motion>();
 export function growthHoldsText(scroller: HTMLElement): boolean {
   const motion = moving.get(scroller);
   return motion !== undefined && !motion.reveal;
+}
+
+/** Main-thread subpixel `top` keyframes from `fromY` to `toY` CSS px on the same curve as the field's height. */
+function contentOffsetFrames(fromY: number, toY: number, progress?: readonly number[]): Keyframe[] {
+  const frame = (y: number): Keyframe => ({ top: `${y}px` });
+  if (progress) return progress.map((value) => frame(fromY + (toY - fromY) * value));
+  return [frame(fromY), frame(toY)];
+}
+
+/** O(1) structural check (no DOM/layout reads): true when an edit adds, splits, merges, or removes
+ *  a block (Shift-Enter, Backspace removing a line, list/quote split). Ordinary single-line typing
+ *  returns false and stays on the zero-layout-read deferred path. */
+function blockStructureChanged(next: EditorView["state"], previous: EditorView["state"]): boolean {
+  if (next.doc.childCount !== previous.doc.childCount) return true;
+  const nextFrom = next.selection.$from;
+  const prevFrom = previous.selection.$from;
+  if (nextFrom.depth !== prevFrom.depth) return true;
+  for (let depth = 1; depth < nextFrom.depth; depth++) {
+    const index = nextFrom.index(depth - 1);
+    const prevParent = prevFrom.node(depth - 1);
+    if (index >= prevParent.childCount) return true;
+    if (nextFrom.node(depth).childCount !== prevParent.child(index).childCount) return true;
+  }
+  return false;
 }
 
 /** Keyframes and timing of a move from `from` to `to` px on `arm`, over at most `remaining` ms. */
@@ -266,7 +296,9 @@ export function fieldGrowth(external: () => boolean): Plugin {
           const measured = entry?.target === field ? field.getBoundingClientRect().height : undefined;
           if (editWaitingForResize && measured !== undefined) {
             endEditWait();
-            follow(measured);
+            // Runs in a ResizeObserver callback (after this frame's layout): hold the start height
+            // inline for this frame so WebKit never paints the end height then snaps back on frame 2.
+            follow(measured, false, true);
           } else if (measured !== undefined) {
             shown = measured;
           }
@@ -313,10 +345,12 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const motion = moving.get(field);
         if (!motion) return;
         moving.delete(field);
+        dropHold();
         unsettle(field);
         motion.observer?.disconnect();
         motion.unwatch();
         motion.release();
+        motion.contentAnimation?.cancel();
         motion.animation.cancel();
       };
       /** Runs `motion` as `animation`, and lets the field rest when it ends. */
@@ -325,10 +359,12 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const done = () => {
           if (moving.get(field) !== motion || motion.animation !== animation) return;
           moving.delete(field);
+          dropHold();
           unsettle(field);
           motion.observer?.disconnect();
           motion.unwatch();
           motion.release();
+          motion.contentAnimation?.cancel();
         };
         animation.addEventListener("finish", done, { once: true });
         animation.addEventListener("cancel", done, { once: true });
@@ -344,19 +380,50 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // serializes a length to six significant digits ("237.3828125px" reads "237.383px"), so a string
       // compare never matched a mid-motion height and the field kept it for good, tall and empty after a
       // long paste was cleared (cmux#75373).
-      let held: { field: HTMLElement; height: string; frame: number } | undefined;
+      let held:
+        | {
+            field: HTMLElement;
+            height: string;
+            previousHeight: string;
+            content?: HTMLElement;
+            top?: string;
+            previousTop?: string;
+            frame: number;
+          }
+        | undefined;
       /** Drops the one-frame hold now, unless something else set the field's height since. */
       const dropHold = () => {
         const hold = held;
         if (!hold) return;
         held = undefined;
         cancelAnimationFrame(hold.frame);
-        if (hold.field.style.height === hold.height) hold.field.style.removeProperty("height");
+        if (hold.field.style.height === hold.height) {
+          if (hold.previousHeight) hold.field.style.height = hold.previousHeight;
+          else hold.field.style.removeProperty("height");
+        }
+        if (hold.content && hold.top !== undefined && hold.content.style.top === hold.top) {
+          if (hold.previousTop) hold.content.style.top = hold.previousTop;
+          else hold.content.style.removeProperty("top");
+        }
       };
-      const holdFirstFrame = (field: HTMLElement, height: number) => {
+      const holdFirstFrame = (field: HTMLElement, height: number, content?: HTMLElement | null, topOffset = 0) => {
         dropHold();
+        const previousHeight = field.style.height;
         field.style.height = `${height}px`;
-        held = { field, height: field.style.height, frame: requestAnimationFrame(dropHold) };
+        let top: string | undefined;
+        let previousTop: string | undefined;
+        if (content && Math.abs(topOffset) > 0.01) {
+          previousTop = content.style.top;
+          content.style.top = `${topOffset}px`;
+          top = content.style.top;
+        }
+        held = {
+          field,
+          height: field.style.height,
+          previousHeight,
+          ...(content && top !== undefined ? { content, top, previousTop } : {}),
+          frame: requestAnimationFrame(dropHold),
+        };
       };
       const follow = (measuredTo?: number, tile = false, afterLayout = false) => {
         const field = scroller;
@@ -379,6 +446,16 @@ export function fieldGrowth(external: () => boolean): Plugin {
           running.animation.effect = effect;
           if (Math.abs(natural - running.to) < 0.5) return;
         }
+        const content = view.dom.closest<HTMLElement>(".acpmux-md-root") ?? (view.dom !== field ? view.dom : null);
+        // Measure any active content `top` offset BEFORE cancelling the field's height animation
+        // so both reads share the same fieldTop (used for smooth mid-motion reversals).
+        let priorContentShift = 0;
+        if (running?.contentAnimation && content) {
+          const drawnTop = content.getBoundingClientRect().top;
+          running.contentAnimation.cancel();
+          const naturalTop = content.getBoundingClientRect().top;
+          priorContentShift = drawnTop - naturalTop;
+        }
         const started = running?.animation.startTime ?? null;
         const scrolled = field.scrollTop;
         running?.animation.cancel();
@@ -400,11 +477,21 @@ export function fieldGrowth(external: () => boolean): Plugin {
           // start time runs from the next frame; left pending it would hold a frame still.
           const again = field.animate(running.keyframes, running.timing);
           if (started !== null) again.startTime = started;
-          // A reveal keeps the scroll it drew with; a growth that holds the text's end keeps it at the
-          // end (`holdBottom` runs on the scroll this sets); a shrink or a downward growth, its top.
-          field.scrollTop = running.reveal ? scrolled : running.holdsTop ? 0 : field.scrollHeight - field.clientHeight;
+          let againContent: Animation | undefined;
+          if (running.contentKeyframes && content && typeof content.animate === "function") {
+            againContent = content.animate(running.contentKeyframes, running.timing);
+            if (started !== null) againContent.startTime = started;
+          }
+          running.contentAnimation = againContent;
+          if (afterLayout) holdFirstFrame(field, from / scale, content, againContent ? priorContentShift / scale : 0);
+          // A reveal keeps the scroll it drew with; a growth held by content translate or a shrink
+          // holds scrollTop at 0; jsdom fallback (no content.animate) holds the scroll at end.
+          field.scrollTop = running.reveal
+            ? scrolled
+            : running.holdsTop || againContent
+              ? 0
+              : field.scrollHeight - field.clientHeight;
           run(field, running, again);
-          if (afterLayout) holdFirstFrame(field, from / scale);
           return;
         }
         if (running) land(field);
@@ -438,6 +525,22 @@ export function fieldGrowth(external: () => boolean): Plugin {
         // on in the next frame from where the field is drawn.
         const timeline = field.ownerDocument.timeline?.currentTime;
         if (typeof timeline === "number") animation.startTime = timeline;
+        // Main-thread subpixel `top` animation on .acpmux-md-root (position: relative): holds uncapped
+        // upward growth on the bottom edge in exact lockstep with field's height keyframes (avoiding
+        // integer scrollTop quantization jitter and WebKit compositor translate-vs-layout desync) and
+        // carries any in-flight offset smoothly to 0 on mid-motion reversals.
+        const useContentOffset = !reveal && content !== null && typeof content.animate === "function";
+        const startShiftCss = !holdsTop ? -(to - from) / scale : priorContentShift / scale;
+        let contentKeyframes: Keyframe[] | undefined;
+        let contentAnimation: Animation | undefined;
+        if (useContentOffset && Math.abs(startShiftCss) > 0.01) {
+          contentKeyframes = contentOffsetFrames(startShiftCss, 0, progress);
+          contentAnimation = content.animate(contentKeyframes, timing);
+          if (typeof timeline === "number") contentAnimation.startTime = timeline;
+        }
+        // Hold start geometry inline BEFORE reading/clamping scrollTop so afterLayout moves never
+        // compute scrollTop against the natural end height.
+        if (afterLayout) holdFirstFrame(field, from / scale, content, useContentOffset ? startShiftCss : 0);
         if (running && reveal) field.scrollTop = scrolled;
         // The text rewrapped meanwhile (the actions beside it changed width): move to its height. Its
         // first call is the observation starting, with nothing changed.
@@ -463,6 +566,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const motion: Motion = {
           animation,
           keyframes,
+          ...(contentAnimation ? { contentAnimation, contentKeyframes } : {}),
           timing,
           to,
           end: now + duration,
@@ -471,9 +575,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
           tile: tileMove,
           observer,
           unwatch: watchMotionGate(field, () => land(field)),
-          // The text fits the height it lands on: a growth holds its end on the bottom edge by the scroll,
-          // which reaches 0 as the field lands; a shrink (and New Tab's growth) holds it on the top.
-          release: reveal ? () => {} : holdsTop ? holdTop(field) : holdBottom(field),
+          // The text fits the height it lands on: when content `top` holds the bottom edge (or on
+          // shrinks/downward growth), keep scrollTop pinned at 0 so native caret reveal never double-scrolls;
+          // fall back to holdBottom when Element.animate is unavailable on content (jsdom).
+          release: reveal ? () => {} : holdsTop || useContentOffset ? holdTop(field) : holdBottom(field),
         };
         moving.set(field, motion);
         // Read at the end height above: the text fits the field it lands on, so no thumb meanwhile.
@@ -482,7 +587,6 @@ export function fieldGrowth(external: () => boolean): Plugin {
         // flashThumbOnLength, told before this) is the motion's too: the draft fits where it lands.
         if (!capped) unmarkScrolling(field);
         run(field, motion, animation);
-        if (afterLayout) holdFirstFrame(field, from / scale);
         observer?.observe(view.dom);
         // The transcript takes the end height into its room now and moves its rows on this curve.
         let claimed = !outside;
@@ -524,6 +628,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
             newTile ||
             external() ||
             moving.has(scroller!) ||
+            blockStructureChanged(next.state, previous) ||
             restObserver === undefined ||
             typeof requestAnimationFrame !== "function";
           if (immediate) {
