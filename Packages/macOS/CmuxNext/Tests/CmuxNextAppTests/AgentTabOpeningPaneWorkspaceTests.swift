@@ -62,6 +62,42 @@ struct AgentTabOpeningPaneWorkspaceTests {
         #expect(selection.revealTurn == reveal)
     }
 
+    @Test func firstChatKeepsItsWorkspaceWhenTheCreationReplyBeatsTheTree() throws {
+        let services = try Self.services()
+        let tabs = services.agentTabs
+        let daemon = services.daemon
+        let key = WorkspaceKey.generate()
+        let made = try #require(tabs.showWorkspace(key, name: "First chat", index: nil, cwd: nil, token: nil,
+                                                   chat: AgentPaneSeed(), on: daemon, repair: services.emptyWorkspaces))
+        defer { made.abandon() }
+        let machine = daemon.machineID
+        let real = "tab_first"
+        tabs.rekey(made.tabKey, to: real, machine: machine)
+        #expect(daemon.store.workspace(holdingTab: real) == nil)
+        #expect(tabs.agentHome(of: real, machine: machine)?.workspace == key.rawValue)
+        #expect(tabs.agentHome(of: made.tabKey, machine: machine)?.workspace == key.rawValue)
+        #expect(tabs.agentHome(of: real, machine: "another-machine") == nil)
+        tabs.release(real, machine: machine)
+        #expect(tabs.agentHome(of: real, machine: machine) == nil)
+    }
+
+    @Test func freshQuickChatsHaveDistinctPrivateStartFoldersBeforePlacement() throws {
+        let services = try Self.services()
+        let first = try #require(services.agentTabs.standaloneView(seed: AgentPaneSeed(surface: .quick)))
+        let second = try #require(services.agentTabs.standaloneView(seed: AgentPaneSeed(surface: .quick)))
+        let home = try #require(first.model.transport.agentHome())
+        #expect(home.home == AgentTabStore.agentHomes)
+        #expect(AgentHome.isSafeID(home.workspace))
+        #expect(first.model.transport.agentHome() == home)
+        let other = try #require(second.model.transport.agentHome())
+        #expect(other.workspace != home.workspace)
+        #expect(first.model.quickWorkspaceKey?.rawValue == home.workspace)
+        #expect(first.model.transport.workspaceID() == nil)
+        let resume = try #require(services.agentTabs.standaloneView(seed: AgentPaneSeed(surface: .quick), session: "existing"))
+        #expect(resume.model.quickWorkspaceKey == nil)
+        #expect(resume.model.transport.agentHome() == nil)
+    }
+
     @Test func aTabNoPaneListsYetBelongsToTheWorkspaceOfThePaneItOpenedIn() throws {
         let services = try Self.services()
         let tabs = services.agentTabs

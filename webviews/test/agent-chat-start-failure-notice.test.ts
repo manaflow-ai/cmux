@@ -128,3 +128,36 @@ test("the start card says an unclassified plain reason in its sentence; raw text
   expect(raw.sentence).toBe("Claude Code (sr2 internal) couldn’t start.");
   expect(raw.detail).toContain("panicked");
 });
+
+test("a first send distinguishes a missing workspace from a private folder that could not be created", () => {
+  for (const [reason, expected] of [
+    ["path.no_start_folder", "This chat has no workspace folder."],
+    ["path.agent_home_unmade", "cmux couldn’t create this chat’s private folder."],
+  ] as const) {
+    const error = Object.assign(new Error("Refused by the cmux host"), {
+      code: "transport.path_invalid",
+      reason,
+      method: "session/new",
+      detail: "internal folder diagnostic",
+    });
+    for (const harness of ["claude", undefined]) {
+      const text = startFailureNotice(translate, harness, error);
+      expect(text).toContain(expected);
+      expect(text).not.toContain("no longer exists");
+      expect(text).not.toContain("internal folder diagnostic");
+    }
+  }
+});
+
+test("a local start reason reaches first send even without a switch or a string error code", () => {
+  const refused = Object.assign(new Error("Agent startup failed"), {
+    code: -32000,
+    reason: "agent.sign_in_required",
+    errorKind: "auth.expired",
+  });
+  expect(startFailureNotice(translate, "claude", refused)).toBe("Claude Code's sign-in expired on this machine.");
+  expect(startFailureNotice(translate, undefined, refused)).toContain("sign");
+  expect(startFailureNotice(translate, "claude", Object.assign(refused, { errorKind: undefined }))).toBe(
+    "Claude Code isn't signed in on this machine.",
+  );
+});

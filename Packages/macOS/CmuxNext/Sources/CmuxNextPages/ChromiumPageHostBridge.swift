@@ -90,6 +90,8 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// A child frame's navigation invalidates the sender cache, but the main page still
     /// needs the rest of its reply. Only replacing that page ends an in-flight transfer.
     private var documentEpoch = 0
+    /// One fresh snapshot per document after a lost readiness report. Never resend in a loop.
+    private var requestedReadinessRecovery = false
 
     /// - Parameters:
     ///   - page: The Chromium page.
@@ -180,6 +182,7 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// `about:` commit, one the navigation policy sends back): no kept sender outlives it.
     public func documentReplaced() {
         documentEpoch += 1
+        requestedReadinessRecovery = false
         forgetSenders()
     }
 
@@ -360,17 +363,23 @@ public final class ChromiumPageHostBridge: PageHostBridge {
 
     private func answer(_ message: ChromiumPageHostWire.Message, context: Int) async {
         guard let page else { return }
+        let document = documentEpoch
         guard let sender = await sender(of: context, keepsAsking: fireAndForget.contains(message.name)) else {
-            // Answered as if from a subframe, the main frame's message was refused as untrusted and a
-            // fire-and-forget one (input readiness) was lost without a word, so typing stayed held for
-            // good. Dropped here instead; the page re-sends its readiness, and a call settles with null.
             unknownSenders += 1
+            // The input script posts some transitions only once. Ask the current main document
+            // for fresh state, never trust the dropped body. Its reply goes through sender() too.
+            if document == documentEpoch, !requestedReadinessRecovery, !rendererGone,
+               message.name == PageInputReadiness.handlerName, fireAndForget.contains(message.name) {
+                requestedReadinessRecovery = true
+                evaluate("globalThis.__cmuxInputReadyResend?.();")
+            }
             logger.error("page host message \(message.name, privacy: .public) dropped: its sender context \(context) did not answer the sender check")
             guard message.name == PageHostTrust.handlerName, handler != nil, let seq = message.seq else { return }
             let expression = ChromiumPageHostWire.resolveExpression(seq: seq, reply: nil)
             _ = try? await page.devTools("Runtime.evaluate", params: ["expression": expression, "contextId": context, "silent": true])
             return
         }
+        guard document == documentEpoch else { return }
         let request = PageHostMessage(frameURL: sender.url, isMainFrame: sender.isTop, body: message.body, json: message.json)
         if message.name != PageHostTrust.handlerName {
             guard fireAndForget.contains(message.name), request.isMainFrame else { return }
@@ -397,11 +406,8 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         answered += 1
     }
 
-    /// The sender of the messages of execution context `context`: kept from its first answer, else
-    /// asked of the context (one ask at a time per context, ``askSender(of:)``). Before, every message
-    /// cost a DevTools round trip in the browser's call order, behind the page's queued scripts
-    /// (cmux#48605: a chat page's open makes dozens of calls, and under load the handshake and the
-    /// first-paint report waited behind them until the loading state gave up). Nil when no try answered.
+    /// Cache successful checks and share one in-flight request per context. Rechecking
+    /// every message delays the page's handshake and first paint under load (#48605).
     func sender(of context: Int) async -> ChromiumPageHostWire.Sender? {
         if let known = senders[context] { return known }
         if let out = senderAsks[context] { return await out.value }
@@ -417,10 +423,8 @@ public final class ChromiumPageHostBridge: PageHostBridge {
         return sender
     }
 
-    /// The sender check of `context`, ``senderTries`` times at most (20 then 80 ms apart): under full CPU load
-    /// (or right after a navigation) one `Runtime.evaluate` can time out or fail, and the message is the
-    /// page's main frame more often than not. Nil when every try failed; that failure is not kept, so the
-    /// context's next message asks again.
+    /// A busy page may time out immediately after navigation. Retry after 20 and
+    /// 80 ms, without caching failure.
     private func askSender(of context: Int) async -> ChromiumPageHostWire.Sender? {
         var backoff = Backoff(initial: .milliseconds(20), maximum: .milliseconds(80), multiplier: 4, jitter: 0)
         var failure = "the page is gone"
@@ -449,12 +453,8 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// How many times the sender check is tried before its message is dropped.
     nonisolated static let senderTries = 3
 
-    /// The sender of a message the page sends once and never again (its first-paint report
-    /// `cmuxPagePainted`, its input readiness): asked again for ``fireAndForgetRounds`` more rounds, spaced by
-    /// ``fireAndForgetBackoff`` (each round follows a failed check), before the message is dropped. Dropped after one round,
-    /// the first-paint report was gone for good, the pane's document counted as never drawn, and the
-    /// loading state's give-up kept the cover over a live new chat for minutes (a page busy right
-    /// after its load: 192 s, 444 s, 2026-11-29). A call has its own retry (the page asks again).
+    /// Fire-and-forget reports like first paint can arrive while the page is too busy
+    /// to answer. Give their sender check extra rounds. Calls have their own retries.
     func sender(of context: Int, keepsAsking: Bool) async -> ChromiumPageHostWire.Sender? {
         if let sender = await sender(of: context) { return sender }
         guard keepsAsking else { return nil }

@@ -11076,7 +11076,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       harness: failedSwitch.harness,
       error: failedSwitch.error || translate("switch.unknownError"),
       ...(failedSwitch.code ? { code: failedSwitch.code } : {}),
-      // The actual failure, under Details, as the start-failed card had it.
+      ...(failedSwitch.signInExpired && { signInExpired: true as const }),
       ...(failedSwitch.cause ? { cause: failedSwitch.cause } : {}),
       local: true,
     });

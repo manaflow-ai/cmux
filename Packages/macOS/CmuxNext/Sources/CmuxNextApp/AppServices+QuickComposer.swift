@@ -38,14 +38,12 @@ extension AppServices {
         return true
     }
 
-    /// A new workspace in the sidebar whose selected tab is the started chat
-    /// (`agent.openSessionWorkspace`'s path): nothing takes focus or
-    /// switches workspaces. False when the daemon is offline or the
-    /// workspace or its tab could not be made.
+    /// Use the key reserved for this chat's private folder. If placement fails the
+    /// panel keeps the chat. A successful placement never takes focus.
     private func startQuickChatInBackground(_ start: AgentPaneQuickStart) async -> Bool {
         let work: ActionWork
         do {
-            work = try AgentSessionWorkspace.open(session: start.sessionId, name: start.name, cwd: start.cwd, services: self)
+            work = try AgentSessionWorkspace.open(session: start.sessionId, name: start.name, key: quickComposer.chat?.model.quickWorkspaceKey ?? .generate(), cwd: start.cwd, services: self)
         } catch {
             daemon.logger.error("start agent: background start refused: \(String(describing: error), privacy: .public)")
             return false

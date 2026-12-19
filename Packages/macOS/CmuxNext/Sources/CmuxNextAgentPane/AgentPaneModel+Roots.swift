@@ -1,7 +1,28 @@
+public import CmuxNextDaemon
 import Foundation
 
 /// The folders a pane's frames may name (``AcpmuxPathPolicy``) and where a new chat starts.
 extension AgentPaneModel {
+    /// Start Agent sends before its sidebar workspace exists. Use its own private
+    /// folder, never the focused pane's roots. A resumed session keeps its folder.
+    func wireStartFolders() {
+        if seed?.surface == .quick, sessionId == nil, let home = AgentHome.standard {
+            let fill = AgentHomeFill(home: home, workspace: WorkspaceKey.generate().rawValue)
+            workspaceAgentHome = { fill }
+        }
+        transport.roots = { [weak self] in self?.roots() ?? [] }
+        transport.gestureRoots = { [weak self] in self?.gestureRoots() ?? [] }
+        transport.primaryRoot = { [weak self] in self?.primaryRoot() }
+        transport.inheritedFolders = { [weak self] in self?.inheritedFolders() ?? [] }
+        transport.agentHome = { [weak self] in self?.startFolders.answer?.agentHomeFill ?? self?.workspaceAgentHome?() }
+    }
+
+    /// The same key becomes the workspace's when the panel hands its new chat to the sidebar.
+    public var quickWorkspaceKey: WorkspaceKey? {
+        guard seed?.surface == .quick, let fill = workspaceAgentHome?() else { return nil }
+        return WorkspaceKey(rawValue: fill.workspace)
+    }
+
     /// The host's own roots for ``AcpmuxPathPolicy``: the workspace's local tab folders, the
     /// handshake's cwd and the new tab page's cwd.
     func roots() -> [String] {

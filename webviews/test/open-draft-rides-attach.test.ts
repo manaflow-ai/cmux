@@ -9,7 +9,7 @@ import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
 const CHAT = "0190a000-0000-7000-8000-0000000000d7";
 const START = Date.UTC(2026, 10, 22, 1, 0, 0);
 
-function fakeDaemon() {
+function fakeDaemon(refuseDrafts = 0) {
   const asked: { method: string; params: any; afterAttachAnswered: boolean }[] = [];
   let attachAnswered = false;
   let draft = "kept draft";
@@ -49,6 +49,11 @@ function fakeDaemon() {
       send(raw: string) {
         const message = JSON.parse(raw);
         asked.push({ method: message.method, params: message.params, afterAttachAnswered: attachAnswered });
+        if (message.method === "_acpmux/draft_get" && refuseDrafts-- > 0) {
+          const error = { code: -32000, message: "Refused", data: { code: "transport.session_not_in_pane" } };
+          queueMicrotask(() => socket.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", id: message.id, error }) }));
+          return;
+        }
         if (message.id !== undefined)
           queueMicrotask(() =>
             socket.onmessage?.({
@@ -117,4 +122,18 @@ test("a read of another chat asks acpmux for that chat", async () => {
   await client.readDraft(other);
   expect(daemon.drafts().map((entry) => entry.params.sessionId)).toEqual([CHAT, other]);
   client.close();
+});
+
+test("a draft read refused before the pane owns the chat retries once after attach", async () => {
+  for (const refusals of [1, 2]) {
+    const daemon = fakeDaemon(refusals);
+    const client = await connect(daemon);
+    try {
+      if (refusals === 1) expect(await client.readDraft(CHAT)).toEqual({ draft: "kept draft" });
+      else await expect(client.readDraft(CHAT)).rejects.toMatchObject({ code: "transport.session_not_in_pane" });
+      expect(daemon.drafts().map((entry) => entry.afterAttachAnswered)).toEqual([false, true]);
+    } finally {
+      client.close();
+    }
+  }
 });

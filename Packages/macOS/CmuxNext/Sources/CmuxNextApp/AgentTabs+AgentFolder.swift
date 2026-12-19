@@ -56,13 +56,14 @@ extension AgentTabStore {
     /// Whether the user explicitly picked an agent-home folder on tab `key`.
     func pickedAgentHome(of key: String, machine: String? = nil) -> Bool { views[resolvedKey(tabKey(key, machine: machine))]?.model.pickedAgentHome == true }
 
-    /// The workspace that holds agent tab `key`, on its local store; before a pane lists it (a chat starting first: path.no_start_folder), its opening pane's. Never the home folder.
+    /// A create reply can rename a tab before the tree replaces its provisional id.
+    /// A new workspace has only that stand-in, with no opening pane to fall back to.
     func workspace(holding key: String, machine: String? = nil) -> WorkspaceModel? {
         let scoped = tabKey(key, machine: machine)
         guard let store = tabStores[scoped] else { return nil }
-        return store.workspaces.first { workspace in
-            workspace.screens.contains { $0.panes.contains { $0.tabs.contains { $0.id == scoped.key } } }
-        } ?? openedInPane[scoped].flatMap { store.workspace(containing: $0) }
+        return store.workspace(holdingTab: scoped.key)
+            ?? aliases.first { $0.key.machine == scoped.machine && $0.value == scoped.key }.flatMap { store.workspace(holdingTab: $0.key.key) }
+            ?? openedInPane[scoped].flatMap { store.workspace(containing: $0) }
     }
 
     /// The local folders of the workspace that holds agent tab `key`: its agent folder first, then
