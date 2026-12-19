@@ -280,8 +280,8 @@ jobs:
             done
             return 1
           }
-          # actions/checkout already checked out refs/heads/$BASE_REF into HEAD. On mirror-backed runners, the
-          # checkout is unshallow with /var/lib/cmux-git/cmux.git as an alternate: reuse HEAD as origin/$BASE_REF
+          # The checkout step above already checked out refs/heads/$BASE_REF into HEAD. On mirror-backed runners, the
+          # checkout is unshallow with the runner'''s git mirror as an alternate: reuse HEAD as origin/$BASE_REF
           # and fetch only HEAD_SHA by 40-hex SHA so cmux-git-shim's local mirror fast-path (0 network) or a small
           # delta fetch against base_tip_sha runs instead of a 7-day --shallow-since pack (~30-45 s, which also
           # wrote .git/shallow and forced an ~8 s shallow-with-mirror workspace wipe on the next job). Fall back

@@ -62,6 +62,7 @@ class GalleryAdvisoryCaptureSpeedupTest(unittest.TestCase):
         self.assertIn('CMUX_GALLERY_FRAME_ONLY="$base_frame_only"', self.capture_run)
 
     def test_base_node_modules_reuse_is_guarded_by_lockfile_diff_with_fallback(self) -> None:
+        self.assertIn('base_prep() {\n  cd "$GITHUB_WORKSPACE"', self.capture_run)
         self.assertIn('diff --quiet "$base_sha" HEAD -- bun.lock webviews/package.json', self.capture_run)
         self.assertIn('cp -al "$GITHUB_WORKSPACE/webviews/node_modules"', self.capture_run)
         self.assertIn("bun install --frozen-lockfile", self.capture_run)
