@@ -61,6 +61,8 @@ public enum FeedbackSubmissionError: Error, Equatable, Sendable {
 public struct FeedbackClient: Sendable {
     public typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
+    // The server validates JavaScript string lengths in UTF-16 code units.
+    public static let messageLimit = 4_000
     public static let defaultEndpoint = URL(string: "https://cmux.com/api/feedback")!
     public static let egressTransport: Transport = { request in
         try await CmuxEgress.shared(site: "CmuxMobileModel.FeedbackClient").data(for: request)
@@ -89,8 +91,8 @@ public struct FeedbackClient: Sendable {
         guard (200..<300).contains(http.statusCode) else {
             throw FeedbackSubmissionError.rejected(statusCode: http.statusCode)
         }
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              object["ok"] as? Bool == true else {
+        struct Receipt: Decodable { let ok: Bool }
+        guard (try? JSONDecoder().decode(Receipt.self, from: data))?.ok == true else {
             throw FeedbackSubmissionError.invalidResponse
         }
     }
@@ -103,7 +105,7 @@ public struct FeedbackClient: Sendable {
         guard Self.isValidEmail(trimmedEmail) else { throw FeedbackSubmissionError.invalidEmail }
         let trimmedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedMessage.isEmpty else { throw FeedbackSubmissionError.emptyMessage }
-        guard trimmedMessage.count <= 4_000 else { throw FeedbackSubmissionError.messageTooLong }
+        guard trimmedMessage.utf16.count <= Self.messageLimit else { throw FeedbackSubmissionError.messageTooLong }
 
         let multipart = FeedbackMultipart()
         var request = URLRequest(url: endpoint, timeoutInterval: 60)
@@ -115,7 +117,10 @@ public struct FeedbackClient: Sendable {
     }
 
     public static func isValidEmail(_ raw: String) -> Bool {
-        raw.range(of: #"^[A-Z0-9a-z._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$"#, options: .regularExpression) != nil
+        raw.utf16.count <= 320 && raw.range(
+            of: #"^(?!\.)(?!.*\.\.)[A-Za-z0-9_+.'%-]*[A-Za-z0-9_+%-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$"#,
+            options: .regularExpression
+        ) != nil
     }
 }
 

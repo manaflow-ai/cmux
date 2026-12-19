@@ -1,82 +1,71 @@
 import XCTest
 
-/// The inline Settings feedback composer across its empty, typing, multiline, sending, sent and
-/// error states. The demo transport is DEBUG-only and never sends a real report.
+/// A controlled transport exercises the UI without sending a report to support.
 final class SettingsFeedbackComposerUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
     }
 
-    @MainActor func testDarkEmptyTypingAndMultiline() { walkTyping(appearance: "dark") }
-    @MainActor func testLightEmptyTypingAndMultiline() { walkTyping(appearance: "light") }
-    @MainActor func testLightSendingAndSent() { walkSend(appearance: "light", demo: "success") }
-    @MainActor func testDarkSendingAndError() { walkSend(appearance: "dark", demo: "error") }
+    @MainActor func testLightDraftAndSending() { walk(appearance: "light", outcome: "sending") }
+    @MainActor func testDarkDraftAndSending() { walk(appearance: "dark", outcome: "sending") }
+    @MainActor func testLightSent() { walk(appearance: "light", outcome: "success") }
+    @MainActor func testDarkSent() { walk(appearance: "dark", outcome: "success") }
+    @MainActor func testLightError() { walk(appearance: "light", outcome: "error") }
+    @MainActor func testDarkError() { walk(appearance: "dark", outcome: "error") }
 
     @MainActor
-    private func walkTyping(appearance: String) {
-        let app = launch(appearance: appearance)
-        let field = feedbackField(in: app)
-        let send = app.buttons["settings.feedback.send"].firstMatch
-        XCTAssertTrue(send.waitForExistence(timeout: 10))
-        XCTAssertFalse(send.isEnabled, "empty feedback must not be sendable")
-        shot(app, "feedback-\(appearance)-empty")
-
-        field.tap()
-        field.typeText("The first line")
-        shot(app, "feedback-\(appearance)-typing")
-        field.typeText("\nThe second line\nThe third line")
-        shot(app, "feedback-\(appearance)-multiline")
-        app.terminate()
-    }
-
-    @MainActor
-    private func walkSend(appearance: String, demo: String) {
-        let app = launch(appearance: appearance, demo: demo)
-        let field = feedbackField(in: app)
-        field.tap()
-        field.typeText("A reproducible feedback report")
-        let send = app.buttons["settings.feedback.send"].firstMatch
-        XCTAssertTrue(send.waitForExistence(timeout: 10) && send.isEnabled)
-        send.tap()
-        pause(0.08)
-        shot(app, "feedback-\(appearance)-sending")
-
-        let status = app.descendants(matching: .any)["settings.feedback.status"].firstMatch
-        let error = app.descendants(matching: .any)["settings.feedback.error"].firstMatch
-        if demo == "success" {
-            XCTAssertTrue(status.waitForExistence(timeout: 5))
-            XCTAssertTrue(status.label.contains("Feedback sent"), app.debugDescription)
-            shot(app, "feedback-\(appearance)-sent")
-        } else {
-            XCTAssertTrue(error.waitForExistence(timeout: 5))
-            shot(app, "feedback-\(appearance)-error")
-        }
-        app.terminate()
-    }
-
-    @MainActor
-    private func launch(appearance: String, demo: String? = nil) -> XCUIApplication {
+    private func walk(appearance: String, outcome: String) {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        if let demo { app.launchEnvironment["CMUX_MOBILE_FEEDBACK_DEMO"] = demo }
+        app.launchEnvironment["CMUX_MOBILE_FEEDBACK_DEMO"] = outcome
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings",
-                                "-cmuxMobile.settings.appearance", appearance,
-                                "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light"]
+                                "-cmuxMobile.settings.appearance", appearance]
         app.launch()
+        defer { app.terminate() }
         app.passFirstRunSetup()
-        return app
-    }
-
-    @MainActor
-    private func feedbackField(in app: XCUIApplication) -> XCUIElement {
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 30))
         let field = app.textViews["settings.feedback.field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 30), "feedback field missing\n\(app.debugDescription)")
-        let list = app.collectionViews.firstMatch
-        for _ in 0..<8 where !field.isHittable { list.swipeUp(velocity: .slow); pause(0.2) }
-        XCTAssertTrue(field.isHittable, "feedback field is not visible\n\(app.debugDescription)")
-        return field
+        let send = app.buttons["settings.feedback.send"].firstMatch
+        let status = app.staticTexts["settings.feedback.status"].firstMatch
+        // A List may not create its lower rows until the first scroll.
+        for _ in 0..<5 {
+            if field.exists && field.isHittable && status.exists && status.isHittable { break }
+            app.swipeUp(velocity: 950)
+        }
+        XCTAssertTrue(field.isHittable && send.isHittable, app.debugDescription)
+        XCTAssertFalse(send.isEnabled)
+        if outcome == "sending" { shot(app, "feedback-\(appearance)-empty") }
+        field.tap()
+        let first = "I use cmux on my commute."
+        field.typeText(first)
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        if outcome == "sending" {
+            shot(app, "feedback-\(appearance)-typing")
+            let height = field.frame.height
+            field.typeText("\nCould I pin a workspace?\nThat would save a few taps.")
+            XCTAssertGreaterThan(field.frame.height, height)
+            shot(app, "feedback-\(appearance)-multiline")
+        }
+        XCTAssertTrue(send.isHittable, "The keyboard must leave the arrow in reach.")
+        send.tap()
+        switch outcome {
+        case "success":
+            XCTAssertTrue(status.wait(for: \.label, toEqual: "Feedback sent. Thanks for helping improve cmux.", timeout: 10))
+            XCTAssertFalse(send.isEnabled)
+            XCTAssertFalse((field.value as? String ?? "").contains(first))
+            shot(app, "feedback-\(appearance)-sent")
+        case "error":
+            XCTAssertTrue(status.wait(for: \.label, toEqual: "Couldn’t send feedback. Check your connection and try again.", timeout: 10))
+            XCTAssertEqual(field.value as? String, first)
+            XCTAssertTrue(send.isEnabled)
+            shot(app, "feedback-\(appearance)-error")
+        default:
+            XCTAssertTrue(status.wait(for: \.label, toEqual: "Sending…", timeout: 10))
+            XCTAssertFalse(send.isEnabled)
+            shot(app, "feedback-\(appearance)-sending")
+        }
     }
 
     @MainActor
@@ -85,9 +74,5 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-    }
-
-    private func pause(_ seconds: TimeInterval) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 }

@@ -7,55 +7,84 @@ import UIKit
 
 private let feedbackTheme = CmuxMobileTheme.standard
 
-/// The inline Settings feedback composer. Its field and send circle intentionally follow the
-/// agent chat composer so feedback has the same typing, keyboard and focus behavior.
-struct FeedbackComposer: View {
-    let initialEmail: String?
-    let client: FeedbackClient
-    @State private var message = ""
-    @State private var replyEmail: String
-    @State private var focused = false
-    @State private var state: SubmissionState = .idle
-
-    init(email: String?, client: FeedbackClient = FeedbackClient()) {
-        initialEmail = email
-        self.client = client
-        _replyEmail = SwiftUI.State(initialValue: email ?? "")
+/// Owned by the Settings root, so scrolling a row offscreen or searching cannot
+/// lose the draft, start a second send, or detach the request from its status.
+@MainActor @Observable
+final class FeedbackDraft {
+    struct Submission: Identifiable {
+        let id = UUID()
+        let email: String
+        let message: String
     }
 
-    private enum SubmissionState: Equatable {
-        case idle
-        case sending
-        case sent
-        case error
+    enum Status { case idle, sent, failed }
+
+    var message = "" { didSet { status = .idle } }
+    var replyEmail = "" { didSet { status = .idle } }
+    private(set) var pending: Submission?
+    private(set) var status = Status.idle
+
+    private var trimmed: String { message.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var tooLong: Bool { trimmed.utf16.count > FeedbackClient.messageLimit }
+    var sending: Bool { pending != nil }
+
+    func canSend(email: String) -> Bool {
+        !sending && !trimmed.isEmpty && !tooLong && FeedbackClient.isValidEmail(email)
     }
 
-    private enum DemoMode: Equatable {
-        case sending
-        case success
-        case error
+    func enqueue(email: String) {
+        guard canSend(email: email) else { return }
+        status = .idle
+        pending = Submission(email: email, message: message)
+    }
 
-        #if DEBUG
-        init?(environment: [String: String] = ProcessInfo.processInfo.environment) {
-            switch environment["CMUX_MOBILE_FEEDBACK_DEMO"] {
-            case "sending": self = .sending
-            case "success": self = .success
-            case "error": self = .error
-            default: return nil
-            }
-        }
+    func submit(_ request: Submission, client: FeedbackClient = FeedbackClient()) async {
+        guard pending?.id == request.id else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        // Exercise the actual client with a controlled response, never email a UI-test draft.
+        let mode = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEEDBACK_DEMO"]
+        if mode == "sending" { return } // Keep the fixture pending until the test closes the app.
+        let client = mode == nil ? client : FeedbackClient(transport: { request in
+            guard let url = request.url, let response = HTTPURLResponse(
+                url: url, statusCode: mode == "success" ? 200 : 503, httpVersion: nil, headerFields: nil
+            ) else { throw FeedbackSubmissionError.invalidResponse }
+            return (Data(#"{"ok":true}"#.utf8), response)
+        })
         #endif
+        defer { if pending?.id == request.id { pending = nil } }
+        do {
+            try await client.submit(email: request.email, message: request.message)
+            guard !Task.isCancelled, pending?.id == request.id, message == request.message else { return }
+            message = ""
+            status = .sent
+            feedbackTheme.haptics.success()
+        } catch {
+            guard !Task.isCancelled, pending?.id == request.id else { return }
+            status = .failed
+            feedbackTheme.haptics.error()
+        }
+    }
+}
+
+struct FeedbackComposer: View {
+    @Bindable var draft: FeedbackDraft
+    let email: String?
+    @State private var focused = false
+
+    private var accountEmail: String? {
+        guard let email = email?.trimmingCharacters(in: .whitespacesAndNewlines),
+              FeedbackClient.isValidEmail(email) else { return nil }
+        return email
     }
 
-    private var trimmedMessage: String { message.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var trimmedEmail: String { replyEmail.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var hasEmail: Bool { FeedbackClient.isValidEmail(trimmedEmail) }
-    private var canSend: Bool { !trimmedMessage.isEmpty && hasEmail && state != .sending }
+    private var replyTo: String { accountEmail ?? draft.replyEmail.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSend: Bool { draft.canSend(email: replyTo) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if initialEmail == nil {
-                TextField(FeedbackStrings.replyEmail, text: $replyEmail)
+            if accountEmail == nil {
+                TextField(FeedbackStrings.replyEmail, text: $draft.replyEmail)
+                    .disabled(draft.sending)
                     .textContentType(.emailAddress)
                     .keyboardType(.emailAddress)
                     .textInputAutocapitalization(.never)
@@ -67,15 +96,18 @@ struct FeedbackComposer: View {
             }
 
             VStack(alignment: .leading, spacing: 0) {
-                FeedbackComposerField(text: $message, placeholder: FeedbackStrings.placeholder,
+                FeedbackComposerField(text: $draft.message, placeholder: FeedbackStrings.placeholder,
                                       isFocused: $focused, onSend: send)
+                    .disabled(draft.sending)
                     .padding(.horizontal, FeedbackMetrics.textInset)
                     .padding(.top, FeedbackMetrics.textTop)
                     .padding(.bottom, FeedbackMetrics.textBottom)
 
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
-                    if state == .sending {
+                        .contentShape(.rect)
+                        .onTapGesture { if !draft.sending { focused = true } }
+                    if draft.sending {
                         CmuxSpinner(tint: feedbackTheme.colors.label2.color, role: .inline)
                             .controlSize(.small)
                             .accessibilityLabel(FeedbackStrings.sending)
@@ -88,20 +120,8 @@ struct FeedbackComposer: View {
             .frame(minHeight: FeedbackMetrics.draftHeight, alignment: .bottom)
             .fixedSize(horizontal: false, vertical: true)
             .cmuxMobileGlassEffect(.regular, in: RoundedRectangle(cornerRadius: FeedbackMetrics.cardRadius, style: .continuous))
-            .accessibilityIdentifier("settings.feedback")
 
             status
-        }
-        .onChange(of: message) { _, value in
-            if state == .sent, !value.isEmpty { state = .idle }
-        }
-        .task {
-            #if DEBUG
-            if let demo = DemoMode(), demo == .sending, message.isEmpty {
-                message = FeedbackStrings.demoMessage
-                state = .sending
-            }
-            #endif
         }
     }
 
@@ -122,79 +142,40 @@ struct FeedbackComposer: View {
     }
 
     @ViewBuilder private var status: some View {
-        switch state {
-        case .idle:
-            Text(FeedbackStrings.footer)
-                .font(feedbackTheme.type.meta)
-                .foregroundStyle(feedbackTheme.colors.label2)
-                .accessibilityIdentifier("settings.feedback.status")
-        case .sending:
-            Text(FeedbackStrings.sending)
-                .font(feedbackTheme.type.meta)
-                .foregroundStyle(feedbackTheme.colors.label2)
-                .accessibilityIdentifier("settings.feedback.status")
-        case .sent:
-            Text(FeedbackStrings.sent)
-                .font(feedbackTheme.type.meta)
-                .foregroundStyle(feedbackTheme.colors.success.color)
-                .accessibilityIdentifier("settings.feedback.status")
-        case .error:
-            Text(FeedbackStrings.error)
-                .font(feedbackTheme.type.meta)
-                .foregroundStyle(feedbackTheme.colors.danger.color)
-                .accessibilityIdentifier("settings.feedback.error")
+        Group {
+            if draft.tooLong {
+                Text(FeedbackStrings.tooLong).foregroundStyle(feedbackTheme.colors.danger.color)
+            } else if draft.sending {
+                Text(FeedbackStrings.sending)
+            } else {
+                switch draft.status {
+                case .idle: Text(FeedbackStrings.footer)
+                case .sent: Text(FeedbackStrings.sent).foregroundStyle(feedbackTheme.colors.success.color)
+                case .failed: Text(FeedbackStrings.error).foregroundStyle(feedbackTheme.colors.danger.color)
+                }
+            }
         }
+        .font(feedbackTheme.type.meta)
+        .foregroundStyle(feedbackTheme.colors.label2)
+        .accessibilityIdentifier("settings.feedback.status")
     }
 
     private func send() {
         guard canSend else { return }
-        state = .sending
-        let outgoingMessage = trimmedMessage
-        let outgoingEmail = trimmedEmail
-        #if DEBUG
-        if let demo = DemoMode() {
-            if demo == .sending { return }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(450))
-                guard !Task.isCancelled else { return }
-                finish(demo == .success)
-            }
-            return
-        }
-        #endif
-        Task { @MainActor in
-            do {
-                try await client.submit(email: outgoingEmail, message: outgoingMessage,
-                                       metadata: FeedbackAppMetadata.current())
-                finish(true)
-            } catch {
-                finish(false)
-            }
-        }
-    }
-
-    private func finish(_ success: Bool) {
-        if success {
-            message = ""
-            focused = false
-            state = .sent
-            feedbackTheme.haptics.success()
-        } else {
-            state = .error
-            feedbackTheme.haptics.error()
-        }
+        focused = false
+        draft.enqueue(email: replyTo)
     }
 }
 
-private enum FeedbackStrings {
+enum FeedbackStrings {
     static let replyEmail = String(localized: "mobile.feedback.replyEmail", defaultValue: "Reply email", bundle: .module)
     static let placeholder = String(localized: "mobile.feedback.placeholder", defaultValue: "Tell us what you think", bundle: .module)
     static let footer = String(localized: "mobile.feedback.footer", defaultValue: "Your feedback is sent to cmux with this app’s version.", bundle: .module)
     static let sending = String(localized: "mobile.feedback.sending", defaultValue: "Sending…", bundle: .module)
     static let sent = String(localized: "mobile.feedback.sent", defaultValue: "Feedback sent. Thanks for helping improve cmux.", bundle: .module)
     static let error = String(localized: "mobile.feedback.error", defaultValue: "Couldn’t send feedback. Check your connection and try again.", bundle: .module)
-    static let send = String(localized: "mobile.feedback.send", defaultValue: "Send feedback", bundle: .module)
-    static let demoMessage = "A feedback preview"
+    static let send = String(localized: "mobile.feedback.title", defaultValue: "Send feedback", bundle: .module)
+    static let tooLong = String(localized: "mobile.feedback.tooLong", defaultValue: "Shorten your feedback to 4,000 characters or fewer.", bundle: .module)
 }
 
 private enum FeedbackMetrics {
@@ -233,6 +214,7 @@ private struct FeedbackComposerField: UIViewRepresentable {
         view.returnKeyType = .default
         view.text = text
         view.placeholder = placeholder
+        view.accessibilityLabel = FeedbackStrings.send
         view.accessibilityIdentifier = "settings.feedback.field"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.required, for: .vertical)
@@ -241,6 +223,7 @@ private struct FeedbackComposerField: UIViewRepresentable {
 
     func updateUIView(_ view: FeedbackComposerTextView, context: Context) {
         context.coordinator.parent = self
+        if view.isEditable != context.environment.isEnabled { view.isEditable = context.environment.isEnabled }
         if context.coordinator.lastTypeSize != dynamicTypeSize {
             context.coordinator.lastTypeSize = dynamicTypeSize
             view.font = .preferredFont(forTextStyle: .body)

@@ -51,6 +51,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @State private var notificationPermission: NotificationPermission?
     /// The search field's text (Search Settings, at the bottom).
     @State private var query = ""
+    @State private var feedback = FeedbackDraft()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     // The v1-hidden features' developer switches (UnfinishedFeature): read so a flip redraws the rows.
@@ -200,13 +201,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                         }
                     }
                 }
-                Section {
-                    FeedbackComposer(email: auth.user?.email)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 12, trailing: 16))
-                        .listRowBackground(Color.clear)
-                } header: {
-                    Text(String(localized: "mobile.feedback.title", defaultValue: "Send feedback", bundle: .module))
-                }
+                feedbackSection
                 Section {
                     // Help, Troubleshooting and Support, Diagnostics and Copy Logs: one nested page.
                     NavigationLink(value: SettingsRoute.help) {
@@ -224,13 +219,18 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     VersionFooter().id("bottom")
                 }
               } else {
-                // Search: every page and setting this launch can show, each pushing the pages that hold it.
-                SettingsSearchResults(results: SettingsSearchIndex.results(searchText, in: SettingsSearchIndex.entries(searchAvailability)),
-                                      query: searchText) { entry in
-                    path = entry.path
+                let results = SettingsSearchIndex.results(searchText, in: SettingsSearchIndex.entries(searchAvailability))
+                // Show the same inline field for a matching search, with its current draft and status.
+                if results.contains(where: { $0.id == "feedback" }) { feedbackSection }
+                let pages = results.filter { $0.id != "feedback" }
+                if !pages.isEmpty || results.isEmpty {
+                    SettingsSearchResults(results: pages, query: searchText) { entry in
+                        path = entry.path
+                    }
                 }
               }
             }
+            .scrollDismissesKeyboard(.interactively)
             .searchable(text: $query, placement: .toolbar, prompt: Text("Search Settings"))
             // 20 pt from the search field to the first card (SPEC 2.3: the inset groups' 20 pt margin, on
             // the 4 pt grid). The margin adds to the list's own top inset, so it is the difference.
@@ -279,6 +279,20 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             }
         }
         .cmuxMobileNeutralControlTint()
+        .task(id: feedback.pending?.id) { [feedback, request = feedback.pending] in
+            if let request { await feedback.submit(request) }
+        }
+        .onChange(of: auth.user?.id) { feedback = FeedbackDraft() }
+    }
+
+    private var feedbackSection: some View {
+        Section {
+            FeedbackComposer(draft: feedback, email: auth.user?.email)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
+        } header: {
+            Text(FeedbackStrings.send)
+        }
     }
 
     /// Settings > Chief Calls, the OpenAI key page of calls and voice mode: while either shows
@@ -422,7 +436,7 @@ private struct PathAccess {
 /// Pushed settings pages.
 public enum SettingsRoute: Hashable, Sendable {
     case account, team, transport, devices, terminal, composer, notifications, acknowledgements
-    /// Help: the help links, Send feedback, and Diagnostics (Share diagnostics, the diagnostic code, Copy Logs).
+    /// Help: the help links and Diagnostics (Share diagnostics, the diagnostic code, Copy Logs).
     case help
     /// Browser → Open New Pages: on this iPhone, streamed from the Mac, or Automatic.
     case browser
