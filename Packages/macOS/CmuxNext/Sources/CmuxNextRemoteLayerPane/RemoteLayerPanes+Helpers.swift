@@ -18,6 +18,9 @@ public nonisolated struct RemoteLayerHelperCheck: Sendable {
     public var sealed: Bool?
     /// What the code asks to use of cmux itself (``RemoteLayerCode/statedAccess``).
     public var statedAccess: ControlHelperAccess?
+    /// `CMUXHelperBackground` in the signed Info.plist. cmux may start this
+    /// helper before its first pane and supervise it between surfaces.
+    public var background = false
 
     /// What the person's Add of it would let it use of cmux: what it asks for, when its code is sealed. Code that is
     /// not sealed gets none, so its card promises none.
@@ -51,8 +54,11 @@ public nonisolated struct RemoteLayerHelperCheck: Sendable {
         // `own`: shown as cmux's own code, not by the person's list; its signer still says who signed it (an ad hoc
         // signature reads as signed and built here, not as no signature).
         var reply: [String: Any] = ["added": isAdded, "changed": changed, "signed": signer != nil, "own": own, "sealed": sealed ?? NSNull(),
-                                    "access_stated": statedAccess?.rawValue ?? "none"]
-        if case .added? = verdict { reply["access"] = grantedAccess?.rawValue ?? "none" }
+                                    "access_stated": statedAccess?.rawValue ?? "none", "background": background]
+        if case .added(let entry)? = verdict {
+            reply["access"] = grantedAccess?.rawValue ?? "none"
+            reply["open_at_launch"] = sealed == true && (entry.openAtLaunch ?? background)
+        }
         if let signer {
             reply["identifier"] = signer.identifier
             reply["team_id"] = signer.teamID ?? NSNull()
@@ -82,7 +88,7 @@ extension RemoteLayerHelperApprovals {
     /// One added helper as `remoteLayer.helpers.list` gives it.
     public nonisolated static func json(_ entry: RemoteLayerAddedHelper) -> [String: Any] {
         ["id": entry.id, "name": entry.name, "path": entry.path, "identifier": entry.identifier, "team_id": entry.teamID ?? NSNull(),
-         "built_here": entry.teamID == nil, "added_at": entry.addedAt.formatted(.iso8601), "access": entry.access?.rawValue ?? "none"]
+         "open_at_launch": entry.openAtLaunch ?? NSNull(), "built_here": entry.teamID == nil, "added_at": entry.addedAt.formatted(.iso8601), "access": entry.access?.rawValue ?? "none"]
     }
 }
 
@@ -141,6 +147,7 @@ extension RemoteLayerPanes {
         guard let changed = await approvals.setAccess(entry.id, to: wanted) else { return ["error": "no added helper \(query)", "code": "not_found"] }
         // With no pane of it running, or no level left, the daemon is told now; a running pane tells it its level.
         let shown = sessions.values.contains { $0.access.standing.id == changed.id }
+            || runtimes.values.contains { $0.isRunning && $0.helperID == changed.id }
         if wanted == nil || !shown { await revokeAtDaemon(changed) }
         await rereadAccess()
         return ["helper": RemoteLayerHelperApprovals.json(changed), "changed": true]
@@ -186,7 +193,11 @@ extension RemoteLayerPanes {
             return RemoteLayerHelperCheck(problem: RemoteLayerHelperLauncher.Failure.notExecutable(path).description)
         }
         let read = RemoteLayerCode.file(path)
-        if case .success(let code) = read, ownCode.owns(code, launched: true) { return RemoteLayerHelperCheck(signer: code.signer, own: true, sealed: code.sealed, statedAccess: code.statedAccess) }
+        if case .success(let code) = read, ownCode.owns(code, launched: true) {
+            var check = RemoteLayerHelperCheck(signer: code.signer, own: true, sealed: code.sealed, statedAccess: code.statedAccess)
+            check.background = code.background
+            return check
+        }
         return Self.check(read, approvals: approvals)
     }
 
@@ -201,16 +212,23 @@ extension RemoteLayerPanes {
         // cmux's own code listening, by its signature (another cmux, ``RemoteLayerEmbeddedApp``), is shown as the
         // launcher's attach shows it: without adding, so `remoteLayer.open` asks nothing. Without the hardened runtime
         // a running cmux is code like any other, as there.
-        if case .success(let code) = read, ownCode.owns(code) { return RemoteLayerHelperCheck(signer: code.signer, own: true, sealed: code.sealed) }
+        if case .success(let code) = read, ownCode.owns(code) {
+            var check = RemoteLayerHelperCheck(signer: code.signer, own: true, sealed: code.sealed)
+            check.background = code.background
+            return check
+        }
         return Self.check(read, approvals: approvals)
     }
 
     private nonisolated static func check(_ read: Result<RemoteLayerCode, RemoteLayerSignatureProblem>,
                                           approvals: RemoteLayerHelperApprovals) -> RemoteLayerHelperCheck {
         switch read {
-        case .success(let code): RemoteLayerHelperCheck(signer: code.signer, verdict: approvals.verdict(for: code), sealed: code.sealed,
-                                                        statedAccess: code.statedAccess)
-        case .failure(let problem): RemoteLayerHelperCheck(problem: problem.description)
+        case .success(let code):
+            var check = RemoteLayerHelperCheck(signer: code.signer, verdict: approvals.verdict(for: code), sealed: code.sealed,
+                                               statedAccess: code.statedAccess)
+            check.background = code.background
+            return check
+        case .failure(let problem): return RemoteLayerHelperCheck(problem: problem.description)
         }
     }
 
@@ -227,13 +245,24 @@ extension RemoteLayerPanes {
     /// until they choose Use This Build on it. The helper and the tabs started again; nil when `query` names none.
     public func reload(_ query: String) async -> (helper: RemoteLayerAddedHelper, restarted: [String])? {
         guard let entry = RemoteLayerHelperApprovals.find(query, in: await approvals.all()) else { return nil }
-        return (entry, restartTabs(showing: entry.path))
+        let keys = restartTabs(showing: entry.path, helperID: entry.id)
+        if keys.isEmpty { _ = await startBackground(entry) }
+        return (entry, keys)
     }
 
     /// Starts each tab showing the helper at `path` again, checking it against the list anew (a removed helper's
     /// tabs then show it blocked); the tabs.
-    public func restartTabs(showing path: String) -> [String] {
-        let keys = tabs(showing: path)
+    public func restartTabs(showing path: String, helperID: String? = nil) -> [String] {
+        var affected = Set(tabs(showing: path))
+        for runtime in runtimes.values {
+            let samePath = if case .launch(let shown, _) = runtime.source { shown == path } else { false }
+            guard samePath || (helperID != nil && runtime.helperID == helperID) else { continue }
+            for (key, session) in sessions where session.runtime === runtime && session.channel != nil {
+                affected.insert(key)
+            }
+            runtime.stop()
+        }
+        let keys = affected.sorted()
         for key in keys { sessions[key]?.start() }
         return keys
     }
@@ -246,7 +275,13 @@ extension RemoteLayerPanes {
         // task-owner: one write of the person's choice; the strip goes once it is kept.
         Task { [weak self, weak session] in
             guard let self, await approvals.retrust(build) != nil, let session, session.preview == build else { return }
-            session.usePreviewedBuild()
+            if let runtime = session.runtime {
+                runtime.handle?.preview = nil
+                for sibling in sessions.values where sibling.runtime === runtime && sibling.preview == build {
+                    sibling.setPreview(nil)
+                }
+                await runtime.refreshAccess()
+            } else { session.usePreviewedBuild() }
         }
     }
 

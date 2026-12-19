@@ -28,19 +28,25 @@ struct RemoteLayerPaneFencesTests {
     /// A frame from now, as a vsync deadline.
     static func deadline() -> UInt64 { DispatchTime.now().uptimeNanoseconds + 16_000_000 }
 
+    /// Split out so `#expect` type-checks in bounded time on every host.
+    static func seconds(_ nanoseconds: UInt64, near expected: Double) -> Bool {
+        let actual: Double = Double(nanoseconds) / 1e9
+        return abs(actual - expected) < 1e-6
+    }
+
     @Test func aFencesDeadlineIsTheNextVsyncCmuxsFrameCanMakeLessTheTimeToComposite() {
         let second: UInt64 = 1_000_000_000
         // 60 Hz, vsyncs at 10 s + n/60: a fence sent 1 ms after one is due an eighth of a frame before the next.
         let early = RemoteLayerPaneFences.vsyncDeadline(now: 10 * second + 1_000_000, last: 10, period: 1.0 / 60)
-        #expect(abs(Double(early) / 1e9 - (10 + 1.0 / 60 - 1.0 / 480)) < 1e-6)
+        #expect(Self.seconds(early, near: 10 + 1.0 / 60 - 1.0 / 480))
         // Sent 0.5 ms before that deadline: cmux's own frame cannot make that vsync, so the one after.
         let late = RemoteLayerPaneFences.vsyncDeadline(now: early - 500_000, last: 10, period: 1.0 / 60)
-        #expect(abs(Double(late) / 1e9 - (10 + 2.0 / 60 - 1.0 / 480)) < 1e-6)
+        #expect(Self.seconds(late, near: 10 + 2.0 / 60 - 1.0 / 480))
         // A stale last update still lands on its grid; 120 Hz composites in at least 2 ms; no period reads as 60 Hz.
         let stale = RemoteLayerPaneFences.vsyncDeadline(now: 12 * second + 1_000_000, last: 10, period: 1.0 / 60)
-        #expect(abs(Double(stale) / 1e9 - (12 + 1.0 / 60 - 1.0 / 480)) < 1e-6)
+        #expect(Self.seconds(stale, near: 12 + 1.0 / 60 - 1.0 / 480))
         let fast = RemoteLayerPaneFences.vsyncDeadline(now: 10 * second + 1_000_000, last: 10, period: 1.0 / 120)
-        #expect(abs(Double(fast) / 1e9 - (10 + 1.0 / 120 - 0.002)) < 1e-6)
+        #expect(Self.seconds(fast, near: 10 + 1.0 / 120 - 0.002))
         #expect(RemoteLayerPaneFences.vsyncDeadline(now: 10 * second + 1_000_000, last: 10, period: 0) == early)
     }
 

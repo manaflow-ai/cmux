@@ -7,6 +7,9 @@
 # other build embeds nothing and removes a stale copy. It never fails the build: a host that cannot build it (no
 # Swift toolchain for macOS, a cross-build) skips it with one note line, and the pane then offers no sample.
 # CMUX_NEXT_SKIP_REMOTE_LAYER_SAMPLE=1 embeds nothing.
+# The executable carries the package's RemoteLayerSample-Info.plist in its __TEXT,__info_plist section, so its signature
+# binds it: CMUXHelperBackground (a background helper cmux may start at launch, PROTOCOL.md).
+# Fleet builds: a Mac's xcodebuild runs this phase; the Linux pool runs it through its own components step.
 set -euo pipefail
 app="${TARGET_BUILD_DIR:?}/${WRAPPER_NAME:?}"
 dest="$app/Contents/Library/RemoteLayerSample"
@@ -43,7 +46,7 @@ codesign_bin="${CMUX_CODESIGN:-/usr/bin/codesign}"
 
 input_key="$(
   {
-    printf 'v1\narch=%s\nidentity=%s\nscript=%s\n' "$arch" "$identity" "$(sha256_stdin < "${BASH_SOURCE[0]}")"
+    printf 'v2\narch=%s\nidentity=%s\nscript=%s\n' "$arch" "$identity" "$(sha256_stdin < "${BASH_SOURCE[0]}")"
     env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="${HOME:-/tmp}" DEVELOPER_DIR="${DEVELOPER_DIR:-}" TMPDIR="${TMPDIR:-/tmp}" \
       "$xcrun_bin" swift --version 2>&1 || true
     (
@@ -67,7 +70,8 @@ log="$scratch.log"
 mkdir -p "$scratch"
 if ! env -i PATH="/usr/bin:/bin:/usr/sbin:/sbin" HOME="${HOME:-/tmp}" DEVELOPER_DIR="${DEVELOPER_DIR:-}" TMPDIR="${TMPDIR:-/tmp}" \
   "$xcrun_bin" swift build -c debug --arch "$arch" --product cmux-remote-layer-sample \
-  --package-path "$package" --scratch-path "$scratch" >"$log" 2>&1; then
+  --package-path "$package" --scratch-path "$scratch" \
+  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$package/RemoteLayerSample-Info.plist" >"$log" 2>&1; then
   tail -20 "$log" >&2 || true
   skip "swift build failed (log: $log)"
 fi
@@ -77,7 +81,7 @@ built="$scratch/$arch-apple-macosx/debug/cmux-remote-layer-sample"
 rm -rf "$dest"
 mkdir -p "$dest"
 cp "$built" "$dest/cmux-remote-layer-sample"
-"$codesign_bin" --force --sign "$identity" --timestamp=none "$dest/cmux-remote-layer-sample" ||
+"$codesign_bin" --force --sign "$identity" --identifier cmux-remote-layer-sample --timestamp=none "$dest/cmux-remote-layer-sample" ||
   skip "could not sign the sample helper"
 mkdir -p "$(dirname "$stamp")"
 sha256_stdin < "$dest/cmux-remote-layer-sample" > "$stamp"

@@ -74,6 +74,13 @@ assert_count xcrun 1 "sample cold"
 assert_count codesign 1 "sample cold"
 [[ -x "$tmp/build/cmux.app/Contents/Library/RemoteLayerSample/cmux-remote-layer-sample" ]]
 [[ -f "$tmp/temp/bundle-remote-layer-sample.stamp" ]]
+# The executable carries the package's Info.plist (CMUXHelperBackground), bound by its signature.
+grep -q -- "-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker $pkg/RemoteLayerSample-Info.plist" "$log" ||
+  { echo "FAIL: swift build did not embed RemoteLayerSample-Info.plist" >&2; cat "$log" >&2; exit 1; }
+grep -q -- "--identifier cmux-remote-layer-sample" "$log" ||
+  { echo "FAIL: codesign did not keep the identifier" >&2; exit 1; }
+grep -q "<key>CMUXHelperBackground</key>" "$repo_root/Packages/Shared/CmuxRemoteLayerKit/RemoteLayerSample-Info.plist" ||
+  { echo "FAIL: the sample's Info.plist does not declare CMUXHelperBackground" >&2; exit 1; }
 
 # 1b. Warm unchanged rebuild skips BOTH swift build and codesign.
 run_sample
