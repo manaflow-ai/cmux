@@ -23,6 +23,7 @@
 ///   - `github.connect`:
 ///       * When routed to `"host"`: forward to `host` so installing/reconfiguring the cmux GitHub App works.
 ///       * Otherwise re-read the local `gh` bridge (forwarding to `host` if disabled and `hostOwnsFlow`).
+import { cloudV2Refused, cloudV2RefusedHold } from "./cloudV2Refused";
 import { translate } from "./i18n";
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -137,10 +138,13 @@ export function cloudV2GitHubCall(port: CloudV2GitHubPort, host: Call, now: () =
     return { ...last.picker, repos };
   };
   let running: Promise<CloudV2Picker | undefined> | undefined;
+  // A read the host refused holds the next ones back, a fresh one too (cloudV2Refused.ts).
+  const refusedHold = cloudV2RefusedHold();
   // What the bridge tells of the open list. `fresh`: read now, whatever was read before.
   const open = (fresh = false): Promise<CloudV2Picker | undefined> => {
     if (!fresh && last && now() - last.at < CLOUD_V2_PICKER_FRESH_MS) return Promise.resolve(last.picker);
     if (running) return running;
+    if (refusedHold.held(now())) return Promise.resolve(last?.picker);
     // A read that just heard nothing is not made again for a while: each one starts and ends a chat of the bridge.
     if (!fresh && failed !== undefined && now() - failed < CLOUD_V2_PICKER_RETRY_MS)
       return Promise.resolve(last?.picker);
@@ -162,7 +166,16 @@ export function cloudV2GitHubCall(port: CloudV2GitHubPort, host: Call, now: () =
         if (!any) failed = now();
         resolve(last?.picker);
       };
-      port.told(heard).then(done, done);
+      port.told(heard).then(
+        () => {
+          refusedHold.let();
+          done();
+        },
+        (error: unknown) => {
+          if (cloudV2Refused(error)) refusedHold.refused(now());
+          done();
+        },
+      );
     });
     running = reading;
     return reading;
