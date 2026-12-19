@@ -1,0 +1,140 @@
+#if os(iOS)
+import CmuxMobileModel
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+@testable import CmuxMobileWorkspaces
+
+/// Drag to reorder, the list's side (cmux-next-ios/docs/workspace-drag-reorder.md): from the lift
+/// to the drop no model from the Macs moves a row; after the drop the row stays where it was dropped
+/// until a model shows it there, and a refusal (or the wait's limit) shows the Mac's order animated.
+@MainActor
+@Suite(.serialized) struct WorkspacesDragSettleTests {
+    struct Host {
+        let window: UIWindow
+        let list: WorkspacesListController
+        let view: WorkspacesCollectionView
+        let actions: WorkspacesCollectionActions
+    }
+
+    static func model(_ order: [Int]) -> WorkspacesListModel {
+        var model = WorkspacesListModel()
+        let ids = order.map { WorkspacesListModel.rowID("w\($0)") }
+        model.sections = [ListSectionIDs(id: "recent", items: ids)]
+        for index in order { model.items[WorkspacesListModel.rowID("w\(index)")] = WorkspacesApplyPerFrameTests.row(index) }
+        return model
+    }
+
+    private func host() -> Host {
+        let store = AppStore.mock()
+        let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
+        let owner = WorkspacesList(store: store, creator: creator, open: { _ in })
+        let list = WorkspacesListController(control: WorkspacesListControl())
+        let view = list.makeView()
+        let screen = UIViewController()
+        view.frame = screen.view.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(view)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        let actions = WorkspacesCollectionActions(
+            row: { model in WorkspaceListRow(model: model, host: owner).equatable() },
+            content: { _, _ in AnyView(EmptyView()) },
+            menu: { _, _ in nil },
+            swipe: { _, _ in nil },
+            refresh: nil
+        )
+        return Host(window: window, list: list, view: view, actions: actions)
+    }
+
+    private func turn() {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    }
+
+    private func shown(_ host: Host) -> [String] {
+        host.list.shownItemIDs(inSection: "recent").map { String($0.dropFirst(4)) }
+    }
+
+    @Test func aMacReorderMidDragWaitsForTheDrop() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        host.list.update(model: Self.model([0, 1, 2, 3, 4]), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        // The finger lifted w0 and moves it.
+        var drag = RowDrag(id: "ws.w0", item: WorkspacesApplyPerFrameTests.row(0), section: "recent")
+        drag.began = true
+        host.list.rowDrag = drag
+        // The Mac moves w4 to the top, a workspace is added and one renamed: nothing moves now.
+        var busy = Self.model([4, 0, 1, 2, 3, 5])
+        busy.items["ws.w1"] = WorkspacesApplyPerFrameTests.row(1, title: "renamed")
+        host.list.update(model: busy, actions: host.actions, animated: false, membershipKey: 1)
+        turn()
+        #expect(shown(host) == ["w0", "w1", "w2", "w3", "w4"])
+        // The drag ends without a drop: the Mac's order shows.
+        host.list.rowDrag = nil
+        host.list.releaseHeldModel()
+        turn()
+        #expect(shown(host) == ["w4", "w0", "w1", "w2", "w3", "w5"])
+    }
+
+    @Test func theDroppedRowStaysUntilAModelShowsIt() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        // The list moved w0 to the end on the drop.
+        host.list.update(model: Self.model([1, 2, 3, 4, 0]), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.list.dropSettle = DropSettle(id: "ws.w0", above: "ws.w4", below: nil, hidden: false,
+                                          deadline: CACurrentMediaTime() + WorkspacesListController.settleLimit)
+        // A model from before the drop (the Mac's list caught up with something else first).
+        host.list.update(model: Self.model([0, 1, 2, 3, 4]), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        #expect(shown(host) == ["w1", "w2", "w3", "w4", "w0"], "a model from before the drop pulled the row back")
+        // The Mac's order with the drop (and a new workspace): shown, and the wait is over.
+        host.list.update(model: Self.model([1, 2, 3, 4, 0, 5]), actions: host.actions, animated: false, membershipKey: 1)
+        turn()
+        #expect(shown(host) == ["w1", "w2", "w3", "w4", "w0", "w5"])
+        #expect(host.list.dropSettle == nil)
+    }
+
+    @Test func aRefusalSlidesTheRowBack() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        host.list.update(model: Self.model([1, 2, 3, 4, 0]), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.view.layoutIfNeeded()
+        host.list.dropSettle = DropSettle(id: "ws.w0", above: "ws.w4", below: nil, hidden: false,
+                                          deadline: CACurrentMediaTime() + WorkspacesListController.settleLimit)
+        host.list.update(model: Self.model([0, 1, 2, 3, 4]), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        #expect(shown(host).first == "w1")
+        let animated = host.list.animatedApplyCount
+        host.list.dropAnswered(id: "ws.w0", accepted: false)
+        turn()
+        #expect(shown(host) == ["w0", "w1", "w2", "w3", "w4"])
+        #expect(host.list.animatedApplyCount == animated + 1, "the row went back without sliding")
+        #expect(host.list.dropSettle == nil)
+    }
+
+    @Test func pastTheLimitTheMacsOrderShows() {
+        let host = host()
+        defer { host.window.isHidden = true }
+        host.list.update(model: Self.model([1, 2, 0]), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        host.list.dropSettle = DropSettle(id: "ws.w0", above: "ws.w2", below: nil, hidden: false, deadline: CACurrentMediaTime() + 0.05)
+        host.list.update(model: Self.model([0, 1, 2]), actions: host.actions, animated: false, membershipKey: 0)
+        turn()
+        #expect(shown(host) == ["w1", "w2", "w0"])
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        #expect(shown(host) == ["w0", "w1", "w2"])
+    }
+
+    @Test func aDropIntoAFoldedGroupIsShownByItsAbsence() {
+        let settle = DropSettle(id: "ws.w0", above: nil, below: nil, hidden: true, deadline: 0)
+        #expect(WorkspacesListController.shows(settle, in: [ListSectionIDs(id: "recent", items: ["ws.w1"])]))
+        #expect(!WorkspacesListController.shows(settle, in: [ListSectionIDs(id: "recent", items: ["ws.w0", "ws.w1"])]))
+    }
+}
+#endif

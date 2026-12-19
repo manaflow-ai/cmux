@@ -7326,6 +7326,75 @@ public func FfiConverterTypeRepairLine_lower(_ value: RepairLine) -> RustBuffer 
 
 
 /**
+ * A document with the phone's waiting drops on top.
+ */
+public struct RowDropOverlay: Equatable, Hashable {
+    /**
+     * The `sidebar.get` reply to draw.
+     */
+    public var document: Data
+    /**
+     * The waiting drops that no longer apply to this document (their row is gone): forget them.
+     */
+    public var dropped: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The `sidebar.get` reply to draw.
+         */document: Data, 
+        /**
+         * The waiting drops that no longer apply to this document (their row is gone): forget them.
+         */dropped: [String]) {
+        self.document = document
+        self.dropped = dropped
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RowDropOverlay: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRowDropOverlay: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RowDropOverlay {
+        return
+            try RowDropOverlay(
+                document: FfiConverterData.read(from: &buf), 
+                dropped: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RowDropOverlay, into buf: inout [UInt8]) {
+        FfiConverterData.write(value.document, into: &buf)
+        FfiConverterSequenceString.write(value.dropped, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRowDropOverlay_lift(_ buf: RustBuffer) throws -> RowDropOverlay {
+    return try FfiConverterTypeRowDropOverlay.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRowDropOverlay_lower(_ value: RowDropOverlay) -> RustBuffer {
+    return FfiConverterTypeRowDropOverlay.lower(value)
+}
+
+
+/**
  * What a failed attempt said, as the phone saw it.
  */
 public struct SendFailure: Equatable, Hashable {
@@ -9284,6 +9353,101 @@ public func FfiConverterTypePersonalRowsStep_lower(_ value: PersonalRowsStep) ->
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * What a drop does.
+ */
+
+public enum RowDropPlan: Equatable, Hashable {
+    
+    /**
+     * Send `ops` (a JSON array) with `sidebar.apply`; `document` is the `sidebar.get` reply as it
+     * will be, the phone's waiting drops and this one applied.
+     */
+    case move(ops: Data, document: Data
+    )
+    /**
+     * The row is where it was dropped already: nothing to send.
+     */
+    case unchanged
+    /**
+     * The Mac would refuse it: the reducer's code (`pinned`, `cross_machine`, ...), or why the gap
+     * names nothing (`unknown_item`, `no_neighbor`, `unreadable`).
+     */
+    case refused(code: String
+    )
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension RowDropPlan: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRowDropPlan: FfiConverterRustBuffer {
+    typealias SwiftType = RowDropPlan
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RowDropPlan {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .move(ops: try FfiConverterData.read(from: &buf), document: try FfiConverterData.read(from: &buf)
+        )
+        
+        case 2: return .unchanged
+        
+        case 3: return .refused(code: try FfiConverterString.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: RowDropPlan, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .move(ops,document):
+            writeInt(&buf, Int32(1))
+            FfiConverterData.write(ops, into: &buf)
+            FfiConverterData.write(document, into: &buf)
+            
+        
+        case .unchanged:
+            writeInt(&buf, Int32(2))
+        
+        
+        case let .refused(code):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(code, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRowDropPlan_lift(_ buf: RustBuffer) throws -> RowDropPlan {
+    return try FfiConverterTypeRowDropPlan.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRowDropPlan_lower(_ value: RowDropPlan) -> RustBuffer {
+    return FfiConverterTypeRowDropPlan.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * Whether a failure can pass by itself.
  */
 
@@ -10470,6 +10634,30 @@ fileprivate struct FfiConverterOptionTypeRepairLine: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeRowDropOverlay: FfiConverterRustBuffer {
+    typealias SwiftType = RowDropOverlay?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeRowDropOverlay.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeRowDropOverlay.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeLinkCandidateKind: FfiConverterRustBuffer {
     typealias SwiftType = LinkCandidateKind?
 
@@ -11378,6 +11566,33 @@ public func personalRowsFollower(reply: Data) -> PersonalRowsFollower?  {
 })
 }
 /**
+ * The document the Mac sent with `pending` (`[{"key", "ops"}]`) replayed on top; nil when it is
+ * not a document this build reads.
+ */
+public func overlayRowDrops(document: Data, pending: Data) -> RowDropOverlay?  {
+    return try!  FfiConverterOptionTypeRowDropOverlay.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_overlay_row_drops(
+        FfiConverterData.lower(document),
+        FfiConverterData.lower(pending),$0
+    )
+})
+}
+/**
+ * Plans one drop. `document`: the `sidebar.get` reply the phone holds from the Mac; `pending`: the
+ * waiting drops, `[{"key", "ops"}]`, oldest first; `request`: the gap (`row_drop::DropRequest`);
+ * `key`: this drop's idempotency key.
+ */
+public func planRowDrop(document: Data, pending: Data, request: Data, key: String) -> RowDropPlan  {
+    return try!  FfiConverterTypeRowDropPlan_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_plan_row_drop(
+        FfiConverterData.lower(document),
+        FfiConverterData.lower(pending),
+        FfiConverterData.lower(request),
+        FfiConverterString.lower(key),$0
+    )
+})
+}
+/**
  * The wait before resending a message whose attempt failed while the link
  * looked up (its reply was lost): 2, 4, 8, 16 s, then every 30 s.
  */
@@ -11591,6 +11806,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_personal_rows_follower() != 15501) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_overlay_row_drops() != 52866) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_plan_row_drop() != 63862) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_retry_delay_ms() != 29554) {

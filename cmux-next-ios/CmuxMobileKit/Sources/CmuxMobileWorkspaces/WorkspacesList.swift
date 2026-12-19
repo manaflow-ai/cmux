@@ -963,8 +963,30 @@ public struct WorkspacesList: View {
             page: { pages in host.showListPages(pages) },
             pageOfRow: { row in host.listPage(ofRow: row) },
             modelForPages: { pages in host.listModel(forPages: pages) },
-            motion: store.listMotion
+            motion: store.listMotion,
+            canDrag: { section, item in host.canDragRow(section, item) },
+            drop: { item, gap, answered in host.dropRow(item, gap, answered: answered) }
         )
+    }
+
+    /// Drag to reorder (cmux-next-ios/docs/workspace-drag-reorder.md): a row of Pinned or of the list
+    /// lifts while the list shows the Mac's order as it is (no search, Group by None) and its Mac
+    /// takes moves. Needs You is sorted by status, and a Mac's folded rows are not linked.
+    private func canDragRow(_ section: String, _ item: WorkspacesListItem) -> Bool {
+        guard case let .row(model) = item, section == "pinned" || section == "recent", query.isEmpty, grouping == .none,
+              inbox.isMacOrder, store.pendingWorkspaceIDs.contains(model.workspace.id) == false else { return false }
+        // Pinned moves its band rows only: a member pinned inside its group moves with its group.
+        if section == "pinned", !model.workspace.isPinned { return false }
+        let workspace = store.workspaces.first { $0.id == model.workspace.id } ?? model.workspace
+        return creator.canDrag(workspace)
+    }
+
+    private func dropRow(_ item: WorkspacesListItem, _ gap: WorkspaceDropGap, answered: @escaping @MainActor (Bool) -> Void) {
+        guard case let .row(model) = item, let workspace = store.workspaces.first(where: { $0.id == model.workspace.id }) else {
+            answered(false)
+            return
+        }
+        creator.drop(workspace, at: gap, answered: answered)
     }
 
     private func content(_ item: WorkspacesListItem) -> AnyView {

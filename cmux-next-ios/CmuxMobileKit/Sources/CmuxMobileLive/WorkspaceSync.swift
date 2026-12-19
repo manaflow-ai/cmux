@@ -414,6 +414,9 @@ public final class WorkspaceSync {
     @ObservationIgnored private var settleTask: Task<Void, Never>?
     /// The arrangement replies this line holds, and the follower of its sidebar document.
     @ObservationIgnored private var reads = ArrangementReads()
+    /// The phone's drag-to-reorder drops still waiting for the Mac (`RowDrops`): every document
+    /// from the Mac is drawn with them on top.
+    @ObservationIgnored var rowDrops = RowDrops()
     /// Document events merged into the document held on this sync (tests).
     @ObservationIgnored private(set) var documentEventsMerged = 0
     /// `personal-changed` change sets merged into the `list-personal` reply held (tests, diagnostics).
@@ -637,6 +640,8 @@ public final class WorkspaceSync {
         // read below replaces them, so a reconnect's first list draws in its groups, not flat.
         if self.macID != macID { arrangement = nil }
         reads.lineEnded(sameMac: self.macID == macID)
+        // Another Mac's drops are not this one's; the same Mac's stay until their answers come.
+        if self.macID != macID { rowDrops = RowDrops() } else { rowDrops.macDocument = nil }
         arrangementStale = true
         readReasons.stale("bind")
         listsKnown = false
@@ -1849,10 +1854,13 @@ public final class WorkspaceSync {
         // No document followed on this line (yet): the coarse event after this one reads it.
         guard let follower = reads.follower else { return }
         let held = arrangement
-        let merged = await Task.detached { () -> (step: SidebarDocumentFollower.Step, arrangement: SidebarArrangement?) in
+        let drops = rowDrops
+        let merged = await Task.detached { () -> (step: SidebarDocumentFollower.Step, arrangement: SidebarArrangement?, dropped: [String]) in
             let step = follower.apply(line)
-            guard case .applied(let document) = step, let held else { return (step, nil) }
-            return (step, ArrangementReads.arrangement(held, document: document))
+            guard case .applied(let document) = step, let held else { return (step, nil, []) }
+            // The phone's drops still waiting for the Mac, on top of the Mac's document.
+            let drawn = drops.drawn(document)
+            return (step, ArrangementReads.arrangement(held, document: drawn.document), drawn.dropped)
         }.value
         guard self.client === client, !Task.isCancelled else { return }
         switch merged.step {
@@ -1861,6 +1869,8 @@ public final class WorkspaceSync {
         case .applied(let document):
             if let next = merged.arrangement {
                 reads.document = document
+                rowDrops.macDocument = document
+                rowDrops.forget(merged.dropped)
                 documentEventsMerged += 1
                 arrangement = next
                 // As a list answered `unchanged` with a new arrangement (`refresh`).
@@ -1882,6 +1892,31 @@ public final class WorkspaceSync {
             readReasons.stale("document_rows")
             throw DaemonReplyError(message: "sidebar document rows do not follow the document held")
         }
+    }
+
+    /// Draws `document` (a `sidebar.get` reply: a drop's predicted document), or, given none, the
+    /// Mac's own document with the drops still waiting on top (after a refusal), as a document
+    /// merged from the Mac is drawn. False when there is nothing to draw it from.
+    @discardableResult
+    func showRowDrops(_ document: Data? = nil) async -> Bool {
+        guard let client, let held = arrangement else { return false }
+        let projection = projection
+        let drops = rowDrops
+        let source = document ?? drops.macDocument
+        guard let source else { return false }
+        let next = await Task.detached { () -> SidebarArrangement? in
+            ArrangementReads.arrangement(held, document: document == nil ? drops.drawn(source).document : source)
+        }.value
+        guard self.client === client, let next else { return false }
+        arrangement = next
+        let tree = await projection.rearrange(next)
+        guard self.client === client else { return false }
+        if let tree {
+            dropPendingPublication()
+            self.tree = tree
+            onTree?(tree)
+        }
+        return true
     }
 
     /// The person's order changed on the Mac and the event says how (`personal-changed` with a
@@ -1939,6 +1974,8 @@ public final class WorkspaceSync {
     private func loadArrangementIfStale(_ client: DaemonClient) async {
         guard arrangementStale else { return }
         arrangementStale = false
+        // Drops the Mac answered before this read: the document read now holds them.
+        let answered = rowDrops.answeredKeys
         // As large as a whole list (1.9 MB on a Mac with a long history): its deadline counts
         // from the last bytes received.
         let loads = WorkspaceListLoadRecorder.shared
@@ -1983,9 +2020,12 @@ public final class WorkspaceSync {
             }
         }
         let whole: (personal: Data?, layout: Data?, document: Data?) = (personal, layout, document)
+        let drops = rowDrops
         let made = await Task.detached { () -> (arrangement: SidebarArrangement, known: ArrangementReads.PersonalKnown?, follower: SidebarDocumentFollower?,
-                                                personalFollower: PersonalRowsFollow?) in
-            let arrangement = Self.arrangement(personal: whole.personal, layout: whole.layout, document: whole.document)
+                                                personalFollower: PersonalRowsFollow?, dropped: [String]) in
+            // The phone's drops still waiting for the Mac, on top of the Mac's document.
+            let drawn = whole.document.map { drops.drawn($0) }
+            let arrangement = Self.arrangement(personal: whole.personal, layout: whole.layout, document: drawn?.document)
             // What the new personal reply says of itself, and a follower of the new document.
             let known = personalKept ? heldKnown : (takesKnown ? whole.personal.flatMap { ArrangementReads.PersonalKnown(reply: $0) } : nil)
             let follower = readsDocument
@@ -1993,7 +2033,7 @@ public final class WorkspaceSync {
                 : heldFollower
             let personalFollower = followsPersonal && arrangement.rows != nil
                 ? heldPersonalFollower ?? whole.personal.flatMap { PersonalRowsFollow(reply: $0) } : nil
-            return (arrangement, known, follower, personalFollower)
+            return (arrangement, known, follower, personalFollower, drawn?.dropped ?? [])
         }.value
         // Bound to another Mac meanwhile: not this one's.
         guard self.client === client else { return }
@@ -2003,6 +2043,11 @@ public final class WorkspaceSync {
         reads.document = made.follower == nil ? nil : document
         reads.follower = made.follower
         reads.documentStale = false
+        if made.arrangement.documentRows != nil { rowDrops.macDocument = document }
+        rowDrops.forget(made.dropped)
+        // A drop answered before this whole read is in the document now (one read from the
+        // follower's copy may not have it yet: it waits for the next whole read).
+        if readsDocument { rowDrops.forget(answered) }
         arrangement = made.arrangement
         readReasons.read(macID: loadMac, personalBytes: personalReply?.data.count, unchanged: personalKept, documentRead: readsDocument)
     }
