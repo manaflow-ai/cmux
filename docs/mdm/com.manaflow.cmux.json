@@ -7203,6 +7203,17 @@
       "title" : "Scroll Tall Sections",
       "type" : "boolean"
     },
+    "sidebar.plus" : {
+      "default" : "off",
+      "description" : "Replace Search with a creation menu. Compact shows labels and shortcuts. Full adds icons.",
+      "enum" : [
+        "off",
+        "compact",
+        "full"
+      ],
+      "title" : "Sidebar Plus…",
+      "type" : "string"
+    },
     "sidebar.priorityView.enabled" : {
       "default" : false,
       "description" : "A bell listing every agent chat, the ones waiting on you first.",

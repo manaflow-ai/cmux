@@ -1,7 +1,7 @@
 public import CmuxNextActions
 import CmuxNextSidebar
 
-/// Keeps spaces out of the menus while the sidebar hides its space switcher, and until the person has a second space.
+/// Keeps spaces out of the Window and context menus while the sidebar hides its space switcher, and until the person has a second space.
 ///
 /// Lawrence 2026-11-20: "hide spaces by default, but people can still cmd shift p new space", and 2026-12-01: "it
 /// should only be hidden by default in the bottom center of the sidebar. but user should still be able to make spaces

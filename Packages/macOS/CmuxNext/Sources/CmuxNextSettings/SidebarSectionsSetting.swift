@@ -50,6 +50,7 @@ public nonisolated enum SidebarSectionsSetting {
         result.showProjects = flag(root, showProjectsPath, fallback: showProjectsDefault, &diagnostics)
         result.showSpaces = flag(root, showSpacesPath, fallback: showSpacesDefault, &diagnostics)
         result.showProfileControl = flag(root, showProfileControlPath, fallback: showProfileControlDefault, &diagnostics)
+        result.plus = ColumnLayoutSettings.choice(root, plusPath, fallback: plusDefault, diagnostics: &diagnostics)
         result.showSearchButton = flag(root, showSearchButtonPath, fallback: showSearchButtonDefault, &diagnostics)
         result.showLiveToggle = flag(root, showLiveTogglePath, fallback: showLiveToggleDefault, &diagnostics)
         result.presenceLive = flag(root, presenceLivePath, fallback: presenceLiveDefault, &diagnostics)

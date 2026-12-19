@@ -23,7 +23,7 @@ import Testing
     }
 
     /// The edge matrix deliberately crosses the app appearance density with the sidebar's own
-    /// density. Search's side follows appearance tokens while row heights/insets follow the
+    /// density. Create's side follows appearance tokens while row heights/insets follow the
     /// sidebar density, so either axis alone can miss a clipping or alignment regression.
     nonisolated enum EdgeWidth: String, CaseIterable, Sendable { case minimum, `default`, wide }
 
@@ -237,8 +237,8 @@ import Testing
                         accessories.append(("section-add", h.list.convert(sectionHeader.addButton.frame, from: sectionHeader), true))
                     }
 
-                    #expect(!h.sidebar.searchButton.isHidden, "\(c): Search is hidden")
-                    accessories.append(("search", h.sidebar.convert(h.sidebar.searchButton.frame, from: h.sidebar), true))
+                    #expect(!h.sidebar.createButton.isHidden, "\(c): Search is hidden")
+                    accessories.append(("search", h.sidebar.convert(h.sidebar.createButton.frame, from: h.sidebar), true))
 
                     let band = SidebarResizeBand(width: max(Metrics.dividerHitWidth, SidebarResizeBand.minimumWidth),
                                                  gutter: Metrics.mainPaneGutter)

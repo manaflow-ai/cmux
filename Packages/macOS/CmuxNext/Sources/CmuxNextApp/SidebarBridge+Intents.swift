@@ -86,21 +86,7 @@ extension SidebarBridge {
             if ids.count > 1 { return WorkspaceSelectionClose.close(ids.map(\.rawValue), in: state, services) }
             for id in ids { services.registry.perform("closeWorkspace", invocation: ActionInvocation(closingRow: id.rawValue)) }
         case .newWorkspace(let machine, let group):
-            // The plain "+" in a local window is the person's New Workspace, as Cmd-N (the Cloud toggle applies); a machine turned
-            // off by policy (DisabledFeatures) gets nothing, not a local stand-in (`SidebarBridgeRules.newWorkspace`).
-            let named = machine.flatMap { services.machines.daemon(machine: $0.rawValue) }, own = services.machines.daemon(machine: state.machineID)
-            let plan = SidebarBridgeRules().newWorkspace(machine: machine.map { _ in named != nil }, group: group != nil, localWindow: state.machineID == MachineRegistry.localID,
-                                                         windowDaemon: own != nil, cloudMachine: false)
-            if plan == .newTab {
-                services.registry.perform("newTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .window, id: state.id), origin: .user))
-                return
-            }
-            guard let plan, plan != .nothing else { return }
-            // A double-click in a group's empty part, or its "+": that group, where `workspaces.newPlacement` puts a
-            // new workspace in it (under the default `afterCurrent`: below its shown member, else its end).
-            let daemon = plan == .onMachine ? named : plan == .onWindow ? own : nil
-            let slot = group.map { NewWorkspacePlacements.rule(for: state.id, in: services.windows).slot(inGroup: $0, members: model.group($0)?.workspaces.map(\.id.rawValue) ?? []) }
-            services.windows.newWorkspace(in: state, on: daemon, at: slot)
+            createSidebarWorkspace(machine, group: group, model: model, state: state, services: services)
         case .viewScreen, .shareScreen: // the header's screen button and its menu's View Screen (SidebarScreenIntentActions.bindViewScreen)
             SidebarScreenIntentActions(perform: { _ = self.services.registry.perform($0, invocation: $1) }).handle(intent, sections: model.sections) { services.openMacScreen(for: $0, in: services.windows.controller(for: state.id)?.focusedPane) }
         case .setColor(let ids, let color):
@@ -240,4 +226,26 @@ extension SidebarBridge {
             if let failure { withExtendedLifetime(services) { failed(failure) } }
         }
     }
+}
+
+/// A subgroup inherits its machine even when it has no workspace yet.
+@MainActor private func createSidebarWorkspace(_ machine: MachineID?, group: GroupID?, model: SidebarModel, state: WindowState, services: AppServices) {
+    let machine = group.flatMap { SidebarHostLookup(model).hostGroupMachine(containing: $0) } ?? machine
+    let named = machine.flatMap { services.machines.daemon(machine: $0.rawValue) }, own = services.machines.daemon(machine: state.machineID)
+    if machine != nil, named?.creationConnection == nil {
+        services.registry.refuse(WorkspaceVerbStrings.machineNotConnected)
+        return
+    }
+    let plan = SidebarBridgeRules().newWorkspace(machine: machine.map { _ in named != nil }, group: group != nil, localWindow: state.machineID == MachineRegistry.localID,
+                                                 windowDaemon: own != nil, cloudMachine: false)
+    if plan == .newTab {
+        services.registry.perform("newTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .window, id: state.id), origin: .user))
+        return
+    }
+    guard let plan, plan != .nothing else { return }
+    // Honor the group’s configured workspace placement.
+    let daemon = plan == .onMachine ? named : plan == .onWindow ? own : nil
+    let slot = group.map { NewWorkspacePlacements.rule(for: state.id, in: services.windows).slot(inGroup: $0, members: model.group($0)?.workspaces.map(\.id.rawValue) ?? []) }
+    if WorkspaceCreationAction.refuseDuringRedial(services, machine: daemon?.machineID) { return }
+    services.windows.newWorkspace(in: state, on: daemon, at: slot)
 }

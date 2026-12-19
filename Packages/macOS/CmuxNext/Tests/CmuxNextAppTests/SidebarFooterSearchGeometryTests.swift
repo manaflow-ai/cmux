@@ -73,7 +73,7 @@ import AppKit
             sidebar.needsLayout = true
             sidebar.layoutSubtreeIfNeeded()
             sidebar.footerRegion.layoutSubtreeIfNeeded()
-            sidebar.footerBand.placeSearch()
+            sidebar.footerBand.placeCreate()
         }
     }
 
@@ -81,15 +81,15 @@ import AppKit
         let band = SidebarResizeBand(width: max(Metrics.dividerHitWidth, SidebarResizeBand.minimumWidth),
                                      gutter: Metrics.mainPaneGutter)
         if enabled {
-            #expect(!h.sidebar.searchButton.isHidden, "\(c): Search unexpectedly hidden")
-            let frame = h.sidebar.convert(h.sidebar.searchButton.frame, from: h.sidebar)
+            #expect(!h.sidebar.createButton.isHidden, "\(c): Search unexpectedly hidden")
+            let frame = h.sidebar.convert(h.sidebar.createButton.frame, from: h.sidebar)
             #expect(frame.maxX <= h.sidebar.bounds.maxX - band.inside + 0.51,
                     "\(c): Search (frame) enters resize band \(band)")
             let column = SidebarStyle.trailingColumnCenterX(sidebarWidth: h.sidebar.bounds.width)
             #expect(abs(frame.midX - column) <= 0.51,
                     "\(c): Search center \(frame.midX) is off column \(column)")
         } else {
-            #expect(h.sidebar.searchButton.isHidden, "\(c): disabled Search is visible")
+            #expect(h.sidebar.createButton.isHidden, "\(c): disabled Search is visible")
         }
     }
 
@@ -110,9 +110,9 @@ import AppKit
                     h.settle()
                     try Self.assertSearch(h, c, enabled: true)
                     if label == "overfull" {
-                        #expect(h.sidebar.footerBand.needsDedicatedSearchRow,
+                        #expect(h.sidebar.footerBand.needsDedicatedCreateRow,
                                 "\(c)/\(spaces): overfull footer did not reserve a dedicated Search row")
-                        let search = h.sidebar.convert(h.sidebar.searchButton.frame, from: h.sidebar)
+                        let search = h.sidebar.convert(h.sidebar.createButton.frame, from: h.sidebar)
                         let rows = h.sidebar.footerRegion.layoutResult.rows.map {
                             h.sidebar.convert($0.frame, from: h.sidebar.footerRegion)
                         }
@@ -120,7 +120,7 @@ import AppKit
                         #expect(rows.allSatisfy { !search.intersects($0) },
                                 "\(c)/\(spaces): dedicated Search \(search) overlaps footer rows \(rows)")
                     } else if label == "fitting" {
-                        #expect(!h.sidebar.footerBand.needsDedicatedSearchRow,
+                        #expect(!h.sidebar.footerBand.needsDedicatedCreateRow,
                                 "\(c)/\(spaces): fitting footer incorrectly reserved a dedicated Search row")
                     }
                 }
@@ -137,8 +137,8 @@ import AppKit
         try Self.withAppearance(c.appearance) {
             let width = Self.width(c.width)
             let column = SidebarStyle.trailingColumnCenterX(sidebarWidth: width)
-            let side = SidebarFooterBand.searchButtonSide
-            let placement = SidebarFooterBand.searchPlacement(sidebarWidth: width, side: side, itemsMaxX: nil)
+            let side = SidebarFooterBand.createButtonSide
+            let placement = SidebarFooterBand.createPlacement(sidebarWidth: width, side: side, itemsMaxX: nil)
             let band = SidebarResizeBand(width: max(Metrics.dividerHitWidth, SidebarResizeBand.minimumWidth),
                                          gutter: Metrics.mainPaneGutter)
             #expect(placement.x + side <= width - band.inside + 0.51,
@@ -153,8 +153,8 @@ import AppKit
         try Self.withAppearance(c.appearance) {
             let width = Self.width(c.width)
             let column = SidebarStyle.trailingColumnCenterX(sidebarWidth: width)
-            let side = SidebarFooterBand.searchButtonSide
-            let placement = SidebarFooterBand.searchPlacement(sidebarWidth: width, side: side, itemsMaxX: nil)
+            let side = SidebarFooterBand.createButtonSide
+            let placement = SidebarFooterBand.createPlacement(sidebarWidth: width, side: side, itemsMaxX: nil)
             #expect(!placement.needsDedicatedRow, "\(c): empty footer unexpectedly needs a dedicated row")
             #expect(abs(placement.x + side / 2 - column) <= 0.51,
                     "\(c): empty footer Search is off its shared column")
@@ -166,8 +166,8 @@ import AppKit
         try Self.withAppearance(c.appearance) {
             let width = Self.width(c.width)
             let column = SidebarStyle.trailingColumnCenterX(sidebarWidth: width)
-            let side = SidebarFooterBand.searchButtonSide
-            let placement = SidebarFooterBand.searchPlacement(sidebarWidth: width, side: side,
+            let side = SidebarFooterBand.createButtonSide
+            let placement = SidebarFooterBand.createPlacement(sidebarWidth: width, side: side,
                                                                itemsMaxX: column - side - Metrics.space4)
             #expect(!placement.needsDedicatedRow, "\(c): fitting footer unexpectedly needs a dedicated row")
             #expect(abs(placement.x - column + side / 2) <= 0.51,
@@ -180,10 +180,10 @@ import AppKit
         try Self.withAppearance(c.appearance) {
             let width = Self.width(c.width)
             let column = SidebarStyle.trailingColumnCenterX(sidebarWidth: width)
-            let side = SidebarFooterBand.searchButtonSide
+            let side = SidebarFooterBand.createButtonSide
             let band = SidebarResizeBand(width: max(Metrics.dividerHitWidth, SidebarResizeBand.minimumWidth),
                                          gutter: Metrics.mainPaneGutter)
-            let placement = SidebarFooterBand.searchPlacement(sidebarWidth: width, side: side, itemsMaxX: width)
+            let placement = SidebarFooterBand.createPlacement(sidebarWidth: width, side: side, itemsMaxX: width)
             #expect(placement.needsDedicatedRow, "\(c): overfull footer did not reserve its own row")
             #expect(placement.x + side <= width - band.inside + 0.51,
                     "\(c): overfull Search enters resize band")

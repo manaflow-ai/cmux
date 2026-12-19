@@ -8,7 +8,7 @@ import Testing
 /// Show Sidebar Controls Only on Hover (`sidebar.controlsOnHover`, Lawrence 2026-10-27 message 14242: "there should be a
 /// minimal mode such that it will only show when the mouse is over the sidebar"); named apart from
 /// Minimal Mode (`sidebar.minimal`, compact rows), which it stacks with. Off by default: the
-/// New Workspace button, the spaces strip, the profile control and the Search button always show. On,
+/// New Workspace button, the spaces strip, the profile control and the Create button always show. On,
 /// they hide until the pointer is over the sidebar, then fade in where they already sit (no layout
 /// shift), at once under Reduce Motion. Cmd+Shift+P, the CLI and MCP turn it on and off.
 @MainActor @Suite(.serialized) struct SidebarControlsOnHoverTests {
@@ -51,7 +51,7 @@ import Testing
         defer { h.tearDown() }
         await h.until { h.sidebar.design.sidebarSections.minimal }
         h.sidebar.setChromeRevealed(false)
-        let views: [NSView] = [h.sidebar.newButton, h.sidebar.searchButton, h.sidebar.footerRegion, h.sidebar.profileBar]
+        let views: [NSView] = [h.sidebar.newButton, h.sidebar.createButton, h.sidebar.footerRegion, h.sidebar.profileBar]
         await h.until { views.allSatisfy { $0.alphaValue == 0 } }
         #expect(views.allSatisfy { $0.alphaValue == 0 }, "Minimal Mode at rest: \(views.map(\.alphaValue))")
         h.sidebar.setChromeRevealed(true)
@@ -79,9 +79,9 @@ import Testing
         defer { h.tearDown() }
         h.sidebar.setChromeRevealed(true)
         h.sidebar.setChromeRevealed(false)
-        await h.until { h.sidebar.newButton.alphaValue == 1 && h.sidebar.searchButton.alphaValue == 1 }
+        await h.until { h.sidebar.newButton.alphaValue == 1 && h.sidebar.createButton.alphaValue == 1 }
         #expect(h.sidebar.newButton.alphaValue == 1)
-        #expect(h.sidebar.searchButton.alphaValue == 1)
+        #expect(h.sidebar.createButton.alphaValue == 1)
         #expect(h.sidebar.footerRegion.alphaValue == 1)
         // Spaces is off by default (#48486): no space strip at rest, so nothing of it to fade (`SidebarBandHideTests`).
         #expect(h.sidebar.profileBar.isHidden, "Spaces is off by default, yet the space strip shows")
@@ -94,8 +94,8 @@ import Testing
         let h = try await SidebarBandHideTests().make(#"{"sidebar":{"controlsOnHover":true}}"#)
         defer { h.tearDown() }
         h.sidebar.setChromeRevealed(false)
-        await h.until { h.sidebar.newButton.alphaValue == 0 && h.sidebar.searchButton.alphaValue == 0 }
-        let views: [NSView] = [h.sidebar.newButton, h.sidebar.searchButton, h.sidebar.footerRegion, h.sidebar.profileBar]
+        await h.until { h.sidebar.newButton.alphaValue == 0 && h.sidebar.createButton.alphaValue == 0 }
+        let views: [NSView] = [h.sidebar.newButton, h.sidebar.createButton, h.sidebar.footerRegion, h.sidebar.profileBar]
         #expect(views.allSatisfy { $0.alphaValue == 0 }, "\(views.map(\.alphaValue))")
         // A fade, never a hide: VoiceOver still reaches them, and nothing moves when they show.
         #expect(views.allSatisfy { !$0.isHidden || $0 === h.sidebar.profileBar })
@@ -115,7 +115,7 @@ import Testing
     }
 
     /// Minimal Mode (`sidebar.minimal`, compact rows) and controls on hover stack: the rows stay
-    /// compact, the controls fade with the pointer, and the footer's avatar, Search button and
+    /// compact, the controls fade with the pointer, and the footer's avatar, Create button and
     /// spaces strip never overlap.
     @Test func controlsOnHoverStacksWithMinimalMode() async throws {
         let previousMotion = Motion.reduceMotionOverride
@@ -127,12 +127,12 @@ import Testing
         await h.until { h.sidebar.footerBand.profileControl != nil && h.sidebar.design.sidebarSections.minimal }
         #expect(h.sidebar.design.sidebarSections.minimal, "Minimal Mode stays on")
         h.sidebar.setChromeRevealed(false)
-        #expect(h.sidebar.newButton.alphaValue == 0 && h.sidebar.searchButton.alphaValue == 0)
+        #expect(h.sidebar.newButton.alphaValue == 0 && h.sidebar.createButton.alphaValue == 0)
         h.sidebar.setChromeRevealed(true)
         h.sidebar.needsLayout = true
         h.sidebar.layoutSubtreeIfNeeded()
-        #expect(h.sidebar.newButton.alphaValue == 1 && h.sidebar.searchButton.alphaValue == 1)
-        let search = h.sidebar.convert(h.sidebar.searchButton.bounds, from: h.sidebar.searchButton)
+        #expect(h.sidebar.newButton.alphaValue == 1 && h.sidebar.createButton.alphaValue == 1)
+        let search = h.sidebar.convert(h.sidebar.createButton.bounds, from: h.sidebar.createButton)
         let avatar = try #require(h.sidebar.footerBand.profileControl?.view)
         let avatarFrame = h.sidebar.convert(avatar.bounds, from: avatar)
         #expect(!search.intersects(avatarFrame), "search \(search) over avatar \(avatarFrame)")

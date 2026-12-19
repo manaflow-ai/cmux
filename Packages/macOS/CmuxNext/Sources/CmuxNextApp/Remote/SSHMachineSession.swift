@@ -26,8 +26,21 @@ final class SSHMachineSession {
         DaemonObservationKey(startup: startup, attemptID: attemptID)
     }
 
+    /// The machine in the list for `destination`'s host, user and port: the same user and port
+    /// (a part left out matches only a saved entry that left it out too, so `host` never picks
+    /// `root@host` or `host:2222`); host names compare without case. The default session wins.
+    static func existing(_ destination: SSHDestination, among sessions: [SSHMachineSession]) -> SSHMachineSession? {
+        let matches = sessions.filter { session in
+            let saved = session.host.destination
+            return saved.host.caseInsensitiveCompare(destination.host) == .orderedSame
+                && saved.user == destination.user && saved.port == destination.port
+        }
+        return matches.first { $0.host.session == RemoteSessionName.defaultName } ?? matches.first
+    }
+
     /// Its route and name; Add Machine may rename it (`SSHHost.named`), never reroute it.
     var host: SSHHost
+    @ObservationIgnored var isMarkingHostGroup = false
     /// The host's id, or the paired server's (`ServerMachineSession`).
     let machineID: String
     let daemon: DaemonService
@@ -35,6 +48,7 @@ final class SSHMachineSession {
     @ObservationIgnored let emptyWorkspaces: EmptyWorkspaceRepair
     /// The link's gate status (`SSHConnectionMachine`), mirrored from the actor.
     var linkStatus: SSHConnectionMachine.Status = .offline
+    var isRedialing: Bool { linkStatus == .reconnecting }
     /// The install step in progress, for the header's detail.
     var installPhase: RemoteInstaller.Phase?
     /// The last install or connect failure worth showing.
@@ -85,6 +99,7 @@ final class SSHMachineSession {
         let (statuses, continuation) = AsyncStream.makeStream(of: SSHConnectionMachine.Status.self, bufferingPolicy: .bufferingNewest(8))
         link = SSHMachineLink(host: host, binary: binary, paths: paths, environment: environment) { continuation.yield($0) }
         emptyWorkspaces = EmptyWorkspaceRepair(daemon: daemon)
+        daemon.carrierRedialing = { [weak self] in self?.isRedialing ?? true }
         statusTask = Task { [weak self] in
             for await status in statuses { self?.linkStatusChanged(status) }
         }

@@ -111,8 +111,8 @@ enum TabGroupHandlers {
             let cwd = pane.tabs.last { $0.tabGroup == group }?.cwd
             let controller = ctx.services.paneController(for: pane)
             let workspace = ctx.services.workspaceKey(of: pane)
-            guard let connection = connection(for: pane, ctx) else { return }
             let daemon = ctx.services.daemon(for: pane)
+            guard let connection = daemon.creationConnection else { return ctx.refuse(MiscHandlerStrings.daemonOffline) }
             let logger = daemon.logger
             Task {
                 do {

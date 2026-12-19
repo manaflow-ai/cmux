@@ -26,7 +26,7 @@ import Testing
                     let h = T.KindHarness(width: width)
                     defer { h.window.close() }
                     let tolerance = SidebarTrailingSlotTests.tolerance(h)
-                    let search = h.sidebar.searchButton
+                    let search = h.sidebar.createButton
                     #expect(!search.isHidden)
                     let column = h.sidebar.convert(search.bounds, from: search).midX
                     for style in SidebarRowBadgeStyle.allCases {
@@ -108,12 +108,19 @@ import Testing
             if closable { #expect(!row.closeButton.frame.intersects(row.treeFoldButton.frame)) }
             let end = closable ? row.closeButton : row.moreButton
             #expect(abs(h.sidebar.convert(end.bounds, from: end).midX -
-                        h.sidebar.convert(h.sidebar.searchButton.bounds, from: h.sidebar.searchButton).midX) <= SidebarTrailingSlotTests.tolerance(h))
+                        h.sidebar.convert(h.sidebar.createButton.bounds, from: h.sidebar.createButton).midX) <= SidebarTrailingSlotTests.tolerance(h))
             row.isPinned = { true }
             row.isExpanded = true
             row.needsLayout = true
             row.layoutSubtreeIfNeeded()
-            #expect(row.closeButton.isHidden || row.closeButton.alphaValue == 0)
+            // A pinned row keeps Close when closable (#52050). Its hit target
+            // must remain distinct from Unpin, More and the fold control.
+            #expect((!row.closeButton.isHidden && row.closeButton.alphaValue > 0) == closable)
+            if closable {
+                #expect(!row.closeButton.frame.intersects(row.treeFoldButton.frame))
+                #expect(!row.closeButton.frame.intersects(row.pinButton.frame))
+                #expect(!row.closeButton.frame.intersects(row.moreButton.frame))
+            }
             #expect(!row.pinButton.isHidden && row.pinButton.alphaValue > 0)
             #expect(!row.pinButton.frame.intersects(row.treeFoldButton.frame), "the visible fold must not unpin the row")
             #expect(!row.moreButton.frame.intersects(row.treeFoldButton.frame))

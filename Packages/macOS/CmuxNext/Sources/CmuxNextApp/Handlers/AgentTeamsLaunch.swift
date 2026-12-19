@@ -45,7 +45,7 @@ enum AgentTeamsLaunch: CaseIterable {
     }
 
     private func run(_ invocation: ActionInvocation, context: AppActionContext) throws {
-        let connection = try context.requireConnection()
+        guard let connection = context.daemon.creationConnection else { throw ActionFailure(message: MiscHandlerStrings.daemonOffline) }
         let scope = context.scope(invocation)
         guard let line = shellLine else { return }
         let logger = context.daemon.logger

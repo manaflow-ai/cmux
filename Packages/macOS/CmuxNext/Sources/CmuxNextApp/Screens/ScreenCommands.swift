@@ -34,7 +34,7 @@ enum ScreenCommands {
     /// metadata is applied in the same commit.
     static func create(in workspace: WorkspaceModel, daemon: DaemonService, content: WorkspaceContentController?,
                        spec: ScreenSpec = ScreenSpec(), cwd: String? = nil) {
-        guard let connection = daemon.connection else { return }
+        guard let connection = daemon.creationConnection else { return }
         let handle = workspace.handle, intent = content?.beginFocusIntent(), extended = daemon.supports(DaemonCapability.screenMetadata.rawValue)
         let targetSize = content.flatMap { workspaceProjectedNewScreenTerminalSize($0, nextScreenCount: workspace.screens.count + 1) }
         let options = SpawnOptions(cwd: cwd, size: targetSize, workspace: workspace.key), window = content?.layoutView.window, keyRouter = content?.services.keyRouter

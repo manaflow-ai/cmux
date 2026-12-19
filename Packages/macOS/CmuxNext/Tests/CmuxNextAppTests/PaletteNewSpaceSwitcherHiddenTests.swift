@@ -4,6 +4,7 @@ import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextPalette
+@testable import CmuxNextSidebar
 @testable import CmuxNextSettings
 import CmuxNextTestSupport
 import Foundation
@@ -16,7 +17,8 @@ import Testing
 /// switcher, so the palette listed none and New Space was refused.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct PaletteNewSpaceSwitcherHiddenTests {
-    @Test func newSpaceFromThePaletteMakesAndShowsASpaceWhileTheSwitcherIsHidden() async throws {
+    @Test(arguments: [false, true])
+    func newSpaceMakesAndShowsASpaceWhileTheSwitcherIsHidden(viaFooter: Bool) async throws {
         try await PasswordManagerRouteTests.withApp { services, _ in
             let directory = FileManager.default.temporaryDirectory.appending(path: "cnc-palette-space-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -39,10 +41,27 @@ struct PaletteNewSpaceSwitcherHiddenTests {
             let listed = Set(RegistryPaletteProvider(registry: registry).makeItems().compactMap(\.actionID))
             #expect(listed.contains("space.new"), "the palette has no New Space while the switcher is hidden")
             #expect(listed.contains("space.switch"), "the palette has no Switch to Space while the switcher is hidden")
-            #expect(registry.perform("space.new", invocation: ActionInvocation(origin: .user)), "New Space was refused")
+            if viaFooter {
+                try #require(before.count == 1)
+                let design = window.sidebar.container.sidebarView.design
+                let saved = design.sidebarSections
+                defer { design.sidebarSections = saved }
+                design.sidebarSections.plus = .compact
+                let menu = try #require(window.sidebar.container.sidebarView.createMenuProvider?())
+                let index = try #require(menu.items.firstIndex { ActionRegistry.menuRun(of: $0)?.id == "space.new" })
+                let item = menu.items[index]
+                let validator = try #require(item.target as? any NSMenuItemValidation)
+                try #require(validator.validateMenuItem(item))
+                try #require(!item.isHidden)
+                menu.performActionForItem(at: index)
+            } else {
+                #expect(registry.perform("space.new", invocation: ActionInvocation(origin: .user)), "New Space was refused")
+            }
             try await PasswordManagerRouteTests.until({ !before.contains(window.state.profileID) && local.store.profile(window.state.profileID) != nil },
                                                       within: .seconds(30),
                                                       report: { "window on \(window.state.profileID.rawValue), spaces \(local.store.profileIDs.map(\.rawValue))" })
+            #expect(local.store.profileIDs.count == before.count + 1)
+            #expect(!services.windows.spacesShown)
             let made = window.state.profileID
             #expect(Set(local.store.profileIDs).subtracting(before) == [made], "New Space made \(Set(local.store.profileIDs).subtracting(before))")
 

@@ -9,11 +9,12 @@ import CmuxNextHomeEngine
 import CmuxNextLayout
 import CmuxNextSettings
 import CmuxNextSidebar
+import CmuxNextSidebarActions
 
 extension AppActions {
     static func bindWorkspaces(_ services: AppServices) {
         let registry = services.registry
-        registry.bind("newTab", invoke: { newWorkspace(services, $0) })
+        registry.bind("newTab", invoke: { WorkspaceCreationAction.run(services, $0) })
         registry.bindEffect("closeWorkspace", effect: { closeWorkspace(services, $0) })
         registry.bindEffect("renameWorkspace", effect: { invocation in
             guard let workspace = scope(services, invocation).workspace, let key = workspace.key else { return .done }
@@ -129,95 +130,6 @@ extension AppActions {
         return [owner, windows.active].compactMap { $0 }.first { $0.sidebar.model.workspace(SidebarWorkspaceID(workspace.id)) != nil }
     }
 
-    /// New workspace (`WorkspaceSpawn` arguments: the New Tab page for a
-    /// person, one terminal with the Terminals work style, a script or a `command`), shown
-    /// in the active window unless `focus` is false (the CLI's default).
-    /// With `activate: true` as well (`cmux open <dir>` run by a person) it
-    /// also brings that window forward and activates the app
-    /// (`NewWorkspaceFocus`). Rust decides each of these (`NewWorkspaceDecision`).
-    private static func newWorkspace(_ services: AppServices, _ invocation: ActionInvocation) {
-        SidebarNewRowTimer.shared.pressed() // debug.new_workspace times the row from here
-        var spawn = WorkspaceSpawn(invocation)
-        let windows = services.windows, sourceID = invocation.target.flatMap { $0.kind == .window ? $0.id : nil }
-        let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
-        let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
-        // `machine` (App machine id; the CLI's `--session`): born on that session's daemon (plans/cmux-next/data-model.md 1.3).
-        let daemon = (invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue).flatMap(services.machines.daemon(machine:))
-        let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
-        let terminalFirst = spawn.workStyle(terminals: services.settings?.snapshot.newTabTemplate == .terminal) // Settings > General
-        // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
-        let decision = NewWorkspaceDecision(spawn, facts: NewWorkspaceDecision.Facts(
-            origin: invocation.origin.rawValue, runOrigin: ActionRunScope.current?.origin.rawValue,
-            focus: invocation["focus"]?.boolValue, activate: invocation["activate"]?.boolValue,
-            hasMachine: invocation["machine"] != nil, machineConnected: daemon?.connection != nil,
-            inheritsWindowCwd: NewTerminalStart.inherits(.window), focusedOnHome: focused?.daemon === services.daemon,
-            hasOpenWindow: hasOpenWindow, sourceWindow: sourceWindow?.state.id,
-            targetWindow: pick,
-            tabs: NewWorkspaceDecision.TabFacts(services.agentTabs, on: daemon ?? services.daemon), terminalFirst: terminalFirst))
-        spawn.settle(newTabPage: decision.opensNewTabPage, byPerson: decision.byPerson, terminals: terminalFirst)
-        let focus = decision.focus
-        // A person's Cmd-N starts where they work: the focused terminal's folder or the focused
-        // agent chat's exact folder, unless `window-inherit-working-directory = false`.
-        if decision.inheritsCwd, let focused {
-            spawn.inheritedCwd = NewTerminalStart.inherited(besides: focused.selectedTab, in: focused.pane, services: services)
-        }
-
-        // Shown: the active window, or a new one when none is open. Not
-        // shown (the CLI default): the most recent window lists it, or a new
-        // window when none is open (a workspace never lives in no window).
-        let target: String? = decision.picksTarget ? pick : nil
-        if decision.refusal != nil { // the app's own words for Rust's refusal
-            services.registry.track(Task { ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) })
-            return
-        }
-        // A person's Cmd-N onto the New Tab page in the window they type in: every key from this
-        // moment waits for the new page's field, in order (cx-kql5h), not for the workspace to show.
-        let input = services.keyRouter.newTabInputCoordinator
-        let keys = decision.holdsPageKeys ? input.beginIncoming(in: sourceWindow?.window) : nil
-        spawn.inputToken = keys
-        // The person's own new workspace with a terminal in the window they type in: every key from now is that terminal's
-        // and waits for it, and the keyboard stays its until their next intent (dogfood v2.2.3: the keys went to the Chief).
-        let terminalWindow = decision.holdsTerminalKeys ? sourceWindow : nil
-        let creationKeys = services.keyRouter.creationInputCoordinator, terminalKeys = creationKeys.beginWorkspace(in: terminalWindow), keyWindow = terminalWindow?.window
-        // Automation never competes with the person (CLAUDE.md, "Go past Chrome where cmux is scripted"): a script's, the
-        // CLI's, MCP's or the socket's workspace with focus is made and listed without being shown (its create and tasks run
-        // without view change), and shown once it exists only if no text input has the person's keyboard then.
-        let quiet = decision.quiet ? ActionRunScope(origin: ActionRunScope.current?.origin ?? invocation.origin, allowsViewChange: false) : nil
-        // In this turn: the row, and for Cmd-N's page the workspace itself, show before any daemon reply.
-        let start = { BenchSpans.measure("cmdN.start") { windows.startWorkspace(spawn, on: daemon, into: target) } }
-        let create = quiet.map { ActionRunScope.carrying($0, start) } ?? start()
-        let run = { services.registry.trackOrReport(Task {
-            var pageMade = false
-            var made: String?
-            defer {
-                input.endIncoming(keys, pageMade: pageMade)
-                creationKeys.resolve(terminalKeys, landed: made != nil, workspace: made, in: keyWindow)
-            }
-            do {
-                made = try await create(); BenchSpans.mark("cmdN.created")
-                pageMade = true
-                // A window with no controller yet (a launch window to build, a new one) has nobody typing in it: it shows.
-                if let quiet, let made, let target, windows.controller(for: target)?.window?.hasTextInputKeyboard != true {
-                    windows.claims.quiet.remove(made) // claimed again, out loud: shown now if listed, else when listed (reconcile)
-                    // --activate runs inside the show's scope, so a window awaiting its content is raised too.
-                    ActionRunScope.carrying(ActionRunScope(origin: quiet.origin, allowsViewChange: true)) {
-                        windows.claimNew(workspaceID: made, window: target)
-                        if focus.activatesApp { focusWindow(windows, target) }
-                    }
-                } else if quiet == nil, focus.activatesApp, let target {
-                    focusWindow(windows, target)
-                }
-                return nil
-            } catch is CancellationError {
-                return nil // a close took it before it started (WorkspaceLanes)
-            } catch {
-                services.daemon.logger.error("create workspace failed: \(String(describing: error), privacy: .public)")
-                return ActionWorkFailure("new workspace", error)
-            }
-        }, as: "newTab") }
-        if let quiet { ActionRunScope.carrying(quiet, run) } else { run() } // a script's tasks keep its quiet scope
-    }
-
     /// Close Workspace. With no target, a close pressed while the window's
     /// creates are outstanding takes the newest of them (the workspace the
     /// person just asked for, not yet shown), never the one the window still
@@ -307,20 +219,6 @@ extension AppActions {
         return flow.effect(id, asks: invocation.asksIfRunning) { ClosingWorkspaces.shared.end(id, refused: true, reason: WorkspaceClose.shownReason($0), in: controller?.window) }
     }
 
-    /// Makes window `id` key and activates the app. A new window still
-    /// waiting for its first workspace comes to the front when that shows.
-    private static func focusWindow(_ windows: WindowManager, _ id: String) {
-        guard windows.ordersWindowsIn, let controller = windows.controller(for: id) else { return }
-        if windows.awaitingContent[id] != nil {
-            windows.bringToFront(controller)
-            WindowActivation.activateApp()
-            return
-        }
-        guard let window = controller.window else { return }
-        WindowActivation.show(window, .focus)
-        windows.didActivate(controller)
-    }
-
     private static func moveWorkspace(_ services: AppServices, _ invocation: ActionInvocation, by offset: Int) {
         // A person's Move Up/Down on one of several selected rows moves them as one block, as Cmd-Opt-Up/Down does.
         if invocation.origin == .user, let workspace = scope(services, invocation).workspace,
@@ -346,5 +244,136 @@ extension AppActions {
                 _ = try await connection.moveWorkspace(key, to: target)
             }
         }
+    }
+}
+
+@MainActor enum WorkspaceCreationAction {
+    /// Keep the requested host separate from its connection so missing hosts fail closed.
+    static func destination(_ services: AppServices, _ invocation: ActionInvocation, _ sourceWindow: WindowController?) -> String? {
+        let source = sourceWindow.flatMap { $0.sidebar.container.sidebarView.plusStyle == .off ? nil : $0 }
+        return invocation.sidebarCreationMachine(workspace: source?.state.workspaceID, sidebar: source?.sidebar.model) { id in
+            // Existing SSH rows can arrive before the sidebar has projected the group header.
+            guard let owner = services.machines.daemon(forWorkspace: id), !owner.isLocal,
+                  let host = services.machines.sshSession(owner.machineID) else { return nil }
+            if host.isMarkingHostGroup { return owner.machineID }
+            guard let session = owner.store.registryID, let store = services.sidebarDoc.activeStore else { return nil }
+            return !store.hostGroupRemovalOps(session: session).isEmpty ? owner.machineID : nil
+        }
+    }
+
+    /// The local socket survives a dropped carrier. Sending creation over it
+    /// would replay the shortcut on recovery and move focus to the new shell.
+    static func refuseDuringRedial(_ services: AppServices, machine: String?) -> Bool {
+        guard let machine, services.machines.sshSession(machine)?.isRedialing == true else { return false }
+        services.registry.refuse(WorkspaceVerbStrings.machineNotConnected)
+        return true
+    }
+
+    /// Only inherit the active group's route for a person's untargeted tab.
+    /// A tab explicitly named in another pane has its own destination.
+    static func newDefaultTab(_ ctx: AppActionContext, _ invocation: ActionInvocation) {
+        if invocation.origin == .user, !ctx.namesPane(invocation),
+           let window = ctx.activeWindow, window.sidebar.container.sidebarView.plusStyle != .off,
+           let machine = destination(ctx.services, invocation, window),
+           refuseDuringRedial(ctx.services, machine: machine) { return }
+        TabLifecycle.newTabOfPaneKind(ctx, invocation)
+    }
+
+    static func run(_ services: AppServices, _ invocation: ActionInvocation) {
+        SidebarNewRowTimer.shared.pressed() // debug.new_workspace times the row from here
+        var spawn = WorkspaceSpawn(invocation)
+        let windows = services.windows, sourceID = invocation.target.flatMap { $0.kind == .window ? $0.id : nil }
+        let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
+        let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
+        let machine = destination(services, invocation, sourceWindow)
+        if refuseDuringRedial(services, machine: machine) { return }
+        let daemon = machine.flatMap(services.machines.daemon(machine:))
+        let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
+        let terminalFirst = spawn.workStyle(terminals: services.settings?.snapshot.newTabTemplate == .terminal) // Settings > General
+        // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
+        let decision = NewWorkspaceDecision(spawn, facts: NewWorkspaceDecision.Facts(
+            origin: invocation.origin.rawValue, runOrigin: ActionRunScope.current?.origin.rawValue,
+            focus: invocation["focus"]?.boolValue, activate: invocation["activate"]?.boolValue,
+            hasMachine: machine != nil || invocation["machine"] != nil, machineConnected: daemon?.connection != nil,
+            inheritsWindowCwd: NewTerminalStart.inherits(.window), focusedOnHome: focused?.daemon === services.daemon,
+            hasOpenWindow: hasOpenWindow, sourceWindow: sourceWindow?.state.id,
+            targetWindow: pick,
+            tabs: NewWorkspaceDecision.TabFacts(services.agentTabs, on: daemon ?? services.daemon), terminalFirst: terminalFirst))
+        spawn.settle(newTabPage: decision.opensNewTabPage, byPerson: decision.byPerson, terminals: terminalFirst)
+        let focus = decision.focus
+        // A person's Cmd-N starts where they work: the focused terminal's folder or the focused
+        // agent chat's exact folder, unless `window-inherit-working-directory = false`.
+        if decision.inheritsCwd, let focused {
+            spawn.inheritedCwd = NewTerminalStart.inherited(besides: focused.selectedTab, in: focused.pane, services: services)
+        }
+
+        // Shown: the active window, or a new one when none is open. Not
+        // shown (the CLI default): the most recent window lists it, or a new
+        // window when none is open (a workspace never lives in no window).
+        let target: String? = decision.picksTarget ? pick : nil
+        if decision.refusal != nil { // the app's own words for Rust's refusal
+            services.registry.track(Task { ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) })
+            return
+        }
+        // A person's Cmd-N onto the New Tab page in the window they type in: every key from this
+        // moment waits for the new page's field, in order (cx-kql5h), not for the workspace to show.
+        let input = services.keyRouter.newTabInputCoordinator
+        let keys = decision.holdsPageKeys ? input.beginIncoming(in: sourceWindow?.window) : nil
+        spawn.inputToken = keys
+        // The person's own new workspace with a terminal in the window they type in: every key from now is that terminal's
+        // and waits for it, and the keyboard stays its until their next intent (dogfood v2.2.3: the keys went to the Chief).
+        let terminalWindow = decision.holdsTerminalKeys ? sourceWindow : nil
+        let creationKeys = services.keyRouter.creationInputCoordinator, terminalKeys = creationKeys.beginWorkspace(in: terminalWindow), keyWindow = terminalWindow?.window
+        // Automation never competes with the person (CLAUDE.md, "Go past Chrome where cmux is scripted"): a script's, the
+        // CLI's, MCP's or the socket's workspace with focus is made and listed without being shown (its create and tasks run
+        // without view change), and shown once it exists only if no text input has the person's keyboard then.
+        let quiet = decision.quiet ? ActionRunScope(origin: ActionRunScope.current?.origin ?? invocation.origin, allowsViewChange: false) : nil
+        // In this turn: the row, and for Cmd-N's page the workspace itself, show before any daemon reply.
+        let start = { BenchSpans.measure("cmdN.start") { windows.startWorkspace(spawn, on: daemon, into: target) } }
+        let create = quiet.map { ActionRunScope.carrying($0, start) } ?? start()
+        let run = { services.registry.trackOrReport(Task {
+            var pageMade = false
+            var made: String?
+            defer {
+                input.endIncoming(keys, pageMade: pageMade)
+                creationKeys.resolve(terminalKeys, landed: made != nil, workspace: made, in: keyWindow)
+            }
+            do {
+                made = try await create(); BenchSpans.mark("cmdN.created")
+                pageMade = true
+                // A window with no controller yet (a launch window to build, a new one) has nobody typing in it: it shows.
+                if let quiet, let made, let target, windows.controller(for: target)?.window?.hasTextInputKeyboard != true {
+                    windows.claims.quiet.remove(made) // claimed again, out loud: shown now if listed, else when listed (reconcile)
+                    // --activate runs inside the show's scope, so a window awaiting its content is raised too.
+                    ActionRunScope.carrying(ActionRunScope(origin: quiet.origin, allowsViewChange: true)) {
+                        windows.claimNew(workspaceID: made, window: target)
+                        if focus.activatesApp { focusWindow(windows, target) }
+                    }
+                } else if quiet == nil, focus.activatesApp, let target {
+                    focusWindow(windows, target)
+                }
+                return nil
+            } catch is CancellationError {
+                return nil // a close took it before it started (WorkspaceLanes)
+            } catch {
+                services.daemon.logger.error("create workspace failed: \(String(describing: error), privacy: .public)")
+                return ActionWorkFailure("new workspace", error)
+            }
+        }, as: "newTab") }
+        if let quiet { ActionRunScope.carrying(quiet, run) } else { run() } // a script's tasks keep its quiet scope
+    }
+
+    /// Makes window `id` key and activates the app. A new window still
+    /// waiting for its first workspace comes to the front when that shows.
+    private static func focusWindow(_ windows: WindowManager, _ id: String) {
+        guard windows.ordersWindowsIn, let controller = windows.controller(for: id) else { return }
+        if windows.awaitingContent[id] != nil {
+            windows.bringToFront(controller)
+            WindowActivation.activateApp()
+            return
+        }
+        guard let window = controller.window else { return }
+        WindowActivation.show(window, .focus)
+        windows.didActivate(controller)
     }
 }

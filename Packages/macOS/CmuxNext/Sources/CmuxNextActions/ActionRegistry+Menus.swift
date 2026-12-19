@@ -71,6 +71,7 @@ final class ActionMenuPayload: NSObject {
     let implied: ActionContext
     /// The right-click menu the row is in (`ActionRegistry.makeContextMenu`), nil for any other menu.
     var menu: ActionMenuContext?
+    var offersFirstSpace = false
 
     init(id: ActionID, target: ActionTargetRef?, arguments: [String: ActionValue] = [:], implied: ActionContext = []) {
         self.id = id
@@ -114,7 +115,7 @@ final class ActionMenuTarget: NSObject, NSMenuItemValidation {
         // space rows while the person has one space; its key still runs it, through the key router).
         let canonical = registry.canonicalID(for: payload.id)
         let off = registry.disabledFeature(for: payload.id) != nil || registry.settingOffReason(canonical) != nil
-            || ActionTargetVisibility.isHiddenFromMenus(canonical, in: registry)
+            || (!payload.offersFirstSpace && ActionTargetVisibility.isHiddenFromMenus(canonical, in: registry))
         // A palette-only action's item (``ActionRegistry/makeMainMenuItem(for:)``) stays hidden and enabled: it holds the key.
         menuItem.isHidden = off || canonical.isPaletteOnly
         if off { return false }
@@ -147,4 +148,14 @@ final class ActionMenuTarget: NSObject, NSMenuItemValidation {
         if let raw = item.representedObject as? String { return ActionMenuPayload(id: ActionID(rawValue: raw), target: nil) }
         return nil
     }
+}
+
+/// A creation menu must offer the first space even when the space switcher
+/// and its associated menu rows are hidden. All policy and availability checks still apply.
+@MainActor package func makeSpaceCreationItem(in registry: ActionRegistry) -> NSMenuItem? {
+    guard let item = registry.makeMenuItem(for: "space.new") else { return nil }
+    let payload = ActionMenuPayload(id: "space.new", target: nil)
+    payload.offersFirstSpace = true
+    item.representedObject = payload
+    return item
 }

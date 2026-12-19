@@ -52,8 +52,8 @@ import Testing
         #expect(abs(frame.width - frame.height) < 0.5, "the avatar's square: \(frame)")
         #expect(control.themedToolTip?.hasPrefix("Default") == true, "the name shows on hover")
         // Search and the dots sit after the avatar.
-        let search = h.frame(of: h.sidebar.searchButton)
-        #expect(!h.sidebar.searchButton.isHidden && search.minX >= frame.maxX, "search \(search) after the avatar \(frame)")
+        let search = h.frame(of: h.sidebar.createButton)
+        #expect(!h.sidebar.createButton.isHidden && search.minX >= frame.maxX, "search \(search) after the avatar \(frame)")
     }
 
     /// Swift live mode's mark sits right after the avatar on its line, before Search, and the
@@ -70,7 +70,7 @@ import Testing
         #expect(mark.width > 0 && mark.minX >= avatar.maxX && mark.minX - avatar.maxX <= Metrics.space2 + 0.5,
                 "the mark \(mark) right after the avatar \(avatar)")
         #expect(abs(mark.midY - avatar.midY) < 1, "on the avatar's line")
-        #expect(mark.maxX <= h.frame(of: h.sidebar.searchButton).minX, "before Search")
+        #expect(mark.maxX <= h.frame(of: h.sidebar.createButton).minX, "before Search")
         #expect(h.frame(of: h.sidebar.profileBar).minX >= mark.maxX, "the dots start after the mark")
         h.sidebar.liveModeBadge = nil
         h.settle()
@@ -91,7 +91,7 @@ import Testing
         h.sidebar.showUpdateAvailable("Update Available")
         h.settle()
         let bar = h.sidebar.profileBar
-        let row = { [h.frame(of: bar), h.frame(of: h.sidebar.updateAvailableButton), h.frame(of: h.sidebar.searchButton)] + bar.slotRects() }
+        let row = { [h.frame(of: bar), h.frame(of: h.sidebar.updateAvailableButton), h.frame(of: h.sidebar.createButton)] + bar.slotRects() }
         let atRest = row()
         let avatar = try #require(h.sidebar.footerBand.bandFirstRow?.frame)
         // The mark as the footer sees it: hidden while no PR's pages are on (CustomizeExperimentsTests covers

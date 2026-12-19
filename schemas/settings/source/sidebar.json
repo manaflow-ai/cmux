@@ -522,6 +522,62 @@
           }
         },
         {
+          "key": "sidebar.plus",
+          "title": {
+            "key": "settings.sidebar.plus",
+            "text": "Sidebar Plus…"
+          },
+          "help": {
+            "key": "settings.sidebar.plus.help",
+            "text": "Replace Search with a creation menu. Compact shows labels and shortcuts. Full adds icons."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "off",
+              "title": {
+                "key": "settings.choice.off",
+                "text": "Off"
+              }
+            },
+            {
+              "value": "compact",
+              "title": {
+                "key": "settings.choice.compact",
+                "text": "Compact"
+              }
+            },
+            {
+              "value": "full",
+              "title": {
+                "key": "settings.choice.chatLayout.full",
+                "text": "Full"
+              }
+            }
+          ],
+          "default": "off",
+          "keywords": [
+            "sidebar",
+            "plus",
+            "create",
+            "new",
+            "menu",
+            "remote",
+            "group",
+            "footer",
+            "search"
+          ],
+          "swift_enum": {
+            "name": "SidebarPlusStyle",
+            "generated": false,
+            "module": "CmuxNextDesign"
+          },
+          "swift_owner": {
+            "type": "SidebarSectionsSetting",
+            "prefixed": true
+          }
+        },
+        {
           "key": "sidebar.showSearchButton",
           "title": {
             "key": "settings.sidebar.showSearchButton",

@@ -152,13 +152,14 @@ final class SSHService {
     /// Connects to `destination` (or reconnects the saved machine it names); `byPerson` as ``reconnect(_:byPerson:)``.
     @discardableResult
     func connect(destination text: String, session name: String?, binary: String? = nil, stateDir: String? = nil,
-                 offerInstall: Bool, byPerson: Bool = true) throws -> SSHMachineSession {
+                 offerInstall: Bool, byPerson: Bool = true, newWorkspace: Bool = false) throws -> SSHMachineSession {
         if let reason = unavailableReason { throw ActionFailure(message: reason) }
         let destination: SSHDestination
         do { destination = try SSHDestination(parsing: text) } catch { throw ActionFailure(message: RemoteStrings.invalidDestination(text, error)) }
         // SSH… with only a destination names the machine, not a new entry: a machine already in
         // the list for the same host, user and port is reused, never added twice (cx-k21v).
-        if nonEmpty(name) == nil, nonEmpty(binary) == nil, nonEmpty(stateDir) == nil, let saved = existing(destination) {
+        if nonEmpty(name) == nil, nonEmpty(binary) == nil, nonEmpty(stateDir) == nil, let saved = SSHMachineSession.existing(destination, among: machines.ssh) {
+            if newWorkspace, saved.isRedialing { throw ActionFailure(message: RemoteStrings.notConnected(saved.host.label)) }
             saved.autoConnect = true
             rememberHost(saved)
             saved.offersInstall = offerInstall
@@ -175,6 +176,9 @@ final class SSHService {
                                remoteStateDir: nonEmpty(stateDir))
         } catch {
             throw ActionFailure(message: RemoteStrings.invalidPath((error as? SSHHost.Invalid)?.field == "remote_state_dir" ? stateDir ?? "" : binary ?? ""))
+        }
+        if newWorkspace, let saved = machines.sshSession(host.machineID), saved.isRedialing {
+            throw ActionFailure(message: RemoteStrings.notConnected(saved.host.label))
         }
         forgotten.remove(host.machineID)
         peerForgets.connected(host.machineID)
@@ -203,18 +207,6 @@ final class SSHService {
         if byPerson { session.personConnectPending = session.daemon.startup == .connecting } // a live link's wake lists no row
         logger.info("connect \(host.destination.description, privacy: .public) session \(host.session, privacy: .public)")
         return session
-    }
-
-    /// The machine in the list for `destination`'s host, user and port: the same user and port
-    /// (a part left out matches only a saved entry that left it out too, so `host` never picks
-    /// `root@host` or `host:2222`); host names compare without case. The default session wins.
-    private func existing(_ destination: SSHDestination) -> SSHMachineSession? {
-        let matches = machines.ssh.filter { session in
-            let saved = session.host.destination
-            return saved.host.caseInsensitiveCompare(destination.host) == .orderedSame
-                && saved.user == destination.user && saved.port == destination.port
-        }
-        return matches.first { $0.host.session == RemoteSessionName.defaultName } ?? matches.first
     }
 
     private func nonEmpty(_ text: String?) -> String? {

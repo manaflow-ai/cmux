@@ -19,6 +19,29 @@ public nonisolated enum SidebarHostGroupLook: String, CaseIterable, Sendable {
     case markQuietWhenConnected
 }
 
+@MainActor public struct SidebarHostLookup {
+    private let model: SidebarModel
+
+    public init(_ model: SidebarModel) { self.model = model }
+
+    /// Read the machine from the section even while its daemon is unavailable.
+    /// The row index includes folded rows and rows in nested groups.
+    public func hostGroupMachine(containing workspace: WorkspaceID) -> MachineID? {
+        for path in model.listedPaths(of: workspace) {
+            let section = model.sections[path.section]
+            if section.isHostGroup, let machine = section.machine, machine.kind != .local { return machine.id }
+        }
+        return nil
+    }
+
+    public func hostGroupMachine(containing group: GroupID) -> MachineID? {
+        if let machine = SidebarGroup.hostMachine(group) { return machine }
+        guard let section = model.groupSection(group), section.isHostGroup, let machine = section.machine,
+              machine.kind != .local else { return nil }
+        return machine.id
+    }
+}
+
 extension SidebarGroup {
     /// The group id a remote group of machine `machine` takes; never a document group's (those are UUIDs).
     public static func hostGroupID(_ machine: MachineID) -> GroupID { GroupID("host:" + machine.rawValue) }

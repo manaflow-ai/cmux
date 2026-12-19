@@ -192,8 +192,17 @@ enum WorkspaceGroupHandlers {
         let homes = context.workspaces(inPersonalGroup: id).compactMap { member in
             machines.daemons.first { daemon in daemon.store.workspaces.contains { $0.id == member.id } }
         }
-        let daemon = GroupSpawnHost(memberHomes: homes, local: local).host
-        guard daemon === local || daemon.connection != nil else {
+        let model = windows.controller(for: target)?.sidebar.model
+        let daemon: DaemonService
+        if let model, let machine = SidebarHostLookup(model).hostGroupMachine(containing: model.groupID(personal: id.rawValue)) {
+            guard let owner = machines.daemon(machine: machine.rawValue) else {
+                throw ActionFailure.invalidTarget(WorkspaceVerbStrings.machineNotConnected)
+            }
+            daemon = owner
+        } else {
+            daemon = GroupSpawnHost(memberHomes: homes, local: local).host
+        }
+        guard daemon === local || daemon.creationConnection != nil else {
             throw ActionFailure.invalidTarget(WorkspaceVerbStrings.machineNotConnected)
         }
         var spawn = WorkspaceSpawn()

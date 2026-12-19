@@ -37,7 +37,7 @@ import AppKit
         let live = sidebar.liveButton.frame
         #expect(!sidebar.liveButton.isHidden)
         #expect(live.width > 0)
-        #expect(live.maxX <= sidebar.searchButton.frame.minX, "Live \(live) overlaps Search \(sidebar.searchButton.frame)")
+        #expect(live.maxX <= sidebar.createButton.frame.minX, "Live \(live) overlaps Search \(sidebar.createButton.frame)")
         if let badge = sidebar.liveModeBadge, !badge.isHidden, badge.frame.width > 0 {
             #expect(badge.frame.minX >= live.maxX, "badge \(badge.frame) overlaps Live \(live)")
         }

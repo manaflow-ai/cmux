@@ -28,11 +28,11 @@ extension MachineSectionRow {
             // The store can report its socket as connected before the app has a usable daemon
             // transport (for example an enrolled host with acpmux but no cmux-tui). Such a row
             // must take the connect/recovery path instead of dispatching a doomed workspace action.
-            let connected = if case .connected = state { daemon.connection != nil } else { false }
-            let connecting = state == .connecting
+            let ssh = machines.sshSession(daemon.machineID)
+            let connected = daemon.isLive && ssh?.isRedialing != true
+            let connecting = state == .connecting || ssh?.isRedialing == true
             let name = daemon.isLocal ? RightSidebarStrings.thisMac : machines.machineName(daemon.machineID) ?? daemon.machineID
             let report = health.reports[daemon.machineID]
-            let ssh = machines.sshSession(daemon.machineID)
             let failed = ssh.map { $0.linkStatus.needsRecovery || $0.daemonFailure != nil } ?? false
             let failure = ssh.flatMap { failed ? RemoteStrings.sshError($0) : nil }
             return MachineSectionRow(id: daemon.machineID, name: name, isConnected: connected, isLocal: daemon.isLocal,

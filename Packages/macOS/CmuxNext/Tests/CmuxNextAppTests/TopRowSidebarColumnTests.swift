@@ -19,7 +19,7 @@ import Testing
             sidebar.layoutSubtreeIfNeeded()
             let column = SidebarStyle.trailingColumnCenterX(sidebarWidth: width)
             #expect(abs(sidebar.newButton.frame.midX - column) <= 0.5, "\(preset.rawValue) at \(width): + \(sidebar.newButton.frame.midX), column \(column)")
-            let search = SidebarStyle.trailingColumnFrame(sidebarWidth: width, centerY: 0, side: SidebarFooterBand.searchButtonSide)
+            let search = SidebarStyle.trailingColumnFrame(sidebarWidth: width, centerY: 0, side: SidebarFooterBand.createButtonSide)
             #expect(abs(sidebar.newButton.frame.midX - search.midX) <= 0.5, "\(preset.rawValue) at \(width): Search \(search.midX)")
         }
     }
