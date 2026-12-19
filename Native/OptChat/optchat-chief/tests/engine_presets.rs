@@ -98,3 +98,24 @@ fn other_flags_adjust_a_preset_and_unknown_presets_are_refused() {
     assert!(err.contains("opus, hybrid, codex"), "{err}");
     assert!(optchat_chief::engine::USAGE.contains("--preset opus|hybrid|codex"));
 }
+
+#[test]
+fn summary_settings_explain_when_a_change_applies() {
+    let home = tempfile::tempdir().unwrap();
+    let result = optchat_chief::engine::run(&flags(&[
+        "engine",
+        "set",
+        "--mux-home",
+        home.path().to_str().unwrap(),
+        "--compactor-harness",
+        "codex",
+        "--compactor-speed",
+        "fast",
+    ]))
+    .unwrap();
+    assert!(result.contains("next summary"), "{result}");
+    let saved = optchat_chief::engine::load(&optchat_chief::engine::path(home.path()));
+    assert_eq!(saved.compactor_speed.as_deref(), Some("fast"));
+    assert_eq!(saved.harness, None);
+    assert_eq!(saved.speed, None);
+}

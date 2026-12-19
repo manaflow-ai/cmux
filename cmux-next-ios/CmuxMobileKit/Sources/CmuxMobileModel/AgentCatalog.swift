@@ -25,6 +25,28 @@ public struct AgentChatStart: Hashable, Sendable, Codable {
 
     /// The Mac's default agent and model.
     public static let macDefault = AgentChatStart()
+
+    /// This start with what nobody picked filled from the Mac's last New Tab picks in `folder`
+    /// (`catalog.lastPicks`), as the Mac's composer opens on them and the phone's picker shows them
+    /// (``AgentNewChatChoices``): the agent (after `tabHarness`, the agent the tab itself names), that
+    /// agent's last model, and its last mode when the agent still reports it. The filled mode comes
+    /// back apart (`mode`), since nobody picked it: a Mac that refuses it says nothing on the chat.
+    /// The start itself when the catalog holds no last picks.
+    public func fillingMacsLastPicks(catalog: AgentCatalog?, folder: String?, tabHarness: String? = nil)
+        -> (start: AgentChatStart, mode: String?) {
+        guard let catalog, let last = catalog.lastPicks else { return (self, nil) }
+        var start = self
+        if start.harness == nil, let tabHarness, !tabHarness.isEmpty { start.harness = tabHarness }
+        if start.harness == nil, start.model == nil, let picked = catalog.resolve(.macDefault, folder: folder) {
+            start.harness = picked.harness.id
+            start.model = picked.model
+        } else if start.model == nil, let id = start.harness, let picked = catalog.resolve(AgentChatStart(harness: id), folder: folder) {
+            start.model = picked.model
+        }
+        guard start.mode == nil, let id = start.harness, let mode = last.modes[id],
+              catalog.harness(id)?.reportedModes.contains(where: { $0.id == mode }) == true else { return (start, nil) }
+        return (start, mode)
+    }
 }
 
 /// One model of an agent, as the Mac's model picker lists it.
@@ -270,12 +292,41 @@ public struct AgentLastPicks: Hashable, Sendable, Codable {
     /// The model last picked on each harness, keyed by harness (cmux#74125): an agent picked here
     /// starts on it even after another agent was picked on the Mac since.
     public var harnesses: [String: String]
+    /// The folder of the chat the Mac last picked and started (its `newTab.startedProject`): a phone's
+    /// New Agent Chat opens there, as the Mac's New Tab does.
+    public var startedFolder: String?
+    /// The permission mode the Mac's next new chat on each harness starts in (its This Mac
+    /// `newChatModes`), keyed by harness: a phone's new chat shows and starts in it too.
+    public var modes: [String: String]
 
-    public init(lastAgent: String? = nil, global: Pick? = nil, folders: [String: Pick] = [:], harnesses: [String: String] = [:]) {
+    public init(lastAgent: String? = nil, global: Pick? = nil, folders: [String: Pick] = [:], harnesses: [String: String] = [:],
+                startedFolder: String? = nil, modes: [String: String] = [:]) {
         self.lastAgent = lastAgent
         self.global = global
         self.folders = folders
         self.harnesses = harnesses
+        self.startedFolder = startedFolder
+        self.modes = modes
+    }
+
+    private enum CodingKeys: String, CodingKey { case lastAgent, global, folders, harnesses, startedFolder, modes }
+
+    /// A catalog this phone kept from before `startedFolder` and `modes` (``AgentCatalogCache``) still reads.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lastAgent = try c.decodeIfPresent(String.self, forKey: .lastAgent)
+        global = try c.decodeIfPresent(Pick.self, forKey: .global)
+        folders = try c.decodeIfPresent([String: Pick].self, forKey: .folders) ?? [:]
+        harnesses = try c.decodeIfPresent([String: String].self, forKey: .harnesses) ?? [:]
+        startedFolder = try c.decodeIfPresent(String.self, forKey: .startedFolder)
+        modes = try c.decodeIfPresent([String: String].self, forKey: .modes) ?? [:]
+    }
+
+    /// The model the Mac last picked on `harness`: in `folder`, else anywhere, else the model last
+    /// picked on it (cmux#74125); nil for none or its default.
+    public func model(harness: String, folder: String?) -> String? {
+        let picked = picks(in: folder).first { $0.harness == harness }?.model ?? harnesses[harness]
+        return picked.flatMap { $0 == "default" ? nil : $0 }
     }
 
     /// The pick in `folder`, then the pick anywhere, then the agent picked last.

@@ -10,6 +10,7 @@ import {
   returnQueues,
   type SendKey,
   steersBeforeSummary,
+  commandReturnSteers,
 } from "./followUpMode";
 
 type Situation = { working: boolean; agentSteers: boolean; queueing: boolean };
@@ -128,4 +129,36 @@ test("resolveDeferredSteer drops steer intent for non-steering harnesses and Cla
   expect(resolveDeferredSteer(true, "/model opus", claude)).toBe(true);
   expect(resolveDeferredSteer(true, "/mcp", claude)).toBe(true);
   expect(resolveDeferredSteer(true, "/compact", antigravity)).toBe(true);
+});
+
+test("queuedAhead holds Return FIFO behind an existing queued prompt while keeping ⌘Return steer in queue mode", () => {
+  const runningQueued: FollowUpFacts = {
+    returnSteers: true,
+    steersAlways: false,
+    steersUnseen: false,
+    queuedAhead: true,
+  };
+  // Default steer mode: plain Return and ⌘Return both queue FIFO behind the existing queued follow-up.
+  expect(returnQueues("steer", runningQueued)).toBe(true);
+  expect(commandReturnSteers("steer", runningQueued)).toBe(false);
+  expect(followUpSteers("return", "steer", runningQueued)).toBe(false);
+  expect(followUpSteers("commandReturn", "steer", runningQueued)).toBe(false);
+  // Queue mode: plain Return queues FIFO, and ⌘Return stays an explicit steer escape hatch.
+  expect(returnQueues("queue", runningQueued)).toBe(true);
+  expect(commandReturnSteers("queue", runningQueued)).toBe(true);
+  expect(followUpSteers("return", "queue", runningQueued)).toBe(false);
+  expect(followUpSteers("commandReturn", "queue", runningQueued)).toBe(true);
+  // Queueing off still steers on every key even with queuedAhead.
+  const off: FollowUpFacts = { ...runningQueued, steersAlways: true };
+  expect(returnQueues("steer", off)).toBe(false);
+  expect(followUpSteers("return", "steer", off)).toBe(true);
+  expect(followUpSteers("commandReturn", "steer", off)).toBe(true);
+  // Turn handover (running while the queued prompt is starting): plain Return stays queued FIFO.
+  const handover: FollowUpFacts = {
+    returnSteers: false,
+    steersAlways: false,
+    steersUnseen: true,
+    queuedAhead: true,
+  };
+  expect(followUpSteers("return", "steer", handover)).toBe(false);
 });

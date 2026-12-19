@@ -62,7 +62,11 @@ import { useNow } from "../subagents/subagentGroupModel";
 import { useOwnLog, type OwnLogChat, type ReadOwnLog } from "../subagents/subagentOwnLog";
 import type { WorkflowAgent } from "../summary/workflow";
 import type { TranscriptRead } from "../summary/workflowTranscript";
-import { useSubagentTranscript, useWorkflowTranscript } from "../summary/useWorkflowTranscript";
+import {
+  shouldPullSubagentTranscript,
+  useSubagentTranscript,
+  useWorkflowTranscript,
+} from "../summary/useWorkflowTranscript";
 import type { Subagent } from "../subagents/subagent";
 import {
   anyRunning,
@@ -247,9 +251,12 @@ export function BackgroundTasksPanel({
   const drillAgent = drill && !drill.workflow ? drill.agentId : undefined;
   const viewRows = drillAgent ? views?.[drillAgent] : undefined;
   const drillRunning = drilled?.state === "running";
-  const drillPullsTranscript = Boolean(
-    drillAgent && !viewRows?.length && drilled?.transcriptAgentId && ownLog?.readTranscript && ownLog?.chat.session,
-  );
+  const drillPullsTranscript = shouldPullSubagentTranscript({
+    paneId: drillAgent,
+    canPullTranscript: Boolean(ownLog?.readTranscript && ownLog?.chat.session),
+    kind: drilled?.subagent?.kind,
+    agentId: drilled?.transcriptAgentId,
+  });
   const own = useOwnLog(
     ownLog && drillAgent && !drillPullsTranscript && (!viewRows?.length || !drillRunning) ? drillAgent : undefined,
     ownLog?.chat ?? {},
@@ -402,6 +409,7 @@ export function BackgroundTasksPanel({
                   running={drillRunning}
                   read={ownLog.readTranscript}
                   connection={ownLog.connection ?? ""}
+                  streamedSignal={viewRows?.length}
                 />
               </NestedAgents.Provider>
             )}
@@ -741,6 +749,7 @@ function PulledSubagentTranscript({
   running,
   read,
   connection,
+  streamedSignal,
 }: {
   paneId: string;
   sessionId: string | undefined;
@@ -749,8 +758,9 @@ function PulledSubagentTranscript({
   running: boolean;
   read: TranscriptRead;
   connection: string;
+  streamedSignal?: number;
 }) {
-  const transcript = useSubagentTranscript(paneId, sessionId, agentId, agent, read, connection);
+  const transcript = useSubagentTranscript(paneId, sessionId, agentId, agent, read, connection, streamedSignal);
   const rows = useMemo(() => (transcript.rows ?? []).filter((row) => row.kind !== "notice"), [transcript.rows]);
   const notice = transcript.rows?.find((row) => row.kind === "notice")?.text;
   return (

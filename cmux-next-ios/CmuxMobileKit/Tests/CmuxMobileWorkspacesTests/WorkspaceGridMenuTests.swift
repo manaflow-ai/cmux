@@ -257,6 +257,28 @@ import CmuxTabsKit
         #expect(Self.item(rig, unread ? "Mark as Unread" : "Mark as Read") != nil)
     }
 
+    /// Aziz, 2026-12-19: "I only see Mark Workspace as Read in the options of a workspace row when I
+    /// should be seeing Mark Workspace as Unread." A workspace opened on this phone since its last
+    /// activity shows read (no Done) while its Mac still counts it unread: the toggle follows the
+    /// row, so it offers Mark as Unread, and that shows it unread again.
+    @Test func theReadMarkFollowsWhatTheRowShows() throws {
+        let rig = Self.rig()
+        rig.store.updateWorkspace("ws-cmux") { $0.needsAttention = false; $0.hasUnread = true }
+        let ws = try #require(rig.store.workspace(id: "ws-cmux"))
+        func status() throws -> WorkspaceStatus {
+            WorkspaceStatus(try #require(rig.store.workspace(id: "ws-cmux")), isOnline: true, seenAt: rig.store.seenAt["ws-cmux"])
+        }
+        // Opened here after its last activity: the row shows it read, the Mac's flag is still set.
+        rig.store.markSeen("ws-cmux", at: ws.lastActivityAt.addingTimeInterval(1))
+        #expect(try status() == .idle)
+        #expect(rig.store.workspace(id: "ws-cmux")?.hasUnread == true)
+        #expect(Self.item(rig, "Mark as Read") == nil, "a row that shows read never offers Mark as Read")
+        let mark = try #require(Self.item(rig, "Mark as Unread"))
+        mark.action()
+        #expect(try status() == .done, "Mark as Unread shows the row unread")
+        #expect(Self.item(rig, "Mark as Read") != nil)
+    }
+
     /// Copy Link puts the workspace's link on the pasteboard, as the row's Copy Workspace Link.
     @Test func copyLinkCopiesTheWorkspacesLink() throws {
         let rig = Self.rig()
