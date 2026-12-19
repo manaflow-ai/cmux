@@ -312,8 +312,12 @@ pub trait AgentPort: Send + Sync {
         &self,
         session: &str,
         after: u64,
+        until: Option<std::time::Instant>,
         visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
     ) -> Result<(), String> {
+        if until.is_some_and(|by| by <= std::time::Instant::now()) {
+            return Err("events: read deadline elapsed".into());
+        }
         visit(self.events(session, after)?);
         Ok(())
     }
@@ -1392,7 +1396,7 @@ pub fn find_named(client: &RpcClient, name: &str) -> Result<Option<String>, Stri
 /// `_acpmux/events` after `after`, every page (`hasMore`: a page ends at the daemon's byte limit).
 pub fn events(client: &RpcClient, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
     let mut all: Vec<AcpmuxEvent> = Vec::new();
-    visit_event_pages(client, session, after, &mut |page| all.extend(page))?;
+    visit_event_pages(client, session, after, None, &mut |page| all.extend(page))?;
     Ok(all)
 }
 
@@ -1400,15 +1404,24 @@ fn visit_event_pages(
     client: &RpcClient,
     session: &str,
     after: u64,
+    until: Option<std::time::Instant>,
     visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
 ) -> Result<(), String> {
     const LIMIT: u64 = 10_000;
     let mut cursor = after;
     loop {
+        // A final catch-up shares one deadline across all pages.
+        let wait = match until {
+            Some(by) => by
+                .checked_duration_since(std::time::Instant::now())
+                .ok_or("events: read deadline elapsed")?,
+            None => crate::rpc::CONTROL_DEADLINE,
+        };
         let result = client
-            .request(
+            .request_within(
                 "_acpmux/events",
                 json!({"sessionId": session, "afterSeq": cursor, "limit": LIMIT}),
+                wait,
             )
             .map_err(|e| format!("events: {e}"))?;
         let page: Vec<AcpmuxEvent> = result
@@ -1722,9 +1735,10 @@ impl AgentPort for Acpmux {
         &self,
         session: &str,
         after: u64,
+        until: Option<std::time::Instant>,
         visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
     ) -> Result<(), String> {
-        visit_event_pages(&*self.client()?, session, after, visit)
+        visit_event_pages(&*self.client()?, session, after, until, visit)
     }
 
     fn daemon(&self) -> Option<String> {

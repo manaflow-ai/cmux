@@ -94,6 +94,22 @@ fn add_gap_events(events: &mut Vec<Value>, prompt: &str) {
     }
 }
 
+fn streamed_exit(events: &mut Vec<Value>) {
+    let mut chunk = events[5].clone();
+    chunk["msg"]["params"]["update"] = json!({
+        "sessionUpdate":"tool_call_update","toolCallId":"tc1","status":"in_progress",
+        "_meta":{"terminal_output":{"terminal_id":"tc1","data":"receipt QZ-318"}}
+    });
+    events[5]["msg"]["params"]["update"] = json!({
+        "sessionUpdate":"tool_call_update","toolCallId":"tc1","status":"completed",
+        "rawOutput":{"exit_code":0}
+    });
+    events.insert(5, chunk);
+    for (i, e) in events.iter_mut().enumerate() {
+        e["seq"] = json!(i + 1);
+    }
+}
+
 fn serve(listener: UnixListener, requests: Arc<Mutex<Vec<Value>>>, fail_presets: bool) {
     serve_with(listener, requests, fail_presets, &[]);
 }
@@ -125,6 +141,7 @@ fn serve_with(
                 let mut events: Vec<Value> = Vec::new();
                 let mut deferred_answer = None;
                 let mut hidden_tool = 0;
+                let mut final_failures = 0;
                 let mut send = |v: Value| writeln!(out, "{v}").unwrap();
                 for line in BufReader::new(conn).lines() {
                     let Ok(line) = line else { return };
@@ -213,7 +230,19 @@ fn serve_with(
                             events = turn_events(&prompt_id);
                             // One notification wakes the reader. No further
                             // signal can rescue a missed interrupt retry.
-                            let notify = if prompt_id.ends_with("-gap") {
+                            let notify = if prompt_id.starts_with("exit-") {
+                                streamed_exit(&mut events);
+                                final_failures = match prompt_id.as_str() {
+                                    "exit-twice" => 2,
+                                    "exit-never" => usize::MAX,
+                                    _ => 1,
+                                };
+                                if prompt_id == "exit-twice" {
+                                    &events[4..5]
+                                } else {
+                                    &events[..0]
+                                }
+                            } else if prompt_id.ends_with("-gap") {
                                 add_gap_events(&mut events, &prompt_id);
                                 hidden_tool = 5;
                                 &events[4..5]
@@ -238,7 +267,9 @@ fn serve_with(
                                 }
                             }
                             let answer = reply(json!({"stopReason":"end_turn"}));
-                            if prompt_id == "paged-live" || hidden_tool > 0 {
+                            if matches!(prompt_id.as_str(), "paged-live" | "exit-twice")
+                                || hidden_tool > 0
+                            {
                                 deferred_answer = Some(answer);
                             } else {
                                 send(answer);
@@ -251,6 +282,20 @@ fn serve_with(
                         }
                         "_acpmux/events" => {
                             let after = req["params"]["afterSeq"].as_u64().unwrap();
+                            if final_failures > 0 {
+                                if after == 0 {
+                                    send(reply(json!({"events": &events[..6], "hasMore":true})));
+                                } else {
+                                    final_failures -= 1;
+                                    send(
+                                        json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"exit page unavailable"}}),
+                                    );
+                                    if let Some(answer) = deferred_answer.take() {
+                                        send(answer);
+                                    }
+                                }
+                                continue;
+                            }
                             if hidden_tool > 0 {
                                 match after {
                                     0 => {
@@ -327,7 +372,7 @@ fn recovery_consumes_each_acpmux_page_before_requesting_the_next() {
     let port = Acpmux::new(socket, None, Vec::new());
     connect(&port);
     let mut seqs = Vec::new();
-    port.visit_event_pages("paged", 0, &mut |page| {
+    port.visit_event_pages("paged", 0, None, &mut |page| {
         seqs.extend(page.into_iter().map(|event| event.seq));
         let requested = requests
             .lock()
@@ -506,6 +551,73 @@ fn live_catch_up_persists_page_one_before_a_failed_second_page_then_resumes() {
         .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
         .collect();
     assert!(cursors.starts_with(&[0, 5, 5]), "{cursors:?}");
+}
+
+#[test]
+fn a_receipt_arriving_first_still_recovers_the_terminal_exit() {
+    check_exit_page("exit-once");
+}
+
+#[test]
+fn a_missing_exit_page_retries_both_before_and_after_the_receipt() {
+    check_exit_page("exit-twice");
+}
+
+#[test]
+fn a_permanently_missing_exit_page_cannot_replay_the_command() {
+    check_exit_page("exit-never");
+}
+
+fn check_exit_page(prompt: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let outcome = turn::run(
+        &*port,
+        &chat,
+        &paged_start(dir.path(), prompt),
+        &Interrupt::new(),
+        &|_| {},
+        &|_, _| {},
+        &optchat_chief::trace::Trace::off(),
+    );
+    let requests = requests.lock().unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r["method"] == "session/prompt")
+            .count(),
+        1
+    );
+    let reads: Vec<_> = requests
+        .iter()
+        .filter(|r| r["method"] == "_acpmux/events")
+        .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
+        .collect();
+    if prompt == "exit-never" {
+        assert_eq!(
+            outcome.error.as_deref(),
+            Some(optchat_chief::acpmux::UNCONFIRMED)
+        );
+        assert!((3..=5).contains(&reads.len()), "{reads:?}");
+        assert_eq!(chat.status().messages, 2);
+    } else {
+        assert_eq!(outcome.error, None);
+        assert_eq!(outcome.reply.as_deref(), Some("x is 1."));
+        assert_eq!(chat.status().messages, 4);
+        assert_eq!(chat.message(2).unwrap().1, "receipt QZ-318");
+        assert_eq!(reads.len(), if prompt == "exit-twice" { 4 } else { 3 });
+    }
+    assert_eq!(reads[0], 0);
+    assert!(reads[1..].iter().all(|&after| after == 6), "{reads:?}");
 }
 
 #[test]

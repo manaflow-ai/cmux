@@ -948,11 +948,11 @@ pub fn run_with_drafts(
     }
     let over_budget: std::cell::Cell<Option<f64>> = std::cell::Cell::new(None);
     let missing_page = std::cell::Cell::new(None::<Instant>);
-    let fetch = |fold: &mut TurnFold| -> Result<(), String> {
+    let fetch_before = |fold: &mut TurnFold, until: Option<Instant>| -> Result<(), String> {
         let initial = fold.seq();
         // Publish and commit each page before requesting another. If the
         // next request fails, the next fetch resumes after the last commit.
-        let read = agents.visit_event_pages(&session, fold.seq(), &mut |page| {
+        let read = agents.visit_event_pages(&session, fold.seq(), until, &mut |page| {
             let before = fold.seq();
             let pending = fold.terminal_after();
             let mut entries = Vec::new();
@@ -1003,6 +1003,7 @@ pub fn run_with_drafts(
         }
         read
     };
+    let fetch = |fold: &mut TurnFold| fetch_before(fold, None);
     let mut last_fetch = Instant::now();
     let mut stream_due: Option<Instant> = None;
     let mut orphan = None;
@@ -1139,6 +1140,15 @@ pub fn run_with_drafts(
             last_event = Instant::now();
         }
         let signal = match signal {
+            // Stop can itself wake a quiet reader. Go straight to cancel
+            // instead of issuing a status read first.
+            TurnSignal::Noted
+                if interrupt.is_hard()
+                    && last_cancel.is_none()
+                    && (fold.ended().is_none() || missing_page.get().is_some()) =>
+            {
+                continue;
+            }
             TurnSignal::Noted => TurnSignal::Changed,
             other => other,
         };
@@ -1209,7 +1219,36 @@ pub fn run_with_drafts(
                 forced_end |= answer.as_ref().is_ok_and(acpmux_forced_end);
                 totals = answer.as_ref().ok().and_then(answer_usage);
                 cost = answer.as_ref().ok().and_then(answer_cost);
-                let fetched = fetch(&mut fold);
+                let mut fetched = fetch(&mut fold);
+                // Done may be the only notification. Keep the original
+                // receipt and retry just the unread tail, never the prompt.
+                // Bound the whole catch-up, even when a page stops replying.
+                if fetched.is_err()
+                    && (missing_page.get().is_some() || fold.terminal_after().is_some())
+                {
+                    let end = Instant::now() + Duration::from_secs(2);
+                    let by = deadline.map_or(end, |at| at.min(end));
+                    for pause in [50, 150, 400].map(Duration::from_millis) {
+                        if interrupt.is_hard() || Instant::now() + pause >= by {
+                            break;
+                        }
+                        interrupt.wait(pause);
+                        if interrupt.is_hard() {
+                            break;
+                        }
+                        fetched = fetch_before(&mut fold, Some(by));
+                        if fetched.is_ok() {
+                            break;
+                        }
+                    }
+                    // An unread page could contain the effects of a
+                    // completed command. Never replay a retryable error
+                    // or hand a half-read session to the next prompt.
+                    if fetched.is_err() {
+                        answer_failed = true;
+                        unconfirmed = !interrupt.is_hard();
+                    }
+                }
                 if answer.as_ref().is_ok_and(carried) {
                     fold.expect_carry();
                 }
@@ -1238,7 +1277,7 @@ pub fn run_with_drafts(
                     log(&format!("turn {}: {e}", start.key));
                 }
                 let error = receipt::error(answer, fetched);
-                unconfirmed = error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
+                unconfirmed |= error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
                 answer_failed |= unconfirmed;
                 let seq = fold.seq();
                 append_at(fold.finish(error), seq);
@@ -1644,20 +1683,25 @@ fn fold_orphan(
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|&start| start < after);
     let mut prefix = pending.map(TurnFold::after);
-    agents.visit_event_pages(&orphan.session, pending.unwrap_or(after), &mut |page| {
-        for event in page {
-            if event.seq <= after {
-                if let Some(prior) = &mut prefix {
-                    prior.apply(&event);
+    agents.visit_event_pages(
+        &orphan.session,
+        pending.unwrap_or(after),
+        None,
+        &mut |page| {
+            for event in page {
+                if event.seq <= after {
+                    if let Some(prior) = &mut prefix {
+                        prior.apply(&event);
+                    }
+                    continue;
                 }
-                continue;
+                if let Some(prior) = prefix.take() {
+                    fold.restore_terminals(prior);
+                }
+                entries.extend(fold.apply(&event));
             }
-            if let Some(prior) = prefix.take() {
-                fold.restore_terminals(prior);
-            }
-            entries.extend(fold.apply(&event));
-        }
-    })?;
+        },
+    )?;
     if let Some(prior) = prefix {
         fold.restore_terminals(prior);
     }
