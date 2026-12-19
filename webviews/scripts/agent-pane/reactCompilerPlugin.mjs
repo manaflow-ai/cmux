@@ -11,7 +11,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { REACT_COMPILER_TARGET } from "../../reactCompiler.mjs";
+import { fileURLToPath } from "node:url";
+import { REACT_COMPILER_TARGET, transformCacheCodeDigest, transformCacheDir } from "../../reactCompiler.mjs";
 
 function lineOf(source, offset) {
   let line = 1;
@@ -89,7 +90,7 @@ export function reactCompilerPlugin({
   srcRoot,
   onCompiled = () => {},
   onDiagnostic = () => {},
-  cacheDir = process.env.CMUX_VITE_TRANSFORM_CACHE,
+  cacheDir = transformCacheDir(),
 }) {
   if (mode !== "babel" && mode !== "oxc") {
     throw new Error(`reactCompilerPlugin requires CMUX_REACT_COMPILER="babel" or "oxc", got ${JSON.stringify(mode)}`);
@@ -113,9 +114,9 @@ export function reactCompilerPlugin({
  * keeps Vite's. The Babel pass is most of an agent pane bundle: build-agent-pane-web.sh took 60 s in
  * cmux-tui-build-package.yml's x86_64 thin leg (job 140256154463, 1,515 functions compiled), and the
  * sources change little between runs. The key is the mode, the target, the lockfile, the file (relative
- * to src/, so a cache written in another checkout path hits) and its exact source, so a hit is the output
- * the pass would make. Its compiled functions and diagnostics replay with it, so the bundle's report is
- * the same. Entries live under bundle/, beside Vite's. Unset, nothing changes.
+ * to src/, so a cache written in another checkout path hits), its exact source and the code of this file
+ * and reactCompiler.mjs (the compiler's options), so a hit is the output the pass would make. Its compiled functions and diagnostics replay with it, so the bundle's report is
+ * the same. Entries live under bundle/, beside Vite's. Unset or `off`, nothing changes.
  */
 function cachedCompile(compile, mode, srcRoot, cacheDir) {
   let lock = "";
@@ -125,7 +126,9 @@ function cachedCompile(compile, mode, srcRoot, cacheDir) {
       .update(fs.readFileSync(path.join(srcRoot, "..", "bun.lock")))
       .digest("hex");
   } catch {}
-  const salt = JSON.stringify(["bundle-v1", mode, REACT_COMPILER_TARGET, lock]);
+  // This file's code and reactCompiler.mjs's are in the key: they set the Babel and Oxc options.
+  const code = transformCacheCodeDigest(fileURLToPath(import.meta.url));
+  const salt = JSON.stringify(["bundle-v1", mode, REACT_COMPILER_TARGET, lock, code]);
   return async (file, relative, source, onCompiled, onDiagnostic) => {
     const key = crypto.createHash("sha256").update(`${salt}\0${relative}\0`).update(source).digest("hex");
     const entry = path.join(cacheDir, "bundle", key.slice(0, 2), `${key}.json`);

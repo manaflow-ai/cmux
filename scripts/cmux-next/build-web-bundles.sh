@@ -367,6 +367,31 @@ if [ "${CMUX_VITE_TRANSFORM_CACHE+set}" != set ]; then
   export CMUX_VITE_TRANSFORM_CACHE="${CMUX_CI_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/cmux}/webviews-transform-cache"
 fi
 export CMUX_WEB_BUNDLES_PREPARED=1
+# The React Compiler's output, kept per user across builds (webviews/reactCompiler.mjs and
+# scripts/agent-pane/reactCompilerPlugin.mjs; key: mode, target, bun.lock, the compiler options' code,
+# the file's path under src/ and its exact source). Without it every build ran Babel over every
+# first-party file, once in each of three builders: a one-line .tsx edit took 130 s (p50, CI Linux
+# host); with it, 37 s. A hit is the bytes the compiler would make, so a --force (nightly, release)
+# build is the same with or without it. CMUX_VITE_TRANSFORM_CACHE=DIR picks the folder, =off turns it
+# off. Entries no build has read for 14 days are pruned, at most once a day, in the background.
+case "${CMUX_VITE_TRANSFORM_CACHE:-}" in
+  off) unset CMUX_VITE_TRANSFORM_CACHE ;;
+  *)
+    TRANSFORMS="${CMUX_VITE_TRANSFORM_CACHE:-}"
+    if [ -z "$TRANSFORMS" ] && [ -n "${XDG_CACHE_HOME:-}${HOME:-}" ]; then
+      TRANSFORMS="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/web-transforms"
+    fi
+    if [ -n "$TRANSFORMS" ] && mkdir -p "$TRANSFORMS" 2>/dev/null; then
+      export CMUX_VITE_TRANSFORM_CACHE="$TRANSFORMS"
+      if [ -z "$(find "$TRANSFORMS/.pruned" -mtime -1 2>/dev/null)" ]; then
+        touch "$TRANSFORMS/.pruned" 2>/dev/null || true
+        (find "$TRANSFORMS" -type f ! -name .pruned -mtime +14 -delete
+          find "$TRANSFORMS" -mindepth 1 -type d -empty -delete) >/dev/null 2>&1 &
+      fi
+    else
+      unset CMUX_VITE_TRANSFORM_CACHE
+    fi ;;
+esac
 LOGS="$(mktemp -d)"
 trap 'rm -rf "$LOGS"' EXIT
 now() { perl -MTime::HiRes=time -e 'printf "%.1f", time'; }

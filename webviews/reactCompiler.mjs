@@ -20,6 +20,31 @@ import { viteCacheDir } from "./dev-server/viteCacheDir.mjs";
 
 export const REACT_COMPILER_TARGET = "19";
 
+/**
+ * CMUX_VITE_TRANSFORM_CACHE, the folder the React Compiler's output is kept in, or undefined for none:
+ * unset, empty or `off`. scripts/cmux-next/build-web-bundles.sh defaults it to a per-user folder.
+ */
+export function transformCacheDir(value = process.env.CMUX_VITE_TRANSFORM_CACHE) {
+  const dir = value?.trim();
+  return dir && dir !== "off" ? dir : undefined;
+}
+
+/**
+ * sha256 of the code that sets the compiler's options (this file, and `extra` files such as the esbuild
+ * plugin), so a cached output is never served after those options change. bun.lock in the keys covers
+ * the compiler's own version.
+ */
+export function transformCacheCodeDigest(...extra) {
+  const hash = crypto.createHash("sha256");
+  for (const file of [fileURLToPath(import.meta.url), ...extra]) {
+    try {
+      hash.update(fs.readFileSync(file));
+    } catch {}
+    hash.update("\0");
+  }
+  return hash.digest("hex");
+}
+
 // In React Compiler's default `infer` compilation mode (babel-plugin-react-compiler getReactFunctionType),
 // a function can only be compiled if it has an explicit opt-in directive (`use memo` / `use forget`),
 // contains JSX (every valid JSX element/fragment contains `/>` or `</`), or calls a hook (`use[A-Z0-9]`).
@@ -240,7 +265,7 @@ function createBabelWorkerPool(target) {
  * @param {string} [dir]
  * @returns {T}
  */
-function withFastBabel(pending, dir = process.env.CMUX_VITE_TRANSFORM_CACHE) {
+function withFastBabel(pending, dir = transformCacheDir()) {
   // `@rolldown/plugin-babel` returns its plugin as a promise, which Vite awaits.
   return /** @type {T} */ (Promise.resolve(pending).then((plugin) => enhanceBabelPlugin(plugin, dir)));
 }
@@ -256,7 +281,8 @@ function enhanceBabelPlugin(plugin, dir) {
         .digest("hex");
     } catch {}
   }
-  const salt = JSON.stringify([REACT_COMPILER_TARGET, lock]);
+  // This file's code is in the key: it sets the Babel options (include, exclude, presets).
+  const salt = JSON.stringify([REACT_COMPILER_TARGET, lock, transformCacheCodeDigest()]);
 
   let isBuild = false;
   let wantSourceMap = true;
