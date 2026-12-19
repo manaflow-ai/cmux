@@ -41,7 +41,7 @@ class Gate(unittest.TestCase):
                                               "github.ref == 'refs/heads/feat-cmux-next'"), gate["if"])
         self.assertEqual(gate["with"]["key"], key)
         self.assertNotIn("no_coalesce", gate["with"])
-        self.assertIn("vars.CI_POSTMERGE_BATCH_MINUTES || '30'", gate["with"]["hold_minutes"])
+        self.assertEqual(gate["with"]["hold_minutes"], "30")
         self.assertEqual(gate["with"]["run_direct_pushes"], "true")
         return j
 
