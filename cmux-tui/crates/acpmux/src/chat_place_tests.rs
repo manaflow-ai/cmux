@@ -31,3 +31,28 @@ fn every_move_lands_where_asked() {
         }
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_chief_route_reaches_a_move_even_in_a_gateway_scope() {
+    let root = tempfile::tempdir().unwrap();
+    let cli = root.path().join("cmux");
+    crate::test_exec::write_executable(
+        &cli,
+        r#"#!/bin/sh
+[ "$*" = "move adopted-123 --to here --json" ] || exit 1
+[ "$CMUX_SOCKET_PATH" = "/owned/state/app.sock" ] || exit 2
+[ "$ACPMUX_SOCKET" = "/owned/acpmux.sock" ] || exit 3
+[ "$CMUX_CHIEF_OWNER_SOCKET" = "/owned/optchat/owner.sock" ] || exit 4
+printf '%s\n' '{"controlled":"owned"}'
+"#,
+    );
+    let env = std::collections::HashMap::from([
+        ("CMUX_BIN".into(), cli.display().to_string()),
+        ("CMUX_SOCKET_PATH".into(), "/owned/state/app.sock".into()),
+        ("ACPMUX_SOCKET".into(), "/owned/acpmux.sock".into()),
+        ("CMUX_CHIEF_OWNER_SOCKET".into(), "/owned/optchat/owner.sock".into()),
+    ]);
+    let result = crate::tool_env::scope(env, move_now("adopted-123", Place::Local)).await;
+    assert_eq!(result["move"]["controlled"], "owned", "{result}");
+}

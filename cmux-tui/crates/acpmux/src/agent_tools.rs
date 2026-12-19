@@ -1582,7 +1582,7 @@ impl AgentTools {
                     {
                         APP_CONTROL_KEYS
                     }
-                    crate::acpmux_mcp_names::SERVER_NAME => {
+                    crate::acpmux_mcp_names::SERVER_NAME | crate::subsession_mcp::SERVER_NAME => {
                         if let Some(value) = &cli {
                             server.env.retain(|(k, _)| k != crate::hosted_mcp::CMUX_BIN_ENV);
                             server
@@ -1640,6 +1640,10 @@ impl AgentTools {
                 .filter(|(k, _)| match server.name.as_str() {
                     crate::cloud_repo_mcp::SERVER_NAME => {
                         matches!(k.as_str(), "CMUX_BIN" | "CMUX_SOCKET_PATH")
+                    }
+                    crate::subsession_mcp::SERVER_NAME => {
+                        k == crate::hosted_mcp::CMUX_BIN_ENV
+                            || APP_CONTROL_KEYS.contains(&k.as_str())
                     }
                     crate::acpmux_mcp_names::SERVER_NAME => {
                         k == MCP_TOOLS_ENV

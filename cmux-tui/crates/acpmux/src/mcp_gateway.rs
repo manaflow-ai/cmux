@@ -272,6 +272,9 @@ pub struct Gateway {
     /// Every task of the gateway and its servers' readers.
     scope: Arc<cmux_scope::Scope>,
     chats: Mutex<HashMap<String, Arc<Chat>>>,
+    // Only the daemon recovers real sessions. It binds before the hub
+    // is constructed, so an earlier port can receive requests first.
+    sessions: Option<OnceLock<std::sync::Weak<crate::hub::Hub>>>,
     /// Looks for idle servers made ([`reap`]); tests read it.
     reap_passes: AtomicUsize,
     /// A chat had a request: [`reap`] looks again while it may hold a server.
@@ -537,11 +540,21 @@ fn pooled_ended_on(gateway: Option<&Gateway>, home: &Path, session: &str, claime
     forget_on(gateway, home, session);
 }
 
+/// Allow a replacement daemon to recover registered chats only
+/// after their authoritative session store is available.
+pub(crate) fn attach_sessions(hub: &Arc<crate::hub::Hub>) {
+    if let Some(slot) = GATEWAY.get().and_then(|g| g.sessions.as_ref()) {
+        let _ = slot.set(Arc::downgrade(hub));
+    }
+}
+
 /// Binds the daemon's gateway ([`bind`]) and makes it the one sessions get. The daemon calls it
 /// before any session starts, so each harness then gets the `cmux` server over HTTP. A gateway
 /// that does not bind is logged: each harness keeps its stdio server, as before.
 pub async fn start(home: &Path) {
-    match bind(home, IDLE_STOP, REAP_EVERY).await {
+    match bind_inner(home, crate::config::socket_path(), IDLE_STOP, REAP_EVERY, HANDOVER_WAIT, true)
+        .await
+    {
         Ok(gateway) => {
             let recovered = gateway.recovered_ports();
             match recovered.as_slice() {
@@ -574,6 +587,17 @@ pub async fn bind_at(
     idle: Duration,
     reap_every: Duration,
     handover: Duration,
+) -> Result<Arc<Gateway>> {
+    bind_inner(home, socket, idle, reap_every, handover, false).await
+}
+
+async fn bind_inner(
+    home: &Path,
+    socket: PathBuf,
+    idle: Duration,
+    reap_every: Duration,
+    handover: Duration,
+    daemon: bool,
 ) -> Result<Arc<Gateway>> {
     let path = home.join("run").join("mcp-gateway.json");
     let kept: Option<Listener> =
@@ -646,6 +670,7 @@ pub async fn bind_at(
         idle,
         scope: Arc::new(cmux_scope::Scope::new("mcp gateway")),
         chats: Mutex::new(HashMap::new()),
+        sessions: daemon.then(OnceLock::new),
         reap_passes: AtomicUsize::new(0),
         used: Arc::new(tokio::sync::Notify::new()),
         shared: Arc::default(),
@@ -1028,14 +1053,55 @@ impl Gateway {
         Ok(())
     }
 
+    // Only authenticated callers reach here. A cold read may materialize
+    // journal records and open a launch file. Keep it off the reactor.
+    async fn for_request(self: &Arc<Self>, session: &str) -> Option<Arc<Chat>> {
+        if let Some(chat) = self.chats.lock().unwrap_or_else(PoisonError::into_inner).get(session) {
+            return Some(chat.clone());
+        }
+        let gateway = self.clone();
+        let session = session.to_owned();
+        tokio::task::spawn_blocking(move || gateway.chat(&session)).await.ok()?
+    }
+
     /// The chat, from memory or from its kept launch (a chat an earlier daemon registered).
     fn chat(&self, session: &str) -> Option<Arc<Chat>> {
+        if let Some(chat) = self.chats.lock().unwrap_or_else(PoisonError::into_inner).get(session) {
+            return Some(chat.clone());
+        }
+        // Only on a cache miss, outside the chats lock. The store
+        // includes journal records not yet checkpointed to session.json.
+        #[cfg(unix)]
+        let meta = if let Some(sessions) = &self.sessions {
+            let hub = sessions.get()?.upgrade()?;
+            Some(hub.store.load(session).ok()??)
+        } else {
+            None
+        };
         let mut chats = self.chats.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(chat) = chats.get(session) {
             return Some(chat.clone());
         }
         let file = launch_path(&self.home, session);
         let kept: Kept = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
+        #[cfg(unix)]
+        let kept = if let Some(meta) = meta {
+            let mut kept = kept;
+            if meta.id != session {
+                return None;
+            }
+            match recovery::restore_chief(&mut kept.launch, &meta, &self.home, &self.socket) {
+                Ok(true) => kept.answers = None,
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!("mcp gateway: cannot restore Chief {session}: {e}");
+                    return None;
+                }
+            }
+            kept
+        } else {
+            kept
+        };
         let chat = Arc::new(Chat::new(session, file, kept, self));
         chats.insert(session.to_owned(), chat.clone());
         Some(chat)
@@ -1578,7 +1644,7 @@ async fn connection(gateway: Arc<Gateway>, mut stream: TcpStream) {
         let _ = respond(&mut stream, "401 Unauthorized", "text/plain", b"unauthorized").await;
         return;
     }
-    let Some(chat) = gateway.chat(session) else {
+    let Some(chat) = gateway.for_request(session).await else {
         let _ = respond(&mut stream, "404 Not Found", "text/plain", b"no such chat").await;
         return;
     };

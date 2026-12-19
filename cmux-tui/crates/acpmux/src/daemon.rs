@@ -831,6 +831,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         let _phase = gauges.phase("hub construct");
         Hub::new_loading_with_wireguard(config, store, mailbox, wireguard.clone())
     };
+    crate::mcp_gateway::attach_sessions(&hub);
     #[cfg(unix)]
     hung_holder::step("hub");
     #[cfg(unix)]

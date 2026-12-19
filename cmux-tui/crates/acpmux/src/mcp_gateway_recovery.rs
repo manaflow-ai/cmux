@@ -39,6 +39,91 @@ pub(crate) fn server_env(
     env
 }
 
+/// A pre-upgrade gateway launch may never pass through spawn again.
+/// Reconstruct its missing app route from the same local preset binding
+/// as a fresh launch. Do not trust client-supplied session environment.
+#[cfg(unix)]
+pub(super) fn restore_chief(
+    launch: &mut Launch,
+    meta: &crate::store::SessionMeta,
+    home: &std::path::Path,
+    socket: &std::path::Path,
+) -> Result<bool, String> {
+    if launch.env.iter().any(|(k, v)| k == "CMUX_CHIEF_OWNER_SOCKET" && !v.is_empty())
+        && launch.env.iter().any(|(k, v)| k == "CMUX_CHIEF_HOME" && !v.is_empty())
+    {
+        return Ok(false);
+    }
+    let Some(route) = crate::config::chief_builtins::kept_route(
+        meta.preset.as_deref(),
+        meta.remote_origin,
+        &meta.session_env,
+    )?
+    else {
+        return Ok(false);
+    };
+    bind_chief(launch, &route, home, socket)?;
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn bind_chief(
+    launch: &mut Launch,
+    route: &std::collections::BTreeMap<String, String>,
+    home: &std::path::Path,
+    socket: &std::path::Path,
+) -> Result<(), String> {
+    use crate::config::chief_builtins::ROUTE_KEYS;
+    let mut keys: std::collections::BTreeMap<String, String> = ROUTE_KEYS
+        .iter()
+        .filter_map(|&k| route.get(k).map(|v| (k.to_owned(), v.clone())))
+        .collect();
+    keys.insert("ACPMUX_HOME".into(), home.display().to_string());
+    keys.insert("ACPMUX_SOCKET".into(), socket.display().to_string());
+    // Standalone tools-mcp keeps its executable. A cmux command
+    // from the last launch may belong to a different app.
+    if launch.args.first().is_some_and(|arg| arg == "mcp") {
+        let cli = route
+            .get("CMUX_BIN")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .ok_or("no CLI for the owning Chief")?;
+        launch.command = cli;
+    }
+    for (_, text) in launch.env.iter_mut().filter(|(k, _)| k == crate::agent_tools::UPSTREAMS_ENV) {
+        let mut specs: Vec<Value> =
+            serde_json::from_str(text).map_err(|e| format!("reading kept tool servers: {e}"))?;
+        for spec in &mut specs {
+            let name = spec["name"].as_str().unwrap_or_default();
+            let args: Vec<_> = spec["args"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            if !crate::tools_mcp::owns(name, &args) {
+                continue;
+            }
+            // Nested server values override the parent's. Only replace
+            // keys it already owns. Its identity and tool list stay put.
+            for pointer in ["/env", "/shared/env"] {
+                if let Some(env) = spec.pointer_mut(pointer).and_then(Value::as_object_mut) {
+                    for (k, value) in env {
+                        if let Some(v) = keys.get(k) {
+                            *value = Value::String(v.clone())
+                        }
+                    }
+                }
+            }
+        }
+        *text = serde_json::to_string(&specs).map_err(|e| e.to_string())?;
+    }
+    launch.env.retain(|(k, _)| !keys.contains_key(k));
+    launch.env.extend(keys);
+    Ok(())
+}
+
 /// Rewrites any loopback gateway `/mcp/<session>/tools` (or `/tools/<server>`) `http` upstream
 /// inside `CMUX_MCP_UPSTREAMS` to this gateway's live `tools` endpoint (port and `Authorization`
 /// header), so an adopted chat whose launch file was saved before a daemon port move never dials a
@@ -296,5 +381,115 @@ mod tests {
             resp.starts_with("HTTP/1.1 404") || resp.starts_with("HTTP/1.1 401"),
             "recovered earlier port should serve HTTP gateway (not 403/EOF): {resp}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chief_route_rebinds_a_pre_upgrade_launch_and_its_own_tools_only() {
+        let route = std::collections::BTreeMap::from([
+            ("CMUX_BIN".to_owned(), "/owned/bin/cmux".to_owned()),
+            ("CMUX_SOCKET_PATH".to_owned(), "/owned/state/app.sock".to_owned()),
+            ("CMUX_TUI_SOCKET".to_owned(), "/owned/state/app-daemon.sock".to_owned()),
+            ("CMUX_CHIEF_OWNER_SOCKET".to_owned(), "/owned/optchat/owner.sock".to_owned()),
+            ("CMUX_CHIEF_HOME".to_owned(), "/owned".to_owned()),
+            (crate::config::chief_builtins::APP_ROUTE.to_owned(), "1".to_owned()),
+        ]);
+        let specs = json!([
+            {"name":"acpmux","args":["acpmux-mcp"],"env":{"CMUX_BIN":"/other","ACPMUX_SOCKET":"/other.sock","CMUX_MCP_TOOLS":"pr_state"},"shared":{"env":{"CMUX_BIN":"/other"}}},
+            {"name":"unrelated","args":[],"env":{"CMUX_BIN":"/custom"}}
+        ]);
+        for standalone in [false, true] {
+            let mut launch = Launch {
+                command: if standalone { "/tools/acpmux" } else { "/other/cmux" }.into(),
+                args: if standalone {
+                    vec!["tools-mcp".into()]
+                } else {
+                    vec!["mcp".into(), "serve".into()]
+                },
+                env: vec![
+                    (crate::agent_tools::UPSTREAMS_ENV.to_owned(), specs.to_string()),
+                    ("CMUX_MCP_TOOLS".into(), "pr_state".into()),
+                ],
+                cwd: None,
+            };
+            bind_chief(
+                &mut launch,
+                &route,
+                std::path::Path::new("/owned/acpmux"),
+                std::path::Path::new("/owned/acpmux.sock"),
+            )
+            .unwrap();
+            assert_eq!(
+                launch.command,
+                std::path::Path::new(if standalone { "/tools/acpmux" } else { "/owned/bin/cmux" })
+            );
+            let env: std::collections::HashMap<_, _> = launch.env.into_iter().collect();
+            assert_eq!(env["CMUX_CHIEF_OWNER_SOCKET"], "/owned/optchat/owner.sock");
+            assert_eq!(env["CMUX_SOCKET_PATH"], "/owned/state/app.sock");
+            assert_eq!(env["CMUX_MCP_TOOLS"], "pr_state");
+            assert!(!env.contains_key(crate::config::chief_builtins::APP_ROUTE));
+            let p: Value = serde_json::from_str(&env[crate::agent_tools::UPSTREAMS_ENV]).unwrap();
+            assert_eq!(p[0]["env"]["CMUX_BIN"], "/owned/bin/cmux");
+            assert_eq!(p[0]["env"]["ACPMUX_SOCKET"], "/owned/acpmux.sock");
+            assert_eq!(p[0]["env"]["CMUX_MCP_TOOLS"], "pr_state");
+            assert_eq!(p[0]["shared"]["env"]["CMUX_BIN"], "/owned/bin/cmux");
+            assert_eq!(p[1], specs[1]);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_chief_route_reads_the_saved_preset_before_serving_a_kept_gateway() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let g = super::super::bind_inner(
+            home,
+            home.join("socket"),
+            Duration::from_secs(30),
+            Duration::from_secs(30),
+            Duration::ZERO,
+            true,
+        )
+        .await
+        .unwrap();
+        let cfg:crate::config::Config=serde_json::from_value(json!({
+        "harnesses":{"claude":{"argv":["claude"]}},"defaultHarness":"claude","store":{"mode":"memory"}
+    })).unwrap();
+        let store = crate::store::open(&cfg.store, home).unwrap();
+        let session = "chat-b";
+        let mut meta: crate::store::SessionMeta = serde_json::from_value(json!({
+            "schema":crate::store::META_SCHEMA,"id":session,"name":session,
+            "harness":"claude","family":"claude","cwd":"/","status":"idle",
+            "createdAt":1,"updatedAt":1
+        }))
+        .unwrap();
+        let kept = Launch {
+            command: "/legacy/cmux".into(),
+            args: vec!["mcp".into(), "serve".into()],
+            env: vec![("CMUX_TAG".into(), "private".into())],
+            cwd: None,
+        };
+        let file = super::super::launch_path(home, session);
+        crate::agent_tools::write_private(
+            &file,
+            &serde_json::to_vec(&json!({"launch":kept})).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            g.for_request(session).await.is_none(),
+            "pre-boot request must not install inherited routes"
+        );
+        let hub = crate::hub::Hub::new(cfg, store);
+        g.sessions.as_ref().unwrap().set(Arc::downgrade(&hub)).unwrap();
+        assert!(g.for_request(session).await.is_none(), "unregistered session");
+        meta.preset = Some("optchat-chief-codex-2e448bc2".into());
+        meta.session_env.insert("MUX_HOME".into(), "/other/chief".into());
+        hub.store.save(&meta).unwrap();
+        assert!(g.for_request(session).await.is_none(), "an unknown home was rebound");
+        meta.preset = None;
+        hub.store.save(&meta).unwrap();
+        let chat = g.for_request(session).await.expect("ordinary session");
+        assert_eq!(chat.kept.lock().unwrap().launch, kept);
+        assert!(Arc::ptr_eq(&chat, &g.for_request(session).await.unwrap()));
     }
 }

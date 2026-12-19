@@ -1863,3 +1863,35 @@ fn a_standalone_chief_server_knows_its_own_agent_socket() {
         Some(&crate::config::socket_path().display().to_string())
     );
 }
+
+#[cfg(acpmux_tests_rest)]
+#[test]
+fn a_chief_route_reaches_the_standalone_subsession_move_alias() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cli = root.join("cmux");
+    crate::test_exec::write_executable(&cli, "#!/bin/sh\nexit 2\n");
+    let inputs = super::Inputs {
+        acpmux: Some(crate::self_command::SelfCommand::new(root.join("acpmux"), Vec::new())),
+        subsessions: true,
+        ..memory_inputs(root, None)
+    };
+    let route = std::collections::BTreeMap::from([
+        (crate::config::chief_builtins::APP_ROUTE.into(), "1".into()),
+        ("CMUX_BIN".into(), cli.display().to_string()),
+        ("CMUX_TUI_SOCKET".into(), "/owned/daemon.sock".into()),
+        ("CMUX_SOCKET_PATH".into(), "/owned/state/app.sock".into()),
+        ("CMUX_CHIEF_HOME".into(), "/owned".into()),
+        ("CMUX_CHIEF_OWNER_SOCKET".into(), "/owned/optchat/owner.sock".into()),
+    ]);
+    let servers = resolve(&inputs).scoped(&route).for_session("s1").folded().servers;
+    let sub = servers.iter().find(|s| s.name == crate::subsession_mcp::SERVER_NAME).unwrap();
+    let env: std::collections::HashMap<_, _> = sub.env.iter().cloned().collect();
+    assert_eq!(env[crate::subsession_mcp::SESSION_ENV], "s1");
+    for (k, v) in &route {
+        if k != crate::config::chief_builtins::APP_ROUTE {
+            assert_eq!(env.get(k), Some(v), "the subsession move lost {k}");
+        }
+    }
+    assert!(!env.contains_key(crate::config::chief_builtins::APP_ROUTE));
+}

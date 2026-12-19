@@ -329,6 +329,35 @@ pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) 
     }
 }
 
+/// Only the owning daemon may supply a missing route on a launch
+/// recovered from disk. Never take the location from a chat request.
+#[cfg(unix)]
+pub(crate) fn kept_route(
+    preset: Option<&str>,
+    remote: bool,
+    requested: &BTreeMap<String, String>,
+) -> Result<Option<BTreeMap<String, String>>, String> {
+    if remote {
+        return Ok(None);
+    }
+    let Some(name) = preset else { return Ok(None) };
+    let Some(builtin) = parse(name) else { return Ok(None) };
+    if !matches!(builtin.role, Role::Turn(_) | Role::Sub { .. }) {
+        return Ok(None);
+    }
+    let home = Context::current().chief(&builtin.home_id)?;
+    if requested.get("MUX_HOME").is_some_and(|v| Path::new(v) != home) {
+        return Err("session belongs to another Chief home".to_owned());
+    }
+    let mut env = BTreeMap::from([("MUX_HOME".to_owned(), home.display().to_string())]);
+    restore_app_route(name, &mut env);
+    if !env.contains_key(APP_ROUTE) {
+        // An explicitly configured standalone daemon keeps its own routes.
+        return Ok(None);
+    }
+    Ok(Some(env))
+}
+
 /// What the definition reads from this daemon (never from a client).
 pub struct Context {
     /// The Chief home this daemon was launched for.

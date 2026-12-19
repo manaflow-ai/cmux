@@ -121,8 +121,13 @@ pub fn move_words(session: &str, to: Place) -> [String; 5] {
 pub async fn move_now(session: &str, to: Place) -> Value {
     let failed = |error: String| json!({"status": "failed", "to": to.as_str(), "error": error});
     let words = move_words(session, to);
-    let mut command = tokio::process::Command::new(crate::login_env::cmux_cli());
-    command.args(&words).kill_on_drop(true).stdin(std::process::Stdio::null());
+    let cli = crate::login_env::cmux_cli_or(crate::tool_env::var("CMUX_BIN"));
+    let mut command = tokio::process::Command::new(cli);
+    command
+        .envs(crate::tool_env::scoped())
+        .args(&words)
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null());
     let output = match tokio::time::timeout(MOVE_LIMIT, command.output()).await {
         Err(_) => return failed(format!("`cmux {}` took over 21 minutes", words.join(" "))),
         Ok(Err(e)) => return failed(format!("could not run cmux: {e}")),
