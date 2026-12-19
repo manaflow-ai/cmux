@@ -233,8 +233,8 @@ def load_yaml(path: Path):
         import yaml  # type: ignore
     except ImportError:
         sys.exit("run_ci_guards.py needs PyYAML; run it through scripts/ci/guards-local.sh")
-    with path.open() as handle:
-        return yaml.safe_load(handle)
+    with path.open(encoding="utf-8") as handle:
+        return yaml.load(handle, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
 
 def step_groups(condition: str) -> tuple[set[str], bool]:

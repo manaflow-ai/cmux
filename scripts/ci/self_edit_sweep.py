@@ -115,7 +115,7 @@ def pull_request_paths(workflow: Path) -> list[str] | None:
     except ImportError:
         return _scan_paths(text)
     try:
-        document = yaml.safe_load(text)
+        document = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     except yaml.YAMLError:
         return None
     pr = filters.triggers(document).get("pull_request")

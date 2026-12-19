@@ -181,7 +181,7 @@ def keeps_owned(job: dict) -> bool:
 def respill(text: str, workflow: str, *, vocab: dict | None = None, classes: dict | None = None) -> str:
     """A workflow's text with each rung's spill set to spill_for() its job (`--write` below)."""
     import yaml  # noqa: PLC0415
-    jobs = (yaml.safe_load(text) or {}).get("jobs") or {}
+    jobs = (yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}).get("jobs") or {}
     lines = text.split("\n")
     current = None
     for index, line in enumerate(lines):

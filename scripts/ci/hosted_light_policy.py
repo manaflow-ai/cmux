@@ -254,7 +254,7 @@ def hosted_light_policy(map_path: Path = MAP_PATH, workflows: Path = WORKFLOWS) 
     sensitive = re.compile(r"secrets\.(?:APPLE|SIGN|CMUX_RELEASE|NOTARY)|codesign|notarytool|signing-keychain|gh release upload|softprops/action-gh-release", re.I)
     for path in sorted(workflows.glob("*.y*ml")):
         source = path.read_text()
-        workflow = yaml.safe_load(source) or {}
+        workflow = yaml.load(source, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
         for name, job in (workflow.get("jobs") or {}).items():
             key = f"{path.name}#{name}"
             if key not in declarations or key.startswith("$"):

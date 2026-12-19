@@ -61,7 +61,7 @@ def inline_moved_jobs(text: str, workflows: Path | None = None) -> str:
         # alone cannot resolve.
         if not re.search(rf"^    uses: \./\.github/workflows/{re.escape(callee_name)}[ \t]*$", caller_text, re.MULTILINE):
             continue
-        caller = (yaml.safe_load(caller_text) or {}).get(job) or {}
+        caller = (yaml.load(caller_text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}).get(job) or {}
         if caller.get("uses") != f"./.github/workflows/{callee_name}":
             continue
         if not (workflows / callee_name).is_file():  # a fixture tree with only nightly.yml

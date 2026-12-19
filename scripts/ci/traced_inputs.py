@@ -524,7 +524,7 @@ def job_steps_with_ids(workflow: Path, job: str) -> list[tuple[str, str, str, di
     """job_steps with each step's `id` first ("" when it has none)."""
     import yaml  # PyYAML: the guard venv and the Linux runners have it.
 
-    steps = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)["jobs"][job]["steps"]
+    steps = yaml.load(workflow.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"][job]["steps"]
     out, seen_checkout = [], False
     for st in steps:
         if str(st.get("uses", "")).startswith("actions/checkout@"):

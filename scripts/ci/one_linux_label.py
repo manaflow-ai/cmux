@@ -441,7 +441,7 @@ def signing_jobs(text: str) -> set[str]:
     if str(ROOT / "tests") not in sys.path:
         sys.path.insert(0, str(ROOT / "tests"))
     from runs_on_labels import holds_signing_material
-    jobs = (yaml.safe_load(text) or {}).get("jobs") or {}
+    jobs = (yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}).get("jobs") or {}
     return {name for name, job in jobs.items() if isinstance(job, dict) and holds_signing_material(job)}
 
 

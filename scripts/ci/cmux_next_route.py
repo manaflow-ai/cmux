@@ -950,7 +950,7 @@ def fast_tier_job_actions(root: Path) -> frozenset[str] | None:
 def _fast_tier_job_actions(root: Path) -> frozenset[str] | None:
     try:
         import yaml  # noqa: PLC0415 - only the workflow readers need it
-        jobs = yaml.load((root / WORKFLOW).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        jobs = yaml.load((root / WORKFLOW).read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
         steps = jobs[FAST_TIER_JOB]["steps"]
         return frozenset(step["uses"][2:].rstrip("/") + "/" for step in steps
                          if isinstance(step, dict) and str(step.get("uses", "")).startswith("./"))
@@ -1079,7 +1079,7 @@ def linux_job(job, root: Path | None, seen: frozenset[str] = frozenset()) -> boo
         return False
     try:
         import yaml  # noqa: PLC0415
-        called = yaml.load((root / uses[2:]).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        called = yaml.load((root / uses[2:]).read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))["jobs"]
     except Exception:  # noqa: BLE001 - unreadable: it may run on a Mac
         return False
     return isinstance(called, dict) and bool(called) and all(
@@ -1163,8 +1163,8 @@ def workflow_change(base_text: str, head_text: str, root: Path | None = None) ->
     try:
         import yaml  # noqa: PLC0415
         _workflow_jobs()  # linux_job reads runs-on through it: no reader runs every tier, like a parse failure
-        base = yaml.load(base_text, Loader=yaml.BaseLoader)
-        head = yaml.load(head_text, Loader=yaml.BaseLoader)
+        base = yaml.load(base_text, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
+        head = yaml.load(head_text, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
     except Exception as error:  # noqa: BLE001 - any failure to compare runs every tier
         return WorkflowChange(f"the base and head workflows could not be compared ({error.__class__.__name__})")
     if not (isinstance(base, dict) and isinstance(head, dict)

@@ -174,7 +174,7 @@ def check_workflow(root: Path, path: str, budget: Budget) -> list[str]:
         yaml = None
     if yaml is not None:
         try:
-            yaml.safe_load(text)
+            yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         except yaml.YAMLError as error:
             mark = getattr(error, "problem_mark", None)
             where = f"{path}:{mark.line + 1}" if mark is not None else path

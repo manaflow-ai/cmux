@@ -217,7 +217,7 @@ def load_yaml(path: Path) -> dict:
     sys.path.insert(0, str(HERE / "_vendor"))
     import yaml  # noqa: PLC0415  the vendored PyYAML nightly-sim's sim.load_yaml reads the workflow with
 
-    return yaml.safe_load(path.read_text())
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
 
 
 def _workflow_jobs():

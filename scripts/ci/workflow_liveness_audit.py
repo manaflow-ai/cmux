@@ -89,7 +89,7 @@ class Workflow:
 def parse(path: str, ref: str, branch: str, text: str) -> Workflow:
     wf = Workflow(path=path, ref=ref, branch=branch, text=text)
     try:
-        doc = yaml.safe_load(text) or {}
+        doc = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
     except yaml.YAMLError as exc:
         wf.error = f"yaml: {str(exc).splitlines()[0]}"
         return wf

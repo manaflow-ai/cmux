@@ -104,7 +104,7 @@ def expected_router_jobs(spec: dict[str, Any], router_workflow: Path = ROUTER_WO
     import yaml  # only the drift check reads YAML; the predicates above need nothing outside the standard library
 
     waived = not_waited(spec, tiers_path)
-    jobs = (yaml.safe_load(router_workflow.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+    jobs = (yaml.load(router_workflow.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}).get("jobs") or {}
     out: dict[str, dict[str, Any]] = {}
     for job_id in sorted(jobs):
         job = jobs[job_id] or {}

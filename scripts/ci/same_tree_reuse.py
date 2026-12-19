@@ -153,7 +153,7 @@ JUDGE = re.compile(r"always\(\)|failure\(\)")
 def load_yaml(path: Path):
     import yaml  # PyYAML: the guard venv and the Linux runners have it.
 
-    return yaml.load(path.read_text(), Loader=yaml.BaseLoader)
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
 
 
 def events(workflow: dict) -> list[str]:

@@ -83,7 +83,7 @@ def callers(root):
     out = {}
     for f in sorted((root / ".github/workflows").glob("*.yml")):
         try:
-            doc = yaml.safe_load(f.read_text())
+            doc = yaml.load(f.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         except yaml.YAMLError:
             continue
         for jid, job in ((doc or {}).get("jobs") or {}).items():
@@ -102,7 +102,7 @@ def misfits(root=ROOT):
     out = []
     for f in sorted((root / ".github/workflows").glob("*.yml")):
         try:
-            doc = yaml.safe_load(f.read_text())
+            doc = yaml.load(f.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         except yaml.YAMLError:
             continue
         for jid, job in ((doc or {}).get("jobs") or {}).items():

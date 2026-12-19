@@ -242,7 +242,7 @@ class Markers:
 def _load(text: str) -> dict:
     import yaml  # noqa: PLC0415 - only the guard and this CLI need it
 
-    document = yaml.safe_load(text)
+    document = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     return document if isinstance(document, dict) else {}
 
 

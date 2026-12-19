@@ -220,7 +220,7 @@ def pr_filters(text: str):
     except ImportError:
         return {}
     try:
-        doc = yaml.safe_load(text)
+        doc = yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     except yaml.YAMLError:
         return {}
     events = doc.get("on", doc.get(True)) if isinstance(doc, dict) else None

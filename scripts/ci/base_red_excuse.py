@@ -2493,7 +2493,7 @@ def _workflow(yaml, read, file: str) -> tuple[dict, dict]:
     """Workflow FILE (READ gives its text) and its `jobs:`; refused when unreadable or of another shape."""
     where = f".github/workflows/{file}"
     try:
-        doc = yaml.safe_load(read(file))
+        doc = yaml.load(read(file), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     except (OSError, Refused, yaml.YAMLError) as error:
         raise Refused(f"{where}: unreadable ({error})") from None
     jobs = doc.get("jobs") if isinstance(doc, dict) else None
@@ -10438,7 +10438,7 @@ def called_push_check(repo: str, base: str, file: str, name: str, github) -> tup
             if (WORKFLOWS / callee).is_file():
                 yaml = yaml_module()
                 try:
-                    doc = yaml.safe_load((WORKFLOWS / callee).read_text())
+                    doc = yaml.load((WORKFLOWS / callee).read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
                 except yaml.YAMLError:
                     doc = None
             elif github is not None and hasattr(github, "blob"):
@@ -12027,7 +12027,7 @@ def workflow_doc(repo: str, ref: str, path: str, github) -> object:
     except Refused:
         return None
     try:
-        return yaml.safe_load(text)
+        return yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     except yaml.YAMLError:
         return None
 

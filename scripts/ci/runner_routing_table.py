@@ -383,7 +383,7 @@ def routes_to_macos(job: dict[str, Any]) -> bool:
 def iter_jobs(workflows: Path = WORKFLOWS) -> Iterable[tuple[Job, bool]]:
     """Every runnable job in every workflow, with whether it routes to macOS."""
     for path in sorted(workflows.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        document = yaml.load(path.read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)) or {}
         for job_id, job in (document.get("jobs") or {}).items():
             # A reusable-workflow call runs the callee's jobs, which this scan
             # visits in the callee's own file.
