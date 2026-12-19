@@ -733,6 +733,23 @@ private func receiveLoop(fd sock: Int32, dir: String, durationMs: Int32, wantFra
         out["firstFrameUptimeMs"] = t0
 }
 
+
+/// Sends one RFC 4571-framed RTCP Receiver Report (RFC 3550) to nudge the phone's sender into streaming. All report
+/// fields are zero (we have received nothing yet); only the SSRCs matter. Plain RTCP derived from the negotiated
+/// config, not AVConference internals.
+private func sendRTCPReceiverReport(fd: Int32, reporterSSRC: UInt32, reporteeSSRC: UInt32) -> Int {
+    var pkt = [UInt8]()
+    pkt.append(0x81)        // V=2, P=0, RC=1
+    pkt.append(201)         // PT = Receiver Report
+    pkt.append(contentsOf: [0x00, 0x07])   // length = 7 (32-bit words - 1)
+    withUnsafeBytes(of: reporterSSRC.bigEndian) { pkt.append(contentsOf: $0) }
+    withUnsafeBytes(of: reporteeSSRC.bigEndian) { pkt.append(contentsOf: $0) }   // report block: SSRC_1
+    pkt.append(contentsOf: [UInt8](repeating: 0, count: 20))   // fraction/cumulative lost, ext seq, jitter, LSR, DLSR
+    var framed = [UInt8(pkt.count >> 8), UInt8(pkt.count & 0xFF)]
+    framed.append(contentsOf: pkt)
+    return framed.withUnsafeBytes { send(fd, $0.baseAddress, framed.count, 0) }
+}
+
 /// Reads one RFC 4571 framed RTP packet (2-byte big-endian length prefix) from the socket. Returns nil on EOF/error.
 private func readFramedPacket(_ fd: Int32) -> [UInt8]? {
     func readN(_ n: Int) -> [UInt8]? {
@@ -759,6 +776,7 @@ public func iu_cd_raw_stream(_ handle: Int32, _ dirC: UnsafePointer<CChar>, _ du
     let dir = String(cString: dirC)
     let start = nowMs()
     var out: [String: Any] = [:]
+    signal(SIGPIPE, SIG_IGN)
     do {
         let session = try session(handle)
         guard let phoneIP = session.device.deviceInfo.tunnelIPAddressString else {
@@ -822,6 +840,10 @@ public func iu_cd_raw_stream(_ handle: Int32, _ dirC: UnsafePointer<CChar>, _ du
         out["srtpCipher"] = response.connection.streamConfig.SRTPCipherSuite
         out["transport"] = response.connection.streamConfig.TransportProtocolType
         out["rxPayloadType"] = response.connection.streamConfig.RxPayloadType
+        let localSSRC = response.connection.streamConfig.LocalSSRC
+        let remoteSSRC = response.connection.streamConfig.RemoteSSRC
+        out["localSSRC"] = localSSRC
+        out["remoteSSRC"] = remoteSSRC
         out["startMs"] = nowMs() - start
         _ = iu_avc_negotiator_set_answer(neg, response.negotiatorAnswer as CFData)
 
@@ -856,6 +878,10 @@ public func iu_cd_raw_stream(_ handle: Int32, _ dirC: UnsafePointer<CChar>, _ du
         guard dataFD >= 0 else { close(sock); close(s2); throw ShimError("no media connection in 6 s (last dial errno \(dialErr))") }
         close(sock)
         sock = dataFD
+        var nosig: Int32 = 1
+        setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
+        let rr = sendRTCPReceiverReport(fd: sock, reporterSSRC: localSSRC, reporteeSSRC: remoteSSRC)
+        out["rtcpSent"] = rr
 
         receiveLoop(fd: sock, dir: dir, durationMs: durationMs, wantFrames: wantFrames, out: &out)
         _ = blocking { _ = try await session.device.stopMediaStream(with: DeviceMediaStream.StopRequest(stopAll: true, identifiers: nil)) }

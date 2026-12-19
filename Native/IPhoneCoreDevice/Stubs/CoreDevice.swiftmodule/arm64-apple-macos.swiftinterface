@@ -52,6 +52,9 @@ public struct DeviceMediaStream {
     public var SRTPCipherSuite: Swift.Int { get }
     public var RxPayloadType: Swift.UInt { get }
     public var TransportProtocolType: Swift.Int { get }
+    public var LocalSSRC: Swift.UInt32 { get }
+    public var RemoteSSRC: Swift.UInt32 { get }
+    public var RTCPRemotePort: Swift.UInt16 { get }
   }
   public struct ConnectionInfo {
     public var receiver: CoreDevice.DeviceMediaStream.NetworkInfo { get }

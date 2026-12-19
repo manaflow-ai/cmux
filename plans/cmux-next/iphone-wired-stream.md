@@ -159,14 +159,22 @@ single/AP/FU, in-band VPS/SPS/PPS -> `CMVideoFormatDescriptionCreateFromHEVCPara
 per-frame change metric and decode-latency timing) but has no bytes to decode, so it is unexercised; no frames were
 produced. Raw dump `/tmp/iu-cable-video/raw-run/raw-rtp.bin` is 0 bytes.
 
-**What would turn this into a live stream (next experiment, standards-only):** after `startMediaStream`, send the
-phone the RTP/RTCP the receiver owes so it starts the flow — periodic RTCP Receiver Reports (RFC 3550) on the RTCP
-port in the returned `MediaStreamConfig`, using the negotiated `LocalSSRC`/`RemoteSSRC`, and likely an initial RTP/RTCP
-"hello" packet. That is plain RTCP, derivable from the config the negotiator already hands us, not AVConference's
-private internals. If the phone starts sending once it sees valid RTCP from us, the existing decode path takes it the
-rest of the way; if it demands an AVConference-specific session packet, the raw path stays blocked and the live screen
-belongs to a signed helper carrying `com.apple.videoconference.allow-conferencing` (which decodes through
-`avconferenced` the way devicectl does). Measuring fps/latency waits on that experiment.
+**The standards-only RTCP kick was tried and the phone rejects it.** After `startMediaStream` the shim now sends the
+phone an RFC 4571-framed RTCP Receiver Report (RFC 3550) built from the negotiated `LocalSSRC`/`RemoteSSRC` that the
+config exposes. Result: the TCP connect to the phone succeeds (311 ms), but the `send` of our RTCP returns -1 — the
+phone has already reset the connection. It accepts the socket and then drops it the moment a receiver that did not come
+through AVConference's session setup tries to talk. So the phone gates the stream at the control plane: it will not
+send RTP, and resets the connection, unless the receiver completed AVConference's own session handshake (which is the
+XPC call `avconferenced` refuses our process). Plain RTP/RTCP is not enough to satisfy it.
+
+**Conclusion for Route 1:** the data plane is fully open to an unentitled process — in-process negotiation, a start
+request pointing the phone at our own socket, a successful TCP connection, and plaintext HEVC with no key work — but
+the control plane is closed: the phone demands AVConference's session establishment, and that is exactly what the
+`com.apple.videoconference.allow-conferencing` entitlement guards. Receiving and decoding were never the barrier;
+getting the phone to start is. A live wired screen therefore needs a helper that holds that entitlement (a signed,
+Apple-provisioned build — the same mechanism devicectl uses), or a different transport entirely. The HEVC +
+VideoToolbox receive/decode code on this branch is ready to consume the bytes the instant something makes the phone
+send them.
 
 ### Route 2 — devicectl screen recording, read while writing
 
