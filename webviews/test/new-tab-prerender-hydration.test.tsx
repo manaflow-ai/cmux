@@ -198,6 +198,77 @@ describe("nt-boot.js instant-typing activation & chat-tab isolation", () => {
     }
   });
 
+  test("unpainted parked spare adopted before React mounts activates #nt-boot immediately", () => {
+    const { win, doc, posted, flushRaf } = makeBootDom({
+      context: { template: "minimal", parked: true },
+      bridge: "cmuxPage",
+      hasFocus: true,
+    });
+    expect(initNewTabBoot(doc, win)).toBeUndefined();
+    expect(doc.getElementById("nt-boot")?.hidden).toBe(true);
+    expect(posted).toEqual([]);
+
+    // Adopting the unpainted spare into a new window / workspace before React hydrates `#root`
+    // must activate `#nt-boot` immediately instead of waiting >1 s for deferred `pane.js` + chunk.
+    win.dispatchEvent(
+      new win.CustomEvent("acpmux-newtab-adopt", {
+        detail: { template: "minimal", inputToken: "tok-adopted", placeholder: "Ask anything" },
+      }),
+    );
+    const handle = activeNewTabBoot(win);
+    expect(handle).toBeDefined();
+    expect(doc.getElementById("nt-boot")?.hidden).toBe(false);
+    expect(doc.documentElement.dataset.ntBootActive).toBe("1");
+    expect(doc.activeElement).toBe(handle!.input);
+    expect(handle!.inputReadyToken).toBe("tok-adopted");
+
+    flushRaf();
+    expect(handle!.bootPainted).toBe(true);
+    expect(posted).toEqual([
+      expect.objectContaining({ t: "call", op: "cmux.agent.newTab.inputReady", params: { token: "tok-adopted" } }),
+      expect.objectContaining({ t: "call", op: "cmux.agent.pane.painted", params: { newTabDrawn: true, boot: true } }),
+    ]);
+  });
+
+  test("parked spare adopted after React already mounted #root or after session adoption leaves #nt-boot hidden", () => {
+    // Case 1: React already rendered into `#root` before adoption.
+    const hydrated = makeBootDom({
+      context: { template: "minimal", parked: true },
+      bridge: "cmuxPage",
+    });
+    expect(initNewTabBoot(hydrated.doc, hydrated.win)).toBeUndefined();
+    const mountedChild = hydrated.doc.createElement("div");
+    hydrated.doc.getElementById("root")!.appendChild(mountedChild);
+    hydrated.win.dispatchEvent(
+      new hydrated.win.CustomEvent("acpmux-newtab-adopt", {
+        detail: { template: "minimal", inputToken: "tok-late" },
+      }),
+    );
+    hydrated.flushRaf();
+    expect(activeNewTabBoot(hydrated.win)).toBeUndefined();
+    expect(hydrated.doc.getElementById("nt-boot")?.hidden).toBe(true);
+    expect(hydrated.posted).toEqual([]);
+
+    // Case 2: Spare was adopted by an existing chat (`acpmux-session-adopt`) first.
+    const chatAdopted = makeBootDom({
+      context: { template: "minimal", parked: true },
+      bridge: "cmuxPage",
+    });
+    expect(initNewTabBoot(chatAdopted.doc, chatAdopted.win)).toBeUndefined();
+    chatAdopted.win.dispatchEvent(
+      new chatAdopted.win.CustomEvent("acpmux-session-adopt", { detail: { sessionId: "chat-1" } }),
+    );
+    chatAdopted.win.dispatchEvent(
+      new chatAdopted.win.CustomEvent("acpmux-newtab-adopt", {
+        detail: { template: "minimal", inputToken: "tok-after-chat" },
+      }),
+    );
+    chatAdopted.flushRaf();
+    expect(activeNewTabBoot(chatAdopted.win)).toBeUndefined();
+    expect(chatAdopted.doc.getElementById("nt-boot")?.hidden).toBe(true);
+    expect(chatAdopted.posted).toEqual([]);
+  });
+
   // Leo: "on loading agent chats, the center new tab page composer is there for a while until the transcript
   // properly loads. so you get an invisible text area there, and the focus is also there; the caret blinks in the center."
   // A document that became a chat and reloads still gets a New Tab context from the host's commit; its boot must

@@ -6,7 +6,7 @@ extension AgentPaneNewTab {
     /// FRAMES F2, a remount moved the content twice after Cmd-T.
     public func drawsSameScreen(as other: AgentPaneNewTab) -> Bool {
         var (mine, theirs) = (self, other)
-        (mine.inputToken, theirs.inputToken, mine.warm, theirs.warm) = (nil, nil, nil, nil)
+        (mine.inputToken, theirs.inputToken, mine.warm, theirs.warm, mine.parked, theirs.parked) = (nil, nil, nil, nil, nil, nil)
         mine.omnibar = theirs.omnibar
         return mine == theirs
     }
@@ -24,7 +24,7 @@ extension AgentPaneNewTab {
     /// chat list and no history of the bar.
     var screenKey: AgentPaneNewTab {
         var key = self
-        (key.inputToken, key.warm, key.omnibar) = (nil, nil, AgentPaneOmnibar())
+        (key.inputToken, key.warm, key.parked, key.omnibar) = (nil, nil, nil, AgentPaneOmnibar())
         return key
     }
 }

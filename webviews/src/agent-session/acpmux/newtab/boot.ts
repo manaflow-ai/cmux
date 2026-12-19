@@ -463,6 +463,50 @@ function documentBecameChat(win: Window): boolean {
   }
 }
 
+const parkedAdoptionWatchers = new WeakSet<Window>();
+
+/**
+ * Keeps a parked spare (`ctx.parked === true`) ready to reveal `#nt-boot` if it is adopted into a
+ * visible window or workspace before React mounts `#root`. Without this, an unpainted spare adopted
+ * during `Cmd-N` / `Cmd-Shift-N` leaves `#nt-boot` hidden and shows blank wallpaper for >1 s until
+ * deferred `pane.js` + `LazyNewTabScreen` finish loading.
+ */
+function watchParkedAdoption(doc: Document, win: BootWindow): void {
+  if (parkedAdoptionWatchers.has(win)) return;
+  parkedAdoptionWatchers.add(win);
+
+  const cleanup = () => {
+    win.removeEventListener("acpmux-newtab-adopt", onAdopt);
+    win.removeEventListener("acpmux-session-adopt", onSessionAdopt);
+    parkedAdoptionWatchers.delete(win);
+  };
+
+  const onSessionAdopt = () => {
+    cleanup();
+  };
+
+  const onAdopt = (event: Event) => {
+    const detail = (event as CustomEvent).detail as BootNewTabContext | undefined;
+    if (!detail || typeof detail !== "object" || detail.parked === true) return;
+    cleanup();
+    const root = doc.getElementById("root");
+    if (
+      win.__cmuxNewTabBoot ||
+      win.__cmuxPageParked === true ||
+      documentBecameChat(win) ||
+      !doc.getElementById("nt-boot") ||
+      (root && root.childElementCount > 0)
+    ) {
+      return;
+    }
+    win.__cmuxNewTabContext = detail;
+    initNewTabBoot(doc, win);
+  };
+
+  win.addEventListener("acpmux-newtab-adopt", onAdopt);
+  win.addEventListener("acpmux-session-adopt", onSessionAdopt);
+}
+
 /**
  * Activates the prerendered `#nt-boot` overlay when `window.__cmuxNewTabContext` describes a minimal
  * New Tab page. Returns the active handle, or `undefined` when left hidden (chat tabs, parked spares,
@@ -471,7 +515,12 @@ function documentBecameChat(win: Window): boolean {
 export function initNewTabBoot(doc: Document = document, win: Window = window): NewTabBootHandle | undefined {
   const bootWin = win as BootWindow;
   const ctx = bootWin.__cmuxNewTabContext;
-  if (!isMinimalBootContext(ctx) || bootWin.__cmuxPageParked === true || documentBecameChat(win)) return undefined;
+  if (bootWin.__cmuxPageParked === true || documentBecameChat(win)) return undefined;
+  if (ctx && typeof ctx === "object" && ctx.parked === true) {
+    watchParkedAdoption(doc, bootWin);
+    return undefined;
+  }
+  if (!isMinimalBootContext(ctx)) return undefined;
 
   const section = doc.getElementById("nt-boot");
   const input = doc.getElementById("nt-boot-input") as HTMLTextAreaElement | null;
