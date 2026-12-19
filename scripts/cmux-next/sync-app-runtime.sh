@@ -42,6 +42,157 @@ for arg in "$@"; do
   esac
 done
 
+# Fast-path for --store --check (every Xcode "Verify web bundles" phase) and unsigned --store
+# (every warm build-web-bundles.sh reload): compare source trees directly against $dest/store in
+# one Python pass without creating a temp dir, cp -R copying all packages, or spawning diff/python
+# per app. Falls through to the full stage + write path whenever store/ needs updating or signing.
+if [[ "$scope" == "store" && ( "$mode" == "check" || -z "${CMUX_STORE_SIGNING_KEY_FILE:-}" ) ]]; then
+  store_fast_rc=0
+  python3 -I - "$mode" "$samples" "$first_party" "$dest/store" <<'PYSTORE' || store_fast_rc=$?
+import json
+import os
+import sys
+from pathlib import Path
+
+mode, samples_dir, first_party_dir, dest_store_arg = sys.argv[1:5]
+samples = Path(samples_dir)
+first_party = Path(first_party_dir)
+dest_store = Path(dest_store_arg)
+
+expected_dirs = set()
+expected_files = {}
+seen_apps = set()
+
+def collect_tree(src_root: Path, dst_prefix: str) -> bool:
+    expected_dirs.add(dst_prefix)
+    for cur, dirs, files in os.walk(src_root, followlinks=False):
+        cur_path = Path(cur)
+        rel_cur = cur_path.relative_to(src_root).as_posix()
+        base_rel = dst_prefix if rel_cur == "." else f"{dst_prefix}/{rel_cur}"
+        for d in dirs:
+            dp = cur_path / d
+            if dp.is_symlink():
+                return False
+            expected_dirs.add(f"{base_rel}/{d}")
+        for f in files:
+            fp = cur_path / f
+            if fp.is_symlink() or not fp.is_file():
+                return False
+            expected_files[f"{base_rel}/{f}"] = fp
+    return True
+
+if samples.is_dir():
+    for entry in sorted(samples.iterdir(), key=lambda x: x.name):
+        if entry.name.startswith(".") or not entry.is_dir():
+            continue
+        if not ((entry / "STORE").is_file() and (entry / "cmux-app.v2.json").is_file()):
+            continue
+        name = entry.name
+        seen_apps.add(name)
+        expected_dirs.add(name)
+        mf = entry / "cmux-app.v2.json"
+        if mf.is_symlink():
+            sys.exit(10)
+        expected_files[f"{name}/cmux-app.v2.json"] = mf
+        for part in ("dist", "assets", "catalog"):
+            pdir = entry / part
+            if pdir.is_dir():
+                if pdir.is_symlink() or not collect_tree(pdir, f"{name}/{part}"):
+                    sys.exit(10)
+
+if first_party.is_dir():
+    for entry in sorted(first_party.iterdir(), key=lambda x: x.name):
+        if entry.name.startswith(".") or not entry.is_dir():
+            continue
+        if not ((entry / "STORE").is_file() and not (entry / "BUNDLED").is_file()):
+            continue
+        name = entry.name
+        if name in seen_apps:
+            print(f"sync-app-runtime: first-party-apps/{name} and samples/apps/{name} are both App Store packages named {name}", file=sys.stderr)
+            sys.exit(2)
+        seen_apps.add(name)
+        expected_dirs.add(name)
+        mf_v2 = entry / "cmux-app.v2.json"
+        mf_v1 = entry / "cmux-app.json"
+        if mf_v2.is_file():
+            mf = mf_v2
+        elif mf_v1.is_file():
+            try:
+                with mf_v1.open(encoding="utf-8") as fh:
+                    doc = json.load(fh)
+            except (OSError, ValueError):
+                doc = None
+            if not (isinstance(doc, dict) and type(doc.get("manifestVersion")) is int and doc["manifestVersion"] == 2):
+                print(f"sync-app-runtime: {entry}/ has a STORE marker but no manifest v2", file=sys.stderr)
+                sys.exit(2)
+            mf = mf_v1
+        else:
+            print(f"sync-app-runtime: {entry}/ has a STORE marker but no manifest v2", file=sys.stderr)
+            sys.exit(2)
+        if mf.is_symlink():
+            sys.exit(10)
+        expected_files[f"{name}/cmux-app.v2.json"] = mf
+        for part in ("dist", "assets", "catalog", "screenshots"):
+            pdir = entry / part
+            if pdir.is_dir():
+                if pdir.is_symlink() or not collect_tree(pdir, f"{name}/{part}"):
+                    sys.exit(10)
+
+if not dest_store.is_dir() or dest_store.is_symlink():
+    if mode == "check":
+        print(f"sync-app-runtime: {dest_store} is missing", file=sys.stderr)
+    sys.exit(10)
+
+actual_dirs = set()
+actual_files = {}
+for cur, dirs, files in os.walk(dest_store, followlinks=False):
+    cur_path = Path(cur)
+    rel_cur = cur_path.relative_to(dest_store).as_posix()
+    for d in dirs:
+        dp = cur_path / d
+        if dp.is_symlink():
+            sys.exit(10)
+        rel = d if rel_cur == "." else f"{rel_cur}/{d}"
+        actual_dirs.add(rel)
+    for f in files:
+        if mode == "check" and f == "STORE.sig":
+            continue
+        fp = cur_path / f
+        if fp.is_symlink() or not fp.is_file():
+            sys.exit(10)
+        rel = f if rel_cur == "." else f"{rel_cur}/{f}"
+        actual_files[rel] = fp
+
+if actual_dirs != expected_dirs or set(actual_files.keys()) != set(expected_files.keys()):
+    sys.exit(10)
+
+for rel, src_path in expected_files.items():
+    dst_path = actual_files[rel]
+    try:
+        if src_path.stat().st_size != dst_path.stat().st_size:
+            sys.exit(10)
+        if src_path.read_bytes() != dst_path.read_bytes():
+            sys.exit(10)
+    except OSError:
+        sys.exit(10)
+
+sys.exit(0)
+PYSTORE
+  if [[ "$store_fast_rc" -eq 0 ]]; then
+    if [[ "$mode" == "check" ]]; then
+      echo "sync-app-runtime: store packages up to date"
+    else
+      echo "sync-app-runtime: store packages unchanged"
+    fi
+    exit 0
+  elif [[ "$store_fast_rc" -eq 2 ]]; then
+    exit 1
+  elif [[ "$mode" == "check" ]]; then
+    echo "sync-app-runtime: the App Store packages (AppPlatform/store) are missing or stale; run scripts/cmux-next/sync-app-runtime.sh --store" >&2
+    exit 1
+  fi
+fi
+
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
