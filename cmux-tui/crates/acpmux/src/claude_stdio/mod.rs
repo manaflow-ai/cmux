@@ -387,7 +387,7 @@ mod unchosen;
 pub use unchosen::{unchosen_mode, unchosen_mode_given};
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests;
-mod usage_limits;
+pub(crate) mod usage_limits;
 #[cfg(all(test, acpmux_tests_rest))]
 mod usage_limits_tests;
 #[cfg(all(test, acpmux_tests_rest))]
@@ -396,7 +396,6 @@ mod workflow_shell_tests;
 mod workflow_tests;
 mod workflows;
 use background_shells::{BackgroundShell, background_task_update, origin, shell_update};
-pub(crate) use usage_limits::account_window_exhausted;
 pub use usage_limits::{merge_usage_limits, usage_limit_reached};
 
 /// Longest failure text a failed subagent's end carries, in characters.
