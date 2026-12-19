@@ -41,6 +41,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -264,7 +265,15 @@ export function isGithubRefsWasmCurrent() {
   );
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const canonical = (p) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+};
+
+if (process.argv[1] && canonical(process.argv[1]) === canonical(fileURLToPath(import.meta.url))) {
   // A sparse checkout without the crate (gallery-advisory.yml's capture job checks out webviews but no cmux-tui crate) has nothing
   // to hash or build: --best-effort warns and leaves the store as it is, as for a missing cargo.
   const missing = missingInputs();

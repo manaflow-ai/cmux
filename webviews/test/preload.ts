@@ -1,5 +1,4 @@
-import crypto from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 // Base UI decides once, when its module first loads, whether to run layout effects: it checks for
@@ -8,6 +7,7 @@ import { fileURLToPath } from "node:url";
 // first file to import src/ui would turn Base UI's layout effects off for every file after it
 // (popovers and dialogs that never open). Load that one module here with a stand-in document.
 import { resolveBaseUiDependency } from "./support/baseUiDependency";
+import { perRunSentinelConfig, sentinelIsCurrent, writePerRunSentinel } from "./support/preloadSentinel";
 
 // Every hook this preload registers (beforeAll, afterEach, afterAll) is registered only under `bun test`
 // (which sets NODE_ENV=test). scripts/cloud-ergonomics.ts, cmuxterm-hq's cloud-ergonomics-linux probe,
@@ -36,59 +36,9 @@ const PRELOAD_TRACKED_OUTPUTS = [
   "src/agent-session/acpmux/protocol/generated/types.ts",
 ] as const;
 
-function perRunSentinelPath(): string | null {
-  const timeout = process.env.CMUX_WEB_TEST_TIMEOUT_MS;
-  const cacheDir = process.env.CMUX_VITE_TRANSFORM_CACHE;
-  if (!timeout || !cacheDir || path.basename(cacheDir) !== "vite-transforms") return null;
-  return path.join(cacheDir, ".cmux-preload-generated.json");
-}
-
-function statTrackedOutputs(): Array<{ rel: string; mtimeMs: number; size: number }> | null {
-  const out: Array<{ rel: string; mtimeMs: number; size: number }> = [];
-  for (const rel of PRELOAD_TRACKED_OUTPUTS) {
-    try {
-      const st = statSync(path.join(webviewsRoot, rel));
-      if (!st.isFile()) return null;
-      out.push({ rel, mtimeMs: st.mtimeMs, size: st.size });
-    } catch {
-      return null;
-    }
-  }
-  return out;
-}
-
-function sentinelIsCurrent(sentinelFile: string): boolean {
-  try {
-    const parsed = JSON.parse(readFileSync(sentinelFile, "utf8")) as {
-      root?: string;
-      outputs?: Array<{ rel: string; mtimeMs: number; size: number }>;
-    };
-    if (parsed.root !== webviewsRoot || !Array.isArray(parsed.outputs) || parsed.outputs.length === 0) return false;
-    for (const expected of parsed.outputs) {
-      const st = statSync(path.join(webviewsRoot, expected.rel));
-      if (!st.isFile() || st.mtimeMs !== expected.mtimeMs || st.size !== expected.size) return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function writePerRunSentinel(sentinelFile: string): void {
-  const outputs = statTrackedOutputs();
-  if (!outputs) return;
-  try {
-    mkdirSync(path.dirname(sentinelFile), { recursive: true });
-    const temp = `${sentinelFile}.${process.pid}.${crypto.randomUUID()}`;
-    writeFileSync(temp, JSON.stringify({ root: webviewsRoot, outputs }));
-    renameSync(temp, sentinelFile);
-  } catch {
-    // Sentinel writes are best-effort; a failure simply re-runs the checks next time.
-  }
-}
-
-const sentinelFile = perRunSentinelPath();
-const generatorsPrepared = sentinelFile !== null && sentinelIsCurrent(sentinelFile);
+const sentinelConfig = perRunSentinelConfig();
+const generatorsPrepared =
+  sentinelConfig !== null && sentinelIsCurrent(sentinelConfig, webviewsRoot, PRELOAD_TRACKED_OUTPUTS);
 
 // githubRefsStore.ts imports its wasm from src/githubRefs.wasm.ts, build output ignored by git (RFD 0048):
 // checked in-process when current (~0.5 ms), spawning the build script only when stale or missing.
@@ -131,7 +81,7 @@ if (!generatorsPrepared) {
   writePaneProtocol({ log: () => {} });
   const { writeAcpmuxProtocol } = await import("../scripts/acpmux-protocol-codegen");
   writeAcpmuxProtocol({ log: () => {} });
-  if (sentinelFile) writePerRunSentinel(sentinelFile);
+  if (sentinelConfig) writePerRunSentinel(sentinelConfig, webviewsRoot, PRELOAD_TRACKED_OUTPUTS);
 }
 
 // React reads its commit hook once, when react-dom loads: install the row render counter
@@ -340,35 +290,36 @@ if (!("__cmuxPaneStrings" in scope)) {
     }
   }
 
+  function loadCjsModule(filePath: string): Record<string, unknown> {
+    const mod = { exports: {} as Record<string, unknown> };
+    const localReq = createRequire(filePath);
+    const wrapper = vm.runInThisContext(
+      `(function(exports, require, module, __filename, __dirname) {
+${readFileSync(filePath, "utf8")}
+})`,
+      { filename: filePath },
+    ) as (
+      exports: Record<string, unknown>,
+      require: NodeRequire,
+      module: { exports: Record<string, unknown> },
+      filename: string,
+      dirname: string,
+    ) => void;
+    wrapper(mod.exports, localReq, mod, filePath, path.dirname(filePath));
+    return mod.exports;
+  }
+
   Bun.plugin({
     name: "cmux-preload-lazy-shims",
     setup(build) {
       build.onLoad({ filter: /[/\\]node_modules[/\\]jsdom[/\\]lib[/\\]api\.js$/ }, ({ path: filePath }) => {
         ensureJsdomPatched(path.resolve(path.dirname(filePath), ".."));
-        const mod = { exports: {} as Record<string, unknown> };
-        const localReq = createRequire(filePath);
-        const wrapper = vm.runInThisContext(
-          `(function(exports, require, module, __filename, __dirname) {
-${readFileSync(filePath, "utf8")}
-})`,
-          { filename: filePath },
-        ) as (
-          exports: Record<string, unknown>,
-          require: NodeRequire,
-          module: { exports: Record<string, unknown> },
-          filename: string,
-          dirname: string,
-        ) => void;
-        wrapper(mod.exports, localReq, mod, filePath, path.dirname(filePath));
-        return { exports: { ...mod.exports, default: mod.exports }, loader: "object" };
+        const api = loadCjsModule(filePath);
+        return { exports: { ...api, default: api }, loader: "object" };
       });
 
       build.onLoad({ filter: /[/\\]node_modules[/\\]playwright-core[/\\]index\.js$/ }, ({ path: filePath }) => {
-        const coreDir = path.dirname(filePath);
-        req(path.join(coreDir, "lib/bootstrap.js"));
-        const pw = (
-          req(path.join(coreDir, "lib/coreBundle.js")) as { inprocess: { playwright: Record<string, unknown> } }
-        ).inprocess.playwright;
+        const pw = loadCjsModule(filePath);
         patchPlaywright(pw);
         return {
           exports: {
