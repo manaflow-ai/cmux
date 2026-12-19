@@ -247,31 +247,40 @@ import Testing
 
     /// A read of the middle lost on a channel that went dead (no reply, nothing more on it): the
     /// stall watch opens a fresh channel and asks again, and the fold ends whole. It sat on its
-    /// spinner before (Aziz: "sometimes it gets stuck and doesn't fetch").
+    /// spinner before (Aziz: "sometimes it gets stuck and doesn't fetch"). At the app's own stall
+    /// time, on the link Aziz's 16 Plus measured over the relay (55 ms round trip; 2.5 MB/s), the
+    /// fold's next screen still comes within 3 s of the ask: at a 6 s stall time it came 13 to
+    /// 19 s after it (6 s of silence, 6 s more for the probe, then the read again).
     @Test func aStuckReadOfTheMiddleIsAskedAgainAndTheTurnEndsWhole() async throws {
         let steps = 600, log = Self.makeLog(steps: steps, payload: 2_000)
         let wire = Wire()
-        let link = Self.fake(wire, log: log, stamp: nil, shape: Self.wire(nil))
+        let phone = Self.wire(MockMacLink.Shape(roundTrip: .milliseconds(55), bytesPerSecond: 2_500_000))
+        let link = Self.fake(wire, log: log, stamp: nil, shape: phone)
         let hub = AcpmuxHub()
-        // On an asked link the app's own stall time: a slow reply is not a lost one.
-        hub.stallAfter = Self.askedWire == nil ? .milliseconds(300) : AcpmuxHub.defaultStallAfter
+        #expect(hub.stallAfter == AcpmuxHub.defaultStallAfter, "the app's own stall time: a slow reply is not a lost one")
         hub.onStall = { await hub.bind(try? await link.openChannel(service: "acpmux", args: [:])) }
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
-        let store = AgentChatStore(source: hub.source(sessionID: "s1", summary: Ahead.summary))
-        defer { withExtendedLifetime((hub, store)) {} }
+        let source = hub.source(sessionID: "s1", summary: Ahead.summary)
+        let store = AgentChatStore(source: source)
+        defer { withExtendedLifetime((hub, store, source)) {} }
         await Self.until { store.turns.count == 1 }
         store.loadEarlier()
         await Self.until { Self.turn(store, "t1")?.missingSteps != nil }
-        #expect(Self.turn(store, "t1")?.missingSteps != nil)
+        let first = try #require(Self.turn(store, "t1")?.missingSteps)
 
         wire.stallNextMiddle = true
         let asked = ContinuousClock.now
         store.loadMissingSteps(turnID: "t1")
+        await Self.until(seconds: 60) { (Self.turn(store, "t1")?.missingSteps?.before ?? 0) != first.before }
+        let screen = ContinuousClock.now - asked
         await Self.until(seconds: 60) { Self.turn(store, "t1")?.missingSteps == nil }
+        let whole = ContinuousClock.now - asked
+        Self.trace("stuck-retry", source, store, wire, since: asked)
+        Self.timing("LONGTURN_TIMING stuck-retry: fold's next screen \(Self.ms(screen)) ms, whole \(Self.ms(whole)) ms after the ask, \(wire.middleReads.count) answered middle reads")
         #expect(Self.turn(store, "t1")?.missingSteps == nil, "the turn ended whole after the lost read")
         #expect(Self.calls(Self.turn(store, "t1")) == steps)
         #expect(wire.middleReads.isEmpty == false)
-        Self.timing("LONGTURN_TIMING stuck-retry: whole \(Self.ms(ContinuousClock.now - asked)) ms after the ask, \(wire.middleReads.count) answered middle reads")
+        #expect(screen < .seconds(3), "the fold's next screen came \(Self.ms(screen)) ms after a lost read")
     }
 
     /// The older reads stop while the opened fold's middle is being read (the first page landing
