@@ -107,11 +107,16 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 (Some(seq), Some(side)) => {
                     human = true;
                     let id = item.id.as_deref().unwrap_or("");
-                    state.side.entry(side.clone()).or_default().handled(seq, id);
+                    let floor = state.side.entry(side.clone()).or_default();
+                    if !floor.logged_ahead.contains_key(&seq) {
+                        floor.handled(seq, id);
+                    }
                 }
                 (Some(seq), None) => {
                     human = true;
-                    state.logged_seq = state.logged_seq.max(seq);
+                    if !state.logged_ahead.contains_key(&seq) {
+                        state.set_logged_seq(state.logged_seq.max(seq));
+                    }
                 }
                 _ => {}
             }
@@ -128,7 +133,72 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
     }
     // Messages in the log stay there and are not logged again (section 7);
     // the turn runs again on the resume note and answers them once.
-    if human && let Some(conversation) = turn.conversation.as_deref() {
+    if turn.owner_stopped {
+        // The stop may have committed just before the worker exited. Do
+        // not reconstruct a resume or let the reply watchdog restart it.
+        state.awaiting.retain(|a| !turn.answers.contains(&a.id));
+        state.carry_answers.retain(|id| !turn.answers.contains(id));
+    } else if !turn.pending_steer.is_empty()
+        && let Some(conversation) = &turn.conversation
+    {
+        // Receipts from separate waiters can arrive in either order. Fold
+        // confirmed corrections into the cut in input order. Only unresolved
+        // ones require a notice. A proven refusal remains behind the gap.
+        let mut ids = Vec::new();
+        for (seq, id) in &turn.pending_steer {
+            if state.conversation.as_ref() == Some(conversation) {
+                if *seq > state.logged_seq.saturating_add(1) {
+                    state.logged_ahead.insert(*seq, id.clone());
+                } else {
+                    state.set_logged_seq(state.logged_seq.max(*seq));
+                }
+            } else {
+                let floor = state.side.entry(conversation.clone()).or_default();
+                if *seq > floor.seq.saturating_add(1) {
+                    floor.logged_ahead.insert(*seq, id.clone());
+                } else {
+                    floor.handled(*seq, id);
+                }
+            }
+            if let Some((item, text)) = turn.confirmed_steer.get(seq) {
+                human = true;
+                remote |= item.remote;
+                requires_approval |= item.requires_approval;
+                for image in &item.images {
+                    if !state.undescribed.contains(image) {
+                        state.undescribed.push(image.clone());
+                    }
+                }
+                // The same key as log_items makes a second recovery harmless.
+                let entry = optchat_host::NewMessage {
+                    key: Some(format!("{conversation}#{seq}")),
+                    ..optchat_host::NewMessage::new(optchat_core::Kind::User, text)
+                };
+                // Even if the store is closing, keep the text in the resume.
+                // The host's save fails with the same closed/fatal state.
+                let _ = chat.append_with(&[entry], |_| Vec::new());
+                cut.push(text.clone());
+                super::turns::add_answers(&mut state.carry_answers, vec![id.clone()]);
+            } else {
+                ids.push(id.clone());
+            }
+        }
+        if !ids.is_empty() {
+            state.awaiting.retain(|a| !ids.contains(&a.id));
+            state.carry_answers.retain(|id| !ids.contains(id));
+            state.outbox.push(super::answer_entry(
+                conversation.clone(),
+                &format!("unconfirmed-{}-restart", turn.key),
+                super::steer::UNCERTAIN,
+                ids,
+                Vec::new(),
+            ));
+        }
+    }
+    if human
+        && !turn.owner_stopped
+        && let Some(conversation) = turn.conversation.as_deref()
+    {
         let side =
             (state.conversation.as_deref() != Some(conversation)).then(|| conversation.to_owned());
         match state.resumes.iter_mut().find(|r| r.conversation == side) {
@@ -145,9 +215,8 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
             }),
         }
     }
-    if !acpmux {
-        return Vec::new();
-    }
+    // The engine setting is for future turns. A persisted session id or
+    // fold position belongs to the previous engine even on a native start.
     // A session the brain never heard of: its fold position, written when
     // the turn created it, names it (one turn runs at a time, and a turn's
     // position is dropped when it ends).
@@ -165,10 +234,15 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
             // The fold position commits with the folded entries, so it is
             // never behind the log; the pending turn's copy can be.
             let after = turn.after.max(crate::state::folded(chat, &session));
-            state.orphans.push(Orphan { session, after });
+            state.orphans.push(Orphan {
+                session,
+                after,
+                owner_stopped: turn.owner_stopped,
+            });
             Vec::new()
         }
-        None => vec![turn.session],
+        None if acpmux => vec![turn.session],
+        None => Vec::new(),
     }
 }
 

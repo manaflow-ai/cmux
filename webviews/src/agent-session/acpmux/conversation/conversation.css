@@ -3785,10 +3785,15 @@ body {
   :root:not([data-status-indicators="static"]):not([data-cmux-motion="off"]):not([data-cmux-motion="reduced"])
     .cv-tool.is-live
     .cv-row-shimmer {
-    /* A still clip: the band moves inside it, so the words' box (ToolRow's cut-label check) never grows. */
+    /* A still clip: the band moves inside it, so the words' box (ToolRow's cut-label check) never grows.
+       Inherit padding with border-box sizing so expanded is-whole-open rows (which add padding-block
+       to align line 1 with the icon) keep the lit overlay on the exact same baseline instead of
+       ghosting above the title. */
     display: block;
     position: absolute;
     inset: 0;
+    box-sizing: border-box;
+    padding: inherit;
     overflow: hidden;
     pointer-events: none;
     user-select: none;
@@ -7960,6 +7965,57 @@ a.cv-sha:focus-visible {
 .acpmux-image-viewer-step:focus-visible {
   outline: 2px solid var(--agent-accent-soft);
 }
+.acpmux-image-viewer-action:disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.acpmux-diagram-viewer-zoom {
+  width: auto;
+  min-width: 44px;
+  padding: 0 var(--ds-space-2);
+  font-size: calc(var(--cv-font-size) * 12 / 14);
+  font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
+}
+.acpmux-diagram-viewer-card {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--ds-space-5);
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--ds-surface-card-line);
+  border-radius: 8px; /* concentric-allow: diagram canvas holds no buttons */
+  background: var(--cmux-surface-solid, Canvas);
+  transform-origin: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.acpmux-diagram-viewer-card svg {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+}
+.acpmux-diagram-viewer-card svg.ondine {
+  --ondine-fg: var(--agent-text);
+  --ondine-bg: var(--cmux-surface-solid, Canvas);
+  --ondine-muted: var(--agent-text);
+  --ondine-line: var(--agent-text);
+  --ondine-border: var(--agent-text);
+  --ondine-surface-alt: color-mix(in srgb, var(--agent-text) 8%, var(--cmux-surface-solid, Canvas));
+}
+.acpmux-image-viewer-stage:not(.is-zoomed) .acpmux-diagram-viewer-card {
+  cursor: zoom-in;
+}
 .acpmux-image-viewer-stage {
   flex: 1;
   min-height: 0;
@@ -8379,6 +8435,9 @@ a.cv-sha:focus-visible {
   /* A chart narrower than the card sits centered in it, as a narrower table and display math sit
      in the column (Leo 2026-11-22: "i dont know why we dont simply center tables in our agent chats"). */
   text-align: center;
+}
+.cv-diagram__chart[data-zoomable] {
+  cursor: zoom-in;
 }
 .cv-diagram__chart svg {
   max-width: 100%;

@@ -612,7 +612,7 @@ public struct WorkspacesList: View {
         switch launchState {
         case .firstLoad:
             Color.clear
-                .navigationSubtitle(subtitle(nil))
+                .cmuxMobileNavigationSubtitle(subtitle(nil))
         case .failed(let offline):
             EmptyState(symbol: offline ? "wifi.slash" : "cloud", title: "Couldn't load workspaces",
                        message: offline ? "This \(CmuxMobileDevice.name) is offline. Workspaces load when it's back online."
@@ -620,7 +620,7 @@ public struct WorkspacesList: View {
                        // The offline pill is status only: Retry stays here (the one on screen).
                        retry: retryLoad == nil ? nil : retry)
                 .accessibilityIdentifier("workspaces.retry")
-                .navigationSubtitle(subtitle(nil))
+                .cmuxMobileNavigationSubtitle(subtitle(nil))
         case .noMacs, .content:
             if macs.isEmpty {
                 ConnectMacEmptyState(
@@ -631,7 +631,7 @@ public struct WorkspacesList: View {
                     noMacsForAccount: store.accountMacCount == 0,
                     openAccount: openAccount
                 )
-                .navigationSubtitle(subtitle(nil))
+                .cmuxMobileNavigationSubtitle(subtitle(nil))
             } else {
                 WorkspacesListRows(host: self)
             }
@@ -654,7 +654,7 @@ public struct WorkspacesList: View {
     func rows() -> some View {
         let inbox = inbox
         return list(inbox)
-            .navigationSubtitle(subtitle(inbox))
+            .cmuxMobileNavigationSubtitle(subtitle(inbox))
     }
 
     private func list(_ inbox: WorkspaceInbox) -> some View {
