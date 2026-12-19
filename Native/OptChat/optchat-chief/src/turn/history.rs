@@ -124,7 +124,7 @@ pub(crate) fn busy_tool(
         &mut |page| {
             for event in page {
                 if event.valid && event.dir == "mux" && event.kind == "turn_started" {
-                    *fold = TurnFold::after(event.seq.saturating_sub(1));
+                    fold.next_history_turn(event.seq.saturating_sub(1));
                 }
                 fold.apply_history(&event);
             }
@@ -225,15 +225,20 @@ pub(crate) fn adopt_with_reports(
         if let Some(after) = following.into_iter().chain(moved).min() {
             // A move receipt says the shell runs in the background.
             // Claude can still issue foreground work after that receipt.
-            if was_running {
-                let mut check = TurnFold::new();
-                if busy_tool(agents, &orphan.session, &mut check)? || check.seq() != revision {
-                    return Ok(Adoption::Running);
-                }
-                if check.ended().is_none() {
-                    agents.interrupt_text(&orphan.session, revision)?;
-                    return Ok(Adoption::Running);
-                }
+            // Reconstruct foreground tools from before the durable
+            // cursor as well. Ready and Idle may lag live adoption.
+            let mut check = TurnFold::new();
+            let working = busy_tool(agents, &orphan.session, &mut check)?;
+            if check.seq() != revision
+                || (working
+                    && (was_running
+                        || !check.only_moved_tools(after, following.is_some() && moved.is_none())))
+            {
+                return Ok(Adoption::Running);
+            }
+            if was_running && check.ended().is_none() {
+                agents.interrupt_text(&orphan.session, revision)?;
+                return Ok(Adoption::Running);
             }
             // The brain saves the follower and removes the foreground
             // cursor together, before starting the first history read.
@@ -260,7 +265,10 @@ pub(crate) fn adopt_with_reports(
         // Closed sessions can retain a journal. Never kill one just to
         // collect the interrupted preview.
         if observed == Some(SessionStatus::Closed) {
-            return finish_orphan(chat, &orphan.session).map(|_| Adoption::Done(None));
+            // The legacy daemon can still serve this journal after a
+            // crash. Remove the cursor together with the orphan record.
+            publish_saved(chat, &orphan.session, Some(revision))?;
+            return Ok(Adoption::Done(None));
         }
         if was_running {
             return Ok(Adoption::Running);

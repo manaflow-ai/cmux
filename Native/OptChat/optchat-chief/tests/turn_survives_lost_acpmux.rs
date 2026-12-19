@@ -1717,7 +1717,12 @@ fn an_adopted_retained_session_with_a_partial_terminal_does_not_hold_home() {
 
 #[test]
 fn an_adopted_moved_process_releases_only_a_settled_foreground() {
-    for legacy in [true, false] {
+    for (status, legacy) in [
+        ("running", true),
+        ("running", false),
+        ("idle", false),
+        ("ready", true),
+    ] {
         let mut h = Harness::new(cut_first_script());
         h.agents.hold(true);
         h.connect();
@@ -1735,11 +1740,33 @@ fn an_adopted_moved_process_releases_only_a_settled_foreground() {
             update("tool_call_update",json!({"toolCallId":"job","status":"completed"})),
             update("agent_message_chunk",json!({"content":{"type":"text","text":"Checking the port."}})),
         ]);
+        let start_next = update(
+            "tool_call",
+            json!({"toolCallId":"next","title":"Bash","status":"in_progress"}),
+        );
+        if status != "running" {
+            h.agents.append_events(&session, vec![start_next.clone()]);
+        }
         {
             let mut a = h.agents.inner.lock().unwrap();
-            a.session_status.insert(session.clone(), "running".into());
+            a.session_status.insert(session.clone(), status.into());
             a.legacy_close = legacy;
             a.conditional_busy = true;
+        }
+        if status == "ready" {
+            let after = h.agents.inner.lock().unwrap().events[&session]
+                .last()
+                .unwrap()
+                .seq;
+            h.chat
+                .put_state(&[
+                    optchat_chief::state::fold_write(&session, after),
+                    (
+                        format!("fold-moved/{session}"),
+                        Some((after - 4).to_string()),
+                    ),
+                ])
+                .unwrap();
         }
         h.connect();
         h.say("user_local", "use the new port");
@@ -1747,10 +1774,12 @@ fn an_adopted_moved_process_releases_only_a_settled_foreground() {
         assert_eq!(
             h.agents.inner.lock().unwrap().prompts.len(),
             1,
-            "released active foreground, legacy={legacy}"
+            "released active foreground, status={status} legacy={legacy}"
         );
+        if status == "running" {
+            h.agents.append_events(&session, vec![start_next]);
+        }
         h.agents.append_events(&session,vec![
-            update("tool_call",json!({"toolCallId":"next","title":"Bash","status":"in_progress"})),
             update("tool_call_update",json!({"toolCallId":"next","status":"completed","rawOutput":{"output":"new port 2407","exit_code":0}})),
             json!({"dir":"mux","kind":"turn_end","msg":{}}),
         ]);

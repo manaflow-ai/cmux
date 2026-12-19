@@ -1494,6 +1494,15 @@ fn a_moved_report_with_a_system_trigger_after_restart_consumes_only_final_ids() 
 
 #[test]
 fn a_moved_report_split_at_the_durable_cursor_stays_out_of_the_foreground() {
+    interrupted_background_report(false);
+}
+
+#[test]
+fn a_moved_report_declines_a_missed_background_permission_once_after_foreground_end() {
+    interrupted_background_report(true);
+}
+
+fn interrupted_background_report(ask: bool) {
     for rpc_only in [true, false] {
         let (mut h, mut input) =
             move_before_registration(false, if rpc_only { &[] } else { &["t0"] });
@@ -1528,15 +1537,28 @@ fn a_moved_report_split_at_the_durable_cursor_stays_out_of_the_foreground() {
                 serde_json::json!({"content":{"type":"text","text":text}}),
             )
         };
-        h.agents.append_events(
-            "s1",
-            vec![
-                bracket("started"),
-                say("Missed the "),
-                say("foreground receipt."),
-                bracket("ended"),
-            ],
-        );
+        if ask {
+            h.agents.append_events(
+                "s1",
+                vec![
+                    bracket("started"),
+                    say("Missed the "),
+                    serde_json::json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"old","request":{"options":[]}}}),
+                    serde_json::json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"old","outcome":{"outcome":"cancelled"}}}),
+                    serde_json::json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"late","request":{"options":[{"kind":"reject_once","optionId":"decline"}]}}}),
+                ],
+            );
+        } else {
+            h.agents.append_events(
+                "s1",
+                vec![
+                    bracket("started"),
+                    say("Missed the "),
+                    say("foreground receipt."),
+                    bracket("ended"),
+                ],
+            );
+        }
         // A process crash after persisting the first half of a report.
         h.chat
             .put_state(&[
@@ -1547,10 +1569,37 @@ fn a_moved_report_split_at_the_durable_cursor_stays_out_of_the_foreground() {
                 ),
             ])
             .unwrap();
-        h.brain
-            .step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
-                Vec::new(),
-            )));
+        if ask {
+            h.agents
+                .inner
+                .lock()
+                .unwrap()
+                .session_status
+                .insert("s1".into(), "waiting".into());
+            h.connect();
+            h.connect();
+            assert_eq!(
+                h.agents.inner.lock().unwrap().responses,
+                vec![("s1".to_string(), "late".to_string(), Some("decline".into()))]
+            );
+            h.agents.append_events("s1",vec![
+                serde_json::json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"late","outcome":{"outcome":"selected","optionId":"decline"}}}),
+                say("foreground receipt."),
+                bracket("ended"),
+            ]);
+            h.agents
+                .inner
+                .lock()
+                .unwrap()
+                .session_status
+                .insert("s1".into(), "idle".into());
+            h.connect();
+        } else {
+            h.brain
+                .step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
+                    Vec::new(),
+                )));
+        }
         reported(&mut h, "Missed the foreground receipt.");
         assert!(
             !h.log()

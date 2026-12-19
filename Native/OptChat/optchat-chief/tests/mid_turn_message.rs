@@ -1188,6 +1188,7 @@ fn a_later_receipt_does_not_skip_a_refusal_or_credit_a_lost_delivery() {
             assert_eq!(ids, &["msg_1".to_string(), first.id, later.id]);
             let text = serde_json::to_string(&inner.prompts[1]).unwrap();
             assert!(text.contains("earlier correction was delayed"));
+            assert!(text.contains("Use the recorded tool results"));
             assert_eq!(text.matches("old correction").count(), 1);
             assert_eq!(text.matches("second correction").count(), 1);
         } else {

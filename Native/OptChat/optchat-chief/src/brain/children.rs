@@ -31,9 +31,14 @@ impl Brain {
                 if self.phase == super::Phase::Running {
                     self.reconnected_during_turn = true;
                 }
+                // Repeated discovery on the same link must not answer a
+                // pending permission twice. A real outage invalidates
+                // all observations, including an unconfirmed response.
+                if !self.agents_up {
+                    self.adopted_tools.clear();
+                }
                 self.agents_up = true;
                 self.idle_misses.clear();
-                self.adopted_tools.clear();
                 self.reap_closed_compactor_sessions(&sessions);
                 self.reap_idle_turn_sessions(&sessions);
                 self.reconcile_spawns(&sessions);
@@ -517,6 +522,7 @@ impl Brain {
                         follow.push((orphan.session.clone(), reports.after));
                         gone.extend(crate::state::hand_off_fold(&orphan.session));
                     } else {
+                        gone.extend(crate::state::forget_fold(&orphan.session));
                         self.state.moved_reports.remove(&orphan.session);
                     }
                     (self.log)(&format!("folded orphan turn session {}", orphan.session))

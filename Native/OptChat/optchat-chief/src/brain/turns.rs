@@ -440,6 +440,11 @@ impl Brain {
             // A session the pool started for an unmarked turn runs Claude
             // Code with its own marks: ours on top would make 5.
             .filter(|_| self.prewarm_ours != Some(false));
+        // A different harness can pick up this correction. A stopped
+        // answer says nothing about which actions have already run.
+        let handoff = (!self.state.carry_answers.is_empty()).then(|| {
+            "The previous answer was interrupted. Use the recorded tool results to continue. Check uncertain outcomes before repeating any action. The latest correction takes precedence where instructions conflict.".to_owned()
+        });
         let mut answers = self.state.carry_answers.clone();
         add_answers(&mut answers, self.answers_of(&items));
         // With mixed receipts, an older refused steer can run after a
@@ -645,6 +650,7 @@ impl Brain {
             .chain(computer.iter())
             .chain(home.iter())
             .chain(resumes.iter())
+            .chain(handoff.iter())
             .chain(delayed.iter())
             .chain(turn_start.iter())
             .chain(checks.iter())

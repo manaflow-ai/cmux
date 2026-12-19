@@ -30,6 +30,10 @@ pub struct Ended {
 #[derive(Debug, Default)]
 struct Tool {
     name: String,
+    /// A background move names a specific tool. Its status no longer
+    /// proves that another (foreground) command is running.
+    moved: bool,
+    first_seq: u64,
     input: Value,
     terminal: TerminalOutput,
     /// An exit-only completion has already consumed this call's stream.
@@ -345,6 +349,36 @@ impl TurnFold {
         self.ended.is_none() && self.tools.values().any(|t| !t.done)
     }
 
+    /// A moved shell may never receive a foreground exit. On an old
+    /// daemon with only the move RPC receipt, attribute it only to a
+    /// single Bash call already seen at that receipt. A later command
+    /// still needs its own result, even when the summary says Ready.
+    pub(crate) fn only_moved_tools(&self, after: u64, rpc_only: bool) -> bool {
+        !self.expects_carry()
+            && self.asking.is_empty()
+            && self.terminal_after().is_none()
+            && self.tools.values().all(|tool| {
+                tool.done
+                    || tool.moved
+                    || (rpc_only
+                        && self.moved_after.is_none()
+                        && self.tools.len() == 1
+                        && tool.name == "Bash"
+                        && tool.first_seq != 0
+                        && tool.first_seq <= after)
+            })
+    }
+
+    /// Permission IDs belong to the session. A request can outlive
+    /// its foreground turn, even while another prompt is starting.
+    pub(crate) fn next_history_turn(&mut self, after: u64) {
+        *self = Self {
+            asking: std::mem::take(&mut self.asking),
+            refused_after_restart: std::mem::take(&mut self.refused_after_restart),
+            ..Self::after(after)
+        };
+    }
+
     /// The session was adopted while no Chief could hear its permission
     /// notification. A main turn has no approval UI. Answer only open
     /// asks, never grant permission based on a replayed request.
@@ -353,12 +387,10 @@ impl TurnFold {
         agents: &dyn crate::acpmux::AgentPort,
         session: &str,
     ) -> Result<(), String> {
-        if self.ended.is_none() {
-            for (id, option) in &self.asking {
-                if !self.refused_after_restart.contains(id) {
-                    agents.respond_permission(session, id, option.as_deref())?;
-                    self.refused_after_restart.insert(id.clone());
-                }
+        for (id, option) in &self.asking {
+            if !self.refused_after_restart.contains(id) {
+                agents.respond_permission(session, id, option.as_deref())?;
+                self.refused_after_restart.insert(id.clone());
             }
         }
         Ok(())
@@ -405,6 +437,25 @@ impl TurnFold {
             }
             self.last_seq = event.seq;
         }
+        // Track open permission IDs before filtering the transcript.
+        // A Claude background turn can ask after the foreground ended.
+        if event.dir == "mux"
+            && let Some(id) = event.msg.get("permissionId").and_then(Value::as_str)
+        {
+            match event.kind.as_str() {
+                "permission_request" => {
+                    let refusal = event.msg.get("request").and_then(|r| {
+                        crate::approval::option_for(r, crate::approval::Answer::Deny)
+                    });
+                    self.asking.insert(id.to_owned(), refusal);
+                }
+                "permission_decision" | "permission_auto" => {
+                    self.asking.remove(id);
+                    self.refused_after_restart.remove(id);
+                }
+                _ => {}
+            }
+        }
         let mut out = Vec::new();
         if !self.follow_background
             && event.dir == "mux"
@@ -423,6 +474,15 @@ impl TurnFold {
                 .background_after
                 .get_or_insert(event.seq.saturating_sub(1));
             self.moved_after.get_or_insert(after);
+            if let Some(id) = event
+                .msg
+                .get("process")
+                .and_then(|p| p.get("toolCallId"))
+                .and_then(Value::as_str)
+                && let Some(tool) = self.tools.get_mut(id)
+            {
+                tool.moved = true;
+            }
         }
         if event.dir == "mux" && event.kind == "background_turn" {
             let started = event.msg.get("state").and_then(Value::as_str) == Some("started");
@@ -596,10 +656,6 @@ impl TurnFold {
             ("mux", "permission_request") => {
                 self.denied_call = None;
                 if let Some(id) = event.msg.get("permissionId").and_then(Value::as_str) {
-                    let refusal = event.msg.get("request").and_then(|r| {
-                        crate::approval::option_for(r, crate::approval::Answer::Deny)
-                    });
-                    self.asking.insert(id.to_owned(), refusal);
                     let request = event.msg.get("request");
                     if let Some(call) = request.and_then(|r| r.get("toolCall")).and_then(tool_id) {
                         let rejects = request
@@ -621,8 +677,6 @@ impl TurnFold {
             }
             ("mux", "permission_decision" | "permission_auto") => {
                 if let Some(id) = event.msg.get("permissionId").and_then(Value::as_str) {
-                    self.asking.remove(id);
-                    self.refused_after_restart.remove(id);
                     if let Some((call, rejects)) = self.asked_calls.remove(id) {
                         let outcome = event.msg.get("outcome");
                         let kind = outcome
@@ -810,6 +864,9 @@ impl TurnFold {
         let Some(id) = tool_id(update) else { return };
         self.run.close_thought();
         let tool = self.tools.entry(id.clone()).or_default();
+        if tool.first_seq == 0 {
+            tool.first_seq = self.last_seq;
+        }
         tool.started = tool.started.or(at);
         if !tool.done {
             tool.terminal
@@ -831,6 +888,9 @@ impl TurnFold {
         let Some(id) = tool_id(update) else { return };
         let unknown = !self.tools.contains_key(&id);
         let tool = self.tools.entry(id.clone()).or_default();
+        if tool.first_seq == 0 {
+            tool.first_seq = self.last_seq;
+        }
         if unknown && tool_name(update).is_none() && !update.get("rawInput").is_some_and(has_input)
         {
             // A call folded before this fold began (an orphan's rest): its
