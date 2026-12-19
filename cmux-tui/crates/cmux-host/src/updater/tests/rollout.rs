@@ -50,3 +50,46 @@ fn an_internal_machine_takes_the_internal_share_before_customers_leave_zero() {
     with_host_id(&paths, cmux_rollout::RING_FILE, "canary");
     assert!(matches!(decide(&paths, &state, &first, TARGET).unwrap(), Decision::Staged(_)));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn first_ready_carries_a_rollout_wait_through_the_swap_on_boot_and_restore() {
+    for restored in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = image(dir.path());
+        let (new_tui, new_hook) = (sha(b"new"), sha(b"hok"));
+        let mut payload: Payload =
+            serde_json::from_value(payload_json(&new_tui, &new_hook)).unwrap();
+        let run = |io: &mut FirstIo| {
+            let deadline = std::time::Instant::now() + first_ready::RESTORE_BOUND;
+            if restored {
+                first_ready::after_restore(&paths, TARGET, deadline, io, || Ok(()), || {})
+            } else {
+                first_ready::before_ready(&paths, TARGET, deadline, io)
+            }
+        };
+
+        payload.rollout.pct = 0;
+        let mut io = FirstIo::serving(payload.clone(), Vec::new());
+        assert!(matches!(run(&mut io), first_ready::First::Staged(_)));
+        assert_eq!(store::current_generation(&paths).unwrap(), 1);
+        assert!(load_pending(&paths).is_none());
+        assert!(io.restarted.is_empty());
+        let held = look::report(&paths).unwrap();
+        assert_eq!(held["outcome"], "held");
+        assert_eq!(held["offered_commit"], COMMIT);
+        assert_eq!(held["waited"], "held:rollout");
+        assert!(held["seen_at"].is_u64());
+        assert_eq!(held["first_ready"]["outcome"], "on_image");
+        assert_eq!(held["first_ready"]["reason"], "rollout");
+
+        payload.rollout.pct = 100;
+        let mut io = FirstIo::serving(payload, first_files(&new_tui, &new_hook));
+        assert_eq!(run(&mut io), first_ready::First::Flipped(COMMIT.to_owned()));
+        let swapped = look::report(&paths).unwrap();
+        assert_eq!(swapped["outcome"], "swapped");
+        assert_eq!(swapped["offered_commit"], COMMIT);
+        assert_eq!(swapped["seen_at"], held["seen_at"]);
+        assert_eq!(swapped["waited"], "held:rollout");
+    }
+}
