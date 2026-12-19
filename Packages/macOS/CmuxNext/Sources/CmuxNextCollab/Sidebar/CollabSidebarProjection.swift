@@ -3,7 +3,8 @@ public import CmuxNextSidebar
 public import Foundation
 
 /// Deterministic identifiers for project channels, threads, and linked remote workspaces inside cmux's primary sidebar.
-public nonisolated enum CollabSidebarIDs {
+public nonisolated struct CollabSidebarIDs {
+    public nonisolated init() {}
     public static let sectionID = "collab.team"
     public static let emptyShareItemID = "collab.action.share_first"
     private static let channelPrefix = "collab.ch::"
@@ -58,7 +59,8 @@ public nonisolated enum CollabSidebarIDs {
 ///
 /// Produces zero sections and zero items whenever `state.isEnabled == false`, guaranteeing zero visual or behavioral
 /// changes when `labs.teamsCollab` is off.
-public nonisolated enum CollabSidebarProjection {
+public nonisolated struct CollabSidebarProjection {
+    public nonisolated init() {}
     public struct Output: Equatable, Sendable {
         public var sections: [SidebarSection]
         public var itemInfos: [LayoutItemID: SidebarItemInfo]

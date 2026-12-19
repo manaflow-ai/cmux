@@ -6,7 +6,8 @@ import Foundation
 /// Registers `#if DEBUG || CMUX_BENCH_HOOKS` verification routes for the isolated Teams Collaboration module.
 /// Zero routes exist in Release builds, and nothing runs while `labs.teamsCollab` is off.
 @MainActor
-public enum CollabControl {
+public struct CollabControl {
+    public init() {}
     public static func register(on router: ControlRouter?, host: CollabHost) {
         #if DEBUG || CMUX_BENCH_HOOKS
         router?.register([
