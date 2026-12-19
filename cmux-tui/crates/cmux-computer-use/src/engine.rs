@@ -858,8 +858,8 @@ impl Engine {
                 let app = self.act_on(&config, ctx, &window, delivery, true)?;
                 self.sync_preview_window(ctx, &window, &app);
                 let g = self.pixel_geometry(ctx, &window)?;
-                let from = g.to_global(need_f64(args, "from_x")?, need_f64(args, "from_y")?);
-                let to = g.to_global(need_f64(args, "to_x")?, need_f64(args, "to_y")?);
+                let from = acts::window_pixel_args(&g, &window, args, "from_x", "from_y")?;
+                let to = acts::window_pixel_args(&g, &window, args, "to_x", "to_y")?;
                 self.glide(ctx, from);
                 let out = self
                     .desktop

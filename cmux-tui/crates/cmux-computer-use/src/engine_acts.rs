@@ -70,10 +70,15 @@ impl Engine {
                 element_id: element.to_string(),
             });
         }
-        let point = match (args_f64(args, "x"), args_f64(args, "y")) {
-            (Some(x), Some(y)) => self.pixel_geometry(ctx, window)?.to_global(x, y),
-            // Scroll with no point: the window's center, in points.
-            _ => center(&window.frame),
+        // Only an entirely omitted point means scroll at the window center.
+        // A partial or malformed coordinate pair must never select a fallback.
+        let point = if args.get("x").is_none() && args.get("y").is_none() {
+            center(&window.frame)
+        } else {
+            let x = need_f64(args, "x")?;
+            let y = need_f64(args, "y")?;
+            let g = self.pixel_geometry(ctx, window)?;
+            window_pixel_point(&g, window, x, y)?
         };
         Ok(PointerTarget::Point { window_id: window.id.clone(), point })
     }
@@ -310,4 +315,52 @@ impl Engine {
     pub(super) fn settle_mode(&self, args: &Value) -> SettleMode {
         args_str(args, "settle").and_then(SettleMode::parse).unwrap_or(self.config().settle)
     }
+}
+
+/// Screenshot coordinates are half-open: the right and bottom edges are outside.
+pub(super) fn screenshot_pixel_point(
+    g: &Geometry,
+    x: f64,
+    y: f64,
+    code: &'static str,
+) -> Result<Point, ToolOutput> {
+    if !(x >= 0.0 && y >= 0.0 && x < f64::from(g.width) && y < f64::from(g.height)) {
+        return Err(ToolOutput::error(
+            code,
+            format!(
+                "Point is outside the latest {}x{} screenshot. Take a new screenshot and use its pixels.",
+                g.width, g.height
+            ),
+        ));
+    }
+    Ok(g.to_global(x, y))
+}
+
+pub(super) fn window_pixel_point(
+    g: &Geometry,
+    window: &Window,
+    x: f64,
+    y: f64,
+) -> Result<Point, ToolOutput> {
+    let p = screenshot_pixel_point(g, x, y, "point_outside_window")?;
+    // The captured extent and the current window may differ by the resize
+    // tolerance. Never dispatch to a point outside the current window.
+    if !contains(&window.frame, p) {
+        return Err(ToolOutput::error(
+            "point_outside_window",
+            "Point is outside the current window. Take a new screenshot of it.",
+        ));
+    }
+    Ok(p)
+}
+
+/// A window point from two pixel arguments of `args`, refused like `window_pixel_point`.
+pub(super) fn window_pixel_args(
+    g: &Geometry,
+    window: &Window,
+    args: &Value,
+    x: &str,
+    y: &str,
+) -> Result<Point, ToolOutput> {
+    window_pixel_point(g, window, need_f64(args, x)?, need_f64(args, y)?)
 }
