@@ -39,6 +39,8 @@ import Foundation
 ///   reload): a change the list splices (an insert, a close, a move, a batch of them, a row's new height) takes none.
 /// - `stuck_header_updates`: finds of the stuck project header (`SidebarListView.followStuckHeader`): one per scroll
 ///   frame, at 30 rows as at 3,000 (SIDEBAR-STICKY).
+/// - `group_line_rows`: rows the group line passes read (`SidebarListView.groupLines`): a change's, and a scroll's only
+///   when it leaves the groups its lines were made for, never once per window height down one tall group.
 /// - `rows_walked`: listed rows a structural stage read to show a change: the nodes handed to `SidebarModel.setSections`
 ///   (it arranges and compares each), the nodes a list splice compared (`spliceInsertion`, `spliceRemoval`) and the
 ///   rows the scroll rule read (`viewport_rows`). One closed or new row must walk the rows that changed, at 60
@@ -94,6 +96,9 @@ nonisolated enum SidebarPerfCounters {
         /// A scroll frame or pass that found the stuck project header (`SidebarListView.followStuckHeader`): one per
         /// frame, whatever the group's size.
         case stuckHeaderUpdates = "stuck_header_updates"
+        /// Rows the passes that make the group lines read (`SidebarListView.groupLines`): the rows near the viewport,
+        /// widened to their whole top-level groups. A scroll that stays over the groups its lines were made for reads none.
+        case groupLineRows = "group_line_rows"
         /// Listed rows a structural stage read (model set, list splice compare, list viewport) to show a change.
         case rowsWalked = "rows_walked"
         /// Rows the list's scroll rule read (the anchor, the settle): the rows in view, at any list length.
