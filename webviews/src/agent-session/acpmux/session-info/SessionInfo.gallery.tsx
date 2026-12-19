@@ -1353,6 +1353,39 @@ export default componentEntry<Props>({
         },
       },
     },
+    "usage-fable": {
+      note: "A Claude chat with independent Fable and Opus weekly limits alongside the shared plan windows.",
+      props: {
+        ...full,
+        summary: {
+          ...summary,
+          harness: "claude",
+          usageLimits: {
+            windows: [
+              { id: "session", usedPercent: 22, resetsAt: Math.floor(started / 1000) + 3 * 3600 },
+              { id: "weekly", usedPercent: 41, resetsAt: Math.floor(started / 1000) + 4 * 86400 },
+              {
+                id: "weekly_fable",
+                usedPercent: 73,
+                resetsAt: Math.floor(started / 1000) + 2 * 86400,
+              },
+              { id: "weekly_opus", usedPercent: 19 },
+            ],
+          },
+        },
+        sections: {
+          ...DEFAULT_SECTIONS,
+          environment: false,
+          usage: true,
+          changes: false,
+          subagents: false,
+          tasks: false,
+        },
+      },
+      play: async (ctx) => {
+        await ctx.waitFor(() => ctx.document.querySelector('[data-plan-limit="weekly_fable"]'));
+      },
+    },
     "usage-layout-flush": {
       note: "Alternative: the own metric labels start at the row inset, as the old Usage treatment did; peer-session rows still use the shared icon/text columns, making the mismatch visible.",
       props: {

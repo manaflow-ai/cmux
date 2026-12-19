@@ -53,6 +53,43 @@ async fn a_rate_limit_event_names_each_window_in_percent() {
 }
 
 #[tokio::test]
+async fn fable_usage_follows_the_scope_across_model_switches() {
+    let t = Translator::new("acp-1".into(), "default", "opus", "default");
+    let got = limits(
+        &t,
+        event(json!({
+            "unifiedWindows": {"seven_day": {"utilization": 0.21}},
+            "usageScopes": {
+                "claimed": {"usage_scope": "opus", "utilization": 0.7},
+                "others": {"fable": {"utilization": 0.375, "resets_at": 2_000}}
+            }
+        })),
+    )
+    .await;
+    assert_eq!(
+        got,
+        vec![json!({"windows": [
+            {"id": "weekly", "usedPercent": 21.0},
+            {"id": "weekly_fable", "usedPercent": 37.5, "resetsAt": 2_000},
+        ]})]
+    );
+    let got = limits(
+        &t,
+        event(json!({
+            "usageScopes": {"claimed": {"usage_scope": "fable", "utilization": 1.1}, "others": {}}
+        })),
+    )
+    .await;
+    assert_eq!(
+        got,
+        vec![json!({"windows": [
+            {"id": "weekly", "usedPercent": 21.0},
+            {"id": "weekly_fable", "usedPercent": 100.0},
+        ]})]
+    );
+}
+
+#[tokio::test]
 async fn a_later_event_updates_only_its_window() {
     let t = Translator::new("acp-1".into(), "default", "haiku", "default");
     let both = json!({"status": "allowed", "unifiedWindows": {
@@ -81,6 +118,8 @@ async fn a_malformed_or_overage_only_event_sends_nothing() {
     for line in [
         json!({"type": "rate_limit_event"}),
         event(json!("allowed")),
+        event(json!({"usageScopes": {"others": {"fable": {"utilization": "half"}}}})),
+        event(json!({"usageScopes": {"claimed": {"usage_scope": "other", "utilization": 0.8}}})),
         event(json!({"status": "allowed"})),
         event(json!({"status": "allowed", "rateLimitType": "five_hour"})),
         event(json!({"status": "allowed", "rateLimitType": "five_hour", "utilization": "half"})),
@@ -136,6 +175,23 @@ fn only_a_used_up_window_is_a_limit_reached() {
     let resets = json!({"windows": [{"id": "session", "usedPercent": 100.0, "resetsAt": 2_000}]});
     assert!(usage_limit_reached(Some(&resets), 1_999));
     assert!(!usage_limit_reached(Some(&resets), 2_000));
+}
+
+#[test]
+fn model_windows_do_not_block_workflow_recovery() {
+    for id in ["weekly_fable", "weekly_opus", "weekly_sonnet"] {
+        let full = json!({"windows": [{"id": id, "usedPercent": 100.0, "resetsAt": 2_000}]});
+        assert!(!usage_limit_reached(Some(&full), 1_999), "{id}");
+    }
+    for id in ["primary", "secondary", "60m"] {
+        let full = json!({"windows": [{"id": id, "usedPercent": 100.0}]});
+        assert!(usage_limit_reached(Some(&full), 1_999), "{id}");
+    }
+    let account_and_model = json!({"windows": [
+        {"id": "weekly_fable", "usedPercent": 100.0, "resetsAt": 2_000},
+        {"id": "weekly", "usedPercent": 100.0, "resetsAt": 2_000},
+    ]});
+    assert!(usage_limit_reached(Some(&account_and_model), 1_999));
 }
 
 /// Claude Code retrying a refused model call (`api_retry`, 2.1.332) says so as `modelRetry`, so

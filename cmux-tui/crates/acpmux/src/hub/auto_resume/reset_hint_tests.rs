@@ -144,7 +144,8 @@ fn parses_router_claude_and_http_hints() {
         "windows": [
             {"usedPercent": 100, "resetsAt": 1},
             {"usedPercent": 100, "resetsAt": 200},
-            {"usedPercent": 100, "resetsAt": 300}
+            {"usedPercent": 100, "resetsAt": 300},
+            {"id": "weekly_fable", "usedPercent": 100, "resetsAt": 900}
         ]
     });
     assert_eq!(reset_at("usage limit", Some(&usage), 150_000), Some(300_000));

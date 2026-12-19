@@ -44,8 +44,8 @@ fn window(id: &str, utilization: Option<&Value>, resets_at: Option<&Value>) -> O
 }
 
 /// The windows one `rate_limit_info` reports, by id: the limiting window it
-/// names (`rateLimitType` with `utilization`), then each of `unifiedWindows`,
-/// which wins for a window both name. Empty for anything malformed.
+/// names, the unified windows and the model scopes. Prefer a valid scoped
+/// reading when the event also has an older reading for the same model.
 pub(super) fn usage_windows(info: &Value) -> BTreeMap<&'static str, Value> {
     let mut found = BTreeMap::new();
     if let Some(id) = info.get("rateLimitType").and_then(Value::as_str).and_then(window_id)
@@ -58,6 +58,23 @@ pub(super) fn usage_windows(info: &Value) -> BTreeMap<&'static str, Value> {
             && let Some(w) = window(id, w.get("utilization"), w.get("resetsAt"))
         {
             found.insert(id, w);
+        }
+    }
+    // Claude Code also reports model-specific limits separately from unifiedWindows.
+    // The current request can count towards Fable (claimed) or another model (others).
+    // Never infer the bucket from the session's selected model or overall utilization.
+    if let Some(scopes) = info.get("usageScopes") {
+        let claimed =
+            scopes.get("claimed").and_then(|w| Some((w.get("usage_scope")?.as_str()?, w)));
+        let others = scopes.get("others").and_then(Value::as_object).into_iter().flatten();
+        for (scope, reading) in claimed.into_iter().chain(others.map(|(k, w)| (k.as_str(), w))) {
+            if scope.eq_ignore_ascii_case("fable")
+                && let Some(w) =
+                    window("weekly_fable", reading.get("utilization"), reading.get("resets_at"))
+            {
+                found.insert("weekly_fable", w);
+                break;
+            }
         }
     }
     found
@@ -84,12 +101,17 @@ pub fn merge_usage_limits(saved: Option<&Value>, newer: &Value) -> Value {
     merged
 }
 
-/// Whether saved `usageLimits` (Claude's or Codex's) say a window is used up at `now_secs`: one
-/// at 100% whose reset time, if reported, has not passed. Reported limits alone are not a limit
-/// reached; every Claude Code chat reports them.
+/// A model's own weekly allowance cannot put a different model on hold.
+/// Keep all account-wide windows, including Codex's duration and slot ids.
+pub(crate) fn account_window_exhausted(window: &Value) -> bool {
+    !window.get("id").and_then(Value::as_str).is_some_and(|id| id.starts_with("weekly_"))
+        && window.get("usedPercent").and_then(Value::as_f64).is_some_and(|u| u >= 100.0)
+}
+
+/// Whether an exhausted account window has yet to reset.
 pub fn usage_limit_reached(limits: Option<&Value>, now_secs: i64) -> bool {
     limits.and_then(|l| l.get("windows")).and_then(Value::as_array).into_iter().flatten().any(|w| {
-        w.get("usedPercent").and_then(Value::as_f64).is_some_and(|u| u >= 100.0)
+        account_window_exhausted(w)
             && w.get("resetsAt").and_then(Value::as_i64).is_none_or(|at| at > now_secs)
     })
 }

@@ -1,6 +1,13 @@
 import { expect, test } from "bun:test";
 import type { Translate } from "./i18n";
-import { planAheadOfPace, planEvenPace, planWindowName, usageLimitsLabel } from "./usageLimits";
+import {
+  planAheadOfPace,
+  planEvenPace,
+  planLimitRows,
+  planWindowName,
+  usageLimitsLabel,
+  usageLimitsOf,
+} from "./usageLimits";
 
 const NOW = Date.UTC(2026, 10, 23, 12, 0);
 const s = NOW / 1000;
@@ -26,6 +33,29 @@ test("Fable usage windows have model-specific labels", () => {
       name === "status.usageLimit.used" ? `${values?.name} ${values?.percent}%` : name,
     ),
   ).toBe("status.usageLimit.weeklyFable 37%");
+});
+
+test("Session Info shows the Fable limit only when reported, with its own reset", () => {
+  const limits = usageLimitsOf({
+    windows: [
+      { id: "weekly", usedPercent: 14 },
+      { id: "weekly_fable", usedPercent: 72.9, resetsAt: s + 86400 * 2 },
+      { id: "weekly_opus", usedPercent: 31 },
+    ],
+  });
+  const rows = planLimitRows(
+    limits,
+    (name, values) => (name === "planUsage.percentUsed" ? `${values?.percent}%` : name),
+    NOW,
+    "en",
+  );
+  expect(rows.map(({ id }) => id)).toEqual(["weekly", "weekly_fable", "weekly_opus"]);
+  expect(rows[1]).toEqual({
+    id: "weekly_fable",
+    name: "planUsage.window.weeklyFable",
+    value: "73% · planUsage.resetsOn",
+  });
+  expect(planLimitRows(usageLimitsOf({ windows: [{ id: "weekly_fable", usedPercent: "unknown" }] }), key)).toEqual([]);
 });
 
 test("even pace is unset without a reset time or a known length", () => {

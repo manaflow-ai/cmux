@@ -368,9 +368,7 @@ pub(in crate::hub) fn reset_at(
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter(|w| {
-                    w.get("usedPercent").and_then(Value::as_f64).is_some_and(|u| u >= 100.0)
-                })
+                .filter(|w| crate::claude_stdio::account_window_exhausted(w))
                 .filter_map(|w| {
                     let seconds = w.get("resetsAt").and_then(Value::as_u64)?;
                     let reset = seconds.checked_mul(1000)?;
