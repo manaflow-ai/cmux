@@ -1355,6 +1355,7 @@ jobs:
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ (inputs.verify_xcode_27_2 || contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27')) && '27' || '26' }}
       NIGHTLY_FAST_BUILD: *same-nightly-fast-build-34
       NIGHTLY_COMPILE_ARCHS: *same-nightly-compile-archs-14
+      STABLE_COMPILE: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && inputs.build_only && needs.decide.outputs.build_only == 'true' && vars.CMUX_EXPORT_COMPILED_SHA == github.sha && needs.resolve-nightly-cmux-tui-client.outputs.build_sha == github.sha && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.notary_probe != 'true' }}
       CHANNEL_ICON_NAME: &channel-icon-name ${{ needs.decide.outputs.icon_name }}
       NIGHTLY_PUBLISH_PEERS: resolve-nightly-ghostty-cli-helper build-nightly-ghostty-cli-helper build-nightly-remote-daemon
     steps:
@@ -1906,6 +1907,7 @@ jobs:
 
       - name: Build nightly app (Release)
         if: *same-if-1
+        id: app-release-build
         env:
           IMPORT_VARIANT: *import-variant
           SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
@@ -1916,7 +1918,22 @@ jobs:
           CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
           CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           RC_ARM64_REUSE_DIR: ${{ steps.rc-arm64-product.outputs.products_dir }}
-        run: bash scripts/ci/nightly-steps/app-build-release.sh
+        run: |
+          if [[ "$STABLE_COMPILE" == true ]]; then
+            python3 -IB .github/scripts/compiled_product.py
+          else
+            bash scripts/ci/nightly-steps/app-build-release.sh
+          fi
+      - name: Retain unsigned compiled product for Stable
+        if: steps.app-release-build.outputs.compiled_product != ''
+        timeout-minutes: 10
+        uses: *a-upload
+        with:
+          name: cmux-compiled-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.app-release-build.outputs.compiled_product }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7  # retention-class: publish
       - name: "Shadow: compare with the golden Release compile"
         id: golden-shadow
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next'
