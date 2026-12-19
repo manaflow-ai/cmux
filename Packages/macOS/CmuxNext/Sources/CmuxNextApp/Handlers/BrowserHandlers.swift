@@ -46,7 +46,7 @@ enum BrowserHandlers {
         })
         // Any focused web view (WebInspectorTarget): disabled with the reason while none is.
         registry.bind("toggleBrowserDeveloperTools", unavailable: { DevToolsHandlers.noTargetReason(context) }, run: { invocation in
-            guard !ChromeBrowserPolicy.developerToolsDisabled(context.services.settings.managedPolicy) else {
+            guard !ChromeBrowserPolicy.developerToolsDisabled(context.services.settings?.managedPolicy ?? [:]) else {
                 throw ActionFailure(message: "Developer tools are disabled by your organization.")
             }
             let target = try DevToolsHandlers.target(invocation, context)
