@@ -383,6 +383,7 @@ jobs:
             cmux-tui/crates/cmux-app-ffi -> target
           # The toolchain and both workspaces' lockfiles: a fixed key restores its first entry forever.
           key: app-ffi-unit-tests-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', 'cmux-tui/crates/cmux-app-ffi/Cargo.lock', '.cargo/config.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main' }}
 
       - name: Test the reducer
         working-directory: cmux-tui
