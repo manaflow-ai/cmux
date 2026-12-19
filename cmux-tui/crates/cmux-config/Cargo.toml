@@ -17,9 +17,15 @@ default = ["full"]
 # (and opt into `watch` only when watching a config file) to skip `plist`,
 # `quick-xml`, `chrono-tz`, `regex`, `url`, `uuid`, `cmux-app-host`, and `notify`.
 watch = ["dep:notify"]
+# Targeted managed-preference key reads (`managed::{read_keys, applied_to}`):
+# reads named keys from macOS CFPreferences / plist or Linux managed.json
+# without loading the embedded schema (`zstd-sys`, `cmux-embed`, `cmux-layout-reducer`),
+# `chrono-tz`, `notify`, `regex`, `url`, `uuid`, or theme crates.
+managed-read = ["dep:plist", "dep:core-foundation", "dep:core-foundation-sys"]
 # Full settings owner, schema, managed layers, app ops, theme files, and store.
 full = [
     "watch",
+    "managed-read",
     "dep:base64",
     "dep:chrono",
     "dep:chrono-tz",
@@ -29,9 +35,6 @@ full = [
     "dep:cmux-layout-reducer",
     "dep:cmux-message-preview",
     "dep:cmux-theme-tokens",
-    "dep:core-foundation",
-    "dep:core-foundation-sys",
-    "dep:plist",
     "dep:regex",
     "dep:serde",
     "dep:sha2",

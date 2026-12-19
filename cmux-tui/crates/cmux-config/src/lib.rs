@@ -62,7 +62,7 @@ pub mod language;
 #[cfg(feature = "full")]
 pub mod link_rules;
 pub mod location;
-#[cfg(feature = "full")]
+#[cfg(feature = "managed-read")]
 pub mod managed;
 #[cfg(feature = "full")]
 pub mod migrations;
@@ -118,8 +118,10 @@ pub use keybindings::owner::{
 pub use location::{
     CONFIG_OVERRIDE, NEXT_DIR, cache_dir, cache_dir_from, config_path, keybindings_path, seed_path,
 };
+#[cfg(feature = "managed-read")]
+pub use managed::{ManagedPreferences, ManagedReader};
 #[cfg(feature = "full")]
-pub use managed::{ManagedPreferences, ManagedReader, ManagedSource, Policy, TeamPolicyLayer};
+pub use managed::{ManagedSource, Policy, TeamPolicyLayer};
 #[cfg(feature = "full")]
 pub use owner::{ApplyResult, ConfigStore};
 #[cfg(feature = "full")]

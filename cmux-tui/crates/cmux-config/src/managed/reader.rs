@@ -126,6 +126,7 @@ pub fn json_from_plist(value: &plist::Value) -> Option<Value> {
 /// The platform reader. Debug builds honor `CMUX_NEXT_MANAGED_PREFS_FILE`
 /// (a plist on macOS, a JSON file elsewhere); release builds never do, so an
 /// environment variable cannot override an administrator's profile.
+#[cfg(feature = "full")]
 pub fn default_reader(env: impl Fn(&str) -> Option<String>) -> Box<dyn ManagedReader> {
     if cfg!(debug_assertions)
         && let Some(path) = env(FILE_OVERRIDE_KEY).filter(|path| !path.is_empty())
@@ -137,7 +138,7 @@ pub fn default_reader(env: impl Fn(&str) -> Option<String>) -> Box<dyn ManagedRe
 }
 
 /// The administrator's values for `keys` only, from the same sources as
-/// [`default_reader`]: for a launch path that reads one or two settings and
+/// `default_reader`: for a launch path that reads one or two settings and
 /// must not load the embedded schema to list every published key.
 pub fn read_keys(keys: &[&str], env: impl Fn(&str) -> Option<String>) -> ManagedPreferences {
     let reader = if cfg!(debug_assertions)
@@ -163,7 +164,7 @@ fn keys_reader(keys: &[&str]) -> Box<dyn ManagedReader> {
 
 #[cfg(not(target_os = "macos"))]
 fn keys_reader(_keys: &[&str]) -> Box<dyn ManagedReader> {
-    platform_reader()
+    Box::new(JsonFileManagedReader { path: PathBuf::from(super::LINUX_MANAGED_FILE) })
 }
 
 fn expand_tilde(path: &str, home: Option<String>) -> PathBuf {
@@ -184,12 +185,12 @@ fn override_reader(path: PathBuf) -> Box<dyn ManagedReader> {
     Box::new(JsonFileManagedReader { path })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(all(feature = "full", target_os = "macos"))]
 fn platform_reader() -> Box<dyn ManagedReader> {
     Box::new(super::CfManagedReader::new(crate::schema::Schema::embedded()))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(feature = "full", not(target_os = "macos")))]
 fn platform_reader() -> Box<dyn ManagedReader> {
     Box::new(JsonFileManagedReader { path: PathBuf::from(super::LINUX_MANAGED_FILE) })
 }
@@ -213,6 +214,31 @@ mod read_keys_tests {
         });
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(values.forced.get("agents.cmuxMcp"), Some(&Value::String("off".into())));
+        assert!(!values.forced.contains_key("appearance.borders"));
+    }
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod read_keys_json_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_asked_keys_come_back_from_json_profile() {
+        let dir = std::env::temp_dir().join(format!("cmux-read-keys-json-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("managed.json");
+        std::fs::write(
+            &path,
+            r#"{"DisableTelemetry": true, "app.sendAnonymousTelemetry": false, "appearance.borders": true}"#,
+        )
+        .unwrap();
+        let shown = path.display().to_string();
+        let values = read_keys(&["DisableTelemetry", "app.sendAnonymousTelemetry"], |name| {
+            (name == FILE_OVERRIDE_KEY).then(|| shown.clone())
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(values.forced.get("DisableTelemetry"), Some(&Value::Bool(true)));
+        assert_eq!(values.forced.get("app.sendAnonymousTelemetry"), Some(&Value::Bool(false)));
         assert!(!values.forced.contains_key("appearance.borders"));
     }
 }

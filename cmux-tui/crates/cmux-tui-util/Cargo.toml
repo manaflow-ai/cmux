@@ -16,8 +16,9 @@ default = ["rusqlite", "user-settings"]
 # need `retry`, `backoff`, `published`, or `user_settings` disable this to avoid
 # compiling bundled SQLite3 (`libsqlite3-sys`).
 rusqlite = ["dep:rusqlite"]
-# Settings-file reads (`user_settings`), which pull `cmux-config` (`plist`,
-# `quick-xml`, `notify`, `chrono-tz`, `regex`) and `cmux-tui-platform`.
+# Settings-file reads (`user_settings`), which pull `cmux-config` (`managed-read`
+# only: skips `zstd-sys`, `chrono-tz`, `notify`, `regex`, and the schema/theme
+# crates) and `cmux-tui-platform`.
 user-settings = ["dep:cmux-config", "dep:cmux-json", "dep:cmux-tui-platform"]
 # Test seams (the scoped new-workspace placement, published-value holds and poison), for dev-dependencies only.
 test-support = []
@@ -26,7 +27,7 @@ tokio = ["dep:tokio"]
 
 [dependencies]
 arc-swap.workspace = true
-cmux-config = { workspace = true, optional = true }
+cmux-config = { path = "../cmux-config", default-features = false, features = ["managed-read"], optional = true }
 # strip_jsonc, shared with the phone host (cmux-next-ios cmux-mobile-host).
 cmux-json = { workspace = true, optional = true }
 cmux-tui-platform = { workspace = true, optional = true }

@@ -8,27 +8,41 @@
 
 #[cfg(target_os = "macos")]
 mod cf;
+#[cfg(feature = "full")]
 pub mod chrome;
+#[cfg(feature = "full")]
 pub mod features;
+#[cfg(feature = "full")]
 pub mod manifest;
+#[cfg(feature = "full")]
 mod policy;
 mod reader;
+#[cfg(feature = "full")]
 pub mod status;
+#[cfg(feature = "full")]
 mod team;
 
 use std::collections::BTreeMap;
 
+#[cfg(feature = "full")]
 use base64::Engine as _;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "full")]
+use serde_json::json;
+#[cfg(feature = "full")]
 use sha2::{Digest, Sha256};
 
 #[cfg(target_os = "macos")]
 pub use cf::CfManagedReader;
+#[cfg(feature = "full")]
 pub use policy::{POLICY_KEYS, Policy, PolicyKey, PolicyType, SECRET_POLICY_KEYS};
+#[cfg(feature = "full")]
+pub use reader::default_reader;
 pub use reader::{
     FixedManagedReader, JsonFileManagedReader, ManagedReader, PlistFileManagedReader,
-    default_reader, json_from_plist, read_keys,
+    json_from_plist, read_keys,
 };
+#[cfg(feature = "full")]
 pub use team::{TeamPolicyLayer, feature_value as team_feature_value};
 
 /// The managed preference domain every channel reads.
@@ -51,6 +65,7 @@ pub(crate) fn allows_non_personal_value(key: &str, value: &Value) -> bool {
 
 /// Administrators may disable personal credential sharing. Only the person's file can opt in.
 /// Also recognize the object form accepted by the generic Rust merge.
+#[cfg(feature = "full")]
 pub(crate) fn limit_github_login_policy(
     mut layer: BTreeMap<String, Value>,
 ) -> BTreeMap<String, Value> {
@@ -91,12 +106,14 @@ pub fn applied_to(key: &str, file: Option<Value>) -> Option<Value> {
 
 /// Who manages a settings key: the device's MDM profile, or the policy of
 /// the device's managing team (named).
+#[cfg(feature = "full")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ManagedSource {
     Device,
     Team(String),
 }
 
+#[cfg(feature = "full")]
 impl ManagedSource {
     /// `mdm` or `team` (the status report's names).
     pub fn wire_name(&self) -> &'static str {
@@ -156,12 +173,14 @@ pub fn is_setting_key(key: &str) -> bool {
 
 /// What `team.device.enroll` takes for the MDM `EnrollmentToken`:
 /// base64url(SHA-256(token)) without padding.
+#[cfg(feature = "full")]
 pub fn enrollment_token_hash(token: &str) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(token.as_bytes()))
 }
 
 /// Every key the published schema lists: the settings catalog plus the
 /// policy keys (the only keys the macOS reader honors).
+#[cfg(feature = "full")]
 pub fn published_keys(schema: &crate::schema::Schema) -> Vec<String> {
     schema
         .rows
