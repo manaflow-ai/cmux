@@ -124,6 +124,7 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
 
     public struct Offered: Codable, Sendable, Equatable {
         var compactors: [Compactor] = []
+        var canResetCompactor = false
         public var models: [Model] = []
         public var efforts: [String] = []
         /// What the default resolves to (#20531), {id, name}; nil when the
@@ -142,7 +143,7 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
         }
 
         enum CodingKeys: String, CodingKey {
-            case models, efforts, skills, compactors
+            case models, efforts, skills, compactors, canResetCompactor
             case defaultModel = "default_model"
         }
 
@@ -151,6 +152,7 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
             models = try c.decodeIfPresent([Model].self, forKey: .models) ?? []
             // This client does not ship the Particle release gate.
             let rows = (try? c.decode([Compactor].self, forKey: .compactors)) ?? []
+            canResetCompactor = try c.decodeIfPresent(Bool.self, forKey: .canResetCompactor) ?? false
             compactors = rows.filter { $0.particle != true }
             efforts = try c.decodeIfPresent([String].self, forKey: .efforts) ?? []
             defaultModel = try? c.decodeIfPresent(Model.self, forKey: .defaultModel)

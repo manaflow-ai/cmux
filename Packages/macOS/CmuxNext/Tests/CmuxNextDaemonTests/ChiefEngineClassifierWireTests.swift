@@ -25,6 +25,17 @@ struct ChiefEngineClassifierWireTests {
         #expect(report.choice.classifierHarness == nil)
     }
 
+    @Test func savedSummaryRouteCanBeClearedWhenItsProviderDisappears() throws {
+        let older = try Self.report(#"{"engine":{"harness":"claude"}}"#)
+        #expect(!older.offered.canResetCompactor)
+        let unavailable = try Self.report("""
+        {"engine":{"harness":"claude"},"choice":{"compactor_harness":"pi"},
+         "offered":{"compactors":[],"canResetCompactor":true}}
+        """)
+        #expect(unavailable.offered.compactors.isEmpty)
+        #expect(unavailable.offered.canResetCompactor)
+    }
+
     @Test func summariesHaveTheirOwnRouteAndOnlyWriteTheirOwnFields() throws {
         let report = try Self.report("""
         {"engine":{"harness":"codex","model":"chat"},"choice":{"compactor_harness":"pi","compactor_model":"morph-ultra/morph-kimik31"},

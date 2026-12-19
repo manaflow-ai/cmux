@@ -28,6 +28,7 @@ public nonisolated struct HomeChiefSnapshot: Sendable {
     var compactorHarness: String?
     var compactorModel: String?
     var compactors: [ChiefEngineReport.Compactor] = []
+    var canResetCompactor = false
     /// engine.json's reaction classifier fields (a416): this Chief's own values, nil: the person's
     /// (cmux.json `chief.reactionClassifier.*`, `chief.reactionsCanWake`). `reactionsCanWake` is
     /// "true" or "false".
@@ -60,6 +61,7 @@ public nonisolated struct HomeChiefSnapshot: Sendable {
         result.compactorHarness = report.choice.compactorHarness
         result.compactorModel = report.choice.compactorModel
         result.compactors = report.offered.compactors
+        result.canResetCompactor = report.offered.canResetCompactor
         return result
     }
 }

@@ -73,6 +73,12 @@ impl Brain {
             );
         };
         let mut choice = crate::engine::load(&file);
+        let prepared = self.compactor_options.as_deref().unwrap_or_default();
+        let direct = crate::compactor::configured_models(
+            &*self.agents,
+            &crate::compactor::compactor_work(&self.file.mux_home()),
+            prepared,
+        );
         let mut probe = Vec::new();
         if let EngineRequest::Set {
             harness,
@@ -170,6 +176,7 @@ impl Brain {
             // (ACPMUX_PROBE_HARNESSES): a new turn harness is probed now.
             probe.extend(set(&harness));
             let summary = set(&compactor_harness);
+            let editing_summary = compactor_harness.is_some() || compactor_model.is_some();
             apply(&mut choice.harness, harness);
             apply(&mut choice.model, model);
             apply(&mut choice.effort, effort);
@@ -177,11 +184,33 @@ impl Brain {
             apply(&mut choice.compactor_speed, compactor_speed);
             apply(&mut choice.compactor_harness, compactor_harness);
             apply(&mut choice.compactor_model, compactor_model);
+            // A stale menu or an old client must not persist a route that
+            // cannot be used. Unrelated edits and clearing it still work.
+            if editing_summary
+                && let Some(model) = choice
+                    .compactor_model
+                    .as_deref()
+                    .and_then(|m| m.strip_prefix("direct:"))
+                && !choice
+                    .compactor_harness
+                    .as_ref()
+                    .and_then(|h| direct.get(h))
+                    .is_some_and(|rows| rows.iter().any(|(id, _)| *id == model))
+            {
+                return error(
+                    "unavailable_compactor",
+                    "This summary model is unavailable on the Chief host. Choose a listed model or reset to default.",
+                );
+            }
             if let Err(e) = apply_reactions(&mut choice, *reactions) {
                 return e;
             }
+            let previous = self.summary_route.as_ref().map(|pick| pick());
             if let Err(e) = crate::engine::save(&file, &choice) {
                 return error("write_failed", format!("{}: {e}", file.display()));
+            }
+            if previous != self.summary_route.as_ref().map(|pick| pick()) {
+                self.chat.compactor_changed();
             }
             (self.log)(&format!(
                 "engine set: {}",
@@ -191,17 +220,22 @@ impl Brain {
             // list yet. Never start a coding agent for a direct API pick.
             if let Some(h) = summary
                 && choice.compactor_model.is_none()
-                && self.compactor_options.contains(&h)
+                && prepared.contains(&h)
                 && !h.contains('/')
                 && !probe.contains(&h)
             {
                 probe.push(h);
             }
         }
-        self.engine_answer(&choice, &probe)
+        self.engine_answer(&choice, &probe, &direct)
     }
 
-    fn engine_answer(&self, choice: &EngineChoice, probe: &[String]) -> Value {
+    fn engine_answer(
+        &self,
+        choice: &EngineChoice,
+        probe: &[String],
+        direct: &crate::compactor::DirectModels,
+    ) -> Value {
         // The reaction classifier this Chief runs now (its engine.json over
         // the user's cmux.json, reaction_wake.rs).
         let reactions = self.reaction_config_for(choice);
@@ -266,11 +300,14 @@ impl Brain {
             .unwrap_or(&engine.harness);
         let compactors = super::harness_offer::offered_compactors(
             &harnesses,
-            &self.compactor_options,
+            self.compactor_options.as_deref().unwrap_or_default(),
+            direct,
             summary,
             catalog.models(summary),
             catalog.bundled_only(summary),
         );
+        let can_reset = self.compactor_options.is_some()
+            && (choice.compactor_harness.is_some() || choice.compactor_model.is_some());
         // What `/` lists in a Chief composer (slash_skills.rs): a phone or a
         // Mac whose Chief host runs elsewhere cannot read these folders.
         let skills = offered_skills(&crate::slash_skills::catalog(
@@ -308,7 +345,7 @@ impl Brain {
             "choice": choice,
             "last_turn": recent.first().cloned().unwrap_or(Value::Null),
             "recent": recent,
-            "offered": {"models": models, "efforts": EFFORTS, "speeds": speeds, "harnesses": harnesses, "compactors": compactors, "skills": skills},
+            "offered": {"models": models, "efforts": EFFORTS, "speeds": speeds, "harnesses": harnesses, "compactors": compactors, "canResetCompactor": can_reset, "skills": skills},
             // The open-source brains (brain_home.rs): `{family: {state, reason?, harness?,
             // base_url?, fallback?}}`, so a picker shows which one runs and why one does not.
             "brains": self.settings.brains.root.as_deref().map(crate::brain_home::load_states).unwrap_or_default(),

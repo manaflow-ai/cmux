@@ -21,18 +21,41 @@ pub(super) struct Provider {
 }
 
 impl Provider {
-    /// Menu discovery is local and returns no account details. Every actual
-    /// request still checks the effective acpmux profile and provider afresh.
-    pub(super) fn configured(harness: &str, model: &str) -> bool {
+    /// Both the picker and the worker require the actual launcher to use
+    /// this global profile. An explicit API pick bypasses extensions only.
+    pub(super) fn admitted(
+        port: &dyn crate::acpmux::AgentPort,
+        work: &Path,
+        harness: &str,
+        direct: bool,
+    ) -> Result<Option<PathBuf>, super::ModelError> {
         match harness {
-            "opencode" => {
-                directories().is_some_and(|(_, dir, _)| Self::read(&dir, model).is_some())
-            }
-            "pi" if std::env::var_os("PI_CODING_AGENT_DIR").is_none() => std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|home| home.is_absolute())
-                .is_some_and(|home| pi::read(&home.join(".pi/agent"), model).is_some()),
-            _ => false,
+            "pi" => return pi::admitted(port, work, direct),
+            "opencode" => {}
+            _ => return Ok(None),
+        }
+        let Some((home, dir, data)) = directories() else {
+            return Ok(None);
+        };
+        if !dir.join("opencode.json").is_file()
+            || !global_only(work, &home, &data).unwrap_or(false)
+            || (!direct && !plain_plugins(&dir, &home, work).unwrap_or(false))
+            || !port
+                .allows_opencode_compaction(&home, &dir, &data)
+                .map_err(|_| {
+                    super::ModelError::new("OpenCode compactor network error contacting acpmux")
+                })?
+        {
+            return Ok(None);
+        }
+        Ok(Some(dir))
+    }
+
+    pub(super) fn from_profile(harness: &str, dir: &Path, model: &str) -> Option<Self> {
+        match harness {
+            "pi" => pi::read(dir, model),
+            "opencode" => Self::read(dir, model),
+            _ => None,
         }
     }
 
@@ -40,28 +63,13 @@ impl Provider {
         owner: &super::AcpmuxCompactor,
         model: &str,
     ) -> Result<Option<Self>, super::ModelError> {
-        if owner.spec.harness == "pi" {
-            return pi::load(owner, model);
-        }
-        let Some((home, dir, data)) = directories() else {
-            return Ok(None);
-        };
-        if owner.model().as_deref() != Some(model)
-            || !owner
-                .port
-                .allows_opencode_compaction(&home, &dir, &data)
-                .map_err(|_| {
-                    super::ModelError::new("OpenCode compactor network error contacting acpmux")
-                })?
-            || !global_only(&owner.spec.work, &home, &data).unwrap_or(false)
-        {
+        if owner.model().as_deref() != Some(model) {
             return Ok(None);
         }
+        let harness = &owner.spec.harness;
         let direct = model.strip_prefix("direct:");
-        if direct.is_none() && !plain_plugins(&dir, &home, &owner.spec.work).unwrap_or(false) {
-            return Ok(None);
-        }
-        Ok(Self::read(&dir, direct.unwrap_or(model)))
+        let dir = Self::admitted(&*owner.port, &owner.spec.work, harness, direct.is_some())?;
+        Ok(dir.and_then(|dir| Self::from_profile(harness, &dir, direct.unwrap_or(model))))
     }
 
     fn read(dir: &Path, model: &str) -> Option<Self> {

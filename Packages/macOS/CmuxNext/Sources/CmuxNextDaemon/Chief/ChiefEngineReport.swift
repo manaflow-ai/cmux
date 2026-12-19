@@ -170,6 +170,7 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
         public var efforts: [String] = []
         public var speeds: [String] = []
         public var compactors: [Compactor] = []
+        public var canResetCompactor = false
 
         public init(models: [Model] = [], efforts: [String] = [], speeds: [String] = []) {
             self.models = models
@@ -177,13 +178,14 @@ public struct ChiefEngineReport: Decodable, Sendable, Equatable {
             self.speeds = speeds
         }
 
-        enum CodingKeys: String, CodingKey { case models, efforts, speeds, compactors }
+        enum CodingKeys: String, CodingKey { case models, efforts, speeds, compactors, canResetCompactor }
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             models = try c.decodeIfPresent([Model].self, forKey: .models) ?? []
             efforts = try c.decodeIfPresent([String].self, forKey: .efforts) ?? []
             speeds = try c.decodeIfPresent([String].self, forKey: .speeds) ?? []
+            canResetCompactor = try c.decodeIfPresent(Bool.self, forKey: .canResetCompactor) ?? false
             compactors = try c.decodeIfPresent([Compactor].self, forKey: .compactors) ?? []
         }
     }

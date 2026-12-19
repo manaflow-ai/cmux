@@ -162,6 +162,14 @@ fn row(
     // reason, a Claude adapter that is not acpmux's, a route with no profile.
     let plan = crate::harness_gate::plan(answer, id);
     let chief_family = plan.family;
+    // The stock pi-acp adapter has no permission mode that can enforce
+    // deny-all. A custom Pi launcher may have one. Keep the turn picker
+    // independent of what can safely run a background memory session.
+    let summary_api_only = plan.admitted.as_ref().is_ok_and(|agent| {
+        std::path::Path::new(&agent.argv0)
+            .file_name()
+            .is_some_and(|file| file == "pi-acp")
+    });
     // A set checks the harness against the families this brain read at its
     // start, so a harness acpmux gained since would be refused with
     // `unknown_harness`. Say that here instead of offering a row the picker
@@ -232,6 +240,9 @@ fn row(
     if let Some(reason) = reason {
         row["unavailableReason"] = json!(reason);
     }
+    if summary_api_only {
+        row["summaryApiOnly"] = json!(true);
+    }
     for key in ["pickable", "pickerHidden", "particle"] {
         if let Some(flag) = profile[key].as_bool() {
             row[key] = json!(flag);
@@ -265,6 +276,7 @@ fn family_name(family: Family) -> &'static str {
 pub(super) fn offered_compactors(
     harnesses: &[Value],
     prepared: &[String],
+    direct: &crate::compactor::DirectModels,
     current: &str,
     models: &[Value],
     bundled_only: bool,
@@ -304,9 +316,12 @@ pub(super) fn offered_compactors(
                 });
         let start = rows.len();
         let label = h["displayName"].as_str().unwrap_or(id);
-        rows.push(json!({"harness":id, "name":label}));
+        let agent = h["summaryApiOnly"] != true;
+        if agent {
+            rows.push(json!({"harness":id, "name":label}));
+        }
         let mut seen = BTreeSet::new();
-        for (model, title) in crate::compactor::configured_models(id) {
+        for (model, title) in direct.get(id).into_iter().flatten() {
             // This opt-in names the static provider file. An ordinary Pi
             // or OpenCode model still honors dynamic extensions and plugins.
             let source = if id == "pi" {
@@ -316,7 +331,7 @@ pub(super) fn offered_compactors(
             };
             rows.push(json!({"harness":id,"model":format!("direct:{model}"),"name":format!("{title} · Morph Ultra API · {source}")}));
         }
-        if id == current {
+        if agent && id == current {
             // After an explicit harness pick, acpmux starts a background
             // probe. Its first report can still lack a list. Static direct
             // profiles above do not make that agent's catalog ready.
@@ -370,6 +385,7 @@ mod compactor_tests {
             offered_compactors(
                 &[json!({"id":"codex"}), json!({"id":"gemini"})],
                 &["codex".into(), "gemini".into()],
+                &Default::default(),
                 "codex",
                 models,
                 false,
@@ -390,6 +406,7 @@ mod compactor_tests {
         let rows = offered_compactors(
             &[json!({"id":"codex","chiefFamily":"codex"})],
             &["codex".into()],
+            &Default::default(),
             "codex",
             &[
                 json!({"id":"denied","unavailable":true}),
@@ -404,6 +421,33 @@ mod compactor_tests {
     }
 
     #[test]
+    fn stock_pi_has_only_explicit_api_choices_in_the_summary_picker() {
+        let answer = json!({"harnesses": {
+            "pi":{"family":"pi", "kind":"acp", "argv":["/user/bin/pi-acp"]}
+        }});
+        let available = offered_harnesses(&answer, &BTreeMap::new(), |_| Family::Other);
+        assert_eq!(available.len(), 1);
+        let rows = |direct| {
+            offered_compactors(
+                &available,
+                &["pi".into()],
+                &direct,
+                "pi",
+                &[json!({"id":"vendor/model"})],
+                false,
+            )
+        };
+        assert!(rows(Default::default()).is_empty());
+        let picked = rows(BTreeMap::from([(
+            "pi".into(),
+            vec![("morph-ultra/morph-dsv41flash", "Flash")],
+        )]));
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0]["model"], "direct:morph-ultra/morph-dsv41flash");
+        assert!(picked[0].get("catalogPending").is_none());
+    }
+
+    #[test]
     fn summary_rows_preserve_remote_visibility_and_only_offer_usable_models() {
         let answer = json!({"harnesses": {
             "pi":{"family":"pi"}, "work":{"pickerHidden":true}, "cmux":{"particle":true},
@@ -414,6 +458,7 @@ mod compactor_tests {
         let rows = offered_compactors(
             &available,
             &prepared,
+            &Default::default(),
             "pi",
             &[
                 json!({"id":"anthropic/claude-haiku-4-5"}),

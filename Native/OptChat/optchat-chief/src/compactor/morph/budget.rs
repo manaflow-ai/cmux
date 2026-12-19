@@ -141,14 +141,17 @@ impl Budget {
         let q = usize::from(imported);
         let ticket = st.queue.join(q);
         loop {
-            let wait = if st.queue.turn(q, ticket) {
-                st.wait(Instant::now(), self.limit, self.width, ask)
+            let now = Instant::now();
+            let turn = st.queue.turn(q, ticket);
+            let wait = if turn {
+                st.wait(now, self.limit, self.width, ask)
             } else {
                 MINUTE
             };
-            // Long pauses must release the host's worker and cache-prefix
-            // lock. Drain in ticket order so no abandoned ticket blocks recovery.
-            if wait > optchat_host::MAX_RETRY_WAIT {
+            // The host can interrupt a provider cooldown when the user
+            // switches models. Don't pin the cache prefix here until then.
+            // Drain in ticket order so no abandoned ticket blocks recovery.
+            if turn && st.resume.is_some_and(|until| until > now) {
                 st.queue.took(q);
                 self.changed.notify_all();
                 return Err(wait);
@@ -277,6 +280,21 @@ mod tests {
         st.complete(reset, ask, Some(ask), None, true);
         st.reserve(ask);
         assert_eq!(st.wait(reset, LIMIT, 4, ask), Duration::ZERO);
+    }
+
+    #[test]
+    fn even_a_short_retry_after_returns_to_the_interruptible_host() {
+        let budget = Budgets::default().for_model("morph-dsv41flash", 1).unwrap();
+        let mut permit = budget.acquire(100, false).unwrap();
+        let pause = Duration::from_secs(3);
+        permit.throttle(pause);
+        drop(permit);
+        for imported in [true, false] {
+            let wait = budget.acquire(100, imported).err().expect("cooldown");
+            assert!(!wait.is_zero() && wait <= pause);
+        }
+        budget.window.lock().unwrap().resume = Some(Instant::now());
+        assert!(budget.acquire(100, false).is_ok());
     }
 
     #[test]

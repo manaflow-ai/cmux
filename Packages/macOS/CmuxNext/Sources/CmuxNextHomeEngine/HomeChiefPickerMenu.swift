@@ -38,7 +38,7 @@ enum HomeChiefPickerMenu {
         compactor.removeAllItems()
         let particleOpen = DesignSettings.shared.releaseGate("particleInferenceRelease")
         let options = snapshot.compactors.filter { particleOpen || $0.particle != true }
-        let enabled = source.choosesHarness && source.supportsCompactor && !options.isEmpty
+        let enabled = source.choosesHarness && source.supportsCompactor && (!options.isEmpty || snapshot.canResetCompactor)
         compactor.superview?.isHidden = !enabled
         guard enabled else { return }
 

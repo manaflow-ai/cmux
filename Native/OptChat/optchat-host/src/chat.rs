@@ -236,6 +236,10 @@ impl OptChat {
                 stuck: Default::default(),
                 turn_active: false,
                 recovered: false,
+                generation: 0,
+                started: false,
+                verified: false,
+                observer: None,
                 tries: BTreeMap::new(),
                 closed: false,
                 fatal: None,
@@ -801,6 +805,48 @@ impl OptChat {
             drive(&self.shared, &mut st);
         }
         self.shared.unlock(st);
+    }
+
+    /// Call only after a committed change of the effective summary route.
+    /// Outstanding requests finish once. The old account's errors and
+    /// backoff must not make the replacement wait or look broken.
+    pub fn compactor_changed(&self) {
+        let mut st = self.shared.lock();
+        st.generation = st.generation.wrapping_add(1);
+        st.verified = false;
+        st.recovered = false;
+        st.tries.clear();
+        st.failing.clear();
+        st.stuck.clear();
+        self.shared.changed.notify_all();
+        drop(st);
+        crate::rate::wake_background();
+    }
+
+    /// A real summary already exercises the account. A startup probe of
+    /// the initial route cannot speak for a subsequent selection.
+    pub fn needs_compactor_probe(&self) -> bool {
+        let st = self.shared.lock();
+        st.writable() && st.generation == 0 && !st.started
+    }
+
+    /// At least one committed model summary from the current route and
+    /// no outstanding model failures. Stand-ins do not prove recovery.
+    pub fn summaries_verified(&self) -> bool {
+        let st = self.shared.lock();
+        st.writable() && st.verified && st.failing.is_empty()
+    }
+
+    /// Wake the host on a health transition, including while the chat
+    /// is idle. The observer reads a fresh snapshot outside the chat lock.
+    pub fn observe_summaries(&self, observer: Arc<dyn Fn() + Send + Sync>) {
+        let mut st = self.shared.lock();
+        let notify = st.verified || !st.stuck.is_empty();
+        st.observer = Some(observer.clone());
+        drop(st);
+        if notify {
+            observer();
+        }
     }
 
     pub fn status(&self) -> Status {

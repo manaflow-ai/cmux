@@ -173,6 +173,11 @@ pub enum Input {
     /// The compactor's start-up probe: Err with the text the user must
     /// hear (the compactor cannot build a node), Ok when it built one.
     CompactorStatus(Result<(), String>),
+    /// A startup check whose route may already have been superseded.
+    StartupProbe(Result<(), String>),
+    /// Read current state on the brain thread. Delayed notifications
+    /// cannot restore a superseded profile's notice.
+    SummaryProgress,
     /// The turn loop's view of stuck lines (`stuck_notice`): Some with the
     /// notice for a line that cannot be built as things stand; None when no
     /// such line is left, which retracts only a notice this posted, never
@@ -1146,7 +1151,8 @@ pub struct Brain {
     compactor_harness: Option<CompactorHarness>,
     auxiliary_harness: Option<CompactorHarness>,
     /// Harnesses the host prepared for selectable, deny-all memory sessions.
-    compactor_options: Vec<String>,
+    compactor_options: Option<Vec<String>>,
+    summary_route: Option<crate::compactor_follow::Pick>,
     /// The compactor fault shown now came from a stuck line
     /// (`compactor_stuck`).
     stuck_fault: bool,
@@ -1458,7 +1464,8 @@ impl Brain {
             compactor_messages: false,
             compactor_harness: None,
             auxiliary_harness: None,
-            compactor_options: Vec::new(),
+            compactor_options: None,
+            summary_route: None,
             stuck_fault: false,
             probe_fault: false,
             turn_clock: None,
@@ -1591,8 +1598,15 @@ impl Brain {
         self
     }
 
-    pub fn with_compactor_options(mut self, options: Vec<String>) -> Brain {
-        self.compactor_options = options;
+    pub fn with_summary_route(mut self, pick: Option<crate::compactor_follow::Pick>) -> Brain {
+        self.summary_route = pick;
+        self
+    }
+
+    /// None denotes an externally pinned route. Some(empty) still allows
+    /// clearing a saved route when no eligible harness remains.
+    pub fn with_compactor_options(mut self, options: impl Into<Option<Vec<String>>>) -> Brain {
+        self.compactor_options = options.into();
         self
     }
 
@@ -1984,6 +1998,26 @@ impl Brain {
             Input::TurnEnded { key, outcome } => self.turn_ended(&key, *outcome),
             Input::Notice { key, text } => self.notice(key, text),
             Input::CompactorStatus(status) => self.compactor_status(status),
+            Input::StartupProbe(status) => {
+                if self.chat.needs_compactor_probe() {
+                    self.compactor_status(status);
+                }
+            }
+            Input::SummaryProgress => {
+                let snapshot = self.chat.status();
+                let notice = turns::stuck_notice_for(
+                    &snapshot,
+                    self.turn_harness(),
+                    self.compactor_harness().as_deref(),
+                );
+                if notice.is_some() {
+                    self.compactor_stuck(notice);
+                } else if self.chat.summaries_verified() {
+                    self.compactor_status(Ok(()));
+                } else if !snapshot.stuck.is_empty() || snapshot.recovered {
+                    self.compactor_stuck(None);
+                }
+            }
             Input::CompactorStuck(notice) => self.compactor_stuck(notice),
             Input::SpawnRegister {
                 tasks,

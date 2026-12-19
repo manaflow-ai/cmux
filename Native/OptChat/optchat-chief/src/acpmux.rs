@@ -1817,7 +1817,11 @@ impl AgentPort for Acpmux {
 
     fn allows_pi_compaction(&self, home: &Path) -> Result<bool, String> {
         self.client()?
-            .request("_acpmux/harnesses", json!({"piCompaction": {"home": home}}))
+            .request_within(
+                "_acpmux/harnesses",
+                json!({"piCompaction": {"home": home}}),
+                Duration::from_millis(500),
+            )
             .map(|reply| reply["piCompaction"] == true)
             .map_err(|e| format!("harnesses: {e}"))
     }
@@ -1829,9 +1833,10 @@ impl AgentPort for Acpmux {
         data: &Path,
     ) -> Result<bool, String> {
         self.client()?
-            .request(
+            .request_within(
                 "_acpmux/harnesses",
                 json!({"opencodeCompaction": {"home": home, "config": config, "data": data}}),
+                Duration::from_millis(500),
             )
             .map(|reply| reply["opencodeCompaction"] == true)
             .map_err(|e| format!("harnesses: {e}"))

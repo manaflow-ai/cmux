@@ -9,6 +9,33 @@ use optchat_chief::paths::Paths;
 use serde_json::json;
 
 #[test]
+fn a_harness_that_cannot_enforce_tool_denial_is_a_setup_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let agents = common::FakeAgents::new(default_script());
+    {
+        let mut inner = agents.inner.lock().unwrap();
+        inner.catalog = Some(json!({"harnesses":{
+            "pi":{"family":"pi","kind":"acp","argv":["/bin/pi-acp"]}
+        }}));
+        inner.session_errors.insert("pi".into(),
+            "session/new: Harness pi cannot ask before tools, so a chat on it runs only under permission policy approve-all, and this one's is deny-all".into());
+    }
+    let spec = optchat_chief::compactor::compactor_spec(
+        &Paths::new(home),
+        home,
+        "pi",
+        Family::Other,
+        None,
+    );
+    let pi = AcpmuxCompactor::new(agents, spec, slots()).shared();
+    let error = optchat_host::probe(pi.as_ref(), "SYS").unwrap_err();
+    assert!(error.setup, "{error:?}");
+    assert!(error.message.contains("summary model"), "{error:?}");
+    assert!(!error.message.contains("approve-all"));
+}
+
+#[test]
 fn a_morph_probe_does_not_open_a_pi_or_opencode_session() {
     run_probe(false);
 }

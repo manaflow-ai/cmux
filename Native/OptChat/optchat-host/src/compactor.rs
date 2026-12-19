@@ -34,6 +34,12 @@ pub struct State {
     pub turn_active: bool,
     /// Every stuck node built since the last one got stuck.
     pub recovered: bool,
+    /// The selected route changed. Replies already paid for may still
+    /// supply text, but cannot establish the health of a different route.
+    pub generation: u64,
+    pub started: bool,
+    pub verified: bool,
+    pub observer: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Failed tries of each node since its last success.
     pub tries: BTreeMap<NodeId, u32>,
     pub closed: bool,
@@ -298,9 +304,11 @@ fn start(shared: &Arc<Shared>, st: &mut State, node: NodeId) {
         }
     };
     let sh = shared.clone();
+    let generation = st.generation;
+    st.started = true;
     let spawned = thread::Builder::new()
         .name(format!("optchat-compact-{}", node.name()))
-        .spawn(move || job(sh, request));
+        .spawn(move || job(sh, request, generation));
     if let Err(e) = spawned {
         // No thread, no call: free the slot so a later pump starts it again.
         st.memory.fail(node);
@@ -314,7 +322,7 @@ fn start(shared: &Arc<Shared>, st: &mut State, node: NodeId) {
 /// One node: the model conversation without the lock, then store and complete
 /// under it; or, on failure, the fixed retry wait with the node still busy
 /// (as the spec's pump does), then release it and pump again.
-fn job(shared: Arc<Shared>, request: CompactRequest) {
+fn job(shared: Arc<Shared>, request: CompactRequest, generation: u64) {
     let node = request.node;
     let key = marked_key(&request);
     let gated = |model: &'_ Arc<dyn CompactModel>| {
@@ -336,7 +344,7 @@ fn job(shared: Arc<Shared>, request: CompactRequest) {
         if let Some(error) = built.oversized {
             (shared.reporter)(&Report::NodeOversized { node, error });
         }
-        built.text
+        (built.text, !built.stand_in && !built.by_fallback)
     });
     // Never retain a large prompt through a provider cooldown.
     drop(request);
@@ -345,7 +353,7 @@ fn job(shared: Arc<Shared>, request: CompactRequest) {
         return;
     }
     let error = match result {
-        Ok(text) => {
+        Ok((text, by_route)) => {
             // The node and its completion: the row commits before the core
             // counts it built, so a crash leaves it either stored or to build.
             if let Err(e) = st.store.append_nodes(&[(node, &text)]) {
@@ -353,7 +361,7 @@ fn job(shared: Arc<Shared>, request: CompactRequest) {
                 shared.changed.notify_all();
                 return shared.unlock(st);
             }
-            st.failing.remove(&node);
+            let repaired = st.failing.remove(&node).is_some();
             st.tries.remove(&node);
             if st.stuck.remove(&node) && st.stuck.is_empty() {
                 st.recovered = true;
@@ -364,6 +372,19 @@ fn job(shared: Arc<Shared>, request: CompactRequest) {
                     s.set_fatal(format!("completing node {}: {e}", node.name()));
                 }
             }
+            let verified = by_route && generation == st.generation && st.writable();
+            let changed = repaired || (verified && !st.verified);
+            st.verified |= verified;
+            let observer = changed.then(|| st.observer.clone()).flatten();
+            drive(&shared, &mut st);
+            shared.unlock(st);
+            if let Some(notify) = observer {
+                notify();
+            }
+            return;
+        }
+        Err(_) if st.generation != generation => {
+            st.memory.fail(node);
             drive(&shared, &mut st);
             return shared.unlock(st);
         }
@@ -409,13 +430,14 @@ fn job(shared: Arc<Shared>, request: CompactRequest) {
     // waits for it; the stuck notice says why (chief 2026-10-10: a user turn
     // never waits more than 10 s on compaction).
     let stuck = error.setup || permanent || exhausted || tries >= crate::COMPACT_TRIES;
-    if exhausted && st.stuck.insert(node) {
+    let newly_stuck = stuck && st.stuck.insert(node);
+    if exhausted && newly_stuck {
         st.recovered = false;
         st.reports.push(Report::NodeWaiting {
             node,
             wait: capacity.unwrap_or_default(),
         });
-    } else if stuck && st.stuck.insert(node) {
+    } else if newly_stuck {
         st.recovered = false;
         let class = match &class {
             _ if error.setup => format!(
@@ -440,29 +462,46 @@ fn job(shared: Arc<Shared>, request: CompactRequest) {
         st.memory.park(node);
         drive(&shared, &mut st);
     }
+    let observer = newly_stuck.then(|| st.observer.clone()).flatten();
     shared.changed.notify_all();
     shared.unlock(st);
-    if stuck {
+    if let Some(notify) = observer {
+        notify();
+    }
+    let wait = if stuck {
         // An exhausted route is tried again when its wait ends, at most
         // STUCK_RETRY from now.
-        let wait = match capacity {
+        match capacity {
             Some(w) if exhausted => w.min(crate::STUCK_RETRY),
             _ => crate::STUCK_RETRY,
-        };
-        shared.clock.sleep(wait);
+        }
     } else {
         let backoff = shared.retry.saturating_mul(1 << (tries - 1).min(16));
-        let wait = error
+        error
             .retry_after
             .or_else(|| crate::model::retry_after_in(&error.message))
             .unwrap_or(backoff)
-            .min(crate::MAX_RETRY_WAIT);
+            .min(crate::MAX_RETRY_WAIT)
+    };
+    if shared.clock.uses_wall_time() {
+        // Hold the slot until the deadline, shutdown or a different route.
+        // Recheck under the lock so a switch before this wait is never lost.
+        let (st, _) = shared
+            .changed
+            .wait_timeout_while(shared.lock(), wait, |state| {
+                state.writable() && state.generation == generation
+            })
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        drop(st);
+    } else {
         shared.clock.sleep(wait);
-        // A rate limit or an overload: a turn waiting on the same account
-        // goes first.
-        if capacity.is_some() {
-            crate::rate::background_wait(crate::MAX_RETRY_WAIT);
-        }
+    }
+    if !stuck && capacity.is_some() {
+        // A foreground turn waiting on the same account goes first.
+        crate::rate::background_wait_while(crate::MAX_RETRY_WAIT, || {
+            let st = shared.lock();
+            st.writable() && st.generation == generation
+        });
     }
     let mut st = shared.lock();
     if !st.writable() {

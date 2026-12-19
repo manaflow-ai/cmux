@@ -1,29 +1,28 @@
 //! Pi's custom model registry. Only resolve the global, static chat-completions
 //! subset. Leave auth overrides, dynamic commands and model-specific routing to Pi.
 
-use super::super::{AcpmuxCompactor, ModelError};
+use super::super::ModelError;
 use super::{Path, PathBuf, Provider, Value, literal};
 
-pub(super) fn load(owner: &AcpmuxCompactor, model: &str) -> Result<Option<Provider>, ModelError> {
+pub(super) fn admitted(
+    port: &dyn crate::acpmux::AgentPort,
+    work: &Path,
+    direct: bool,
+) -> Result<Option<PathBuf>, ModelError> {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         return Ok(None);
     };
     if !home.is_absolute()
+        || !home.join(".pi/agent/models.json").is_file()
         || std::env::var_os("PI_CODING_AGENT_DIR").is_some()
-        || owner.model().as_deref() != Some(model)
-        || (!model.starts_with("direct:")
-            && !plain_extensions(&home, &owner.spec.work).unwrap_or(false))
-        || !owner
-            .port
+        || (!direct && !plain_extensions(&home, work).unwrap_or(false))
+        || !port
             .allows_pi_compaction(&home)
             .map_err(|_| ModelError::new("Pi compactor network error contacting acpmux"))?
     {
         return Ok(None);
     }
-    Ok(read(
-        &home.join(".pi/agent"),
-        model.strip_prefix("direct:").unwrap_or(model),
-    ))
+    Ok(Some(home.join(".pi/agent")))
 }
 
 // A stock pi executable can still load extensions that call registerProvider.

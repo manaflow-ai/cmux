@@ -73,6 +73,19 @@ fn serve(listener: UnixListener, fanout: Duration, requests: Arc<Mutex<Vec<Value
                             bootstrap
                         }
                         "_acpmux/models" => catalog(),
+                        "_acpmux/harnesses" if req["params"]["piCompaction"].is_object() => {
+                            let allowed =
+                                std::env::var_os("TEST_PI_PICKER_DIR").is_some_and(|dir| {
+                                    std::path::Path::new(&dir).join("allowed").exists()
+                                });
+                            json!({"piCompaction":allowed})
+                        }
+                        "_acpmux/harnesses" if std::env::var_os("TEST_PI_PICKER_DIR").is_some() => {
+                            let mut result = harnesses();
+                            result["harnesses"]["pi"] =
+                                json!({"kind":"acp", "family":"pi", "argv":["pi","--mode","rpc"]});
+                            result
+                        }
                         "_acpmux/harnesses" => harnesses(),
                         _ => json!({}),
                     };
@@ -1297,6 +1310,32 @@ fn the_summary_menu_follows_its_own_harness_while_chat_stays_on_claude() {
 #[test]
 fn the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent() {
     use optchat_chief::acpmux::Family;
+    // Give the picker a real, temporary provider configuration. Never
+    // depend on the developer's signed-in accounts or change another test’s environment.
+    if std::env::var_os("TEST_PI_PICKER_DIR").is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join(".pi/agent");
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = json!({"providers":{"morph-ultra":{
+            "api":"openai-completions","apiKey":"fake-local-marker","baseUrl":"https://127.0.0.1:0/v1",
+            "models":[{"id":"morph-kimik31"}]
+        }}});
+        std::fs::write(dir.join("models.json"), config.to_string()).unwrap();
+        std::fs::write(home.path().join("allowed"), "").unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent",
+                "--nocapture",
+            ])
+            .env("TEST_PI_PICKER_DIR", home.path())
+            .env("HOME", home.path())
+            .env_remove("PI_CODING_AGENT_DIR")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let requests = Arc::new(Mutex::new(Vec::new()));
     let mut b = recording_brain(
@@ -1338,5 +1377,76 @@ fn the_summary_picker_reads_one_catalog_and_only_probes_an_explicit_agent() {
         read(&mut b, pick("pi", "direct:morph-ultra/morph-kimik31")),
         cached
     );
+    let shown = engine(&mut b, EngineRequest::Show);
+    assert!(!shown.to_string().contains("fake-local-marker"));
+    let rows = |report: &Value| {
+        report["offered"]["compactors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| {
+                r["model"]
+                    .as_str()
+                    .is_some_and(|m| m.starts_with("direct:"))
+            })
+            .count()
+    };
+    assert_eq!(rows(&shown), 1);
+    let file = dir.path().join("engine.json");
+    let original = std::fs::read(&file).unwrap();
+    for id in ["direct:morph-ultra/morph-dsv41flash-1214", "direct:unknown"] {
+        let rejected = engine(&mut b, pick("pi", id));
+        assert_eq!(
+            rejected["error"]["code"], "unavailable_compactor",
+            "{rejected}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+    }
+    let home = std::path::PathBuf::from(std::env::var_os("TEST_PI_PICKER_DIR").unwrap());
+    std::fs::remove_file(home.join("allowed")).unwrap();
+    assert_eq!(
+        rows(&engine(&mut b, EngineRequest::Show)),
+        0,
+        "launcher override"
+    );
+    let rejected = engine(&mut b, pick("pi", "direct:morph-ultra/morph-kimik31"));
+    assert_eq!(rejected["error"]["code"], "unavailable_compactor");
+    assert_eq!(std::fs::read(&file).unwrap(), original);
     assert_eq!(read(&mut b, pick("default", "default")), cached);
+}
+
+#[test]
+fn a_saved_compactor_can_be_reset_with_no_remaining_menu_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("engine.json");
+    std::fs::write(
+        &file,
+        r#"{"compactor_harness":"pi","compactor_model":"direct:morph-ultra/morph-kimik31"}"#,
+    )
+    .unwrap();
+    let mut b = brain(dir.path(), &[]);
+    let fixed = engine(&mut b, EngineRequest::Show);
+    assert_ne!(fixed["offered"]["canResetCompactor"], true);
+    let mut b = b.with_compactor_options(Vec::<String>::new());
+    let report = engine(&mut b, EngineRequest::Show);
+    assert_eq!(report["offered"]["compactors"], json!([]));
+    assert_eq!(report["offered"]["canResetCompactor"], true);
+    let edit = |summary: Option<&str>| EngineRequest::Set {
+        turn_routing: None,
+        harness: None,
+        model: None,
+        effort: Some("high".into()),
+        speed: None,
+        compactor_speed: None,
+        compactor_harness: summary.map(String::from),
+        compactor_model: summary.map(String::from),
+        reactions: Default::default(),
+    };
+    let other = engine(&mut b, edit(None));
+    assert_eq!(other["choice"]["compactor_harness"], "pi");
+    let reset = engine(&mut b, edit(Some("default")));
+    assert!(reset["error"].is_null());
+    assert!(reset["choice"]["compactor_harness"].is_null());
+    assert!(reset["choice"]["compactor_model"].is_null());
+    assert_eq!(reset["offered"]["canResetCompactor"], false);
 }

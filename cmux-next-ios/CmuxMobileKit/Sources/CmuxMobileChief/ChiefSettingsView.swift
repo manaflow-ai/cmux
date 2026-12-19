@@ -281,7 +281,7 @@ public struct ChiefSettingsView: View {
                     }
                     .accessibilityIdentifier("chief.settings.effort")
                 }
-                if !report.offered.compactors.isEmpty {
+                if !report.offered.compactors.isEmpty || report.offered.canResetCompactor {
                     summaryPicker(report)
                 }
             } else if session.engineProblem == nil {

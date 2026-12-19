@@ -30,6 +30,7 @@
 //! compactors (one `Slots` gate).
 
 mod morph;
+pub(crate) use morph::DirectModels;
 pub(crate) use morph::configured_models;
 
 use std::collections::{BTreeMap, HashMap};
@@ -1350,7 +1351,18 @@ impl AcpmuxCompactor {
                     }
                 }
             })
-            .map_err(|e| ModelError::new(format!("starting a compactor session: {e}")))?;
+            .map_err(|e| {
+                // An adapter that cannot enforce deny-all cannot be fixed
+                // by retrying or by granting more access in the background.
+                if e.contains("cannot ask before tools") {
+                    ModelError::setup(format!(
+                        "{} cannot run a tool-free summary session. Choose an available API summary model or another harness in Memory summaries.",
+                        admitted.profile
+                    ))
+                } else {
+                    ModelError::new(format!("starting a compactor session: {e}"))
+                }
+            })?;
         Ok((id, cwd, preset))
     }
 

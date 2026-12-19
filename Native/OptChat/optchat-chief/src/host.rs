@@ -2409,11 +2409,11 @@ fn start(
         // The app watches only the default Chief's state/ (cx-oqnw3 review): another
         // Chief still hears a compactor fault as its message until the app watches its home.
         .with_compactor_messages(membership.participant != crate::chief_profile::DEFAULT_CHIEF)
-        .with_compactor_options(
+        .with_compactor_options(follower.as_ref().and_then(|f| f.selectable_harnesses()))
+        .with_summary_route(
             follower
-                .as_ref()
-                .map(|f| f.selectable_harnesses())
-                .unwrap_or_default(),
+                .clone()
+                .map(|f| Box::new(move || f.route()) as crate::compactor_follow::Pick),
         )
         .with_compactor_route(match follower.clone() {
             Some(f) => Some(Arc::new(move || f.route().harness) as crate::brain::CompactorHarness),
@@ -2571,14 +2571,23 @@ fn start(
             .as_ref()
             .is_none_or(|f| f.route().family == Family::Claude)
     });
-    spawn_probe(
-        probe_delay.clone(),
-        model,
-        probe_fallback,
-        system,
-        route,
-        tx.clone(),
-    );
+    let progress = tx.clone();
+    let stop_probe = probe_delay.clone();
+    chat.observe_summaries(Arc::new(move || {
+        stop_probe.stop();
+        let _ = progress.send(Input::SummaryProgress);
+    }));
+    if chat.needs_compactor_probe() {
+        spawn_probe(
+            probe_delay.clone(),
+            model,
+            probe_fallback,
+            system,
+            route,
+            tx.clone(),
+            Arc::downgrade(&chat),
+        );
+    }
     let sink: Arc<dyn Fn(daemon::DaemonEvent) + Send + Sync> = Arc::new(move |event| {
         let _ = tx.send(Input::from(event));
     });
@@ -2854,6 +2863,7 @@ fn spawn_probe(
     system: String,
     route: CompactRoute,
     tx: std::sync::mpsc::Sender<Input>,
+    chat: std::sync::Weak<OptChat>,
 ) {
     let spawned = std::thread::Builder::new()
         .name("optchat-compact-probe".into())
@@ -2863,7 +2873,13 @@ fn spawn_probe(
             // retried after a backoff through the host's delay, quietly; a
             // real fault is posted once; the host's end stops the probe.
             let probe = || probe_models(&*model, fallback.as_deref(), &system);
-            let Some(result) = probe_until_ready(&probe, &*delay, &|line: &str| log(line)) else {
+            let needed = || {
+                chat.upgrade()
+                    .is_some_and(|chat| chat.needs_compactor_probe())
+            };
+            let Some(result) =
+                probe_while_needed(&probe, &*delay, &|line: &str| log(line), &needed)
+            else {
                 return;
             };
             match result {
@@ -2878,11 +2894,11 @@ fn spawn_probe(
                         },
                         started.elapsed().as_millis()
                     ));
-                    let _ = tx.send(Input::CompactorStatus(Ok(())));
+                    let _ = tx.send(Input::StartupProbe(Ok(())));
                 }
                 Err(e) => match probe_notice(route, &e) {
                     Some(text) => {
-                        let _ = tx.send(Input::CompactorStatus(Err(text)));
+                        let _ = tx.send(Input::StartupProbe(Err(text)));
                     }
                     None => log(format!(
                         "compactor probe: summaries wait for the model: ready in ~{}m ({e})",
@@ -2945,9 +2961,25 @@ pub fn probe_until_ready(
     delay: &dyn Delay,
     log: &dyn Fn(&str),
 ) -> Option<Result<String, String>> {
+    probe_while_needed(probe, delay, log, &|| true)
+}
+
+fn probe_while_needed(
+    probe: &dyn Fn() -> Result<String, String>,
+    delay: &dyn Delay,
+    log: &dyn Fn(&str),
+    needed: &dyn Fn() -> bool,
+) -> Option<Result<String, String>> {
     let mut attempt = 0;
     loop {
-        match probe() {
+        if !needed() {
+            return None;
+        }
+        let result = probe();
+        if !needed() {
+            return None;
+        }
+        match result {
             Err(e) => match probe_retry_wait(&e, attempt) {
                 Some(wait) => {
                     log(&format!(
@@ -2962,6 +2994,41 @@ pub fn probe_until_ready(
                 None => return Some(Err(e)),
             },
             ok => return Some(ok),
+        }
+    }
+}
+
+#[cfg(test)]
+mod startup_probe_tests {
+    use super::*;
+
+    #[test]
+    fn actual_work_ends_probe_retries_and_invalidates_an_inflight_probe() {
+        use std::cell::Cell;
+        struct Immediate;
+        impl Delay for Immediate {
+            fn wait(&self, _: Duration) -> bool {
+                true
+            }
+        }
+        for superseded in [0, 1, 2] {
+            let checks = Cell::new(0);
+            let calls = Cell::new(0);
+            let result = probe_while_needed(
+                &|| {
+                    calls.set(calls.get() + 1);
+                    Err("session/new: agent_start did not finish within 90s".into())
+                },
+                &Immediate,
+                &|_| {},
+                &|| {
+                    let index = checks.get();
+                    checks.set(index + 1);
+                    index < superseded
+                },
+            );
+            assert!(result.is_none());
+            assert_eq!(calls.get(), usize::from(superseded > 0));
         }
     }
 }

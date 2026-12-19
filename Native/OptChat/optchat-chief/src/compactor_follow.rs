@@ -227,12 +227,11 @@ impl FollowingCompactor {
 
     /// Only offer a writable choice when the host has prepared its slots
     /// and no environment setting overrides the person's selection.
-    pub(crate) fn selectable_harnesses(&self) -> Vec<String> {
+    pub(crate) fn selectable_harnesses(&self) -> Option<Vec<String>> {
         self.inputs
             .as_ref()
             .filter(|i| i.set_model.is_none() && i.set_harness.is_none())
             .map(|i| i.followable.keys().cloned().collect())
-            .unwrap_or_default()
     }
 
     /// The cached or newly built compactor for `route`.

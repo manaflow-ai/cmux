@@ -58,6 +58,17 @@ import SwiftUI
         #expect(reads == 4)
     }
 
+    @Test func savedSummaryRouteCanBeClearedWhenItsProviderDisappears() throws {
+        let older = try report(#"{"engine":{"harness":"claude"}}"#)
+        #expect(!older.offered.canResetCompactor)
+        let unavailable = try report("""
+        {"engine":{"harness":"claude"},"choice":{"compactor_harness":"pi"},
+         "offered":{"compactors":[],"canResetCompactor":true}}
+        """)
+        #expect(unavailable.offered.compactors.isEmpty)
+        #expect(unavailable.offered.canResetCompactor)
+    }
+
     @Test func memoryChoiceAndResetLeaveTheTurnModelAlone() throws {
         let old = try report(#"{"engine":{"harness":"codex"}}"#)
         #expect(old.offered.compactors.isEmpty)

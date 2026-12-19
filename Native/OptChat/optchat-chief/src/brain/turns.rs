@@ -127,12 +127,10 @@ impl Brain {
             self.interrupt.clone(),
             self.marker_refused.clone(),
         );
-        let (ttl_refused, ttl_stale, session_dir, turn_harness, compactor_harness) = (
+        let (ttl_refused, ttl_stale, session_dir) = (
             self.ttl_refused.clone(),
             self.ttl_stale.clone(),
             self.settings.session_dir.clone(),
-            self.turn_harness().to_owned(),
-            self.compactor_harness(),
         );
         let spawned = std::thread::Builder::new()
             .name("turn".into())
@@ -181,21 +179,9 @@ impl Brain {
                     settle.clear();
                 }
                 if settled {
-                    // A stuck node no longer holds the turn; one that
-                    // cannot be built as things stand (a setup error, a
-                    // request error on every try) posts one notice,
-                    // retracted once no such line is left, even while
-                    // another line waits out timeouts (issue 36026).
-                    let status = chat.status();
-                    let notice =
-                        stuck_notice_for(&status, &turn_harness, compactor_harness.as_deref());
-                    let cleared = notice.is_none();
-                    let _ = tx.send(Input::CompactorStuck(notice));
-                    // Every stuck node built: the compactor works, which
-                    // also answers the probe's notice.
-                    if cleared && status.recovered {
-                        let _ = tx.send(Input::CompactorStatus(Ok(())));
-                    }
+                    // Resolve the notice from the current route on the brain
+                    // thread. A setting can change while settlement runs.
+                    let _ = tx.send(Input::SummaryProgress);
                 }
                 if !settled {
                     let _ = tx.send(Input::SettleFailed);
