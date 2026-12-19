@@ -116,7 +116,11 @@ nonisolated enum SidebarLayoutBytes {
                 fold(id)
             case let .listHeader(header):
                 u8(11)
-                u8(header == .recents ? 1 : 0)
+                switch header {
+                case .projects: u8(0)
+                case .recents: u8(1)
+                case .addMachine: u8(2)
+                }
             }
         }
 
@@ -284,6 +288,7 @@ nonisolated enum SidebarLayoutBytes {
                 switch u8() {
                 case 0: return .listHeader(.projects)
                 case 1: return .listHeader(.recents)
+                case 2: return .listHeader(.addMachine)
                 default: return nil
                 }
             default: return nil

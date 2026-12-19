@@ -205,6 +205,15 @@ final class SidebarListView: NSView {
             }
         }
     }
+    /// Runs the list header's Add Machine action; live rows rewire when the App fills this in.
+    var onAddMachine: (() -> Void)? {
+        didSet {
+            for (key, view) in rowViews {
+                wire(view, key: key)
+                view.needsLayout = true
+            }
+        }
+    }
     /// The group editor's Sort menu for a group: the App's `workspaceGroup.setSort` choices, the group's sort checked.
     var groupSortMenu: ((GroupID) -> NSMenu?)?
     var groupEditing: SidebarGroupEditing { SidebarGroupEditing(list: self) }

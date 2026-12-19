@@ -96,6 +96,17 @@ nonisolated extension SidebarLayout {
         y += m.groupHeaderHeight + m.rowSpacing
     }
 
+    /// The single machine-management row after the final machine's content.
+    static func appendAddMachine(_ sections: [SidebarSection], metrics m: SidebarLayoutMetrics,
+                                 to rows: inout [SidebarRow], y: inout CGFloat) {
+        let section = sections.last(where: { $0.machine != nil })?.id ?? sections.last?.id ?? .pinned
+        rows.append(SidebarRow(
+            key: .listHeader(.addMachine), y: y, height: m.groupHeaderHeight, section: section, group: nil,
+            siblingIndex: 0, parentIndex: nil, isLastInGroup: false, isCollapsed: false, childCount: 0, groupColor: nil
+        ))
+        y += m.groupHeaderHeight + m.rowSpacing
+    }
+
     /// Projects' "Show N more" row (or "Show fewer"), then the "Recents" header and its rows, at `y`.
     static func appendRecents(_ split: RecentsSplit, firstRow: Bool, options o: SidebarLayoutOptions, metrics m: SidebarLayoutMetrics,
                               to rows: inout [SidebarRow], y: inout CGFloat) {
@@ -108,6 +119,7 @@ nonisolated extension SidebarLayout {
             ))
             y += h + m.rowSpacing
         }
+        appendAddMachine(split.sections, metrics: m, to: &rows, y: &y)
         guard let first = split.recents.first else { return }
         if !firstRow { y += m.sectionSpacing }
         rows.append(SidebarRow(
