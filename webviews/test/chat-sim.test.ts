@@ -21,19 +21,31 @@ import { SCENARIOS, longRun, FORK_MID_STREAM, forkMidStream } from "../src/agent
 import { TRANSCRIPT_LIVE_STEP_GAP, TRANSCRIPT_RUN_GAP } from "../src/agent-session/acpmux/transcriptGrid";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "chat-sim");
-const broken = (result: SimResult, prefix: string) =>
+const broken = (result: Pick<SimResult, "violations">, prefix: string) =>
   result.violations
     .filter((violation) => violation.rule.startsWith(prefix))
     .map((violation) => `${violation.label}: ${violation.detail}`);
+
+// Each named rule observes the same complete deterministic run. Keep only the violations, not
+// the per-step traces, and run lazily so a filtered test never executes unrelated scenarios.
+const namedRuleResults = new Map<string, Pick<SimResult, "violations">>();
+function namedRuleResult(name: string): Pick<SimResult, "violations"> {
+  const cached = namedRuleResults.get(name);
+  if (cached) return cached;
+  const { violations } = runSimulation(SCENARIOS[name]!());
+  const result = { violations };
+  namedRuleResults.set(name, result);
+  return result;
+}
 
 // Rules (a) and (b) hold in every scenario: a turn's first rows keep their gaps, and nothing folds
 // before its turn ends.
 // Rule i (one message is one whole bubble) runs under the same describe, so the a and b tests keep their names.
 describe("chat simulator: (a) a turn's first rows keep their gaps, (b) nothing folds before its turn ends", () => {
-  for (const [name, make] of Object.entries(SCENARIOS)) {
+  for (const name of Object.keys(SCENARIOS)) {
     for (const rule of ["a-", "b-", "i-"]) {
       test(`${name}: rule ${rule.slice(0, 1)}`, () => {
-        expect(broken(runSimulation(make()), rule)).toEqual([]);
+        expect(broken(namedRuleResult(name), rule)).toEqual([]);
       });
     }
   }
@@ -42,9 +54,9 @@ describe("chat simulator: (a) a turn's first rows keep their gaps, (b) nothing f
 // Rule (d) holds in every scenario: another agent's line among tool rows sits on their pitch. (d) here is
 // the received-gap rule; the burst rules d-blank, d-shift and the rest hold in the burst replay below.
 describe("chat simulator: (d) received lines on the tool rows' pitch", () => {
-  for (const [name, make] of Object.entries(SCENARIOS)) {
+  for (const name of Object.keys(SCENARIOS)) {
     test(`${name}: rule d`, () => {
-      expect(broken(runSimulation(make()), "d-received")).toEqual([]);
+      expect(broken(namedRuleResult(name), "d-received")).toEqual([]);
     });
   }
 });
@@ -53,8 +65,8 @@ describe("chat simulator: (d) received lines on the tool rows' pitch", () => {
 // flags only a turn whose thoughts, calls or words all went missing. Found by the fold baseline for
 // cmux#52785 (Leo: "we need to compare against current behaviour").
 describe("chat simulator: no scenario ends a turn with only its action row", () => {
-  for (const [name, make] of Object.entries(SCENARIOS))
-    test(name, () => expect(broken(runSimulation(make()), "d-action-only")).toEqual([]));
+  for (const name of Object.keys(SCENARIOS))
+    test(name, () => expect(broken(namedRuleResult(name), "d-action-only")).toEqual([]));
 });
 
 /** Turn 2's rows at the first step its live line stands under the line that opened it (its calls fold into the live line). */
@@ -130,10 +142,14 @@ test("chat simulator: a fork made mid-stream draws the turns its records hold, t
   expect(rows.some((row) => row.text?.startsWith(FORK_MID_STREAM.partial.slice(0, 40)))).toBe(true);
 });
 
+let replayRuleResult: Pick<SimResult, "violations"> | undefined;
 const replayed = () => {
+  if (replayRuleResult) return replayRuleResult;
   const records = parseRecords(readFileSync(join(FIXTURES, "replay-lane-session.ndjson"), "utf8"));
   expect(records.length).toBeGreaterThan(2_000);
-  return runSimulation(replayScenario("replay-lane-session", records), { rowsInTraceUpTo: 0 });
+  const { violations } = runSimulation(replayScenario("replay-lane-session", records), { rowsInTraceUpTo: 0 });
+  replayRuleResult = { violations };
+  return replayRuleResult;
 };
 test("chat simulator: a sanitized replay of a recorded lane chat keeps rule b", () => {
   expect(broken(replayed(), "b-")).toEqual([]);
