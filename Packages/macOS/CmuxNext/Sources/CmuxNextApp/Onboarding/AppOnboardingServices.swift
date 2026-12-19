@@ -159,7 +159,7 @@ final class AppOnboardingServices: OnboardingServices {
 }
 
 extension OnboardingService: ImmersiveOnboardingAppAdapter {
-    var daemon: DaemonService { services.daemon }
+    var daemon: any DaemonServiceEndpoint { services.daemon }
     var settings: SettingsController? { services.settings }
     func existingBrowserEntry(_ tabID: String) -> BrowserEntry? { services.cache.existingBrowser(tabID) }
     func localBrowserTabIDs() -> [String] { activeOnboardingController()?.state.localBrowserTabs.all.flatMap { $0.tabs.map(\.id) } ?? [] }

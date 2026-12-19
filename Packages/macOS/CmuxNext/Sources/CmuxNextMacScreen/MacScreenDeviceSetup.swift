@@ -1,5 +1,4 @@
 public import CmuxNextDaemon
-public import CmuxNextDaemonService
 import Foundation
 public import Observation
 
@@ -257,7 +256,7 @@ public final class MacScreenDeviceSetup {
     /// The runner of this app's own daemon: one ``DeviceSetupRequest`` per run, its step events (the
     /// side events of `daemon`'s store that name the device) as lines, then its reply. An unknown
     /// command reaches the run as ``MacScreenDeviceRunStop/unknownCommand``.
-    public static func runner(daemon: DaemonService) -> Runner {
+    public static func runner(daemon: any DaemonServiceEndpoint) -> Runner {
         { [weak daemon] verb, name in
             AsyncThrowingStream(bufferingPolicy: .bufferingOldest(1024)) { continuation in
                 guard let daemon, let connection = daemon.connection else {

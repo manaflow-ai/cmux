@@ -3,7 +3,7 @@ import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextDaemonService
 import CmuxNextPages
-import CmuxNextDesign
+import CmuxNextAgentPane
 import CmuxNextSettings
 import CmuxNextUpdater
 import CmuxNextWebUpdates
@@ -56,7 +56,7 @@ extension UpdaterService {
         }
         attachTips(registry: services.registry)
         UpdateSimulation(updater: self).follow(simulating)
-        attachInstallCheck(host: services.agentTabs.host) { [weak services] title, body in services?.daemon.send("install check notice") { try await $0.notify(title: title, body: body, level: .error, source: NotificationSource.cli.rawValue) } }
+        attachInstallCheck(canary: { [host = services.agentTabs.host as? AcpmuxHost] in switch await host?.installCanary() { case nil: nil; case .passed: .passed; case .refused(let r, let retry): .refused(r, retryable: retry); case .inconclusive(let r): .inconclusive(r) } }) { [weak services] title, body in services?.daemon.send("install check notice") { try await $0.notify(title: title, body: body, level: .error, source: NotificationSource.cli.rawValue) } }
         #if DEBUG || CMUX_BENCH_HOOKS
         UpdateHarnessProbe.install(updater: self)
         #endif

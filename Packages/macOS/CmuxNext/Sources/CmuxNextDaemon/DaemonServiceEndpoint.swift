@@ -3,6 +3,7 @@
 /// the daemon's connection, identity, locality, and advertised capabilities.
 @MainActor
 public protocol DaemonServiceEndpoint: AnyObject {
+    var store: DaemonStore { get }
     var isLocal: Bool { get }
     var connection: DaemonConnection? { get }
     var identity: DaemonIdentity? { get }
