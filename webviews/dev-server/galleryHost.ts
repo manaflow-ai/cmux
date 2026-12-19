@@ -327,7 +327,16 @@ function readVegaLibrary(): string {
 }
 
 const SKIPPED_ENTRY = "\0cmux-gallery/skipped-entry";
+const SKIPPED_HOST = "\0cmux-gallery/skipped-host:";
 const REGISTRY = path.join(webviewsRoot, "src/gallery/registry.ts");
+const FRAME_MAIN = path.join(webviewsRoot, "src/gallery/frame/main.ts");
+
+export type GalleryFrameHost = "component" | "agent-pane" | "pages";
+
+const PAGE_HOST_RE =
+  /\b(?:markdown|diff|apps|cloud|changelog|icon-picker|editor|history|keybindings|settings|passwords)-page\b|\b(?:markdown|diff|apps|cloud|changelog|iconPicker|editor|history|keybindings|settings|passwords)PageEntry\b/;
+const AGENT_PANE_HOST_RE = /\bagentPaneEntry\b|\bhost\s*:\s*["']agent-pane["']/;
+const GALLERY_IMPORT_RE = /from\s+["'][^"']*\.gallery(?:\.tsx?)?["']|import\s*\(\s*["'][^"']*\.gallery/;
 
 /** The entry files a build of only `ids` compiles, or undefined for every entry: an id with no file builds
  * nothing for it (a state the base lacks), and an entry that embeds the mock app (`mock-app.html`, which
@@ -345,32 +354,145 @@ export function entrySubsetFiles(ids: string[], root = path.join(webviewsRoot, "
   return files;
 }
 
+/** The frame mount hosts (`./pages`, `./agentPane`, `./component`) a kept subset of entry files can reach,
+ * or undefined (fail-closed: keep every host) when any file is ambiguous or uses a custom entry helper. */
+export function entrySubsetHosts(files: Set<string>): Set<GalleryFrameHost> | undefined {
+  if (files.size === 0) return undefined;
+  const hosts = new Set<GalleryFrameHost>();
+  for (const file of files) {
+    const source = fs.readFileSync(file, "utf8");
+    if (GALLERY_IMPORT_RE.test(source)) return undefined;
+    const hasPage = PAGE_HOST_RE.test(source);
+    const hasAgentPane = AGENT_PANE_HOST_RE.test(source);
+    if (/\bexport\s+default\s+componentEntry\b/.test(source) && !hasPage && !hasAgentPane) {
+      hosts.add("component");
+    } else if (/\bexport\s+default\s+agentPaneEntry\b/.test(source) && !hasPage) {
+      hosts.add("agent-pane");
+    } else if (hasPage && !hasAgentPane) {
+      hosts.add("pages");
+    } else {
+      return undefined;
+    }
+  }
+  return hosts;
+}
+
+export const ALL_GALLERY_INPUTS = {
+  gallery: "src/gallery/index.html",
+  "gallery-frame": "src/gallery/frame.html",
+  "gallery-app": "src/gallery/app.html",
+  "gallery-mock-app": "src/gallery/mock-app.html",
+  "diff-worker": "src/diff-worker.ts",
+} as const;
+
+export const FRAME_ONLY_GALLERY_INPUTS = {
+  "gallery-frame": "src/gallery/frame.html",
+  "diff-worker": "src/diff-worker.ts",
+} as const;
+
+export const FRAME_ONLY_NO_DIFF_WORKER_INPUTS = {
+  "gallery-frame": "src/gallery/frame.html",
+} as const;
+
+const DIFF_WORKER_HINT_RE = /diff-viewer|worker-pool|diffPageEntry|\bdiff-page\b|from\s+["'][^"']*\/App(?:\.tsx?)?["']/;
+
+/** Whether a subset of gallery entry files can omit the `src/diff-worker.ts` entry (which bundles ~1,700
+ * Shiki grammar chunks for the diff viewer). Fail-closed: returns true unless every kept file has a proven
+ * non-page host and contains no reference to the diff viewer or worker pool. */
+export function subsetNeedsDiffWorker(files: Set<string>): boolean {
+  const hosts = entrySubsetHosts(files);
+  if (!hosts || hosts.has("pages")) return true;
+  for (const file of files) {
+    if (file.includes("/diff-viewer/") || file.includes("/pages/diff/")) return true;
+    if (DIFF_WORKER_HINT_RE.test(fs.readFileSync(file, "utf8"))) return true;
+  }
+  return false;
+}
+
+/** Rolldown entry inputs for `vite.config.gallery.ts`. With `CMUX_GALLERY_FRAME_ONLY=1` (used when every
+ * rendered case opens `frame.html`), skips `index.html`, `app.html` and `mock-app.html` — and omits
+ * `diff-worker` when `CMUX_GALLERY_ENTRIES` proves no diff viewer is needed — failing closed to every input
+ * when `CMUX_GALLERY_ENTRIES` includes an entry that embeds `mock-app.html`. */
+export function galleryBuildInputs(
+  entries = process.env.CMUX_GALLERY_ENTRIES,
+  frameOnly = process.env.CMUX_GALLERY_FRAME_ONLY,
+  root = path.join(webviewsRoot, "src"),
+): Record<string, string> {
+  if (frameOnly !== "1") return { ...ALL_GALLERY_INPUTS };
+  const ids = (entries ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (!ids.length) return { ...FRAME_ONLY_GALLERY_INPUTS };
+  const files = entrySubsetFiles(ids, root);
+  if (files === undefined) return { ...ALL_GALLERY_INPUTS };
+  return subsetNeedsDiffWorker(files) ? { ...FRAME_ONLY_GALLERY_INPUTS } : { ...FRAME_ONLY_NO_DIFF_WORKER_INPUTS };
+}
+
 /** `CMUX_GALLERY_ENTRIES=a,b bun run gallery:build` compiles only those entries' files: every other entry the
  * registry's glob names loads as an empty module, so nothing it imports is built. gallery health's base replay
  * renders a shard's few red states, and the whole gallery (3,224 modules) took ~80 s of each judged shard
  * (2026-11-11). A file another module imports (states.tsx imports CloudStartView.gallery) is still built for that
- * importer: only the registry's own imports are swapped. Unset, empty or naming a mock-app entry: everything. */
+ * importer: only the registry's own imports are swapped. Unset, empty or naming a mock-app entry: everything.
+ * When every kept file's frame host is known, unreachable `./pages` and `./agentPane` dynamic imports in
+ * `src/gallery/frame/main.ts` are stubbed too, avoiding compiling all 11 full pages for a component subset. */
 export function galleryEntrySubset(entries = process.env.CMUX_GALLERY_ENTRIES): Plugin {
   const ids = (entries ?? "")
     .split(",")
     .map((id) => id.trim())
     .filter(Boolean);
   const keep = ids.length ? entrySubsetFiles(ids) : undefined;
+  const neededHosts = keep ? entrySubsetHosts(keep) : undefined;
+  const skipPages = Boolean(neededHosts && !neededHosts.has("pages"));
+  const skipAgentPane = Boolean(neededHosts && !neededHosts.has("agent-pane"));
   return {
     name: "cmux-gallery-entry-subset",
     apply: "build",
     enforce: "pre",
     buildStart() {
-      if (keep) this.info(`gallery entry subset: ${keep.size} of the entry files (${ids.join(",")})`);
+      if (keep) {
+        const skipped = [skipPages ? "pages" : "", skipAgentPane ? "agentPane" : ""].filter(Boolean);
+        this.info(
+          `gallery entry subset: ${keep.size} of the entry files (${ids.join(",")})` +
+            (skipped.length ? `; skipped hosts: ${skipped.join(",")}` : ""),
+        );
+      }
+    },
+    transform: {
+      filter: { id: /src[/\\]gallery[/\\]registry\.ts(?:$|\?)/ },
+      handler(code, id) {
+        if (!keep || id.split("?")[0] !== REGISTRY) return null;
+        const globCall = 'import.meta.glob("../**/*.gallery.{ts,tsx}", { import: "default" })';
+        if (!code.includes(globCall)) return null;
+        const registryDir = path.dirname(REGISTRY);
+        const entriesCode = [...keep]
+          .sort()
+          .map((file) => {
+            const rel = path.relative(registryDir, file).split(path.sep).join("/");
+            const spec = rel.startsWith(".") ? rel : `./${rel}`;
+            return `  ${JSON.stringify(spec)}: () => import(${JSON.stringify(spec)}).then((m) => m.default)`;
+          })
+          .join(",\n");
+        return { code: code.replace(globCall, `{\n${entriesCode}\n}`), map: null };
+      },
     },
     async resolveId(source, importer, options) {
-      if (!keep || !importer || importer.split("?")[0] !== REGISTRY || !/\.gallery\.tsx?$/.test(source)) return null;
+      if (!keep || !importer) return null;
+      const from = importer.split("?")[0];
+      if (from === FRAME_MAIN) {
+        if (skipPages && source === "./pages") return `${SKIPPED_HOST}pages`;
+        if (skipAgentPane && source === "./agentPane") return `${SKIPPED_HOST}agentPane`;
+        return null;
+      }
+      if (from !== REGISTRY || !/\.gallery\.tsx?$/.test(source)) return null;
       const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
       if (!resolved || keep.has(resolved.id.split("?")[0])) return resolved;
       return `${SKIPPED_ENTRY}?${encodeURIComponent(resolved.id)}`;
     },
     load(id) {
-      return id.startsWith(SKIPPED_ENTRY) ? "export default undefined;" : null;
+      if (id.startsWith(SKIPPED_ENTRY)) return "export default undefined;";
+      if (id.startsWith(SKIPPED_HOST)) return "export {};";
+      return null;
     },
   };
 }
@@ -422,16 +544,22 @@ export function galleryModules(): Plugin {
     generateBundle() {
       this.emitFile({ type: "asset", fileName: "__lib/vega.js", source: readVegaLibrary() });
     },
-    resolveId(source) {
-      if (Object.hasOwn(GALLERY_DATA_MODULES, source)) return `\0${source}`;
-      if (source === PANE_CSS_ID) return PANE_CSS_PATH;
-      return null;
+    resolveId: {
+      filter: { id: /^virtual:cmux-gallery\// },
+      handler(source) {
+        if (Object.hasOwn(GALLERY_DATA_MODULES, source)) return `\0${source}`;
+        if (source === PANE_CSS_ID) return PANE_CSS_PATH;
+        return null;
+      },
     },
-    load(id) {
-      if (id.startsWith("\0") && Object.hasOwn(GALLERY_DATA_MODULES, id.slice(1)))
-        return galleryDataModuleSource(id.slice(1));
-      if (id.split("?")[0] === PANE_CSS_PATH) return agentPaneCSS();
-      return null;
+    load: {
+      filter: { id: [/virtual:cmux-gallery\//, /agent-pane\.virtual\.css(?:$|\?)/] },
+      handler(id) {
+        if (id.startsWith("\0") && Object.hasOwn(GALLERY_DATA_MODULES, id.slice(1)))
+          return galleryDataModuleSource(id.slice(1));
+        if (id.split("?")[0] === PANE_CSS_PATH) return agentPaneCSS();
+        return null;
+      },
     },
     configureServer(server) {
       server.middlewares.use((request, response, next) => {

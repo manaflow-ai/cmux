@@ -102,7 +102,7 @@
     "scripts/ci/frame-pacing/bench.sh": {"count": 2, "reason": "safe: the pattern is this run's own tagged or per-run app path, so it cannot match another run's or person's process"},
     "scripts/ci/frame-pacing/golden.sh": {"count": 1, "reason": "safe: signals only processes whose executable lives inside this run's own app bundle, each by its listed PID"},
     "scripts/cmux-next/bench-browser-daemon-first-call.sh": {"count": 1, "reason": "safe: `pgrep -f -- \"$dir/\"` matches only this run's own run folder, inside the mktemp -d work folder it made, so it kills only the probes this run started"},
-    "scripts/cmux-next/check-no-process-scan.py": {"count": 7, "reason": "safe: the process-scan lint's own patterns and docs"},
+    "scripts/cmux-next/check-no-process-scan.py": {"count": 8, "reason": "safe: the process-scan lint's own patterns, pre-filter needles, and docs"},
     "scripts/cmux-next/chief-inspect-isolated-brain.sh": {"count": 1, "reason": "safe: the pattern is this run's own tagged app, scratch dir or binary path, so it cannot match another run's or person's process"},
     "scripts/cmux-next/media/tour.py": {"count": 3, "reason": "safe: the pattern is this run's own tagged or per-run app path, so it cannot match another run's or person's process"},
     "scripts/cmux-next/messageslab-selftest.sh": {"count": 3, "reason": "safe: the pattern is this run's own tagged app, scratch dir or binary path, so it cannot match another run's or person's process"},

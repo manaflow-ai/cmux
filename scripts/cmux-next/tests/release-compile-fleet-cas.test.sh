@@ -16,8 +16,9 @@ fail() { printf 'FAIL: %s\n' "$1"; cat "$TMP/out" 2>/dev/null || true; exit 1; }
 
 # A workspace with the wrapper and its helpers, and a stub check-release-compile.sh.
 WS="$TMP/ws"
-mkdir -p "$WS/scripts/cmux-next" "$WS/scripts/ci"
+mkdir -p "$WS/scripts/cmux-next/lib" "$WS/scripts/ci"
 cp "$ROOT/scripts/cmux-next/release-compile-fleet-cas.sh" "$ROOT/scripts/cmux-next/host_build_lock.py" "$WS/scripts/cmux-next/"
+cp "$ROOT/scripts/cmux-next/lib/compilation-cache.sh" "$WS/scripts/cmux-next/lib/"
 cp "$ROOT/scripts/ci/canonical-build-root.sh" "$ROOT/scripts/ci/apfs_clone.py" "$WS/scripts/ci/"
 cat > "$WS/scripts/cmux-next/check-release-compile.sh" <<EOF
 #!/bin/bash
@@ -68,6 +69,7 @@ for want in COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$FL
   COMPILATION_CACHE_ENABLE_PLUGIN=YES "COMPILATION_CACHE_REMOTE_SERVICE_PATH=$FLEET/fleet-cas.sock"; do
   settings | grep -qxF -- "$want" || fail "read did not pass $want"
 done
+settings | grep -Eqx 'COMPILATION_CACHE_LIMIT_SIZE=(3221225472|10737418240)' || fail "read did not pass disk-aware COMPILATION_CACHE_LIMIT_SIZE"
 ! settings | grep -qxF COMPILATION_CACHE_CAS_PATH=/helper/cas || fail "read passed the helper's own CAS path"
 grep -q "CMUX_NEXT_RELEASE_DERIVED_DATA=$CROOT/DerivedData" "$TMP/genv" || fail "read did not export the canonical DerivedData"
 [[ "$(called fsmode)" == checksum-only ]] || fail "read did not judge changes by content"
@@ -156,6 +158,8 @@ SET=$'COMPILATION_CACHE_ENABLE_CACHING=YES\nCOMPILATION_CACHE_CAS_PATH=/x/cas'
 crc CMUX_NEXT_RELEASE_XCODE_SETTINGS="$SET" || fail "check-release-compile with settings exited $?"
 grep -qx COMPILATION_CACHE_ENABLE_CACHING=YES "$TMP/argv.1" && grep -qx COMPILATION_CACHE_CAS_PATH=/x/cas "$TMP/argv.1" \
   || fail "the settings did not reach xcodebuild"
+grep -qx -- -packageCachePath "$TMP/argv.1" && grep -q '/SourcePackages/\.package-cache$' "$TMP/argv.1" \
+  || fail "check-release-compile did not isolate -packageCachePath under DerivedData"
 status=0; crc CMUX_NEXT_RELEASE_XCODE_SETTINGS=$'A=1\nnot a setting' || status=$?
 [[ $status -eq 2 && ! -e "$TMP/builds" ]] || fail "a malformed setting exited $status or built"
 crc CMUX_NEXT_RELEASE_XCODE_SETTINGS="$SET" STUB_FAIL_WITH="error: CAS error encountered during compilation" \

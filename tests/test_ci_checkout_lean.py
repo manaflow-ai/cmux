@@ -219,6 +219,69 @@ class CheckoutLeanTest(unittest.TestCase):
         self.assertIn("!/webviews/", wt_entries)
         self.assertIn("/webviews/bun.lock", wt_entries)
 
+    def test_backend_relay_and_web_validation_jobs_keep_sparse_allow_lists(self):
+        """High-frequency backend, relay, and web-validation jobs avoid full-tree checkouts
+        while retaining their declared inputs and local actions."""
+        checks = {
+            "backend.yml": {
+                job: ("/.gitmodules", "/.github/actions/", "/scripts/ci/", "/backend/", "/schemas/link-token/", "/cmux-tui/crates/cmux-cloud-wire/src/generated/", "/Native/OptChat/chief-kernel/src/turn_checks.md", "/scripts/cmux-next/release/")
+                for job in (
+                    "api-workerd",
+                    "test",
+                    "vitess-development",
+                    "migrations-development",
+                    "preview",
+                    "migrations-push-guard",
+                    "promote-gates",
+                    "rollback-production",
+                    "deploy-production",
+                )
+            },
+            "backend-migrations.yml": {
+                job: ("/.gitmodules", "/backend/", "/clients/ts/", "/workers/cmux-vm/sdk/", "/scripts/cmux-next/release/bun.lock")
+                for job in ("apply-staging", "apply-production", "gate")
+            },
+            "cloudflare-relay.yml": {
+                "cloudflare-relay": (
+                    "/.gitmodules",
+                    "/.gitignore",
+                    "/.github/actions/",
+                    "/.node-version-22",
+                    "/scripts/ci/",
+                    "/cmux-tui/",
+                ),
+            },
+            "web-validation.yml": {
+                "build": (
+                    "/.gitmodules",
+                    "/.github/actions/",
+                    "/scripts/ci/",
+                    "/web/",
+                    "/CHANGELOG.md",
+                    "/config/iroh/managed-relay-catalog.json",
+                    "/workers/presence/src/generated/managedRelayCatalog.ts",
+                ),
+                "database": ("/.gitmodules", "/.github/actions/", "/scripts/ci/", "/web/", "/schemas/", "/clients/ts/"),
+                "web-validation": ("/.gitmodules", "/.github/actions/", "/scripts/ci/"),
+            },
+        }
+        for wf_name, jobs in checks.items():
+            doc = yaml.safe_load((WORKFLOWS / wf_name).read_text(encoding="utf-8")) or {}
+            for job_id, must_include in jobs.items():
+                with self.subTest(workflow=wf_name, job=job_id):
+                    checkout = next(
+                        step
+                        for step in doc["jobs"][job_id]["steps"]
+                        if str(step.get("uses", "")).startswith("actions/checkout@")
+                    )
+                    opts = checkout.get("with") or {}
+                    self.assertEqual(opts.get("filter"), "blob:none")
+                    self.assertIs(opts.get("sparse-checkout-cone-mode"), False)
+                    self.assertTrue(is_allow_list(opts), f"{wf_name} :: {job_id} should use an allow-list sparse checkout")
+                    entries = patterns(opts) or []
+                    for pattern in must_include:
+                        self.assertIn(pattern, entries)
+
 
 def write() -> int:
     """Insert the table's patterns after `filter: blob:none` in each lean step that lacks them."""

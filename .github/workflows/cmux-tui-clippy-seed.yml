@@ -152,7 +152,7 @@ jobs:
             exit 0
           fi
           for name in config.toml config credentials.toml; do
-            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
+            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then cp -n "$have/$name" "$want/$name" 2>/dev/null || true; fi
           done
           echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
           echo "ok=true" >> "$GITHUB_OUTPUT"
@@ -162,13 +162,14 @@ jobs:
         id: r2-cargo-key
         run: |
           set -euo pipefail
+          env_id="$(bash scripts/ci/clippy-base-seed.sh env-id)"
           inputs="$(bash scripts/ci/clippy-base-seed.sh inputs)"
           {
-            echo "deps-key=cmux-tui-clippy-seed-deps-v2-$inputs"
-            echo "target-prefix=cmux-tui-clippy-seed-deps-v2-"
-            echo "ws-base=cmux-tui-clippy-seed-ws-v2-"
-            echo "ws-key=cmux-tui-clippy-seed-ws-v2-$inputs-$GITHUB_SHA"
-            echo "ws-prefix=cmux-tui-clippy-seed-ws-v2-$inputs-"
+            echo "deps-key=cmux-tui-clippy-seed-deps-v2-$env_id-$inputs"
+            echo "target-prefix=cmux-tui-clippy-seed-deps-v2-$env_id-"
+            echo "ws-base=cmux-tui-clippy-seed-ws-v2-$env_id-"
+            echo "ws-key=cmux-tui-clippy-seed-ws-v2-$env_id-$inputs-$GITHUB_SHA"
+            echo "ws-prefix=cmux-tui-clippy-seed-ws-v2-$env_id-$inputs-"
             echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
           } >> "$GITHUB_OUTPUT"
 
@@ -316,7 +317,6 @@ jobs:
           set -euo pipefail
           cargo metadata --no-deps --format-version 1 --manifest-path cmux-tui/Cargo.toml > "$RUNNER_TEMP/cargo-metadata.json"
           python3 -I scripts/ci/cargo_target_strip.py "$CARGO_TARGET_DIR" --cargo-metadata "$RUNNER_TEMP/cargo-metadata.json"
-          rm -rf "$REGISTRY/src"
 
       - name: Save the dependency entry to R2
         if: ${{ steps.strip.outcome == 'success' }}

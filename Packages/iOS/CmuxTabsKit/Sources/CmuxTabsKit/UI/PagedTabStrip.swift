@@ -948,7 +948,7 @@ enum ChipMetrics {
 /// the New Tab page offered before it). Picking a row closes it and makes that tab; a tap outside closes it.
 ///
 /// Rows follow the system menu: the body text style at the person's text size, a title that wraps
-/// instead of being cut ("New Agent Chat With…" lost "With…" to an ellipsis; Aziz, 2026-12-03), an
+/// instead of being cut (a long row lost its last word to an ellipsis; Aziz, 2026-12-03), an
 /// icon column that scales with the text, and a wider menu at the accessibility sizes. Too many rows
 /// for the screen scroll.
 struct NewTabChipMenu: ViewModifier {

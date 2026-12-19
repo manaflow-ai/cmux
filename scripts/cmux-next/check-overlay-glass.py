@@ -137,6 +137,17 @@ RULES: dict[str, re.Pattern[str]] = {
 }
 
 # A floating surface's window that carries text: it must build the shared glass in its file.
+_RULE_NEEDLES: dict[str, tuple[str, ...]] = {
+    "popup-surface": ("popupSurface", "fillWithPopupSurface(", "opaqueOverlayFill("),
+    "elevated-fill": ("elevatedBackground",),
+    "system-solid": ("BackgroundColor",),
+    "always-opaque": (".alwaysOpaque",),
+    "card-fill": ("cardFill:",),
+    "swiftui-solid": (".background(", ".opacity(1"),
+    "tooltip-material": (".toolTip",),
+    "card-material": ("CardMaterial(",),
+}
+
 SURFACE_WINDOW = re.compile(
     r"\bclass\s+\w*(Toast|Sheet|Dialog|Card|Banner|Bubble|Notice)\w*\s*:\s*(NSPanel|NSWindow)\b"
 )
@@ -430,59 +441,106 @@ def skip_interpolation(text: str, index: int, out: list[str]) -> int:
     return index
 
 
+_CODE_TOK = re.compile(r'//|/\*|#*"')
+_BLOCK_TOK = re.compile(r"/\*|\*/")
+_PLAIN_STR_TOK = re.compile(r'["\\\n]')
+
+
+def _code_lines_text(text: str) -> list[str]:
+    """`text` split into lines, without comments or string literal contents (each closed literal becomes `""`)."""
+    if "//" not in text and "/*" not in text and '"' not in text:
+        return text.split("\n")
+    out: list[str] = []
+    last = 0
+    index, end = 0, len(text)
+    while index < end:
+        m = _CODE_TOK.search(text, index)
+        if m is None:
+            break
+        pos = m.start()
+        tok = m.group(0)
+        if pos > last:
+            out.append(text[last:pos])
+        if tok == "//":
+            newline = text.find("\n", pos + 2)
+            last = index = end if newline < 0 else newline
+        elif tok == "/*":
+            depth, j = 1, pos + 2
+            while depth:
+                bm = _BLOCK_TOK.search(text, j)
+                if bm is None:
+                    j = end
+                    break
+                depth += 1 if bm.group(0) == "/*" else -1
+                j = bm.end()
+            nl_count = text.count("\n", pos + 2, j)
+            if nl_count:
+                out.append("\n" * nl_count)
+            last = index = j
+        else:
+            hashes = len(tok) - 1
+            start_q = pos + hashes
+            multi = text.startswith('"""', start_q)
+            quote = ('"""' if multi else '"') + "#" * hashes
+            escape = "\\" + "#" * hashes
+            index = start_q + (3 if multi else 1)
+            if hashes == 0 and not multi:
+                while index < end:
+                    sm = _PLAIN_STR_TOK.search(text, index)
+                    if sm is None:
+                        index = end
+                        break
+                    ch = sm.group(0)
+                    if ch == '"':
+                        out.append('""')
+                        index = sm.end()
+                        break
+                    if ch == "\n":
+                        index = sm.start()
+                        break
+                    k = sm.end()
+                    if text.startswith("(", k):
+                        index = skip_interpolation(text, k + 1, out)
+                    elif k < end and text[k] != "\n":
+                        index = k + 1
+                    else:
+                        index = k
+                last = index
+            else:
+                esc_interp = escape + "("
+                esc_len = len(escape)
+                quote_len = len(quote)
+                while index < end:
+                    ch = text[index]
+                    if ch == "\n":
+                        out.append(ch)
+                        if not multi:
+                            index += 1
+                            break
+                        index += 1
+                    elif text.startswith(esc_interp, index):
+                        index = skip_interpolation(text, index + esc_len + 1, out)
+                    elif text.startswith(escape, index) and index + esc_len < end and text[index + esc_len] != "\n":
+                        index += esc_len + 1
+                    elif text.startswith(quote, index):
+                        out.append('""')
+                        index += quote_len
+                        break
+                    else:
+                        index += 1
+                last = index
+    if last == 0:
+        return text.split("\n")
+    if last < end:
+        out.append(text[last:])
+    return "".join(out).split("\n")
+
+
 def code_lines(path: str) -> list[str]:
     """The file's lines, one per source line, without comments (`//`, and `/* */` anywhere, nested
     as Swift nests them) or the text of string literals, raw (`#"…"#`) ones too (each becomes `""`)."""
     with open(path, encoding="utf-8", errors="replace") as handle:
-        text = handle.read()
-    out: list[str] = []
-    depth = 0  # how many /* */ comments are open
-    quote = ""  # the open string literal's closing delimiter: `"` or `"""`, then a raw one's `#`s
-    escape = "\\"  # what starts an escape in it: a backslash, then a raw one's `#`s
-    index, end = 0, len(text)
-    while index < end:
-        char = text[index]
-        if char == "\n":
-            out.append(char)
-            if not quote.startswith('"""'):
-                quote = ""
-            index += 1
-        elif depth:
-            if text.startswith("/*", index):
-                depth += 1
-                index += 2
-            elif text.startswith("*/", index):
-                depth -= 1
-                index += 2
-            else:
-                index += 1
-        elif quote:
-            if text.startswith(escape + "(", index):
-                index = skip_interpolation(text, index + len(escape) + 1, out)
-            elif text.startswith(escape, index) and index + len(escape) < end and text[index + len(escape)] != "\n":
-                index += len(escape) + 1
-            elif text.startswith(quote, index):
-                out.append('""')
-                index += len(quote)
-                quote = ""
-            else:
-                index += 1
-        elif text.startswith("//", index):
-            newline = text.find("\n", index)
-            index = end if newline < 0 else newline
-        elif text.startswith("/*", index):
-            depth = 1
-            index += 2
-        elif (raw := RAW_OPEN.match(text, index)) or char == '"':
-            hashes = raw.group(1) if raw else ""
-            index += len(hashes)
-            quote = ('"""' if text.startswith('"""', index) else '"') + hashes
-            escape = "\\" + hashes
-            index += len(quote) - len(hashes)
-        else:
-            out.append(char)
-            index += 1
-    return "".join(out).split("\n")
+        return _code_lines_text(handle.read())
 
 
 class Blocks:
@@ -602,7 +660,16 @@ def host_has_glass(lines: list[str], blocks: Blocks, index: int, column: int) ->
     return glass_in(lines, blocks, blocks.bodies(str(blocks.names[owner])))
 
 
-def scan_popup_hosts(root: str) -> list[str]:
+def _may_have_popup_host(raw: str) -> bool:
+    return (
+        "NativePopupHost" in raw
+        or "adoptPopupStyle" in raw
+        or "NSPopover" in raw
+        or ("class" in raw and ("Panel" in raw or "Window" in raw))
+    )
+
+
+def scan_popup_hosts(root: str, _raw_cache: dict[str, str] | None = None) -> list[str]:
     """Every native popup host whose own body is not on the shared glass, and every stale entry."""
     findings: list[str] = []
     seen: set[tuple[str, str]] = set()
@@ -614,7 +681,13 @@ def scan_popup_hosts(root: str) -> list[str]:
                 continue
             path = os.path.join(directory, name)
             rel = os.path.relpath(path, root).replace(os.sep, "/")
-            lines = code_lines(path)
+            raw = _raw_cache.get(path) if _raw_cache is not None else None
+            if raw is None:
+                with open(path, encoding="utf-8", errors="replace") as handle:
+                    raw = handle.read()
+            if not _may_have_popup_host(raw):
+                continue
+            lines = _code_lines_text(raw)
             # A host call may wrap after its `(`: match the whole file, then find each hit's line.
             text = "\n".join(lines)
             starts = [0]
@@ -659,6 +732,7 @@ def scan(root: str) -> list[str]:
     findings: list[str] = []
     used: set[tuple[str, str]] = set()
     edge_allowed: list[str] = []
+    raw_cache: dict[str, str] = {}
     base = os.path.join(root, SOURCES)
     for directory, dirs, files in os.walk(base):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
@@ -668,77 +742,117 @@ def scan(root: str) -> list[str]:
             path = os.path.join(directory, name)
             rel = os.path.relpath(path, root).replace(os.sep, "/")
             with open(path, encoding="utf-8", errors="replace") as handle:
-                lines = handle.read().split("\n")
+                raw = handle.read()
+            if _may_have_popup_host(raw):
+                raw_cache[path] = raw
             if rel in TEAMMATE_SURFACES:
                 continue
+            has_glass_word = "Glass." in raw or "SurfaceView(" in raw or "GlassPanelView(" in raw
+            has_window_class = "class" in raw and ("NSPanel" in raw or "NSWindow" in raw)
+            has_hover_body = rel not in HOVER_HOSTS and ("HoverCardBody(" in raw or "HoverCardTextReporting" in raw)
+            has_floating_name = bool(FLOATING_FILE.search(name))
+            has_floating_style = "FloatingGlassStyle" in raw
+            active_rules = [
+                (r, p)
+                for r, p in RULES.items()
+                if any(n in raw for n in _RULE_NEEDLES[r]) and p.search(raw)
+            ]
+            check_unthemed_card = "takesThemeTint" in raw and bool(UNTHEMED_CARD.search(raw))
+            check_raw_glass = rel not in RAW_GLASS_BUILDERS and (
+                ("NSGlassEffectView" in raw or "glassEffect" in raw) and bool(RAW_GLASS_VIEW.search(raw))
+            )
+            check_raw_veil = ".veil" in raw and bool(RAW_NEUTRAL_VEIL.search(raw))
+            check_unthemed_tone = "tone:" in raw and bool(UNTHEMED_TONE.search(raw))
+            check_any_unthemed = check_unthemed_card or check_raw_glass or check_raw_veil or check_unthemed_tone
+            if (
+                not has_glass_word
+                and not has_window_class
+                and not has_hover_body
+                and not has_floating_name
+                and not has_floating_style
+                and not active_rules
+                and not check_any_unthemed
+            ):
+                continue
+            lines = raw.split("\n")
             allowed = ALLOWED.get(rel, {})
-            code_only = [line.split("//", 1)[0] for line in lines if not COMMENT.match(line)]
-            makes_glass = any(SHARED_GLASS.search(code) for code in code_only)
-            builds_glass = any(ANY_GLASS.search(code) for code in code_only)
-            builds_menu = any(MENU_PANEL.search(code) for code in code_only)
+            code_only = [line.split("//", 1)[0] for line in lines if not COMMENT.match(line)] if has_glass_word else []
+            makes_glass = bool(code_only) and any(SHARED_GLASS.search(code) for code in code_only)
+            builds_glass = bool(code_only) and any(ANY_GLASS.search(code) for code in code_only)
+            builds_menu = bool(code_only) and "makeMenuPanel(" in raw and any(MENU_PANEL.search(code) for code in code_only)
             glass_from = SURFACE_GLASS_FROM.get(rel)
             glass_elsewhere = bool(glass_from) and file_builds_glass(os.path.join(root, glass_from[0]))
-            hover = rel not in HOVER_HOSTS and any(HOVER_BODY.search(text) for text in lines)
-            floating = builds_glass or hover or bool(FLOATING_FILE.search(name))
-            for index, line in enumerate(lines):
-                if (
-                    not COMMENT.match(line)
-                    and SURFACE_WINDOW.search(line.split("//", 1)[0])
-                    and not builds_glass
-                    and not glass_elsewhere
-                ):
-                    if "surface-window" in allowed:
-                        used.add((rel, "surface-window"))
-                    elif not escaped(lines, index):
-                        where = f" (SURFACE_GLASS_FROM names {glass_from[0]}, which builds no glass)" if glass_from else ""
-                        findings.append(f"{rel}:{index + 1}: [surface-window] {line.strip()}{where}")
-                if not COMMENT.match(line) and HOVER_WINDOW.search(line.split("//", 1)[0]) and not makes_glass:
-                    if "hover-window" in allowed:
-                        used.add((rel, "hover-window"))
-                    elif not escaped(lines, index):
-                        findings.append(f"{rel}:{index + 1}: [hover-window] {line.strip()}")
-                if COMMENT.match(line):
-                    continue
-                code = line.split("//", 1)[0]
-                if floating and HARD_EDGE.search(code):
-                    if edge_escaped(lines, index):
-                        edge_allowed.append(f"{rel}:{index + 1}")
-                    else:
-                        findings.append(f"{rel}:{index + 1}: [hard-edge] {line.strip()}")
-                if hover:
-                    hits = [rule for rule, pattern in HOVER_RULES.items() if pattern.search(code)]
-                    if hover_fill_unsafe(code):
-                        hits.append("hover-body-fill")
+            hover = has_hover_body and bool(HOVER_BODY.search(raw))
+            floating = builds_glass or hover or has_floating_name
+            check_surface = has_window_class and not builds_glass and not glass_elsewhere and bool(SURFACE_WINDOW.search(raw))
+            check_hover_win = has_window_class and not makes_glass and bool(HOVER_WINDOW.search(raw))
+            check_hard_edge = floating and bool(HARD_EDGE.search(raw))
+            check_dense = builds_glass and bool(DENSE_FILL.search(raw))
+            check_menu_host = builds_menu and "NSHosting" in raw and bool(PLAIN_HOSTING.search(raw))
+            if (
+                check_surface
+                or check_hover_win
+                or check_hard_edge
+                or hover
+                or active_rules
+                or check_dense
+                or check_menu_host
+                or check_any_unthemed
+            ):
+                for index, line in enumerate(lines):
+                    if COMMENT.match(line):
+                        continue
+                    code = line.split("//", 1)[0]
+                    if check_surface and SURFACE_WINDOW.search(code):
+                        if "surface-window" in allowed:
+                            used.add((rel, "surface-window"))
+                        elif not escaped(lines, index):
+                            where = f" (SURFACE_GLASS_FROM names {glass_from[0]}, which builds no glass)" if glass_from else ""
+                            findings.append(f"{rel}:{index + 1}: [surface-window] {line.strip()}{where}")
+                    if check_hover_win and HOVER_WINDOW.search(code):
+                        if "hover-window" in allowed:
+                            used.add((rel, "hover-window"))
+                        elif not escaped(lines, index):
+                            findings.append(f"{rel}:{index + 1}: [hover-window] {line.strip()}")
+                    if check_hard_edge and HARD_EDGE.search(code):
+                        if edge_escaped(lines, index):
+                            edge_allowed.append(f"{rel}:{index + 1}")
+                        else:
+                            findings.append(f"{rel}:{index + 1}: [hard-edge] {line.strip()}")
+                    if hover:
+                        hits = [rule for rule, pattern in HOVER_RULES.items() if pattern.search(code)]
+                        if hover_fill_unsafe(code):
+                            hits.append("hover-body-fill")
+                        for rule in hits:
+                            if rule in allowed:
+                                used.add((rel, rule))
+                            elif not escaped(lines, index):
+                                findings.append(f"{rel}:{index + 1}: [{rule}] {line.strip()}")
+                    hits = [rule for rule, pattern in active_rules if pattern.search(code)]
+                    if check_dense and DENSE_FILL.search(code):
+                        hits.append("dense-fill")
+                    if check_menu_host and PLAIN_HOSTING.search(code):
+                        hits.append("menu-hosting")
+                    unthemed = check_any_unthemed and (
+                        (check_unthemed_card and bool(UNTHEMED_CARD.search(code)))
+                        or (check_raw_glass and bool(RAW_GLASS_VIEW.search(code)))
+                        or (check_raw_veil and bool(RAW_NEUTRAL_VEIL.search(code)))
+                        or (check_unthemed_tone and bool(UNTHEMED_TONE.search(code)))
+                    )
+                    if unthemed:
+                        if "unthemed-glass" in allowed:
+                            used.add((rel, "unthemed-glass"))
+                        elif not unthemed_escaped(lines, index):
+                            findings.append(f"{rel}:{index + 1}: [unthemed-glass] {line.strip()}")
                     for rule in hits:
                         if rule in allowed:
                             used.add((rel, rule))
-                        elif not escaped(lines, index):
-                            findings.append(f"{rel}:{index + 1}: [{rule}] {line.strip()}")
-                hits = [rule for rule, pattern in RULES.items() if pattern.search(code)]
-                if builds_glass and DENSE_FILL.search(code):
-                    hits.append("dense-fill")
-                if builds_menu and PLAIN_HOSTING.search(code):
-                    hits.append("menu-hosting")
-                unthemed = (
-                    bool(UNTHEMED_CARD.search(code))
-                    or (rel not in RAW_GLASS_BUILDERS and bool(RAW_GLASS_VIEW.search(code)))
-                    or bool(RAW_NEUTRAL_VEIL.search(code))
-                    or bool(UNTHEMED_TONE.search(code))
-                )
-                if unthemed:
-                    if "unthemed-glass" in allowed:
-                        used.add((rel, "unthemed-glass"))
-                    elif not unthemed_escaped(lines, index):
-                        findings.append(f"{rel}:{index + 1}: [unthemed-glass] {line.strip()}")
-                for rule in hits:
-                    if rule in allowed:
-                        used.add((rel, rule))
-                        continue
-                    if escaped(lines, index):
-                        continue
-                    findings.append(f"{rel}:{index + 1}: [{rule}] {line.strip()}")
-            if any("FloatingGlassStyle" in line for line in lines):
-                for index in unthemed_style_lines(code_lines(path)):
+                            continue
+                        if escaped(lines, index):
+                            continue
+                        findings.append(f"{rel}:{index + 1}: [{rule}] {line.strip()}")
+            if has_floating_style:
+                for index in unthemed_style_lines(_code_lines_text(raw)):
                     if "unthemed-glass" in allowed:
                         used.add((rel, "unthemed-glass"))
                     elif not unthemed_escaped(lines, index):
@@ -774,7 +888,7 @@ def scan(root: str) -> list[str]:
     for rel in sorted(TEAMMATE_SURFACES):
         if whole_repo and not os.path.exists(os.path.join(root, rel)):
             findings.append(f"{rel}:1: [teammate] stale allowance: no such file; remove it from TEAMMATE_SURFACES")
-    return findings + scan_popup_hosts(root)
+    return findings + scan_popup_hosts(root, _raw_cache=raw_cache)
 
 
 def file_builds_glass(path: str) -> bool:
