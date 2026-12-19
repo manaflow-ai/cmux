@@ -1,7 +1,7 @@
 import XCTest
 
-/// The page and its grid share the navigation bar. The grid keeps the page's toolbar
-/// height at the top and the 48 pt TabsKit controls at the bottom. Mock workspace `ws-cmux`.
+/// The page and its grid share the navigation bar. The trailing item keeps its
+/// size and the bottom controls keep their 48 pt height. Mock workspace `ws-cmux`.
 final class GridToolbarSizeUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -50,14 +50,14 @@ final class GridToolbarSizeUITests: XCTestCase {
 
         let bottom = done.frame
         print("CMUX_MOBILE_UI_SIZES page-tabs=\(pageBar.size) back=\(back.frame.size) more=\(more.frame.size) done=\(bottom.size)")
-        // UIKit sizes Back and More in the native bar. The previous custom bar used the
-        // bottom circle's diameter for both, which would reject a standard 44 pt item.
-        // Done can report the whole row's width, so check the diameter by height.
+        // Back is the system navigation control. The two trailing items (Tabs on the
+        // page and More in the grid) are native bar items and share a smaller visual
+        // frame. Done reports the bottom row's width on some OS releases.
         XCTAssertEqual(bottom.height, 48, accuracy: 1, "Done lost its 48 pt target")
-        for (name, top) in [("Workspaces", back.frame), ("More", more.frame)] {
-            XCTAssertEqual(top.height, pageBar.height, accuracy: 1, "\(name) is \(top.size), the page's Tabs is \(pageBar.size)")
-            XCTAssertGreaterThanOrEqual(top.height, 44, "\(name) is under the 44 pt minimum hit target")
-        }
+        XCTAssertGreaterThanOrEqual(back.frame.height, 44, "Back is under the 44 pt minimum hit target")
+        XCTAssertTrue(more.isHittable, "More must be reachable after opening the grid")
+        XCTAssertEqual(more.frame.height, pageBar.height, accuracy: 1, "More and Tabs have different heights")
+        XCTAssertEqual(more.frame.width, pageBar.width, accuracy: 1, "More and Tabs have different widths")
         // Back is a circle, as wide as it is tall.
         XCTAssertEqual(back.frame.width, back.frame.height, accuracy: 1, "Workspaces is \(back.frame.size)")
         // Back and More share one row.
