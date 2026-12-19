@@ -254,28 +254,47 @@ function testFile(): string | null {
  * Called once from test/preload.ts. Under the runner (CMUX_WEB_TEST_SHARED_SERVERS), routes this file's plain
  * Chromium launches and Vite servers to the run's shared ones; otherwise does nothing.
  */
-export async function installSharedServers(chromium: LaunchingType, env: Env = process.env) {
+function readSharedConfig(
+  env: Env,
+): { url: string; source: string; shares: { browser: boolean; vite: boolean } } | null {
   const url = sharedServersUrl(env);
-  if (!url) return;
+  if (!url) return null;
   // One file per process, as the runner runs them: with several, one file's needs would decide for all.
   const file = testFile();
-  if (!file) return;
+  if (!file) return null;
   let source: string;
   try {
     source = readFileSync(file, "utf8");
   } catch {
-    return;
+    return null;
   }
   const shares = sharesFromSource(source);
   // One half alone, to tell which one a file needs its own of.
   if (env.CMUX_WEB_TEST_SHARED_BROWSER === "0") shares.browser = false;
   if (env.CMUX_WEB_TEST_SHARED_VITE === "0") shares.vite = false;
-  if (shares.browser) shareBrowserLaunches(chromium, url);
+  return { url, source, shares };
+}
+
+/** Synchronous half of installSharedServers: wraps Playwright chromium.launch when Playwright loads. */
+export function installSharedBrowserLaunches(chromium: LaunchingType, env: Env = process.env) {
+  const config = readSharedConfig(env);
+  if (config?.shares.browser) shareBrowserLaunches(chromium, config.url);
+}
+
+/** Vite half of installSharedServers: does not require importing Playwright eagerly. */
+export async function installSharedViteServer(env: Env = process.env) {
+  const config = readSharedConfig(env);
+  if (!config) return;
   // Only files that drive a browser import Vite for a dev server; a jsdom file never pays for loading it here.
-  if (shares.vite && /\bcreateServer\b|requireBrowserLane|playwright/.test(source)) {
+  if (config.shares.vite && /\bcreateServer\b|requireBrowserLane|playwright/.test(config.source)) {
     const { mock } = await import("bun:test");
     const vite = await import("vite");
-    const createServer = sharedCreateServer(vite.createServer, url);
+    const createServer = sharedCreateServer(vite.createServer, config.url);
     await mock.module("vite", () => ({ ...vite, createServer }));
   }
+}
+
+export async function installSharedServers(chromium: LaunchingType, env: Env = process.env) {
+  installSharedBrowserLaunches(chromium, env);
+  await installSharedViteServer(env);
 }
