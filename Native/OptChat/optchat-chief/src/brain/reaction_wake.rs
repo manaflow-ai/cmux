@@ -68,6 +68,13 @@ pub struct JudgeAsk {
     pub prompt: String,
 }
 
+/// A one-shot request uses the same isolated session machinery for both jobs.
+#[derive(Clone, Copy, Debug)]
+pub enum JudgePurpose {
+    Reaction,
+    MemoryReview,
+}
+
 /// The cheap model that answers `WAKE: reason` or `SKIP: reason`; a call
 /// blocks (the brain calls it on a thread of its own).
 pub trait ReactionJudge: Send + Sync {
@@ -75,6 +82,14 @@ pub trait ReactionJudge: Send + Sync {
     /// `judge` and what the call cost in dollars, when the route says.
     fn judge_priced(&self, ask: &JudgeAsk) -> Result<(String, Option<f64>), String> {
         self.judge(ask).map(|t| (t, None))
+    }
+    /// Keep the purpose separate from the prompt so diagnostics need no prompt text.
+    fn judge_for(
+        &self,
+        ask: &JudgeAsk,
+        _purpose: JudgePurpose,
+    ) -> Result<(String, Option<f64>), String> {
+        self.judge_priced(ask)
     }
 }
 
