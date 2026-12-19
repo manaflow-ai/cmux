@@ -449,6 +449,7 @@ struct State {
     /// Keep these at the harness, across controller changes and retries
     /// that already include the outbound interrupt tap.
     yielded_turn: Option<String>,
+    interrupt_tools: input::InterruptTools,
     uncertain_output: bool,
     translator: Option<Arc<Translator>>,
     /// `codex app-server` bridged in process (`codex_app_server.rs`).
@@ -879,6 +880,7 @@ impl Started {
             interrupt_reader,
             codex_turns: Default::default(),
             yielded_turn: None,
+            interrupt_tools: input::InterruptTools::default(),
             // A replacement inherits a live pipe and only its unread
             // suffix. A preceding yield or dropped tool is unknowable.
             uncertain_output: resumed_at.is_some(),
@@ -1235,19 +1237,8 @@ impl State {
         if let Some(key) = self.spec.launch_key(self.launch_key_index) {
             redact_launch_key(&mut entry, key);
         }
-        // The hub tracks live tools by string ID. Retain untrackable
-        // starts as uncertainty even when the envelope was valid ACP.
-        if let Entry::In { msg } = &entry
-            && msg.get("method").and_then(Value::as_str) == Some(crate::rpc::method::SESSION_UPDATE)
-            && let Some(update) = msg.pointer("/params/update")
-            && matches!(
-                update.get("sessionUpdate").and_then(Value::as_str),
-                Some("tool_call" | "tool_call_update")
-            )
-            && !matches!(update.get("status").and_then(Value::as_str), Some("completed" | "failed"))
-            && update.get("toolCallId").and_then(Value::as_str).is_none_or(str::is_empty)
-        {
-            self.uncertain_output = true;
+        if !self.uncertain_output {
+            self.uncertain_output = !self.interrupt_tools.observe(&entry);
         }
         self.orphan.note_entry(&entry, self.translator.is_none());
         let h = self.next_h + 1;

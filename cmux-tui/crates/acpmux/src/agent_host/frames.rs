@@ -37,7 +37,13 @@ pub enum ControllerFrame {
         /// Compare the host cursor and interrupt generation in the same
         /// turn of its event loop. Older hosts ignore this optional field
         /// and answer an ordinary query, leaving the harness alone.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        // Never allow a pre-release host which knows only the old
+        // cursor check to write without deadlines and occupancy checks.
+        #[serde(
+            rename = "checked_text_interrupt",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
         interrupt_text: Option<TextInterrupt>,
     },
     /// The agent holder (`custody.rs`): on a connection of its own, instead of `Hello`. The

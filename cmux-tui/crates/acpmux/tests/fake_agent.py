@@ -1344,6 +1344,17 @@ def handle_prompt(rid, params):
     # tool call (TITLE, else "Run cargo test"), then blocks on the FIFO at PATH
     # (as "gate:") and ends: "worked" and end_turn, or cancelled when a
     # session/cancel came while it was blocked.
+    if text.startswith("hidden-call:"):
+        # This call and its updates are intentionally filtered before
+        # journal append. The text after it still advances hostSeq.
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": "hidden-id",
+                     "title": "write_todos", "status": "in_progress"})
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "after-hidden"}})
+        with open(text[len("hidden-call:"):].split("<", 1)[0].strip()) as gate:
+            gate.read()
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": "hidden-id", "status": "completed"})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
     if text.startswith("tool-then-cancel:"):
         update(sid, {"sessionUpdate": "tool_call", "toolCallId": "tc-1", "title": "Run the build",
                      "kind": "execute", "status": "in_progress"})

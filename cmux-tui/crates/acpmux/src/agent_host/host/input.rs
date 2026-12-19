@@ -42,6 +42,63 @@ impl CodexTurns {
     }
 }
 
+/// An owner can filter tools out of the journal yet acknowledge a
+/// later text chunk. Keep live IDs here, before any filtering. A missing,
+/// ambiguous or excessive ID keeps this step ineligible for a yield.
+#[derive(Default)]
+pub(super) struct InterruptTools {
+    open: std::collections::HashSet<(String, String)>,
+    approvals: std::collections::HashSet<Value>,
+}
+
+impl InterruptTools {
+    pub(super) fn observe(&mut self, entry: &Entry) -> bool {
+        let Entry::In { msg } = entry else { return true };
+        match msg.get("method").and_then(Value::as_str) {
+            Some(crate::rpc::method::SESSION_REQUEST_PERMISSION) => {
+                let Some(id) = msg.get("id") else { return false };
+                if self.approvals.len() >= 512
+                    || !(id.is_number() || id.as_str().is_some_and(|s| s.len() <= 1024))
+                {
+                    return false;
+                }
+                return self.approvals.insert(id.clone());
+            }
+            Some(crate::rpc::method::SESSION_UPDATE) => {}
+            _ => return true,
+        }
+        let Some(update) = msg.pointer("/params/update") else { return true };
+        let kind = update.get("sessionUpdate").and_then(Value::as_str);
+        if !matches!(kind, Some("tool_call" | "tool_call_update")) {
+            return true;
+        }
+        let ident = |v: Option<&Value>| {
+            v.and_then(Value::as_str)
+                .filter(|s| !s.is_empty() && s.len() <= 1024)
+                .map(str::to_owned)
+        };
+        let (Some(session), Some(call)) =
+            (ident(msg.pointer("/params/sessionId")), ident(update.get("toolCallId")))
+        else {
+            return false;
+        };
+        let key = (session, call);
+        match update.get("status").and_then(Value::as_str) {
+            Some("completed" | "failed") => {
+                self.open.remove(&key);
+            }
+            None if kind == Some("tool_call_update") => {}
+            _ => {
+                if self.open.len() >= 512 {
+                    return false;
+                }
+                self.open.insert(key);
+            }
+        }
+        true
+    }
+}
+
 impl State {
     /// Both writers are unbuffered, nonblocking Unix pipes. A single
     /// write within the POSIX minimum PIPE_BUF either fits now or writes
@@ -96,6 +153,9 @@ impl State {
     pub(super) async fn interrupt_text(&mut self, check: TextInterrupt) -> bool {
         if check.through != self.next_h
             || self.uncertain_output
+            || !self.interrupt_tools.open.is_empty()
+            || !self.interrupt_tools.approvals.is_empty()
+            || self.orphan.active_subagent_count() != 0
             || self.yielded_turn.as_ref() == Some(&check.turn_id)
             || self.output_held_back()
             || self.read_all
@@ -175,6 +235,11 @@ impl State {
         {
             self.max_out_id = self.max_out_id.max(n);
         }
+        // A dialog can disappear in the daemon before its decision
+        // reaches this host. Once queued the stdin writer fence applies.
+        if let Message::Response { id, .. } = &message {
+            self.interrupt_tools.approvals.remove(id);
+        }
         // Only a fresh prompt starts a new step. A steer adds input to
         // the same step. Claude's carried prompt merely adopts work that
         // could have emitted a tool before the controller reconnected.
@@ -184,6 +249,7 @@ impl State {
             && params.pointer("/_meta/steer").and_then(Value::as_bool) != Some(true)
             && params.pointer("/_meta/carried").and_then(Value::as_bool) != Some(true)
         {
+            self.interrupt_tools = InterruptTools::default();
             self.uncertain_output = false;
         }
         self.orphan.note_request(&message);

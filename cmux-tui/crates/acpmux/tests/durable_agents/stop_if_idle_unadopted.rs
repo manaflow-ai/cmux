@@ -366,9 +366,13 @@ async fn a_text_interrupt_after_a_filtered_plan_requires_a_fresh_turn() {
     // daemon is gone before we take the link. Never race its reader.
     let record = serde_json::from_value(daemon.host_record(&session)).unwrap();
     use acpmux::agent_host::{Entry, link};
-    let link::Connect::Ready(controller, _) = link::connect(record, 0).await.unwrap() else {
+    let through =
+        daemon.events(&session).iter().filter_map(|e| e["hostSeq"].as_u64()).max().unwrap();
+    let link::Connect::Ready(controller, adopted) = link::connect(record, through).await.unwrap()
+    else {
         panic!("the fixture needs a compatible host");
     };
+    assert!(adopted.acked_h <= through, "the fixture should start at a complete prefix");
     std::fs::write(&plan, b"issue plan").unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         let mut entries = controller.entries.lock().await;
@@ -458,4 +462,21 @@ async fn a_text_interrupt_protects_an_unreported_subprocess() {
     daemon.wait_event(&session, "agent finished", |e| e["kind"] == "turn_result");
     client.call("_acpmux/kill", json!({"sessionId":session})).await;
     assert_eq!(reply["error"]["code"], -32030, "crossed an unreported subprocess: {reply}");
+}
+
+#[tokio::test]
+async fn a_text_interrupt_respects_a_filtered_call_before_durable_text() {
+    let (daemon, session, gate, _) =
+        adopted_after("hidden-call", "hidden-call", |e| chunk(e, "after-hidden")).await;
+    assert!(!daemon.events(&session).iter().any(|event| event["kind"] == "tool_call"));
+    let mut rpc = daemon.rpc().await;
+    let info = rpc.call("_acpmux/info", json!({"sessionId":session})).await;
+    let reply = rpc
+        .reply(
+            "session/cancel",
+            json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}}),
+        )
+        .await;
+    ends_its_turn(&daemon, &session, &gate);
+    assert_eq!(reply["error"]["code"], -32030, "crossed a filtered call: {reply}");
 }

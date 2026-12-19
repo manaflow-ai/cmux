@@ -50,7 +50,11 @@ impl Hub {
         let sid = session.meta().agent_session_id.ok_or_else(changed_text)?;
         if child.translator.as_ref().is_some_and(|t| t.is_compacting())
             || self.holds_work_below(session)
-            || session.has_pending_permissions()
+            || !session.permissions.try_lock().is_ok_and(|state| {
+                state.pending.is_empty()
+                    && state.active_requests.is_empty()
+                    && state.recovering == 0
+            })
             || self.secrets.waiting_in(&session.id)
         {
             return Err(changed_text());

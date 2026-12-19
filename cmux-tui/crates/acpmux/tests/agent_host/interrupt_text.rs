@@ -379,3 +379,73 @@ async fn a_text_interrupt_protects_live_bash_wrappers() {
 async fn a_text_interrupt_cannot_arrive_after_a_silent_command_starts() {
     silent_harness_at_delivery(true, true).await;
 }
+
+#[test]
+fn a_text_interrupt_cannot_be_read_as_an_unchecked_legacy_query() {
+    let check = agent_host::TextInterrupt {
+        session_id: "s".into(),
+        turn_id: "t".into(),
+        through: 4,
+        deadline_ns: 321,
+    };
+    let current = ControllerFrame::Query { id: 1, interrupt_text: Some(check.clone()) };
+    let wire = serde_json::to_value(&current).unwrap();
+    assert!(
+        wire.get("interrupt_text").is_none(),
+        "an older host could write without checking expiry"
+    );
+    assert_eq!(serde_json::from_value::<ControllerFrame>(wire).unwrap(), current);
+    let old = json!({"t":"query","id":1,"interrupt_text":check});
+    assert!(matches!(
+        serde_json::from_value::<ControllerFrame>(old).unwrap(),
+        ControllerFrame::Query { interrupt_text: None, .. }
+    ));
+}
+
+#[tokio::test]
+async fn a_text_interrupt_waits_for_approval_delivery_at_the_host() {
+    let dir = scratch("awaiting-response");
+    let mut launch = spec(&dir, "s-ask");
+    launch.program = "python3".into();
+    launch.args=vec!["-c".into(),r#"
+import json,sys
+for line in sys.stdin:
+    req=json.loads(line)
+    if req.get("method")=="session/prompt":
+        print(json.dumps({"jsonrpc":"2.0","id":97,"method":"session/request_permission","params":{"sessionId":"s-ask","options":[]}}),flush=True)
+        text="question"
+    elif req.get("id")==97:
+        text="answered"
+    else:
+        continue
+    print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-ask","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":text}}}}),flush=True)
+"#.into()];
+    let record = link::spawn(&launcher(), &launch).await.unwrap();
+    let lock = live_lock(&dir, &record);
+    let (link, _) = connected(&record, 0).await;
+    let mut h = 0;
+    request(
+        &link,
+        1,
+        "session/prompt",
+        json!({"sessionId":"s-ask","prompt":[{"type":"text","text":"hello"}]}),
+    )
+    .await;
+    read_until(&link, &mut h, |e| chunk_text(e).as_deref() == Some("question")).await;
+    link.detach().await.unwrap();
+    drop(link);
+    let (link, _) = connected(&record, h).await;
+    let budget = Duration::from_secs(4);
+    let early = link.interrupt_text("s-ask".into(), "step".into(), h, budget).await.unwrap();
+    link.line(json!({"jsonrpc":"2.0","id":97,"result":{"outcome":{"outcome":"cancelled"}}}))
+        .await
+        .unwrap();
+    read_until(&link, &mut h, |e| chunk_text(e).as_deref() == Some("answered")).await;
+    let delivered = link.interrupt_text("s-ask".into(), "step".into(), h, budget).await.unwrap();
+    link.terminate(Duration::from_millis(500)).await.unwrap();
+    read_until(&link, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
+    wait_dead(lock).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!early, "cancel got ahead of an undelivered approval");
+    assert!(delivered, "the answer was delivered but the step remained protected");
+}
