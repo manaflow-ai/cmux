@@ -25,15 +25,12 @@ extension AgentPaneLaunchImages {
             if let only = toCapture.first { images[only.slot] = .some(await only.view.pageImage(for: .launch)) }
             return images
         }
-        await withTaskGroup(of: (String, NSImage?).self) { group in
-            for entry in toCapture {
-                group.addTask { @MainActor in
-                    (entry.slot, await entry.view.pageImage(for: .launch))
-                }
-            }
-            for await (slot, image) in group {
-                images[slot] = .some(image)
-            }
+        // task-owner: bounded to this function; every capture task is awaited in the loop below.
+        let captures = toCapture.map { entry in
+            (slot: entry.slot, task: Task { await entry.view.pageImage(for: .launch) })
+        }
+        for capture in captures {
+            images[capture.slot] = .some(await capture.task.value)
         }
         return images
     }
