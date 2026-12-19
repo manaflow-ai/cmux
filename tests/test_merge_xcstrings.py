@@ -310,6 +310,24 @@ def test_delete_versus_modify_conflicts():
     assert '"a"' in merged
 
 
+def test_delete_of_a_null_valued_key_applies():
+    base = catalog({"a": None, "b": unit("B")})
+    ours = catalog({"b": unit("B")})
+    theirs = catalog({"a": None, "b": unit("B")})
+    code, merged, stderr = run(base, ours, theirs)
+    assert code == 0, stderr
+    assert set(json.loads(merged)["strings"]) == {"b"}
+
+
+def test_delete_versus_modify_conflicts_when_the_base_value_is_null():
+    base = catalog({"a": None})
+    ours = catalog({})
+    theirs = catalog({"a": unit("changed")})
+    code, merged, stderr = run(base, ours, theirs)
+    assert code == 1, stderr
+    assert_conflict_preserves(merged, '"value": "changed"')
+
+
 def test_non_canonical_input_merges_without_reformatting():
     """Branches routinely carry a different catalog style from main. The driver
     must merge them anyway, and must not rewrite either side's formatting."""
