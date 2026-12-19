@@ -1,13 +1,16 @@
-/// What a quit saves before any session ends, in this order, each step
-/// under its own limit (slow quit, 2026-10-20): a step that hangs (a page
-/// that never answers, a daemon that never replies) costs the quit at most
-/// its limit, never the whole quit. The person's own data saves first
-/// (browser records, the window records, the sidebar, Home's drafts and
-/// unsent sends, the chat composers), the launch pictures after it. Cloud's
-/// network work starts first and runs beside the saves, so a slow network
-/// never delays one. If every step hangs they take ``worstCase`` (2.6 s), which fits
-/// a keep quit's deadline (``QuitDeadline/keepQuitLimit``) with the quit mark
-/// before them; in practice a few hundred ms.
+/// What a quit saves before any session ends, each step under its own limit
+/// (slow quit, 2026-10-20): a step that hangs (a page that never answers, a
+/// daemon that never replies) costs the quit at most its limit, never the
+/// whole quit. The browser records and the window records save first, in
+/// that order, and the window saves stop right after them. The rest (the
+/// sidebar, Home's drafts and unsent sends, the chat composers, then the
+/// launch pictures) start in that order and run beside each other: they
+/// write different files and wait on different processes, so the quit waits
+/// for the slowest of them, not their sum. Cloud's network work starts
+/// first and runs beside the saves, so a slow network never delays one. If every step hangs they take
+/// ``worstCase`` (1.3 s), which fits a keep quit's deadline
+/// (``QuitDeadline/keepQuitLimit``) with the quit mark before them; in
+/// practice a few hundred ms.
 ///
 /// The App fills each step from its services (`QuitCoordinator`).
 public struct QuitSaveSteps {
@@ -74,8 +77,10 @@ public struct QuitSaveSteps {
         var body: @MainActor () async -> Void
     }
 
-    /// The save steps in the order ``run(_:)`` runs them, each with its
-    /// limit. A step past its limit keeps running beside the next ones.
+    /// The save steps in the order ``run(_:)`` starts them, each with its
+    /// limit. The steps through ``lastOrderedStep`` run one after another;
+    /// the ones after it run beside each other. A step past its limit keeps
+    /// running beside the next ones.
     public var steps: [Step] {
         [Step(name: "browser_records", limit: .milliseconds(300), body: browserRecords),
          Step(name: "windows", limit: .milliseconds(500), body: windows),
@@ -93,20 +98,41 @@ public struct QuitSaveSteps {
     /// only marks whether Cloud ended with the saves.
     public var cloudLimit: Duration { .milliseconds(100) }
 
-    /// How long the steps take if every one of them hangs.
-    public var worstCase: Duration { steps.reduce(cloudLimit) { $0 + $1.limit } }
+    /// The last step that runs alone: the window saves stop right after it,
+    /// and every step after it runs beside the others.
+    public static let lastOrderedStep = "windows"
 
-    /// Starts Cloud's step, runs every save step in order, each under its
-    /// limit (`limiter`), then gives Cloud's step what is left of its limit.
+    /// The steps that run one after another, then the ones that run beside each other.
+    var phases: (ordered: [Step], beside: [Step]) {
+        let all = steps
+        let cut = all.firstIndex { $0.name == Self.lastOrderedStep }.map { $0 + 1 } ?? all.count
+        return (Array(all.prefix(cut)), Array(all.dropFirst(cut)))
+    }
+
+    /// How long the steps take if every one of them hangs: the ordered steps'
+    /// limits, the longest of the side-by-side ones, and Cloud's.
+    public var worstCase: Duration {
+        let (ordered, beside) = phases
+        return ordered.reduce(cloudLimit) { $0 + $1.limit } + (beside.map(\.limit).max() ?? .zero)
+    }
+
+    /// Starts Cloud's step, runs the ordered save steps one after another and
+    /// then the rest beside each other, each under its limit (`limiter`), then
+    /// gives Cloud's step what is left of its limit.
     @MainActor
     public func run(_ limiter: QuitStepLimiter) async {
         // task-owner: Cloud's quit work, awaited below under its limit; it may outlive it, and the process ends at the quit deadline.
         let cloudWork = Task { @MainActor [cloud] in await cloud() }
-        for step in steps {
+        let (ordered, beside) = phases
+        for step in ordered {
             await limiter.run(step.name, limit: step.limit, step.body)
-            // A windows step past its limit still runs; nothing saves windows from here.
-            if step.name == "windows" { stopSavingWindows() }
         }
+        // A windows step past its limit still runs; nothing saves windows from here.
+        stopSavingWindows()
+        // task-owner: the side-by-side save steps, started in their order on the main actor and each held to its own
+        // limit by `limiter` (a step past it is awaited in QuitSteps' finishOverruns); this waits for the slowest.
+        let running = beside.map { step in Task { @MainActor in await limiter.run(step.name, limit: step.limit, step.body) } }
+        for step in running { _ = await step.value }
         await limiter.run(Self.cloudStepName, limit: cloudLimit) { await cloudWork.value }
     }
 }
