@@ -351,7 +351,7 @@ final class GroupHeaderRowView: SidebarRowView {
             name.textColor = ink
             count.textColor = ink // the name's ink on the fill, smaller: one ink per fill (Leo 2026-10-27)
             glyph.symbolInk = ink
-            pin.contentTintColor = ink
+            pin.setTint(ink)
             chevron.contentTintColor = ink
             pinToggle?.button.tintOverride = ink
             moreButton.tintOverride = ink
@@ -391,7 +391,7 @@ final class GroupHeaderRowView: SidebarRowView {
         name.textColor = ink
         count.textColor = ink
         glyph.symbolInk = ink
-        pin.contentTintColor = ink
+        pin.setTint(ink)
         chevron.contentTintColor = ink
         moreButton.tintOverride = ink
         addButton.tintOverride = ink
@@ -437,7 +437,7 @@ final class GroupHeaderRowView: SidebarRowView {
         } else {
             glyph.symbolInk = quiet
         }
-        pin.contentTintColor = quiet
+        pin.setTint(quiet)
         chevron.contentTintColor = quiet
         moreButton.tintOverride = quiet
         addButton.tintOverride = quiet
@@ -470,7 +470,7 @@ final class GroupHeaderRowView: SidebarRowView {
         let ink = background.ink.nsColor.withAlphaComponent(alpha)
         name.textColor = ink
         glyph.symbolInk = ink
-        pin.contentTintColor = ink
+        pin.setTint(ink)
         count.textColor = SidebarStyle.TextInk.tertiary.color // the count off the chip, in the sidebar's tertiary ink
         chevron.contentTintColor = quiet
         moreButton.tintOverride = quiet
@@ -504,7 +504,7 @@ final class GroupHeaderRowView: SidebarRowView {
         count.textColor = ink
         glyph.symbolInk = ink
         let quiet = tokens.textSecondary.nsColor
-        pin.contentTintColor = quiet
+        pin.setTint(quiet)
         chevron.contentTintColor = quiet
         moreButton.tintOverride = quiet
         addButton.tintOverride = quiet
@@ -782,7 +782,7 @@ extension GroupHeaderRowView {
 
     // theme-scoped: called only inside performWithTheme
     fileprivate func paintMachine(ink: NSColor, words: NSColor? = nil) {
-        machineMark.contentTintColor = ink
+        machineMark.setTint(ink)
         machineWords.textColor = words ?? ink
         let color: NSColor? = switch machineTone {
         case .success: Palette.success

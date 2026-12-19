@@ -17,6 +17,12 @@ import CmuxNextWakeups
 /// (`CACurrentMediaTime` seconds, the `CLOCK_UPTIME_RAW` timebase of a key event's time), so a client can place each
 /// interval on the key events' clock (main-thread-large-session: refreshes missed between a key and its echo).
 ///
+/// In DEV and bench builds it counts the window display passes too (``WindowDisplayPasses``): `window_displays`,
+/// `window_displays_late` (a window displayed again inside one transaction), `window_displays_frames_2_plus` (the
+/// frames with one), `window_layouts_late` (a window laid out again after its display pass) and `window_late_frames`
+/// (the frames with either). `late_views: true` on `start` adds `window_displays_late_views`: the view that asked
+/// for each, and the view that wrote to it.
+///
 /// It also says why each missed refresh was late (``FrameMissSplit``): `missed_split` counts `main_late`, `commit_late`
 /// and `presented_late`, and `missed_frames` lists the first misses with their stamps. A third observer, just before
 /// Core Animation's commit, stamps the end of each turn's main work. The reply is plain Foundation values (the App's route makes it
@@ -51,11 +57,13 @@ public final class DebugFrameProbe {
 
     public init() {}
 
-    /// `action`: "start", "stop", "reset", or anything else to read the record; `raw` adds the per-frame arrays.
-    public func handle(action: String?, raw: Bool) -> [String: Any] {
+    /// `action`: "start", "stop", "reset", or anything else to read the record; `raw` adds the per-frame arrays;
+    /// `lateViews` (on "start") names the view behind each late display pass until "stop".
+    public func handle(action: String?, raw: Bool, lateViews: Bool = false) -> [String: Any] {
         switch action ?? "read" {
         case "start":
             start()
+            layouts.start(namesLateViews: lateViews)
         case "stop":
             let stats = stats(raw: raw)
             stop()
