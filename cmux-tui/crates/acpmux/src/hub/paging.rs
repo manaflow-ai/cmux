@@ -89,6 +89,9 @@ pub const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     // A line from outside any chat, such as cmux Cloud's after it resized the machine
     // (`server/methods/host_notice.rs`).
     "host_notice",
+    // A live page posted into the chat from outside it, drawn as a render card
+    // (`server/methods/render_post.rs`).
+    "render_card",
     // A chat moved to another place from the place menu (`server/place_set.rs`).
     "moved",
     // A model name read as its catalog id, or a turn retried under it (`model_alias.rs`).

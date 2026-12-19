@@ -3863,6 +3863,8 @@ const staysOut = (row: AcpmuxRow) =>
   row.kind === "moved" ||
   // A recap is about the whole chat, not the turn above it.
   row.kind === "recap" ||
+  // A page posted into the chat from outside any turn (`acpmux render`).
+  row.kind === RENDER ||
   // So is where the person left off (SinceDivider.tsx).
   row.kind === SINCE_DIVIDER ||
   // A memory offer awaits Accept or Dismiss (MemoryOfferCard.tsx).

@@ -198,6 +198,8 @@ mod host_level;
 #[cfg(test)]
 mod host_notice_tests;
 mod host_view;
+#[cfg(test)]
+mod render_post_tests;
 #[cfg(all(test, unix))]
 pub(crate) use host_view::FakeHosts;
 mod hosts;

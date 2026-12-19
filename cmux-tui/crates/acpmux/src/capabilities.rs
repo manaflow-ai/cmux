@@ -755,6 +755,9 @@ pub const CAPABILITIES: &[Capability] = &[
     // A turn's frames of the chat's page as it formed, for the frames strip and the live preview
     // window (`hub/turn_frames.rs`, RFD 0151).
     Capability { id: "turn-frames-v1", wire: &[method::MUX_TURN_FRAMES] },
+    // A live page posted into a chat from outside it, drawn as a render card with no turn
+    // (`server/methods/render_post.rs`, `acpmux render`; RFD 0150).
+    Capability { id: "render-post-v1", wire: &["_acpmux/render_post"] },
     // A wrap-up card's Try it on, Keep and Revert (`customize_run.rs`).
     Capability { id: "customize-run-v1", wire: &[method::MUX_CUSTOMIZE_RUN] },
     // `acp.session.fork` with `subagentId` (a subagent's own conversation as a chat of its own),

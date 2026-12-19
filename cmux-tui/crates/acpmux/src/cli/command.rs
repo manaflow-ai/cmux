@@ -1220,6 +1220,20 @@ pub enum Command {
         #[arg(long, value_name = "PATH")]
         tree: Option<std::path::PathBuf>,
     },
+    /// Post a live page into a chat as a render card, with no turn and no tokens (cmuxterm-hq RFD
+    /// 0150): FILE is a self-contained HTML page (a gallery card from `bun run gallery:card`), or
+    /// `-` for stdin. The page travels in the chat's journal, so every client of the chat draws it,
+    /// whichever host made it. At most 1 MiB.
+    #[command(
+        after_help = "Examples:\n  acpmux render leo card.html --title 'Sidebar, after'\n  bun run gallery:card sidebar --out /dev/stdout | acpmux render leo -"
+    )]
+    Render {
+        session: String,
+        #[arg(value_name = "FILE")]
+        file: String,
+        #[arg(long)]
+        title: Option<String>,
+    },
     /// Make a session the successor of sessions that died or moved (a rotation, a restart under a
     /// new name, a move): a message to one of them reaches it, here and through the mesh hub.
     /// Each name it takes over keeps the names that one answered to.

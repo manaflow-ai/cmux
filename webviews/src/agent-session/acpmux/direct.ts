@@ -10966,6 +10966,37 @@ export class AcpmuxDirectClient {
           const id = `host-notice-${event.seq}`;
           this.rows.set(id, { id, version: 1, at: event.at, kind: "notice", text: msg.text });
         }
+      } else if (event.kind === "render_card") {
+        // A live page posted into the chat from outside any turn (`acpmux render`, acpmux
+        // `server/methods/render_post.rs`; cmuxterm-hq RFD 0150): the same render card a turn's
+        // render call draws (`rows/RenderRow.tsx`), its page carried in the record so every
+        // client draws it, whichever host made it.
+        if (typeof msg.html === "string" && msg.html.trim()) {
+          this.holdAssistantSegment();
+          this.streamingActivity = undefined;
+          const id = `render-card-${event.seq}`;
+          const input = { html: msg.html, ...(typeof msg.title === "string" ? { title: msg.title } : {}) };
+          this.rows.set(id, {
+            id,
+            version: 1,
+            at: event.at,
+            // conversation/turns.ts `RENDER`.
+            kind: "render",
+            items: [
+              {
+                kind: "tool",
+                text: "",
+                tool: {
+                  id,
+                  title: "render",
+                  status: "completed",
+                  inputSummary: JSON.stringify(input),
+                  output: '{"rendered":true}',
+                },
+              },
+            ],
+          });
+        }
       } else if (event.kind === "moved") {
         // acpmux moved the chat to another machine or cmux Cloud (`server/place_set.rs`): one
         // centered hairline divider where the handoff happened (`conversation/MovedDivider.tsx`).
