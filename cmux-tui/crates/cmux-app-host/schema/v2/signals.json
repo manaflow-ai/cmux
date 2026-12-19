@@ -224,7 +224,7 @@
                         "type": "object",
                         "required": ["id", "usedPercent", "resetsAtMs"],
                         "properties": {
-                          "id": { "type": "string", "description": "session (5 hours), weekly, weekly_opus, weekly_sonnet, or a length such as 60m." },
+                          "id": { "type": "string", "description": "session (5 hours), weekly, weekly_opus, weekly_sonnet, weekly_fable, or a length such as 60m." },
                           "usedPercent": { "type": "number", "description": "0 to 100." },
                           "resetsAtMs": { "type": ["number", "null"], "description": "Unix ms of the reset, when the harness gave one." }
                         }

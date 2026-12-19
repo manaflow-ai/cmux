@@ -23,6 +23,7 @@ const WINDOWS: &[(&str, &str)] = &[
     ("seven_day", "weekly"),
     ("seven_day_opus", "weekly_opus"),
     ("seven_day_sonnet", "weekly_sonnet"),
+    ("seven_day_fable", "weekly_fable"),
 ];
 
 fn window_id(claude: &str) -> Option<&'static str> {

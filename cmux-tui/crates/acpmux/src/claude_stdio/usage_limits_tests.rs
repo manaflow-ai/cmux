@@ -34,6 +34,7 @@ async fn a_rate_limit_event_names_each_window_in_percent() {
             "unifiedWindows": {
                 "five_hour": {"utilization": 0.07, "resetsAt": 1_789_000_000},
                 "seven_day": {"utilization": 0.4, "resetsAt": 1_790_500_000},
+                "seven_day_fable": {"utilization": 0.123, "resetsAt": 1_790_600_000},
                 "seven_day_overage_included": {"utilization": 0.1, "resetsAt": 1_790_500_000},
             },
             "isUsingOverage": false,
@@ -46,6 +47,7 @@ async fn a_rate_limit_event_names_each_window_in_percent() {
             {"id": "session", "usedPercent": 7.0, "resetsAt": 1_789_000_000},
             {"id": "weekly", "usedPercent": 40.0, "resetsAt": 1_790_500_000},
             {"id": "weekly_opus", "usedPercent": 81.5, "resetsAt": 1_790_000_000},
+            {"id": "weekly_fable", "usedPercent": 12.3, "resetsAt": 1_790_600_000},
         ]})]
     );
 }

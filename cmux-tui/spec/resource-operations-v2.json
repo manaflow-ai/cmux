@@ -16408,7 +16408,7 @@
             "kind": "primitive",
             "name": "string"
           },
-          "description": "session (the 5-hour window), weekly, weekly_opus, weekly_sonnet, or a length such as 60m."
+          "description": "session (the 5-hour window), weekly, weekly_opus, weekly_sonnet, weekly_fable, or a length such as 60m."
         },
         "used_percent": {
           "required": true,
