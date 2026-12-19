@@ -40,44 +40,22 @@ let transcriptChunk: Promise<TranscriptModule> | undefined;
 /**
  * Loads the transcript's chunk once (ChiefTranscriptView.tsx); a failed load is forgotten, so the next
  * call tries again. The import is its own step, as on the guest page (GuestPage.tsx loadGuestTranscript):
- * the bundler wraps `import()` with its preload of the chunk's modules.
+ * the bundler wraps `import()` with its preload of the chunk's modules. The rest of the pane sheet
+ * (main.tsx) is in before the chunk resolves, so no row draws unstyled.
  */
 export function loadChiefTranscript(): Promise<TranscriptModule> {
-  const fetchChunk = async (): Promise<TranscriptModule> => import("./ChiefTranscriptView");
+  const fetchChunk = async (): Promise<TranscriptModule> => {
+    const [chunk] = await Promise.all([
+      import("./ChiefTranscriptView"),
+      import("../agent-session/guest/transcriptSheet"),
+    ]);
+    return chunk;
+  };
   transcriptChunk ??= fetchChunk().catch((error: unknown) => {
     transcriptChunk = undefined;
     throw error;
   });
   return transcriptChunk;
-}
-
-/** Tries to load the transcript's chunk again after a failed load: 1 s, 2 s, 4 s ... up to 30 s apart. */
-const CHUNK_RETRY_FIRST_MS = 1_000;
-const CHUNK_RETRY_MAX_MS = 30_000;
-/// The failed loads after which the page reloads (once): the browser may keep a failed module fetch
-/// for the page's life (#38101 F1), so asking the same import again cannot land.
-const CHUNK_RELOAD_AFTER = 2;
-/// The tab's last reload for a failed chunk; one within `CHUNK_RELOAD_GAP_MS` keeps asking instead,
-/// so a chunk that cannot load anywhere never reloads the page in a loop.
-const CHUNK_RELOAD_KEY = "cmux.chief.chunkReloadAt";
-const CHUNK_RELOAD_GAP_MS = 5 * 60_000;
-const reloadWindow = () => window.location.reload();
-interface ChunkLoad {
-  delay: number;
-  /// The failed loads before this one.
-  failures: number;
-}
-
-/// Whether this tab may reload for a failed chunk now, and if so records that it did.
-function mayReloadForChunk(): boolean {
-  try {
-    const last = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? 0);
-    if (Date.now() - last < CHUNK_RELOAD_GAP_MS) return false;
-    window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function browserStorage(): Storage {
@@ -233,6 +211,23 @@ function ChiefChat({
   const linkDownLasting = useQuietConnect(connection === "connecting" || connection === "reconnecting");
   const [loginRun, setLoginRun] = useState<string>();
   const [expanded, setExpanded] = useState(() => new Set<string>());
+  // The transcript's chunk loads beside the ticket and the socket, so it is in before the first rows.
+  const [view, setView] = useState<TranscriptModule>();
+  const hasRows = rows.length > 0;
+  useEffect(() => {
+    if (view) return;
+    let live = true;
+    void loadChiefTranscript().then(
+      (chunk) => {
+        if (live) setView(chunk);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+    // A failed load tries again when the first rows arrive.
+  }, [view, hasRows]);
   // The transcript's chunk loads beside the ticket and the socket, so it is in before the first rows.
   // A failed load (a dropped connection) keeps trying on its own, 1 s, 2 s, 4 s ... up to 30 s apart,
   // as the guest page does, and says nothing until the failure has lasted (then one quiet line, no

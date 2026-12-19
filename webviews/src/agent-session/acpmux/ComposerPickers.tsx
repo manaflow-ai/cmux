@@ -7,10 +7,10 @@ import React, {
   useCallback,
   useContext,
   useEffect,
-  useEffectEvent,
   useMemo,
   useRef,
   useState,
+  useEffectEvent,
   memo,
   useLayoutEffect,
 } from "react";
@@ -36,10 +36,10 @@ import {
   resolvedModel,
 } from "./defaultChoice";
 import {
-  type ChipPlace,
-  lastChipsKey,
   loadLastChips,
   rememberLastChips,
+  type ChipPlace,
+  lastChipsKey,
   levelPicked,
   noteLevelPicked,
 } from "./chipMemory";
@@ -175,15 +175,15 @@ import {
   type ModeIconName,
   RECOMMENDED_BADGE,
   type ShownMode,
-  cloudPickableModes,
   cloudStartAgent,
-  cloudStartMode,
   harnessFamilyMenu,
   harnessModeMenu,
   highestMode,
   OPENCODE_ACCESS_ROWS,
   remoteStartMode,
   shownModes,
+  cloudPickableModes,
+  cloudStartMode,
 } from "./harnessModes";
 import {
   PICKER_LABELS,
