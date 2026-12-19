@@ -50,7 +50,7 @@ extension AppServices {
     /// New Incognito Window): a new tab in the source page's
     /// window when that is incognito, else a new incognito window.
     func openOffTheRecord(_ url: URL?, source: (any BrowserTab)?) {
-        guard ChromeBrowserPolicy.incognitoMode(settings.managedPolicy) != .disabled else { return }
+        guard ChromeBrowserPolicy.incognitoMode(settings?.managedPolicy ?? [:]) != .disabled else { return }
         if let source, let key = cache.key(of: source), let (_, pane) = locateTabOnAnyMachine(key),
            let workspace = workspaceID(of: pane), windows.isIncognito(workspace: workspace),
            let controller = paneController(for: pane) {
