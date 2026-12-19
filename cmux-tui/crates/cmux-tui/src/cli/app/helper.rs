@@ -255,7 +255,11 @@ pub(super) fn doctor_failed(method: &str, result: &Value) -> bool {
 }
 
 pub(super) fn doctor_status(method: &str, result: &Value, output: OutputMode) -> i32 {
-    if doctor_failed(method, result) { 1 } else { super::wire::print_local_success(result, output) }
+    if doctor_failed(method, result) {
+        1
+    } else {
+        super::super::wire::print_local_success(result, output)
+    }
 }
 
 fn call(method: &'static str, params: Map<String, Value>, timeout: Option<Duration>) -> AppCommand {
