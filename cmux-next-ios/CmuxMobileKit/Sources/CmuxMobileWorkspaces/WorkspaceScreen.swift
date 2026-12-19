@@ -371,7 +371,7 @@ public struct WorkspaceScreen: View {
             .foregroundStyle(theme.colors.label.color)
             .padding(.horizontal, 16)
             .frame(minHeight: 40)
-            .glassEffect(.regular, in: .capsule)
+            .cmuxMobileGlassEffect(.regular, in: .capsule)
             .dynamicTypeSize(...DynamicTypeSize.accessibility3)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.updatesFrequently)
@@ -388,7 +388,7 @@ public struct WorkspaceScreen: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .frame(minHeight: 40)
-            .glassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
+            .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 20, style: .continuous))
             .dynamicTypeSize(...DynamicTypeSize.accessibility3)
             .accessibilityElement(children: .combine)
             .cmuxMobileDismissibleToast(entry: placement.entry, announcement: text) {
@@ -527,10 +527,9 @@ struct WorkspaceHostBar: ViewModifier {
                         }
                     }
                     if showTitle {
-                        ToolbarItem(placement: .principal) {
+                        cmuxMobileToolbarItem(placement: .principal, hidden: true) {
                             WorkspaceGridTitle(source: source, shown: true)
                         }
-                        .sharedBackgroundVisibility(.hidden)
                     }
                     if showsGrid && !source.isSelectingTabs {
                         // The grid's More is the bar's own item, so a pop from the grid morphs it into
@@ -646,7 +645,7 @@ struct WorkspaceGridHeader: View {
                         .contentShape(.circle)
                 }
                 .buttonStyle(.cmuxPressGlass)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .cmuxMobileGlassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel(splitDetail?.toggleLabel ?? "Workspaces")
                 Spacer()
             }
@@ -659,11 +658,30 @@ struct WorkspaceGridHeader: View {
         .background {
             // Up to the window's top edge, so the corner is the window's and the row's top is
             // the reader's height less the row.
+            cornerReader
+        }
+    }
+
+    @ViewBuilder
+    private var cornerReader: some View {
+        if #available(iOS 26.0, *) {
             GeometryReader { window in
-                let corner = metrics.cornerToClear(window.containerCornerInsets.topLeading, room: cornerRoom)
                 Color.clear
-                    .onChange(of: metrics.topLeading(rowY: window.size.height - metrics.overviewTopControl, corner: corner),
+                    .onChange(of: metrics.topLeading(
+                        rowY: window.size.height - metrics.overviewTopControl,
+                        corner: metrics.cornerToClear(window.containerCornerInsets.topLeading, room: cornerRoom)),
                               initial: true) { _, x in
+                        backX = x
+                    }
+                    .onLeadingCornerRoomChange { cornerRoom = $0 }
+            }
+            .ignoresSafeArea()
+        } else {
+            GeometryReader { window in
+                Color.clear
+                    .onChange(of: metrics.topLeading(
+                        rowY: window.size.height - metrics.overviewTopControl,
+                        corner: .zero), initial: true) { _, x in
                         backX = x
                     }
                     .onLeadingCornerRoomChange { cornerRoom = $0 }

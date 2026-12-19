@@ -57,7 +57,7 @@ struct ComposerFieldSurface: ViewModifier {
                 .modifier(TouchGrow(press: press, drawn: look != nil, reduceMotion: reduceMotion))
                 .opacity(look == nil ? 0 : 1)
             }
-            .glassEffect(look == nil ? .regular.interactive() : .identity, in: shape)
+            .cmuxMobileGlassEffect(look == nil ? .regular.interactive() : .identity, in: shape)
     }
 }
 
