@@ -29,6 +29,7 @@ final class MetalChatTranscript {
     private var memo: [String: MetalChatRows.Entry] = [:]
     private var shown: [TranscriptItem] = []
     private var images = MetalChatImages()
+    private var imageIDs: [String: String] = [:]
     private var generation = 0
 
     /// Puts the Metal transcript over `list` (hidden) in `container`, in `area` (the space between the top chrome
@@ -66,6 +67,8 @@ final class MetalChatTranscript {
         builder = ChatTranscriptBuilder(diffs: store.diffs)
         memo = [:]
         shown = []
+        imageIDs = [:]
+        images = MetalChatImages()
         generation += 1
         reload()
         observe()
@@ -97,9 +100,9 @@ final class MetalChatTranscript {
                                   permissionBarHidden: surface.permissionBarHidden,
                                   startLabels: store.startLabels,
                                   folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
-        let items = MetalChatRows.items(built, messages: MetalChatRows.messages(turns), memo: &memo)
+        let items = MetalChatRows.items(built, messages: MetalChatRows.messages(turns), memo: &memo, imageIDs: &imageIDs)
         apply(items)
-        images.load(turns: turns, into: view, source: store.source)
+        images.load(turns: turns, itemIDs: imageIDs, into: view, source: store.source)
     }
 
     private static func same(_ a: TranscriptItem, _ b: TranscriptItem) -> Bool {

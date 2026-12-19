@@ -5,7 +5,7 @@ import ImageIO
 import UIKit
 
 /// The prompts' image attachments for the Metal transcript: each decoded once, off the main thread, into the
-/// surface's image for its item (`img-<attachment id>`). An attachment without its bytes (a recorded prompt's, on
+/// surface's image for its item. An attachment without its bytes (a recorded prompt's, on
 /// the Mac) is asked of the session's source, as the UIKit thumbnails ask it.
 @MainActor
 struct MetalChatImages {
@@ -31,11 +31,13 @@ struct MetalChatImages {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    mutating func load(turns: [AgentTurn], into view: MetalTranscriptUIView, source: any AgentSessionSource) {
+    /// `itemIDs`: each attachment's item id (`MetalChatRows.items`).
+    mutating func load(turns: [AgentTurn], itemIDs: [String: String], into view: MetalTranscriptUIView,
+                       source: any AgentSessionSource) {
         for turn in turns {
             for attachment in turn.attachments where attachment.kind == .image && !requested.contains(attachment.id) {
+                guard let id = itemIDs[attachment.id] else { continue }
                 requested.insert(attachment.id)
-                let id = "img-\(attachment.id)"
                 Task { [weak view] in
                     var data = attachment.data
                     if data == nil { data = await source.attachmentData(attachment) }

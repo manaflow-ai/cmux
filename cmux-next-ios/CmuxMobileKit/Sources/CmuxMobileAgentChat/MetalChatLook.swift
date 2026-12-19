@@ -22,7 +22,7 @@ enum MetalChatLook {
     }
 
     static func makeView() -> MetalTranscriptUIView? {
-        MetalTranscriptUIView(metrics: metrics)
+        MetalTranscriptUIView(metrics: metrics, presenter: PhoneChatPresenter())
     }
 }
 #endif

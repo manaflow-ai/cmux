@@ -4,7 +4,8 @@ import CmuxMetalTranscript
 import CmuxMobileDiff
 import Foundation
 
-/// The chat's rows (`ChatTranscriptBuilder`, the same rows the UIKit list draws) as the Metal transcript's items.
+/// The chat's rows (`ChatTranscriptBuilder`, the same rows the UIKit list draws) as the Metal transcript's items,
+/// each carrying its UIKit look (`PhoneChatRowID`: style, icon, the row's gap) for `PhoneChatPresenter`.
 ///
 /// One item per row, keyed by the row's id, except an answer: its block rows (one per markdown block in the UIKit
 /// list) are one text item holding the whole message, since the Metal document splits markdown into blocks itself
@@ -12,26 +13,26 @@ import Foundation
 ///
 /// | Row | Item |
 /// | --- | --- |
-/// | session line | assistant `thought`, the line's words (`session-start`) |
-/// | prompt | user `text`; each image attachment a user `image` item before it; file names as a last line |
-/// | another agent's message, steer | user `text` (the sender's name, then the message) |
-/// | Chief context | user `thought` |
-/// | answer blocks | one assistant `text` with the message's markdown |
-/// | thought | assistant `thought`, title "Thinking" (live) or "Thought" |
-/// | tool, tool group, worked line | assistant `tool` with no output (the UIKit row is one closed line): title is the verb and object, `status` |
-/// | edit | one assistant `diff` per file: the file path, its snippet lines (12 changed lines, 1 of context, as the UIKit card) |
-/// | edited files | assistant `tool`, "N files changed" |
-/// | permission, question, next step, who else | assistant `tool` (running while it waits) or `text` |
-/// | working, stopped, failed | assistant `tool` (running, none, failed) |
-/// | notice, background line, subagent pill and footer | assistant `tool`, one line |
+/// | session line | assistant `thought`, style `session` |
+/// | prompt, another agent's message, steer | user `text`, style `prompt` (a bubble); each image attachment a user `image` before it; file names as a last line |
+/// | Chief context | user `thought`, style `thought` |
+/// | answer blocks | one assistant `text` with the message's markdown, style `answer` |
+/// | thought | assistant `thought`, title "Thinking" (live, words shown) or "Thought" (closed) |
+/// | tool | assistant `tool`, style `tool`: title `verb\tobject`, its kind's symbol, `status`; no output (the UIKit row is closed) |
+/// | tool group | style `group`: title `summary\tduration` |
+/// | worked line | style `worked`: its label, the chevron, the hairline |
+/// | edit | one assistant `diff` per file, style `edit`: `Edited\tpath\t+N\t−M`, the snippet's lines (12 changed, 1 of context) |
+/// | edited files | style `files`: `N files changed\t+N\t−M` |
+/// | permission, subagents, working, stopped, failed, notice, who else, background line, subagent pill and footer | style `line`: an icon and one line (failed: the error under it) |
+/// | question, next step | assistant `text` (style `answer`), no buttons |
 /// | action row | skipped: the Metal transcript has no buttons yet |
 enum MetalChatRows {
     /// What made an item, compared before converting again (strings from unchanged turns share storage, so equal
     /// sources compare in constant time).
     enum Source: Equatable {
-        case row(ChatRow.Kind)
-        case message(String)
-        case image(String, Int)
+        case row(ChatRow.Kind, Double)
+        case message(String, Double)
+        case image(String, Int, Double)
     }
 
     struct Entry {
@@ -39,20 +40,22 @@ enum MetalChatRows {
         var item: TranscriptItem
     }
 
-    /// The items for `rows` (in order), reusing `memo`'s items whose source did not change.
+    /// The items for `turns` (in order), reusing `memo`'s items whose source did not change. `imageIDs` gets each
+    /// image attachment's item id.
     @MainActor
-    static func items(_ turns: [ChatTurnRows], messages: [String: String], memo: inout [String: Entry]) -> [TranscriptItem] {
+    static func items(_ turns: [ChatTurnRows], messages: [String: String], memo: inout [String: Entry],
+                      imageIDs: inout [String: String]) -> [TranscriptItem] {
         var out: [TranscriptItem] = []
         var seen: Set<String> = []
-        func emit(_ id: String, _ source: Source, _ make: () -> TranscriptItem?) {
-            guard !seen.contains(id) else { return }
-            seen.insert(id)
-            if let entry = memo[id], entry.source == source {
+        func emit(_ key: String, _ source: Source, _ make: () -> TranscriptItem?) {
+            guard !seen.contains(key) else { return }
+            seen.insert(key)
+            if let entry = memo[key], entry.source == source {
                 out.append(entry.item)
                 return
             }
             guard let item = make() else { return }
-            memo[id] = Entry(source: source, item: item)
+            memo[key] = Entry(source: source, item: item)
             out.append(item)
         }
         for turn in turns {
@@ -60,29 +63,36 @@ enum MetalChatRows {
                 switch row.kind {
                 case .block(let messageID, _):
                     let markdown = messages[messageID] ?? ""
-                    emit("m-\(messageID)", .message(markdown)) {
-                        TranscriptItem(id: "m-\(messageID)", role: .assistant, kind: .text, string: markdown)
+                    let key = "m-\(messageID)"
+                    emit(key, .message(markdown, row.gap)) {
+                        TranscriptItem(id: PhoneChatRowID(rowID: key, style: .answer, gap: row.gap).id, role: .assistant,
+                                       kind: .text, string: markdown)
                     }
                 case .prompt(_, let attachments, _, _), .incoming(_, let attachments, _):
+                    var gap = row.gap
                     for attachment in attachments where attachment.kind == .image {
-                        let id = "img-\(attachment.id)"
-                        emit(id, .image(attachment.id, attachment.data?.count ?? 0)) {
+                        let key = "img-\(attachment.id)"
+                        let id = PhoneChatRowID(rowID: key, style: .image, gap: gap).id
+                        imageIDs[attachment.id] = id
+                        emit(key, .image(attachment.id, attachment.data?.count ?? 0, gap)) {
                             TranscriptItem(id: id, role: .user, kind: .image, string: attachment.name,
                                            imageSize: MetalChatImages.pixelSize(attachment) ?? CGSize(width: 200, height: 150))
                         }
+                        gap = 6
                     }
-                    emit(row.id, .row(row.kind)) { item(row) }
+                    emit(row.id, .row(row.kind, gap)) { item(row, gap: gap) }
                 case .edit(let call, let files):
                     if let files, !files.isEmpty {
                         for (index, preview) in files.enumerated() {
-                            let id = "\(row.id)#\(index)"
-                            emit(id, .row(row.kind)) { diff(id: id, preview: preview, call: call) }
+                            let key = "\(row.id)#\(index)"
+                            let gap = index == 0 ? row.gap : 8
+                            emit(key, .row(row.kind, gap)) { diff(key: key, gap: gap, preview: preview, call: call) }
                         }
                     } else {
-                        emit(row.id, .row(row.kind)) { item(row) }
+                        emit(row.id, .row(row.kind, row.gap)) { item(row, gap: row.gap) }
                     }
                 default:
-                    emit(row.id, .row(row.kind)) { item(row) }
+                    emit(row.id, .row(row.kind, row.gap)) { item(row, gap: row.gap) }
                 }
             }
         }
@@ -107,86 +117,100 @@ enum MetalChatRows {
         }
     }
 
-    private static func tool(_ row: ChatRow, _ title: String, _ status: TranscriptItem.Status = .none,
-                             text: String = "") -> TranscriptItem {
-        TranscriptItem(id: row.id, role: .assistant, kind: .tool, title: title, status: status, string: text)
+    private static func row(_ row: ChatRow, _ style: PhoneChatRowID.Style, _ title: String, symbol: String? = nil,
+                            gap: Double, flags: String = "", status: TranscriptItem.Status = .none,
+                            kind: TranscriptItem.Kind = .tool, role: TranscriptItem.Role = .assistant,
+                            text: String = "") -> TranscriptItem {
+        TranscriptItem(id: PhoneChatRowID(rowID: row.id, style: style, symbol: symbol, gap: gap, flags: flags).id,
+                       role: role, kind: kind, title: title, status: status, string: text)
+    }
+
+    private static func line(_ r: ChatRow, _ title: String, _ symbol: String, gap: Double,
+                             status: TranscriptItem.Status = .none, text: String = "") -> TranscriptItem {
+        row(r, .line, title, symbol: symbol, gap: gap, status: status, text: text)
     }
 
     private static func toolTitle(_ call: ACPToolCall) -> String {
         let (verb, object) = ToolWording().verb(call)
         guard let object, !object.isEmpty else { return verb }
-        return "\(verb) \(object)"
+        return "\(verb)\t\(object)"
     }
 
     /// One row's item (answers and edit files go through `items`).
-    static func item(_ row: ChatRow) -> TranscriptItem? {
-        switch row.kind {
+    static func item(_ r: ChatRow, gap: Double) -> TranscriptItem? {
+        let wording = ToolWording()
+        switch r.kind {
         case .sessionStart(let date, let earlier):
-            return TranscriptItem(id: row.id, role: .assistant, kind: .thought, string: ChatRow.sessionLine(date, earlier: earlier))
+            return row(r, .session, "", gap: gap, kind: .thought, text: ChatRow.sessionLine(date, earlier: earlier))
         case .prompt(let text, let attachments, _, _):
             let files = attachments.filter { $0.kind == .file }.map(\.name)
             let body = files.isEmpty ? text : text + "\n\n" + files.joined(separator: "\n")
-            return TranscriptItem(id: row.id, role: .user, kind: .text, string: body)
+            return row(r, .prompt, "", gap: gap, kind: .text, role: .user, text: body)
         case .chiefContext(let text, _):
-            return TranscriptItem(id: row.id, role: .user, kind: .thought, string: text)
+            return row(r, .thought, "Context", symbol: "text.bubble", gap: gap, kind: .thought, role: .user, text: text)
         case .incoming(let incoming, _, _):
-            let body = incoming.messages.map { "**\($0.sender)**\n\n\($0.text)" }.joined(separator: "\n\n")
-            return TranscriptItem(id: row.id, role: .user, kind: .text, string: body)
+            let body = incoming.messages.map { "\($0.sender)\n\n\($0.text)" }.joined(separator: "\n\n")
+            return row(r, .prompt, "", gap: gap, kind: .text, role: .user, text: body)
         case .steer(let message):
-            let body = message.incoming.map { $0.messages.map { "**\($0.sender)**\n\n\($0.text)" }.joined(separator: "\n\n") } ?? message.text
-            return TranscriptItem(id: row.id, role: .user, kind: .text, string: body)
-        case .block:
+            let body = message.incoming.map { $0.messages.map { "\($0.sender)\n\n\($0.text)" }.joined(separator: "\n\n") } ?? message.text
+            return row(r, .prompt, "", gap: gap, kind: .text, role: .user, text: body)
+        case .block, .actions:
             return nil
         case .thought(let text, let isLive):
-            return TranscriptItem(id: row.id, role: .assistant, kind: .thought, title: isLive ? "Thinking" : "Thought",
-                                  status: isLive ? .running : .none, string: text)
+            return row(r, .thought, isLive ? "Thinking" : "Thought", symbol: "brain", gap: gap,
+                       status: isLive ? .running : .none, kind: .thought, text: text)
         case .worked(let line):
-            return tool(row, line.label)
-        case .tool(let call):
-            return tool(row, toolTitle(call), status(call))
+            let chevron = line.empty ? "" : (line.open ? "chevron.down" : "chevron.right")
+            let hairline = !line.empty && (line.open || !line.alone)
+            return row(r, .worked, line.label, symbol: chevron.isEmpty ? nil : chevron, gap: gap, flags: hairline ? "h" : "")
+        case .tool(let call), .edit(let call, _):
+            return row(r, .tool, toolTitle(call), symbol: wording.symbol(call), gap: gap, status: status(call))
         case .toolGroup(let calls, let running):
             let anyRunning = running && calls.contains(where: \.isRunning)
             let failed = calls.contains { $0.status == .failed }
-            return tool(row, MacToolRun.label(calls), anyRunning ? .running : (failed ? .failed : .completed))
-        case .edit(let call, _):
-            return tool(row, toolTitle(call), status(call))
+            var title = MacToolRun.label(calls)
+            if let start = calls.compactMap(\.startedAt).min(), let end = calls.compactMap(\.endedAt).max(),
+               let seconds = wording.shown(end.timeIntervalSince(start)) {
+                title += "\t" + wording.duration(seconds)
+            }
+            return row(r, .group, title, symbol: "square.stack.3d.down.right", gap: gap,
+                       status: anyRunning ? .running : (failed ? .failed : .completed))
         case .permission(let record, _):
             let waiting = record.resolution == nil
-            return tool(row, "Allow \(record.request.toolCall.title)?", waiting ? .running : .completed)
+            return line(r, "Allow \(record.request.toolCall.title)?", "hand.raised", gap: gap, status: waiting ? .running : .none)
         case .question(let question):
-            let text = question.items.map(\.prompt).joined(separator: "\n\n")
-            return TranscriptItem(id: row.id, role: .assistant, kind: .text, string: text)
+            return row(r, .answer, "", gap: gap, kind: .text, text: question.items.map(\.prompt).joined(separator: "\n\n"))
         case .subagents(let ids):
-            return tool(row, ids.count == 1 ? "Started a subagent" : "Started \(ids.count) subagents", .completed)
+            return line(r, ids.count == 1 ? "Started a subagent" : "Started \(ids.count) subagents", "person.2", gap: gap)
         case .working(let label, _):
-            return tool(row, label, .running)
+            return line(r, label, "ellipsis", gap: gap, status: .running)
         case .editedFiles(let changes):
             let count = changes.files.count
-            return tool(row, "\(count) file\(count == 1 ? "" : "s") changed +\(changes.additions) \u{2212}\(changes.deletions)")
+            return row(r, .files, "\(count) file\(count == 1 ? "" : "s") changed\t+\(changes.additions)\t\u{2212}\(changes.deletions)", gap: gap)
         case .stopped:
-            return tool(row, "Stopped")
+            return line(r, "Stopped", "stop.circle", gap: gap)
         case .failed(_, let error):
-            return tool(row, "Something went wrong", .failed, text: error ?? "")
-        case .actions:
-            return nil
+            return line(r, "Something went wrong", "exclamationmark.triangle.fill", gap: gap, status: .failed, text: error ?? "")
         case .nextStep(let ask, let answer, _):
             let text = [ask.question, answer.map { "\u{2192} \($0)" }].compactMap { $0 }.joined(separator: "\n\n")
-            return TranscriptItem(id: row.id, role: .assistant, kind: .text, string: text)
+            return row(r, .answer, "", gap: gap, kind: .text, text: text)
         case .whoElse(_, let call):
-            return tool(row, "Checked who else is working on \(call.files.count) file\(call.files.count == 1 ? "" : "s")", .completed)
+            return line(r, "Checked who else is working on \(call.files.count) file\(call.files.count == 1 ? "" : "s")", "person.2.wave.2", gap: gap)
         case .notice(let notice):
-            return tool(row, notice.text)
-        case .backgroundLine(let line):
-            return tool(row, "Background task finished: \(line.end.task)", line.running ? .running : (line.end.failed ? .failed : .none))
+            return line(r, notice.text, "info.circle", gap: gap)
+        case .backgroundLine(let background):
+            return line(r, "Background task finished: \(background.end.task)", "clock.arrow.circlepath", gap: gap,
+                        status: background.running ? .running : (background.end.failed ? .failed : .none))
         case .subagentOf(let parent):
-            return tool(row, "Subagent of \(parent)")
+            return line(r, "Subagent of \(parent)", "arrow.turn.up.left", gap: gap)
         case .subagentFooter(let footer):
-            return tool(row, footer.action ?? "Subagent")
+            return line(r, footer.action ?? "Subagent", "person.crop.circle", gap: gap)
         }
     }
 
-    /// An edited file's snippet as a unified diff (`+`, `-`, space), the lines the UIKit card shows.
-    static func diff(id: String, preview: ChatDiffCache.EditPreview, call: ACPToolCall) -> TranscriptItem {
+    /// An edited file's card: its snippet as `+`, `-`, space lines (the lines the UIKit card shows), and a last
+    /// `@@ N more lines` line when it shows only part.
+    static func diff(key: String, gap: Double, preview: ChatDiffCache.EditPreview, call: ACPToolCall) -> TranscriptItem {
         var text = ""
         for line in preview.short.lines {
             switch line.kind {
@@ -199,9 +223,12 @@ enum MetalChatRows {
         }
         if preview.short.remaining > 0 { text += "@@ \(preview.short.remaining) more lines\n" }
         if text.hasSuffix("\n") { text.removeLast() }
-        let created = preview.file.status == .added
-        return TranscriptItem(id: id, role: .assistant, kind: .diff, title: (created ? "Created " : "Edited ") + preview.file.path,
-                              status: status(call), string: text)
+        let file = preview.file
+        let title = [file.status == .added ? "Created" : "Edited", file.path,
+                     file.additions > 0 ? "+\(file.additions)" : "", file.deletions > 0 ? "\u{2212}\(file.deletions)" : ""]
+            .joined(separator: "\t")
+        return TranscriptItem(id: PhoneChatRowID(rowID: key, style: .edit, gap: gap).id, role: .assistant, kind: .diff,
+                              title: title, status: status(call), string: text)
     }
 }
 #endif
