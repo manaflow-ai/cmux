@@ -337,7 +337,11 @@ final class WindowManager {
                 // once after restore even if setup is skipped or never opened.
                 await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
                 if showSetup {
-                    if !services.environment.showsClassicWelcome { services.onboarding.showSetupModal() }
+                    // The Classic welcome is normally mounted while its launch window
+                    // is being ordered in. Re-presenting here is safe because the
+                    // presenter is idempotent, and covers update relaunches where that
+                    // early callback ran before a usable window existed.
+                    services.onboarding.showSetupModal(upgradingClassic: services.environment.showsClassicWelcome)
                     return
                 }
                 // Keep the sidebar offer non-blocking. The separate settings
