@@ -51,10 +51,9 @@ fn normalize_frame(value: &Value) -> Result<Value, String> {
     for (axis, min_key, max_key) in
         [("width", "minWidth", "maxWidth"), ("height", "minHeight", "maxHeight")]
     {
-        if let (Some(min), Some(max)) = (dimensions.get(min_key), dimensions.get(max_key)) {
-            if min > max {
-                return Err(format!("{axis} minimum {min_key} exceeds {max_key}"));
-            }
+        if dimensions.get(min_key).zip(dimensions.get(max_key)).is_some_and(|(min, max)| min > max)
+        {
+            return Err(format!("{axis} minimum {min_key} exceeds {max_key}"));
         }
     }
     Ok(value.clone())
@@ -136,14 +135,14 @@ fn validate_layering(list: &mut [Value], refused: &mut Vec<String>) {
                 );
             }
             Some("update") => {
-                if let Some(node) = nodes.get_mut(id) {
-                    if let Some(props) = op.get("props").and_then(Value::as_object) {
-                        for (key, value) in props {
-                            if value.is_null() {
-                                node.props.remove(key);
-                            } else {
-                                node.props.insert(key.clone(), value.clone());
-                            }
+                if let (Some(node), Some(props)) =
+                    (nodes.get_mut(id), op.get("props").and_then(Value::as_object))
+                {
+                    for (key, value) in props {
+                        if value.is_null() {
+                            node.props.remove(key);
+                        } else {
+                            node.props.insert(key.clone(), value.clone());
                         }
                     }
                 }
@@ -210,16 +209,16 @@ fn validate_layering(list: &mut [Value], refused: &mut Vec<String>) {
                     parent_node.kind
                 ),
             );
-        } else if let Some(node) = nodes.get(&id) {
-            if node.kind == "Particles" && !node.props.contains_key("frame") {
-                refuse_position(
-                    list,
-                    &id,
-                    refused,
-                    "an unframed Particles backdrop fills its ZStack and cannot be positioned"
-                        .into(),
-                );
-            }
+        } else if nodes
+            .get(&id)
+            .is_some_and(|node| node.kind == "Particles" && !node.props.contains_key("frame"))
+        {
+            refuse_position(
+                list,
+                &id,
+                refused,
+                "an unframed Particles backdrop fills its ZStack and cannot be positioned".into(),
+            );
         }
     }
 
@@ -282,9 +281,7 @@ fn refuse_position(list: &mut [Value], id: &str, refused: &mut Vec<String>, reas
             continue;
         }
         if let Some(props) = op.get_mut("props").and_then(Value::as_object_mut) {
-            if props.contains_key("position") {
-                props.insert("position".into(), Value::Null);
-            }
+            props.get_mut("position").map(|value| *value = Value::Null);
         }
     }
 }
