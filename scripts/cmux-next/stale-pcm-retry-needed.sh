@@ -9,7 +9,7 @@ if [[ "${1:-}" == --print ]]; then
   shift
 fi
 log="${1:?usage: stale-pcm-retry-needed.sh [--print] LOG}"
-signs="has been modified since the (module|precompiled) file '|Failed to query serialized dependencies at '|fatal error: module file '[^']+' not found|was compiled with module cache path '"
+signs="has been modified since the (module|precompiled) file '|Failed to query serialized dependencies at '|fatal error: module file '[^']+' not found"
 if [[ $print -eq 1 ]]; then
   grep -m1 -E "$signs" "$log"
 else

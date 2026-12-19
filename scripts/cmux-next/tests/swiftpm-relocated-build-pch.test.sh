@@ -203,15 +203,4 @@ assert (pkg_b / "x86_64-unknown-linux-gnu/debug/warm.o").is_file(), "same-path r
 print("WORKFLOW STEPS VERIFIED OK")
 PY
 
-# =============================================================================
-# 3. scripts/cmux-next/stale-pcm-retry-needed.sh recognizes Clang PCH module-cache-path mismatch
-# =============================================================================
-pch_log="$TMP/pch.log"
-printf "error: PCH was compiled with module cache path '/work/w8/pkg/.build/ModuleCache/9F05HIR0BNBV', but the path is currently '/work/w19/pkg/.build/ModuleCache/9F05HIR0BNBV'\n" > "$pch_log"
-bash "$ROOT/scripts/cmux-next/stale-pcm-retry-needed.sh" "$pch_log" || fail "stale-pcm-retry-needed.sh missed PCH module cache path error"
-printf "Sources/App.swift:1: error: cannot find 'x' in scope\n" > "$pch_log"
-if bash "$ROOT/scripts/cmux-next/stale-pcm-retry-needed.sh" "$pch_log"; then
-  fail "stale-pcm-retry-needed.sh falsely matched ordinary compile error"
-fi
-
 echo "PASS: swiftpm relocated .build PCH sanitization"
