@@ -37,12 +37,18 @@ const feedbackSchema = z.object({
   email: z.string().trim().email().max(320),
   message: z.string().trim().min(1).max(4000),
   buildType: z.string().trim().max(20).optional().default(""),
+  channel: z.string().trim().max(40).optional().default(""),
   appVersion: z.string().trim().max(120).optional().default(""),
   appBuild: z.string().trim().max(120).optional().default(""),
   appCommit: z.string().trim().max(120).optional().default(""),
   bundleIdentifier: z.string().trim().max(200).optional().default(""),
   osVersion: z.string().trim().max(200).optional().default(""),
+  iosVersion: z.string().trim().max(200).optional().default(""),
+  deviceModel: z.string().trim().max(200).optional().default(""),
   locale: z.string().trim().max(120).optional().default(""),
+  pairedMacAppVersion: z.string().trim().max(200).optional().default(""),
+  connectionState: z.string().trim().max(200).optional().default(""),
+  recentErrorCodes: z.string().trim().max(1200).optional().default(""),
   hardwareModel: z.string().trim().max(120).optional().default(""),
   chip: z.string().trim().max(200).optional().default(""),
   memoryGB: z.string().trim().max(20).optional().default(""),
@@ -115,12 +121,18 @@ export async function POST(request: Request) {
         email: getString(formData, "email"),
         message: getString(formData, "message"),
         buildType: getString(formData, "buildType"),
+        channel: getString(formData, "channel"),
         appVersion: getString(formData, "appVersion"),
         appBuild: getString(formData, "appBuild"),
         appCommit: getString(formData, "appCommit"),
         bundleIdentifier: getString(formData, "bundleIdentifier"),
         osVersion: getString(formData, "osVersion"),
+        iosVersion: getString(formData, "iosVersion"),
+        deviceModel: getString(formData, "deviceModel"),
         locale: getString(formData, "locale"),
+        pairedMacAppVersion: getString(formData, "pairedMacAppVersion"),
+        connectionState: getString(formData, "connectionState"),
+        recentErrorCodes: getString(formData, "recentErrorCodes"),
         hardwareModel: getString(formData, "hardwareModel"),
         chip: getString(formData, "chip"),
         memoryGB: getString(formData, "memoryGB"),
@@ -144,10 +156,11 @@ export async function POST(request: Request) {
       }
 
       const {
-        appBuild, appCommit, appVersion, architecture, buildType, bundleIdentifier,
-        chip, displayInfo, email, hardwareModel, locale, memoryGB, message, osVersion,
+        appBuild, appCommit, appVersion, architecture, buildType, bundleIdentifier, channel,
+        chip, connectionState, deviceModel, displayInfo, email, hardwareModel, iosVersion,
+        locale, memoryGB, message, osVersion, pairedMacAppVersion, recentErrorCodes,
       } = parsed.data;
-      const subject = buildSubject(email, message, appVersion, buildType);
+      const subject = buildSubject(email, message, appVersion, appBuild, buildType);
       const attachments = attachmentsResult.attachments;
       setSpanAttributes(span, {
         "cmux.feedback.attachment_count": attachments.length,
@@ -164,12 +177,18 @@ export async function POST(request: Request) {
           email,
           message,
           buildType,
+          channel,
           appVersion,
           appBuild,
           appCommit,
           bundleIdentifier,
           osVersion,
+          iosVersion,
+          deviceModel,
           locale,
+          pairedMacAppVersion,
+          connectionState,
+          recentErrorCodes,
           hardwareModel,
           chip,
           memoryGB,
@@ -181,12 +200,18 @@ export async function POST(request: Request) {
           email,
           message,
           buildType,
+          channel,
           appVersion,
           appBuild,
           appCommit,
           bundleIdentifier,
           osVersion,
+          iosVersion,
+          deviceModel,
           locale,
+          pairedMacAppVersion,
+          connectionState,
+          recentErrorCodes,
           hardwareModel,
           chip,
           memoryGB,
@@ -297,8 +322,12 @@ function buildSubject(
   email: string,
   message: string,
   appVersion: string,
+  appBuild: string,
   buildType: string,
 ) {
+  if (buildType.toLowerCase().includes("ios")) {
+    return `cmux feedback [iOS ${appVersion || "unknown"} build ${appBuild || "unknown"}]`;
+  }
   const firstNonEmptyLine =
     message
       .split(/\r?\n/)
@@ -323,12 +352,18 @@ function buildTextBody(input: {
   email: string;
   message: string;
   buildType: string;
+  channel: string;
   appVersion: string;
   appBuild: string;
   appCommit: string;
   bundleIdentifier: string;
   osVersion: string;
+  iosVersion: string;
+  deviceModel: string;
   locale: string;
+  pairedMacAppVersion: string;
+  connectionState: string;
+  recentErrorCodes: string;
   hardwareModel: string;
   chip: string;
   memoryGB: string;
@@ -342,20 +377,25 @@ function buildTextBody(input: {
       : [
           "Attachments:",
           ...input.attachments.map(
-            (attachment) =>
-              `- ${attachment.filename} (${attachment.contentType}, ${attachment.size} bytes)`,
+            (attachment, index) =>
+              `- Attachment ${index + 1} (${attachment.contentType}, ${attachment.size} bytes)`,
           ),
         ].join("\n");
 
   return [
     `From: ${input.email}`,
     `Build type: ${input.buildType || "unknown"}`,
+    `Channel: ${input.channel || input.buildType || "unknown"}`,
     `App version: ${input.appVersion || "unknown"}`,
     `App build: ${input.appBuild || "unknown"}`,
     `App commit: ${input.appCommit || "unknown"}`,
     `Bundle identifier: ${input.bundleIdentifier || "unknown"}`,
-    `macOS: ${input.osVersion || "unknown"}`,
+    `iOS version: ${input.iosVersion || input.osVersion || "unknown"}`,
+    `Device model: ${input.deviceModel || input.hardwareModel || "unknown"}`,
     `Locale: ${input.locale || "unknown"}`,
+    `Paired Mac app version: ${input.pairedMacAppVersion || "Unavailable"}`,
+    `Connection state: ${input.connectionState || "Not connected"}`,
+    `Recent non-content error codes: ${input.recentErrorCodes || "None observed"}`,
     `Hardware model: ${input.hardwareModel || "unknown"}`,
     `Chip: ${input.chip || "unknown"}`,
     `Memory: ${input.memoryGB || "unknown"}`,
@@ -372,12 +412,18 @@ function buildHtmlBody(input: {
   email: string;
   message: string;
   buildType: string;
+  channel: string;
   appVersion: string;
   appBuild: string;
   appCommit: string;
   bundleIdentifier: string;
   osVersion: string;
+  iosVersion: string;
+  deviceModel: string;
   locale: string;
+  pairedMacAppVersion: string;
+  connectionState: string;
+  recentErrorCodes: string;
   hardwareModel: string;
   chip: string;
   memoryGB: string;
@@ -390,8 +436,8 @@ function buildHtmlBody(input: {
       ? "<p><strong>Attachments:</strong> none</p>"
       : `<p><strong>Attachments:</strong></p><ul>${input.attachments
           .map(
-            (attachment) =>
-              `<li>${escapeHtml(attachment.filename)} (${escapeHtml(
+            (attachment, index) =>
+              `<li>Attachment ${index + 1} (${escapeHtml(
                 attachment.contentType,
               )}, ${attachment.size} bytes)</li>`,
           )
@@ -402,14 +448,19 @@ function buildHtmlBody(input: {
       <h1 style="font-size:18px;margin:0 0 16px">cmux feedback</h1>
       <p><strong>From:</strong> ${escapeHtml(input.email)}</p>
       <p><strong>Build type:</strong> ${escapeHtml(input.buildType || "unknown")}</p>
+      <p><strong>Channel:</strong> ${escapeHtml(input.channel || input.buildType || "unknown")}</p>
       <p><strong>App version:</strong> ${escapeHtml(input.appVersion || "unknown")}</p>
       <p><strong>App build:</strong> ${escapeHtml(input.appBuild || "unknown")}</p>
       <p><strong>App commit:</strong> ${escapeHtml(input.appCommit || "unknown")}</p>
       <p><strong>Bundle identifier:</strong> ${escapeHtml(
         input.bundleIdentifier || "unknown",
       )}</p>
-      <p><strong>macOS:</strong> ${escapeHtml(input.osVersion || "unknown")}</p>
+      <p><strong>iOS version:</strong> ${escapeHtml(input.iosVersion || input.osVersion || "unknown")}</p>
+      <p><strong>Device model:</strong> ${escapeHtml(input.deviceModel || input.hardwareModel || "unknown")}</p>
       <p><strong>Locale:</strong> ${escapeHtml(input.locale || "unknown")}</p>
+      <p><strong>Paired Mac app version:</strong> ${escapeHtml(input.pairedMacAppVersion || "Unavailable")}</p>
+      <p><strong>Connection state:</strong> ${escapeHtml(input.connectionState || "Not connected")}</p>
+      <p><strong>Recent non-content error codes:</strong> ${escapeHtml(input.recentErrorCodes || "None observed")}</p>
       <p><strong>Hardware model:</strong> ${escapeHtml(input.hardwareModel || "unknown")}</p>
       <p><strong>Chip:</strong> ${escapeHtml(input.chip || "unknown")}</p>
       <p><strong>Memory:</strong> ${escapeHtml(input.memoryGB || "unknown")}</p>

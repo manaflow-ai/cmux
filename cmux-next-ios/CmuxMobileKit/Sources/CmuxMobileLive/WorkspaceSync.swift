@@ -21,6 +21,8 @@ public final class WorkspaceSync {
         }
     }
     public private(set) var identity: String?
+    /// Receives the daemon's display-safe app/version identity after each setup.
+    @ObservationIgnored public var onIdentityChanged: (@MainActor (String?) -> Void)?
     /// What the Mac's daemon itself serves (its `identify` `capabilities` on this line, empty for a
     /// daemon whose answer lists none), nil until the line's setup answered and was read. The daemon's own features (`agent-session-start-app-tab-v1`)
     /// are listed here, never in the Mac host's `version` list (`AppStore.macCapabilities`).
@@ -726,6 +728,7 @@ public final class WorkspaceSync {
                 return
             }
             identity = setup.identity
+            onIdentityChanged?(setup.identity)
             daemonCapabilities = setup.capabilities
             loads.capabilities(macID: macID, setup.capabilities ?? [])
             listsKnown = setup.listsKnown
