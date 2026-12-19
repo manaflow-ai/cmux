@@ -12,23 +12,19 @@ import CmuxTabsKit
 /// workspace-level actions (rename, pin, move to group, close workspace, etc.) in addition to the
 /// all-tabs options"; 2026-12-17: "the top right ellipsis should have more things, all
 /// intra-workspace level actions in particular". The grid's More has every action on the
-/// workspace as a whole, in four sections: New Tab; Select Tabs; the workspace's own rows under
-/// its name (the ones its row has in Workspaces, each only where the row offers it); Close All
-/// Tabs and Close Workspace last. The workspace's rows are short (their full words wrapped to two
+/// workspace as a whole, in three sections: Select Tabs; the workspace's own rows under its name
+/// (the ones its row has in Workspaces, each only where the row offers it); Close All Tabs and
+/// Close Workspace last. No New (Aziz, 2026-12-19): the grid's (+) on the same screen has them. The workspace's rows are short (their full words wrapped to two
 /// lines in the menu), and VoiceOver reads the full words.
 @MainActor @Suite(.serialized) struct WorkspaceGridMenuTests {
     typealias Facts = WorkspaceGridMenu.Facts
 
-    static let terminal = Facts.NewTab(id: "terminal", title: "Terminal", systemImage: "terminal")
-    static let chat = Facts.NewTab(id: "agent", title: "Agent Chat", systemImage: "bubble")
-    static let browser = Facts.NewTab(id: "browser", title: "Browser", systemImage: "globe")
-
     static func facts(title: String = "cmux", canManage: Bool = true, canArrange: Bool = true, canGroup: Bool = true, canDuplicate: Bool = true,
                       isPinned: Bool = false, isGrouped: Bool = false, groups: [Facts.Group] = [],
-                      newTab: [Facts.NewTab] = [terminal, chat, browser], tabs: Int = 3, color: WorkspaceColor? = nil, hasColor: Bool? = nil,
+                      tabs: Int = 3, color: WorkspaceColor? = nil, hasColor: Bool? = nil,
                       hasUnread: Bool = false, hasLink: Bool = true) -> Facts {
         Facts(title: title, canManage: canManage, canArrange: canArrange, canGroup: canGroup, canDuplicate: canDuplicate,
-              isPinned: isPinned, isGrouped: isGrouped, groupChoices: groups, newTabOptions: newTab, tabCount: tabs, color: color,
+              isPinned: isPinned, isGrouped: isGrouped, groupChoices: groups, tabCount: tabs, color: color,
               hasColor: hasColor ?? (color != nil), hasUnread: hasUnread, hasLink: hasLink)
     }
 
@@ -39,30 +35,24 @@ import CmuxTabsKit
 
     static let workspaceRows = ["Rename…", "Appearance", "Pin", "Mark as Unread", "Duplicate", "Move to Group…", "Copy Link"]
 
-    /// Create, organize, the workspace, destructive: in that order, the destructive rows last.
-    @Test func aManagedWorkspaceOffersEveryActionInFourSections() {
+    /// Organize, the workspace, destructive: in that order, the destructive rows last.
+    @Test func aManagedWorkspaceOffersEveryActionInThreeSections() {
         let menu = WorkspaceGridMenu(Self.facts())
-        #expect(Self.titles(menu.sections) == [["New"], ["Select Tabs"], Self.workspaceRows, ["Close All Tabs", "Close Workspace"]])
+        #expect(Self.titles(menu.sections) == [["Select Tabs"], Self.workspaceRows, ["Close All Tabs", "Close Workspace"]])
         let rows = Self.rows(menu)
         #expect(rows.filter(\.isDestructive).map(\.title) == ["Close All Tabs", "Close Workspace"])
-        #expect(rows.map(\.action) == [nil, .selectTabs, .rename, nil, .setPinned(true), .setUnread(true), .duplicate, nil, .copyLink,
+        #expect(rows.map(\.action) == [.selectTabs, .rename, nil, .setPinned(true), .setUnread(true), .duplicate, nil, .copyLink,
                                        .closeAllTabs, .close])
-        #expect(rows.map(\.systemImage) == ["plus", "checkmark.circle", "pencil", "paintbrush", "pin", "envelope.badge", "plus.square.on.square",
+        #expect(rows.map(\.systemImage) == ["checkmark.circle", "pencil", "paintbrush", "pin", "envelope.badge", "plus.square.on.square",
                                             "folder.badge.questionmark", "link", "xmark.square", "xmark"])
     }
 
-    /// New is the grid's (+): its options in its order, each its own row; one option is New Tab.
-    @Test func newTabListsThePlusButtonsOptions() {
-        let menu = WorkspaceGridMenu(Self.facts())
-        let newTab = menu.sections[0].rows[0]
-        #expect(newTab.action == nil)
-        #expect(Self.titles(newTab.children) == [["Terminal", "Agent Chat", "Browser"]])
-        #expect(newTab.children.flatMap { $0 }.map(\.action) == [.newTab("terminal"), .newTab("agent"), .newTab("browser")])
-        #expect(newTab.children.flatMap { $0 }.map(\.systemImage) == ["terminal", "bubble", "globe"])
-        let one = WorkspaceGridMenu(Self.facts(newTab: [Self.terminal])).sections[0].rows
-        #expect(one.map(\.title) == ["New Tab"] && one.first?.action == .newTab("terminal") && one.first?.children.isEmpty == true)
-        // No option (no link to the Mac): no row, as (+) says why instead.
-        #expect(WorkspaceGridMenu(Self.facts(newTab: [])).sections.first?.rows.map(\.title) == ["Select Tabs"])
+    /// No New of any kind: the grid's (+), on the same screen, is where a new tab starts.
+    @Test func moreHasNoNew() {
+        for facts in [Self.facts(), Self.facts(canManage: false), Self.facts(tabs: 0)] {
+            let rows = Self.rows(WorkspaceGridMenu(facts))
+            #expect(!rows.contains { $0.id.hasPrefix("workspace.newTab") || $0.title == "New" || $0.title == "New Tab" })
+        }
     }
 
     /// Select Tabs and Close All Tabs need a tab.
@@ -76,17 +66,17 @@ import CmuxTabsKit
     /// The workspace's name heads its rows; the other sections have no header.
     @Test func theWorkspacesNameHeadsItsRows() {
         let menu = WorkspaceGridMenu(Self.facts(title: "release prep"))
-        #expect(menu.sections.map(\.title) == [nil, nil, "release prep", nil])
+        #expect(menu.sections.map(\.title) == [nil, "release prep", nil])
     }
 
     /// The short rows are read in full: the header is not read with each row.
     @Test func voiceOverReadsTheFullWords() {
         let groups = [Facts.Group(id: "g1", name: "Backend")]
-        let rows = WorkspaceGridMenu(Self.facts(isGrouped: true, groups: groups)).sections[2].rows
+        let rows = WorkspaceGridMenu(Self.facts(isGrouped: true, groups: groups)).sections[1].rows
         #expect(rows.map { $0.spoken ?? $0.title } == ["Rename Workspace", "Appearance", "Pin Workspace", "Mark Workspace as Unread",
                                                         "Duplicate Workspace", "Move Workspace to Group", "Remove Workspace from Group",
                                                         "Copy Workspace Link"])
-        let pinned = WorkspaceGridMenu(Self.facts(isPinned: true, hasUnread: true)).sections[2].rows
+        let pinned = WorkspaceGridMenu(Self.facts(isPinned: true, hasUnread: true)).sections[1].rows
         #expect(pinned[2].title == "Unpin" && pinned[2].spoken == "Unpin Workspace")
         #expect(pinned[3].title == "Mark as Read" && pinned[3].spoken == "Mark Workspace as Read" && pinned[3].action == .setUnread(false))
     }
@@ -94,25 +84,25 @@ import CmuxTabsKit
     /// An offline Mac, or a workspace still being made: its row has no workspace actions either;
     /// the grid's own rows stay (its Close All Tabs did before).
     @Test func aWorkspaceThatCannotBeManagedKeepsOnlyTheGridsRows() {
-        let menu = WorkspaceGridMenu(Self.facts(canManage: false, newTab: []))
+        let menu = WorkspaceGridMenu(Self.facts(canManage: false))
         #expect(Self.titles(menu.sections) == [["Select Tabs"], ["Close All Tabs"]])
     }
 
     /// A Mac that takes Rename and Close but does not arrange: no appearance, pin, read mark or group.
     @Test func arrangingRowsNeedAMacThatArranges() {
         let menu = WorkspaceGridMenu(Self.facts(canArrange: false, canGroup: false))
-        #expect(Self.titles(menu.sections)[2] == ["Rename…", "Duplicate", "Copy Link"])
+        #expect(Self.titles(menu.sections)[1] == ["Rename…", "Duplicate", "Copy Link"])
     }
 
     /// Home is one workspace on the Mac: it has no Duplicate. A workspace the Mac sent no link for
     /// has no Copy Link.
     @Test func homeHasNoDuplicateAndNoLinkNoCopy() {
         let menu = WorkspaceGridMenu(Self.facts(canDuplicate: false, hasLink: false))
-        #expect(Self.titles(menu.sections)[2] == ["Rename…", "Appearance", "Pin", "Mark as Unread", "Move to Group…"])
+        #expect(Self.titles(menu.sections)[1] == ["Rename…", "Appearance", "Pin", "Mark as Unread", "Move to Group…"])
     }
 
     @Test func aPinnedWorkspaceOffersUnpin() {
-        let pin = WorkspaceGridMenu(Self.facts(isPinned: true)).sections[2].rows[2]
+        let pin = WorkspaceGridMenu(Self.facts(isPinned: true)).sections[1].rows[2]
         #expect(pin.title == "Unpin" && pin.systemImage == "pin.slash" && pin.action == .setPinned(false))
     }
 
@@ -144,7 +134,7 @@ import CmuxTabsKit
     @Test func theGroupSubmenuListsTheMacsGroupsThenANewOne() throws {
         let groups = [Facts.Group(id: "g1", name: "Backend"), Facts.Group(id: "g2", name: "Design")]
         let menu = WorkspaceGridMenu(Self.facts(isGrouped: true, groups: groups))
-        #expect(Self.titles(menu.sections)[2] == ["Rename…", "Appearance", "Pin", "Mark as Unread", "Duplicate", "Move to Group…",
+        #expect(Self.titles(menu.sections)[1] == ["Rename…", "Appearance", "Pin", "Mark as Unread", "Duplicate", "Move to Group…",
                                                   "Remove from Group", "Copy Link"])
         let move = try #require(Self.row(menu, "workspace.group"))
         #expect(move.action == nil)
@@ -188,38 +178,25 @@ import CmuxTabsKit
         rig.source.overviewMenu().flatMap(\.items).first { $0.title == title }
     }
 
-    /// The kit's hook: the whole of the grid's More, in its four sections.
+    /// The kit's hook: the whole of the grid's More, in its three sections.
     @Test func theSourceGivesTheGridTheWholeMenu() throws {
         let rig = Self.rig()
         let menu = rig.source.overviewMenu()
-        #expect(menu.map(\.title) == [nil, nil, rig.store.workspace(id: "ws-cmux")?.title, nil])
-        // New's rows are the grid's (+) options, in its order (one option: New Tab).
-        let options = rig.source.newTabOptions
-        #expect(!options.isEmpty)
-        if options.count == 1 {
-            #expect(menu[0].items.map(\.title) == ["New Tab"])
-        } else {
-            #expect(menu[0].items.map(\.title) == ["New"])
-            #expect(menu[0].items[0].children.flatMap { $0 }.map(\.title) == options.map(\.title))
-        }
-        #expect(menu[1].items.map(\.title) == ["Select Tabs"])
-        #expect(menu[2].items.first?.title == "Rename…")
-        #expect(menu[2].items.first?.accessibilityLabel == "Rename Workspace")
-        #expect(menu[3].items.map(\.title) == ["Close All Tabs", "Close Workspace"])
-        #expect(menu[3].items.map(\.isDestructive) == [true, true])
+        #expect(menu.map(\.title) == [nil, rig.store.workspace(id: "ws-cmux")?.title, nil])
+        // No New: the grid's (+) has the new tabs.
+        #expect(!menu.flatMap(\.items).contains { $0.id.hasPrefix("workspace.newTab") })
+        #expect(menu[0].items.map(\.title) == ["Select Tabs"])
+        #expect(menu[1].items.first?.title == "Rename…")
+        #expect(menu[1].items.first?.accessibilityLabel == "Rename Workspace")
+        #expect(menu[2].items.map(\.title) == ["Close All Tabs", "Close Workspace"])
+        #expect(menu[2].items.map(\.isDestructive) == [true, true])
         #expect(menu.flatMap(\.items).contains { $0.title == "Pin" || $0.title == "Unpin" })
     }
 
-    /// New Tab, Select Tabs and Close All Tabs ask the kit for its own step (`TabsView`'s
-    /// overviewRequest), the same as the grid's (+), a card's Select Tabs and the kit's More did.
+    /// Select Tabs and Close All Tabs ask the kit for its own step (`TabsView`'s overviewRequest),
+    /// the same as a card's Select Tabs and the kit's More did.
     @Test func theGridsOwnRowsAskTheKit() throws {
         let rig = Self.rig()
-        let newTab = try #require(rig.source.overviewMenu().first?.items.first)
-        let first = newTab.children.first?.first ?? newTab
-        let option = try #require(rig.source.newTabOptions.first)
-        first.action()
-        #expect(rig.source.overviewRequest == .newTab(option))
-        rig.source.overviewRequest = nil
         try #require(Self.item(rig, "Select Tabs")).action()
         #expect(rig.source.overviewRequest == .selectTabs)
         rig.source.overviewRequest = nil

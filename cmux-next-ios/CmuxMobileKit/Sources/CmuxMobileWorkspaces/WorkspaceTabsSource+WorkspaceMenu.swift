@@ -16,7 +16,6 @@ extension WorkspaceTabsSource {
             title: workspace.title, canManage: creator.canManage(workspace), canArrange: creator.canArrange(workspace), canGroup: creator.canGroup(workspace),
             canDuplicate: creator.canDuplicate(workspace), isPinned: workspace.isPinned, isGrouped: workspace.group != nil,
             groupChoices: creator.groupChoices(for: workspace).map { .init(id: $0.id, name: $0.displayName) },
-            newTabOptions: newTabOptions.map { .init(id: $0.id, title: $0.title, systemImage: $0.systemImage) },
             tabCount: workspace.tabs.count, color: WorkspaceColor(stored: workspace.colorHex), hasColor: workspace.colorHex != nil,
             hasUnread: store.showsUnread(workspace), hasLink: workspace.copyLinkText != nil)
     }
@@ -41,15 +40,10 @@ extension WorkspaceTabsSource {
         return item
     }
 
-    /// A row of the menu was chosen: the kit's step (New Tab, Select Tabs, Close All Tabs) asked
-    /// of the grid, or the workspace's done at once as from its row, or asked first.
+    /// A row of the menu was chosen: the kit's step (Select Tabs, Close All Tabs) asked of the
+    /// grid, or the workspace's done at once as from its row, or asked first.
     func runWorkspaceAction(_ action: WorkspaceGridMenu.Action) {
         switch action {
-        case let .newTab(id):
-            // The grid's (+) with this option, through the kit's own path.
-            guard let option = newTabOptions.first(where: { $0.id == id }) else { return }
-            overviewRequest = .newTab(option)
-            return
         case .selectTabs:
             overviewRequest = .selectTabs
             return
@@ -87,7 +81,7 @@ extension WorkspaceTabsSource {
             copyText(link)
         case .close:
             closingWorkspace = workspace
-        case .newTab, .selectTabs, .closeAllTabs:
+        case .selectTabs, .closeAllTabs:
             break
         }
     }
