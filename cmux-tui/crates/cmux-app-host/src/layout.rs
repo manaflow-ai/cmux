@@ -281,7 +281,9 @@ fn refuse_position(list: &mut [Value], id: &str, refused: &mut Vec<String>, reas
             continue;
         }
         if let Some(props) = op.get_mut("props").and_then(Value::as_object_mut) {
-            props.get_mut("position").map(|value| *value = Value::Null);
+            if let Some(value) = props.get_mut("position") {
+                *value = Value::Null;
+            }
         }
     }
 }
