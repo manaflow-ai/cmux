@@ -1,10 +1,22 @@
 // Completed recorded writes only: never read paths, execute commands, or rebuild edit hunks.
 import { pathKey, toolCanonical, type AcpmuxActivity } from "../model";
-import type { Artifact } from "./artifactPreview";
+import { artifactKind, type Artifact } from "./artifactPreview";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 const cache = new WeakMap<Tool, Artifact[]>();
-const HTML_FILE = /\.html?$/i;
+const DOCUMENT_FILE = /\.(html?|xhtml|md|markdown|svg|jsx|tsx)$/i;
+
+export function temporaryOutputPath(path: string): boolean {
+  return (
+    /^\/(?:private\/)?(?:tmp|var\/tmp|var\/folders\/[^/]+\/[^/]+\/T)\//.test(path) && !path.split("/").includes("..")
+  );
+}
+
+export function writtenLanguage(file: { path: string; canonical?: string }): string | undefined {
+  const lang = DOCUMENT_FILE.exec(file.path)?.[1]?.toLowerCase();
+  if (lang === "htm" || lang === "html") return "html";
+  return lang && temporaryOutputPath(pathKey(file)) ? lang : undefined;
+}
 const WRITE = /^(?:write|write_file|writefile|create_file)(?:[\s:]|$)/i;
 // Older logs did not mark replacement-only diffs as fragments. These calls describe edits, and
 // Claude Code's Edit/MultiEdit diff is its replacement strings, not the file. Gemini's replace and
@@ -44,11 +56,11 @@ function pathIndex(tool: Tool, diffs: readonly Diff[]): PathIndex {
     if (!canonicalByRawPath.has(diff.path)) canonicalByRawPath.set(diff.path, diff.canonical);
   }
   for (const location of tool.locations ?? []) {
-    if (HTML_FILE.test(location.path) && location.canonical !== undefined && !canonicalByRawPath.has(location.path))
+    if (DOCUMENT_FILE.test(location.path) && location.canonical !== undefined && !canonicalByRawPath.has(location.path))
       canonicalByRawPath.set(location.path, location.canonical);
   }
   const input = tool.inputPath;
-  if (input && HTML_FILE.test(input.path) && !canonicalByRawPath.has(input.path))
+  if (input && DOCUMENT_FILE.test(input.path) && !canonicalByRawPath.has(input.path))
     canonicalByRawPath.set(input.path, input.canonical);
   return { canonicalByRawPath, diffCanonicalKeys };
 }
@@ -67,7 +79,7 @@ function addedProvenance(input: RecordedInput, index: PathIndex): AddedProvenanc
     if (
       typeof path !== "string" ||
       !path ||
-      !HTML_FILE.test(path) ||
+      !DOCUMENT_FILE.test(path) ||
       change.type !== "add" ||
       !Number.isInteger(additions) ||
       (additions as number) < 0 ||
@@ -111,7 +123,7 @@ function replacementTexts(input: RecordedInput | undefined): Set<string> | undef
 function completeEditDiff(diff: Diff, replacements: Set<string> | undefined): boolean {
   if (diff.fragment || diff.fromInput) return false;
   if (replacements?.has(diff.newText)) return false;
-  return replacements !== undefined || wholeDocument(diff.newText);
+  return replacements !== undefined || (writtenLanguage(diff) === "html" && wholeDocument(diff.newText));
 }
 
 export function toolArtifacts(tool: Tool): Artifact[] {
@@ -122,13 +134,16 @@ export function toolArtifacts(tool: Tool): Artifact[] {
   const seen = new Set<string>();
   const input = inputRecord(tool.inputSummary);
   const partialEdit = PARTIAL_EDIT.test(tool.title);
-  const diffs = (tool.diffs ?? []).filter((diff) => HTML_FILE.test(diff.path));
+  const diffs = (tool.diffs ?? []).filter((diff) => writtenLanguage(diff));
   const provenance = partialEdit && input ? addedProvenance(input, pathIndex(tool, diffs)) : undefined;
   const add = (file: { path: string; canonical?: string }, code: string) => {
     const path = pathKey(file);
-    if (!HTML_FILE.test(file.path) || !code.trim() || seen.has(path)) return;
+    const lang = writtenLanguage(file);
+    if (!lang || !code.trim() || seen.has(path)) return;
+    const kind = artifactKind(lang, code);
+    if (!kind) return;
     seen.add(path);
-    found.push({ kind: "html", lang: "html", code, path });
+    found.push({ kind, lang, code, path });
   };
   const replacements = partialEdit ? replacementTexts(input) : undefined;
   for (const diff of diffs) {

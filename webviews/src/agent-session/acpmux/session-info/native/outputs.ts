@@ -4,7 +4,8 @@
 import type { Translate } from "../../i18n";
 import type { Artifact } from "../../conversation/artifactPreview";
 import type { TurnFile } from "../../diff";
-import { OUTPUTS_SHOWN, type OutputArtifact, type OutputLink } from "../outputsSectionModel";
+import type { OutputFile } from "../chatOutputs";
+import { filesWithoutPreview, OUTPUTS_SHOWN, type OutputArtifact, type OutputLink } from "../outputsSectionModel";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
 import { nativeExternalUrl, safeExternalUrl } from "./links";
 import { producedLabel, type ProducedLink } from "../producedLinks";
@@ -12,6 +13,8 @@ import { openOnGitHub } from "../pullRequestDiff";
 
 export type OutputsInput = {
   files: readonly TurnFile[];
+  linkedFiles?: readonly OutputFile[];
+  onOpenPath?: (path: string) => void;
   links: readonly OutputLink[];
   /// The pull requests, issues and commits the chat produced (producedLinks.ts).
   produced?: readonly ProducedLink[];
@@ -38,7 +41,8 @@ export function outputsSection(
   t: Translate,
 ): NativeInfoSection | undefined {
   const {
-    files,
+    files: listedFiles,
+    linkedFiles = [],
     links,
     produced = [],
     artifacts,
@@ -48,9 +52,18 @@ export function outputsSection(
     onOpenDocument,
     onOpenUrl,
   } = input;
+  const files = onOpenDocument ? filesWithoutPreview(listedFiles, documents) : listedFiles;
   const openUrl = nativeExternalUrl(onOpenUrl);
   // As SessionInfo shows it: any file, link, gallery item, or document it can open.
-  if (produced.length + files.length + links.length + artifacts + (onOpenDocument ? documents.length : 0) === 0)
+  if (
+    produced.length +
+      files.length +
+      linkedFiles.length +
+      links.length +
+      artifacts +
+      (onOpenDocument ? documents.length : 0) ===
+    0
+  )
     return undefined;
   const rows: NativeInfoRow[] = [];
   for (const link of produced) {
@@ -81,23 +94,26 @@ export function outputsSection(
       trailing: String(artifacts),
       action: actions.add("outputs.openGallery", onOpenArtifacts),
     });
-  for (const file of files) {
+  const addFile = (file: OutputFile, diff?: TurnFile) => {
+    const open = diff ? onOpenFile : input.onOpenPath;
     const cut = file.displayPath.lastIndexOf("/");
     const folder = cut > 0 ? file.displayPath.slice(0, cut) : undefined;
     rows.push({
       id: `file:${file.path}`,
-      symbol: file.created ? "doc.badge.plus" : "doc.text",
+      symbol: diff?.created ? "doc.badge.plus" : "doc.text",
       title: cut >= 0 ? file.displayPath.slice(cut + 1) : file.displayPath,
       ...(folder ? { detail: folder } : {}),
-      ...(file.binary ? {} : { trailing: `+${file.additions} -${file.deletions}` }),
+      ...(diff && !diff.binary ? { trailing: `+${diff.additions} -${diff.deletions}` } : {}),
       help: file.path,
-      ...(onOpenFile
+      ...(open
         ? {
-            action: actions.add(`outputs.openFile:${file.path}`, () => onOpenFile(file.path)),
+            action: actions.add(`outputs.openFile:${file.path}`, () => open(file.path)),
           }
         : {}),
     });
-  }
+  };
+  for (const file of files) addFile(file, file);
+  for (const file of linkedFiles) addFile(file);
   for (const link of links)
     rows.push({
       id: `link:${link.url}`,

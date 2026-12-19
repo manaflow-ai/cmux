@@ -15,6 +15,7 @@ import type { TurnFile } from "../diff";
 import { codePath, linkPath } from "../chips/paths";
 import { contentsUnknown, pathKey, type AcpmuxRow } from "../model";
 import { homePath } from "../sessionList";
+import { temporaryOutputPath, writtenLanguage } from "../conversation/artifactWrites";
 import { PrefixFold } from "../conversation/prefixFlatMap";
 
 /// What a reply's link makes an output: a document.
@@ -179,7 +180,14 @@ function outputsOf(
     seen.add(path);
     out.push({ path, displayPath: shown(path, cwd) });
   };
-  for (const row of each) for (const path of row.pointed) if (LINKED.has(extension(path))) add(absolute(path, cwd));
+  for (const row of each) {
+    for (const target of row.pointed) {
+      const path = absolute(target, cwd);
+      const ext = extension(path);
+      if (LINKED.has(ext) || (temporaryOutputPath(path) && (DELIVERABLE.has(ext) || writtenLanguage({ path }))))
+        add(path);
+    }
+  }
   for (const file of created ?? changedFiles(each))
     if (file.created && !file.deleted && DELIVERABLE.has(extension(file.path))) add(absolute(file.path, cwd));
   return out;

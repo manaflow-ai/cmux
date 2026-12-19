@@ -1069,6 +1069,9 @@ const producedRows = [
         }),
         output: '{"rendered":true}',
       }),
+      tool("Write /tmp/rollout.md", "edit", "completed", {
+        diffs: [{ path: "/tmp/rollout.md", newText: "# Rollout checklist\n\n- Verify the preview\n- Share the page" }],
+      }),
     ],
     3,
   ),
@@ -1880,7 +1883,7 @@ export default componentEntry<Props>({
       },
     },
     "outputs-artifacts": {
-      note: "Outputs as Claude Code desktop lists them: each artifact by its title with an Artifact tag (each opens in the side panel), the gallery, the files with their line counts. No links: what the replies cited is not something the chat made.",
+      note: "Outputs lists a rendered page, a temporary Markdown file and a fenced plan. Each opens from chat history even after the temporary file disappears.",
       props: {
         ...full,
         documents: outputArtifacts(producedRows),
