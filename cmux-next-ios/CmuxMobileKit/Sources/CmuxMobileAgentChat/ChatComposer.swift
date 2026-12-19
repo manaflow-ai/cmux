@@ -522,7 +522,9 @@ struct ChatComposer: View {
             }
         } label: {
             Text("Account")
-            if let currentAccountName { Text(verbatim: currentAccountName) }
+            // The submenu pins this header above its scrolling rows. At accessibility
+            // sizes a long address would leave space for less than one account.
+            if !typeSize.isAccessibilitySize, let currentAccountName { Text(verbatim: currentAccountName) }
         }
         .menuOrder(.fixed)
         .accessibilityIdentifier("agentChat.composer.account")

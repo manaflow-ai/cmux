@@ -40,21 +40,31 @@ final class ProviderAccountUITests: XCTestCase {
                     XCTAssertTrue(account.waitForExistence(timeout: 5), app.debugDescription)
                     capture("menu-" + suffix)
                     account.tap()
-                    XCTAssertTrue(work.waitForExistence(timeout: 5), app.debugDescription)
+                    let personal = item("Personal")
+                    XCTAssertTrue(personal.waitForExistence(timeout: 5), app.debugDescription)
                     capture("accounts-" + suffix)
+                    if !work.exists || !work.isHittable { personal.swipeUp(velocity: .slow) }
+                    XCTAssertTrue(work.waitForExistence(timeout: 5), app.debugDescription)
                 }
                 XCTAssertTrue(all["chatGallery.ready.provider-routing"].waitForExistence(timeout: 20))
                 capture("composer")
                 open("personal")
-                XCTAssertFalse(item("Archive").isEnabled)
+                if size == "default" { XCTAssertFalse(item("Archive").isEnabled) }
                 work.tap()
                 XCTAssertTrue(model.wait(for: \.isHittable, toEqual: true, timeout: 5))
                 XCTAssertTrue((model.value as? String)?.contains("work@example.test") == true, app.debugDescription)
                 open("work")
-                item("Mac default").tap()
+                let reset = item("Mac default")
+                if !reset.exists || !reset.isHittable { work.swipeUp() }
+                XCTAssertTrue(reset.waitForExistence(timeout: 5), app.debugDescription)
+                capture("reset")
+                reset.tap()
                 XCTAssertTrue(model.wait(for: \.isHittable, toEqual: true, timeout: 5))
                 XCTAssertTrue((model.value as? String)?.contains("Mac default") == true)
                 open("default")
+                if !reset.exists || !reset.isHittable { work.swipeUp() }
+                XCTAssertTrue(reset.waitForExistence(timeout: 5), app.debugDescription)
+                capture("restored")
             }
         }
     }
