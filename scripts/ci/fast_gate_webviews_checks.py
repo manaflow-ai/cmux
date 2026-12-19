@@ -48,6 +48,7 @@ import json
 import os
 from collections import Counter
 import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -260,6 +261,42 @@ FIXIT_COMPILE = Path(__file__).resolve().parent / "oops" / "fixit_compile.py"
 # other checks and gates share the runner's cores, 2026-11-28). It starts first and keeps full priority; the
 # shorter checks run at a lower priority so they take the cores it leaves idle. WEBVIEWS_CHECKS_NICE=0 turns it off.
 CRITICAL_CHECKS = ("check:bundle-matrix", "typecheck")
+DEFAULT_CHECK_TIMEOUT_SECONDS = 300.0
+TIMEOUT_GRACE_SECONDS = 1.0
+
+
+def check_timeout_seconds() -> float:
+    """The maximum time one Bun check may run before the job reports a bounded infrastructure failure."""
+    raw = os.environ.get("WEBVIEWS_CHECK_TIMEOUT_SECONDS", str(DEFAULT_CHECK_TIMEOUT_SECONDS))
+    try:
+        return max(float(raw), 0.1)
+    except ValueError:
+        return DEFAULT_CHECK_TIMEOUT_SECONDS
+
+
+def run_bounded(argv: list[str], cwd: Path) -> subprocess.CompletedProcess:
+    """Run one check in its own process group, terminating the whole group when its bound expires."""
+    process = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               text=True, start_new_session=True)
+    timeout = check_timeout_seconds()
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            stdout, stderr = process.communicate(timeout=TIMEOUT_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            stdout, stderr = process.communicate()
+        stderr = (stderr or "") + f"webviews check timed out after {timeout:g}s: {' '.join(argv)}\n"
+        return subprocess.CompletedProcess(argv, 124, stdout or "", stderr)
+    return subprocess.CompletedProcess(argv, process.returncode, stdout or "", stderr or "")
 
 
 def niced(argv: list[str], check: str) -> list[str]:
@@ -311,12 +348,12 @@ def run_check_now(webviews: Path, check: str, fixit: bool = False) -> tuple[int,
         argv.append("--no-install")
     argv = niced(argv, check)
     if not (fixit and check == "typecheck" and FIXIT_COMPILE.is_file()):
-        result = subprocess.run(argv, cwd=webviews, capture_output=True, text=True)
+        result = run_bounded(argv, webviews)
         return result.returncode, result.stdout + result.stderr
     # Its own lines go to a report printed apart, so the findings compared with the base are the check's alone.
     with tempfile.NamedTemporaryFile("r", suffix=".log") as report:
-        result = subprocess.run([sys.executable, "-I", str(FIXIT_COMPILE), "run", "--kind", "tsc", "--report",
-                                 report.name, "--", *argv], cwd=webviews, capture_output=True, text=True)
+        result = run_bounded([sys.executable, "-I", str(FIXIT_COMPILE), "run", "--kind", "tsc", "--report",
+                              report.name, "--", *argv], webviews)
         print(report.read(), end="", flush=True)
     return result.returncode, result.stdout + result.stderr
 

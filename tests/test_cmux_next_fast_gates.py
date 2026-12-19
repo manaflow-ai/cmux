@@ -2678,6 +2678,19 @@ class WebviewsChecksGate(unittest.TestCase):
         return subprocess.run([sys.executable, str(WEBVIEWS_CHECKS), "--base", base, "--repo", str(self.repo)],
                               capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
 
+    def test_a_hung_check_times_out_and_kills_its_process_group(self):
+        child_pid = self.tmp / "hung-child.pid"
+        (self.repo / "webviews").mkdir()
+        (self.bin / "bun").write_text(f"#!/bin/sh\nsleep 0.4 &\necho $! > {child_pid}\nwait\n")
+        (self.bin / "bun").chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.bin}:{os.environ['PATH']}", "WEBVIEWS_CHECKS_NICE": "0",
+                                          "WEBVIEWS_CHECK_TIMEOUT_SECONDS": "0.05"}):
+            code, output = self.module.run_check_now(self.repo / "webviews", "check:fixed-waits")
+        self.assertEqual(code, 124, output)
+        self.assertIn("timed out", output)
+        self.assertTrue(child_pid.exists())
+        self.assertTrue(process_gone.died(int(child_pid.read_text())), "timed-out check left a child running")
+
     def test_matrix_reuses_the_prepared_dependencies_on_both_trees(self):
         red = {"check:bundle-matrix": "  src/a.ts: duplicate binding\n"}
         self.findings(red, "red base")
