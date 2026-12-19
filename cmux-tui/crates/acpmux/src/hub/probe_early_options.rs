@@ -12,7 +12,12 @@ use std::sync::{Arc, Mutex};
 
 /// The options of the last `config_option_update` the probe's agent sent, shared with its tap.
 #[derive(Clone, Default)]
-pub(super) struct EarlyOptions(Arc<Mutex<Option<Vec<Value>>>>);
+pub(super) struct EarlyOptions(Arc<Mutex<Option<ReportedOptions>>>);
+
+struct ReportedOptions {
+    session: Option<String>,
+    options: Vec<Value>,
+}
 
 impl EarlyOptions {
     /// Notes one `session/update` notification's `params`.
@@ -22,13 +27,25 @@ impl EarlyOptions {
             return;
         }
         if let Some(options) = update["configOptions"].as_array() {
-            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(options.clone());
+            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(ReportedOptions {
+                session: params.get("sessionId").and_then(Value::as_str).map(str::to_owned),
+                options: options.clone(),
+            });
         }
+    }
+
+    /// A provider discovered after session/new may send its options while
+    /// the probe is checking effort levels. Only take this session's update.
+    pub(super) fn take_for(&self, session: &str) -> Option<Vec<Value>> {
+        let update = self.0.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+        (update.session.as_deref() == Some(session)).then_some(update.options)
     }
 
     /// `session_new` with each option the agent named in an update and its answer lacks.
     pub(super) fn into_answer(&self, mut session_new: Value) -> Value {
-        let Some(early) = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        let Some(ReportedOptions { options: early, .. }) =
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+        else {
             return session_new;
         };
         let Some(answer) = session_new.as_object_mut() else {
