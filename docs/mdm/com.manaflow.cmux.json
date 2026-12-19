@@ -1386,6 +1386,17 @@
       "title" : "Download Announcements",
       "type" : "boolean"
     },
+    "app.appIcon" : {
+      "default" : "automatic",
+      "description" : "Follow macOS or use a light or dark Dock icon.",
+      "enum" : [
+        "automatic",
+        "light",
+        "dark"
+      ],
+      "title" : "App icon",
+      "type" : "string"
+    },
     "app.captureScreenshotGlobalHotKey" : {
       "default" : false,
       "description" : "Capture Screenshot to Chat (⌃⌥⌘S) works while another app is in front. Change its key in Keyboard Shortcuts.",

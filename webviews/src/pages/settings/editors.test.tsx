@@ -217,6 +217,20 @@ describe("editors", () => {
       expect(failures).toEqual([]);
     });
 
+  test("Appearance lets a light interface keep a dark Dock icon", async () => {
+    page = await renderPage({ path: "/settings/appearance", mock: { values: { "appearance.mode": "light" } } });
+    const row = rowElement(page.container, "app.appIcon");
+    expect(row.closest("[data-group]")?.getAttribute("data-group")).toBe("appearance.theme");
+    const menu = row.querySelector("select")!;
+    expect(menu.value).toBe("automatic");
+    expect([...menu.options].map((option) => option.value)).toEqual(["automatic", "light", "dark"]);
+
+    await changeValue(menu, "dark");
+    expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key: "app.appIcon", value: "dark" }]);
+    expect(menu.value).toBe("dark");
+    expect(rowElement(page.container, "appearance.mode").querySelector("select")?.value).toBe("light");
+  });
+
   test("the window material is a material choice, never a radius slider", async () => {
     // Appearance draws the background rows in its picker.
     page = await renderPage({ path: "/settings/appearance?focus=appearance.background" });

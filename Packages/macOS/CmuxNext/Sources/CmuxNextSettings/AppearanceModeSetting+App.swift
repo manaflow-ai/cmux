@@ -35,6 +35,9 @@ extension AppearanceModeSetting {
     /// Follows `settings.snapshot.appearanceMode` while `settings` lives. A value that did not change
     /// is not reapplied, so a `debug.appearance` override stays until the setting itself changes.
     @MainActor public static func follow(_ settings: SettingsController, app: NSApplication = .shared) {
+        AppIconMode.followDockIcon(settings) { name in
+            app.applicationIconImage = name.flatMap { NSImage(named: $0) }
+        }
         // task-owner: lives as long as the settings controller; event-driven (Observation)
         Task { [weak settings] in
             guard let settings else { return }
@@ -43,6 +46,30 @@ extension AppearanceModeSetting {
             for await mode in ObservationStream({ settings.snapshot.appearanceMode }) where mode != last {
                 last = mode
                 apply(mode, to: app)
+            }
+        }
+    }
+}
+
+extension AppIconMode {
+    /// Start after applicationDidFinishLaunching. A nil applicationIconImage restores
+    /// the bundle icon, so macOS handles appearance changes even when cmux has a pinned theme.
+    @MainActor @discardableResult
+    package static func followDockIcon(
+        _ settings: SettingsController,
+        setIcon: @escaping @MainActor (String?) -> Void
+    ) -> Task<Void, Never> {
+        // task-owner: the app's settings controller, for the lifetime of the app.
+        Task {
+            await settings.waitForLoad(atLeast: 1)
+            var current = AppIconMode.automatic
+            for await mode in ObservationStream({ settings.loaded(\.appIcon) }) where mode != current {
+                current = mode
+                switch mode {
+                case .automatic: setIcon(nil)
+                case .light: setIcon("AppIconLight")
+                case .dark: setIcon("AppIconDark")
+                }
             }
         }
     }

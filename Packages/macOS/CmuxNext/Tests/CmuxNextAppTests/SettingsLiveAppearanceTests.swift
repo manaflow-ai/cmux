@@ -48,6 +48,35 @@ import Testing
         _ = try await page.call("cmux.settings.\(op)", params: params, context: PageCallContext(page: "cmux.settings"))
     }
 
+    @Test(.timeLimit(.minutes(1))) func dockIconFollowsSavedChoiceAndLiveEditsIndependentlyOfInterfaceTheme() async throws {
+        try await withPage { page, settings in
+            let key = "app.appIcon"
+            try await call(page, "set", "appearance.mode", .string("light"))
+            try await call(page, "set", key, .string("dark"))
+            #expect(try await settings.file.value(at: AppIconMode.configPath) == .string("dark"))
+
+            // Start observing after the load, just as at launch. Record the AppKit writes
+            // without changing the test runner's own Dock icon.
+            await settings.reload()
+            let changes = AsyncStream<String?>.makeStream()
+            let task = AppIconMode.followDockIcon(settings) { changes.continuation.yield($0) }
+            defer { task.cancel() }
+            var icons = changes.stream.makeAsyncIterator()
+            #expect(await icons.next() == .some("AppIconDark"))
+            #expect(settings.snapshot.appearanceMode == .light)
+            try await call(page, "set", key, .string("light"))
+            #expect(await icons.next() == .some("AppIconLight"))
+            try await call(page, "set", key, .string("automatic"))
+            #expect(await icons.next() == .some(nil))
+            try await call(page, "set", key, .string("dark"))
+            #expect(await icons.next() == .some("AppIconDark"))
+            try await call(page, "reset", key)
+            #expect(await icons.next() == .some(nil))
+            #expect(try await settings.file.value(at: AppIconMode.configPath) == nil)
+            #expect(settings.snapshot.appearanceMode == .light)
+        }
+    }
+
     @Test func previewRestylesAnExistingLoadingTabBeforeReplying() async throws {
         try await withPage { page, _ in
             var item = TabItem(id: CmuxNextTabs.TabID("loading"), title: "Loading")
