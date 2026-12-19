@@ -91,6 +91,8 @@ public final class CloudChatRelay {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var binding: Task<Void, Never>?
     @ObservationIgnored private var stores: [String: AgentChatStore] = [:]
+    /// The same cap as Mac chats (``AgentSessionDirectory/recency``): a few dozen, by recency.
+    @ObservationIgnored private var recency = RecentChatCap()
 
     static func uncappedHub() -> AcpmuxHub {
         let hub = AcpmuxHub()
@@ -156,6 +158,7 @@ public final class CloudChatRelay {
         disconnect()
         isRetired = true
         stores.removeAll()
+        recency.forgetAll()
         hub = Self.uncappedHub()
     }
 
@@ -185,6 +188,7 @@ public final class CloudChatRelay {
     /// The exact session listed on this machine, without a local-Mac fallback.
     public func store(sessionID: String) -> AgentChatStore? {
         guard !isRetired, let session = hub.sessions[sessionID], session.peer == nil else { return nil }
+        recency.touch(sessionID)
         if let store = stores[sessionID] { return store }
         let summary = AgentSessionSummary(
             id: session.id, name: session.shownName ?? "", harness: session.harness, agentName: session.harness,
@@ -194,6 +198,12 @@ public final class CloudChatRelay {
         let store = AgentChatStore(source: hub.source(sessionID: sessionID, summary: summary))
         store.boundsMemoryOffScreen()
         stores[sessionID] = store
+        for key in recency.evictions(kept: stores.keys, exempt: { [stores] in
+            stores[$0].map { $0.isShown || $0.returnedDraft != nil } ?? false
+        }) {
+            stores.removeValue(forKey: key)
+            recency.forget(key)
+        }
         return store
     }
 }
