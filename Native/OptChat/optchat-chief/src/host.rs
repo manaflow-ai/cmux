@@ -1713,7 +1713,9 @@ fn start(
                 .with_warm(crate::compactor::WARM_SESSIONS)
                 .shared();
             let text = match main.direct_compactor_model() {
-                Some(id) => format!("{id} via OpenCode (direct text when allowed by acpmux)"),
+                Some(id) => {
+                    format!("{id} via {compactor_harness} (direct text when allowed by acpmux)")
+                }
                 None => format!(
                     "{} at effort {} in deny-all {compactor_harness} sessions through acpmux",
                     compactor_model
@@ -2505,10 +2507,9 @@ fn start(
     brain.set_check_ins(crate::check_in::Mode::parse(
         env("OPTCHAT_CHECK_INS").as_deref(),
     ));
-    // The nightly memory review (dream.rs) on the same deny-all sessions as
-    // the reaction classifier; the Messages API route has none.
-    // Follows the active compactor route: Opus 5.5 on Claude, else the route's
-    // own model (or harness default), unless OPTCHAT_MEMORY_REVIEW_MODEL names one.
+    // The nightly review uses the auxiliary route, independently of the
+    // summary picker. Pi can use its verified text provider. Other
+    // harnesses use deny-all sessions. The Messages API route has none.
     let explicit_review_model = env("OPTCHAT_MEMORY_REVIEW_MODEL");
     match &judge {
         Some(judge) if env("OPTCHAT_MEMORY_REVIEW").as_deref() != Some("0") => {

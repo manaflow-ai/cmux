@@ -646,3 +646,115 @@ fn pi_ultra_uses_the_text_endpoint_without_opening_a_coding_session() {
         assert_eq!(rows[0]["transport"], "chat.completions");
     }
 }
+
+#[test]
+fn pi_review_uses_its_own_profile_without_tools_and_keeps_costs_out_of_summaries() {
+    use crate::brain::ReactionJudge;
+    use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+    for route in [
+        "morph-ultra/morph-dsv41flash",
+        "direct:morph-ultra/morph-dsv41flash",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut call = response("bad");
+        call["choices"][0]["message"]["tool_calls"] = json!([{"name":"Bash"}]);
+        let (owner, http) = server_for(
+            dir.path(),
+            "pi",
+            route,
+            vec![
+                ("200 OK", response("no changes")),
+                ("200 OK", call),
+                (
+                    "429 Too Many Requests\r\nRetry-After: 1800",
+                    json!({"private":"limit"}),
+                ),
+            ],
+        );
+        let ask = JudgeAsk {
+            harness: Some("pi".to_owned()),
+            model: Some(route.to_owned()),
+            effort: None,
+            prompt: "private review instructions and a correction".to_owned(),
+        };
+        let review = || owner.judge_for(&ask, JudgePurpose::MemoryReview);
+        assert_eq!(review().unwrap(), ("no changes".into(), None));
+        assert!(review().unwrap_err().contains("incomplete"));
+        assert!(review().unwrap_err().contains("429"));
+        // The last attempt hits the shared provider cooldown locally.
+        assert!(review().unwrap_err().contains("429"));
+        let requests = http.join().unwrap();
+        assert_eq!(requests.len(), 3);
+        for request in requests {
+            assert_eq!(
+                request,
+                json!({"model":"morph-dsv41flash","messages":[{"role":"user","content":ask.prompt}]})
+            );
+        }
+        let rows = traces(dir.path());
+        let events: Vec<_> = rows.iter().filter(|row| row["ev"] == "node").collect();
+        assert_eq!(events.len(), 4);
+        assert_eq!(events[3]["prompts"], 0);
+        assert_eq!(events[3]["ok"], false);
+        assert!(events[..3].iter().all(|row| row["node"] == "memory_review"
+            && row["harness"] == "pi"
+            && row["prompts"] == 1));
+        assert_eq!(events[0]["usage"]["input"], 452);
+        assert_eq!(events[1]["ok"], false);
+        assert_eq!(events[2]["ok"], false);
+        assert_ne!(events[0]["usage_key"], events[1]["usage_key"]);
+        assert!(!format!("{rows:?}").contains("private"));
+        assert!(
+            owner
+                .morph
+                .as_ref()
+                .unwrap()
+                .nodes
+                .lock()
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn pi_review_rechecks_the_account_and_cancels_on_a_switch_before_http() {
+    use crate::brain::ReactionJudge;
+    use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+    use optchat_host::CompactModel;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut owner, http) = server_for(dir.path(), "pi", MODEL, vec![]);
+    let ask = JudgeAsk {
+        harness: Some("pi".to_owned()),
+        model: Some(MODEL.to_owned()),
+        effort: None,
+        prompt: "private content".to_owned(),
+    };
+    let route = Arc::get_mut(&mut owner).unwrap().morph.as_mut().unwrap();
+    let resolve = std::mem::replace(&mut route.resolve, Box::new(|_, _| unreachable!()));
+    let attempts = AtomicU64::new(0);
+    route.resolve = Box::new(move |owner, model| {
+        if attempts.fetch_add(1, Ordering::Relaxed) == 0 {
+            return Ok(None);
+        }
+        owner.route_changed();
+        resolve(owner, model)
+    });
+    let attempt = || {
+        owner
+            .judge_for(&ask, JudgePurpose::MemoryReview)
+            .unwrap_err()
+    };
+    assert!(attempt().contains("Cannot verify"));
+    assert!(attempt().contains("route changed"));
+    let rows = traces(dir.path());
+    let events: Vec<_> = rows.iter().filter(|row| row["ev"] == "node").collect();
+    assert_eq!(events.len(), 2);
+    assert!(
+        events
+            .iter()
+            .all(|row| row["prompts"] == 0 && row["ok"] == false)
+    );
+    assert!(!format!("{rows:?}").contains("private content"));
+    assert!(http.join().unwrap().is_empty());
+}

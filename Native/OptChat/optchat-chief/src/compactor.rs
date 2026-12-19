@@ -2126,6 +2126,9 @@ impl crate::brain::reaction_wake::ReactionJudge for AcpmuxCompactor {
         ask: &crate::brain::reaction_wake::JudgeAsk,
         purpose: crate::brain::reaction_wake::JudgePurpose,
     ) -> Result<(String, Option<f64>), String> {
+        if let Some(result) = self.pi_memory_review(ask, purpose) {
+            return result;
+        }
         if let Some(h) = ask.harness.as_deref() {
             let mine = self.harness();
             let catalog = self.port.harness_catalog().unwrap_or(Value::Null);

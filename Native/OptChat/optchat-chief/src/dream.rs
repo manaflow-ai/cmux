@@ -662,7 +662,10 @@ pub fn model_for_route(
     if route.family == crate::acpmux::Family::Claude {
         Some(DEFAULT_CLAUDE_MODEL.to_owned())
     } else {
+        // A static summary profile is not a selection for the nightly
+        // review. Only its own override can opt into that transport.
         crate::compactor::sanitize_model_for_family(route.family, route.model.clone())
+            .filter(|m| !m.starts_with("direct:"))
     }
 }
 
@@ -766,6 +769,19 @@ mod route_tests {
     use super::*;
     use crate::acpmux::Family;
     use crate::compactor_follow::Route;
+
+    #[test]
+    fn a_direct_summary_profile_does_not_opt_the_review_in() {
+        let direct = "direct:morph-ultra/morph-kimik31";
+        let pi = Route {
+            fast: false,
+            harness: "pi".into(),
+            family: Family::Other,
+            model: Some(direct.to_owned()),
+        };
+        assert_eq!(model_for_route(None, &pi), None);
+        assert_eq!(model_for_route(Some(direct), &pi).as_deref(), Some(direct));
+    }
 
     #[test]
     fn dream_model_follows_route_and_never_sends_claude_to_non_claude() {

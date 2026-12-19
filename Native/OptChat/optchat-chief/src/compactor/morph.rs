@@ -1,10 +1,11 @@
 //! A memory node has no tools, files or agent history. For a plain Morph
 //! Ultra route, submit its two messages to the same OpenCode or Pi provider over
-//! pooled HTTPS. Only CompactModel calls come here. Descriptions, judges,
-//! reviews and turns continue to use their own harnesses.
+//! pooled HTTPS. A Pi memory review may use its own verified account
+//! through the same budget. It never borrows a picked summary route.
 
 mod budget;
 mod provider;
+mod review;
 #[cfg(test)]
 mod tests;
 

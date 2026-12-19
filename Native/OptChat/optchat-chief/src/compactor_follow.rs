@@ -315,6 +315,29 @@ impl crate::brain::ReactionJudge for FollowingCompactor {
         ask: &crate::brain::reaction_wake::JudgeAsk,
         purpose: crate::brain::reaction_wake::JudgePurpose,
     ) -> Result<(String, Option<f64>), String> {
+        use crate::brain::reaction_wake::JudgePurpose;
+        // A Pi review has its own model, even when the summary cache
+        // already has a different account. Validate the active route
+        // again after the host selected the review model.
+        let name = ask.model.as_deref().unwrap_or_default();
+        let direct = name.strip_prefix("direct:");
+        let pi_review = matches!(purpose, JudgePurpose::MemoryReview)
+            && ask.harness.as_deref() == Some("pi")
+            && direct.unwrap_or(name).starts_with("morph-ultra/");
+        if pi_review {
+            let mut review = self.auxiliary_route();
+            if review.harness != "pi" || review.family != Family::Other || ask.effort.is_some() {
+                return Err("Pi memory review route changed or unavailable.".into());
+            }
+            review.model = ask.model.clone();
+            review.fast = false;
+            return self.for_route(&review).judge_for(ask, purpose);
+        }
+        if direct.is_some() {
+            return Err(
+                "A direct memory review requires the active Pi Morph Ultra profile.".into(),
+            );
+        }
         let (route, model) = match ask.harness.as_deref() {
             Some(h) => {
                 let current = self.auxiliary_route();
@@ -758,6 +781,62 @@ mod tests {
             assert_eq!(follower.route().model, settings.compactor_model);
             assert_eq!(follower.auxiliary_route().harness, "codex");
         }
+    }
+
+    #[test]
+    fn pi_review_only_uses_a_direct_override_from_the_review_itself() {
+        use crate::brain::ReactionJudge;
+        use crate::brain::reaction_wake::{JudgeAsk, JudgePurpose};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("engine.json");
+        let mut settings = choice(Some("pi"), Some("morph-ultra/morph-dsv41flash"));
+        settings.compactor_harness = Some("opencode".into());
+        settings.compactor_model = Some("direct:morph-ultra/morph-kimik31".into());
+        crate::engine::save(&path, &settings).unwrap();
+        let mut inputs = inputs();
+        inputs.followable.insert("pi".into(), Family::Other);
+        let follower = FollowingCompactor::from_engine(
+            path.clone(),
+            inputs,
+            Box::new(|r| {
+                Arc::new(Fake {
+                    name: format!("{} {}", r.harness, r.model.as_deref().unwrap_or("")),
+                    seen: Arc::default(),
+                })
+            }),
+            Arc::new(|_| {}),
+        );
+        let mut ask = JudgeAsk {
+            harness: Some("pi".into()),
+            model: settings.model.clone(),
+            effort: None,
+            prompt: "review".into(),
+        };
+        let review = |ask: &JudgeAsk| follower.judge_for(ask, JudgePurpose::MemoryReview);
+        assert_eq!(
+            review(&ask).unwrap().0,
+            "SKIP: pi morph-ultra/morph-dsv41flash"
+        );
+        ask.model = Some("morph-ultra/morph-kimik31".into());
+        assert_eq!(
+            review(&ask).unwrap().0,
+            "SKIP: pi morph-ultra/morph-kimik31"
+        );
+        ask.model = Some("direct:morph-ultra/morph-dsv41flash".into());
+        assert_eq!(
+            review(&ask).unwrap().0,
+            "SKIP: pi direct:morph-ultra/morph-dsv41flash"
+        );
+        assert!(follower.judge(&ask).is_err());
+        settings.harness = Some("codex".into());
+        settings.model = Some("chat".into());
+        crate::engine::save(&path, &settings).unwrap();
+        assert!(
+            review(&ask).is_err(),
+            "old direct review after a harness switch"
+        );
+        ask.harness = Some("codex".into());
+        assert!(review(&ask).is_err(), "a Pi API selector reached Codex");
     }
 
     #[test]
