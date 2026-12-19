@@ -186,6 +186,11 @@ extension MacScreenPages {
         row["sharing"] = .bool(hubHost.isSharing)
         row["served_by_cmux_remote"] = .bool(remoteHosted)
         row["last_error"] = hub.lastError.map { .string($0.description) } ?? .null
+        // Whether `devices` is the hub's latest answer: a list whose last read failed is older than the
+        // hub's (a Mac that signed in since is missing), and the pushes since launch say whether any came.
+        row["devices_listed"] = .bool(hub.devicesListed)
+        row["devices_list_error"] = hub.devicesListError.map { .string($0.description) } ?? .null
+        row["push_count"] = .number(Double(hub.pushCount))
         row["devices"] = .array(hub.devices.sorted { $0.name < $1.name }.map { device in
             ["id": .string(device.id), "name": .string(device.name),
              "platform": device.platform.map { .string($0.rawValue) } ?? .null,

@@ -96,6 +96,9 @@ struct MacScreenHubObservationTests {
         #expect(on["registered"]?.boolValue == false && on["sharing"]?.boolValue == false)
         #expect(on["served_by_cmux_remote"]?.boolValue == false)
         #expect(on["devices"]?.arrayValue?.isEmpty == true)
+        // Whether that list is the hub's latest answer (a failed read keeps an older one) and whether pushes came.
+        #expect(on["devices_listed"]?.boolValue == false && on["devices_list_error"]?.isNull == true)
+        #expect(on["push_count"]?.intValue == 0)
         pages.hub = nil
     }
 }

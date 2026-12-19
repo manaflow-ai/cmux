@@ -95,7 +95,8 @@ public final class DeviceHub {
     /// (``start()``) nor signs it out (``signOut(ending:reason:)``). Set before ``start()``.
     @ObservationIgnored public var ownsDevice = true
     @ObservationIgnored private var socketTask: Task<Void, Never>?
-    /// Reads the device list on its own after registering, so Your Devices never waits on the socket alone.
+    /// Reads the device list on its own after registering, so Your Devices never waits on the socket alone,
+    /// and again after any failed read until one lands (a push has no backlog: its failed read is not sent twice).
     @ObservationIgnored private var listTask: Task<Void, Never>?
     /// How long one device-list read may take before Your Devices says why it has no list (`.failed`) and reads again.
     @ObservationIgnored public var listDeadline: Duration = .seconds(20)
@@ -283,7 +284,7 @@ public final class DeviceHub {
             return
         }
         listTask?.cancel()
-        listTask = Task { [weak self] in await self?.readListUntilListed(run: run) } // task-owner: stopSocket cancels it
+        listTask = Task { [weak self] in await self?.readListUntilRead(run: run, waitFirst: false) } // task-owner: stopSocket cancels it
         let socket = self.socket, hub = WeakHub(hub: self)
         socketTask = Task {
             await socket.run { event in
@@ -435,17 +436,36 @@ public final class DeviceHub {
         await load { try await $0.me() } into: { hub, value in hub.me = value }
     }
 
-    /// Reads the list now, and again after each failure, until one read succeeds: the socket's connect is
-    /// not the only way to a list (a socket that never connects left Your Devices on "Loading" for good).
-    private func readListUntilListed(run: Int) async {
+    /// Whether the list on hand may be older than the hub's: never read, or its last read failed.
+    var devicesListStale: Bool { !devicesListed || devicesListError != nil }
+
+    /// Reads the list (now, or after one pause when WAITFIRST), and again after each failure, until one read
+    /// lands. The socket's connect is not the only way to a list (a socket that never connects left Your
+    /// Devices on "Loading" for good), and a failed read that a `devices.changed` push asked for is read
+    /// again here: the hub never sends that push twice, so a Mac that signed in meanwhile stayed missing
+    /// from an already running app's list until the next push or a relaunch (screen-share-vs run 49225727267).
+    private func readListUntilRead(run: Int, waitFirst: Bool) async {
         var backoff = Backoff(initial: listRetryDelay, maximum: max(listRetryDelay, .seconds(60)))
-        // wakeup-allow: each failed read awaits Backoff.wait; ends on a listed read, cancel or a new run.
-        while !Task.isCancelled, run == generation, !devicesListed {
-            await refreshDevices()
-            guard !devicesListed, !Task.isCancelled else { return }
+        // The next failed read starts a new retry only once this one is over (retryList).
+        defer { if run == generation { listTask = nil } }
+        if waitFirst {
             // concurrency-allow: Backoff.wait is an async sleep after a failure, not a blocking wait.
             do { try await backoff.wait(owner: "device-hub.list-retry") } catch { return }
         }
+        // wakeup-allow: each failed read awaits Backoff.wait; ends on a landed read, cancel or a new run.
+        while !Task.isCancelled, run == generation, devicesListStale {
+            await refreshDevices()
+            guard devicesListStale, !Task.isCancelled, run == generation else { return }
+            // concurrency-allow: Backoff.wait is an async sleep after a failure, not a blocking wait.
+            do { try await backoff.wait(owner: "device-hub.list-retry") } catch { return }
+        }
+    }
+
+    /// A failed read with no retry running starts one (a push, Refresh, a reconnect): the list on
+    /// hand is older than the hub's, and no other read would come until the next push.
+    private func retryList(run: Int) {
+        guard run == generation, listTask == nil else { return }
+        listTask = Task { [weak self] in await self?.readListUntilRead(run: run, waitFirst: true) } // task-owner: stopSocket cancels it
     }
 
     /// `body`, or `DeviceHubError.transport` when it has not answered by `deadline`.
@@ -487,6 +507,7 @@ public final class DeviceHub {
             fail(error)
             devicesListError = lastError
             logger.error("device hub list read failed: \(self.lastError?.description ?? "\(error)", privacy: .public)")
+            retryList(run: run)
         }
     }
 
