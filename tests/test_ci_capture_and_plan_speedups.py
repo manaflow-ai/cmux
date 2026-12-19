@@ -65,6 +65,8 @@ class GalleryAdvisoryCaptureSpeedupTest(unittest.TestCase):
         self.assertIn('base_prep() {\n  cd "$GITHUB_WORKSPACE"', self.capture_run)
         self.assertIn('diff --quiet "$base_sha" HEAD -- bun.lock webviews/package.json', self.capture_run)
         self.assertIn('cp -al "$GITHUB_WORKSPACE/webviews/node_modules"', self.capture_run)
+        self.assertIn('rm -rf "$RUNNER_TEMP/base/webviews/node_modules/.cache"', self.capture_run)
+        self.assertIn("bun run postinstall", self.capture_run)
         self.assertIn("bun install --frozen-lockfile", self.capture_run)
 
     def test_empty_stage_skips_unused_build_and_memory_guard_stays(self) -> None:

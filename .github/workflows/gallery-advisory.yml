@@ -417,6 +417,12 @@ jobs:
               if git -C "$GITHUB_WORKSPACE" diff --quiet "$base_sha" HEAD -- bun.lock webviews/package.json 2>/dev/null \
                 && cp -al "$GITHUB_WORKSPACE/webviews/node_modules" "$RUNNER_TEMP/base/webviews/node_modules" 2>/dev/null; then
                 echo "base_prep: reused webviews/node_modules via hardlinks (lockfile unchanged)"
+                # Drop hardlinked .cache so base and head never share writable cache files (gen-strings/vite)
+                # and postinstall emits fresh untracked generated files (designTokens.generated.ts, strings, wasm).
+                rm -rf "$RUNNER_TEMP/base/webviews/node_modules/.cache"
+                if jq -e '.scripts.postinstall' package.json >/dev/null 2>&1; then
+                  bun run postinstall
+                fi
               else
                 rm -rf "$RUNNER_TEMP/base/webviews/node_modules"
                 bun install --frozen-lockfile
