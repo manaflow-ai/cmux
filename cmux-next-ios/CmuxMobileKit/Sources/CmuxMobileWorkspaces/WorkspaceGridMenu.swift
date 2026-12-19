@@ -214,6 +214,23 @@ struct WorkspaceGridMenu: Equatable {
         self.sections = sections
     }
 
+    /// Move to Group… (the Mac's other groups, then a new one by itself) and, for a workspace in
+    /// a group, Remove from Group. One copy for the tab grid's More and the workspace's row menu in
+    /// Workspaces (`WorkspacesList.rowMenu`), which run the chosen row through
+    /// `WorkspaceCreator.runGroupRow`.
+    static func groupRows(choices: [Facts.Group], isGrouped: Bool) -> [Row] {
+        let groups = choices.map { Row(id: "workspace.group.\($0.id)", title: $0.name, systemImage: "folder", action: .moveToGroup($0.id)) }
+        let new = Row(id: "workspace.group.new", title: WorkspaceActionCopy.moveToNewGroupTitle,
+                      systemImage: WorkspaceActionCopy.moveToNewGroupSymbol, action: .moveToNewGroup)
+        var rows = [Row(id: "workspace.group", title: moveToGroupTitle, spoken: moveToGroupSpoken,
+                        systemImage: WorkspaceActionCopy.moveToGroupSymbol, children: [groups, [new]].filter { !$0.isEmpty })]
+        if isGrouped {
+            rows.append(Row(id: "workspace.group.remove", title: removeFromGroupTitle, spoken: removeFromGroupSpoken,
+                            systemImage: WorkspaceActionCopy.removeFromGroupSymbol, action: .removeFromGroup))
+        }
+        return rows
+    }
+
     /// The workspace's own rows, in the Mac's row menu order: Rename, its color (and the phone's
     /// icon), Pin, the read mark, Duplicate; its group; Copy Link.
     private static func workspaceRows(_ facts: Facts) -> [Row] {
@@ -247,21 +264,17 @@ struct WorkspaceGridMenu: Equatable {
                             action: .setArchived(!facts.isArchived)))
         }
         if facts.canGroup {
-            // The row's Group folder, opened one level up: its groups, then a new one by itself.
-            let groups = facts.groupChoices.map { Row(id: "workspace.group.\($0.id)", title: $0.name, systemImage: "folder", action: .moveToGroup($0.id)) }
-            let new = Row(id: "workspace.group.new", title: WorkspaceActionCopy.moveToNewGroupTitle,
-                          systemImage: WorkspaceActionCopy.moveToNewGroupSymbol, action: .moveToNewGroup)
-            rows.append(Row(id: "workspace.group", title: moveToGroupTitle, spoken: moveToGroupSpoken,
-                            systemImage: WorkspaceActionCopy.moveToGroupSymbol, children: [groups, [new]].filter { !$0.isEmpty }))
-            if facts.isGrouped {
-                rows.append(Row(id: "workspace.group.remove", title: removeFromGroupTitle, spoken: removeFromGroupSpoken,
-                                systemImage: WorkspaceActionCopy.removeFromGroupSymbol, action: .removeFromGroup))
-            }
+            rows += groupRows(choices: facts.groupChoices, isGrouped: facts.isGrouped)
         }
         if facts.hasLink {
             rows.append(Row(id: "workspace.copyLink", title: copyLinkTitle, spoken: copyLinkSpoken, systemImage: "link", action: .copyLink))
         }
         return rows
     }
+}
+
+extension WorkspaceGridMenu.Facts.Group {
+    /// One of the Mac's groups, as Move to Group… lists it.
+    init(_ group: MacWorkspaceGroup) { self.init(id: group.id, name: group.displayName) }
 }
 #endif
