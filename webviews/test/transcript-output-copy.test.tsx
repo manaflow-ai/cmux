@@ -152,7 +152,12 @@ test("a long Markdown result scrolls through every line and toggles to Raw", asy
   await openRow("fetch", lines.join("\n"), undefined, "Fetch https://example.com/report");
   expect(host.querySelector(".cv-tool-output__markdown")?.getAttribute("data-preview")).toBe("cut");
   expect(host.querySelector(".cv-tool-output__markdown")?.textContent).toContain("Result 19");
-  expect([...host.querySelectorAll("button")].some((node) => node.textContent?.startsWith("Show all"))).toBe(false);
+  const more = [...host.querySelectorAll("button")].find((node) => node.textContent?.trim() === "Show all output");
+  expect(more).toBeDefined();
+  await click(more);
+  expect(host.querySelector(".cv-tool-output__markdown")?.getAttribute("data-preview")).toBe("all");
+  expect(host.querySelector(".cv-tool-output__markdown")?.textContent).toContain("Result 0");
+  expect([...host.querySelectorAll("button")].some((node) => node.textContent?.trim() === "Show less")).toBe(true);
 
   const raw = [...host.querySelectorAll("button")].find((node) => node.textContent?.trim() === "Raw");
   expect(raw).toBeDefined();
