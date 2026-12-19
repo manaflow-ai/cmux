@@ -142,8 +142,10 @@ test("Resume, Pause and Delete of a v2 machine ask the bridge; Delete asks the p
   confirm = true;
   await p.call("cloudMachine.delete", { id: "m_1" });
   expect(p.asked.at(-1)).toBe("delete:m_1");
-  // Nothing of the app's to open or hint for a v2 machine; another machine goes to the app.
-  expect(await p.call("cloudMachine.open", { id: "m_1" })).toEqual({});
+  // Open performs the bridge's supported wake action. Hints and prewarm remain local no-ops, and another machine
+  // still goes to the app.
+  await p.call("cloudMachine.open", { id: "m_1" });
+  expect(p.asked.at(-1)).toBe("resume:m_1");
   expect(await p.call("cloudMachine.wakeHint", { id: "m_1", v: 1 })).toEqual({});
   expect(await p.call("cloudMachine.pause", { id: "v1" })).toEqual({ host: true });
   expect(p.hosted.filter((line) => line.startsWith("cloudMachine.pause"))).toEqual(['cloudMachine.pause {"id":"v1"}']);

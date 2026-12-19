@@ -8,7 +8,8 @@
 ///   cloudMachine.list     the bridge's rows as `machines`, signed in and loaded; the app's own answer keeps the
 ///                         account, team and plan it carries
 ///   cloudMachine.resume   `cloud_machines resume:<id>`, `.pause` and `.delete` alike (Delete asks first)
-///   cloudMachine.open, .wakeHint, .prewarm    nothing to do for a v2 machine: answered at once
+///   cloudMachine.open                          wake the machine through `resume:<id>`
+///   cloudMachine.wakeHint, .prewarm            nothing to do for a v2 machine: answered at once
 /// The list is what the bridge tells a chat in no folder unasked (as the repository picker is read,
 /// cloudV2GitHub.ts): opening a menu has no press to spend on an ask. An action is a press, and asks.
 /// Off (no `cloud-v2` harness), every call goes to the app as before.
@@ -289,9 +290,11 @@ export function cloudV2MachinesCall(
       if (!(await port.confirmDelete(machine))) return {};
       return act("delete", id!);
     }
-    // A v2 machine has no window of its own to open and no wake to hint: a start on it wakes it (the bridge).
-    if (method === "cloudMachine.open" || method === "cloudMachine.wakeHint" || method === "cloudMachine.prewarm")
-      return {};
+    // A v2 machine has no window of its own to open. Treat an Open press as Resume so the bridge performs the
+    // same machine action as a new start, which wakes a sleeping machine before its chat is opened. The old no-op
+    // left the picker with no observable result and made account machines impossible to open from the composer.
+    if (method === "cloudMachine.open") return act("resume", id!);
+    if (method === "cloudMachine.wakeHint" || method === "cloudMachine.prewarm") return {};
     return host(method, params);
   };
 }
