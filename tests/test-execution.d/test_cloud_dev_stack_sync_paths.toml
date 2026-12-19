@@ -1,0 +1,3 @@
+[[test]]
+path = "tests/test_cloud_dev_stack_sync_paths.py"
+lane = "linux-guard"
