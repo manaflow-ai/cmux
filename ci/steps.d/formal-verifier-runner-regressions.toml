@@ -1,0 +1,22 @@
+# Cheap, hermetic negative-control checks for the TLC result classifiers.
+# The synthetic processes exercise the wrappers, not the mathematical models.
+# Full TLC runs are separate obligations with their own bounds and receipts.
+[step.formal-verifier-runner-regressions]
+job = "linux"
+land_gate = true
+timeout = 60
+title = "Formal verification runner regressions"
+about = "TabLayout and closefocus reject wrong or missing counterexamples and execution errors; checks use synthetic verifier processes, not a TLC proof"
+inputs = [
+  "ci/steps.d/formal-verifier-runner-regressions.toml",
+  "plans/cmux-next/formal/run-tlc.sh",
+  "plans/cmux-next/formal/test_run_tlc.py",
+  "plans/cmux-next/formal/run-closefocus-tlc.sh",
+  "plans/cmux-next/formal/test_run_closefocus_tlc.py",
+]
+run = '''
+status=0
+python3 plans/cmux-next/formal/test_run_tlc.py || status=1
+python3 plans/cmux-next/formal/test_run_closefocus_tlc.py || status=1
+exit "$status"
+'''
