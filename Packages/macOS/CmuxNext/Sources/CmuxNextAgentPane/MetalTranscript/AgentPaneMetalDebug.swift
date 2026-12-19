@@ -22,13 +22,12 @@ public struct AgentPaneMetalDebug {
     public static func openFromEnvironment() {
         let environment = MetalTranscriptDebug.environment
         let bench = environment["CMUX_METAL_TRANSCRIPT_BENCH"] != nil
-        usePresenter(environment["CMUX_METAL_TRANSCRIPT_DETAIL"] ?? (bench ? "verbose" : "normal"))
-        MetalTranscriptDebugWindow.openFromEnvironment()
+        MetalTranscriptDebugWindow.openFromEnvironment(
+            presenter: presenter(environment["CMUX_METAL_TRANSCRIPT_DETAIL"] ?? (bench ? "verbose" : "normal")))
     }
 
-    private static func usePresenter(_ detail: String) {
-        let level: MacAgentPanePresenter.Detail = detail == "verbose" ? .verbose : .normal
-        MetalTranscriptDebugWindow.presenter = { MacAgentPanePresenter(detail: level) }
+    private static func presenter(_ detail: String) -> MacAgentPanePresenter {
+        MacAgentPanePresenter(detail: detail == "verbose" ? .verbose : .normal)
     }
 
     public static func handle(_ params: [String: JSONValue]) -> JSONValue {
@@ -59,9 +58,9 @@ public struct AgentPaneMetalDebug {
 
     private static func open(_ params: [String: JSONValue]) -> MetalTranscriptDebugWindow? {
         MetalTranscriptDebugWindow.shared?.window.close()
-        usePresenter(params["detail"]?.stringValue ?? (params["action"]?.stringValue == "bench" ? "verbose" : "normal"))
+        let detail = params["detail"]?.stringValue ?? (params["action"]?.stringValue == "bench" ? "verbose" : "normal")
         let size = CGSize(width: params["width"]?.doubleValue ?? 1440, height: params["height"]?.doubleValue ?? 900)
-        guard let screen = MetalTranscriptDebugWindow(size: size) else { return nil }
+        guard let screen = MetalTranscriptDebugWindow(size: size, presenter: presenter(detail)) else { return nil }
         MetalTranscriptDebugWindow.shared = screen
         if let appearance = params["appearance"]?.stringValue {
             screen.window.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)

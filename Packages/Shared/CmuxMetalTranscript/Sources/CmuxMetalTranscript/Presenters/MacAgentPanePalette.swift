@@ -14,7 +14,7 @@ enum MacColor: UInt8, CaseIterable {
 enum MacAgentPanePalette {
     static func palette(dark: Bool) -> TranscriptPalette {
         let page = dark ? RGBA(hex: 0x1E1E1E) : RGBA(hex: 0xFEFFFF)
-        var colors = [RGBA](repeating: RGBA(1, 0, 1), count: Int(MacColor.allCases.last!.rawValue) + 1)
+        var colors = [RGBA](repeating: RGBA(1, 0, 1), count: Int(MacColor.imageOutline.rawValue) + 1)
         colors[Int(ColorRole.background.rawValue)] = page
         colors[Int(ColorRole.selection.rawValue)] = RGBA(hex: 0x0869CB, alpha: 0.3)
         colors[Int(ColorRole.scrollIndicator.rawValue)] = dark ? RGBA(1, 1, 1, 0.38) : RGBA(0, 0, 0, 0.38)
