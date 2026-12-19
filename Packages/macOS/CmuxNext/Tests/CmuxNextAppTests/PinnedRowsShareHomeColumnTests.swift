@@ -163,10 +163,10 @@ import Testing
             // One column step: from Home's icon column to its label, as from the pin's column to the next one.
             let step = homeX - list.convert(home.leadingColumnFrame, from: home).minX
             let tolerance = 1 / c.scale
-            // An emoji fitted at Larger text and Spacious draws up to 1.4 pt right of the column after the pin (fleet Mac
-            // run on #63247's head, 2026-11-28; the rest of the matrix holds a pixel). Held to 1.5 pt there until the
-            // emoji's fit is looked at; the pin itself is checked at the pixel in every case.
-            let iconTolerance = c.textSize == .larger && preset == .spacious ? 1.5 : tolerance
+            // An emoji at Larger text drew up to 1.4 pt right of the column after the pin (fleet Mac run on #63247's head,
+            // 2026-11-28), 1.25 pt from the dot beside it (2026-12-05): it was fitted as a line glyph, a wide ink running
+            // past the square. It is a picture now (`inkColumnGlyphFrame`), held to the pixel as every other icon is.
+            let iconTolerance = tolerance
             // The optical glyph square every row glyph centers in starts on the icon column's edge and fits in it (the
             // tuned glyph size, SidebarRowTuning.glyphSize, is 1 to 2 pt under the column's width).
             #expect(SidebarStyle.rowGlyphOpticalSide <= SidebarStyle.iconColumnBox + 0.5,
