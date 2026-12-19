@@ -18,7 +18,7 @@ import Testing
 
     static func spec() -> CmuxDialogSpec {
         SSHConnectRecovery.spec(title: "Cannot Connect to nohost.invalid", detail: "Could not resolve hostname",
-                                cancel: "Cancel", copy: "Copy Error", check: "Check Machine", retry: "Retry")
+                                cancel: "Cancel", check: "Check Machine", retry: "Retry")
     }
 
     @Test func copyKeepsRecoveryOpenAndRetryUsesTheSameSessionAction() throws {
@@ -28,15 +28,12 @@ import Testing
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let center = CmuxDialogCenter(host: CmuxDialogHeadlessHost())
-        var copied: [String] = [], retried = 0, checked = 0, dismissed = 0
+        var retried = 0, checked = 0, dismissed = 0
         let recovery = SSHConnectRecovery(center: center, retry: { retried += 1 },
-            check: { checked += 1 }, copy: { copied.append($0) }, dismissed: { dismissed += 1 })
+            check: { checked += 1 }, dismissed: { dismissed += 1 })
         recovery.present(Self.spec(), error: "full SSH error", in: window)
         recovery.present(Self.spec(), error: "another failure", in: window)
         #expect(center.records.count == 1)
-        center.press(try #require(center.records.first?.id), button: "copy")
-        #expect(copied == ["full SSH error"])
-        #expect(recovery.isPresented && center.records.count == 1)
         center.press(try #require(center.records.first?.id), button: "retry")
         #expect(retried == 1 && !recovery.isPresented && dismissed == 0)
         recovery.present(Self.spec(), error: "full SSH error", in: window)
@@ -54,7 +51,7 @@ import Testing
         defer { window.close() }
         let center = CmuxDialogCenter(host: CmuxDialogHeadlessHost())
         var retries = 0
-        let recovery = SSHConnectRecovery(center: center, retry: { retries += 1 }, check: {}, copy: { _ in }, dismissed: {})
+        let recovery = SSHConnectRecovery(center: center, retry: { retries += 1 }, check: {}, dismissed: {})
         recovery.present(Self.spec(), error: "same failure", in: window)
         center.press(try #require(center.records.first?.id), button: "retry")
         #expect(retries == 1 && center.records.isEmpty)
@@ -65,7 +62,7 @@ import Testing
     @Test func failureOffersRetryDiagnosticsAndFullErrorCopy() {
         let spec = Self.spec()
         #expect(spec.lines == ["Could not resolve hostname"])
-        #expect(spec.buttons.map(\.id) == ["cancel", "copy", "check", "retry"])
+        #expect(spec.buttons.map(\.id) == ["cancel", "check", "retry"])
         #expect(spec.defaultButton?.id == "retry")
         #expect(spec.cancelButton?.id == "cancel")
     }

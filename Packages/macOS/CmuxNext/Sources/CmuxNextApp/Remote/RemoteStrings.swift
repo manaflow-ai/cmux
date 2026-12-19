@@ -111,11 +111,11 @@ enum RemoteStrings {
         case .reconnecting:
             return String(localized: "remote.status.reconnecting", defaultValue: "The connection dropped. cmux reconnects on its own; programs keep running on the machine.", table: "Remote", bundle: .module.inAppLanguage)
         case .authFailed:
-            return String(format: String(localized: "remote.status.authFailed.plain", defaultValue: "SSH sign-in to %@ failed. Check your key or agent, then choose Reconnect Machine. Choose Copy Error for the details.", table: "Remote", bundle: .module.inAppLanguage), session.host.label)
+            return String(format: String(localized: "remote.status.authFailed.plain", defaultValue: "SSH sign-in to %@ failed. Check your key or agent, then choose Retry.", table: "Remote", bundle: .module.inAppLanguage), session.host.label)
         case .hostKeyUntrusted:
-            return String(format: String(localized: "remote.status.hostKey.plain", defaultValue: "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it. cmux never skips host key checks. Choose Copy Error for the details.", table: "Remote", bundle: .module.inAppLanguage), session.host.label, session.host.destination.sshArgument)
+            return String(format: String(localized: "remote.status.hostKey.plain", defaultValue: "The host key of %1$@ is not trusted. Run ssh %2$@ in a terminal to check it, then choose Retry. cmux never skips host key checks.", table: "Remote", bundle: .module.inAppLanguage), session.host.label, session.host.destination.sshArgument)
         case .unreachable:
-            return String(format: String(localized: "remote.status.unreachable.plain", defaultValue: "cmux cannot reach %@. It tries again when the network changes. Choose Copy Error for the details.", table: "Remote", bundle: .module.inAppLanguage), session.host.label)
+            return String(format: String(localized: "remote.status.unreachable.plain", defaultValue: "cmux cannot reach %@. It tries again when the network changes. Choose Retry after checking the network.", table: "Remote", bundle: .module.inAppLanguage), session.host.label)
         case .needsInstall(let need):
             return needText(need, session)
         case .installing:
@@ -128,8 +128,8 @@ enum RemoteStrings {
     static func plainFailure(_ raw: String, machine: String) -> String {
         switch RemoteFailureCause(raw) {
         case .sessionInUse: String(format: String(localized: "remote.failure.sessionInUse", defaultValue: "Another cmux on %1$@ holds this session. Update cmux on %1$@, then choose Retry.", table: "Remote", bundle: .module.inAppLanguage), machine)
-        case let .cause(cause): String(format: String(localized: "remote.failure.cause", defaultValue: "cmux on %1$@ stopped: %2$@. Choose Copy Error for the details.", table: "Remote", bundle: .module.inAppLanguage), machine, cause)
-        case .unknown: String(format: String(localized: "remote.failure.unknown", defaultValue: "cmux on %@ stopped. Choose Copy Error for the details.", table: "Remote", bundle: .module.inAppLanguage), machine)
+        case let .cause(cause): String(format: String(localized: "remote.failure.cause", defaultValue: "cmux on %1$@ stopped: %2$@. Choose Retry to connect again.", table: "Remote", bundle: .module.inAppLanguage), machine, cause)
+        case .unknown: String(format: String(localized: "remote.failure.unknown", defaultValue: "cmux on %@ stopped. Choose Retry to connect again.", table: "Remote", bundle: .module.inAppLanguage), machine)
         }
     }
 

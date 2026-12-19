@@ -188,7 +188,6 @@ enum RemoteHandlers {
                 context.services.ssh.reconnect(session)
             },
             check: { context.registry.perform("machine.doctor", invocation: ActionInvocation(target: target)) },
-            copy: { context.copy($0) },
             dismissed: { [weak session] in session?.connectPresentationTask?.cancel() })
         session.connectRecovery = recovery
         let daemon = session.daemon
@@ -221,7 +220,7 @@ enum RemoteHandlers {
                 if step.recovery {
                     let detail = RemoteStrings.detail(session) ?? ""
                     let spec = SSHConnectRecovery.spec(title: RemoteStrings.connectFailedTitle(session.host.label),
-                        detail: detail, cancel: CloudStrings.cancel, copy: RemoteStrings.copyError,
+                        detail: detail, cancel: CloudStrings.cancel,
                         check: RemoteStrings.checkMachine, retry: RemoteStrings.retry)  // retry-prompt-ok: SSH sign-in: only failures the link does not redial itself (auth, host key, install) open this; another dial repeats a failed sign-in (server lockouts count them), so the person retries once they fixed it
                     recovery.present(spec, error: RemoteStrings.sshError(session) ?? detail, in: window)
                 }
