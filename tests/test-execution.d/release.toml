@@ -6,6 +6,11 @@ path = "tests/test_release_changelog_lines.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_release_channel_build_flags.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_release_channel_build_flags.py"
+
+[[test]]
 path = "tests/test_release_fast_linux_preflight_gate.py"
 lane = "linux-guard"
 
