@@ -3081,9 +3081,14 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v tesseract >/dev/null && [ "${GITHUB_ACTIONS:-}" = true ] && command -v apt-get >/dev/null; then
-            # Wait for an unattended-upgrades or runner apt run instead of failing on the dpkg lock.
-            sudo apt-get -o DPkg::Lock::Timeout=120 update -qq || sudo apt-get -o DPkg::Lock::Timeout=120 update -qq
-            sudo apt-get -o DPkg::Lock::Timeout=120 install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-eng >/dev/null
+            # Owned CI containers deliberately have no interactive sudo. Use the shared bounded installer only
+            # when passwordless sudo is available; otherwise keep the documented skip behavior of this optional
+            # real-OCR check instead of hanging on a password prompt (cmux#83733).
+            if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+              scripts/ci/apt-ensure.sh tesseract-ocr tesseract-ocr-eng
+            else
+              echo "::warning::tesseract is unavailable and this runner has no passwordless sudo; skipping real OCR"
+            fi
           fi
           python3 tests/test_ci_pr_media_privacy.py -v SeededTermEndToEndTests
 
