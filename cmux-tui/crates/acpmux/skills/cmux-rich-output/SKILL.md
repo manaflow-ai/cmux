@@ -26,8 +26,8 @@ never because it exists. The person's own instructions win.
      `{"type": "bar", "title": "Cold start (ms)", "data": [{"run": "p50", "before": 910, "after": 590}, {"run": "p95", "before": 1240, "after": 760}], "x": "run", "y": ["before", "after"]}`.
      Memory or time over a run is a `line` with the time or step as x.
    - Math: `$e^{i\pi} + 1 = 0$` inline, `$$ ... $$` on its own lines (KaTeX).
-   - ```` ```html ```` or ```` ```svg ````: a static picture in the chat; scripts wait for the
-     person's Run.
+   - ```` ```html ```` or ```` ```svg ````: a static picture in the chat; scripted pages run
+     sandboxed when opened in the side panel.
 3. A live page in the chat: the `render` tool (cmux MCP server, called via `cmux.render({ html, title })` inside `cmux_exec`) with one self-contained HTML page, for interactive tools, action buttons (`data-cmux-open`, `data-cmux-run`), charts or demos.
 4. A file beside the chat: a Markdown file, a deck (`slides`), a page or a document the person
    keeps, reopens or sends on.

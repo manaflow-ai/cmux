@@ -26,8 +26,15 @@ const replacements: Record<string, unknown> = {
     unobserve() {}
     disconnect() {}
   },
+  // Every card is in view (RenderCard.tsx useInView): a render card frames its page only near the reader.
   IntersectionObserver: class {
-    observe() {}
+    callback: (entries: Array<{ isIntersecting: boolean }>) => void;
+    constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+      this.callback = callback;
+    }
+    observe() {
+      this.callback([{ isIntersecting: true }]);
+    }
     unobserve() {}
     disconnect() {}
   },
@@ -78,15 +85,18 @@ test("RenderCard works on cmux-page://cmux.agent, enables actions only for local
     );
   });
 
-  const runBtn = [...host.querySelectorAll("button")].find(
-    (b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"),
-  )!;
-  act(() => runBtn.click());
+  // Mounts live immediately without a Run button.
+  expect(
+    [...host.querySelectorAll("button")].find(
+      (b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"),
+    ),
+  ).toBeUndefined();
 
   const iframe = host.querySelector("iframe")!;
   expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
   expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
   expect(iframe.getAttribute("allow")).toBe("");
+  expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
 
   const posted: unknown[] = [];
   const target = iframe.contentWindow!;
@@ -260,10 +270,11 @@ test("Pinned artifact from another session or missing sourceSessionId fails clos
       );
     });
 
-    const runBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Run")!;
-    act(() => runBtn.click());
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Run")).toBeUndefined();
 
     const iframe = host.querySelector("iframe")!;
+    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
     const target = iframe.contentWindow!;
     const posted: unknown[] = [];
     target.postMessage = ((msg: unknown) => posted.push(msg)) as typeof target.postMessage;
@@ -486,9 +497,8 @@ test("code-mode cmux_exec call_log render entry produces a RenderCall card", asy
 
 test("Compact render cards shrink to reported content height down to 40px floor", async () => {
   const { RenderCard } = await import("../src/agent-session/acpmux/conversation/RenderCard");
-  const { RenderActionContext, ranRenders } = await import("../src/agent-session/acpmux/conversation/renderFrame");
+  const { RenderActionContext } = await import("../src/agent-session/acpmux/conversation/renderFrame");
 
-  ranRenders.clear();
   act(() => {
     root!.render(
       <RenderActionContext.Provider value={{ sessionId: "s-compact" }}>
@@ -497,8 +507,6 @@ test("Compact render cards shrink to reported content height down to 40px floor"
     );
   });
 
-  const runBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Run"))!;
-  act(() => runBtn.click());
   const iframe = host.querySelector("iframe")!;
   const target = iframe.contentWindow!;
   expect(iframe.style.height).toBe("120px");
@@ -524,4 +532,132 @@ test("Compact render cards shrink to reported content height down to 40px floor"
     );
   });
   expect(iframe.style.height).toBe("40px");
+});
+
+test("File-backed RenderCard auto-loads on mount and falls back to Run retry when read fails", async () => {
+  const { RenderCard } = await import("../src/agent-session/acpmux/conversation/RenderCard");
+  const { RenderActionContext } = await import("../src/agent-session/acpmux/conversation/renderFrame");
+  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+
+  let attempts = 0;
+  setChipHost(async (method, params) => {
+    if (method === "render.load") {
+      attempts += 1;
+      if (attempts === 1) return undefined;
+      return { html: `<p>Loaded ${String(params.path)}</p>` };
+    }
+    return { ok: true, value: null };
+  });
+  try {
+    await act(async () => {
+      root!.render(
+        <RenderActionContext.Provider value={{ sessionId: "s-file" }}>
+          <RenderCard call={{ title: "File Card", path: "/tmp/demo.html", html: "" }} />
+        </RenderActionContext.Provider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(attempts).toBe(1);
+    expect(host.querySelector("iframe")).toBeNull();
+    const retryBtn = [...host.querySelectorAll("button")].find(
+      (b) => b.getAttribute("aria-label") === "Run" || b.textContent?.includes("Run"),
+    );
+    expect(retryBtn).toBeDefined();
+
+    await act(async () => {
+      retryBtn!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(attempts).toBe(2);
+    const iframe = host.querySelector("iframe")!;
+    expect(iframe.getAttribute("src")).toBe("cmux-page://cmux.agent/__artifact");
+    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
+  } finally {
+    setChipHost(undefined);
+  }
+});
+
+test("A render card frames its page only within a screen of the reader, and keeps its height when it drops the frame", async () => {
+  const { RenderCard } = await import("../src/agent-session/acpmux/conversation/RenderCard");
+  const { RenderActionContext } = await import("../src/agent-session/acpmux/conversation/renderFrame");
+  const { setChipHost } = await import("../src/agent-session/acpmux/chips/host");
+
+  // An observer the test answers for: each card's last observer says whether it is in view.
+  const observers: Array<(entries: Array<{ isIntersecting: boolean }>) => void> = [];
+  const previous = scope.IntersectionObserver;
+  scope.IntersectionObserver = class {
+    constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+      observers.push(callback);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+  const say = (isIntersecting: boolean) => act(() => observers.forEach((callback) => callback([{ isIntersecting }])));
+  let reads = 0;
+  setChipHost(async (method) => {
+    if (method === "render.load") {
+      reads += 1;
+      return { html: "<p>from disk</p>" };
+    }
+    return { ok: true, value: null };
+  });
+  try {
+    act(() => root?.unmount());
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(
+        <RenderActionContext.Provider value={{ sessionId: "s-offscreen" }}>
+          <RenderCard call={{ html: "<p>inline</p>", title: "Inline" }} />
+          <RenderCard call={{ html: "", title: "File", path: "/tmp/offscreen.html" }} />
+        </RenderActionContext.Provider>,
+      );
+      await Promise.resolve();
+    });
+    // Before the observer answers, and while far: no frame, no file read, no Run button.
+    expect(host.querySelectorAll("iframe")).toHaveLength(0);
+    expect(reads).toBe(0);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("Run"))).toBe(false);
+    say(false);
+    expect(host.querySelectorAll("iframe")).toHaveLength(0);
+    expect(reads).toBe(0);
+
+    // Near the reader: the inline page frames at once, the file page reads once and frames.
+    await act(async () => {
+      observers.forEach((callback) => callback([{ isIntersecting: true }]));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(reads).toBe(1);
+    expect(host.querySelectorAll("iframe")).toHaveLength(2);
+    const first = host.querySelector("iframe")!;
+    act(() => {
+      dom.window.dispatchEvent(
+        new dom.window.MessageEvent("message", {
+          data: { type: "cmux-render-size", height: 300 },
+          source: first.contentWindow as never,
+          origin: "null",
+        }),
+      );
+    });
+    expect(first.style.height).toBe("300px");
+
+    // A screen away: both frames go, the first card keeps its 300 px, and nothing is read again.
+    say(false);
+    expect(host.querySelectorAll("iframe")).toHaveLength(0);
+    const held = host.querySelector<HTMLElement>(".acpmux-render-card-frame[aria-hidden='true']")!;
+    expect(held.style.height).toBe("300px");
+    say(true);
+    expect(host.querySelectorAll("iframe")).toHaveLength(2);
+    expect(host.querySelectorAll("iframe")[0]).not.toBe(first);
+    // The fresh frame holds the page's last height until it reports again: nothing shifts under the reader.
+    expect(host.querySelectorAll("iframe")[0].style.height).toBe("300px");
+    expect(reads).toBe(1);
+  } finally {
+    scope.IntersectionObserver = previous;
+    setChipHost(undefined);
+  }
 });
