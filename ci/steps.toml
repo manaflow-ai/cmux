@@ -3928,6 +3928,8 @@ inputs = [
   "scripts/ci/cmux-next-daemon-test-packages.sh",
   "scripts/ci/cmux-tui-test-target.sh",
   "tests/test_ci_daemon_pr_member_steps.py",
+  "cmux-tui/crates/cmux-agent-status/*",
+  "cmux-tui/crates/cmux-agent-status/src/*",
   "cmux-tui/crates/cmux-tui-core/*",
   "cmux-tui/crates/cmux-tui-core/data/*",
   "cmux-tui/crates/cmux-tui-core/examples/*",

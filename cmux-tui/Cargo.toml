@@ -74,6 +74,7 @@ members = [
     "crates/cmux-tui-image-paste",
     "crates/cmux-tui-hooks",
     "crates/cmux-agent-customize",
+    "crates/cmux-agent-status",
     "crates/cmux-tui-util",
     "crates/cmux-json",
     "crates/cmux-browser-grants",
@@ -299,6 +300,7 @@ default-members = [
     "crates/cmux-tui-image-paste",
     "crates/cmux-tui-hooks",
     "crates/cmux-agent-customize",
+    "crates/cmux-agent-status",
     "crates/cmux-tui-util",
     "crates/cmux-json",
     "crates/cmux-browser-grants",
@@ -608,6 +610,7 @@ cmux-tui-platform = { path = "crates/cmux-tui-platform" }
 cmux-tui-image-paste = { path = "crates/cmux-tui-image-paste" }
 cmux-tui-hooks = { path = "crates/cmux-tui-hooks" }
 cmux-agent-customize = { path = "crates/cmux-agent-customize" }
+cmux-agent-status = { path = "crates/cmux-agent-status" }
 cmux-tui-util = { path = "crates/cmux-tui-util" }
 cmux-terminal-host-protocol = { path = "crates/cmux-terminal-host-protocol" }
 cmux-json = { path = "crates/cmux-json" }

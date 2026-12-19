@@ -754,6 +754,32 @@ class NightlyGateTest(unittest.TestCase):
         for path in ("docs/x.md", "cmux-tui/crates/cmux-tui-core/src/mux.rs"):
             self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
 
+    def test_agent_status_leaf_gate_routes_its_own_inputs(self) -> None:
+        table = ci_steps.load()
+        name = "cmux-agent-status-unit"
+        step = table.steps[name]
+        self.assertEqual(step.job, "linux")
+        self.assertTrue(step.land_gate and step.blocks)
+        self.assertEqual(set(step.needs), {"rust"})
+        self.assertIn("cargo test --locked -p cmux-agent-status --lib", step.run)
+        for path in ("cmux-tui/crates/cmux-agent-status/Cargo.toml",
+                     "cmux-tui/crates/cmux-agent-status/src/lib.rs",
+                     "cmux-tui/crates/cmux-agent-status/src/agent_status.rs",
+                     "cmux-tui/crates/cmux-agent-status/src/agent_status_tests.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/agent_status.rs",
+                     "cmux-tui/crates/cmux-tui-core/src/agent_status_tests.rs",
+                     "cmux-tui/rust-toolchain.toml",
+                     "ci/steps.d/cmux-agent-status-unit.toml"):
+            with self.subTest(path=path):
+                self.assertIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in ("docs/x.md", "cmux-tui/crates/cmux-tui-core/src/mux.rs"):
+            self.assertNotIn(name, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        core = table.steps["cmux-next-tui-core"]
+        for path in ("cmux-tui/crates/cmux-agent-status/Cargo.toml",
+                     "cmux-tui/crates/cmux-agent-status/src/lib.rs",
+                     "cmux-tui/crates/cmux-agent-status/src/agent_status.rs"):
+            self.assertTrue(any(ci_steps.glob_pattern(g).match(path) for g in core.inputs), path)
+
     def test_acpmux_client_gate_routes_client_and_list_records(self) -> None:
         table = ci_steps.load()
         name = "acpmux-client-unit"

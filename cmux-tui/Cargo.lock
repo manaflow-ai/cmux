@@ -1530,6 +1530,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-agent-status"
+version = "0.1.0"
+
+[[package]]
 name = "cmux-api-compat"
 version = "0.1.0"
 dependencies = [
@@ -3982,6 +3986,7 @@ dependencies = [
  "cmux-agent-cli-render",
  "cmux-agent-customize",
  "cmux-agent-pane-policy",
+ "cmux-agent-status",
  "cmux-api-compat",
  "cmux-app-host",
  "cmux-app-manifest",
