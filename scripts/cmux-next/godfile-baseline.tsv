@@ -10,7 +10,7 @@ rust-file	cmux-tui/bindings/rust/src/resource/wire.rs	794	63
 rust-file	cmux-tui/bindings/rust/tests/mock_server.rs	2863	55
 rust-file	cmux-tui/crates/acpmux/src/agent.rs	1934	43
 rust-file	cmux-tui/crates/acpmux/src/acpmux_mcp.rs	1171	33
-rust-file	cmux-tui/crates/acpmux/src/hub/hosts.rs	1643	34
+rust-file	cmux-tui/crates/acpmux/src/hub/hosts.rs	1625	33
 rust-file	cmux-tui/crates/acpmux/src/hub/mod.rs	1749	6
 rust-file	cmux-tui/crates/acpmux/src/hub/turns.rs	1642	9
 rust-file	cmux-tui/crates/acpmux/src/server/requests.rs	4299	49

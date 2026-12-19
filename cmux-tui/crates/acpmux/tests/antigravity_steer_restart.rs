@@ -6,7 +6,239 @@
 //! post-adoption steer ends the turn early and traps the real reply in an unclosed
 //! `background_turn`.
 
-use super::*;
+#![cfg(unix)]
+
+#[path = "support/daemon_env.rs"]
+mod daemon_env;
+
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+struct Daemon {
+    child: Option<Child>,
+    exe: PathBuf,
+    home: PathBuf,
+    socket: PathBuf,
+}
+
+impl Daemon {
+    fn with_env(tag: &str, _policy: &str, _env: &[(&str, &str)]) -> Self {
+        let home = std::env::temp_dir().join(format!("agy-steer-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let socket = home.join("s.sock");
+        let exe = daemon_env::bin().to_path_buf();
+        Self { child: None, exe, home, socket }
+    }
+
+    fn start(&mut self) {
+        self.start_with(&[]);
+    }
+
+    fn take_over(&mut self) {
+        let mut old = self.child.take().expect("a daemon runs");
+        self.start_with(&["--take-over"]);
+        let status = old.wait().unwrap();
+        assert!(status.success(), "the daemon taken over exited badly: {status}");
+    }
+
+    fn start_with(&mut self, extra: &[&str]) {
+        assert!(self.child.is_none());
+        let mut command = std::process::Command::new(&self.exe);
+        daemon_env::apply(&mut command, &self.home, daemon_env::Agents::StandIn, &[]);
+        command
+            .args(["daemon", "run", "--listen", "127.0.0.1:0", "--ready-fd", "1", "--log", "warn"])
+            .args(extra)
+            .env("ACPMUX_HOME", &self.home)
+            .env("ACPMUX_SOCKET", &self.socket)
+            .env("ACPMUX_CATALOG_FETCH", "0")
+            .env("ACPMUX_LOGIN_ENV", "0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        let mut child = command.spawn().expect("start daemon");
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut ready = String::new();
+        while stdout.read_line(&mut ready).unwrap() > 0 && !ready.contains("\"ready\":true") {
+            ready.clear();
+        }
+        assert!(ready.contains("\"ready\":true"), "daemon not ready");
+        if let Some(bound) = serde_json::from_str::<Value>(&ready)
+            .ok()
+            .and_then(|v| v["socket"].as_str().map(PathBuf::from))
+        {
+            self.socket = bound;
+        }
+        self.child = Some(child);
+    }
+
+    fn sigkill(&mut self) {
+        let mut child = self.child.take().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    fn sigterm(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            // SAFETY: signalling this test's own child process.
+            assert_eq!(unsafe { libc::kill(child.id() as i32, libc::SIGTERM) }, 0);
+            let status = child.wait().unwrap();
+            assert!(status.success(), "daemon exited badly on SIGTERM: {status}");
+        }
+    }
+
+    async fn rpc(&self) -> Rpc {
+        Rpc::connect(&self.socket).await
+    }
+
+    fn events(&self, session: &str) -> Vec<Value> {
+        let dir = self.home.join("sessions").join(session).join("events");
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .map(|d| d.filter_map(|e| e.ok().map(|e| e.path())).collect())
+            .unwrap_or_default();
+        files.sort();
+        files
+            .iter()
+            .flat_map(|f| {
+                std::fs::read_to_string(f)
+                    .unwrap_or_default()
+                    .lines()
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .filter_map(|l| serde_json::from_str(&l).ok())
+            .collect()
+    }
+
+    fn wait_event(&self, session: &str, what: &str, pred: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(e) = self.events(session).into_iter().find(|e| pred(e)) {
+                return e;
+            }
+            assert!(Instant::now() < deadline, "no {what} in the log: {:#?}", self.events(session));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn host_record(&self, session: &str) -> Value {
+        let path = self.home.join("hosts").join(format!("{session}.json"));
+        serde_json::from_slice(&std::fs::read(&path).expect("host record")).unwrap()
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Ok(dir) = std::fs::read_dir(self.home.join("hosts")) {
+            for path in dir.filter_map(|e| e.ok().map(|e| e.path())) {
+                if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                    continue;
+                }
+                if let Ok(r) =
+                    serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap_or_default())
+                {
+                    for pid in
+                        [r["harness_pid"].as_i64(), r["host_pid"].as_i64()].into_iter().flatten()
+                    {
+                        // SAFETY: process groups this test's daemon created.
+                        unsafe { libc::killpg(pid as i32, libc::SIGKILL) };
+                    }
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+struct Rpc {
+    lines: tokio::io::Lines<tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>>,
+    wr: tokio::net::unix::OwnedWriteHalf,
+    next: i64,
+}
+
+impl Rpc {
+    async fn connect(path: &Path) -> Self {
+        let s = tokio::net::UnixStream::connect(path).await.expect("connect to daemon socket");
+        let (rd, wr) = s.into_split();
+        Self { lines: tokio::io::BufReader::new(rd).lines(), wr, next: 0 }
+    }
+
+    async fn send(&mut self, method: &str, params: Value) -> i64 {
+        self.next += 1;
+        let line = json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params});
+        self.wr.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+        self.next
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> Value {
+        let id = self.send(method, params).await;
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(30), self.lines.next_line())
+                .await
+                .expect("daemon answered in time")
+                .unwrap()
+                .expect("daemon closed the socket");
+            let v: Value = serde_json::from_str(&line).unwrap();
+            if v.get("id") == Some(&json!(id)) {
+                assert!(v.get("error").is_none(), "{method} failed: {v}");
+                return v["result"].clone();
+            }
+        }
+    }
+}
+
+fn alive(pid: i64) -> bool {
+    // SAFETY: signal 0 only checks existence.
+    let exists = unsafe { libc::kill(pid as i32, 0) == 0 };
+    if !exists {
+        return false;
+    }
+    let Ok(out) =
+        std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output()
+    else {
+        return true;
+    };
+    let stat = String::from_utf8_lossy(&out.stdout);
+    let stat = stat.trim();
+    !stat.is_empty() && !stat.starts_with('Z') && !stat.starts_with('X') && !stat.starts_with('E')
+}
+
+fn chunk(e: &Value, text: &str) -> bool {
+    e["kind"] == "agent_message_chunk"
+        && e["msg"].pointer("/params/update/content/text").and_then(Value::as_str) == Some(text)
+}
+
+async fn new_session(daemon: &Daemon) -> String {
+    let mut rpc = daemon.rpc().await;
+    let r = rpc.call("session/new", json!({"cwd": "/tmp", "mcpServers": []})).await;
+    r["sessionId"].as_str().unwrap().to_owned()
+}
+
+async fn until_turn_restored(daemon: &Daemon, session: &str) {
+    let mut rpc = daemon.rpc().await;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let all = rpc.call("_acpmux/sessions", json!({})).await;
+        let entry = all["sessions"]
+            .as_array()
+            .and_then(|all| all.iter().find(|s| s["sessionId"] == session))
+            .cloned()
+            .unwrap_or(Value::Null);
+        if !entry["turn"].is_null() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the adopted turn never ran again: {entry}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
 
 fn fake_agy() -> &'static str {
     acpmux::manifest_path("/tests/fake_agy.py")
