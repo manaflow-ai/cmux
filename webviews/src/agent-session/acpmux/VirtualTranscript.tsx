@@ -7582,7 +7582,12 @@ function TranscriptView({
   const markTurns = useCallback(() => {
     const id = pointedTurn.current;
     const marked = markedTurn.current;
-    if (marked ? marked.isConnected && marked.dataset.rowId === id : id === undefined) return;
+    if (
+      marked
+        ? marked.isConnected && marked.dataset.rowId === id && marked.hasAttribute("data-turn-revealed")
+        : id === undefined
+    )
+      return;
     marked?.removeAttribute("data-turn-revealed");
     markedTurn.current = null;
     const host = thread.current;
@@ -7592,8 +7597,8 @@ function TranscriptView({
     row?.setAttribute("data-turn-revealed", "");
     markedTurn.current = row;
   }, []);
-  // Mark only when mounted rows, their range, or the last turn change; a no-deps effect scanned every commit, including scroll/follow commits that cannot change these attributes. `pointAt` still calls the callback directly for pointer updates.
-  useLayoutEffect(markTurns, [markTurns, rows, range.first, range.last]);
+  // Check the one cached node after every commit: repairing one dropped attribute is constant work, not a row scan. `pointAt` still calls the callback directly for pointer updates.
+  useLayoutEffect(markTurns);
   // Older history pages in whenever the view is within six viewports of the first loaded row, even if the
   // tail is too short to fill them; anchoring above keeps the reader's row in place.
   // A read that drew no row above the first (records that draw nothing) moves historyFrom: ask again.
