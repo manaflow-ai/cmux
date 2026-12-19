@@ -718,15 +718,15 @@
     "mobile.settings.browser.openDefaultFooter": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "For every browser tab, here or on the Mac, the ones already open too. A tab you switch with Open on %@ or Mirror from Mac on its menu keeps your choice."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Für jeden Browser-Tab, hier oder auf dem Mac, auch für bereits geöffnete. Ein Tab, den du in seinem Menü mit „Open on %@“ oder „Mirror from Mac“ umstellst, behält deine Wahl."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Pour chaque onglet du navigateur, ici ou sur le Mac, y compris ceux déjà ouverts. Un onglet que vous basculez avec « Open on %@ » ou « Mirror from Mac » dans son menu garde votre choix."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "لكل علامة تبويب في المتصفح، هنا أو على الـMac، بما فيها المفتوحة بالفعل. علامة التبويب التي تنقلها من قائمتها بـ«Open on %@» أو «Mirror from Mac» تحتفظ باختيارك."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Para cada pestaña del navegador, aquí o en el Mac, también las que ya están abiertas. Una pestaña que cambies con «Open on %@» o «Mirror from Mac» en su menú conserva tu elección."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "適用於每個瀏覽器分頁，無論在這裡或 Mac 上，包括已開啟的分頁。你透過分頁選單的「Open on %@」或「Mirror from Mac」切換的分頁會保留你的選擇。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "适用于每个浏览器标签页，无论在这里还是 Mac 上，包括已打开的标签页。你通过标签页菜单中的“Open on %@”或“Mirror from Mac”切换的标签页会保留你的选择。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "여기나 Mac의 모든 브라우저 탭에 적용되며, 이미 열린 탭도 포함됩니다. 탭 메뉴의 \"Open on %@\" 또는 \"Mirror from Mac\"으로 바꾼 탭은 선택한 대로 유지됩니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "ここでも Mac でも、すでに開いているものを含むすべてのブラウザタブに適用されます。タブのメニューの「Open on %@」または「Mirror from Mac」で切り替えたタブは、その選択を保ちます。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Every browser tab follows this, open ones too. A tab you move with Open on %@ or Mirror from Mac stays put."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gilt für jeden Browser-Tab, auch offene. Ein Tab, den du mit „Open on %@“ oder „Mirror from Mac“ verschiebst, bleibt dort."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Chaque onglet suit ce réglage, même ceux déjà ouverts. Un onglet déplacé avec « Open on %@ » ou « Mirror from Mac » reste en place."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تتبع كل علامات التبويب هذا الإعداد، حتى المفتوحة. علامة تنقلها بـ«Open on %@» أو «Mirror from Mac» تبقى مكانها."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cada pestaña sigue este ajuste, también las abiertas. Una pestaña que muevas con «Open on %@» o «Mirror from Mac» se queda ahí."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "每個瀏覽器分頁都依此設定，包括已開啟的。用「Open on %@」或「Mirror from Mac」移動的分頁會留在原處。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "每个浏览器标签页都按此设置，包括已打开的。用“Open on %@”或“Mirror from Mac”移动的标签页会留在原处。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "열린 탭을 포함해 모든 브라우저 탭에 적용됩니다. \"Open on %@\" 또는 \"Mirror from Mac\"으로 옮긴 탭은 그대로 유지됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "開いているタブを含め、すべてのブラウザタブに適用されます。「Open on %@」または「Mirror from Mac」で移したタブはそのままです。"}}
       }
     }
   },
