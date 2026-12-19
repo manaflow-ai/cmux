@@ -360,7 +360,9 @@ jobs:
   # (scripts/ci/ios_fast_dd_key.py due), and a failed seed is only a miss for the reader.
   seed-due:
     needs: [key, r2]
-    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'workflow_dispatch' || needs.key.outputs.key != '') }}
+    # Do not reserve a Mac for a cache no job can read. The hosted consumer is explicitly off when all of its
+    # runner variables are empty, which is the normal configuration on this branch (the owned pool never reads this seed).
+    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'workflow_dispatch' || needs.key.outputs.key != '') && format('{0}', vars.CI_IOS_FAST_RUNNER || vars.MACOS_RUNNER_TESTS || vars.MACOS_RUNNER_IOS) != '' }}
     name: Is an iOS fast verdict seed due
     # One check per ref at a time on a push: the answer is the newest seed's age and the head's package graph, so a
     # check queued for a commit a newer push superseded only repeats the newer one. A started check finishes; a newer

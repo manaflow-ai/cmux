@@ -51,6 +51,8 @@ class IosFastVerdictSeed(unittest.TestCase):
         self.assertIn("!cancelled()", due["if"])
         self.assertIn("needs.key.outputs.key != ''", due["if"])
         self.assertIn("refs/heads/feat-cmux-next", due["if"])
+        self.assertIn("CI_IOS_FAST_RUNNER || vars.MACOS_RUNNER_TESTS || vars.MACOS_RUNNER_IOS", due["if"])
+        self.assertIn("format('{0}'", due["if"])
         self.assertEqual(self.seed["env"]["SEED_INTERVAL_MINUTES"], "240")
         job = self.seed["jobs"]["seed"]
         self.assertFalse(job["concurrency"]["cancel-in-progress"])
