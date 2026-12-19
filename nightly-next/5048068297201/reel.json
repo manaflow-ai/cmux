@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "build": "5048068297201",
+  "notes": "notes/5048068297201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86903,
+      "title": "fix(onboarding): mark CmuxNextBrowserImport public in ImportStepModel+Selection",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86868,
+      "title": "ci: unify Release Xcode CompilationCache and size-opt flags across channels",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86927,
+      "title": "fix(ci): handle unqualified makeMenuPanel in check-overlay-glass and preserve newlines in check-theme-scope strip",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86871,
+      "title": "ci: use sparse blob:none checkouts for fast-gates and guards allow-list jobs",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86905,
+      "title": "ci: use sparse blob:none checkouts for cmux-vm, storage-maintenance, device-hub, cloud-vm-migrate, and mobile-worker jobs",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86881,
+      "title": "fix(chief): avoid stacked restart waits and recheck summary profiles",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86913,
+      "title": "perf(ci): speed up 8 slow check scripts (wave 2: pre-filters, single-pass, regex-jump stripping)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86858,
+      "title": "ci(ui-proof): speed up gallery capture, plan-the-look git fetch, and Swift test-compile checkout",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86858/hv-b2ca9ec7a2be-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86896,
+      "title": "perf(ci): speed up 6 slow check-*.py scripts (5.5x combined, -129s)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86843,
+      "title": "perf(agent-pane): eliminate redundant JSON round-trips in RemoteAcpmuxWire",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86812,
+      "title": "ios: prepare cmux 1.0.4 for App Store review",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86902,
+      "title": "fix(ci): add missing workspace, link-token, cloud-wire, and turn_checks paths to backend sparse checkouts",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86776,
+      "title": "fix(acpmux): preserve Antigravity steer handoff state across host adoption",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86862,
+      "title": "ci: cache iOS link FFI builds, seed base reuse, and harden shared clippy CARGO_HOME",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86892,
+      "title": "ci: unify disk-aware CompilationCache CAS limit and SwiftPM packageCachePath in cmux-next compile scripts",
+      "author": "cmux-app[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86852,
+      "title": "iOS: remove New Agent Chat With…; New Agent Chat is the one agent entry",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86895,
+      "title": "ci: use sparse blob:none checkouts for backend, relay, and web-validation jobs",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86869,
+      "title": "ci: fix base CI guard reds (pr_runner_pool_legacy sparse-checkout, ios-verify resume label guard, preflight DEVELOPER_DIR hint)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86898,
+      "title": "fix(preflight): strip trailing slashes from root before Swift prefix stripping",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86884,
+      "title": "fix(webviews): unwrap code-span placeholders in link labels and update drifted stop/resume tests",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86884/hv-23fa879c1736-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86882,
+      "title": "feat(onboarding): customize cmux and preview the workspace",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    }
+  ]
+}
