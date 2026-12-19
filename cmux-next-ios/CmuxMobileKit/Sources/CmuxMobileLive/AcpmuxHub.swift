@@ -3309,7 +3309,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         else { builtinFamilies = [] }
         for builtinFamily in builtinFamilies {
             guard !builtinFamily.isEmpty else { continue }
-            let id = "(builtinFamily)-login"
+            let id = builtinFamily + "-login"
             guard !accounts.contains(where: { $0.id == id }) else { continue }
             let meta = reply["builtins"]?[builtinFamily]
             let label = AgentSessionSummary.displayName(harness: builtinFamily) + " login"
