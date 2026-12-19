@@ -76,6 +76,7 @@ check_swift=0; check_rust=0
 [[ "$only" != swift ]] && check_rust=1
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="${1:-$(git -C "$script_dir" rev-parse --show-toplevel)/Packages/macOS/CmuxNext}"
+while [[ "$root" == */ && "$root" != / ]]; do root="${root%/}"; done
 repo="$(git -C "$root" rev-parse --show-toplevel)"
 baseline="$script_dir/godfile-baseline.tsv"
 
@@ -212,6 +213,7 @@ count_rows() {
 # absolute limits and swift-type per-module declaration + extension line sums.
 measure_swift_files() { # root repo (reads NUL-separated paths on stdin)
   local root="$1" repo="$2" want_rel="" pkg pkg_prefix root_canon repo_canon
+  while [[ "$root" == */ && "$root" != / ]]; do root="${root%/}"; done
   root_canon="$(cd "$root" 2>/dev/null && pwd -P || printf '%s' "${root%/}")"
   repo_canon="$(cd "$repo" 2>/dev/null && pwd -P || printf '%s' "${repo%/}")"
   pkg="$(pkg_rel "$root" "$repo")"
@@ -249,6 +251,7 @@ measure_swift_files() { # root repo (reads NUL-separated paths on stdin)
       for my $p (@prefixes) {
         if (index($rel, $p) == 0) {
           $rel = substr($rel, length $p);
+          $rel =~ s{^/+}{};
           last;
         }
       }
