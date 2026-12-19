@@ -25,17 +25,25 @@ const arrive =
       }
     ).cmuxAcpmuxBridge;
     if (!bridge) throw new Error("gallery pane bridge is unavailable");
+    const drag = { pointerId: 1, pointerType: "mouse", buttons: 1, bubbles: true, composed: true };
     if (input === "wheel") scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -24, bubbles: true }));
-    else if (input === "key") scroller.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
-    else scroller.dispatchEvent(new PointerEvent("pointerdown", { pointerId: 1, buttons: 1, bubbles: true }));
-    scroller.scrollTop -= 24;
-    bridge.receive({ ...structuredClone(snapshot), rows: [...rows, arrival] });
-    await ctx.waitFor(() => ctx.document.querySelector('[data-row-id="scroll-arrival-new"]'));
-    const drawn = ctx.find({ selector: '[data-row-id="scroll-arrival-new"]' });
-    if (drawn.matches(".cmux-load-fade, .acpmux-row--enter, .acpmux-row--message-enter"))
-      throw new Error("a row arriving during scroll entered with a fade or transform");
-    if (input === "drag")
-      scroller.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, buttons: 0, bubbles: true }));
+    else if (input === "key")
+      scroller.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, composed: true }));
+    else {
+      scroller.dispatchEvent(new PointerEvent("pointerdown", { ...drag, clientY: 48 }));
+      scroller.dispatchEvent(new PointerEvent("pointermove", { ...drag, clientY: 24 }));
+    }
+    try {
+      // Synthetic input has no default scroll action. Deliver the new row in the same scroll frame.
+      scroller.scrollTop -= 24;
+      bridge.receive({ ...structuredClone(snapshot), rows: [...rows, arrival] });
+      await ctx.waitFor(() => ctx.document.querySelector('[data-row-id="scroll-arrival-new"]'));
+      const drawn = ctx.find({ selector: '[data-row-id="scroll-arrival-new"]' });
+      if (drawn.matches(".cmux-load-fade, .acpmux-row--enter, .acpmux-row--message-enter"))
+        throw new Error("a row arriving during scroll entered with a fade or transform");
+    } finally {
+      if (input === "drag") scroller.dispatchEvent(new PointerEvent("pointerup", { ...drag, buttons: 0, clientY: 24 }));
+    }
   };
 
 export default agentPaneEntry({
