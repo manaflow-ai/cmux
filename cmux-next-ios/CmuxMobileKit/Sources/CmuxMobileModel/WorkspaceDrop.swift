@@ -93,7 +93,7 @@ public struct WorkspaceDropRefusal: Error, Equatable, Sendable {
         switch code {
         case "pinned": "Pinned workspaces stay in Pinned. Unpin it to move it into the list."
         case "cross_machine": "A workspace stays with its own Mac."
-        case "unknown_item", "no_neighbor": "The Mac's list changed. Try again."
+        case "unknown_item", "no_neighbor": "The Mac's list changed during the drag."
         default: "The Mac didn't take this move."
         }
     }
