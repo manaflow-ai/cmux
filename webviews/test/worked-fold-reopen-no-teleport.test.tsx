@@ -79,7 +79,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
 
-const { turnView, WORKED, WORKING } = await import("../src/agent-session/acpmux/conversation/turns");
+const { turnView, WORKED } = await import("../src/agent-session/acpmux/conversation/turns");
 
 const VIEWPORT = 600;
 const spacer = () => dom.window.document.querySelector<HTMLElement>(".acpmux-spacer");
@@ -221,18 +221,21 @@ const runningTail = () => [
 ];
 
 const reportRowHeight = async (rowId: string, height: number) => {
-  measuredHeights.set(rowId, height);
-  const node = dom.window.document.querySelector<HTMLElement>(`[data-row-id="${rowId}"]`);
-  if (!node) return;
-  const cbs = observers.get(node);
-  if (!cbs) return;
+  const node = dom.window.document.querySelector<HTMLElement>(
+    `[data-row-id="${rowId}"], [data-row-id="${rowId}:fold"]`,
+  );
+  expect(node).toBeTruthy();
+  const actualId = node!.dataset.rowId!;
+  measuredHeights.set(actualId, height);
+  const cbs = observers.get(node!);
+  expect(cbs?.size ?? 0).toBeGreaterThan(0);
   const entry = {
-    target: node,
+    target: node!,
     borderBoxSize: [{ blockSize: height, inlineSize: 760 }],
     contentRect: { height, width: 760 },
   } as unknown as ResizeObserverEntry;
   await act(async () => {
-    for (const cb of cbs) cb([entry], {} as ResizeObserver);
+    for (const cb of cbs!) cb([entry], {} as ResizeObserver);
   });
 };
 
@@ -266,7 +269,9 @@ function mount(rows: readonly AcpmuxRow[], working: boolean) {
             next.delete(id);
             // Matches App.tsx `forgetInsideTurn`: collapsing a turn's work forgets inner open calls.
             measuredHeights.delete("live-run");
+            measuredHeights.delete("live-run:fold");
             measuredHeights.delete("t11-run");
+            measuredHeights.delete("t11-run:fold");
           } else {
             next.add(id);
           }
@@ -283,7 +288,7 @@ test("running turn at bottom: collapsing Working for with an expanded inner call
   const { root, render } = mount(rows, true);
   const workingBtn = () =>
     dom.window.document.querySelector<HTMLElement>(
-      `[data-row-id="${WORKING}-live-user"] button.cv-worked__toggle, [data-row-id="${WORKING}-live-user"] button.cv-worked`,
+      `[data-row-id="${WORKED}-live-user"] button.cv-worked__toggle, [data-row-id="${WORKED}-live-user"] button.cv-worked`,
     )!;
   try {
     await act(async () => render());
@@ -331,7 +336,7 @@ test("running turn slightly above bottom: expand -> inner expand -> collapse -> 
   const { root, render } = mount(rows, true);
   const workingBtn = () =>
     dom.window.document.querySelector<HTMLElement>(
-      `[data-row-id="${WORKING}-live-user"] button.cv-worked__toggle, [data-row-id="${WORKING}-live-user"] button.cv-worked`,
+      `[data-row-id="${WORKED}-live-user"] button.cv-worked__toggle, [data-row-id="${WORKED}-live-user"] button.cv-worked`,
     )!;
   try {
     await act(async () => render());
