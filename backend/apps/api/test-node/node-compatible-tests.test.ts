@@ -7,7 +7,7 @@ import { NODE_COMPATIBLE_API_TESTS } from "../test/setup/node-compatible-tests.t
 const apiRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..")
 const STATIC_IMPORT_RE = /(?:^|[\n;])\s*(?:import|export)\s+(?!type\b)(?:[^;'"`]*?\s+from\s+)?["']([^"']+)["']/g
 const DYNAMIC_IMPORT_RE = /\bimport\(\s*["']([^"']+)["']\s*\)/g
-const MULTILINE_TYPE_IMPORT_RE = /(?:^|[\n;])\s*(?:import|export)\s+type\b[^;'"`]*?\s+from\s+["'][^"']+["']/g
+const MULTILINE_TYPE_IMPORT_RE = /(?:^|[\n;])\s*(?:import|export)\s+type\s+(?:\{[^}]*\}|[\w,\s]+?)\s+from\s+["'][^"']+["']/g
 const SINGLELINE_TYPE_IMPORT_RE = /(?:^|[\n;])\s*(?:import|export)\s+type\b[^\n]*/g
 
 function extractRuntimeImportSpecifiers(source: string): Array<string> {
@@ -80,6 +80,9 @@ describe("NODE_COMPATIBLE_API_TESTS manifest", () => {
 
     const multiLineTypeOnly = `import type {\n  DurableObject,\n} from "cloudflare:workers"\n`
     expect(extractRuntimeImportSpecifiers(multiLineTypeOnly)).toEqual([])
+
+    const semicolonFreeAliasBeforeRuntime = `export type Foo = string\nimport { env } from "cloudflare:test"\n`
+    expect(extractRuntimeImportSpecifiers(semicolonFreeAliasBeforeRuntime)).toContain("cloudflare:test")
   })
 
   it("partitions test/**/*.test.ts disjointly between the node and workerd projects in vitest.config.ts", () => {
