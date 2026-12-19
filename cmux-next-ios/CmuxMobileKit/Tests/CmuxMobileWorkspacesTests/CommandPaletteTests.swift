@@ -1,5 +1,6 @@
 import CmuxMobileModel
 import Foundation
+import Observation
 import Testing
 @testable import CmuxMobileWorkspaces
 
@@ -142,6 +143,63 @@ import CmuxTabsKit
         #expect(unmute.title == "Unmute Chat Notifications")
         unmute.action()
         #expect(!list.isMuted(mac: "mac-studio", session: "session-t-claude"))
+    }
+}
+/// phone-sim-34, 2026-12-16 23:09Z: a palette opened while the Mac's link and agents channel were
+/// still coming up kept rows without Search Agent Chats until the app was relaunched. The rows follow
+/// the Mac's agent chats becoming listable while the palette is up.
+@MainActor @Suite(.serialized) struct PaletteFollowsAgentChatsTests {
+    @Observable @MainActor final class GatedChatsBackend: WorkspaceCreationBackend, AgentChatsBackend {
+        var listable = false
+        func canCreate(on macID: String) -> Bool { true }
+        func options(on macID: String) -> WorkspaceCreationOptions { .basic }
+        func create(_ request: NewWorkspaceRequest, placeholder: Workspace) async throws -> Workspace { placeholder }
+        func canListAgentChats(on macID: String) -> Bool { listable }
+        func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage { AgentChatPage(chats: [], nextCursor: nil) }
+        func openAgentChat(_ chat: AgentChatListing, in workspace: Workspace) async throws -> WorkspaceTab { throw WorkspaceCreationError("no") }
+        func openAgentChatInNewWorkspace(_ chat: AgentChatListing, on macID: String) async throws -> Workspace { throw WorkspaceCreationError("no") }
+        func setAgentChatArchived(_ chat: AgentChatListing, archived: Bool, on macID: String) async throws -> AgentChatListing { chat }
+        func openChatFolderInTerminal(_ tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab { throw WorkspaceCreationError("no") }
+        func stopAgentChat(_ chat: AgentChatListing, on macID: String) async throws {}
+    }
+
+    static let search = "Search Agent Chats"
+
+    func make(_ backend: GatedChatsBackend) -> WorkspaceTabsSource {
+        let store = AppStore.mock(tabMemory: .inMemory([:]))
+        store.workspaces = [Workspace(id: "w", macID: "mac", title: "relay", directory: "~/p",
+                                      tabs: [WorkspaceTab(id: "s1", kind: .terminal, title: "zsh", subtitle: "~/p", harness: nil)], lastActivityAt: Date())]
+        store.macConnection["mac"] = .connected
+        return WorkspaceTabsSource(store: store, workspaceID: "w", creator: WorkspaceCreator(store: store, backend: backend))
+    }
+
+    static func settle(_ done: () -> Bool) async {
+        for _ in 0..<200 where !done() { await Task.yield() }
+    }
+
+    func titles(_ source: WorkspaceTabsSource) -> [String] { source.paletteActionRows.map(\.title) }
+
+    @Test func searchAgentChatsAppearsOnceTheMacCanListThem() async {
+        let backend = GatedChatsBackend()
+        let source = make(backend)
+        source.openPalette()
+        #expect(!titles(source).contains(Self.search), "not listable yet: no row")
+        backend.listable = true
+        await Self.settle { titles(source).contains(Self.search) }
+        #expect(titles(source).contains(Self.search), "the open palette takes the row")
+        backend.listable = false
+        await Self.settle { !titles(source).contains(Self.search) }
+        #expect(!titles(source).contains(Self.search), "and drops it when the Mac goes")
+    }
+
+    @Test func aClosedPaletteStopsFollowing() async {
+        let backend = GatedChatsBackend()
+        let source = make(backend)
+        source.openPalette()
+        source.palette = nil
+        backend.listable = true
+        for _ in 0..<50 { await Task.yield() }
+        #expect(!titles(source).contains(Self.search))
     }
 }
 #endif

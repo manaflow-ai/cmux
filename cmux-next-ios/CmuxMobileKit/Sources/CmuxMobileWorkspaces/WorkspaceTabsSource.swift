@@ -2595,8 +2595,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The palette row picked: it runs once the sheet is gone (its content's `onDisappear`), so a row
     /// that pushes a page or opens a dialog never races the sheet's dismissal.
     @ObservationIgnored var pendingPaletteRun: (@MainActor () -> Void)?
-    /// The palette's action rows, taken when it opened (`openPalette`).
-    @ObservationIgnored public internal(set) var paletteActionRows: [PaletteCommand] = []
+    /// The palette's action rows, taken when it opened (`openPalette`) and again when Search Agent
+    /// Chats comes or goes while it is up (`followPaletteChats`). Observed, so the sheet redraws.
+    public internal(set) var paletteActionRows: [PaletteCommand] = []
+    /// Which opening of the palette `followPaletteChats` follows: an older one stops.
+    @ObservationIgnored var paletteFollowGeneration = 0
 
     /// Opens another workspace (the Chats list's Open in New Workspace); set by the screen.
     @ObservationIgnored public var openWorkspace: (@MainActor (Workspace) -> Void)?
