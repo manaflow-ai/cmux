@@ -1081,6 +1081,19 @@ class UploadTests(unittest.TestCase):
         self.assertEqual((token_only["PR_MEDIA_URL_USERNAME"], token_only["PR_MEDIA_URL_PASSWORD"]),
                          ("x-access-token", "TOK"))
 
+    def test_a_half_made_cache_clone_is_replaced_not_renamed_onto(self):
+        # 2026-12-08: publish-nightly-reel failed twice on one Linux runner with "[Errno 39] Directory not empty"
+        # renaming the staging clone onto a cache dir an earlier run had left without HEAD.
+        with tempfile.TemporaryDirectory() as scratch:
+            store = MODULE.MediaBranch("o/r", "pr-media", url="https://127.0.0.1:9/o/r.git", root=Path(scratch))
+            store.dir.mkdir(parents=True)
+            (store.dir / "objects").mkdir()
+            (store.dir / "objects" / "leftover").write_text("x")
+            store.ensure_clone()
+            self.assertTrue((store.dir / "HEAD").is_file())
+            self.assertFalse((store.dir / "objects" / "leftover").exists())
+            self.assertEqual([p.name for p in Path(scratch).iterdir() if ".new-" in p.name], [])
+
     def test_a_name_with_a_carriage_return_survives_an_unrelated_upload_byte_for_byte(self):
         # Review of #28265: text-mode ls-tree turned "a\rb" into "a\nb", so with both on the branch an
         # unrelated upload rewrote the tree with one of them gone.

@@ -701,6 +701,13 @@ class MediaBranch:
                 self.dir.unlink(missing_ok=True)
         staging = self.dir.with_name(f"{self.dir.name}.new-{os.getpid()}")
         shutil.rmtree(staging, ignore_errors=True)
+        # A cache dir with no HEAD is a clone an earlier run left half made (killed, or out of disk): rename() onto
+        # it fails "Directory not empty" on every later run on that host, so clear it first. The caller holds the
+        # lock, so no other process is using it.
+        if self.dir.is_dir() and not self.dir.is_symlink():
+            shutil.rmtree(self.dir, ignore_errors=True)
+        elif self.dir.exists() or self.dir.is_symlink():
+            self.dir.unlink()
         self.git("init", "-q", "--bare", str(staging), cwd=self.dir.parent)
         for key, value in (("remote.origin.url", self.url),
                            ("remote.origin.fetch", f"+refs/heads/{self.branch}:{self.tracking}"),
