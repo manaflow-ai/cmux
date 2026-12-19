@@ -243,10 +243,7 @@ impl<'a> Band<'_, 'a> {
 const MAX_DEPTH: usize = 16;
 
 /// `members` in a group's `sort` (`sidebar_doc_listing::ordered`); equal titles share a name rank.
-fn sorted<'a>(
-    sort: Sort,
-    mut members: Vec<(&'a LiveRow, SortMember)>,
-) -> Vec<(&'a LiveRow, SortMember)> {
+fn sorted(sort: Sort, mut members: Vec<(&LiveRow, SortMember)>) -> Vec<(&LiveRow, SortMember)> {
     if sort == Sort::Name {
         let mut by_name: Vec<&mut (&LiveRow, SortMember)> = members.iter_mut().collect();
         by_name.sort_by(|a, b| natural_cmp(&a.0.title, &b.0.title));
