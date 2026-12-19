@@ -25174,25 +25174,25 @@
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "افتح نافذة cmux أولًا، ثم افتح التطبيق."
+            "value": "افتح نافذة cmux أو لوحة أولًا، ثم افتح التطبيق."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Prvo otvorite cmux prozor, a zatim otvorite aplikaciju."
+            "value": "Prvo otvorite cmux prozor ili panel, a zatim otvorite aplikaciju."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Åbn først et cmux-vindue, og åbn derefter appen."
+            "value": "Åbn først et cmux-vindue eller en rude, og åbn derefter appen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Öffne zuerst ein cmux-Fenster und dann die App."
+            "value": "Öffne zuerst ein cmux-Fenster oder einen Bereich und dann die App."
           }
         },
         "en": {
@@ -25204,97 +25204,97 @@
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Abre primero una ventana de cmux y luego abre la app."
+            "value": "Abre primero una ventana o un panel de cmux y luego abre la app."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ouvrez d’abord une fenêtre cmux, puis ouvrez l’app."
+            "value": "Ouvrez d’abord une fenêtre ou un volet cmux, puis ouvrez l’app."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Apri prima una finestra di cmux, poi apri l’app."
+            "value": "Apri prima una finestra o un pannello di cmux, poi apri l’app."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "先にcmuxのウインドウを開いてから、Appを開いてください。"
+            "value": "先にcmuxのウインドウまたはペインを開いてから、Appを開いてください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "បើកផ្ទាំង cmux ជាមុនសិន បន្ទាប់មកបើកកម្មវិធី។"
+            "value": "បើកបង្អួច cmux ឬបន្ទះជាមុនសិន បន្ទាប់មកបើកកម្មវិធី។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "먼저 cmux 윈도우를 연 다음 앱을 여세요."
+            "value": "먼저 cmux 윈도우나 패널을 연 다음 앱을 여세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Åpne et cmux-vindu først, og åpne deretter appen."
+            "value": "Åpne et cmux-vindu eller en rute først, og åpne deretter appen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Najpierw otwórz okno cmux, a potem otwórz aplikację."
+            "value": "Najpierw otwórz okno cmux lub panel, a potem otwórz aplikację."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Abra primeiro uma janela do cmux e depois abra o app."
+            "value": "Abra primeiro uma janela ou painel do cmux e depois abra o app."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Сначала откройте окно cmux, затем откройте приложение."
+            "value": "Сначала откройте окно или панель cmux, затем откройте приложение."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เปิดหน้าต่าง cmux ก่อน แล้วจึงเปิดแอป"
+            "value": "เปิดหน้าต่างหรือบานหน้าต่าง cmux ก่อน แล้วจึงเปิดแอป"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Önce bir cmux penceresi açın, ardından uygulamayı açın."
+            "value": "Önce bir cmux penceresi veya bölmesi açın, ardından uygulamayı açın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Спершу відкрийте вікно cmux, потім відкрийте застосунок."
+            "value": "Спершу відкрийте вікно або панель cmux, потім відкрийте застосунок."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Hãy mở một cửa sổ cmux trước, rồi mở ứng dụng."
+            "value": "Hãy mở một cửa sổ hoặc ngăn cmux trước, rồi mở ứng dụng."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "请先打开一个 cmux 窗口，然后再打开此 App。"
+            "value": "请先打开一个 cmux 窗口或窗格，然后再打开此 App。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "請先開啟一個 cmux 視窗，然後再開啟此 App。"
+            "value": "請先開啟一個 cmux 視窗或窗格，然後再開啟此 App。"
           }
         }
       }
