@@ -742,6 +742,7 @@ private final class SessionInfoWaveView: NSView {
 /// A line of the panel: lights on hover (the line only, never the panel) when it has an action and
 /// runs it on a click; its buttons light and run their own.
 final class SessionInfoLineView: NSView, NSMenuDelegate {
+    private var hoverArea: NSTrackingArea?
     override var isFlipped: Bool { true }
     private(set) var line: SessionInfoLine
     private var ink: SessionInfoInk
@@ -1126,18 +1127,17 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
         // A new area sends no Entered for a pointer already inside it, and then no Exited when the
         // pointer leaves: so the line takes the pointer's place now, and an area made with the pointer
         // inside assumes it, or a line rebuilt under the pointer stays lit at rest.
         // Set only on a change: a repaint here would clear a reveal's highlight as its scroll lands.
         let inside = pointerInside
         if hovered != inside { hovered = inside }
-        guard line.action != nil || line.reorderable || !line.menu.isEmpty else { return }
-        var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
+        // Its own area, kept across calls (each scroll or resize frame) and made again only when its options change.
+        var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways]
         if line.reorderable { options.insert(.mouseMoved) }
-        if inside { options.insert(.assumeInside) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: options, owner: self))
+        if hoverArea.map({ $0.options.contains(.assumeInside) }) ?? inside { options.insert(.assumeInside) }
+        keepVisibleRectTrackingArea(&hoverArea, options: options, enabled: line.action != nil || line.reorderable || !line.menu.isEmpty)
     }
 
     private var pointerInside: Bool {
@@ -1326,6 +1326,7 @@ final class SessionInfoGripView: NSView {
 
 /// A button at a line's trailing edge: a symbol or a short label, lit on its own hover.
 final class SessionInfoButtonView: NSView {
+    private var hoverArea: NSTrackingArea?
     let button: AgentPaneSessionInfoModel.Button
     private let ink: SessionInfoInk
     private let content: NSView
@@ -1376,8 +1377,7 @@ final class SessionInfoButtonView: NSView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        keepVisibleRectTrackingArea(&hoverArea, options: [.mouseEnteredAndExited, .activeAlways])
     }
 
     override func mouseEntered(with event: NSEvent) { hovered = true }
