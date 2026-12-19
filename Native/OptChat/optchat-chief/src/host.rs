@@ -3002,41 +3002,6 @@ fn probe_while_needed(
     }
 }
 
-#[cfg(test)]
-mod startup_probe_tests {
-    use super::*;
-
-    #[test]
-    fn actual_work_ends_probe_retries_and_invalidates_an_inflight_probe() {
-        use std::cell::Cell;
-        struct Immediate;
-        impl Delay for Immediate {
-            fn wait(&self, _: Duration) -> bool {
-                true
-            }
-        }
-        for superseded in [0, 1, 2] {
-            let checks = Cell::new(0);
-            let calls = Cell::new(0);
-            let result = probe_while_needed(
-                &|| {
-                    calls.set(calls.get() + 1);
-                    Err("session/new: agent_start did not finish within 90s".into())
-                },
-                &Immediate,
-                &|_| {},
-                &|| {
-                    let index = checks.get();
-                    checks.set(index + 1);
-                    index < superseded
-                },
-            );
-            assert!(result.is_none());
-            assert_eq!(calls.get(), usize::from(superseded > 0));
-        }
-    }
-}
-
 /// Whether `error` is a harness start that ran out of time: acpmux's start
 /// deadline (`agent_start did not finish within 90s; ...`, its
 /// `deadline_exceeded` error) or Chief's own wait on its `session/new`. Any
@@ -3190,5 +3155,40 @@ fn host_name() -> String {
         String::from_utf8_lossy(&buf[..end]).into_owned()
     } else {
         "unknown-host".to_owned()
+    }
+}
+
+#[cfg(test)]
+mod startup_probe_tests {
+    use super::*;
+
+    #[test]
+    fn actual_work_ends_probe_retries_and_invalidates_an_inflight_probe() {
+        use std::cell::Cell;
+        struct Immediate;
+        impl Delay for Immediate {
+            fn wait(&self, _: Duration) -> bool {
+                true
+            }
+        }
+        for superseded in [0, 1, 2] {
+            let checks = Cell::new(0);
+            let calls = Cell::new(0);
+            let result = probe_while_needed(
+                &|| {
+                    calls.set(calls.get() + 1);
+                    Err("session/new: agent_start did not finish within 90s".into())
+                },
+                &Immediate,
+                &|_| {},
+                &|| {
+                    let index = checks.get();
+                    checks.set(index + 1);
+                    index < superseded
+                },
+            );
+            assert!(result.is_none());
+            assert_eq!(calls.get(), usize::from(superseded > 0));
+        }
     }
 }
