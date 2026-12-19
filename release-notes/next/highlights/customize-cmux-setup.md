@@ -1,4 +1,6 @@
-title: Preview your workspace during setup
+title: Choose your text size during setup
 category: improved
+gallery: pages.settings/appearance
+docs: https://cmux.com/next/docs/settings
 
-Choose Terminal or Chat for new tabs. In Customize cmux, pick a window style, text size, and background. Select Preview to see your workspace. You can skip setup and return from Help > Set Up cmux.
+Choose a window style, density, and text size in Customize cmux, then select Preview to see your workspace. To change the text size later, use the same slider in Settings > Appearance.
