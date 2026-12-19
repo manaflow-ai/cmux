@@ -196,7 +196,7 @@ fn android_sends_the_new_gestures_and_keys() {
 }
 
 #[test]
-fn a_real_phone_with_a_ready_driver_takes_touches_keys_buttons_and_has_a_tree() {
+fn a_real_phone_with_a_ready_driver_takes_touches_keys_and_buttons_but_has_no_tree() {
     let names = |device_driver: bool| {
         let reply =
             ask(json!({"op": "capabilities", "mode": "dev", "device_driver": device_driver}));
@@ -209,10 +209,13 @@ fn a_real_phone_with_a_ready_driver_takes_touches_keys_buttons_and_has_a_tree() 
     };
     let without = names(false);
     let with = names(true);
-    for name in ["touch", "keyboard", "buttons", "ui", "open-url", "apps"] {
+    for name in ["touch", "keyboard", "buttons", "open-url", "apps"] {
         assert!(!without.iter().any(|n| n == name), "{name} without a driver: {without:?}");
         assert!(with.iter().any(|n| n == name), "{name} with a driver: {with:?}");
     }
+    // The Bluetooth driver reads no tree: a phone that listed `ui` sent agents to
+    // `ip_get_ui_tree`, which the app refused (iphone-use-preview15, 2026-12-18).
+    assert!(!with.iter().any(|n| n == "ui"), "ui with the Bluetooth driver: {with:?}");
     // The flag says nothing for a simulator.
     assert_eq!(
         ask(

@@ -33,9 +33,11 @@ pub mod caps {
 /// answer the accessibility tree through CoreSimulator's accessibility bridge,
 /// which loads with the same Xcode).
 /// `android`: the Android SDK was found (else Android phones can do nothing).
-/// `device_driver`: a real-iPhone driver (xctest, bluetooth or mirroring) is
-/// ready for this phone, so it takes touches, keys and buttons, has a tree, and opens
-/// apps and web pages (the driver's own way: devicectl's launch, else its keyboard).
+/// `device_driver`: a real-iPhone driver is ready for this phone, so it takes touches,
+/// keys and buttons and opens apps and web pages (the driver's own way: devicectl's launch,
+/// else its keyboard). It has no tree: the app offers only the Bluetooth driver, which
+/// reads none, and an agent told `ui` called `ip_get_ui_tree` only to be refused
+/// (iphone-use-preview15, 2026-12-18).
 pub fn capabilities(mode: PhoneMode, live_input: bool, android: bool, device_driver: bool) -> u64 {
     use caps::*;
     match mode {
@@ -57,7 +59,7 @@ pub fn capabilities(mode: PhoneMode, live_input: bool, android: bool, device_dri
             }
         }
         PhoneMode::Device if device_driver => {
-            SCREENSHOT | RECORD_VIDEO | TOUCH | KEYBOARD | BUTTONS | ACCESSIBILITY | OPEN_URL | APPS
+            SCREENSHOT | RECORD_VIDEO | TOUCH | KEYBOARD | BUTTONS | OPEN_URL | APPS
         }
         PhoneMode::Device => SCREENSHOT | RECORD_VIDEO,
         PhoneMode::VirtualMachine => 0,

@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextCompat
 import CmuxNextDesign
 import Testing
 @testable import CmuxNextPhone
@@ -130,6 +131,29 @@ import Testing
         #expect(IPhoneUsePage.rows(phones).map(\.phoneID) == ["dev:B"])
     }
 
+    /// The first `phone status` after launch said "screenshot, record" beside a ready Bluetooth driver, so an agent read
+    /// the phone as one it could not touch (iphone-use-preview15, 2026-12-18): its inputs are read after the driver's.
+    @Test func statusInputsFollowTheReadinessItJustRead() async throws {
+        let runner = FakePhoneRunner()
+        runner.answer(["simctl", "list"], PhoneCommandResult(status: 0, stdout: try fixture("simctl-list")))
+        runner.answer(["devicectl", "list"], PhoneCommandResult(status: 0, stdout: try fixture("devicectl-list")))
+        let drivers = IPhoneDriverRegistry()
+        drivers.register(ConnectsOnSecondReadDriver())
+        let backend = XcodePhoneBackend(runner: runner, drivers: drivers)
+        let phones = PhoneService(backend: backend, recordings: temporaryFolder().appending(path: "recordings"), scratch: temporaryFolder(),
+                                  drivers: drivers)
+        _ = try await phones.reload()
+        let phone = try #require(phones.devices.first { $0.mode == .device })
+        #expect(!drivers.hasReadyDriver(phone.id.raw), "the list's read found the link down")
+        var invocation = ActionInvocation(origin: .user)
+        invocation.arguments["device"] = .string(phone.id.description)
+        let status = try await IPhoneUseActions.status(invocation, phones)
+        guard case .array(let inputs)? = status["inputs"] else { Issue.record("no inputs: \(status)"); return }
+        #expect(inputs.contains(.string("touch")), "\(inputs)")
+        #expect(inputs.contains(.string("keyboard")), "\(inputs)")
+        #expect(status["driver"] == .string("bluetooth"))
+    }
+
     @Test func phoneUINumbersElementsAsTheLookupReadsThem() throws {
         let button = PhoneElement(role: "Button", label: "Done", frame: PhoneRect(x: 0, y: 0, width: 10, height: 10))
         let tree = PhoneElement(role: "Application", frame: PhoneRect(x: 0, y: 0, width: 100, height: 100), children: [button])
@@ -152,4 +176,18 @@ import Testing
             #expect(throws: PhoneError.self) { try PhoneAgentGate.driver(ActionInvocation(arguments: ["driver": .string(name)])) }
         }
     }
+}
+
+/// A Bluetooth driver whose link is down at the first readiness read (the phone list's) and up from the second (the
+/// status's own read connects it).
+private final class ConnectsOnSecondReadDriver: IPhoneDeviceDriver {
+    let kind = IPhoneDriverKind.bluetooth
+    private let reads = Mutex<[String: Int]>([:])
+    func readiness(_ udid: String) async -> IPhoneDriverReadiness {
+        let count = reads.withLock { $0[udid, default: 0] += 1; return $0[udid]! }
+        return count > 1 ? .ready : .needsSetup("Pair it.")
+    }
+    func screenshot(_ udid: String, to file: URL) async throws {}
+    func screenPoints(_ udid: String) async throws -> PhonePoint { PhonePoint(x: 430, y: 932) }
+    func send(_ input: PhoneInput, to udid: String) async throws {}
 }

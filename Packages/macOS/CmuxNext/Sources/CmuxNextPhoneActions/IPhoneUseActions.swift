@@ -116,7 +116,6 @@ public struct IPhoneUseActions {
         var result: [String: ActionResultValue] = [
             "device": .string(device.id.description), "name": .string(device.name), "model": .string(device.model),
             "os": .string(device.osVersion), "ready": .bool(device.state.isReady),
-            "inputs": .array(phones.capabilities(device).names.map(ActionResultValue.string)),
         ]
         if let points = try? await phones.backend.screenPoints(device.id) {
             result["screen"] = .object(["width": .double(points.x), "height": .double(points.y)])
@@ -130,6 +129,9 @@ public struct IPhoneUseActions {
             })
             if readiness[.bluetooth] == .ready { result["driver"] = .string(IPhoneDriverKind.bluetooth.rawValue) }
         }
+        // After the readiness read: a real phone's inputs follow its driver, and read before it they said "screenshot,
+        // record" beside a ready Bluetooth driver on the first status after launch (iphone-use-preview15, 2026-12-18).
+        result["inputs"] = .array(phones.capabilities(device).names.map(ActionResultValue.string))
         let use = phones.iPhoneUse
         let agent = PhoneAgentGate.agent(invocation)
         let decision = IPhoneUseRules.decide(mode: use.mode(), phone: device.id, access: .act, saved: use.saved,
