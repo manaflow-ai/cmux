@@ -1,4 +1,5 @@
 package import CmuxNextDaemon
+package import CmuxNextPalette
 import Foundation
 
 /// Reads terminal text for Search All Windows: a terminal's retained
@@ -41,5 +42,10 @@ package nonisolated struct TerminalTextSearch {
         }
         guard let screen = try? await connection.request(ReadScreenRequest(surface: surface), timeout: timeout) else { return nil }
         return lines + screen.text.components(separatedBy: "\n")
+    }
+
+    /// Wraps `target` as a daemon-free reader closure for ``GlobalSearchCorpus``.
+    package static func reader(for target: Target) -> GlobalSearchCorpus.TerminalReader {
+        { await lines(of: target) }
     }
 }

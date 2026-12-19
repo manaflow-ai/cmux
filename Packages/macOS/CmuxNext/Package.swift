@@ -2850,8 +2850,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CCmuxAppFFI",
                 "CmuxNextActions",
                 "CmuxNextCompat",
-                // CmuxNextDaemon: Search All Windows reads terminal text from daemons (TerminalTextSearch).
-                "CmuxNextDaemon",
                 "CmuxNextDesign",
                 "CmuxNextSignposts",
                 // CmuxNextWakeups: the resting preview's DemandTimer.
