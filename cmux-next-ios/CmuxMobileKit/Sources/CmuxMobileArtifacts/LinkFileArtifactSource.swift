@@ -47,7 +47,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
             throw ArtifactUnavailable("\(artifact.reference) isn't inside a known folder on \(macName).")
         }
         guard let link = await link() else {
-            throw ArtifactUnavailable("Connect to \(macName) to open \(artifact.name).")
+            throw ArtifactUnavailable("Connect to \(macName) to open \(artifact.name).", reason: .offline)
         }
         let file = try await Self.read(path: path, over: link, macName: macName, for: artifact,
                                        capacity: availableCapacity, store: fileStore, keptFor: thumbnailCacheScope)
@@ -60,7 +60,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
     public func loadMovie(path: String, maximumBytes: Int64) async throws -> ManagedPreviewFile {
         guard path.hasPrefix("/") else { throw ArtifactUnavailable("\(path) isn't an absolute path on \(macName).") }
         guard let link = await link() else {
-            throw ArtifactUnavailable("Connect to \(macName) to open \((path as NSString).lastPathComponent).")
+            throw ArtifactUnavailable("Connect to \(macName) to open \((path as NSString).lastPathComponent).", reason: .offline)
         }
         let artifact = TerminalArtifact(reference: path, kind: .video)
         return try await Self.read(path: path, over: link, macName: macName, for: artifact,
@@ -236,7 +236,7 @@ public struct LinkFileArtifactSource: ArtifactSource {
     /// closed so the read ends.
     static func receive(_ channel: any LinkChannel, within limit: Duration, macName: String,
                         clock: any Clock<Duration> = ContinuousClock()) async throws -> Data? {
-        let stalled = ArtifactUnavailable("\(macName) stopped sending this file. Check that it's awake, then try again.")
+        let stalled = ArtifactUnavailable("\(macName) stopped sending this file. Check that it's awake, then try again.", reason: .stalled)
         let timedOut = TimedOut()
         let next = try await withThrowingTaskGroup(of: Data?.self) { group in
             group.addTask { try await channel.receive() }
@@ -264,9 +264,13 @@ public struct LinkFileArtifactSource: ArtifactSource {
     static func unavailable(_ error: LinkError, path: String, macName: String) -> ArtifactUnavailable {
         let name = (path as NSString).lastPathComponent
         return switch error.code {
-        case "not_found": ArtifactUnavailable("\(name) isn't on \(macName) anymore.")
+        case "not_found": ArtifactUnavailable("\(name) isn't on \(macName) anymore.", reason: .missing)
         case "bad_request": ArtifactUnavailable("\(name) isn't a regular file.")
-        case "unknown_service": ArtifactUnavailable("Update cmux on \(macName) to preview this file.")
+        case "unknown_service": ArtifactUnavailable("Update cmux on \(macName) to preview this file.", reason: .macOutdated)
+        // cmux on the Mac can't read it (macOS privacy, permissions, a path it doesn't share): the
+        // Mac's own sentence says which.
+        case "unreadable", "privacy", "forbidden":
+            ArtifactUnavailable(error.message.isEmpty ? "cmux on \(macName) can't read \(name)." : error.message, reason: .unreadable)
         default: ArtifactUnavailable(error.message.isEmpty ? "Couldn't read \(name) from \(macName)." : error.message)
         }
     }

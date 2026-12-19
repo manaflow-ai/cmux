@@ -12,7 +12,9 @@ import UIKit
 /// browser-events demo transport) lists a new browser tab, the real rule
 /// (`NativeBrowserTabs.listed`, `BrowserPagePlacement`) places it, and the production
 /// TabsKit page shows it, on the phone in WebKit or streamed from the Mac.
-/// Launch with `-cmux-mobile-browser-placement public|html|signin|localhost|loopback|private|blank|macfile|unreadable`
+/// Launch with `-cmux-mobile-browser-placement public|html|signin|localhost|loopback|private|blank|macfile|unreadable`,
+/// or a Mac file's card (`BrowserFileOnMacUITests`): `file-loading|file-missing|file-unreadable|file-offline|
+/// file-outdated|file-stalled|file-nottext|file-other|file-mirrorfailed`,
 /// and the setting as `-cmuxMobile.settings.browserOpenDefault automatic|phone|stream`. The tabs
 /// screen reads Settings › Horizontal tabs and `shell.toolbarPlacement` as a workspace does, so a
 /// page shows the same bottom row (`BrowserBottomRow`) it shows in the app. `nav-white|nav-dark|nav-black`
@@ -64,8 +66,10 @@ public struct BrowserPlacementDemoRoot: View {
             .tint(CmuxMobileTheme.standard.colors.label.color)
             .preferredColorScheme(colorScheme)
             // A `nav-*` frame is the row over the page alone.
-            .overlay(alignment: .top) { if !fixture.kind.hasPrefix("nav-") { caption } }
+            // A `nav-*` or `file-*` frame is the page alone.
+            .overlay(alignment: .top) { if !fixture.kind.hasPrefix("nav-"), !fixture.kind.hasPrefix("file-") { caption } }
             .task { await fixture.walkHistory() }
+            .task { await fixture.failMirror() }
             // Again once a page went back to the mirror: the Mac's page shows behind the stream.
             .task(id: fixture.isOnPhone) {
                 // At once, then again while the stream page comes (or is made again) after the
@@ -135,6 +139,10 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         "private": "http://studio.local:5173/",
         "blank": "about:blank",
         "macfile": "file:///Users/aziz/Desktop/screenshot.png",
+        // A Mac file's card, one per reason (`fileFailure`): Aziz's proof.html.
+        "file-loading": fileOnMac, "file-missing": fileOnMac, "file-unreadable": fileOnMac, "file-offline": fileOnMac,
+        "file-outdated": fileOnMac, "file-stalled": fileOnMac, "file-nottext": fileOnMac, "file-other": fileOnMac,
+        "file-mirrorfailed": fileOnMac,
         // The Mac's `localhost` pages whose dev server is not running (I61), with a Mac that forwards
         // `localhost` and refuses the port as its host does ("Nothing is listening on port …"): a new
         // tab, and a tab the Mac restored after a restart (an update) under a new surface id.
@@ -148,6 +156,31 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         "nav-dark": navAddress("nav-dark", page: 1),
         "nav-black": navAddress("nav-black", page: 1),
     ]
+
+    static let fileOnMac = "file:///Users/aziz/Desktop/proof.html"
+
+    /// The reason a `file-*` kind's read fails with (nil: `file-loading`, which never answers).
+    static func fileFailure(_ kind: String) -> MacFileFailure? {
+        switch kind {
+        case "file-missing": .missing
+        case "file-unreadable", "file-mirrorfailed": .unreadable
+        case "file-offline": .offline
+        case "file-outdated": .macOutdated
+        case "file-stalled": .stalled
+        case "file-nottext": .notText
+        case "file-other": .other("")
+        default: nil
+        }
+    }
+
+    /// `file-mirrorfailed`: the card after a Mirror from Mac tap that found no link.
+    func failMirror() async {
+        guard kind == "file-mirrorfailed", let model = await pageModel() else { return }
+        for _ in 0..<100 where model.problem == nil {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
+        model.mirrorFailed = true
+    }
 
     /// The Mac a `localhost-*` page belongs to: named as Aziz's (a long name the page's copy carries).
     static let macName = "Aziz's MacBook Pro (NIGHTLY)"
@@ -166,12 +199,23 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         // `loopback` (I61): the Mac's page has history, as Aziz's error page had, so ‹ › are live
         // (the base drew the kit's Thumb Dock for them over the address).
         let transport = BrowserEventsDemoTransport(scene: kind == "loopback" ? "loopback" : "empty")
-        directory.opener = { transport }
+        // `file-offline`: no link to the Mac, so nothing to mirror.
+        if kind != "file-offline" { directory.opener = { transport } }
         let native = NativeBrowserTabs.unsaved()
         native.preference = { preference }
         // Linked: a page Automatic put on the phone that can't load there shows the Mac's page.
         native.mirrorAvailable = { [directory] _ in directory.isLive }
+        let isFileCard = kind.hasPrefix("file-")
         native.readMacHTML = { url, _ in
+            if isFileCard {
+                guard let failure = Self.fileFailure(kind) else {
+                    // `file-loading`: the Mac never answers (the card's spinner stays).
+                    try await Task.sleep(for: .seconds(3600))
+                    throw CancellationError()
+                }
+                try await Task.sleep(for: .milliseconds(250))
+                throw MacFileReadError(failure)
+            }
             try await Task.sleep(for: .milliseconds(250))
             if url.path().hasPrefix("/private/tmp") {
                 throw DemoUnreadable()
@@ -191,7 +235,7 @@ private final class BrowserPlacementDemoFixture: ObservableObject {
         let tab = WorkspaceTab(id: "placement-tab", kind: .browser, title: serverDown ? "Heavy" : kind.hasPrefix("nav-") ? "Page 1" : url?.lastPathComponent ?? "New Tab", url: url)
         let workspace = Workspace(id: "placement-workspace", macID: "demo", title: serverDown ? "Heavy" : "Agent report",
                                   directory: "/Users/aziz/artifacts", tabs: [tab], lastActivityAt: Date())
-        let teams = serverDown
+        let teams = serverDown || isFileCard
             ? [Team(id: "personal-demo", name: "Personal", macs: [MacDevice(id: "demo", name: Self.macName, isOnline: true)])]
             : []
         let store = AppStore(teams: teams, activeTeamID: teams.first?.id ?? "", workspaces: [workspace], feed: [], tabMemory: .inMemory())

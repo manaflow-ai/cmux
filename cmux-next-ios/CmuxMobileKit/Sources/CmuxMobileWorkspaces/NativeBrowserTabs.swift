@@ -695,8 +695,6 @@ public final class NativeBrowserTabs {
     }
 }
 
-/// No link reads the Mac's files now.
-struct MacHTMLUnavailable: Error {}
 
 /// Where an address points, seen from this iPhone: a Mac page's `localhost` is
 /// the Mac itself (the phone would load its own), and a tailnet or LAN host may

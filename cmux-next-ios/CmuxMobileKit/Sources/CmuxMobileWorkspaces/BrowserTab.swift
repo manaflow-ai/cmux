@@ -119,7 +119,15 @@ public final class BrowserTabModel: BrowserTabState {
         /// The Mac refused the page's connection in its own words (`detail`): nothing
         /// listens on that `localhost` port on the Mac (its dev server isn't running).
         public var macRefused = false
+        /// A Mac file (`file:///…/report.html`) the phone couldn't read, and why: the card
+        /// words each reason itself (`NativeBrowserProblemCopy`).
+        public var macFile: MacFileFailure?
     }
+
+    /// A Mac file this page is reading over the link now (its card says so while it waits).
+    public private(set) var readingMacFile: URL?
+    /// The last Mirror from Mac tap found no link to the Mac: the card says so under its buttons.
+    public var mirrorFailed = false
 
     /// Whether a Mac `localhost:<port>` page may load here.
     enum LoopbackForward: Equatable {
@@ -170,6 +178,8 @@ public final class BrowserTabModel: BrowserTabState {
             return
         }
         macFile = nil
+        readingMacFile = nil
+        mirrorFailed = false
         if guardian != nil, reach == .macOnly {
             refuse(target)
             return
@@ -192,7 +202,9 @@ public final class BrowserTabModel: BrowserTabState {
     /// (relative images and scripts beside it stay on the Mac; a self-contained report shows whole).
     private func loadMacFile(_ target: URL, read: @escaping @MainActor (URL) async throws -> String) {
         problem = nil
+        mirrorFailed = false
         macFile = target
+        readingMacFile = target
         url = target
         urlChanged?(target)
         isLoading = true
@@ -202,19 +214,24 @@ public final class BrowserTabModel: BrowserTabState {
             do {
                 let html = try await read(target)
                 guard let self, !Task.isCancelled, self.macFile == target else { return }
+                self.readingMacFile = nil
                 self.webView.loadHTMLString(html, baseURL: nil)
-            } catch is CancellationError {
             } catch {
+                // This load moved on (a newer load, the tab closed): nothing to say.
                 guard let self, !Task.isCancelled, self.macFile == target else { return }
+                self.readingMacFile = nil
                 self.isLoading = false
                 self.progress = 1
-                let name = target.lastPathComponent
-                let reason = error is MacHTMLUnavailable ? "" : UserFacingError.message(error, fallback: "")
-                self.refuse(target, detail: reason.isEmpty
-                    ? String(localized: "This \(CmuxMobileDevice.name) couldn't read \(name) from the Mac. The mirrored page can show it.")
-                    : String(localized: "This \(CmuxMobileDevice.name) couldn't read \(name) from the Mac: \(reason) The mirrored page can show it."))
+                self.refuseMacFile(target, MacFileFailure(error))
             }
         }
+    }
+
+    /// A Mac file the phone couldn't read: the card says why in its own words.
+    func refuseMacFile(_ target: URL, _ failure: MacFileFailure) {
+        url = target
+        if cantLoadHere?() == true { return }
+        problem = Problem(url: target, isMacOnly: true, isPrivateNetwork: false, message: "", macFile: failure)
     }
 
     func refuse(_ target: URL, detail: String? = nil) {
@@ -244,6 +261,7 @@ public final class BrowserTabModel: BrowserTabState {
         webView.stopLoading()
         problem = nil
         macFile = nil
+        readingMacFile = nil
         url = target
         urlChanged?(target)
         // task-owner: this tab's one waiting load; the next load or pause() cancels it (it holds the tab weakly)
@@ -379,6 +397,7 @@ public final class BrowserTabModel: BrowserTabState {
             if let read = macFileRead {
                 read.cancel()
                 macFileRead = nil
+                readingMacFile = nil
                 isLoading = false
                 progress = 1
             }

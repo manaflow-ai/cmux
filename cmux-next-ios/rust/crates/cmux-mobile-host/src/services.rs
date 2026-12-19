@@ -1951,6 +1951,19 @@ fn is_loopback_host(host: &str) -> bool {
     host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
+/// A file the Mac couldn't reach: `unreadable` when the file is there but cmux may not read it
+/// (permissions, macOS privacy: EACCES, EPERM), so the phone never calls it gone; else
+/// `not_found` with `missing`.
+pub(crate) fn file_io_refusal(error: &std::io::Error, missing: &str) -> Refusal {
+    let denied = error.kind() == std::io::ErrorKind::PermissionDenied
+        || matches!(error.raw_os_error(), Some(code) if code == libc::EACCES || code == libc::EPERM);
+    if denied {
+        Refusal::new("unreadable", "cmux on this Mac can't read this file")
+    } else {
+        Refusal::new("not_found", missing)
+    }
+}
+
 /// Resolve `requested` inside one of `roots`; symlinks may not escape.
 pub fn confine(roots: &[PathBuf], requested: &Path) -> Result<PathBuf, Refusal> {
     if roots.is_empty() {
@@ -1959,7 +1972,7 @@ pub fn confine(roots: &[PathBuf], requested: &Path) -> Result<PathBuf, Refusal> 
     if !requested.is_absolute() {
         return Err(Refusal::new("bad_request", "path must be absolute"));
     }
-    let resolved = std::fs::canonicalize(requested).map_err(|_| Refusal::new("not_found", "no such file"))?;
+    let resolved = std::fs::canonicalize(requested).map_err(|error| file_io_refusal(&error, "no such file"))?;
     let inside = roots
         .iter()
         .filter_map(|root| std::fs::canonicalize(root).ok())
@@ -2103,7 +2116,7 @@ async fn file(
         .custom_flags(libc::O_NONBLOCK)
         .open(&resolved)
         .await
-        .map_err(|_| Refusal::new("not_found", "cannot open"))?;
+        .map_err(|error| file_io_refusal(&error, "cannot open"))?;
     // A path component swapped for a symlink between the check and the open would
     // escape the roots: check again where the open descriptor really points.
     match &granted_scope {
@@ -2887,6 +2900,34 @@ mod tests {
         assert_eq!(confine(&roots, &root.path().join("../x")).unwrap_err().code, "not_found");
         assert_eq!(confine(&roots, Path::new("a.txt")).unwrap_err().code, "bad_request");
         assert_eq!(confine(&[], &root.path().join("a.txt")).unwrap_err().code, "forbidden");
+    }
+
+    /// A file cmux may not read (permissions, macOS privacy) is `unreadable`, never `not_found`:
+    /// the phone said "proof.html isn't on the Mac anymore" for a file that was there.
+    #[test]
+    fn a_file_the_mac_may_not_read_is_unreadable_not_missing() {
+        use std::io::{Error, ErrorKind};
+        let denied = file_io_refusal(&Error::from_raw_os_error(libc::EACCES), "cannot open");
+        assert_eq!(denied.code, "unreadable");
+        assert_eq!(file_io_refusal(&Error::from_raw_os_error(libc::EPERM), "cannot open").code, "unreadable");
+        assert_eq!(file_io_refusal(&Error::from(ErrorKind::PermissionDenied), "x").code, "unreadable");
+        let missing = file_io_refusal(&Error::from_raw_os_error(libc::ENOENT), "no such file");
+        assert_eq!((missing.code, missing.reason.as_str()), ("not_found", "no such file"));
+
+        // Through `confine`: a file under a folder nobody may enter (root reads anything, so not as root).
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().unwrap();
+        let locked = root.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("proof.html"), "<p>").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let refused = confine(&[root.path().to_path_buf()], &locked.join("proof.html"));
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(refused.unwrap_err().code, "unreadable");
     }
 }
 
