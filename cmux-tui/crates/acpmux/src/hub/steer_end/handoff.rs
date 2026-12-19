@@ -27,6 +27,7 @@ struct HandoffSteer {
     /// Steer `promptId`s already announced with `steer_read` on a handoff.
     read_emitted: std::collections::HashSet<String>,
     fallback: Option<Value>,
+    handed_off: bool,
 }
 
 /// Each chat's handoffs, by its acpmux session id, kept beside the chat's `Session` (only agy
@@ -43,6 +44,38 @@ fn handoffs() -> std::sync::MutexGuard<'static, std::collections::HashMap<String
 fn release_idle(all: &mut std::collections::HashMap<String, HandoffSteer>, id: &str) {
     if all.get(id).is_some_and(|h| h.live.is_empty() && h.fallback.is_none()) {
         all.remove(id);
+    }
+}
+
+/// Suppresses fallback publication during daemon shutdown handoff while keeping live steer
+/// generations visible until the host is detached (`shutdown.rs`).
+pub(in crate::hub) fn mark_handoffs_for_handoff(
+    session_ids: &[String],
+    end_agents: bool,
+    keep: &std::collections::HashSet<String>,
+) {
+    let mut all = handoffs();
+    for id in session_ids {
+        if (!end_agents || keep.contains(id))
+            && let Some(h) = all.get_mut(id)
+        {
+            h.handed_off = true;
+            h.fallback = None;
+        }
+    }
+}
+
+/// Clears [`HANDOFFS`] entries for handed-off sessions after host detachment and waiter teardown.
+pub(in crate::hub) fn clear_handoffs_for_handoff(
+    session_ids: &[String],
+    end_agents: bool,
+    keep: &std::collections::HashSet<String>,
+) {
+    let mut all = handoffs();
+    for id in session_ids {
+        if !end_agents || keep.contains(id) {
+            all.remove(id);
+        }
     }
 }
 
@@ -79,6 +112,7 @@ impl HandoffSlot {
             h.tap_live.insert(0, None);
             h.read_emitted.clear();
             h.fallback = None;
+            h.handed_off = false;
             0
         } else if let Some(h) = all.get_mut(&self.session_id)
             && h.turn_id == self.turn_id
@@ -165,7 +199,8 @@ impl Drop for HandoffSlot {
             };
             h.live.remove(&g);
             h.tap_live.remove(&g);
-            let fallback = if h.live.is_empty() { h.fallback.take() } else { None };
+            let fallback =
+                if !h.handed_off && h.live.is_empty() { h.fallback.take() } else { None };
             release_idle(&mut all, &self.session_id);
             fallback
         };

@@ -378,6 +378,12 @@ mod tests {
         db.execute("CREATE TABLE account_state(active_org_id TEXT)", [])
             .unwrap();
         assert_eq!(check(), Some(true));
+        // Even a valid unchanged profile can be unavailable to one read.
+        // Keep it ineligible until a fresh check can see the account.
+        db.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert_eq!(check(), None);
+        db.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(check(), Some(true));
         db.execute("INSERT INTO account_state VALUES ('org')", [])
             .unwrap();
         assert_eq!(check(), Some(false));

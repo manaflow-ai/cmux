@@ -22,6 +22,7 @@ pub(super) use wire::{
 mod handoff;
 use handoff::HandoffOutcome;
 pub(super) use handoff::{HandoffSlot, adopt_handoffs, adopted_handoff_answer};
+pub(in crate::hub) use handoff::{clear_handoffs_for_handoff, mark_handoffs_for_handoff};
 
 /// Records `init_supports_steering(init)` on `session` and wakes queued `steer_on_start`
 /// waiters when steering becomes available.
