@@ -138,6 +138,11 @@ pub struct TurnFold {
     /// A correction can be read before the final token of the old
     /// message. Keep those tokens with their original draft.
     talk_message: Option<String>,
+    /// Codex can announce another item during commentary, then
+    /// deliver its first token after a steer has already been read.
+    announced_message: Option<String>,
+    /// Antigravity sends no message ID. The hub stamps its segments.
+    talk_segment: Option<String>,
     steer_read: bool,
     /// Replay floor for an open reply. It has no log entry until the
     /// segment closes, even if a page boundary commits its sequence.
@@ -255,6 +260,8 @@ impl TurnFold {
         if reply {
             self.talk = prior.talk;
             self.talk_message = prior.talk_message;
+            self.announced_message = prior.announced_message;
+            self.talk_segment = prior.talk_segment;
             self.steer_read = prior.steer_read;
             self.talk_after = prior.talk_after;
         }
@@ -646,7 +653,7 @@ impl TurnFold {
                     .and_then(Value::as_str)
                     .is_some_and(|id| id.starts_with("optchat-steer:"))
                 {
-                    self.steer_read = self.talk_message.is_some();
+                    self.steer_read = self.talk_after.is_some();
                 }
             }
             (_, "agent_message_chunk") => {
@@ -662,24 +669,47 @@ impl TurnFold {
                         .and_then(Value::as_str)
                         .filter(|id| !id.is_empty());
                     if text.is_empty() {
-                        // item/started can precede a steer with the old
-                        // item's first delta still in flight. Remember it,
-                        // but never split or replace an active draft on
-                        // an empty phase frame (also sent at completion).
-                        if self.talk_message.is_none()
-                            && self.talk.is_empty()
+                        // Before the steer, retain the latest announcement
+                        // alongside the draft. Afterwards, a phase alone
+                        // cannot consume the steer or move its boundary.
+                        if !self.steer_read
+                            && let Some(id) = message
                             && update.is_some_and(|u| u.pointer("/_meta/codex/phase").is_some())
                         {
-                            self.talk_message = message.map(str::to_owned);
+                            self.announced_message = Some(id.to_owned());
+                            // Recovery must replay the announcement and
+                            // receipt even before we have any text.
+                            self.talk_after.get_or_insert(event.seq.saturating_sub(1));
                         }
                     } else {
-                        if let Some(id) = message
-                            && self.talk_message.as_deref() != Some(id)
+                        if let Some(id) = message {
+                            if self.talk_message.as_deref() != Some(id) {
+                                if self.steer_read
+                                    && (self.talk_message.is_some()
+                                        || self.announced_message.is_some())
+                                    && self.announced_message.as_deref() != Some(id)
+                                {
+                                    self.finish_talk(&mut out);
+                                }
+                                self.talk_message = Some(id.to_owned());
+                            }
+                        } else if let Some(segment) = event
+                            .msg
+                            .get("params")
+                            .and_then(|p| p.pointer("/_meta/acpmux/segment"))
+                            .and_then(Value::as_str)
+                            .filter(|id| !id.is_empty())
+                            && self.talk_segment.as_deref() != Some(segment)
                         {
-                            if self.steer_read {
+                            // Only compare like identities. A provider
+                            // ID wins when both are available.
+                            if self.steer_read
+                                && self.talk_message.is_none()
+                                && self.talk_segment.is_some()
+                            {
                                 self.finish_talk(&mut out);
                             }
-                            self.talk_message = Some(id.to_owned());
+                            self.talk_segment = Some(segment.to_owned());
                         }
                         self.talk_after.get_or_insert(event.seq.saturating_sub(1));
                     }
@@ -903,6 +933,8 @@ impl TurnFold {
 
     fn finish_talk(&mut self, out: &mut Vec<Entry>) {
         self.talk_message = None;
+        self.announced_message = None;
+        self.talk_segment = None;
         self.steer_read = false;
         self.talk_after = None;
         let raw = std::mem::take(&mut self.talk);
@@ -1150,6 +1182,57 @@ fn result_text(update: &Value) -> String {
 mod recovery_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_phase_before_a_steer_survives_every_history_cursor() {
+        let token = |seq, id, text| -> AcpmuxEvent {
+            serde_json::from_value(json!({
+                "seq":seq,"dir":"in","kind":"agent_message_chunk",
+                "msg":{"method":"session/update","params":{"sessionId":"s","update":{
+                    "sessionUpdate":"agent_message_chunk","messageId":id,
+                    "_meta":{"codex":{"phase":"final_answer"}},
+                    "content":{"type":"text","text":text}
+                }}}
+            }))
+            .unwrap()
+        };
+        let events = [
+            token(1, "old", ""),
+            serde_json::from_value(json!({"seq":2,"dir":"mux","kind":"steer_read",
+                "msg":{"promptId":"optchat-steer:turn:x:2"}}))
+            .unwrap(),
+            token(3, "old", "tail"),
+            token(4, "old", ""),
+            token(5, "new", ""),
+            token(6, "new", "answer"),
+            serde_json::from_value(json!({"seq":7,"dir":"mux","kind":"turn_end",
+                "msg":{"stopReason":"end_turn"}}))
+            .unwrap(),
+        ];
+        let expected = ["tail", "answer"];
+        for cut in 1..events.len() {
+            let mut saved = TurnFold::new();
+            let mut written: Vec<_> = events[..cut]
+                .iter()
+                .flat_map(|e| saved.apply_history(e))
+                .collect();
+            let mut restored = TurnFold::after(saved.seq());
+            if let Some(after) = saved.reply_after() {
+                let mut pending = TurnFold::after(after);
+                for event in &events[..cut] {
+                    if event.seq > after {
+                        pending.apply_history(event);
+                    }
+                }
+                restored.restore_pending(pending, true, false);
+            }
+            for event in &events[cut..] {
+                written.extend(restored.apply_history(event));
+            }
+            let texts: Vec<_> = written.iter().map(|e| e.text.as_str()).collect();
+            assert_eq!(texts, expected, "cut after {cut}");
+        }
+    }
 
     #[test]
     fn only_history_discards_published_media_and_tool_inputs() {

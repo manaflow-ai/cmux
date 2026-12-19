@@ -18,7 +18,7 @@
 //! wrote on, a summary or `NO_REPLY`, about 5 s each time (Leo's Chief,
 //! Dec 7-13: 6 times).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use cmux_chief::acp::AcpmuxEvent;
@@ -47,6 +47,10 @@ pub struct Reports {
     conversation: Option<String>,
     /// Process exit and the model's subsequent report are separate records.
     pending: BTreeSet<String>,
+    /// Claude sometimes supplies only task_id on completion. An
+    /// ambiguous task is never evidence that a command has finished.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    task_tools: BTreeMap<String, Option<String>>,
     running: BTreeSet<String>,
     seen: BTreeSet<String>,
     notified: BTreeSet<String>,
@@ -95,6 +99,16 @@ impl Reports {
         let Some(tool) = p["toolCallId"].as_str().filter(|v| !v.is_empty()) else {
             return;
         };
+        if let Some(task) = p["taskId"].as_str().filter(|v| !v.is_empty()) {
+            self.task_tools
+                .entry(task.to_owned())
+                .and_modify(|known| {
+                    if known.as_deref() != Some(tool) {
+                        *known = None;
+                    }
+                })
+                .or_insert_with(|| Some(tool.to_owned()));
+        }
         if self.seen.insert(tool.to_owned()) {
             self.pending.insert(tool.to_owned());
         } else if !self.pending.contains(tool) {
@@ -120,7 +134,15 @@ impl Reports {
     /// An exit without a final notification is still waiting for its report.
     fn notification(&mut self, event: &AcpmuxEvent) {
         let text = |k: &str| event.msg.get(k).and_then(Value::as_str).unwrap_or_default();
-        let tool = text("tool_use_id");
+        let tool = match text("tool_use_id") {
+            "" => {
+                let Some(Some(tool)) = self.task_tools.get(text("task_id")) else {
+                    return;
+                };
+                tool.as_str()
+            }
+            id => id,
+        };
         if !self.pending.contains(tool) {
             return;
         }

@@ -135,3 +135,57 @@ fn a_steer_after_item_started_can_precede_its_first_delta() {
     fold.apply(&token(6, "new", "answer"));
     assert_eq!(finish(&mut fold), "answer");
 }
+
+#[test]
+fn a_new_item_can_start_before_a_correction_during_commentary() {
+    let mut fold = TurnFold::new();
+    for e in [
+        token(1, "a", "commentary "),
+        token(2, "a", ""),
+        token(3, "b", ""),
+        receipt(4, "steer_read"),
+        token(5, "b", "old tail"),
+        token(6, "b", ""),
+        token(7, "c", ""),
+        token(8, "c", "answer"),
+    ] {
+        fold.apply(&e);
+    }
+    assert_eq!(finish(&mut fold), "answer");
+    assert_eq!(fold.take_segments().0[0].1, "commentary old tail");
+}
+
+#[test]
+fn a_gemini_steer_uses_the_unnamed_acp_reply_segment() {
+    let chunk = |seq, segment: &str, text| {
+        let mut event = token(seq, "", text);
+        let params = &mut event.msg["params"];
+        params["_meta"] = json!({"acpmux":{"segment":segment}});
+        params["update"]
+            .as_object_mut()
+            .unwrap()
+            .remove("messageId");
+        event
+    };
+    let mut fold = TurnFold::new();
+    fold.apply(&chunk(1, "a", "unrelated "));
+    fold.apply(&chunk(2, "b", "draft"));
+    fold.apply(&receipt(3, "steer_read"));
+    fold.apply(&chunk(4, "b", " tail"));
+    fold.apply(&chunk(5, "c", "answer"));
+    assert_eq!(finish(&mut fold), "answer");
+    assert_eq!(fold.take_segments().0[0].1, "unrelated draft tail");
+}
+
+#[test]
+fn a_provider_message_id_takes_precedence_over_a_new_acp_segment() {
+    let mut fold = TurnFold::new();
+    let mut first = token(1, "old", "kept");
+    first.msg["params"]["_meta"] = json!({"acpmux":{"segment":"a"}});
+    fold.apply(&first);
+    fold.apply(&receipt(2, "steer_read"));
+    let mut last = token(3, "old", " together");
+    last.msg["params"]["_meta"] = json!({"acpmux":{"segment":"b"}});
+    fold.apply(&last);
+    assert_eq!(finish(&mut fold), "kept together");
+}

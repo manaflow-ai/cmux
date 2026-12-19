@@ -1015,7 +1015,11 @@ fn a_moved_report_after_the_last_fetch_is_caught_for_kept_and_draining_sessions(
         );
         h.agents.inner.lock().unwrap().events_error = Some("temporary link failure".into());
         h.brain.step(input);
-        std::thread::sleep(Duration::from_millis(80));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while h.agents.inner.lock().unwrap().failed_event_reads == 0 {
+            assert!(std::time::Instant::now() < deadline, "no failed fetch");
+            tick(&mut h);
+        }
         h.agents.inner.lock().unwrap().events_error = None;
         reported(&mut h, "Report from the handoff gap.");
         report_ended(&mut h);
@@ -1497,6 +1501,45 @@ fn a_moved_report_with_a_system_trigger_after_restart_consumes_only_final_ids() 
 }
 
 #[test]
+fn a_moved_report_matches_multiple_task_only_notifications_after_a_checkpoint() {
+    let (mut h, input) = move_before_registration(false, &["one", "two"]);
+    for tool in ["one", "two"] {
+        h.agents.append_events(
+            "s1",
+            vec![
+                serde_json::json!({"dir":"mux","kind":"process_update","msg":{"process":{
+                    "origin":"user_backgrounded","id":format!("s1/{tool}"),"toolCallId":tool,
+                    "taskId":format!("task-{tool}"),"state":"exited"
+                }}}),
+            ],
+        );
+    }
+    h.brain.step(input);
+    h.settle_posts();
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    for id in ["unrelated", "two", "one"] {
+        h.agents.append_events(
+            "s1",
+            vec![
+                serde_json::json!({"dir":"in","kind":"claude.system.task_notification","msg":{
+                    "task_id":format!("task-{id}"),"status":"completed","summary":"finished"
+                }}),
+            ],
+        );
+        let text = format!("{id} has finished.");
+        report(&h, "system", Value::Null, &text);
+        report_ended(&mut h);
+        h.settle_posts();
+        assert_eq!(posted(&h, &text), 1);
+        if id != "one" {
+            assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+        }
+    }
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+    assert!(h.brain.state().moved_reports.is_empty());
+}
+
+#[test]
 fn a_moved_report_split_at_the_durable_cursor_stays_out_of_the_foreground() {
     interrupted_background_report(false);
 }
@@ -1617,6 +1660,32 @@ fn interrupted_background_report(ask: bool) {
     }
 }
 
+/// Wait for the actual page, including on rediscovery after the
+/// first rejection. A delayed catch-up thread must not shorten the test.
+fn await_report_page(h: &mut Harness) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(std::time::Instant::now() < deadline, "missing report page");
+        if let Ok(input) = h.rx.recv_timeout(Duration::from_millis(20)) {
+            let found = matches!(&input, Input::DrainingEvents {
+                session, events, complete: true, ..
+            } if session == "s1" && events.iter().any(|e| {
+                e.kind == "permission_request" && e.msg["permissionId"] == "late"
+            }));
+            h.brain.step(input);
+            if found {
+                return;
+            }
+        }
+        if h.brain
+            .next_timer()
+            .is_some_and(|at| at <= std::time::Instant::now())
+        {
+            h.brain.on_timer();
+        }
+    }
+}
+
 #[test]
 fn a_moved_only_report_recovers_an_open_ask_without_a_foreground_orphan() {
     let (mut h, input) = move_before_registration(false, &["t0"]);
@@ -1634,10 +1703,7 @@ fn a_moved_only_report_recovers_an_open_ask_without_a_foreground_orphan() {
     ]);
     for _ in 0..2 {
         h.connect();
-        let end = std::time::Instant::now() + Duration::from_millis(250);
-        while std::time::Instant::now() < end {
-            tick(&mut h);
-        }
+        await_report_page(&mut h);
     }
     assert_eq!(
         h.agents.inner.lock().unwrap().responses,
@@ -1670,10 +1736,7 @@ fn a_moved_only_report_recovers_an_open_ask_before_the_background_bracket() {
     ]);
     for _ in 0..2 {
         h.connect();
-        let end = std::time::Instant::now() + Duration::from_millis(250);
-        while std::time::Instant::now() < end {
-            tick(&mut h);
-        }
+        await_report_page(&mut h);
     }
     assert_eq!(
         h.agents.inner.lock().unwrap().responses,
@@ -1698,10 +1761,9 @@ fn a_moved_only_report_reconciles_a_pending_summary_alone() {
     h.settle_posts();
     assert!(h.brain.state().orphans.is_empty());
     assert!(h.brain.state().moved_reports.contains_key("s1"));
-    let end = std::time::Instant::now() + Duration::from_millis(250);
-    while std::time::Instant::now() < end {
-        tick(&mut h);
-    }
+    // settle_posts waited for the registration read. Only the
+    // pending summary below can start the next read.
+    assert!(h.brain.is_idle());
     moved_process(&h, "t0", "exited");
     let bracket = |state: &str| serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":state,"id":"wait","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"t0"},"quiet":false,"reason":"result"}});
     h.agents.append_events("s1", vec![bracket("started"),
@@ -1715,10 +1777,7 @@ fn a_moved_only_report_reconciles_a_pending_summary_alone() {
         h.brain.step(Input::from(
             optchat_chief::acpmux::AgentEvent::SessionChanged(summary.clone()),
         ));
-        let end = std::time::Instant::now() + Duration::from_millis(250);
-        while std::time::Instant::now() < end {
-            tick(&mut h);
-        }
+        await_report_page(&mut h);
     }
     assert_eq!(
         h.agents.inner.lock().unwrap().responses,

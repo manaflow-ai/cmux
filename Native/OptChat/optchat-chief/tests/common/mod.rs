@@ -622,6 +622,7 @@ pub struct Agents {
     pub lose_always: bool,
     /// `events` fails with this error while set.
     pub events_error: Option<String>,
+    pub failed_event_reads: usize,
     pub history_reads: Vec<(String, u64)>,
     /// Sessions whose turn was cancelled, in order.
     pub cancels: Vec<String>,
@@ -1130,9 +1131,10 @@ impl AgentPort for FakeAgents {
         if let Some(events) = successor {
             self.append_events(session, events);
         }
-        let inner = self.inner.lock().unwrap();
-        if let Some(e) = &inner.events_error {
-            return Err(e.clone());
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(e) = inner.events_error.clone() {
+            inner.failed_event_reads += 1;
+            return Err(e);
         }
         if let (Some(made), Some(here)) = (inner.session_daemons.get(session), &inner.daemon)
             && made != here
