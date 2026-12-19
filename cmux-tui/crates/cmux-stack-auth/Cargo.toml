@@ -8,7 +8,7 @@ publish.workspace = true
 description = "The Stack Auth REST calls the app's CmuxAuthRuntime makes (token refresh, sign-in exchanges, user and teams, session revoke) and the cmux account calls beside them, with their rate-limit and timeout rules. No Keychain, no UI."
 
 [dependencies]
-cmux-egress.workspace = true
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["http"] }
 base64.workspace = true
 getrandom.workspace = true
 httpdate = "1"
@@ -22,7 +22,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 # Seeded-secret tests: gated clients send to a local capture server.
-cmux-egress = { workspace = true, features = ["capture"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "test-util"] }
 
 [lints]
