@@ -197,8 +197,10 @@ public final class MetalTranscriptNSView: NSView {
     override public func accessibilityChildren() -> [Any]? {
         if accessibilityCache.isEmpty {
             accessibilityCache = surface.accessibilityItems(width: bounds.width).map { item in
-                let element = NSAccessibilityElement.accessibilityElement(
-                    withRole: .staticText, frame: .zero, label: item.label, parent: self) as! NSAccessibilityElement
+                let element = NSAccessibilityElement()
+                element.setAccessibilityRole(.staticText)
+                element.setAccessibilityLabel(item.label)
+                element.setAccessibilityParent(self)
                 element.setAccessibilityValue(item.label)
                 // Parent space is the view's (flipped) coordinates turned upright.
                 element.setAccessibilityFrameInParentSpace(
