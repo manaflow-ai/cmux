@@ -1329,8 +1329,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 print!("{line}");
                 return Ran::Done(if helper::doctor_failed(method, &value) { 1 } else { 0 });
             }
-            let code = super::wire::print_local_success(&value, global.output);
-            let code = if helper::doctor_failed(method, &value) && code == 0 { 1 } else { code };
+            let code = helper::doctor_status(method, &value, global.output);
             // Explain grey areas of a masked capture.
             if global.output == OutputMode::Human
                 && let Some(note) = page::masked_note(&params, &value)

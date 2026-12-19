@@ -12,7 +12,9 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::options::Options;
-use super::{AppCommand, READ_TIMEOUT, UsageError, WAITING_RUN_TIMEOUT, caller_absolute};
+use super::{
+    AppCommand, OutputMode, READ_TIMEOUT, UsageError, WAITING_RUN_TIMEOUT, caller_absolute,
+};
 
 /// The verbs this file parses; any other `helper` word takes the generic `<noun> <verb>` route.
 pub(super) const VERBS: &[&str] = &[
@@ -250,6 +252,10 @@ fn access_line(result: &Value) -> Option<String> {
 
 pub(super) fn doctor_failed(method: &str, result: &Value) -> bool {
     method == "remoteLayer.helpers.doctor" && result.get("ok") == Some(&Value::Bool(false))
+}
+
+pub(super) fn doctor_status(method: &str, result: &Value, output: OutputMode) -> i32 {
+    if doctor_failed(method, result) { 1 } else { super::wire::print_local_success(result, output) }
 }
 
 fn call(method: &'static str, params: Map<String, Value>, timeout: Option<Duration>) -> AppCommand {

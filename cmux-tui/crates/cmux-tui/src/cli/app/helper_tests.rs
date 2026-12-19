@@ -405,6 +405,14 @@ fn doctor_result_controls_failure_status() {
     assert!(super::doctor_failed("remoteLayer.helpers.doctor", &json!({"ok": false})));
     assert!(!super::doctor_failed("remoteLayer.helpers.doctor", &json!({"ok": true})));
     assert!(!super::doctor_failed("remoteLayer.helpers.check", &json!({"ok": false})));
+    assert_eq!(
+        super::doctor_status(
+            "remoteLayer.helpers.doctor",
+            &json!({"ok": false}),
+            super::super::OutputMode::Quiet
+        ),
+        1
+    );
 }
 
 #[test]
