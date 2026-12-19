@@ -64,6 +64,10 @@ export function agentCallSubagent(session: string | undefined, callId: string): 
 
 /// Claude Code's Agent result: the report, then a trailer of its own (the agentId a SendMessage
 /// names, the worktree it used, and a `<usage>` block). The trailer is never the report.
+const USAGE_DURATION_MS = /\bduration_ms:\s*(\d+)/u;
+const USAGE_TOOL_USES = /\btool_uses:\s*(\d+)/u;
+const USAGE_TOTAL_TOKENS = /\btotal_tokens:\s*(\d+)/u;
+
 export function splitReport(output: string): {
   report?: string;
   usage: Pick<AgentCall, "durationMs" | "toolUses" | "tokens">;
@@ -71,13 +75,14 @@ export function splitReport(output: string): {
   const usage: Pick<AgentCall, "durationMs" | "toolUses" | "tokens"> = {};
   const block = /<usage>([\s\S]*?)<\/usage>/u.exec(output);
   if (block) {
-    const field = (name: string) => {
-      const value = new RegExp(`\\b${name}:\\s*(\\d+)`, "u").exec(block[1]!)?.[1];
+    const body = block[1]!;
+    const field = (pattern: RegExp) => {
+      const value = pattern.exec(body)?.[1];
       return value === undefined ? undefined : Number(value);
     };
-    const durationMs = field("duration_ms");
-    const toolUses = field("tool_uses");
-    const tokens = field("total_tokens");
+    const durationMs = field(USAGE_DURATION_MS);
+    const toolUses = field(USAGE_TOOL_USES);
+    const tokens = field(USAGE_TOTAL_TOKENS);
     if (durationMs !== undefined) usage.durationMs = durationMs;
     if (toolUses !== undefined) usage.toolUses = toolUses;
     if (tokens !== undefined) usage.tokens = tokens;

@@ -168,11 +168,13 @@ export function githubConnectCall(tool: Tool): Omit<GitHubConnectNeed, "callId">
   return reason ? { reason } : undefined;
 }
 
+const POLICY_DENIED_NOT_INSTALLED = new RegExp(`\\bpolicy\\.denied ${NOT_INSTALLED}\\b`);
+
 function lineReason(text: string): GitHubConnectReason | undefined {
   const line = refusalLine(text);
   if (!line) return undefined;
   const code = CODE.exec(line)?.[1];
-  return reasonOf(code, new RegExp(`\\bpolicy\\.denied ${NOT_INSTALLED}\\b`).test(line) ? NOT_INSTALLED : undefined);
+  return reasonOf(code, POLICY_DENIED_NOT_INSTALLED.test(line) ? NOT_INSTALLED : undefined);
 }
 
 /// The turn's need: its last failed GitHub call that asks for a connect, over the turn's rows.

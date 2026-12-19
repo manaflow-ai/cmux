@@ -85,10 +85,11 @@ function passesThrough(stage: Stage): boolean {
 /// unreadable.
 const SED_ADDRESS = String.raw`(?:\d+|\$|/(?:[^/\\]|\\.)*/[IM]*)(?:\s*,\s*(?:\d+|\$|/(?:[^/\\]|\\.)*/[IM]*|[+~]\d+))?`;
 const SED_PLAIN = new RegExp(String.raw`^(?:${SED_ADDRESS})?\s*!?\s*(?:[pdqQ=nNPDgGhHxl{}]|[qQ]\s*\d+)?$`);
+const SED_SUBSTITUTE = new RegExp(String.raw`^(?:${SED_ADDRESS})?\s*!?\s*s(.)`);
 function sedCommandPrintsOnly(command: string): boolean {
   const text = command.trim();
   if (SED_PLAIN.test(text)) return true;
-  const sub = new RegExp(String.raw`^(?:${SED_ADDRESS})?\s*!?\s*s(.)`).exec(text);
+  const sub = SED_SUBSTITUTE.exec(text);
   if (!sub) return false;
   const delim = sub[1]!;
   if (delim === "\\" || delim === "\n") return false;
