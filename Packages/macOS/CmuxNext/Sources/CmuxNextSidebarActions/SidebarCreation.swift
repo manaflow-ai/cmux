@@ -17,6 +17,30 @@ extension ActionRegistry {
         return menu
     }
 
+    package func sidebarWorkspaceMenu(_ target: ActionTargetRef, selection: Bool, highlighted: Bool, machine: String?) -> NSMenu {
+        // Several selected rows get Chrome's menu for several tabs (ContextMenuEssentials.selectionMenus).
+        // The one-row menu is the person's arrangement (Settings > Menus); the selection menu is not arranged.
+        let all = selection ? ContextMenuCatalog.shared.selectionEntries(for: .workspaceRow) : contextMenuEntries(for: .workspaceRow)
+        // It acts on the right-clicked workspace only, so several selected rows' menu (whose More is this one's) has none.
+        let entries = highlighted && !selection ? all : ContextMenuCatalog.removing(["notifications.dismissHighlight"], from: all)
+        let menu = makeContextMenu(for: .workspaceRow, target: target, entries: entries, customize: false)
+        if let machine { scopeMenuAction(menu, action: "notifications.dismissHighlight", toMachine: machine) }
+        return menu
+    }
+
+    package func sidebarGroupMenu(_ target: ActionTargetRef, configured: [NSMenuItem]) -> NSMenu {
+        let menu = makeContextMenu(for: .workspaceGroup, target: target)
+        if !configured.isEmpty {
+            var at = menu.items.firstIndex(where: \.isSeparatorItem) ?? menu.items.count
+            menu.insertItem(.separator(), at: at)
+            for item in configured {
+                at += 1
+                menu.insertItem(item, at: at)
+            }
+        }
+        return menu
+    }
+
     /// A machine header's menu: its own (an SSH or Cloud machine's; this
     /// Mac's and a paired server's are the sidebar's), with what every
     /// machine offers (`machineSection`: its icon) after the first group,
@@ -59,9 +83,9 @@ extension ActionRegistry {
 extension ActionInvocation {
     /// An explicit machine wins. A keyboard or menu create follows the selected remote group.
     @MainActor
-    public func sidebarCreationMachine(workspace: String?, sidebar: SidebarModel?) -> String? {
+    public func sidebarCreationMachine(workspace: String?, sidebar: SidebarModel?, pending: (String) -> String? = { _ in nil }) -> String? {
         if let explicit = self["machine"] { return explicit.targetValue?.id ?? explicit.stringValue }
         guard origin == .user, let workspace else { return nil }
-        return sidebar?.hostGroupMachine(containing: CmuxNextSidebar.WorkspaceID(workspace))?.rawValue
+        return sidebar?.hostGroupMachine(containing: CmuxNextSidebar.WorkspaceID(workspace))?.rawValue ?? pending(workspace)
     }
 }

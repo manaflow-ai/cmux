@@ -28,6 +28,7 @@ final class SSHMachineSession {
 
     /// Its route and name; Add Machine may rename it (`SSHHost.named`), never reroute it.
     var host: SSHHost
+    @ObservationIgnored var isMarkingHostGroup = false
     /// The host's id, or the paired server's (`ServerMachineSession`).
     let machineID: String
     let daemon: DaemonService

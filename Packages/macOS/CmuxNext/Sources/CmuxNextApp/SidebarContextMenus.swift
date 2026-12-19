@@ -25,15 +25,9 @@ enum SidebarContextMenus {
             // Dismiss Highlight shows only while the row's workspace draws an attention ring (cx-epgo).
             let owner = (workspaceMachineID ?? model.workspace(first)?.machineID.rawValue).flatMap { services.machines.daemon(machine: $0) }
             let highlighted = owner?.store.workspaces.first { $0.id == first.rawValue }.map(services.notifications.hasHighlight) ?? false
-            // Several selected rows get Chrome's menu for several tabs (ContextMenuEssentials.selectionMenus).
-            // The one-row menu is the person's arrangement (Settings > Menus); the selection menu is not arranged.
             let selection = ids.count > 1
-            let all = selection ? ContextMenuCatalog.shared.selectionEntries(for: .workspaceRow) : registry.contextMenuEntries(for: .workspaceRow)
-            // It acts on the right-clicked workspace only, so several selected rows' menu (whose More is this one's) has none.
-            let entries = highlighted && !selection ? all : ContextMenuCatalog.removing(["notifications.dismissHighlight"], from: all)
             let target = ActionTargetRef(kind: .workspace, id: first.rawValue)
-            let menu = registry.makeContextMenu(for: .workspaceRow, target: target, entries: entries, customize: false)
-            if let owner { registry.scopeMenuAction(menu, action: "notifications.dismissHighlight", toMachine: owner.machineID) }
+            let menu = registry.sidebarWorkspaceMenu(target, selection: selection, highlighted: highlighted, machine: owner?.machineID)
             // The name field renames the clicked row only, so a multi-row selection gets just the swatches.
             // The field starts from the name the row shows (Lawrence 2026-11-27: "name is blank, it should be prefilled"):
             // the list row's title, else (a pinned tile has no list row) the shown name every rename prompt starts from,
@@ -54,19 +48,11 @@ enum SidebarContextMenus {
             return menu
         case .group(let id):
             let target = ActionTargetRef(kind: .workspaceGroup, id: id.rawValue)
-            let menu = registry.makeContextMenu(for: .workspaceGroup, target: target)
             let group = model.group(id)
             // cmux.json `workspaceGroups.byCwd`: the group's own rows, after the menu's first group.
             let configured = WorkspaceGroupConfigLook(config: services.settings?.snapshot.workspaceGroups ?? WorkspaceGroupConfig(), machines: services.machines)
                 .menuItems(for: group, target: target, registry: registry)
-            if !configured.isEmpty {
-                var at = menu.items.firstIndex(where: \.isSeparatorItem) ?? menu.items.count
-                menu.insertItem(.separator(), at: at)
-                for item in configured {
-                    at += 1
-                    menu.insertItem(item, at: at)
-                }
-            }
+            let menu = registry.sidebarGroupMenu(target, configured: configured)
             MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: group?.name ?? "", rename: "workspaceGroup.rename",
                                        current: group?.custom == nil ? group?.color : nil, noColor: group?.tint == GroupTint.none)
             menu.themeRows(in: scope)

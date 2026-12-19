@@ -145,7 +145,14 @@ extension AppActions {
         // `machine` (App machine id; the CLI's `--session`): born on that session's daemon (plans/cmux-next/data-model.md 1.3).
         // A person's New Workspace (menu, palette or keyboard) follows the selected remote
         // group. Keep the requested id separate from the lookup so an offline host refuses.
-        let machine = invocation.sidebarCreationMachine(workspace: sourceWindow?.state.workspaceID, sidebar: sourceWindow?.sidebar.model)
+        let machine = invocation.sidebarCreationMachine(workspace: sourceWindow?.state.workspaceID, sidebar: sourceWindow?.sidebar.model) { id in
+            // Existing SSH rows can arrive before the sidebar has projected the group header.
+            guard let owner = services.machines.daemon(forWorkspace: id), !owner.isLocal,
+                  let host = services.machines.sshSession(owner.machineID) else { return nil }
+            if host.isMarkingHostGroup { return owner.machineID }
+            guard let session = owner.store.registryID, let store = services.sidebarDoc.activeStore else { return nil }
+            return store.hasHostGroup(session: session) ? owner.machineID : nil
+        }
         let daemon = machine.flatMap(services.machines.daemon(machine:))
         let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
         let terminalFirst = spawn.workStyle(terminals: services.settings?.snapshot.newTabTemplate == .terminal) // Settings > General
