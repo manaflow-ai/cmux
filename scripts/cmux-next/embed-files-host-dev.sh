@@ -37,8 +37,164 @@ pin="$SCRIPT_DIR/files-host-dev.pin.json"
 [[ -f "$pin" ]] || skip "no pin file $pin"
 zip="$("$SCRIPT_DIR/ensure-signed-pinned-asset.sh" "$pin" --optional)"
 [[ -n "$zip" ]] || skip "the pinned cmux Files (dev) is unavailable"
-want="$(shasum -a 256 "$zip" | awk '{print $1}')"
-if [[ -f "$stamp" && "$(cat "$stamp")" == "$want" ]] && codesign --verify --strict "$dest" 2>/dev/null; then
+# Read the zip sha256 from its verified cache stamp (0 shasum on warm builds,
+# falling back to hashing the zip when no stamp exists) and compute an output
+# signature over the embedded bundle so unchanged warm builds skip codesign --verify.
+embed_dest_sig() {
+  /usr/bin/python3 -I - "$dest" <<'PY'
+import hashlib, os, stat, sys
+dest = sys.argv[1]
+try:
+    dst_st = os.lstat(dest)
+except OSError:
+    sys.exit(0)
+if not stat.S_ISDIR(dst_st.st_mode):
+    sys.exit(0)
+required = {
+    os.path.join("Contents", "Info.plist"),
+    os.path.join("Contents", "_CodeSignature", "CodeResources"),
+}
+macos_prefix = os.path.join("Contents", "MacOS") + os.sep
+entries = []
+seen = set()
+macos_count = 0
+for dirpath, dirnames, filenames in os.walk(dest, followlinks=False):
+    dirnames.sort()
+    for dn in dirnames:
+        dp = os.path.join(dirpath, dn)
+        try:
+            st = os.lstat(dp)
+        except OSError:
+            sys.exit(0)
+        if not stat.S_ISDIR(st.st_mode):
+            sys.exit(0)
+        entries.append(("D", os.path.relpath(dp, dest), 0, 0))
+    filenames.sort()
+    for fn in filenames:
+        fp = os.path.join(dirpath, fn)
+        try:
+            st = os.lstat(fp)
+        except OSError:
+            sys.exit(0)
+        if not stat.S_ISREG(st.st_mode):
+            sys.exit(0)
+        rel = os.path.relpath(fp, dest)
+        seen.add(rel)
+        if rel.startswith(macos_prefix):
+            macos_count += 1
+        entries.append(("F", rel, st.st_size, st.st_mtime_ns))
+if not required.issubset(seen) or macos_count == 0:
+    sys.exit(0)
+h = hashlib.sha256()
+for kind, rel, size, mtime_ns in sorted(entries):
+    h.update(f"{kind}\0{rel}\0{size}\0{mtime_ns}\n".encode("utf-8"))
+print(h.hexdigest())
+PY
+}
+
+probe_out="$(
+  /usr/bin/python3 -I - "$zip" "$dest" "$stamp" <<'PY'
+import hashlib, os, re, stat, sys
+zip_path, dest, stamp_path = sys.argv[1], sys.argv[2], sys.argv[3]
+want = ""
+try:
+    zst = os.lstat(zip_path)
+    if stat.S_ISREG(zst.st_mode):
+        with open(zip_path + ".verified", encoding="utf-8") as vfh:
+            parts = vfh.read().strip().split()
+            if (
+                len(parts) == 3
+                and re.fullmatch(r"[0-9a-f]{64}", parts[0])
+                and parts[1] == str(zst.st_size)
+                and parts[2] == str(zst.st_mtime_ns)
+            ):
+                want = parts[0]
+except OSError:
+    pass
+if not want:
+    h = hashlib.sha256()
+    with open(zip_path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    want = h.hexdigest()
+
+def calc_dest_sig():
+    try:
+        dst_st = os.lstat(dest)
+    except OSError:
+        return ""
+    if not stat.S_ISDIR(dst_st.st_mode):
+        return ""
+    required = {
+        os.path.join("Contents", "Info.plist"),
+        os.path.join("Contents", "_CodeSignature", "CodeResources"),
+    }
+    macos_prefix = os.path.join("Contents", "MacOS") + os.sep
+    entries = []
+    seen = set()
+    macos_count = 0
+    for dirpath, dirnames, filenames in os.walk(dest, followlinks=False):
+        dirnames.sort()
+        for dn in dirnames:
+            dp = os.path.join(dirpath, dn)
+            try:
+                st = os.lstat(dp)
+            except OSError:
+                return ""
+            if not stat.S_ISDIR(st.st_mode):
+                return ""
+            entries.append(("D", os.path.relpath(dp, dest), 0, 0))
+        filenames.sort()
+        for fn in filenames:
+            fp = os.path.join(dirpath, fn)
+            try:
+                st = os.lstat(fp)
+            except OSError:
+                return ""
+            if not stat.S_ISREG(st.st_mode):
+                return ""
+            rel = os.path.relpath(fp, dest)
+            seen.add(rel)
+            if rel.startswith(macos_prefix):
+                macos_count += 1
+            entries.append(("F", rel, st.st_size, st.st_mtime_ns))
+    if not required.issubset(seen) or macos_count == 0:
+        return ""
+    dh = hashlib.sha256()
+    for kind, rel, size, mtime_ns in sorted(entries):
+        dh.update(f"{kind}\0{rel}\0{size}\0{mtime_ns}\n".encode("utf-8"))
+    return dh.hexdigest()
+
+dest_sig = calc_dest_sig()
+state = "miss"
+try:
+    with open(stamp_path, encoding="utf-8") as sfh:
+        cur = sfh.read().strip()
+    if dest_sig and cur == f"{want} {dest_sig}":
+        state = "hit"
+    elif cur == want:
+        state = "legacy"
+except OSError:
+    pass
+print(want)
+print(state)
+print(dest_sig)
+PY
+)"
+{
+  IFS= read -r want || true
+  IFS= read -r warm_state || true
+  IFS= read -r warm_sig || true
+} < <(printf '%s\n' "$probe_out")
+if [[ "$warm_state" == "hit" ]]; then
+  echo "note: cmux Files (dev) already embedded ($want)"
+  exit 0
+elif [[ "$warm_state" == "legacy" ]] && codesign --verify --strict "$dest" 2>/dev/null; then
+  if [[ -n "$warm_sig" ]]; then
+    mkdir -p "$(dirname "$stamp")"
+    printf '%s %s\n' "$want" "$warm_sig" > "$stamp.tmp.$$"
+    mv -f "$stamp.tmp.$$" "$stamp"
+  fi
   echo "note: cmux Files (dev) already embedded ($want)"
   exit 0
 fi
@@ -57,5 +213,11 @@ else
     { rm -rf "$dest"; echo "error: the embedded cmux Files (dev)'s signature does not verify" >&2; exit 1; }
 fi
 mkdir -p "$(dirname "$stamp")"
-echo "$want" > "$stamp"
+new_sig="$(embed_dest_sig)"
+if [[ -n "$new_sig" ]]; then
+  printf '%s %s\n' "$want" "$new_sig" > "$stamp.tmp.$$"
+else
+  printf '%s\n' "$want" > "$stamp.tmp.$$"
+fi
+mv -f "$stamp.tmp.$$" "$stamp"
 echo "note: embedded cmux Files (dev) sha256 $want"
