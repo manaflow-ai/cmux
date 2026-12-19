@@ -39,21 +39,22 @@ def step(job: dict, name: str) -> dict:
 
 
 def test_mac_uploads_only_feed_files_after_the_feed() -> None:
-    up = step(jobs()["nightly-next-one"], "Upload nightly variant artifacts")
+    # RFD 0217: the signer only signs; nightly-next-one-publish uploads after the feed.
+    up = step(jobs()["nightly-next-one-publish"], "Upload nightly variant artifacts")
     w = up["with"]
     assert "feed_written == 'true' && 'cmux-nightly-feed-files-arm64' || 'cmux-nightly-variant-arm64'" in w["name"]
     assert "feed_written == 'true' && '!final-dmg/*.dmg' || ''" in w["path"]
     assert "NEWER_PUSH_WAITING" not in up["if"]
-    retry = step(jobs()["nightly-next-one"], "Upload nightly variant artifacts (retry)")
+    retry = step(jobs()["nightly-next-one-publish"], "Upload nightly variant artifacts (retry)")
     assert retry["with"] == w
 
 
 def test_linux_job_rebuilds_the_variant_from_r2() -> None:
     j = jobs()
     job = j["nightly-next-variant-from-r2"]
-    assert job["needs"] == ["decide", "nightly-next-one"]
-    assert "needs.nightly-next-one.outputs.feed_written == 'true'" in job["if"]
-    assert "needs.nightly-next-one.outputs.left != 'true'" in job["if"]
+    assert job["needs"] == ["decide", "nightly-next-one", "nightly-next-one-publish"]
+    assert "needs.nightly-next-one-publish.outputs.feed_written == 'true'" in job["if"]
+    assert "needs.nightly-next-one-publish.outputs.left != 'true'" in job["if"]
     assert "macos" not in str(job["runs-on"]) and "self-hosted" not in str(job["runs-on"])
     names = [s.get("with", {}).get("name") for s in job["steps"] if "artifact" in s.get("uses", "")]
     assert names == ["cmux-nightly-feed-files-arm64", "cmux-nightly-tested-arm64", "cmux-nightly-variant-arm64", "cmux-nightly-variant-arm64"]  # first try, retry
@@ -82,7 +83,7 @@ def test_github_publisher_checks_the_tested_digest_on_both_download_paths() -> N
         return
     assert "published-build" in job["needs"]
     assert "nightly-next-variant-from-r2" not in job["needs"]
-    assert "needs.nightly-next-one.outputs.feed_written == 'true'" in job["env"]["R2_DMG"]
+    assert "needs.nightly-next-one-publish.outputs.feed_written == 'true'" in job["env"]["R2_DMG"]
     assert "needs.published-build.outputs.publish_source == 'own'" in job["env"]["R2_DMG"]
     assert step(job, "Download the immutable DMG from R2")["if"] == "env.R2_DMG == 'true'"
     assert step(job, "Download nightly variant artifacts")["if"] == "env.R2_DMG != 'true'"

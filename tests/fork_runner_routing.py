@@ -135,8 +135,14 @@ RELEASE_JOBS_FORK_GATED = {
     "generate-nightly-deltas": "signs Sparkle deltas on the nightly build route; starts with the owner fork branch",
     "republish-nightly-deltas": "re-uploads deltas from the nightly build route; starts with the owner fork branch",
     "publish-release-notes": "publishes release notes; runs on GitHub-hosted ubuntu-24.04 behind the owner fork branch",
-    "nightly-next-one": "builds, signs, notarizes and publishes nightly-next on the signing Mac; starts with the owner fork branch",
+    "nightly-next-one": "builds, signs and notarizes nightly-next on the signing Mac; starts with the owner fork branch",
+    "nightly-next-one-publish": "publishes the build nightly-next-one signed (RFD 0217) from the need-secret pool; its "
+    "runs-on starts with the owner fork branch (ubuntu-24.04 on forks)",
     "sign-live-code-variant": "signs, notarizes and publishes the live code variant on the signing Mac; starts with the owner fork branch",
+    "upload-live-code-modules": "uploads the live code module outputs to R2 with the feed keys (#82119); runs on "
+    "cmux-need-secret-nightly behind the owner fork branch (ubuntu-24.04 off manaflow-ai)",
+    "publish-live-code-variant": "publishes the notarized live code variant to R2 with the feed keys (#82119); runs on "
+    "cmux-need-secret-nightly behind the owner fork branch (ubuntu-24.04 off manaflow-ai)",
     "restore-historical-notes": "restores nightly-next release notes under the publish lease; runs only on manaflow-ai/cmux (an owner-only job), on the nightly JIT runner",
     "nightly-next-pkg": "builds, signs, notarizes and uploads the pre-warming .pkg on the signing Mac; starts with the owner fork branch",
     "nightly-next-variant-from-r2": "reads the tested DMG back from R2 and uploads the variant artifact; ubuntu-24.04 behind the owner fork branch",

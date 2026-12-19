@@ -163,7 +163,7 @@ class OverlayBins(unittest.TestCase):
 class SupersededVariant(unittest.TestCase):
     def test_only_a_newer_feed_retires_the_push_variant(self) -> None:
         jobs = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())["jobs"]
-        job = jobs["nightly-next-one"]
+        job = jobs["nightly-next-one-publish"]
         upload = next(s for s in job["steps"] if s.get("id") == "one-up-variant")
         retry = next(s for s in job["steps"] if s.get("name") == "Upload nightly variant artifacts (retry)")
         for case, changes in {
@@ -198,7 +198,7 @@ class SupersededVariant(unittest.TestCase):
                 self.assertEqual(expr.check_condition(retry["if"], ev), run)
                 if not run:
                     self.assertTrue(expr.render(job["outputs"]["refused"], ev))
-                    ctx["needs"]["nightly-next-one"] = {"result": "success", "outputs": {"refused": "true"}}
+                    ctx["needs"]["nightly-next-one-publish"] = {"result": "success", "outputs": {"refused": "true"}}
                     for reader in ("published-build", "nightly-next-variant-from-r2", "nightly-next-deltas-prebuild"):
                         self.assertFalse(expr.check_condition(jobs[reader]["if"], ev), reader)
 

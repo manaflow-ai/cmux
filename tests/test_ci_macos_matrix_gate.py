@@ -950,10 +950,15 @@ class MatrixJobWiringTest(unittest.TestCase):
         self.assertIn("--daily", step["run"])
         self.assertLess(names.index(HANDOFF), wait)
         self.assertLess(wait, names.index("Refuse stray processes before the Sparkle key"))
+        # RFD 0217 (Leo: "signer only signs, compile anywhere"): nightly-next-one-publish publishes what the signer
+        # hands over after the wait, and stops first when the signer did not succeed (a failed wait fails the signer).
+        self.assertLess(wait, names.index("Select the build to publish"))
+        steps, names = self.steps("nightly-next-one-publish")
+        self.assertEqual(steps[0]["if"], "needs.nightly-next-one.result != 'success'")
+        self.assertIn("exit 1", steps[0]["run"])
         publish = [i for i, n in enumerate(names) if n and (n.startswith("Publish ") or n == "Upload nightly-next appcasts to R2")]
         self.assertTrue(publish)
         for i in publish:
-            self.assertLess(wait, i, names[i])
             condition = str(steps[i].get("if", ""))
             self.assertNotRegex(condition, r"always\(\)|failure\(\)|!cancelled\(\)",
                                 f"{names[i]} must be skipped once the wait failed")

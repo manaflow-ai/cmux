@@ -380,7 +380,7 @@ class WorkflowTests(unittest.TestCase):
     def test_neither_publisher_waits_on_the_shelf(self):
         publish = jobs()["publish-nightly"]
         self.assertNotIn("check-nightly-app-store-shelf", publish["needs"])
-        for name in ("publish-nightly", "nightly-next-one"):
+        for name in ("publish-nightly", "nightly-next-one-publish"):
             env = jobs()[name]["steps"][step_index(jobs()[name], "Final publication gate")]["env"]
             with self.subTest(job=name):
                 self.assertFalse({"SHELF_CHECK", "SHELF_CHECK_SHA", "SHELF_SOURCE", "SHELF_RUN_ID"} & set(env))
