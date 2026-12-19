@@ -9,30 +9,26 @@ public import Foundation
 /// (the relaunch keeps every session), and a quit honors
 /// `updates.installOnQuit`.
 extension UpdaterService {
-    /// The notice card's update status, or nil (``UpdateFlow/card``); a
-    /// found update the person closed or snoozed (``updateSnooze``) stays
-    /// hidden; a check they ask for clears that first (``checkForUpdates()``).
+    /// A deferred one-click download can restart without another prompt. Show its notice before that click.
+    private var asksOnCard: Bool {
+        guard preferences.notify != .silent, preferences.oneClickInstall, case .available(let version) = flow.phase else { return foundUpdateAsksOnCard }
+        return foundUpdateAsksOnCard || identity.isMajorUpgrade(to: version)
+    }
+
+    /// Notify Only and user-initiated checks show the card. A check clears a snooze.
     public var card: UpdateCard? {
-        // A found update nobody asked about is this card under Notify Only (``foundUpdateAsksOnCard``,
-        // cmux#66319), else the footer's quiet button (``availableButton``); a check they asked for shows here.
         if let newestCard { return newestCard }
         if let cancelledDownloadCard { return cancelledDownloadCard }
         if let healthCard { return healthCard }
-        guard !stagedPulledHeld, let card = flow.card(downloadsAutomatically: !foundUpdateAsksOnCard) else { return nil }
+        guard !stagedPulledHeld, let card = flow.card(downloadsAutomatically: !asksOnCard) else { return nil }
         if card == .installing, installCardDismissed { return nil }
         if case .available(let version) = card, updateSnooze.hides(version: version, at: now()) { return nil }
         return card
     }
 
-    /// The sidebar footer's quiet Update Available button: a found update that waits for a click
-    /// (downloads deferred on a metered network; under Notify Only the card asks); a click
-    /// downloads it (``downloadClicked()``), and the staged update then asks before relaunching
-    /// (with `updates.oneClickInstall`, it installs and relaunches instead).
-    /// Nil otherwise, and for a version the
-    /// person closed or snoozed (``updateSnooze``), and while a check the person asked for shows
-    /// it on the notice card (``card``).
+    /// A metered download can wait on the footer button. One-click major upgrades use the card instead.
     public var availableButton: UpdateAvailableButton? {
-        guard !flow.userAsked, !foundUpdateAsksOnCard, case .available(let version) = flow.phase, !updateSnooze.hides(version: version, at: now()) else { return nil }
+        guard !flow.userAsked, !asksOnCard, case .available(let version) = flow.phase, !updateSnooze.hides(version: version, at: now()) else { return nil }
         return UpdateAvailableButton(version: version, restarts: preferences.oneClickInstall)
     }
 

@@ -230,6 +230,10 @@ nonisolated enum UpdaterStrings {
     static var checkFailedDetail: String { text("updater.notice.checkFailedDetail", "Check your connection and try again.") }
     static var noticeDismiss: String { text("updater.notice.dismiss", "Dismiss") }
     // Short notice titles; the version goes in the detail line.
+    static var majorUpgrade: String { text("updater.notice.majorUpgrade", "Major Upgrade") }
+    static var majorUpgradeDetail: String {
+        text("updater.notice.majorUpgradeDetail", "New tabs may open an agent. For a shell, choose Terminals in Settings → General. Shortcuts and themes may change.")
+    }
     static var noticeAvailable: String { text("updater.notice.available", "Update Available") }
     // The newest build replaces a stale or pulled one (UpdateCard.gettingNewest)
     static var gettingNewest: String { text("updater.notice.gettingNewest", "Getting the Newest Build…") }

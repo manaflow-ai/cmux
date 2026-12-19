@@ -1,0 +1,11 @@
+{
+  "caption": "Read what may change for tabs, shortcuts and themes before downloading or restarting.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 3},
+    {"title": "Show a major upgrade offer", "rpc": {"method": "debug.updater", "params": {"action": "available", "asked": true, "version": "3.0.0"}}, "wait": 2.5, "clip": true},
+    {"title": "Show the same upgrade ready to install", "rpc": {"method": "debug.updater", "params": {"action": "stage", "version": "3.0.0", "changes": 0}}, "wait": 2.5, "clip": true},
+    {"title": "Clear the sample", "rpc": {"method": "debug.updater", "params": {"action": "unstage"}}, "wait": 0.3}
+  ],
+  "crop": [0, 0.49, 0.21, 0.51]
+}

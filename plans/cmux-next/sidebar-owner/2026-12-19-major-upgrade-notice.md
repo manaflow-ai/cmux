@@ -1,0 +1,2 @@
+- 2026-12-19 (feat-cmux-next-feedback-update-note) Sidebar-Look: “Explain significant workflow changes in the update notice before a major upgrade.” The Mac update offer and restart card describe possible tab, shortcut and theme changes above the action. The restart card measures the wrapped guidance at the current sidebar width in every layout. Regression coverage in `MajorUpgradeNoticeTests`.
+Follow-up in the same change wraps a localized major-upgrade heading beside Hide and measures the extra title height before the workflow text.
