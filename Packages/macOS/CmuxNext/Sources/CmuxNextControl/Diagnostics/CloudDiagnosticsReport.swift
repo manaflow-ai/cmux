@@ -1,4 +1,5 @@
 public import CmuxNextDaemon
+public import CmuxNextCloud
 public import CmuxNextSettings
 import Foundation
 
@@ -56,6 +57,19 @@ public struct CloudDiagnosticsReport {
     /// team's UUID only when the team list has no name for it.
     public static func accountLabel(_ account: Account) -> String {
         account.email ?? account.teamName ?? account.teamID ?? ""
+    }
+
+    /// Sanitized machine rows for the copied report and the CLI diagnostics result.
+    public static func machineRows(_ machines: [CloudMachine]) -> [JSONValue] {
+        machines.map { machine in
+            .object(["id": .string(machine.id), "title": .string(machine.title),
+                     "status": .string(machine.shownStatus.rawValue), "provider": .string(machine.provider)])
+        }
+    }
+
+    /// The small machine facts set used to choose the human diagnostics summary.
+    public static func machineSummary(_ machines: [CloudMachine]) -> [[String: String]] {
+        machines.map { ["id": $0.id, "title": $0.title, "status": $0.shownStatus.rawValue] }
     }
 
     /// Every field of `identify`, under its wire name.

@@ -51,22 +51,15 @@ extension CloudHandlers {
 
     static func diagnostics(_ context: AppActionContext) async -> Diagnostics {
         let cloud = context.services.cloud
+        let read = await CloudMachineListReply.readRecords(signedIn: cloud.isSignedIn, available: cloud.unavailableReason == nil,
+                                                            appOp: cloud.appOps, errorText: CloudStrings.errorText)
         let account = CloudDiagnosticsReport.Account(
             backend: cloud.configuration.apiBaseURL.absoluteString, backendKind: String(describing: cloud.configuration.backend),
             signedIn: cloud.isSignedIn, email: cloud.auth.user?.primaryEmail, teamID: cloud.auth.teamID,
             teamName: cloud.auth.teams.first { $0.id == cloud.auth.teamID }?.displayName,
-            unavailable: cloud.unavailableReason, lastError: nil)
-        return Diagnostics(summary: diagnosticsSummary(context, account), details: CloudDiagnosticsReport.details(account, machines: []))
-    }
-
-    private static func diagnosticsSummary(_ context: AppActionContext, _ account: CloudDiagnosticsReport.Account) -> String {
-        let cloud = context.services.cloud
-        let facts: [String: Any] = [
-            "unavailable": cloud.unavailableReason as Any, "signedIn": cloud.isSignedIn,
-            "accountLabel": CloudDiagnosticsReport.accountLabel(account),
-            "machines": [[String: Any]](),
-        ]
-        let summary = CloudHandlerRules().ask("cloud_handler_diagnostics", facts.compacted)?["summary"]
-        return CloudHandlerRules.text(CloudHandlerRules.decodeSaid(summary ?? NSNull()))
+            unavailable: cloud.unavailableReason, lastError: read.lastError)
+        let summary = CloudMachineListReply.diagnosticsSummary(unavailable: cloud.unavailableReason, signedIn: cloud.isSignedIn,
+                                                               accountLabel: CloudDiagnosticsReport.accountLabel(account), machines: read.machines)
+        return Diagnostics(summary: summary, details: CloudDiagnosticsReport.details(account, machines: CloudDiagnosticsReport.machineRows(read.machines)))
     }
 }

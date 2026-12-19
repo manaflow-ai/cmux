@@ -3,7 +3,7 @@ public import Foundation
 
 /// Cloud account inventory and MCP servers for Cloud v2 webviews (`cloudMachine.list` and `cloudMachine.mcpServers`).
 ///
-/// - `cloudMachine.list {}` -> `{signedIn, loaded, machines: [], complete, account?, defaultSize?, team?, teams?, plan}`, read-only.
+/// - `cloudMachine.list {}` -> `{signedIn, loaded, machines, complete, account?, defaultSize?, team?, teams?, plan}`, read-only.
 ///   `cloudMachine.list {fresh: true}` (`freshList`) reads the Cloud plan again, past the kept read.
 /// - `cloudMachine.mcpServers {}` -> connected MCP servers for the composer's Cloud options.
 public nonisolated enum AgentPaneCloudMachineRequest: Equatable, Sendable {
@@ -120,6 +120,39 @@ public final class AgentPaneCloudMachines {
     public static let teamsAge: Duration = .seconds(60)
 
     public init() {}
+
+    /// Maps the Cloud lifecycle vocabulary to the smaller vocabulary exposed to the webview.
+    public static func paneMachine(_ machine: CloudMachine) -> Machine {
+        let stage: String
+        switch machine.shownStatus {
+        case .running: stage = "ready"
+        case .paused, .pausing: stage = "paused"
+        case .provisioning: stage = "creating"
+        case .starting: stage = "booting"
+        case .failed, .deleting, .destroyed, .unknown: stage = "failed"
+        }
+        return Machine(id: machine.id, name: machine.title, stage: stage, evictAt: machine.evictAt, size: Machine.Size(machine.size))
+    }
+
+    /// Builds the account inventory from App-supplied Cloud seams while keeping lifecycle mapping in this target.
+    public static func inventory(released: Bool, restore: @escaping @MainActor () async -> Void,
+                                 isSignedIn: @escaping @MainActor () -> Bool, refreshTeam: @escaping @MainActor () -> Void,
+                                 plan: @escaping @MainActor () async -> Plan, account: @escaping @MainActor () -> [String?],
+                                 team: @escaping @MainActor () -> Team?, teams: @escaping @MainActor () -> [Team],
+                                 read: @escaping @MainActor () async throws -> [CloudMachine],
+                                 logError: @escaping @MainActor (any Error) -> Void) async -> Inventory {
+        guard released else { return Inventory(signedIn: false, loaded: false, machines: []) }
+        await restore()
+        guard isSignedIn() else { return Inventory(signedIn: false, loaded: false, machines: []) }
+        refreshTeam()
+        let plan = await plan()
+        let machines: [Machine]
+        let loaded: Bool
+        do { machines = try await read().map(Self.paneMachine); loaded = true }
+        catch { logError(error); machines = []; loaded = false }
+        return Inventory(signedIn: true, loaded: loaded, machines: machines, account: account(), complete: loaded,
+                         team: team(), teams: teams(), plan: plan)
+    }
 
     /// What each page of these machines runs on a team change: its composer reads `cloudMachine.list`
     /// again, so the Cloud row names the new team at once.
