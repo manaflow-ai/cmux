@@ -12,6 +12,13 @@ import Testing
                                                localeIdentifier: "en-US", pairedMacAppVersion: "cmux-tui 0.8.1",
                                                connectionState: "Connected", recentErrorCodes: ["timeout"])
 
+    @Test func usesTheInstalledBuildChannel() {
+        #expect(FeedbackAppMetadata.buildType(for: "dev.cmux.mobile.example") == "ios-dev")
+        #expect(FeedbackAppMetadata.buildType(for: "com.cmux.app") == "ios")
+        #expect(FeedbackAppMetadata.buildType(for: "com.cmux.app.beta") == "ios-beta")
+        #expect(FeedbackAppMetadata.buildType(for: "dev.cmux.app.internal") == "ios-internal")
+    }
+
     @Test func postsTheFeedbackRouteFields() throws {
         let client = FeedbackClient()
         let request = try client.makeRequest(email: "  you@example.com ", message: "\n The app is lovely. \n", metadata: metadata)

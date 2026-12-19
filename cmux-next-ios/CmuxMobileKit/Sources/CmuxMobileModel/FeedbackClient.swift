@@ -98,16 +98,12 @@ public struct FeedbackAppMetadata: Equatable, Sendable {
         let info = bundle.infoDictionary ?? [:]
         let version = info["CFBundleShortVersionString"] as? String ?? ""
         let build = info["CFBundleVersion"] as? String ?? ""
-        let channel = (info["CmuxMobileChannel"] as? String).flatMap { value in
-            let safeValue = Self.safe(value, limit: 20)
-            return safeValue.isEmpty ? nil : safeValue
-        } ?? "ios"
+        let buildType = Self.buildType(for: bundle.bundleIdentifier ?? "")
         #if os(iOS)
         let model = Self.machineModel
         #else
         let model = ""
         #endif
-        let buildType = channel.localizedCaseInsensitiveContains("ios") ? channel : "ios-\(channel)"
         return FeedbackAppMetadata(
             buildType: buildType,
             appVersion: version,
@@ -117,6 +113,16 @@ public struct FeedbackAppMetadata: Equatable, Sendable {
             deviceModel: model,
             localeIdentifier: Locale.preferredLanguages.first ?? Locale.current.identifier
         )
+    }
+
+    static func buildType(for identifier: String) -> String {
+        switch identifier {
+        case "com.cmux.app": "ios"
+        case "dev.cmux.app.internal": "ios-internal"
+        case "com.cmux.app.beta", "dev.cmux.app.beta": "ios-beta"
+        case let id where id.hasPrefix("dev.cmux.mobile"): "ios-dev"
+        default: "ios"
+        }
     }
 
     #if os(iOS)
@@ -129,7 +135,7 @@ public struct FeedbackAppMetadata: Equatable, Sendable {
         guard sysctlbyname("hw.machine", &value, &size, nil, 0) == 0 else {
             return ""
         }
-        return String(cString: value)
+        return String(decoding: value.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
     #endif
 
@@ -138,7 +144,7 @@ public struct FeedbackAppMetadata: Equatable, Sendable {
             .replacingOccurrences(of: "\r\n", with: " ")
             .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
-        String(normalized.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F })
+        return String(normalized.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F })
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .prefix(limit)
             .description
@@ -320,9 +326,7 @@ public struct FeedbackClient: Sendable {
 }
 
 /// Bridges URLSession's byte-count callbacks into the async upload API.
-/// URLSession invokes these methods on its delegate queue, so the state is
-/// protected independently of the caller's actor.
-private final class FeedbackUploadDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class FeedbackUploadDelegate: NSObject, URLSessionTaskDelegate {
     private let progress: @Sendable (Double) -> Void
 
     init(progress: @escaping @Sendable (Double) -> Void) {
