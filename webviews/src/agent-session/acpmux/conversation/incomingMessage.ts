@@ -118,7 +118,7 @@ export function senderProgram(provenance: Record<string, unknown> | undefined): 
 export type IncomingContext = { isThisChat?: (name: string) => boolean; isChat?: (name: string) => boolean };
 
 /// Who wrote a user line in a Claude Code turn, by its `origin.kind` (acpmux adopt_replay.rs `LineOrigin`, `_meta.lineOrigin`): a task notification or another session's message. Either is the turn's work like a tool call, never the person's prompt (Leo, 2026-11-24: "we can indeed treat them as tool calls, even though they're bursted at the end/start of turns").
-export type LineOrigin = "task-notification" | "peer";
+export type LineOrigin = "task-notification" | "peer" | "subagent";
 
 /// The origin acpmux marked a replayed or watched Claude Code line with, when it is the harness's.
 export function lineOriginOf(msg: { _meta?: { lineOrigin?: unknown } } | undefined): LineOrigin | undefined {

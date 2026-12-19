@@ -132,6 +132,16 @@ def popover_assignment_code(index, code, lines):
         break
     return code + ";"
 
+_BYTE_NEEDLES = (
+    b"duration", b"Duration", b"response:", b"damping", b"stiffness", b"bounce:",
+    b".spring(", b".easeIn(", b".easeOut(", b".easeInOut(", b".linear(", b".smooth(", b".snappy(", b".bouncy(",
+    b"Animation", b"CATransition", b"CAMediaTimingFunction",
+    b".animator()", b"Motion.", b".animation(", b"TimelineView(.animation",
+    b".transition(", b".contentTransition(", b".symbolEffect(", b".matchedGeometryEffect(",
+    b"phaseAnimator", b"keyframeAnimator", b"animationBehavior", b".animates", b"entrance",
+)
+_STR_NEEDLES = tuple(n.decode("ascii") for n in _BYTE_NEEDLES)
+
 failures = []
 for directory, _, files in os.walk(sources):
     for name in files:
@@ -140,14 +150,19 @@ for directory, _, files in os.walk(sources):
         path = os.path.join(directory, name)
         if path.startswith(exempt):
             continue
-        with open(path, encoding="utf-8") as handle:
-            raw_text = handle.read()
+        with open(path, "rb") as handle:
+            raw_b = handle.read()
+        if not any(n in raw_b for n in _BYTE_NEEDLES):
+            continue
+        raw_text = raw_b.decode("utf-8")
+        if "\r" in raw_text:
+            raw_text = raw_text.replace("\r\n", "\n").replace("\r", "\n")
         if not PREFILTER.search(raw_text):
             continue
         lines = raw_text.splitlines()
         rel = os.path.relpath(path, root)
         for index, line in enumerate(lines):
-            if not PREFILTER.search(line):
+            if not any(n in line for n in _STR_NEEDLES) or not PREFILTER.search(line):
                 continue
             stripped = line.strip()
             if stripped.startswith("//") or stripped.startswith("///") or stripped.startswith("*"):

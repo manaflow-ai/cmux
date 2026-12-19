@@ -1,5 +1,6 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { describe, expect, setDefaultTimeout } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GUEST_CMUX_SHIM } from "../services/vms/guestCli";
@@ -42,26 +43,30 @@ esac
 
 async function runSandbox(args: string[], options: { readonly env?: Record<string, string>; readonly config?: { readonly mode: number } | null; readonly standalone?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "cmux-guest-sandbox-"));
-  writeFileSync(join(dir, "cmux"), options.standalone === true ? GUEST_SANDBOX_STANDALONE : GUEST_CMUX_SHIM);
-  writeFileSync(join(dir, "curl"), FAKE_CURL);
-  chmodSync(join(dir, "curl"), 0o755);
-  writeFileSync(join(dir, "cmux-tui"), "#!/bin/sh\nexit 0\n");
-  chmodSync(join(dir, "cmux-tui"), 0o755);
-  if (options.config !== null) {
-    mkdirSync(join(dir, ".config", "cmux"), { recursive: true });
-    const file = join(dir, ".config", "cmux", "agent.json");
-    writeFileSync(file, JSON.stringify({ key: KEY, apiUrl: "https://vm.test", keyId: "vmk_x", expiresAt: "2026-10-22T05:00:00Z", maxVms: 5, maxUsdPerHour: 2, labels: {} }));
-    chmodSync(file, options.config?.mode ?? 0o600);
-  }
-  const result = await runChild("sh", [join(dir, "cmux"), ...(options.standalone === true ? [] : ["sandbox"]), ...args], {
-    timeout: 30_000,
-    env: { NODE_ENV: "test", HOME: dir, CMUX_TUI_BIN: join(dir, "cmux-tui"), PATH: `${dir}:${process.env.PATH ?? "/usr/bin:/bin"}`, ...options.env },
-  });
-  let calls = "";
   try {
-    calls = readFileSync(join(dir, "curl-calls"), "utf8");
-  } catch {}
-  return { ...result, calls };
+    writeFileSync(join(dir, "cmux"), options.standalone === true ? GUEST_SANDBOX_STANDALONE : GUEST_CMUX_SHIM);
+    writeFileSync(join(dir, "curl"), FAKE_CURL);
+    chmodSync(join(dir, "curl"), 0o755);
+    writeFileSync(join(dir, "cmux-tui"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(dir, "cmux-tui"), 0o755);
+    if (options.config !== null) {
+      mkdirSync(join(dir, ".config", "cmux"), { recursive: true });
+      const file = join(dir, ".config", "cmux", "agent.json");
+      writeFileSync(file, JSON.stringify({ key: KEY, apiUrl: "https://vm.test", keyId: "vmk_x", expiresAt: "2026-10-22T05:00:00Z", maxVms: 5, maxUsdPerHour: 2, labels: {} }));
+      chmodSync(file, options.config?.mode ?? 0o600);
+    }
+    const result = await runChild("sh", [join(dir, "cmux"), ...(options.standalone === true ? [] : ["sandbox"]), ...args], {
+      timeout: 30_000,
+      env: { NODE_ENV: "test", HOME: dir, CMUX_TUI_BIN: join(dir, "cmux-tui"), PATH: `${dir}:${process.env.PATH ?? "/usr/bin:/bin"}`, ...options.env },
+    });
+    let calls = "";
+    try {
+      calls = readFileSync(join(dir, "curl-calls"), "utf8");
+    } catch {}
+    return { ...result, calls };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 describe("cmux sandbox", () => {

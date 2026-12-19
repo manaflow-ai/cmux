@@ -112,7 +112,12 @@ import UIKit
         return motion
     }
 
-    @Test func rowsMoveAsOneWithTheirIconsAndNeverOvershoot() throws {
+    /// On iOS 27, where it reads the layers: iOS 26 draws an option's tile into its row's layer, not as
+    /// a layer of its own, so the options cannot be told from the choices there (one found of six). The
+    /// iOS 26.5 recordings of `WorkspaceComposeOpenRecentUITests` show its motion.
+    @Test(.enabled(if: ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27,
+                   "reads iOS 27's drawn layers: iOS 26 flattens an option's tile into its row"))
+    func rowsMoveAsOneWithTheirIconsAndNeverOvershoot() throws {
         let store = AppStore.mock()
         let creator = WorkspaceCreator(store: store, backend: MockWorkspaceCreationBackend(latency: .zero))
         let mac = MacDevice(id: "studio", name: "Studio", isOnline: true)

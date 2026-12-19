@@ -330,6 +330,8 @@ cmux-tui/crates/cmux-rd-link/Cargo.toml
 cmux-tui/crates/cmux-rd-link/src/**
 cmux-tui/crates/cmux-rd-proto/Cargo.toml
 cmux-tui/crates/cmux-rd-proto/src/**
+cmux-tui/crates/cmux-redact/Cargo.toml
+cmux-tui/crates/cmux-redact/src/**
 cmux-tui/crates/cmux-relay-snapshot/Cargo.toml
 cmux-tui/crates/cmux-relay-snapshot/src/**
 cmux-tui/crates/cmux-relay/Cargo.toml
@@ -464,6 +466,8 @@ cmux-tui/crates/cmux-view-rows/Cargo.toml
 cmux-tui/crates/cmux-view-rows/src/**
 cmux-tui/crates/cmux-vnc/Cargo.toml
 cmux-tui/crates/cmux-vnc/src/**
+cmux-tui/crates/cmux-wallpaper-manifest/Cargo.toml
+cmux-tui/crates/cmux-wallpaper-manifest/src/**
 cmux-tui/crates/cmux-wallpaper-signature/Cargo.toml
 cmux-tui/crates/cmux-wallpaper-signature/src/**
 cmux-tui/crates/cmux-wallpaper/<absolute path>
@@ -639,6 +643,7 @@ skills/cmux-customization/templates/my-prs/cmux-app.json
 skills/cmux-customization/templates/my-prs/main.js
 skills/cmux-extension-author/**
 skills/cmux-live/SKILL.md
+skills/cmux-native-pane/SKILL.md
 skills/cmux-ui-preview/SKILL.md
 skills/cmux/SKILL.md
 tests/fixtures/classic-to-next/session-groups.json

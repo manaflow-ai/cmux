@@ -9,7 +9,8 @@ package import Foundation
 /// names and the row count only, never a value (``PasswordCSVHeader`` refuses
 /// a first row that looks like a sign-in).
 @MainActor
-package enum PasswordCSVColumnSheet {
+package struct PasswordCSVColumnSheet {
+    package init() {}
     private static let url = "url", username = "username", password = "password", none = "none"
 
     /// The person's match, or nil when they cancelled.

@@ -62,6 +62,7 @@ pub fn with_value(root: &Value, value: Value, path: &[String]) -> Value {
 }
 
 /// Whether `value` is an object with no members.
+#[cfg(feature = "full")]
 pub(crate) fn is_empty_object(value: Option<&Value>) -> bool {
     matches!(value, Some(Value::Object(members)) if members.is_empty())
 }
