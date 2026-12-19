@@ -747,7 +747,7 @@ def scan(root: str) -> list[str]:
                 raw_cache[path] = raw
             if rel in TEAMMATE_SURFACES:
                 continue
-            has_glass_word = "Glass." in raw or "SurfaceView(" in raw or "GlassPanelView(" in raw
+            has_glass_word = "Glass." in raw or "SurfaceView(" in raw or "GlassPanelView(" in raw or "makeMenuPanel(" in raw
             has_window_class = "class" in raw and ("NSPanel" in raw or "NSWindow" in raw)
             has_hover_body = rel not in HOVER_HOSTS and ("HoverCardBody(" in raw or "HoverCardTextReporting" in raw)
             has_floating_name = bool(FLOATING_FILE.search(name))
