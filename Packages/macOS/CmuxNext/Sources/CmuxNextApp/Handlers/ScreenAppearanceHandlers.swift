@@ -22,23 +22,8 @@ enum ScreenAppearanceHandlers {
             guard let ref = ctx.screen(invocation) else { return .done }
             return ScreenCommands.rename(ref.screen, to: "", daemon: ref.daemon)
         })
-        registry.bindEffect("screen.setColor", effect: { invocation in
-            guard let ref = metadataTarget(invocation, ctx) else { return .done }
-            guard let raw = invocation["color"]?.stringValue, GroupColor(rawValue: raw) != nil else {
-                return .refused(RefusalStrings.colorArgumentRequired)
-            }
-            return ScreenCommands.setColor(ref.screen, raw, daemon: ref.daemon)
-        })
-        for color in GroupColor.allCases {
-            registry.bindEffect(ActionID(rawValue: "screen.color.\(color.rawValue)"), effect: { invocation in
-                guard let ref = metadataTarget(invocation, ctx) else { return .done }
-                return ScreenCommands.setColor(ref.screen, color.rawValue, daemon: ref.daemon)
-            })
-        }
-        registry.bindEffect("screen.clearColor", effect: { invocation in
-            guard let ref = metadataTarget(invocation, ctx) else { return .done }
-            return ScreenCommands.setColor(ref.screen, nil, daemon: ref.daemon)
-        })
+        registry.bindColorFamily("screen", colors: GroupColor.allCases.map(\.rawValue), invalid: { RefusalStrings.colorArgumentRequired },
+                                 target: { metadataTarget($0, ctx) }) { ref, color, _ in ScreenCommands.setColor(ref.screen, color, daemon: ref.daemon) }
         registry.bind("screen.setIcon", invoke: { invocation in
             guard let ref = metadataTarget(invocation, ctx) else { return }
             let history = IconHistory.screen(ctx), screen = ref.screen

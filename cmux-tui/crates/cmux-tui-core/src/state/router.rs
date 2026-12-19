@@ -340,16 +340,14 @@ pub(crate) fn dispatch(
             patch_result(mux, commit)
         }
         Op::TabUpdate => {
-            require_any(
-                fields,
-                &["zoom", "back", "forward", "owner", "icon", "marked_unread", "attention"],
-            )?;
+            require_any(fields, TabStateUpdate::FIELDS)?;
             let update = TabStateUpdate {
                 zoom: fields.get("zoom").map(Value::as_f64),
                 back: fields.contains_key("back").then(|| strings(fields, "back")),
                 forward: fields.contains_key("forward").then(|| strings(fields, "forward")),
                 owner: string(fields, "owner"),
                 icon: nullable_string(fields, "icon"),
+                color: nullable_reason(fields, "color")?,
                 emulation: None,
                 marked_unread: optional_bool(fields, "marked_unread")?,
                 attention: nullable_reason(fields, "attention")?,

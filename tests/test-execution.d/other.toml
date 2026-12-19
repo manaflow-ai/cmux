@@ -636,6 +636,10 @@ path = "tests/test_github_token_pace.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_glass_tint_one_source.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_group_kill_without_leader.py"
 lane = "manual"
 reason = "Over 5 s, too slow for a per-PR consistency check. Fix it, then add it to ci-guards.yml Validate the consistency checks a diff selects step and give it lane linux-guard. Run it: python3 tests/test_group_kill_without_leader.py"

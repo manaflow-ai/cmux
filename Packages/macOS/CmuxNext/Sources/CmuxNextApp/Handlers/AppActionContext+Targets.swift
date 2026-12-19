@@ -169,11 +169,11 @@ extension AppActionContext {
         invocation.actsOnTabSelection || explicitTarget(invocation, kinds: [.tab]) == nil ? pane.stripModel.actingTabs(for: id) : [id]
     }
 
-    /// The daemon tabs Move Tab to New Workspace or Window takes for `tab`: on one of several
-    /// selected tabs, every selected tab that may move, in strip order (`tab` among them); else `tab`.
-    func movingTabs(_ invocation: ActionInvocation, _ tab: TabModel) -> [TabModel] {
+    /// The daemon tabs a tab action on `tab` acts on (``actingTabs(_:_:_:)``), as models; `movable` (Move Tab to New
+    /// Workspace or Window) keeps the ones that may move, `tab` among them.
+    func actingTabModels(_ invocation: ActionInvocation, _ tab: TabModel, movable: Bool = false) -> [TabModel] {
         guard let pane = services.locateTab(model: tab).flatMap({ services.paneController(for: $0.1) }) else { return [tab] }
-        return actingTabs(invocation, pane, StripTabID(tab.id)).compactMap { pane.tab($0) }.filter { $0.id == tab.id || TabPromotion.refusal(tab: $0, services: services) == nil }
+        return actingTabs(invocation, pane, StripTabID(tab.id)).compactMap { pane.tab($0) }.filter { !movable || $0.id == tab.id || TabPromotion.refusal(tab: $0, services: services) == nil }
     }
 
     /// The tab `id` names, on the invocation's machine when it names one (forks keep tab ids, cmuxterm-hq#5338); callers refuse.
