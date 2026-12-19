@@ -160,7 +160,7 @@ build_attempt=0
 extra_settings=()
 while IFS= read -r setting; do
   [[ -n "$setting" ]] || continue
-  if [[ ! "$setting" =~ ^[A-Z][A-Z0-9_]*=[^[:space:]]*$ ]]; then
+  if [[ ! "$setting" =~ ^[A-Z][A-Z0-9_]*=[^[:cntrl:]]*$ ]]; then
     echo "check-release-compile: CMUX_NEXT_RELEASE_XCODE_SETTINGS line is not KEY=VALUE: '$setting'" >&2
     exit 2
   fi
