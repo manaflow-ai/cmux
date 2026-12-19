@@ -846,13 +846,8 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
         .session_id
         .clone()
         .unwrap();
-    assert!(
-        restored
-            .state()
-            .orphans
-            .iter()
-            .any(|o| o.session == session)
-    );
+    let orphans = &restored.state().orphans;
+    assert!(orphans.iter().any(|o| o.session == session));
     {
         let mut inner = h.agents.inner.lock().unwrap();
         inner

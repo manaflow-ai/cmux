@@ -422,26 +422,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
         if !extension_steer {
             return send.await;
         }
-        // timeout: this receipt only acknowledges injection. A broken adapter can leave the
-        // queue waiting forever. An unknown receipt must never trigger a duplicate prompt.
-        let receipt = tokio::time::timeout(std::time::Duration::from_secs(15), send)
-            .await
-            .map_err(|_| {
-                RpcError::internal("steer.receipt_unknown: agent did not acknowledge steering")
-            })?
-            .and_then(extension_result)?;
-        // OpenCode checks activity before it prepares the steer. If the
-        // prompt ends meanwhile, it can reply "injected" to an idle queue
-        // without resuming it. Never mark that as read or replay it.
-        if wire == SteerWire::OpenCode
-            && (!child.prompt_pending().await
-                || session.turn().is_none_or(|t| t.turn_id != turn_id))
-        {
-            return Err(RpcError::internal(
-                "steer.receipt_unknown: OpenCode completed before confirming the correction",
-            ));
-        }
-        Ok(receipt)
+        wire::extension_receipt(wire, child, session, turn_id, send).await
     };
     tokio::pin!(request);
     loop {
