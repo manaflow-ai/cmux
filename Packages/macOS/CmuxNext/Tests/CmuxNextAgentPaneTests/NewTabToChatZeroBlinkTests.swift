@@ -88,4 +88,16 @@ struct NewTabToChatZeroBlinkTests {
         #expect(changes == 1, "clearing model.newTab after newTabViewLeft was already true must not trigger a redundant layout/theme pass")
         #expect((model.newTab != nil && !model.newTabViewLeft) == false)
     }
+
+    @Test func newTabThemeEventCarriesMatchingAgentPaneChatTheme() throws {
+        let tokens = try Self.makeView(newTab: true).themeTokens
+        let newTabEvent = try #require(AgentPageEvent.theme(tokens, surface: .newTabPage))
+        let agentEvent = try #require(AgentPageEvent.theme(tokens, surface: .agentPane))
+
+        #expect(agentEvent.value["chatTheme"] == nil, "plain agentPane theme events should not carry chatTheme")
+        let chatTheme = try #require(newTabEvent.value["chatTheme"])
+        #expect(chatTheme["key"] == agentEvent.value["key"])
+        #expect(chatTheme["web"] == agentEvent.value["web"])
+        #expect(chatTheme["agent"] == agentEvent.value["agent"])
+    }
 }

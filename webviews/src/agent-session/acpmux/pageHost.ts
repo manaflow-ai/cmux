@@ -32,7 +32,8 @@ import { setRemoteControl } from "./remoteControl";
 import { setPaneNotices } from "./paneNoticeStore";
 import { runNativeSessionInfoAction, setNativeSessionInfoHost } from "./session-info/native/host";
 import { addCloudPreviewPort, seedCloudPreviewPorts } from "./cloudPreviewPorts";
-import { noteChatTheme, SNAPSHOT_WRITE_EVENT } from "./chatSnapshot/live";
+import { SNAPSHOT_WRITE_EVENT } from "./chatSnapshot/live";
+import { applyHostThemeEvent, type HostThemePayload } from "./surfaceTheme";
 
 import { scopedPageClient } from "./paneView";
 import { bridgeFor, queuePendingReveal, type PendingRevealTurn } from "./pane/viewBridges";
@@ -111,10 +112,8 @@ export function applyHostEvent(event: HostEvent, view: string | null = null): vo
     case "uploads.state":
       return receivePromptUploadState(event.value);
     case "theme": {
-      const theme = event.value as { web?: unknown; agent?: Record<string, unknown>; key?: unknown };
-      noteChatTheme(theme.key);
-      (window as { cmuxTheme?: { apply(payload: unknown): void } }).cmuxTheme?.apply(theme.web);
-      if (theme.agent) bridge?.applyTheme(theme.agent);
+      const theme = event.value as HostThemePayload;
+      applyHostThemeEvent(theme, (agent) => bridge?.applyTheme(agent));
       return;
     }
     case "shortcuts":
