@@ -1037,7 +1037,7 @@ impl Hub {
             p.env.insert(crate::opencode_ask::MARKER.to_owned(), "1".to_owned());
         }
         #[cfg(unix)]
-        requirements::prepare_chief_bridge(meta, &mut p, profile, discovered).await?;
+        requirements::prepare_chief_route(meta, &mut p, profile, discovered).await?;
         Ok((p, digest, account_home))
     }
 

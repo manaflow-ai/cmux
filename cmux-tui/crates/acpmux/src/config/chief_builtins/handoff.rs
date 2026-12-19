@@ -73,6 +73,14 @@ pub(crate) fn leave(home: &Path, socket: &Path) {
     if candidate(home, &user).as_ref() != Some(&root) {
         return;
     }
+    // A standalone daemon may use the same directory layout while
+    // pinning its own sockets. Its stored routes remain authoritative.
+    if restored().is_none() {
+        let links = cmux_home_rules::chief_home::acpmux::links(&root.to_string_lossy());
+        if !super::app_launch(&root, &super::Context::current().pinned, &links) {
+            return;
+        }
+    }
     if let Some(key) = binding(home, socket, &root)
         && let Err(e) = home_fs::write(home.join(FILE), key.as_bytes())
     {

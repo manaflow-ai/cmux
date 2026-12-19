@@ -83,6 +83,7 @@ fn fake_app(socket: &std::path::Path, target: &'static str) {
                     let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
                     line.clear();
                     let result = match request["method"].as_str() {
+                        Some("system.ping") => json!({"pong":true}),
                         Some("agent.acpmux") => {
                             json!({"socket_path":format!("/{target}.sock")})
                         }
@@ -129,7 +130,26 @@ fn a_pinned_move_cannot_renew_a_token_for_a_replaced_issuer() {
     }
 }
 
+#[test]
+fn a_pinned_move_keeps_the_owner_for_a_machine_destination() {
+    check_move_with(true, false, false, &["move", "adopted-123", "--machine", "cloud"]);
+}
+
+#[test]
+fn a_pinned_move_keeps_the_owner_for_a_leading_machine_destination() {
+    check_move_with(true, false, false, &["--machine", "cloud", "move", "adopted-123"]);
+}
+
+#[test]
+fn a_pinned_move_uses_an_explicit_socket_for_both_mints_and_the_destination() {
+    check_move_with(false, true, true, &["move", "adopted-123", "--to", "cloud"]);
+}
+
 fn check_move(in_chief: bool, pin: bool) {
+    check_move_with(in_chief, pin, false, &["move", "adopted-123", "--to", "cloud"]);
+}
+
+fn check_move_with(in_chief: bool, pin: bool, socket: bool, args: &[&str]) {
     let root = tempfile::tempdir().unwrap();
     let p = root.path();
     fs::create_dir_all(p.join("state")).unwrap();
@@ -185,15 +205,17 @@ print('{"status":"moved","place":"cloud"}')
                 .env("CMUX_MOBILE_BUILD_SPACE", "dev:other");
         }
         if !in_chief || pin {
-            cmd.arg("--app-socket").arg(control);
+            cmd.arg(if socket { "--socket" } else { "--app-socket" }).arg(control);
         }
-        cmd.args(["move", "adopted-123", "--to", "cloud", "--json"]);
+        cmd.args(args).arg("--json");
         if require {
             cmd.arg("--require-app-socket");
         }
         cmd.output().unwrap()
     };
-    for require in [false, true].into_iter().filter(|require| !*require || !in_chief || pin) {
+    for require in
+        [false, true].into_iter().filter(|require| !*require || (!socket && (!in_chief || pin)))
+    {
         let out = run(&owner, require);
         assert!(out.status.success(), "{out:?}");
     }
@@ -201,6 +223,6 @@ print('{"status":"moved","place":"cloud"}')
         fs::remove_file(&owner).unwrap();
         assert!(!run(&owner, pin).status.success());
     } else {
-        assert!(!run(&p.join("missing.sock"), true).status.success());
+        assert!(!run(&p.join("missing.sock"), !socket).status.success());
     }
 }

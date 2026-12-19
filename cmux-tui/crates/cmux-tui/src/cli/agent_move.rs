@@ -282,10 +282,10 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (verb, skip) = verb_of(&command)?;
     // A shell launched by Chief has no MCP argv carrier. Its verified
     // home link still selects the API, account and app daemon together.
+    // For this verb --machine names the destination, never the source.
     if global.app_socket.is_none()
         && global.socket.is_none()
         && global.session.is_none()
-        && global.machine.is_none()
         && let Some(app) =
             acpmux::config::chief_builtins::cloud::App::from_env(|k| std::env::var(k).ok())
     {

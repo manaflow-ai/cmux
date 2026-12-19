@@ -272,6 +272,32 @@ fn token_seed(answer: &Value) -> Option<String> {
     Some(Value::Object(seed).to_string())
 }
 
+/// Pin an explicit source before the first mint. --socket may name
+/// either a daemon or its app, which connect_command distinguishes.
+/// Keep its actual app peer for daemon lookup, the seed and refresh.
+fn pin_source(global: &GlobalArgs) -> Result<GlobalArgs, Value> {
+    let mut pinned = global.clone();
+    if pinned.app_socket.is_none() && (global.socket.is_some() || global.session.is_some()) {
+        let app = super::app::connect_command(global)?;
+        let peer = app.peer_addr().ok();
+        let path =
+            peer.as_ref().and_then(|at| at.as_pathname()).filter(|p| p.is_absolute()).ok_or_else(
+                || {
+                    json!({
+                        "code":"socket.no_app",
+                        "message":"Could not identify the app for this move.",
+                        "details":{},
+                        "retryable":false
+                    })
+                },
+            )?;
+        pinned.app_socket = Some(path.to_path_buf());
+        pinned.socket = None;
+        pinned.session = None;
+    }
+    Ok(pinned)
+}
+
 /// Runs `cmux move` on Cloud v2 when it is this move's route; None leaves it to the other routes.
 pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
     let on = place_for(ask)?;
@@ -287,8 +313,18 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
             .collect();
         return Some(print(global, &json!({"dry_run": true, "moves": moves}), ask.timings, began));
     }
+    let pinned = match pin_source(global) {
+        Ok(source) => source,
+        Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
+    };
+    let global = &pinned;
     let app = acpmux::config::chief_builtins::cloud::App::from_env(|k| std::env::var(k).ok())
-        .filter(|app| global.app_socket.as_ref() == Some(&app.control));
+        .filter(|app| {
+            global.app_socket.as_ref().is_some_and(|socket| {
+                socket == &app.control
+                    || std::fs::canonicalize(&app.control).is_ok_and(|owner| owner == *socket)
+            })
+        });
     let env = match bridge_env(global, &exe, app.as_ref()) {
         Ok(env) => env,
         Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),

@@ -45,7 +45,8 @@ pub(super) fn restore_chief(
     {
         crate::config::chief_builtins::restore_app_route(name, &mut p.env);
         if !discovered
-            && meta.harness == crate::config::CLOUD_V2_PROFILE
+            && (meta.harness == crate::config::CLOUD_V2_PROFILE
+                || profile.family.as_deref() == Some(crate::config::CLOUD_V2_PROFILE))
             && p.env.contains_key(crate::config::chief_builtins::APP_ROUTE)
         {
             // A person-created profile owns its endpoint and auth. Never
@@ -75,22 +76,26 @@ pub(super) fn restore_chief(
 /// Only after the complete profile and the person's global settings
 /// have been merged may this launch choose an owner endpoint.
 #[cfg(unix)]
-pub(super) async fn prepare_chief_bridge(
+pub(super) async fn prepare_chief_route(
     meta: &SessionMeta,
     p: &mut HarnessProfile,
     profile: &HarnessProfile,
     discovered: bool,
 ) -> Result<(), RpcError> {
-    if p.env.contains_key(crate::config::chief_builtins::APP_ROUTE)
-        && meta.harness == crate::config::CLOUD_V2_PROFILE
-    {
-        let bundled = discovered && crate::config::bundled_cloud_v2(&profile.argv);
+    use crate::config::chief_builtins::{APP_ROUTE, cloud};
+    if !p.env.contains_key(APP_ROUTE) {
+        return Ok(());
+    }
+    let bridge = meta.harness == crate::config::CLOUD_V2_PROFILE;
+    // A named custom bridge owns its configuration. Only the
+    // discovered built-in may ask the app for a credential.
+    let bundled = bridge && discovered && crate::config::bundled_cloud_v2(&profile.argv);
+    cloud::check_exclusions(&p.env, bundled).map_err(RpcError::invalid_params)?;
+    if bridge || profile.family.as_deref() == Some(crate::config::CLOUD_V2_PROFILE) {
         if bundled && p.argv != profile.argv {
             return Err(RpcError::invalid_params("Chief Cloud bridge arguments changed"));
         }
-        crate::config::chief_builtins::cloud::prepare_bridge(&mut p.env, bundled)
-            .await
-            .map_err(RpcError::invalid_params)?;
+        cloud::prepare_bridge(&mut p.env, bundled).await.map_err(RpcError::invalid_params)?;
     }
     Ok(())
 }

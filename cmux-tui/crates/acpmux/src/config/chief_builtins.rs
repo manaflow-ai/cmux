@@ -263,6 +263,31 @@ pub(crate) const ROUTE_KEYS: &[&str] = &[
     "CMUX_BROWSER_HOST_SOCKET",
 ];
 
+/// The decision to install app links and the decision to pass them
+/// to the next daemon must agree, even with a private home layout.
+#[cfg(unix)]
+fn app_launch(
+    root: &Path,
+    pinned: &BTreeMap<String, String>,
+    links: &cmux_home_rules::chief_home::acpmux::Links,
+) -> bool {
+    if links.host_environment.iter().all(|(k, v)| pinned.get(k) == Some(v)) {
+        return true;
+    }
+    // The shared daemon can predate the host. The app may name a
+    // direct control socket. The CLI starts with all sockets cleared.
+    // Require the exact matching home in both cases and preserve a
+    // standalone launch that explicitly pinned another daemon.
+    (pinned.contains_key("CMUX_SOCKET_PATH")
+        || (!pinned.contains_key("CMUX_TUI_SOCKET") && !pinned.contains_key("CMUX_MUX_SOCKET")))
+        && !pinned.contains_key("CMUX_APP_DAEMON_SOCKET")
+        && !pinned.contains_key("CMUX_CHIEF_OWNER_SOCKET")
+        && dirs::home_dir()
+            .and_then(|user| handoff::candidate(&crate::config::home(), &user))
+            .as_deref()
+            == Some(root)
+}
+
 /// A neutral restart can run inside a terminal of another cmux build.
 /// Its CLI and sockets must not redirect a restored Chief's commands.
 /// Apply at spawn, including for presets installed before handoff.
@@ -280,26 +305,7 @@ pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) 
     }
     let links = cmux_home_rules::chief_home::acpmux::links(&root.to_string_lossy());
     let restored = handoff::restored().is_some();
-    // The shared daemon can predate the host. The app may name a
-    // direct control socket. The CLI starts with all sockets cleared.
-    // Require the exact matching home in both cases and preserve a
-    // standalone launch that explicitly pinned another daemon.
-    let app_launch = (ctx.pinned.contains_key("CMUX_SOCKET_PATH")
-        || (!ctx.pinned.contains_key("CMUX_TUI_SOCKET")
-            && !ctx.pinned.contains_key("CMUX_MUX_SOCKET")))
-        && !ctx.pinned.contains_key("CMUX_APP_DAEMON_SOCKET")
-        && !ctx.pinned.contains_key("CMUX_CHIEF_OWNER_SOCKET")
-        && dirs::home_dir()
-            .and_then(|user| handoff::candidate(&crate::config::home(), &user))
-            .as_ref()
-            == Some(root);
-    // Persist the original host's verified app links in the MCP launch
-    // too. That launch can outlive the daemon. Keep standalone and
-    // explicitly configured custom socket routes unchanged.
-    if !restored
-        && !app_launch
-        && !links.host_environment.iter().all(|(k, v)| ctx.pinned.get(k) == Some(v))
-    {
+    if !restored && !app_launch(root, &ctx.pinned, &links) {
         return;
     }
     env.insert(APP_ROUTE.into(), "1".into());

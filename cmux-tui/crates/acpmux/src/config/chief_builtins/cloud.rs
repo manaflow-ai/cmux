@@ -95,18 +95,6 @@ pub(crate) async fn prepare_bridge(
     {
         return Err("the Chief owner's build space changed during launch".into());
     }
-    let exclude = get(crate::agent_env::EXCLUDE_MARKER)
-        .map(|s| crate::agent_env::patterns(&s))
-        .unwrap_or_default();
-    for &key in LAUNCHER_KEYS {
-        let required = env.contains_key(key)
-            || (bundled && matches!(key, "CMUX_CLOUD_V2_TOKEN_COMMAND" | "CMUX_CLOUD_V2_URL"));
-        if required && crate::agent_env::excluded(key, &exclude) {
-            return Err(format!(
-                "Chief Cloud bridge requires {key}, which agents.envExclude excludes"
-            ));
-        }
-    }
     if !bundled {
         return Ok(());
     }
@@ -197,4 +185,27 @@ fn a_chief_route_accepts_only_a_bare_bridge_issuer_with_a_token() {
         assert!(!origin(value).unwrap_err().contains("fixture-secret"));
     }
     assert!(bridge_issuer(br#"{"api_origin":"https://owner.invalid"}"#).is_err());
+}
+
+/// The CLI can also be run by a shell. Partial route removal can
+/// redirect it to the default app. Honor exclusions by refusing to
+/// launch when a required pin would not reach the child.
+#[cfg(unix)]
+pub(crate) fn check_exclusions(
+    env: &std::collections::BTreeMap<String, String>,
+    bundled: bool,
+) -> Result<(), String> {
+    let exclude = env
+        .get(crate::agent_env::EXCLUDE_MARKER)
+        .map(|s| crate::agent_env::patterns(s))
+        .unwrap_or_default();
+    for &key in super::ROUTE_KEYS.iter().chain(LAUNCHER_KEYS).chain(["PATH"].iter()) {
+        let required = key == "PATH"
+            || env.get(key).is_some_and(|value| !value.is_empty())
+            || (bundled && matches!(key, "CMUX_CLOUD_V2_TOKEN_COMMAND" | "CMUX_CLOUD_V2_URL"));
+        if required && crate::agent_env::excluded(key, &exclude) {
+            return Err(format!("Chief requires {key}, which agents.envExclude excludes"));
+        }
+    }
+    Ok(())
 }

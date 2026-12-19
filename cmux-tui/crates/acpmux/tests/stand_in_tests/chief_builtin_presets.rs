@@ -160,9 +160,11 @@ impl Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
-        // SAFETY: the pid of the child this test spawned and still owns.
-        unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
-        let _ = self.child.wait();
+        if matches!(self.child.try_wait(), Ok(None)) {
+            // SAFETY: the pid of the child this test spawned and still owns.
+            unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+            let _ = self.child.wait();
+        }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
@@ -427,6 +429,7 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
             "CMUX_CLOUD_V2_TOKEN":"fixture-personal-token",
             "CMUX_CLOUD_V2_TEAM":"explicit-team"
         }});
+        config["harnesses"]["work-bridge"] = config["harnesses"]["cloud-v2"].clone();
         std::fs::write(&path, config.to_string()).unwrap();
     }
     let settings = user.join("test-settings.json");
@@ -542,19 +545,23 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
             assert!(install.get("error").is_none(), "{install}");
             let bridge_request = json!({"cwd":user,"mcpServers":[],"_meta":{"acpmux":{"harness":"cloud-v2","preset":other}}});
             if custom {
-                let made = chief.call("session/new", bridge_request.clone()).await;
-                let session =
-                    made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
-                for (name, value) in [
-                    ("URL", "https://explicit.invalid/cloud"),
-                    ("TOKEN", "fixture-personal-token"),
-                    ("TEAM", "explicit-team"),
-                ] {
-                    let key = format!("CMUX_CLOUD_V2_{name}");
-                    assert_eq!(
-                        chief.prompt_text(session, &format!("env: {key}")).await,
-                        format!("{key}={value}")
-                    );
+                for harness in ["cloud-v2", "work-bridge"] {
+                    let mut request = bridge_request.clone();
+                    request["_meta"]["acpmux"]["harness"] = json!(harness);
+                    let made = chief.call("session/new", request).await;
+                    let session =
+                        made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
+                    for (name, value) in [
+                        ("URL", "https://explicit.invalid/cloud"),
+                        ("TOKEN", "fixture-personal-token"),
+                        ("TEAM", "explicit-team"),
+                    ] {
+                        let key = format!("CMUX_CLOUD_V2_{name}");
+                        assert_eq!(
+                            chief.prompt_text(session, &format!("env: {key}")).await,
+                            format!("{key}={value}")
+                        );
+                    }
                 }
             }
             if bundled {
@@ -582,6 +589,25 @@ printf '%s\n' '{{"access_token":"short-lived-fixture","api_origin":"https://owne
                         .is_some_and(|s| s.contains("CMUX_BUILD_SPACE")),
                     "excluded scope was ignored: {excluded}"
                 );
+                // A shell can invoke cmux directly. It needs the same
+                // owner and build-space fence even without the bridge.
+                for key in ["CMUX_CHIEF_*", "CMUX_SOCKET_PATH", "CMUX_BUILD_SPACE", "PATH"] {
+                    std::fs::write(&settings, json!({"agents":{"envExclude":[key]}}).to_string())
+                        .unwrap();
+                    let shell = chief
+                        .call(
+                            "session/new",
+                            json!({"cwd":user,"mcpServers":[],"_meta":{"acpmux":{"harness":"fother","preset":other}}}),
+                        )
+                        .await;
+                    assert!(
+                        shell["error"]["message"]
+                            .as_str()
+                            .is_some_and(|s| s.contains("agents.envExclude")
+                                && s.contains(key.trim_end_matches('*'))),
+                        "an incomplete owner route was allowed for {key}: {shell}"
+                    );
+                }
                 std::fs::write(&settings,json!({"agents":{"env":{"CMUX_CLOUD_V2_URL":"https://settings.invalid","CMUX_CLOUD_V2_TOKEN_SEED":"wrong-seed"}}}).to_string()).unwrap();
                 let made = chief.call("session/new", bridge_request).await;
                 let session =
@@ -735,6 +761,25 @@ printf '%s\n' '{{"access_token":"short-lived-fixture","api_origin":"https://owne
             mux.join("optchat/turn-codex").display().to_string()
         );
     }
+}
+
+/// A directory layout alone does not make a standalone daemon
+/// app-owned. Only an app launch may grant the next daemon its links.
+#[tokio::test]
+async fn a_restart_keeps_standalone_socket_pins_out_of_app_handoffs() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut d = Daemon::start_with("solo", &[("ACPMUX_HOME", "mux/acpmux")]);
+    let root = d.dir.join("mux");
+    let home = root.join("acpmux");
+    std::fs::create_dir_all(root.join("optchat")).unwrap();
+    for dir in [&home, &root, &root.join("optchat")] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let mut chief = Rpc::connect(&d.socket).await;
+    let stop = chief.call("_acpmux/shutdown", json!({"endAgents":false})).await;
+    assert!(stop.get("error").is_none(), "{stop}");
+    assert!(d.child.wait().unwrap().success());
+    assert!(!home.join("chief-handoff.v1").exists(), "granted a standalone daemon app ownership");
 }
 
 #[tokio::test]
