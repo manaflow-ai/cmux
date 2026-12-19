@@ -104,8 +104,41 @@ const FUNCTION_NODE_TYPES = new Set([
 const SKIP_AST_KEYS = new Set(["loc", "start", "end", "tokens", "comments", "extra"]);
 
 /**
+ * Whether a binding pattern (`Identifier`, `ArrayPattern`, `ObjectPattern`, `RestElement`,
+ * `AssignmentPattern`, or `TSParameterProperty`) binds `name`.
+ * @param {any} pattern
+ * @param {string} name
+ * @returns {boolean}
+ */
+function patternBindsName(pattern, name) {
+  const stack = [pattern];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== "object") continue;
+    if (node.type === "Identifier") {
+      if (node.name === name) return true;
+    } else if (node.type === "ArrayPattern") {
+      for (const el of node.elements) if (el) stack.push(el);
+    } else if (node.type === "ObjectPattern") {
+      for (const prop of node.properties) {
+        if (prop?.type === "RestElement") stack.push(prop.argument);
+        else if (prop?.type === "ObjectProperty") stack.push(prop.value);
+      }
+    } else if (node.type === "RestElement") {
+      stack.push(node.argument);
+    } else if (node.type === "AssignmentPattern") {
+      stack.push(node.left);
+    } else if (node.type === "TSParameterProperty") {
+      stack.push(node.parameter);
+    }
+  }
+  return false;
+}
+
+/**
  * Whether `fnNode` contains any value-position `Identifier` reference to `name` other than `declId`
- * itself (ignoring non-computed member properties, non-computed object keys, and TS type nodes).
+ * itself (ignoring non-computed member properties, non-computed object keys, binding positions,
+ * shadowed nested function/catch parameters, and TS type nodes).
  * @param {any} fnNode
  * @param {string} name
  * @param {any} declId
@@ -124,6 +157,13 @@ function hasIdentifierReferenceInFunction(fnNode, name, declId) {
       !type.endsWith("Expression") &&
       type !== "TSTypeAssertion"
     ) {
+      continue;
+    }
+    if (node !== fnNode && FUNCTION_NODE_TYPES.has(type)) {
+      if (node.id?.type === "Identifier" && node.id.name === name) continue;
+      if (Array.isArray(node.params) && node.params.some((param) => patternBindsName(param, name))) continue;
+    }
+    if (type === "CatchClause" && node.param && patternBindsName(node.param, name)) {
       continue;
     }
     if (type === "Identifier") {
@@ -151,14 +191,26 @@ function hasIdentifierReferenceInFunction(fnNode, name, declId) {
       if (
         parent?.type === "LabeledStatement" ||
         parent?.type === "BreakStatement" ||
-        parent?.type === "ContinueStatement"
+        parent?.type === "ContinueStatement" ||
+        parent?.type === "CatchClause" ||
+        parent?.type === "ArrayPattern" ||
+        parent?.type === "RestElement" ||
+        (parent?.type === "VariableDeclarator" && parentKey === "id") ||
+        (parent?.type === "AssignmentPattern" && parentKey === "left") ||
+        (FUNCTION_NODE_TYPES.has(parent?.type) && (parentKey === "id" || parentKey === "params"))
       ) {
         continue;
       }
       return true;
     }
     for (const key of Object.keys(node)) {
-      if (SKIP_AST_KEYS.has(key) || key === "typeAnnotation" || key === "returnType" || key === "typeParameters") {
+      if (
+        SKIP_AST_KEYS.has(key) ||
+        key === "typeAnnotation" ||
+        key === "returnType" ||
+        key === "typeParameters" ||
+        (type === "VariableDeclarator" && key === "id")
+      ) {
         continue;
       }
       const child = node[key];

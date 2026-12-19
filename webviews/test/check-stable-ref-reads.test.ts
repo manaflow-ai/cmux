@@ -199,6 +199,26 @@ export function RestSetter() {
     expect(findStableRefReads(fixtureFile("CommentSetter.tsx"), commentMentionedSetter)).toHaveLength(1);
     expect(findStableRefReads(fixtureFile("LetState.tsx"), letState)).toHaveLength(1);
     expect(findStableRefReads(fixtureFile("RestSetter.tsx"), restSetter)).toHaveLength(1);
+
+    const shadowedCallbackParam = `import { useState } from "react";
+export function ShadowedParam({ items }: { items: string[] }) {
+  const [store, _] = useState(() => ({ getText: () => "hi" }));
+  const keys = items.map((_, i) => i);
+  return <div data-keys={keys.length}>{store.getText()}</div>;
+}
+`;
+    const shadowedCatchAndSecondDestructure = `import { useState } from "react";
+export function ShadowedCatch() {
+  const [store, _] = useState(() => ({ getText: () => "hi" }));
+  const [_a, _unused] = [1, 2];
+  try {
+    void _a;
+  } catch (_) {}
+  return <div>{store.getText()}</div>;
+}
+`;
+    expect(findStableRefReads(fixtureFile("ShadowedParam.tsx"), shadowedCallbackParam)).toHaveLength(1);
+    expect(findStableRefReads(fixtureFile("ShadowedCatch.tsx"), shadowedCatchAndSecondDestructure)).toHaveLength(1);
   });
 
   test("resolveCompilerCheckCacheDir follows build-web-bundles precedence and empty-string opt-out", () => {
