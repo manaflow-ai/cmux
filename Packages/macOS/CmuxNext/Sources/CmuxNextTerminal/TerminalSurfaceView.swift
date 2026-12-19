@@ -586,10 +586,7 @@ public final class TerminalSurfaceView: NSView {
         guard let model = session?.model else { return }
         if let grid = geometry.gridToRender ?? shown, model.grid != grid { model.grid = grid }
         let cell = CGSize(width: Int(size.cell_width_px), height: Int(size.cell_height_px))
-        if model.cellPixelSize != cell {
-            model.cellPixelSize = cell
-            if let session { session.delegate?.terminalSession(session, didUpdateCellPixelSize: cell) }
-        }
+        session?.updateCellPixelSize(cell)
     }
 
     /// A rough app-side memory cost of this surface for the resource hover
