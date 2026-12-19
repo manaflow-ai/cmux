@@ -332,6 +332,7 @@ final class AgentPaneDictation {
         let anchor = switch permission {
         case .microphone: "Privacy_Microphone"
         case .speechRecognition: "Privacy_SpeechRecognition"
+        case .accessibility: "Privacy_Accessibility"
         }
         return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")
     }

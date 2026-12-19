@@ -240,6 +240,7 @@ public nonisolated struct AgentPaneDictationShortcut: Sendable, Hashable {
         public static let control = Modifiers(rawValue: 2)
         public static let option = Modifiers(rawValue: 4)
         public static let shift = Modifiers(rawValue: 8)
+        public static let function = Modifiers(rawValue: 16)
     }
 
     public let modifiers: Modifiers
@@ -257,12 +258,13 @@ public nonisolated struct AgentPaneDictationShortcut: Sendable, Hashable {
             case "ctrl", "control": modifier = .control
             case "opt", "option", "alt": modifier = .option
             case "shift": modifier = .shift
+            case "fn", "globe", "function": modifier = .function
             default: return nil
             }
             guard !modifiers.contains(modifier) else { return nil }
             modifiers.insert(modifier)
         }
-        guard !modifiers.isDisjoint(with: [.command, .control, .option]) else { return nil }
+        guard !modifiers.isDisjoint(with: [.command, .control, .option, .function]) else { return nil }
         (self.modifiers, self.key) = (modifiers, key)
     }
 

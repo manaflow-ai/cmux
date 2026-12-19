@@ -68,6 +68,10 @@ import CmuxNextCompat
     /// How old the person's click may be when a permission answer uses it (cx-ocdz).
     public static let answerWindow: TimeInterval = 1.5
     private var lastClick: TimeInterval?
+    /// A real person pick in a native context menu (`WebContextMenu`): lets a menu action such as
+    /// "Dictate with ChatGPT" hand off within ``answerWindow`` without granting permission-answer
+    /// credit (``hasFreshAnswerGesture`` stays click-only).
+    private var lastMenuPick: TimeInterval?
     /// A distinct native witness for one nonrepeating Chromium Return. New page input revokes
     /// it, including posted input; repeats of a held key do not create or revoke a witness.
     /// No generic gesture uptime can manufacture this.
@@ -92,12 +96,33 @@ import CmuxNextCompat
     /// while the person types cannot spend the person's keystroke.
     public var hasFreshAnswerGesture: Bool { lastClick.map { now() - $0 <= Self.answerWindow } ?? false }
 
+    /// Records a real person choice from a native context menu: grants standard gesture credits
+    /// plus a fresh menu-pick credit for dictation hand-off, without granting permission-answer
+    /// credit (`lastClick`).
+    public func recordMenuPick() {
+        record(click: false)
+        lastMenuPick = last
+    }
+
     /// Spends the person's fresh click for one answer in another chat (``AgentPaneAskAnswer``):
     /// true once per click, and it takes the click with the grant, so typing after the click (which
     /// records a new grant) cannot let the same click answer again.
     func consumeAnswerClick() -> Bool {
         guard hasFreshAnswerGesture else { return false }
         lastClick = nil
+        return consume()
+    }
+
+    /// Spends a fresh click on the mic or a fresh native context-menu pick for one dictation
+    /// hand-off (`dictation.handoff`).
+    func consumeHandoffGesture() -> Bool {
+        if hasFreshAnswerGesture {
+            lastClick = nil
+            lastMenuPick = nil
+            return consume()
+        }
+        guard let lastMenuPick, now() - lastMenuPick <= Self.answerWindow else { return false }
+        self.lastMenuPick = nil
         return consume()
     }
 

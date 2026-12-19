@@ -608,13 +608,24 @@ public final class AgentPaneView: NSView {
         // A hand-off types into another app: only for the person's own key or click (Globe-D, the
         // Edit menu, the palette), never a posted one or a script's run.
         let person = byPerson && (event ?? NSApp.currentEvent).map { AgentPanePersonInput.isPerson($0, sources: eventSources) } == true
-        let handOff = person || model.composer.dictationSource == .cmux
-        switch handOff ? model.dictationHandoff.handOff(model.composer) : .notPersons {
-        case nil: return
-        case .ownDictation: dictation.toggle(from: event)
-        case let failure?:
-            // The composer says why, naming the app, as for the mic's click; the old host has no stream.
-            if pageEvents?.publish(.dictationHandoff(failure: AgentPaneDictationHandoff.code(failure))) != true { NSSound.beep() }
+        if model.composer.dictationSource == .cmux {
+            dictation.toggle(from: event)
+            return
+        }
+        guard person else {
+            if pageEvents?.publish(.dictationHandoff(failure: AgentPaneDictationHandoff.code(.notPersons))) != true { NSSound.beep() }
+            return
+        }
+        let setting = model.composer
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            switch await model.dictationHandoff.handOff(setting) {
+            case nil: return
+            case .ownDictation: dictation.toggle(from: nil)
+            case let failure?:
+                // The composer says why, naming the app, as for the mic's click; the old host has no stream.
+                if pageEvents?.publish(.dictationHandoff(failure: AgentPaneDictationHandoff.code(failure))) != true { NSSound.beep() }
+            }
         }
     }
 

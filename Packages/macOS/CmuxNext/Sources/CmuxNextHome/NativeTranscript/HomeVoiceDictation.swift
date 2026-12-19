@@ -110,6 +110,7 @@ final class HomeVoiceDictation: HomeVoiceInput {
         let anchor = switch permission {
         case .microphone: "Privacy_Microphone"
         case .speechRecognition: "Privacy_SpeechRecognition"
+        case .accessibility: "Privacy_Accessibility"
         }
         return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")
     }
@@ -120,6 +121,8 @@ final class HomeVoiceDictation: HomeVoiceInput {
             String(localized: "home.voice.microphoneDenied", defaultValue: "Dictation needs microphone access. Turn it on for cmux in System Settings.", bundle: .localizedModule)
         case .speechRecognition:
             String(localized: "home.voice.speechDenied", defaultValue: "Dictation in this language needs speech recognition. Turn it on for cmux in System Settings.", bundle: .localizedModule)
+        case .accessibility:
+            String(localized: "home.voice.accessibilityDenied", defaultValue: "Allow cmux in System Settings > Privacy & Security > Accessibility.", bundle: .localizedModule)
         }
     }
 

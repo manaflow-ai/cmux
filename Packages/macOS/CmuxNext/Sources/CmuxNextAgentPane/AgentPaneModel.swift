@@ -888,8 +888,8 @@ public final class AgentPaneModel {
             // `userGesture` (a page counts a click another process posted too) and not the generic
             // credit, which any key press leaves for half a minute, so page script cannot wait for
             // unrelated typing and spend it here. A key on the mic goes through Globe-D instead.
-            guard transport.gestures.consumeAnswerClick() else { return Self.transportFailure(.gestureRequired) }
-            return dictationHandoff.reply(composer)
+            guard transport.gestures.consumeHandoffGesture() else { return Self.transportFailure(.gestureRequired) }
+            return await dictationHandoff.reply(composer)
         case .dictationSources:
             let sources = dictationHandoff.sources()
             sourceIcons.noteDictationApps(sources.compactMap { $0["bundleId"] as? String })
