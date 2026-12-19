@@ -139,7 +139,7 @@ export const PHASE1_CARDS: Readonly<
   chat: { lead: [], trail: [], actions: [] },
   agents: {
     lead: [],
-    trail: ["agentCustomization", "agentSkills", "agentTools", "worktreeSetup"],
+    trail: ["mcpServers", "agentCustomization", "agentSkills", "agentTools", "worktreeSetup"],
     actions: [],
   },
   cloud: { lead: ["cloudModels"], trail: ["cloudCompute"], actions: [] },

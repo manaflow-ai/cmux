@@ -1588,6 +1588,17 @@
               "summary": "Choose whether agents may drive and modify cmux panes and workspaces."
             }
           ]
+        },
+        {
+          "id": "agents-mcp-servers",
+          "title": "MCP Servers",
+          "rows": [
+            {
+              "key": "agents.mcpServers.enabled",
+              "title": "Enable saved servers in chats",
+              "summary": "Allow new agent chats to use the MCP servers listed below."
+            }
+          ]
         }
       ],
       "cut": []
@@ -1601,19 +1612,7 @@
       "cut": []
     },
     "mcpServers": {
-      "sections": [
-        {
-          "id": "agent-chats",
-          "title": "Agent Chats",
-          "rows": [
-            {
-              "key": "agents.mcpServers.enabled",
-              "title": "Enable saved servers in chats",
-              "summary": "Allow new agent chats to use the MCP servers configured above."
-            }
-          ]
-        }
-      ],
+      "sections": [],
       "cut": []
     },
     "accounts": {
