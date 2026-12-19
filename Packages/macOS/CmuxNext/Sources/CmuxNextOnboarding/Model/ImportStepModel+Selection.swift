@@ -1,4 +1,4 @@
-import CmuxNextBrowserImport
+public import CmuxNextBrowserImport
 
 /// Derive the offered choices, consent list and import plan from the current scan.
 extension ImportStepModel {

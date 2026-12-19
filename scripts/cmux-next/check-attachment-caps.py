@@ -199,17 +199,26 @@ def files(root: Path, everywhere: bool = False) -> list[Path]:
     return sorted(found)
 
 
+_COUNT_ANYWHERE_BYTES = (b"ATTACHMENTS", b"UPLOADS", b"Attachments", b"Uploads")
+
+
 def violations(root: Path) -> list[str]:
     result: list[str] = []
     for path in files(root, everywhere=True):
+        relative = path.relative_to(root)
+        upload_code = attachment_path(relative)
         try:
-            source = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, FileNotFoundError):
+            raw = path.read_bytes()
+        except FileNotFoundError:
             # A file the walk listed can go before it is read: the lint tree's other checks run alongside
             # (2026-11-28, cmux#63855: cmux-next-ios/verify/alignment/alignscan.swift raised and failed web lint).
             continue
-        relative = path.relative_to(root)
-        upload_code = attachment_path(relative)
+        if not upload_code and not any(needle in raw for needle in _COUNT_ANYWHERE_BYTES):
+            continue
+        try:
+            source = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
         if not upload_code and not FORBIDDEN_COUNT_ANYWHERE.search(source):
             continue
         tokens = code_tokens(source)
