@@ -2482,6 +2482,7 @@ jobs:
           python3 tests/test_ci_contents_api_reads_have_contents_scope.py
           python3 tests/test_ci_copy_guard_runs_on_every_pr.py
           python3 tests/test_ci_decide_skip_unchanged_app.py
+          python3 tests/test_ci_fork_runner_routing.py
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
           python3 tests/test_ci_capture_and_plan_speedups.py
@@ -2505,6 +2506,7 @@ jobs:
           python3 tests/test_ci_overflow_mac_xcode_pin.py
           python3 tests/test_ci_overlay_not_committed.py
           python3 tests/test_ci_overmac_shell.py
+          python3 tests/test_ci_owned_linux_spill.py
           python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
           python3 tests/test_ci_post_merge_tooling_gap.py
           python3 tests/test_ci_pr_context_shadow.py
@@ -2514,6 +2516,7 @@ jobs:
           python3 tests/test_ci_r2_artifact_download_outage.py
           python3 tests/test_ci_ref_writes_are_checked.py
           python3 tests/test_ci_reusable_fanout_off_one_job_labels.py
+          python3 tests/test_ci_routers_ratchet.py
           python3 tests/test_ci_runs_on_label_sets.py
           python3 tests/test_ci_rust_cache_never_saves_a_linked_target.py
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
@@ -2581,6 +2584,7 @@ jobs:
           python3 tests/test_release_one_command_helper.py
           python3 tests/test_release_publish_preflight.py
           python3 tests/test_release_resolve_cmux_tui_client.py
+          python3 tests/test_runner_routing_table.py
           python3 tests/test_release_fast_linux_preflight_gate.py
           python3 tests/test_release_toolchain_preflight.py
           python3 tests/test_release_pipeline_chaos.py

@@ -76,6 +76,11 @@ AWAITING_OWNER: frozenset = frozenset()
 ALLOWED_RUNNER = re.compile(r"(?:cmux|glaeda|mac)-[\w.-]+|blacksmith-\d+vcpu-(?:ubuntu|macos)-[\w.-]+"
                             r"|nscloud-[\w.-]+|namespace-profile-[\w.-]+|(?:ubuntu|macos|windows)-[\w.-]+")
 RUNNER_LITERAL = re.compile(r"(?:&&|\|\||\$\{\{)\s*'([^']+)'")
+# The per-job label map (cmux#79936): `fromJSON(vars.CI_LINUX_SPLIT || '{}')['workflow/job']`. A repository variable
+# picks the label, so nothing in this tree bounds where it sends a job. A job that holds a secret does not read it
+# (decided 2026-12-11 on cmux#80591: the split exists for queue relief of secret-free jobs; a secret holder keeps
+# its own runs-on). Its `'{}'` default is no runner label.
+LINUX_SPLIT = re.compile(r"fromJSON\(\s*vars\.CI_LINUX_SPLIT\s*\|\|\s*'\{\}'\s*\)\[[^\]]*\]")
 # The per-job split read (cmux#79936), `fromJSON(vars.CI_LINUX_SPLIT || '{}')['wf/job']`: its `'{}'` is the JSON
 # fromJSON parses when the variable is unset, never a runner label. Only that exact default is passed over; any
 # other literal in the expression, a fromJSON label list among them, is still judged.
@@ -208,6 +213,19 @@ class OverflowHoldsNoSecretTests(unittest.TestCase):
         self.assertEqual(bad, [], "a job holding a secret may run on our runners, Blacksmith, Namespace or GitHub-hosted "
                                   "only (Leo, 2026-12-08: \"I think it's fine to go to blacksmith or namespace at the "
                                   "least\")")
+
+    def test_a_secret_holder_reads_no_linux_split(self) -> None:
+        bad = [f"{wf}: {job} holds {held}" for wf, job, runs_on, held in jobs() if held and LINUX_SPLIT.search(runs_on)]
+        self.assertEqual(bad, [], "a job holding a secret reads CI_LINUX_SPLIT, a variable that can name any label; "
+                                  "drop the fromJSON(vars.CI_LINUX_SPLIT ...) clause from its runs-on")
+
+    def test_the_linux_split_reader_matches_the_form(self) -> None:
+        line = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                "fromJSON(vars.CI_LINUX_SPLIT || '{}')['wf/job'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+        self.assertTrue(LINUX_SPLIT.search(line))
+        self.assertEqual(foreign_runners(line), [])
+        self.assertEqual(foreign_runners(line.replace("'cmux-linux'", "'depot-ubuntu-24.04'")), ["depot-ubuntu-24.04"])
+        self.assertTrue(any(LINUX_SPLIT.search(r) for _, _, r, _ in jobs()), "no job reads CI_LINUX_SPLIT: update this test")
 
     def test_the_awaiting_set_only_shrinks(self) -> None:
         still = {(wf, job) for wf, job, runs_on, held in jobs() if _overflows(runs_on) and held}

@@ -1105,8 +1105,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_linux_spill.py"
-lane = "manual"
-reason = "Red at feat-cmux-next b8a52340 (owned Linux spill assertion); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_owned_linux_spill.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_mac_jobs_no_sudo.py"
@@ -1575,8 +1574,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_routers_ratchet.py"
-lane = "manual"
-reason = "Red at feat-cmux-next b8a52340 (detect_ci_change_areas.py is 2635 lines, past the 2615 ratchet); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_routers_ratchet.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_run_guards.py"
