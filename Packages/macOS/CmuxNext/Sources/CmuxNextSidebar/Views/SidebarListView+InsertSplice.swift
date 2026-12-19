@@ -82,7 +82,7 @@ extension SidebarListViewComponents {
     }
 
     /// `keepsRows(selecting:inserted:_:)` for a splice of several rows: a selection on one of them moves no other row.
-    private func keepsRows(selecting id: WorkspaceID?, spliced: Set<WorkspaceID>, _ o: SidebarLayoutOptions) -> Bool {
+    func keepsRows(selecting id: WorkspaceID?, spliced: Set<WorkspaceID>, _ o: SidebarLayoutOptions) -> Bool {
         guard let id, !spliced.contains(id), let ws = workspaces[id] else { return true }
         guard !ws.isArchived, !(o.foldsDone && ws.taskStatus == .done), !o.settled.contains(id) else { return false }
         // Listed but not drawn: a fold hides it and its selection would draw it. A collapsed group hides it selected
@@ -200,10 +200,13 @@ struct SidebarListSplice {
     var inserted: [SidebarRowKey] = []
     var removed: [SidebarRowKey] = []
     var moved: [SidebarRowKey] = []
+    /// The rows changed in a way these lists do not say (a row that came is no workspace new to the model): the apply
+    /// finds the change by its own walk of every row, as with no splice.
+    var walks = false
 
     /// Whether `layout` is `old` with these changes: each added row listed, each closed one gone, each moved one in both.
     func holds(from old: SidebarLayout, to layout: SidebarLayout) -> Bool {
-        inserted.allSatisfy { layout.row(for: $0) != nil }
+        !walks && inserted.allSatisfy { layout.row(for: $0) != nil }
             && removed.allSatisfy { old.row(for: $0) != nil && layout.row(for: $0) == nil }
             && moved.allSatisfy { old.row(for: $0) != nil && layout.row(for: $0) != nil }
     }

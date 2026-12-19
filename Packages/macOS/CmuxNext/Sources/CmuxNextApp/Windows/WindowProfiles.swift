@@ -29,10 +29,10 @@ enum WindowProfiles {
         return membership.contains(workspace, in: profile)
     }
 
-    static func visible(_ members: [String], profile: ProfileID, machines: MachineRegistry) -> [String] {
+    static func visible(_ members: [String], profile: ProfileID, machines: MachineRegistry, identities: SidebarRowIdentities? = nil) -> [String] {
         // No rooms, or none pinning or following anything while `default` shows: every member shows, none is read.
         guard let membership = membership(machines), profile != .defaultProfile || !membership.pins.isEmpty || membership.follows.values.contains(where: { !$0.isEmpty }) else { return members }
-        return membership.visible(members, in: profile, local: machines.local.store) { machines.remoteDaemons.map(\.store) }
+        return membership.visible(members, in: profile, local: machines.local.store, remotes: { machines.remoteDaemons.map(\.store) }, identities: identities)
     }
 
     /// `visible` without the workspaces whose close is under way (`ClosingWorkspaces`), unless none would be left; plus `keeping`, a member just sent here whose pin has not landed (notify-banner-click), once (`registry.rows`).
@@ -59,9 +59,9 @@ enum WindowProfiles {
     }
 
     /// Workspaces of `daemon` in `room`, in daemon order.
-    static func workspaces(of daemon: DaemonService, in room: ProfileID, machines: MachineRegistry) -> [WorkspaceModel] {
+    static func workspaces(of daemon: DaemonService, in room: ProfileID, machines: MachineRegistry, identities: SidebarRowIdentities? = nil) -> [WorkspaceModel] {
         // No rooms, or none pinning or following anything while `default` shows: no workspace's session or key is read.
         guard let membership = membership(machines), room != .defaultProfile || !membership.pins.isEmpty || membership.follows.values.contains(where: { !$0.isEmpty }) else { return daemon.store.workspaces }
-        return membership.listed(daemon.store, in: room)
+        return membership.listed(daemon.store, in: room, identities: identities)
     }
 }

@@ -14,6 +14,9 @@ public final class SidebarDocument {
     /// The app's one table of the favicon addresses that open tabs show: the document's link items store them, and the
     /// app's icon questions (a bookmark, a recent page, an omnibar row) read the same table. The app starts it.
     public let openTabFavicons = OpenTabFavicons()
+    /// Each workspace's key and resource id, kept apart from the passes that list them (`SidebarRowIdentities`); nil
+    /// reads them from the models. Made with the reload delta's switch; a test sets its own.
+    public var identities: SidebarRowIdentities? = SidebarRowIdentities.asked ? SidebarRowIdentities.workspaces() : nil
     private let stores: @MainActor () -> [DaemonStore]
     private let machine: @MainActor (String) -> DaemonStore?
     /// The home (local) machine's store, read without building every machine's list (hang 611011b230: `spaces` and

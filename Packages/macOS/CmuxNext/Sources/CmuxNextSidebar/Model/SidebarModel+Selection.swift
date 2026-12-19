@@ -17,6 +17,16 @@ extension SidebarModel {
     /// drags, and its drop is the slot the create takes once the daemon lists the workspace.
     public func isCreating(_ id: WorkspaceID) -> Bool { workspace(id)?.rowState == .creating }
 
+    /// What a row verb on `id` (Close, Pin, Duplicate, Move Up/Down, from its menu or a key) acts
+    /// on: the whole selection, in row order, when `id` is one of two or more selected rows;
+    /// otherwise `id` alone.
+    public func actionTargets(for id: WorkspaceID) -> [WorkspaceID] {
+        selection.count > 1 && selection.contains(id) ? orderedSelection : [id]
+    }
+
+    /// What a close of `id` from its menu or a key closes (``actionTargets(for:)``).
+    public func closeTargets(for id: WorkspaceID) -> [WorkspaceID] { actionTargets(for: id) }
+
     /// Plain click: select only `id` and activate it.
     public func click(_ id: WorkspaceID) {
         guard !isPlaceholder(id) else { return }

@@ -11,10 +11,15 @@ extension SidebarListViewComponents {
     /// is a user's gesture here, so the model change that follows it may animate too.
     func reload(animated: Bool, adopt: Bool = false, fromModel: Bool = false, file: StaticString = #fileID, line: UInt = #line) {
         SidebarPerfCounters.add(.listReloads, from: file, line: line)
-        let signpost = Signposter.stall.begin(.stallSidebarRows, "kind=reload")
-        defer { Signposter.stall.end(.stallSidebarRows, signpost) }
+        let signpost = Signposter.stall.begin(.stallSidebarRows, "kind=reload"), began = DispatchTime.now().uptimeNanoseconds
+        defer {
+            Signposter.stall.end(.stallSidebarRows, signpost)
+            SidebarPerfCounters.add(.reloadNanoseconds, Int(DispatchTime.now().uptimeNanoseconds &- began))
+        }
         guard beginReload(animated: animated, adopt: adopt, fromModel: fromModel) else { return } // the gesture; a Pin's halves (+PinFlight)
         reloads &+= 1
+        let entry = FullReloadEntry(held: holdsModelChange, enteringSpace: spacePages.entering != nil,
+                                    heights: (pendingHeights?.base, pendingHeights != nil))
         staleHeldDrag() // a change that waited under a held drag: the drag's geometry and drop are read again below
         holdsModelChange = false // this reload shows the model as it is now
         // One loose row added (a create): spliced in, its row cached; nothing else is listed again (SIDEBAR INSERT 2).
@@ -22,12 +27,14 @@ extension SidebarListViewComponents {
         // One loose row closed or moved: taken out (and put back), the caches changed for it alone.
         let removed = spliced == nil ? spliceRemoval() : nil
         // Several loose rows added and closed (a batch, a move to another list), or rows whose new content changed their
-        // height: spliced the same way, the caches changed for those rows alone (cmuxterm-hq#13493).
-        let edited = spliced == nil && removed == nil ? spliceEdits() ?? spliceHeights() : nil
+        // height: spliced the same way, the caches changed for those rows alone (cmuxterm-hq#13493); `spliceDelta` is behind `SidebarReloadDelta`.
+        let edited = spliced == nil && removed == nil ? spliceEdits() ?? spliceHeights() ?? spliceDelta() : nil
         pendingHeights = nil // this reload shows every row's height as the model has it
         // A space shown again with the rows it was left with: its kept layout and row caches (`SidebarSpacePage`).
         let page = spliced == nil && removed == nil && edited == nil ? takeSpacePage() : nil
-        if spliced == nil, removed == nil, edited == nil, page == nil { rebuildRowCaches() }
+        // Every row is laid out again: why is counted (`reload_full@<reason>`), read before the drag steps below change it.
+        let full = spliced == nil && removed == nil && edited == nil && page == nil ? fullReloadReason(entry) : nil
+        if full != nil { SidebarPerfCounters.timed(.reloadCachesNanoseconds) { rebuildRowCaches() } }
         refreshHoverTab()
         if let drag, !drag.isValid(in: model) { cancelDrag() }
         // The rows changed under a held drag (a batch, an adopt, a close): its hit geometry is rebuilt at the next move.
@@ -44,10 +51,14 @@ extension SidebarListViewComponents {
         if let shown = hoverCard.shownID { hoverCards.contentChanged(WorkspaceHoverCardController.targetID(shown)) }
         // Without a drag the full layout is the model's under `options` (`displayLayout`): a one-row insert splices onto it.
         let plain = shownDrag == nil && external == nil
-            ? spliced?.options ?? removed?.options ?? edited?.options ?? page?.options ?? options(includeGap: true) : nil
+            ? spliced?.options ?? removed?.options ?? edited?.options ?? page?.options
+                ?? SidebarPerfCounters.timed(.reloadOptionsNanoseconds) { options(includeGap: true) } : nil
+        if let full { SidebarPerfCounters.addFullReload(full.name(with: plain)) }
         drawnBlockHeights = plain?.blockHeights // what an in-place block patch must keep (`patchBlocks`)
         let layout = spliced?.layout ?? removed?.layout ?? edited?.layout ?? page?.layout
-            ?? plain.map { SidebarLayout.make(sections: listSections, metrics: metrics, options: $0) } ?? displayLayout()
+            ?? plain.map { o in
+                SidebarPerfCounters.timed(.reloadLayoutNanoseconds) { SidebarLayout.make(sections: listSections, metrics: metrics, options: o) }
+            } ?? displayLayout()
         // A full layout reads every listed row; a splice or a kept page reads none here.
         if spliced == nil, removed == nil, page == nil { listWork.walked(layout.rows.count) }
         // Focus belongs to a displayed disclosure, so a structural reload clears it before
@@ -57,7 +68,7 @@ extension SidebarListViewComponents {
         }
         splice = spliced.map { SidebarListSplice(inserted: [$0.row]) }
             ?? removed.map { $0.moved ? SidebarListSplice(moved: [$0.row]) : SidebarListSplice(removed: [$0.row]) } ?? edited?.splice
-        SidebarPerfCounters.timed { applyKeepingViewport(layout, animated: animated) }
+        SidebarPerfCounters.timed(.reloadApplyNanoseconds) { SidebarPerfCounters.timed { applyKeepingViewport(layout, animated: animated) } }
         splice = nil
         spliceBase = plain.map { (model.sectionsRevision, $0) } // after the apply, which forgets any other base
         // The metrics and the model structure of that full layout, for the page kept from it.
@@ -68,45 +79,6 @@ extension SidebarListViewComponents {
         groupEditor.follow(groups)
         if let shown = groupEditor.shownGroup { (rowViews[.group(shown)] as? GroupHeaderRowView)?.isEditing = true }
         scheduleRelativeTimesTick()
-    }
-    /// The rows' caches (workspaces, groups and their subtrees, sections, listed items) from the sections the list draws.
-    private func rebuildRowCaches() {
-        workspaces = [:]
-        groups = [:]
-        var ordered: [SidebarGroup] = []
-        groupSubtrees = [:]
-        sections = [:]
-        listItems = [:]
-        // The sections the layout draws: a workspace id two machines list is the first one's row, content and place alike.
-        for section in SidebarLayout.listingEachWorkspaceOnce(listSections) {
-            SidebarPerfCounters.add(.rowCacheRows, section.nodes.count)
-            sections[section.id] = section
-            for node in section.nodes {
-                switch node {
-                case let .workspace(ws): workspaces[ws.id] = ws
-                case let .group(group):
-                    if groups[group.id] == nil { ordered.append(group) }
-                    groups[group.id] = group
-                    if groupSubtrees[group.id] == nil { groupSubtrees[group.id] = [group.id] }
-                    var ancestor = group.parent, seen: Set<GroupID> = [group.id]
-                    // A malformed parent chain (a cycle) stops at the first group seen again.
-                    while let id = ancestor, groupSubtrees[id] != nil, seen.insert(id).inserted {
-                        groupSubtrees[id]?.append(group.id)
-                        ancestor = groups[id]?.parent
-                    }
-                    for ws in group.workspaces { workspaces[ws.id] = ws }
-                    for member in group.items { listItems[member.item.id] = member.item } // a group's link, tab or app member row
-                case let .item(item): listItems[item.id] = item
-                }
-            }
-        }
-        setDrawnTints(ordered)
-    }
-    /// What the placed groups draw in (`drawnTints`), from the groups in the order the sections list them.
-    func setDrawnTints(_ ordered: [SidebarGroup]) {
-        let sections = DesignSettings.shared.sidebarSections
-        drawnTints = SidebarGroup.drawnTints(ordered, palette: sections.groupPalette, gradient: sections.groupGradient,
-                                             wallpaper: DesignSettings.shared.groupWallpaperTint?.bands ?? [])
     }
     func options(includeGap: Bool) -> SidebarLayoutOptions {
         var o = model.listOptions()

@@ -29,6 +29,7 @@ final class SidebarListView: NSView {
     var spliceBase: (revision: UInt64, options: SidebarLayoutOptions)?
     /// The spaces the person left, each as the list drew it: a space shown again lays out no row (`SidebarSpacePage`).
     var spacePages = SidebarSpacePages()
+    var reloadDelta = SidebarReloadDelta() // This list's switch for the reload by delta (`spliceDelta`); off by default.
     /// The rows the apply running now splices in, takes out and moves (`spliceInsertion`, `spliceRemoval`,
     /// `spliceEdits`; none for `spliceHeights`): its only change, no other row added or removed.
     var splice: SidebarListSplice?
@@ -136,8 +137,7 @@ final class SidebarListView: NSView {
     /// A click on a group's name waits out the double-click interval before it folds.
     let groupNameClick = SidebarGroupNameClick()
     var drag: Drag? { didSet { if drag !== oldValue { heldDrag.runs(drag, asked: model.userIntentAt) } } }
-    /// The rect the shown group lines were made for (`lineWindow`; nil: the whole list): a scroll past it makes the
-    /// lines it reaches.
+    /// The rect the shown group lines were made for (`lineWindow`; nil: the whole list): a scroll past it makes the lines it reaches.
     var lineCover: NSRect?
     /// Every `reload`, counted: a drag's base (`SidebarDragBaseKey`) is made again after one.
     var reloads: UInt64 = 0
