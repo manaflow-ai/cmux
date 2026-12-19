@@ -669,6 +669,11 @@ fn conflicting_operations_on_the_rules_note_use_the_malformed_answer_path() {
     }
 }
 
+#[test]
+fn a_copied_rule_and_a_whole_message_repair_keep_unmentioned_preferences() {
+    reconcile("copied_full");
+}
+
 fn reconcile(case: &str) {
     use optchat_chief::dream::{self, DreamModel};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -691,7 +696,7 @@ fn reconcile(case: &str) {
                     "superseded":[{"prior":"- \"Always CC Leo.\" (msg 1, 2026-12-16)","by":replacement},
                         {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)", "by":"invented text"}]});
                 let raw = match self.2 {
-                    "no_replacements" =>json!({"confirmed":[format!("- \"Use UTC.\" (msg 4, {day})")],"superseded":[]}).to_string(),
+                    "no_replacements" | "copied_full" =>json!({"confirmed":[format!("- \"Use UTC.\" (msg 4, {day})")],"superseded":[]}).to_string(),
                     "truncated" => "{\"confirmed\":[".to_string(),
                     "missing" => "{}".to_string(),
                     "wrong_type" => json!({"confirmed":[1]}).to_string(),
@@ -713,7 +718,7 @@ fn reconcile(case: &str) {
                 "confirmed" => {
                     format!("# Standing rules\n{replacement}\n- \"Use UTC.\" (4, {day})")
                 }
-                "no_replacements" => {
+                "no_replacements" | "copied_full" => {
                     format!("- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use UTC.\" (4, {day})")
                 }
                 "mixed" => {
@@ -730,12 +735,18 @@ fn reconcile(case: &str) {
     let path = "notes/standing-rules.md";
     if matches!(
         case,
-        "mixed" | "numeric" | "forget" | "confirmed" | "no_replacements"
+        "mixed" | "numeric" | "forget" | "confirmed" | "no_replacements" | "copied_full"
     ) {
         files.write(path,"preferences","# Standing rules\n- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use short dates.\" (msg 2, 2026-12-16)",Trust::Person,"earlier").unwrap();
     }
     let db = dir.path().join("memory.sqlite3");
     rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TABLE messages(id INTEGER PRIMARY KEY, kind TEXT, date TEXT, text TEXT, conv_msg TEXT); INSERT INTO messages VALUES (3,'user','2026-12-19T11:00:00-08:00','Never CC Leo.',NULL),(4,'user','2026-12-19T11:00:00-08:00','One preference. Use UTC.',NULL)").unwrap();
+    if case == "copied_full" {
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute("UPDATE messages SET text='Use UTC.' WHERE id=4", [])
+            .unwrap();
+    }
     let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T11:00:00-08:00").unwrap();
     let day = now
         .with_timezone(&chrono::Local)
@@ -761,13 +772,14 @@ fn reconcile(case: &str) {
     match case {
         "forget" => assert!(rules.is_none()),
         "fenced" => assert!(rules.unwrap().body.contains("Use UTC.")),
-        "confirmed" | "no_replacements" => {
+        "confirmed" | "no_replacements" | "copied_full" => {
             let body = rules.unwrap().body;
             assert!(
                 body.contains("short dates")
                     && body.contains("Use UTC.")
                     && body.contains("Never CC Leo.") == (case == "confirmed")
-                    && body.contains("Always CC Leo.") == (case == "no_replacements"),
+                    && body.contains("Always CC Leo.")
+                        == matches!(case, "no_replacements" | "copied_full"),
                 "{body}"
             );
         }
@@ -782,4 +794,110 @@ fn reconcile(case: &str) {
             );
         }
     }
+}
+
+#[test]
+fn six_rules_from_one_long_message_need_one_copy_and_one_confirmation() {
+    confirm_grouped(false);
+}
+
+#[test]
+fn a_large_set_of_real_sources_cannot_block_all_later_notes() {
+    confirm_grouped(true);
+}
+
+fn confirm_grouped(many: bool) {
+    use optchat_chief::dream::{self, DreamModel};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Review(String, bool, AtomicUsize);
+    impl DreamModel for Review {
+        fn ask(&self, _: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
+            let nth = self.2.fetch_add(1, Ordering::SeqCst);
+            assert!(nth < 2);
+            let day = &self.0;
+            if nth != 0 {
+                assert!(prompt.len() <= 32_768);
+                let groups: Vec<serde_json::Value> = serde_json::from_str(prompt).unwrap();
+                let confirmed = groups
+                    .iter()
+                    .filter_map(|g| g["candidate"].as_str())
+                    .chain(groups.iter().flat_map(|g| {
+                        g["otherCandidates"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|c| c.as_str())
+                    }))
+                    .collect::<Vec<_>>();
+                if !self.1 {
+                    assert_eq!(prompt.matches("Personal report preferences.").count(), 1);
+                    assert_eq!(confirmed.len(), 6);
+                } else {
+                    // The verifier cannot confirm a real but unsent candidate.
+                    let invented = (0..26)
+                        .map(|i| {
+                            format!(
+                                "- \"Always include station {i} in the report.\" (msg {}, {day})",
+                                i + 3
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    assert!(confirmed.len() < invented.len());
+                    return Ok((
+                        json!({"confirmed":invented,"superseded":[]}).to_string(),
+                        None,
+                    ));
+                }
+                return Ok((
+                    json!({"confirmed":confirmed,"superseded":[]}).to_string(),
+                    None,
+                ));
+            }
+            let mut body = String::from("# Standing rules");
+            for i in 0..if self.1 { 26 } else { 6 } {
+                let id = if self.1 { i + 3 } else { 3 };
+                body.push_str(&format!(
+                    "\n- \"Always include station {i} in the report.\" ({id}, {day})"
+                ));
+            }
+            Ok((json!({"ops":[{"op":"write","path":"notes/standing-rules.md","description":"rules","body":body},{"op":"write","path":"notes/scope.md","description":"project","body":"Cedar Creek"}]}).to_string(),None))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let files = MemoryFiles::open_in(&dir.path().join("optchat")).unwrap();
+    let db = dir.path().join("memory.sqlite3");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch("CREATE TABLE messages(id INTEGER PRIMARY KEY, kind TEXT, date TEXT, text TEXT, conv_msg TEXT)").unwrap();
+    for i in 0..if many { 26 } else { 1 } {
+        let mut text = String::from("Personal report preferences.");
+        for j in if many { i..i + 1 } else { 0..6 } {
+            text.push_str(&format!(" Always include station {j} in the report."));
+        }
+        while text.len() < 1380 {
+            text.push_str(" More project context.");
+        }
+        conn.execute(
+            "INSERT INTO messages VALUES (?1,'user','2026-12-19T11:00:00-08:00',?2,NULL)",
+            rusqlite::params![i + 3, text],
+        )
+        .unwrap();
+    }
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T11:00:00-08:00").unwrap();
+    let day = now
+        .with_timezone(&chrono::Local)
+        .format("%Y-%m-%d")
+        .to_string();
+    let model = Review(day, many, AtomicUsize::new(0));
+    let outcome = dream::run(&model, "fixture", &files, &db, None, now).unwrap();
+    assert!(files.get("notes/scope.md").unwrap().is_some());
+    assert!(files.last_dream().unwrap().is_some());
+    let rules = files.get("notes/standing-rules.md").unwrap().unwrap().body;
+    let n = rules.matches("Always include station").count();
+    if many {
+        assert!(n > 0 && n < 26);
+        assert_eq!(outcome.dropped.len(), 26 - n);
+    } else {
+        assert_eq!(n, 6, "{rules}");
+    }
+    assert_eq!(model.2.load(Ordering::SeqCst), 2);
 }

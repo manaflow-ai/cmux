@@ -419,6 +419,11 @@ fn apply_part(
                 let body = op["body"].as_str().unwrap_or("");
                 let description = op["description"].as_str().unwrap_or("");
                 let body = if path == crate::memory_files::RULES {
+                    if repairs.over_limit {
+                        out.dropped
+                            .push(format!("{path}: rule comparison too large"));
+                        continue;
+                    }
                     let old = files
                         .get(&path)
                         .ok()
@@ -433,8 +438,8 @@ fn apply_part(
                     let (kept, dropped) = cited_rules(&labeled, &old, person_ids);
                     // An accepted quote can fill the last gap in a proposal.
                     // It does not change the verifier's replacement decisions.
-                    let partial =
-                        repairs.reconciled || partial(body, &repairs.labels, !dropped.is_empty());
+                    let partial = repairs.reconciled
+                        || partial(body, &repairs.labels, !dropped.is_empty(), &old);
                     // Diagnostics survive the review in SQLite and can be
                     // printed by the CLI. Never retain rejected content.
                     for _ in dropped {
