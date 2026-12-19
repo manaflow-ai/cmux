@@ -59,7 +59,7 @@ pub mod github_connect {
     pub const CONNECT_GITHUB: &str = "in cmux choose Connect GitHub (Settings > Accounts > GitHub, \
 or the command palette), or run `cmux accounts github-connect` on your Mac";
 }
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "git-cache", target_os = "linux"))]
 pub mod git_cache;
 /// `cmux github credential`: git's credential helper on a Cloud machine.
 #[cfg(unix)]
@@ -103,3 +103,25 @@ pub mod team_ssh;
 #[cfg(unix)]
 pub mod turn_scope;
 pub mod updater;
+
+#[cfg(test)]
+mod feature_gate_tests {
+    #[test]
+    fn git_cache_is_gated_behind_feature() {
+        let manifest = include_str!("../Cargo.toml");
+        let deps =
+            manifest.split_once("[dependencies]").expect("Cargo.toml missing [dependencies]").1;
+        assert!(
+            manifest.contains("\"dep:cmux-git-cache\""),
+            "Cargo.toml git-cache feature must gate cmux-git-cache"
+        );
+        let dep_line = deps
+            .lines()
+            .find(|line| line.trim().starts_with("cmux-git-cache ="))
+            .expect("Cargo.toml missing cmux-git-cache");
+        assert!(
+            dep_line.contains("optional = true"),
+            "Cargo.toml cmux-git-cache must be optional = true so non-host callers skip axum: {dep_line}"
+        );
+    }
+}

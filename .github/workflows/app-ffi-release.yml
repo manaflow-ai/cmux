@@ -107,6 +107,7 @@ on:
       - "cmux-tui/crates/cmux-motion/**"
       - "cmux-tui/crates/cmux-interactivity/**"
       - "cmux-tui/crates/cmux-wallpaper/**"
+      - "cmux-tui/crates/cmux-wallpaper-manifest/**"
       - "cmux-tui/crates/cmux-wallpaper-signature/**"
       - "cmux-tui/crates/cmux-rd-core/**"
       - "cmux-tui/crates/cmux-rd-engine/**"

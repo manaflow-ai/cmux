@@ -44,6 +44,14 @@ const PREFIX: &str = "cmuxlc1";
 const KEY_BYTES: usize = 32;
 const KEY_DIRECTORY: &str = "identity";
 const KEY_FILE: &str = "launch-keys.json";
+
+mod helper_grants;
+mod helper_process;
+pub(crate) use helper_grants::{HelperAccess, HelperGrant, HelperGrants, clean_helper_name};
+pub use helper_process::{
+    HELPER_BIND_COMMAND, bind_connection, process_is_helper, set_process_credential,
+};
+pub(crate) use helper_process::{HelperConnections, bind_process_connection};
 /// The longest ACP session or agent id a credential names.
 const MAX_SUBJECT_BYTES: usize = 128;
 
@@ -76,8 +84,16 @@ impl<'de> Deserialize<'de> for PresentedCredential {
     }
 }
 
-/// What a launch credential says. Exactly one of `terminal` and
-/// `acp_session` is set.
+/// What a launch credential says. Exactly one of `terminal`, `acp_session`
+/// and `helper` is set.
+///
+/// `helper` names a helper app by the key the cmux app derives for it; the
+/// credential carries no access level (that is the grant table's,
+/// `launch_credential/helper_grants.rs`, so it can be narrowed or removed
+/// while the credential lives). A daemon built before `helper` existed
+/// refuses such a credential outright (its claims are strict: a member it
+/// does not know does not parse), which is the outcome wanted: it has no
+/// grant table, so the helper gets nothing there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Claims {
@@ -89,6 +105,8 @@ pub(crate) struct Claims {
     pub acp_session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper: Option<String>,
     pub iat: u64,
 }
 
@@ -96,7 +114,14 @@ impl Claims {
     fn valid_shape(&self) -> bool {
         self.v == 1
             && !self.host.is_empty()
-            && (self.terminal.is_some() != self.acp_session.is_some())
+            && [self.terminal.is_some(), self.acp_session.is_some(), self.helper.is_some()]
+                .iter()
+                .filter(|set| **set)
+                .count()
+                == 1
+            // A helper is no agent's principal.
+            && (self.agent.is_none() || self.helper.is_none())
+            && self.helper.as_deref().is_none_or(valid_subject)
             && self.terminal.as_deref().is_none_or(valid_subject)
             && self.acp_session.as_deref().is_none_or(valid_subject)
             && self.agent.as_deref().is_none_or(valid_subject)
@@ -109,6 +134,24 @@ pub(crate) fn valid_subject(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_SUBJECT_BYTES
         && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+/// Whether `credential` claims to name a helper app. Unverified: a cheap
+/// look that lets a line with any other credential skip the helper check;
+/// only a verified credential makes a request a helper's.
+pub fn names_helper(credential: &str) -> bool {
+    if credential.len() > MAX_CREDENTIAL_BYTES {
+        return false;
+    }
+    let mut parts = credential.split('.');
+    let (Some(PREFIX), Some(_), Some(body)) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    URL_SAFE_NO_PAD
+        .decode(body)
+        .ok()
+        .and_then(|json| serde_json::from_slice::<serde_json::Value>(&json).ok())
+        .is_some_and(|claims| claims.get("helper").is_some())
 }
 
 /// Why a credential did not verify.
@@ -262,6 +305,10 @@ pub(crate) struct LaunchIdentity {
     /// An entry ends when a check finds the terminal live, or after
     /// [`PENDING_TERMINAL_TTL`] (a creation that never committed).
     pending_terminals: Mutex<HashMap<String, Instant>>,
+    /// What each helper app may ask for (helper_grants.rs).
+    pub(crate) helper_grants: HelperGrants,
+    /// The connections that are a helper app's (helper_process.rs).
+    pub(crate) helper_connections: HelperConnections,
 }
 
 /// How long a terminal minted for but not yet committed counts as live.
@@ -294,6 +341,8 @@ impl LaunchIdentity {
             }
         });
         Self {
+            helper_grants: HelperGrants::load(directory),
+            helper_connections: HelperConnections::default(),
             keys: Mutex::new(keys),
             path,
             rotation: Mutex::new(()),
@@ -366,6 +415,14 @@ impl LaunchIdentity {
 /// The stored keys when the file exists and may be trusted; `Ok(None)` when
 /// there is no file; `Err` names why an existing file is not trusted.
 fn read_trusted(path: &Path) -> Result<Option<LaunchKeys>, &'static str> {
+    let Some(bytes) = read_trusted_bytes(path)? else { return Ok(None) };
+    let stored: StoredKeys = serde_json::from_slice(&bytes).map_err(|_| "does not parse")?;
+    LaunchKeys::from_stored(stored).map(Some).ok_or("invalid keys")
+}
+
+/// The bytes of a private file of the identity directory under the trust
+/// rule of the module docs; `Ok(None)` when there is no file.
+fn read_trusted_bytes(path: &Path) -> Result<Option<Vec<u8>>, &'static str> {
     #[cfg(unix)]
     if let Some(directory) = path.parent() {
         use std::os::unix::fs::MetadataExt;
@@ -409,13 +466,19 @@ fn read_trusted(path: &Path) -> Result<Option<LaunchKeys>, &'static str> {
     }
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut file, &mut bytes).map_err(|_| "unreadable")?;
-    let stored: StoredKeys = serde_json::from_slice(&bytes).map_err(|_| "does not parse")?;
-    LaunchKeys::from_stored(stored).map(Some).ok_or("invalid keys")
+    Ok(Some(bytes))
 }
 
 /// Write `keys` through a staged 0600 file and a rename, in a 0700
 /// directory this user owns. A rename replaces a planted link or file.
 fn write_keys(path: &Path, keys: &LaunchKeys) -> std::io::Result<()> {
+    write_private(path, &serde_json::to_vec(&keys.stored()).map_err(std::io::Error::other)?)
+}
+
+/// [`write_keys`] for any private file of the identity directory.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = path.file_name().and_then(|name| name.to_str());
+    let name = name.ok_or_else(|| std::io::Error::other("no file name"))?;
     let directory = path.parent().ok_or_else(|| std::io::Error::other("no key directory"))?;
     #[cfg(unix)]
     {
@@ -429,7 +492,7 @@ fn write_keys(path: &Path, keys: &LaunchKeys) -> std::io::Result<()> {
     #[cfg(not(unix))]
     std::fs::create_dir_all(directory)?;
     crate::platform::restrict_directory(directory)?;
-    let staged = directory.join(format!("{KEY_FILE}.tmp.{}", std::process::id()));
+    let staged = directory.join(format!("{name}.tmp.{}", std::process::id()));
     match std::fs::remove_file(&staged) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -445,7 +508,7 @@ fn write_keys(path: &Path, keys: &LaunchKeys) -> std::io::Result<()> {
         }
         let mut file = options.open(&staged)?;
         crate::platform::restrict_file(&staged)?;
-        file.write_all(&serde_json::to_vec(&keys.stored()).map_err(std::io::Error::other)?)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
     }
     std::fs::rename(&staged, path)?;
