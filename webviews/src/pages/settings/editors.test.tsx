@@ -145,9 +145,13 @@ describe("editors", () => {
           )
             continue;
           if (cards.includes("computerUse") && COMPUTER_USE_ROWS.has(row.key)) continue;
-          // The iPhone Use card draws iphoneUse.mode as a radio per mode (IPhoneUseCard).
+          // The iPhone Use card draws iphoneUse.mode and iphoneUse.connection as a radio per choice (IPhoneUseCard).
           if (cards.includes("iphoneUse") && IPHONE_USE_ROWS.has(row.key)) {
-            if (!page.container.querySelector(`[data-card="iphone-use"] [data-row-key="${row.key}"] [data-iphone-mode] input[type="radio"]`))
+            const drawn = `[data-card="iphone-use"] [data-row-key="${row.key}"]`;
+            if (
+              !page.container.querySelector(`${drawn} [data-iphone-mode] input[type="radio"]`) &&
+              !page.container.querySelector(`${drawn} [data-iphone-connection] input[type="radio"]`)
+            )
               failures.push(`${row.key}: not drawn by the iPhone Use card`);
             continue;
           }

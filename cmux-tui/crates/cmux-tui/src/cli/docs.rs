@@ -303,11 +303,17 @@ pub(super) const GUIDES: &[Guide] = &[
         {key: return|delete|escape|tab|space|up|down|left|right|home|end, modifiers, repeat}, \
         press_button {button: home|lock|volume-up|volume-down|siri|app-switch}, open_url {url}, \
         launch_app {bundle_id}, wait {ms} (scripts have no timers), batch {steps: [{action, \
-        ...}]}. Taps need AssistiveTouch on the phone; typing does not. \
+        ...}]}. cmux reaches the phone one of two ways, chosen by the person's setting \
+        iphoneUse.connection (Automatic: Cable once its steps are done, else Bluetooth): Cable \
+        sends real touches, buttons and keys over the USB cable through Xcode (needs Xcode \
+        opened once, the phone trusted, Developer Mode on, its developer tools ready; no \
+        AssistiveTouch); Bluetooth makes this Mac the phone's keyboard and pointer (needs pairing; \
+        taps need AssistiveTouch, typing does not) and sees the screen over the cable. \
+        ip.status says which one is used and why (connection.active, connection.reason, \
+        connection.message, Cable's steps), which inputs the iPhone takes, whether its Bluetooth \
+        driver is ready and what iPhone Use allows; never change the setting yourself. \
         In a script an acting call skips its screenshot unless you pass observe: true; return \
-        an ip.screenshot result to see the screen. ip.status says which inputs the iPhone takes, whether \
-        its Bluetooth driver is ready (cmux drives it as a Bluetooth keyboard and pointer and \
-        sees it over the cable, which stays plugged in) and what iPhone Use allows; a refused \
+        an ip.screenshot result to see the screen. A refused \
         call (iphone_use_off, phone_never_allowed, approval_denied) is final: tell the person \
         which setting in Settings > iPhone Use would allow it. Never type a \
         password or one-time code; stop before sending, paying, buying, deleting or changing an \

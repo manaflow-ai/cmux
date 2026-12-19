@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.iphoneUse.connection.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How cmux reaches your iPhone. Automatic uses Cable once its steps are done, and Bluetooth until then."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كيف يصل cmux إلى iPhone. يستخدم الوضع التلقائي الكابل بعد إكمال خطواته، وBluetooth حتى ذلك الحين."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kako cmux dolazi do vašeg iPhonea. Automatski koristi Kabl kada su njegovi koraci završeni, a do tada Bluetooth."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvordan cmux når din iPhone. Automatisk bruger Kabel, når trinene til det er udført, og Bluetooth indtil da."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie cmux dein iPhone erreicht. „Automatisch“ verwendet „Kabel“, sobald dessen Schritte erledigt sind, und bis dahin „Bluetooth“."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cómo llega cmux a tu iPhone. Automático usa Cable cuando se completan sus pasos y Bluetooth hasta entonces."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comment cmux accède à votre iPhone. Automatique utilise Câble une fois ses étapes terminées, et Bluetooth d’ici là."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Come cmux raggiunge iPhone. Automatico usa Cavo una volta completati i suoi passaggi e Bluetooth fino ad allora."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmuxがiPhoneに接続する方法。「自動」では、ケーブルの手順がすべて完了するとケーブルを使い、それまではBluetoothを使います。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "របៀបដែល cmux ភ្ជាប់ទៅ iPhone របស់អ្នក។ ស្វ័យប្រវត្តិ ប្រើ ខ្សែ នៅពេលជំហានរបស់វារួចរាល់ ហើយប្រើ Bluetooth រហូតដល់ពេលនោះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux가 iPhone에 연결하는 방식입니다. 자동은 케이블 단계를 모두 마치면 케이블을, 그 전까지는 Bluetooth를 사용합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvordan cmux når iPhonen din. Automatisk bruker Kabel når trinnene for den er fullført, og Bluetooth frem til da."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jak cmux łączy się z iPhone’em. Tryb Automatycznie używa Kabla po wykonaniu jego kroków, a do tego czasu Bluetooth."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Como o cmux chega ao seu iPhone. Automático usa Cabo quando as etapas dele estiverem concluídas e Bluetooth até lá."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Как cmux подключается к iPhone. В режиме «Автоматически» используется кабель, когда все его шаги выполнены, а до тех пор — Bluetooth."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วิธีที่ cmux เชื่อมต่อกับ iPhone ของคุณ อัตโนมัติจะใช้สายเคเบิลเมื่อทำขั้นตอนของสายเคเบิลครบแล้ว และใช้ Bluetooth จนกว่าจะถึงตอนนั้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux’un iPhone’unuza nasıl ulaştığı. Otomatik, adımları tamamlandığında Kablo’yu, o zamana kadar Bluetooth’u kullanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Як cmux підключається до iPhone. У режимі «Автоматично» використовується кабель, щойно всі його кроки виконано, а до того — Bluetooth."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cách cmux kết nối với iPhone của bạn. Tự động dùng Cáp khi các bước của nó đã xong, và dùng Bluetooth cho đến lúc đó."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 连接你的 iPhone 的方式。“自动”会在线缆的步骤全部完成后使用线缆，在此之前使用蓝牙。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "cmux 連線到你的 iPhone 的方式。「自動」會在連接線的步驟全部完成後使用連接線，在此之前使用藍牙。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

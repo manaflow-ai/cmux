@@ -16,17 +16,38 @@ It drives **real iPhones connected to this Mac**, never a simulator. Simulators
 are driven with Computer Use (the `cu_*` tools, the cmux-computer-use skill). Nothing it does takes the person's focus: no window comes
 forward, no keystroke goes through the Mac's keyboard.
 
-cmux drives the iPhone over Bluetooth, as a keyboard and a pointer the
-iPhone follows with AssistiveTouch, and sees its screen over the cable, which
-stays plugged in. A phone driven over Bluetooth has no accessibility tree:
-work from screenshots and tap by points.
+## Two connections: Cable and Bluetooth
+
+cmux reaches an iPhone one of two ways. The person picks in Settings >
+iPhone Use > Connection (`iphoneUse.connection`): **Automatic** (default)
+uses Cable once every Cable step is done and Bluetooth until then; **Cable**
+or **Bluetooth** always uses that one.
+
+| | Cable | Bluetooth |
+|---|---|---|
+| What it is | Live screen and real touches, buttons and keys over the USB cable, through Xcode | This Mac acts as a Bluetooth keyboard and pointer; the screen still comes over the cable |
+| Needs on the Mac | Xcode installed and opened once | Bluetooth on, cmux allowed to use it |
+| Needs on the iPhone | Plugged in and trusted, Developer Mode on, its developer tools ready (Xcode prepares them the first time) | Plugged in and trusted, paired, Developer Mode on, AssistiveTouch on |
+| Taps | Real touches, no AssistiveTouch | Need AssistiveTouch (typing does not) |
+
+Which one a phone uses, and why, is in `ip_status`'s `connection`:
+`active` (`cable` or `bluetooth`), `preference` (the setting), `reason`
+(`chosen`, `cable_ready`, `cable_step`, `cable_checking`,
+`cable_not_available`), `step` (the Cable step left: `xcode`, `trust`,
+`developerMode`, `developerTools`), `cable_ready`, `cable_steps`, and
+`message`, one sentence such as "Bluetooth, because Developer Mode is off on
+the iPhone." Tell the person that step if they want Cable; they see the same
+checklist in Settings > iPhone Use. Never change the setting yourself.
+
+Either way there is no accessibility tree today: work from screenshots and
+tap by points.
 
 ## How to work
 
 1. `ip_list_phones`: each connected iPhone's `id` (`dev:<udid>`), name,
    whether it is ready, and what it can do. `ip_status` says the same for one
-   iPhone, with whether its Bluetooth driver is ready and what iPhone Use
-   allows. Pass the id as `phone`
+   iPhone, with its connection (Cable or Bluetooth, and why), whether its
+   Bluetooth driver is ready and what iPhone Use allows. Pass the id as `phone`
    to every other call; without it cmux uses the only iPhone connected (with
    several, the call asks which). Simulators are never listed.
 2. Before the first action, open the phone pane beside you:
@@ -38,14 +59,14 @@ work from screenshots and tap by points.
    once per task; with the pane already showing the phone, skip it.
 3. `ip_screenshot` (an image one pixel per point; `full: true` for every
    pixel). `ip_get_ui_tree` only when the phone lists `ui` in what it can do;
-   over Bluetooth it does not.
+   today neither connection does.
 4. Act on points from your latest screenshot (`x`, `y`, from the top-left):
    `ip_tap`, `ip_double_tap`, `ip_long_press`, `ip_swipe`, `ip_drag`,
    `ip_type_text` (into the focused field: tap the field first),
    `ip_press_key` (`return`, `delete`, arrows, with `modifiers`),
    `ip_press_button` (`home`, `lock`, volume, `siri`), `ip_open_url`,
-   `ip_launch_app` (`bundle_id`). Taps need AssistiveTouch on the phone;
-   typing and keys do not.
+   `ip_launch_app` (`bundle_id`). Over Bluetooth taps need AssistiveTouch on
+   the phone (typing and keys do not); over Cable they are real touches.
    Text types as key presses with the standard hardware keyboard layout of
    the phone's language (U.S., British, German, French, Spanish or Italian;
    U.S. for other languages), chosen by cmux: letters, digits, ASCII
@@ -65,12 +86,12 @@ to connect and unlock their iPhone; do not switch to a simulator unless they
 ask for one. A simulator's id or name passed as `phone` is refused with
 `ip.simulator`.
 
-A real phone is driven over Bluetooth, the only driver: the Mac is its
-keyboard and pointer. Leave `driver` out. When `ip_status` shows the
+cmux picks the connection; leave `driver` out. When `ip_status` shows the
 Bluetooth driver not ready, it names the one step left (plug in and tap
 Trust, allow cmux to use Bluetooth, pair, Developer Mode). AssistiveTouch is
-not checked: if taps do nothing while typing works, ask the person to turn
-on Settings > Accessibility > Touch > AssistiveTouch.
+not checked: on Bluetooth, if taps do nothing while typing works, ask the
+person to turn on Settings > Accessibility > Touch > AssistiveTouch. On
+Cable, `connection.step` names the Cable step left instead.
 Tell the person that step; they see the same step in Settings > iPhone Use.
 The phone steps are theirs.
 

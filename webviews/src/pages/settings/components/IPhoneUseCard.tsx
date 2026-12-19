@@ -8,21 +8,27 @@
 // `busy`), and under it the whole setup as a
 // checklist (owner 2026-12-14: one line alone left people unsure what comes next): each step done, now, still to
 // come, or one cmux can't read (AssistiveTouch). Still no window and no wizard; no permission rows here.
+// Two connections reach the phone: Cable (USB through Xcode, real touches) and Bluetooth. The card draws the setting
+// `iphoneUse.connection` (Automatic, Cable, Bluetooth) as a picker, and, once the app has read Cable's checks
+// (`status.connection`), one line saying which connection the phone uses and why, then both options with what each
+// needs, the one in use marked: Cable with its own checklist, Bluetooth with its status line and checklist.
 import { useId } from "react";
 import { Spinner } from "../../../agent-session/acpmux/conversation/Spinner";
 import { Button } from "../../../ui/Button";
 import { useRowState, useSettingsState, useStore } from "../context";
-import type { IPhoneUseApproval, IPhoneUseStatus, IPhoneUseStep } from "../ops";
+import type { IPhoneUseApproval, IPhoneUseConnectionOption, IPhoneUseStatus, IPhoneUseStep } from "../ops";
 import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { RowFrame, RowStatus } from "./SettingRow";
-import { IPHONE_USE_MODE, IPHONE_USE_ROWS } from "../cardRows";
+import { IPHONE_USE_CONNECTION, IPHONE_USE_MODE, IPHONE_USE_ROWS } from "../cardRows";
 import "../iphoneSteps.css";
 
-export { IPHONE_USE_MODE, IPHONE_USE_ROWS };
+export { IPHONE_USE_CONNECTION, IPHONE_USE_MODE, IPHONE_USE_ROWS };
 
 /** The modes in the order the picker lists them: most access first. */
 export const IPHONE_USE_MODES = ["fullAccess", "approvedPhones", "askEveryTime", "off"] as const;
+/** The connections in the order the picker lists them: the default first. */
+export const IPHONE_USE_CONNECTIONS = ["automatic", "cable", "bluetooth"] as const;
 
 /** The mode: one radio per mode, each with its plain line. */
 function ModePicker({ focused }: { focused: boolean }) {
@@ -64,6 +70,55 @@ function ModePicker({ focused }: { focused: boolean }) {
             <span className="computer-use-mode-text">
               <span className="computer-use-mode-title">{titles.get(mode) ?? mode}</span>
               <span className="row-help">{t(`settingsWindow.iphoneUse.mode.${mode}.line`)}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+    </RowFrame>
+  );
+}
+
+/** The connection: Automatic, Cable or Bluetooth, each with its plain line. */
+function ConnectionPicker({ focused }: { focused: boolean }) {
+  const store = useStore();
+  const row = rowsByKey.get(IPHONE_USE_CONNECTION);
+  const state = useRowState(IPHONE_USE_CONNECTION);
+  const labelId = useId();
+  if (!row) return null;
+  const disabled = !state.connected || !state.readable || state.managed !== null;
+  const titles = new Map((row.choices ?? []).map((choice) => [choice.value, text(choice.title)]));
+  const value = state.value ?? row.default ?? "automatic";
+  return (
+    <RowFrame settingKey={row.key} kind="iphone-use-connection" state={state}>
+      <div className="row-main computer-use-mode-main">
+        <div className="row-label">
+          <div className="row-title" id={labelId}>
+            {text(row.title)}
+          </div>
+          {row.help && <div className="row-help">{text(row.help)}</div>}
+          <RowStatus settingKey={row.key} state={state} />
+        </div>
+      </div>
+      <fieldset className="computer-use-modes" aria-labelledby={labelId} data-focused={focused ? "" : undefined}>
+        {IPHONE_USE_CONNECTIONS.map((connection) => (
+          <label
+            key={connection}
+            className="computer-use-mode"
+            data-iphone-connection={connection}
+            data-checked={value === connection ? "" : undefined}
+          >
+            <input
+              type="radio"
+              name={`${labelId}-connection`}
+              aria-label={titles.get(connection) ?? connection}
+              value={connection}
+              checked={value === connection}
+              disabled={disabled}
+              onChange={() => void store.set(row.key, connection)}
+            />
+            <span className="computer-use-mode-text">
+              <span className="computer-use-mode-title">{titles.get(connection) ?? connection}</span>
+              <span className="row-help">{t(`settingsWindow.iphoneUse.connection.${connection}.line`)}</span>
             </span>
           </label>
         ))}
@@ -128,12 +183,12 @@ function Approvals({
 }
 
 /** The setup checklist: every step in order, the current one marked, each with its one how-to line. */
-function Steps({ steps }: { steps: IPhoneUseStep[] }) {
+function Steps({ steps, label }: { steps: IPhoneUseStep[]; label?: string }) {
   const labelId = useId();
   return (
     <div className="iphone-steps">
       <div className="iphone-steps-title" id={labelId}>
-        {t("settingsWindow.iphoneUse.steps")}
+        {label ?? t("settingsWindow.iphoneUse.steps")}
       </div>
       <ol className="iphone-steps-list" aria-labelledby={labelId}>
         {steps.map((step) => (
@@ -158,38 +213,114 @@ function Steps({ steps }: { steps: IPhoneUseStep[] }) {
   );
 }
 
-/** The Bluetooth status: the connected iPhone's name and one line, its single next step or Ready, with Allow
- * Bluetooth (the app action `phone.allowBluetooth`) only when that is the step. No window, no wizard. */
-function StatusRow({ status, disabled }: { status: IPhoneUseStatus | null | undefined; disabled: boolean }) {
+/** The Bluetooth status line, with progress while Allow Bluetooth's answer is read. */
+function BluetoothLine({ status }: { status: IPhoneUseStatus }) {
+  return (
+    <div className="row-help iphone-status-line" data-iphone-status-line="" aria-busy={status.busy || undefined}>
+      {status.busy && <Spinner size={12} loading className="iphone-status-spinner" />}
+      {status.line}
+    </div>
+  );
+}
+
+/** Allow Bluetooth (the app action `phone.allowBluetooth`), only when that is the step. */
+function AllowBluetooth({ status, disabled, describedBy }: { status: IPhoneUseStatus; disabled: boolean; describedBy: string }) {
   const store = useStore();
+  if (!status.allow_bluetooth) return null;
+  return (
+    <Button
+      type="button"
+      className="button"
+      data-iphone-allow-bluetooth=""
+      aria-describedby={describedBy}
+      disabled={disabled}
+      onClick={() => void store.runAction("phone.allowBluetooth", {})}
+    >
+      {t("settingsWindow.iphoneUse.allowBluetooth")}
+    </Button>
+  );
+}
+
+/** One connection: its title (marked when in use), what it needs, and its checklist. Bluetooth's also carries its
+ * status line and Allow Bluetooth. */
+function ConnectionOption({
+  option,
+  status,
+  disabled,
+}: {
+  option: IPhoneUseConnectionOption;
+  status: IPhoneUseStatus;
+  disabled: boolean;
+}) {
+  const titleId = useId();
+  const bluetooth = option.id === "bluetooth";
+  const steps = bluetooth ? status.steps : option.steps;
+  return (
+    <section
+      className="iphone-connection-option"
+      data-iphone-connection-option={option.id}
+      data-active={option.active ? "" : undefined}
+      data-ready={option.ready ? "" : undefined}
+      aria-labelledby={titleId}
+    >
+      <div className="iphone-connection-option-head">
+        <div className="iphone-connection-option-label">
+          <div className="iphone-connection-option-title" id={titleId}>
+            {option.title}
+            {option.active && (
+              <span className="iphone-connection-active" data-iphone-connection-active="">
+                {t("settingsWindow.iphoneUse.connection.active")}
+              </span>
+            )}
+          </div>
+          <div className="row-help iphone-connection-needs">{option.needs}</div>
+          {bluetooth && <BluetoothLine status={status} />}
+        </div>
+        {bluetooth && <AllowBluetooth status={status} disabled={disabled} describedBy={titleId} />}
+      </div>
+      {steps && steps.length > 0 && <Steps steps={steps} label={option.title} />}
+    </section>
+  );
+}
+
+/** The status: the connected iPhone's name and, once Cable's checks are read, which connection it uses and why with
+ * both options; before that (or from an older app), the Bluetooth line, Allow Bluetooth and its checklist alone. */
+function StatusRow({ status, disabled }: { status: IPhoneUseStatus | null | undefined; disabled: boolean }) {
   const labelId = useId();
   if (!status) return null;
+  const connection = status.connection;
   return (
-    <div className="row" data-iphone-status="" data-iphone-ready={status.ready ? "" : undefined} tabIndex={-1}>
+    <div
+      className="row"
+      data-iphone-status=""
+      data-iphone-ready={status.ready ? "" : undefined}
+      data-iphone-connection-active-id={connection?.active}
+      tabIndex={-1}
+    >
       <div className="row-main">
         <div className="row-label">
           <div className="row-title" id={labelId}>
             {status.phone_name ?? t("settingsWindow.iphoneUse.status.none")}
           </div>
-          <div className="row-help iphone-status-line" data-iphone-status-line="" aria-busy={status.busy || undefined}>
-            {status.busy && <Spinner size={12} loading className="iphone-status-spinner" />}
-            {status.line}
-          </div>
+          {connection ? (
+            <div className="row-help iphone-connection-line" data-iphone-connection-line="" data-reason={connection.reason}>
+              {connection.line}
+            </div>
+          ) : (
+            <BluetoothLine status={status} />
+          )}
         </div>
-        {status.allow_bluetooth && (
-          <Button
-            type="button"
-            className="button"
-            data-iphone-allow-bluetooth=""
-            aria-describedby={labelId}
-            disabled={disabled}
-            onClick={() => void store.runAction("phone.allowBluetooth", {})}
-          >
-            {t("settingsWindow.iphoneUse.allowBluetooth")}
-          </Button>
-        )}
+        {!connection && <AllowBluetooth status={status} disabled={disabled} describedBy={labelId} />}
       </div>
-      {status.steps && status.steps.length > 0 && <Steps steps={status.steps} />}
+      {connection ? (
+        <div className="iphone-connection-options">
+          {connection.options.map((option) => (
+            <ConnectionOption key={option.id} option={option} status={status} disabled={disabled} />
+          ))}
+        </div>
+      ) : (
+        status.steps && status.steps.length > 0 && <Steps steps={status.steps} />
+      )}
     </div>
   );
 }
@@ -204,6 +335,7 @@ export function IPhoneUseCard({ focus = null }: { focus?: string | null }) {
     <section className="group" data-card="iphone-use" data-iphone-mode-value={String(mode.value ?? "")}>
       <div className="rows">
         <ModePicker focused={focus === IPHONE_USE_MODE} />
+        <ConnectionPicker focused={focus === IPHONE_USE_CONNECTION} />
         <StatusRow status={host?.iphone_use?.status} disabled={!mode.connected} />
         <Approvals approvals={approvals} forget={forget} disabled={!mode.connected} />
       </div>

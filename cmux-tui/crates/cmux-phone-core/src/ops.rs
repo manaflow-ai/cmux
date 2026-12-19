@@ -8,8 +8,8 @@ use crate::devices::{PhoneDevice, PhoneDeviceId, PhoneMode};
 use crate::keyboard_layout::Layout;
 use crate::recording::{PhoneInput, Recorder, Recording};
 use crate::{
-    android, bluetooth_hid, bluetooth_launch, devices, feedback, input, iphone_use, keys, log_tail,
-    recording, replica, service, uiautomator,
+    android, bluetooth_hid, bluetooth_launch, connection, devices, feedback, input, iphone_use,
+    keys, log_tail, recording, replica, service, uiautomator,
 };
 
 #[derive(Deserialize)]
@@ -174,6 +174,20 @@ enum Request {
         remember: bool,
         #[serde(default)]
         saved: iphone_use::SavedApprovals,
+    },
+    /// iPhone Use's Cable checks for one phone, from the tools' raw answers.
+    IphoneCableFacts {
+        #[serde(flatten)]
+        readings: connection::CableReadings,
+    },
+    /// iPhone Use's connection for one phone: Cable's checklist and the choice with its reason.
+    IphoneConnection {
+        #[serde(default)]
+        preference: Option<String>,
+        #[serde(default)]
+        facts: connection::CableFacts,
+        #[serde(default)]
+        cable_driver: bool,
     },
     /// iPhone Use: drop a phone's remembered answer.
     IphoneUseForget {
@@ -529,6 +543,14 @@ fn answer(request: Request) -> Value {
                 return unreadable("the approval decision");
             };
             json!(iphone_use::answer(&phone, answer, remember, &saved))
+        }
+        Request::IphoneCableFacts { readings } => {
+            json!({ "facts": connection::cable_facts(&readings) })
+        }
+        Request::IphoneConnection { preference, facts, cable_driver } => {
+            let preference =
+                preference.as_deref().and_then(connection::Preference::parse).unwrap_or_default();
+            connection::reply(preference, &facts, cable_driver)
         }
         Request::IphoneUseForget { phone, mut saved } => {
             saved.forget(&phone);

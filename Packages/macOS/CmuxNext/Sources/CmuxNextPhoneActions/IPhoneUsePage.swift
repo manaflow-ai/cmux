@@ -25,13 +25,14 @@ public struct IPhoneUsePage {
     public static func hostList(_ phones: PhoneService) -> JSONValue {
         phones.refreshBluetoothStatus()
         return ["approvals": .array(rows(phones).map { ["phone_id": .string($0.phoneID), "name": .string($0.name), "decision": .string($0.decision)] }),
-                "status": statusJSON(phones.bluetoothStatus)]
+                "status": statusJSON(phones.bluetoothStatus, connection: phones.connectionStatus)]
     }
 
-    /// `{phone_name, line, ready, allow_bluetooth, busy, steps: [{id, state, title, detail}]}`, or null before the first read.
-    /// `busy`: cmux is reading Allow Bluetooth's answer (the row shows progress).
-    /// `state` is done, current, todo or unknown (AssistiveTouch, which cmux can't read).
-    public static func statusJSON(_ status: IPhoneBluetoothStatus?) -> JSONValue {
+    /// `{phone_name, line, ready, allow_bluetooth, busy, steps: [{id, state, title, detail}], connection}`, or null before
+    /// the first read. `busy`: cmux is reading Allow Bluetooth's answer (the row shows progress).
+    /// `state` is done, current, todo or unknown (AssistiveTouch, which cmux can't read). `line` and `steps` are
+    /// Bluetooth's; `connection` (``connectionJSON(_:bluetooth:)``) is absent before Cable's checks are read.
+    public static func statusJSON(_ status: IPhoneBluetoothStatus?, connection: IPhoneConnectionStatus? = nil) -> JSONValue {
         guard let status else { return .null }
         let steps = status.steps.map { row -> JSONValue in
             ["id": .string(row.step.rawValue), "state": .string(row.state.rawValue), "title": .string(row.title),
@@ -39,6 +40,26 @@ public struct IPhoneUsePage {
         }
         return ["phone_name": status.phoneName.map(JSONValue.string) ?? .null, "line": .string(status.line),
                 "ready": .bool(status.isReady), "allow_bluetooth": .bool(status.offersAllowBluetooth), "busy": .bool(status.isBusy),
-                "steps": .array(steps)]
+                "steps": .array(steps), "connection": connection.map { connectionJSON($0, bluetooth: status) } ?? .null]
+    }
+
+    /// Both connections with what each needs, which one the phone uses and why: `{preference, active, reason, line,
+    /// options: [{id, title, needs, active, ready, steps?}]}`. `line` is the person's one line ("Using Bluetooth:
+    /// Developer Mode is off."); Cable's option carries its checklist (`state` done, current, unknown or todo), Bluetooth's
+    /// is the status's own `steps`.
+    public static func connectionJSON(_ connection: IPhoneConnectionStatus, bluetooth: IPhoneBluetoothStatus) -> JSONValue {
+        let cableSteps = connection.steps.map { row -> JSONValue in
+            ["id": .string(row.step.rawValue), "state": .string(row.state.rawValue), "title": .string(row.title),
+             "detail": .string(row.detail)]
+        }
+        func option(_ kind: IPhoneConnectionKind, ready: Bool) -> [String: JSONValue] {
+            ["id": .string(kind.rawValue), "title": .string(IPhoneConnectionStrings.title(kind)),
+             "needs": .string(IPhoneConnectionStrings.needs(kind)), "active": .bool(connection.connection == kind), "ready": .bool(ready)]
+        }
+        var cable = option(.cable, ready: connection.cableReady)
+        cable["steps"] = .array(cableSteps)
+        return ["preference": .string(connection.preference.rawValue), "active": .string(connection.connection.rawValue),
+                "reason": .string(connection.reason.rawValue), "line": .string(connection.line),
+                "options": .array([.object(cable), .object(option(.bluetooth, ready: bluetooth.isReady))])]
     }
 }

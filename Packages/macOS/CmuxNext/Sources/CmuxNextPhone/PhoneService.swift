@@ -30,6 +30,12 @@ public final class PhoneService {
     /// iPhone Use's Bluetooth status for the first real iPhone: its name and the one next step, or ready
     /// (``refreshBluetoothStatus(force:)``). Settings > iPhone Use and the phone tab show it.
     public private(set) var bluetoothStatus: IPhoneBluetoothStatus?
+    /// Cable's checks for the status phone, read with the Bluetooth status (``PhoneService/connectionStatus``).
+    public internal(set) var cableFacts: IPhoneCableFacts?
+    /// How Cable's checks are read (the app sets it; nil: no Cable checks, Bluetooth's steps alone).
+    @ObservationIgnored public var cableReader: IPhoneCableReader?
+    /// The setting `iphoneUse.connection` (the app reads it from settings).
+    @ObservationIgnored public var connectionPreference: @MainActor () -> IPhoneConnectionPreference = { .default }
     /// How the status is read (the app sets it; nil: no status).
     @ObservationIgnored public var statusReader: IPhoneBluetoothStatusReader?
     /// Asks for the one Bluetooth permission (the app sets it; nil: no button).
@@ -69,7 +75,8 @@ public final class PhoneService {
 
     /// Reads the Bluetooth status again unless it was read in the last few seconds (`force`: now). Lists phones (which
     /// asks each real phone's drivers), asks the phone over the cable whether it trusts this Mac, apart from
-    /// Bluetooth, so a phone shows by name even while Bluetooth can't be used, and reads this Mac's Bluetooth.
+    /// Bluetooth, so a phone shows by name even while Bluetooth can't be used, reads this Mac's Bluetooth, and
+    /// reads Cable's checks (``cableFacts``).
     /// A forced read while another runs waits for it, then runs (its facts may predate what changed).
     public func refreshBluetoothStatus(force: Bool = false) {
         guard let reader = statusReader else { return }
@@ -98,6 +105,8 @@ public final class PhoneService {
                 facts.readiness = drivers.lastReadiness(phone.id.raw)[.bluetooth]
             }
             facts.macBluetoothOn = await IPhoneBluetoothStatus.macBluetoothOn(on: reader.work)
+            let cable = await readCableFacts(phone, trusted: facts.trusted, developerMode: facts.developerMode)
+            if !statusRereadQueued, cable != cableFacts { cableFacts = cable }
             let status = IPhoneBluetoothStatus.make(facts)
             // A read queued behind this one has newer facts: this one's answer (from before a click) would flicker.
             if !statusRereadQueued, status != bluetoothStatus { bluetoothStatus = status }

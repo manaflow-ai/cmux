@@ -1,0 +1,72 @@
+{
+  "info": {
+    "commandType": "devicectl.device.info.ddiServices",
+    "jsonVersion": 6,
+    "outcome": "success",
+    "version": "699.4"
+  },
+  "result": {
+    "ddiMetadata": {
+      "buildUpdate": "27C47",
+      "contentIsCompatible": true,
+      "coreDeviceVersionChecksIncludeDevelopmentRevision": true,
+      "developmentRevision": 0,
+      "enforcingCoreDeviceVersionChecks": true,
+      "isCryptexDDI": true,
+      "isUsable": true,
+      "platform": "iOS",
+      "projectMetadata": [
+        {
+          "name": "Citrine",
+          "version": "2503"
+        },
+        {
+          "name": "CoreDevice",
+          "version": "699.4"
+        },
+        {
+          "name": "DTDeveloperDiskImageSupport",
+          "version": "14.0.0"
+        },
+        {
+          "name": "DTOCMock",
+          "version": "23002"
+        },
+        {
+          "name": "GPUToolsDevice_DDI",
+          "version": "2027.0.5"
+        },
+        {
+          "name": "JetsamProperties",
+          "version": "3015.60.29"
+        },
+        {
+          "name": "LiveExecutionResultsLogger",
+          "version": "20102.1"
+        },
+        {
+          "name": "Mercury",
+          "version": "82"
+        },
+        {
+          "name": "Playgrounds",
+          "version": "103.2"
+        },
+        {
+          "name": "SiriEvaluation",
+          "version": "3610.6.4"
+        },
+        {
+          "name": "XCResultKitBNI",
+          "version": "25504"
+        },
+        {
+          "name": "XCTest",
+          "version": "25517"
+        }
+      ],
+      "variant": "external"
+    },
+    "deviceIdentifier": "E4058DA9-F4C7-52DD-951D-0354061B8E89"
+  }
+}

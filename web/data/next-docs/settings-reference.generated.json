@@ -1425,6 +1425,19 @@
           "group": "History"
         },
         {
+          "key": "iphoneUse.connection",
+          "title": "Connection",
+          "help": "How cmux reaches your iPhone. Automatic uses Cable once its steps are done, and Bluetooth until then.",
+          "kind": "choice",
+          "default": "automatic",
+          "group": "iPhone Use",
+          "values": [
+            "automatic",
+            "cable",
+            "bluetooth"
+          ]
+        },
+        {
           "key": "iphoneUse.mode",
           "title": "iPhone Use",
           "help": "What agents may do with the iPhones connected to this Mac. Under Approved Phones, each iPhone asks the first time.",

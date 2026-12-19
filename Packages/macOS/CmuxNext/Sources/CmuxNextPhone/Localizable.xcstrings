@@ -11024,6 +11024,2495 @@
         }
       }
     },
+    "phone.connection.cable.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cable"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "كابل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabl"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cable"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Câble"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cavo"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ケーブル"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ខ្សែ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "케이블"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cabo"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кабель"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "สายเคเบิล"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kablo"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кабель"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cáp"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "线缆"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連接線"
+          }
+        }
+      }
+    },
+    "phone.connection.cable.needs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live screen, real touches, buttons and keys over the USB cable, with no AssistiveTouch. Needs Xcode on this Mac, Developer Mode on the iPhone and the cable plugged in."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "شاشة مباشرة ولمسات حقيقية وأزرار ومفاتيح عبر كابل USB، من دون AssistiveTouch. يتطلب Xcode على هذا الـ Mac، ووضع المطوّر على iPhone، وأن يبقى الكابل موصولًا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ekran uživo, pravi dodiri, tipke i dugmad preko USB kabla, bez AssistiveToucha. Potrebni su Xcode na ovom Macu, Način rada za programere na iPhoneu i priključen kabl."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skærmen live, rigtige tryk, knapper og taster via USB-kablet, uden AssistiveTouch. Kræver Xcode på denne Mac, Udviklertilstand på iPhonen og at kablet er tilsluttet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live-Bildschirm, echte Berührungen, Tasten und Eingaben über das USB-Kabel, ohne AssistiveTouch. Erfordert Xcode auf diesem Mac, den Entwicklermodus auf dem iPhone und ein angeschlossenes Kabel."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pantalla en directo, toques reales, botones y teclas por el cable USB, sin AssistiveTouch. Necesita Xcode en este Mac, el modo de desarrollador en el iPhone y el cable conectado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Écran en direct, vrais touchers, boutons et touches par le câble USB, sans AssistiveTouch. Nécessite Xcode sur ce Mac, le mode développeur sur l’iPhone et le câble branché."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schermo dal vivo, tocchi reali, pulsanti e tasti tramite il cavo USB, senza AssistiveTouch. Richiede Xcode su questo Mac, la Modalità sviluppatore su iPhone e il cavo collegato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "USBケーブル経由でライブ画面、実際のタッチ、ボタン、キー操作を使えます。AssistiveTouchは不要です。このMacのXcode、iPhoneのデベロッパモード、ケーブルの接続が必要です。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "អេក្រង់ផ្ទាល់ ការប៉ះពិត ប៊ូតុង និងគ្រាប់ចុចតាមខ្សែ USB ដោយគ្មាន AssistiveTouch។ ត្រូវការ Xcode នៅលើ Mac នេះ មុខងារអ្នកអភិវឌ្ឍន៍នៅលើ iPhone និងខ្សែដែលដោតជាប់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "USB 케이블로 실시간 화면, 실제 터치, 버튼과 키를 사용하며 AssistiveTouch가 필요 없습니다. 이 Mac의 Xcode, iPhone의 개발자 모드, 연결된 케이블이 필요합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skjermen direkte, ekte trykk, knapper og taster via USB-kabelen, uten AssistiveTouch. Krever Xcode på denne Macen, Utviklermodus på iPhonen og at kabelen er tilkoblet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Obraz na żywo, prawdziwe stuknięcia, przyciski i klawisze przez kabel USB, bez AssistiveTouch. Wymaga Xcode na tym Macu, trybu programisty na iPhonie i podłączonego kabla."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tela ao vivo, toques reais, botões e teclas pelo cabo USB, sem AssistiveTouch. Requer o Xcode neste Mac, o Modo de Desenvolvedor no iPhone e o cabo conectado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экран в реальном времени, настоящие касания, кнопки и клавиши по USB-кабелю, без AssistiveTouch. Нужны Xcode на этом Mac, режим разработчика на iPhone и подключённый кабель."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หน้าจอแบบสด การแตะจริง ปุ่ม และแป้นผ่านสาย USB โดยไม่ต้องใช้ AssistiveTouch ต้องมี Xcode บน Mac เครื่องนี้ เปิดโหมดนักพัฒนาบน iPhone และเสียบสายไว้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "USB kablosu üzerinden canlı ekran, gerçek dokunmalar, düğmeler ve tuşlar; AssistiveTouch gerekmez. Bu Mac’te Xcode, iPhone’da Geliştirici Modu ve takılı bir kablo gerekir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Екран наживо, справжні дотики, кнопки й клавіші через USB-кабель, без AssistiveTouch. Потрібні Xcode на цьому Mac, режим розробника на iPhone і підʼєднаний кабель."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Màn hình trực tiếp, chạm thật, nút và phím qua cáp USB, không cần AssistiveTouch. Cần Xcode trên máy Mac này, Chế độ nhà phát triển trên iPhone và cáp đang cắm."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通过 USB 线缆提供实时屏幕、真实轻点、按钮和按键，无需辅助触控。需要这台 Mac 上的 Xcode、iPhone 上的开发者模式，并保持线缆连接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "透過 USB 連接線提供即時螢幕、真實點按、按鈕和按鍵，無需輔助觸控。需要這台 Mac 上的 Xcode、iPhone 上的開發者模式，並保持連接線連接。"
+          }
+        }
+      }
+    },
+    "phone.connection.bluetooth.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "蓝牙"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "藍牙"
+          }
+        }
+      }
+    },
+    "phone.connection.bluetooth.needs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac acts as a Bluetooth keyboard and pointer. Needs pairing and AssistiveTouch; the screen still comes over the cable."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يعمل هذا الـ Mac كلوحة مفاتيح ومؤشر Bluetooth. يتطلب الإقران وAssistiveTouch، وتظل الشاشة تصل عبر الكابل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ovaj Mac radi kao Bluetooth tastatura i pokazivač. Potrebni su uparivanje i AssistiveTouch; ekran i dalje dolazi preko kabla."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Mac fungerer som Bluetooth-tastatur og -markør. Kræver parring og AssistiveTouch; skærmen kommer stadig via kablet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Mac dient als Bluetooth-Tastatur und -Zeiger. Erfordert Koppeln und AssistiveTouch; der Bildschirm kommt weiterhin über das Kabel."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac actúa como teclado y puntero Bluetooth. Necesita enlazarse y AssistiveTouch; la pantalla sigue llegando por el cable."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce Mac sert de clavier et de pointeur Bluetooth. Nécessite le jumelage et AssistiveTouch ; l’écran passe toujours par le câble."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo Mac funziona come tastiera e puntatore Bluetooth. Richiede l’abbinamento e AssistiveTouch; lo schermo arriva comunque tramite il cavo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacがBluetoothキーボードとポインタとして動作します。ペアリングとAssistiveTouchが必要です。画面は引き続きケーブル経由で表示されます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac នេះដើរតួជាក្ដារចុច និងព្រួញ Bluetooth។ ត្រូវការការផ្គូផ្គង និង AssistiveTouch អេក្រង់នៅតែមកតាមខ្សែ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac이 Bluetooth 키보드와 포인터로 작동합니다. 페어링과 AssistiveTouch가 필요하며, 화면은 계속 케이블로 전달됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne Macen fungerer som Bluetooth-tastatur og -peker. Krever paring og AssistiveTouch; skjermen kommer fortsatt via kabelen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ten Mac działa jako klawiatura i wskaźnik Bluetooth. Wymaga parowania i AssistiveTouch; obraz nadal przechodzi przez kabel."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este Mac funciona como teclado e ponteiro Bluetooth. Requer emparelhamento e AssistiveTouch; a tela continua vindo pelo cabo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Этот Mac работает как Bluetooth-клавиатура и указатель. Нужны создание пары и AssistiveTouch; экран по-прежнему передаётся по кабелю."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac เครื่องนี้ทำหน้าที่เป็นแป้นพิมพ์และตัวชี้ Bluetooth ต้องจับคู่และเปิด AssistiveTouch ส่วนหน้าจอยังคงมาทางสายเคเบิล"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac, Bluetooth klavye ve işaretçi olarak çalışır. Eşleme ve AssistiveTouch gerekir; ekran yine kablo üzerinden gelir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цей Mac працює як Bluetooth-клавіатура й вказівник. Потрібні створення пари й AssistiveTouch; екран і далі передається через кабель."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy Mac này hoạt động như bàn phím và con trỏ Bluetooth. Cần ghép đôi và AssistiveTouch; màn hình vẫn truyền qua cáp."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 充当蓝牙键盘和指针。需要配对并打开辅助触控；屏幕仍通过线缆传输。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台 Mac 充當藍牙鍵盤和指標。需要配對並開啟輔助觸控；螢幕仍透過連接線傳輸。"
+          }
+        }
+      }
+    },
+    "phone.step.xcode.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Xcode and open it once"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ثبّت Xcode وافتحه مرة واحدة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instalirajte Xcode i otvorite ga jednom"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installer Xcode, og åbn det én gang"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xcode installieren und einmal öffnen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instalar Xcode y abrirlo una vez"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installer Xcode et l’ouvrir une fois"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installa Xcode e aprilo una volta"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xcodeをインストールして一度開く"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ដំឡើង Xcode ហើយបើកវាម្ដង"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xcode 설치 후 한 번 열기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installer Xcode og åpne det én gang"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zainstaluj Xcode i otwórz go raz"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Instalar o Xcode e abri-lo uma vez"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установите Xcode и откройте его один раз"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ติดตั้ง Xcode และเปิดหนึ่งครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Xcode’u yükleyin ve bir kez açın"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установіть Xcode і відкрийте його один раз"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cài Xcode và mở một lần"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装 Xcode 并打开一次"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安裝 Xcode 並打開一次"
+          }
+        }
+      }
+    },
+    "phone.step.xcode.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On this Mac: install Xcode from the App Store, open it once and let it finish installing."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "على هذا الـ Mac: ثبّت Xcode من App Store، ثم افتحه مرة واحدة واتركه يُكمل التثبيت."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Na ovom Macu: instalirajte Xcode iz App Storea, otvorite ga jednom i pustite da završi instalaciju."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "På denne Mac: Installer Xcode fra App Store, åbn det én gang, og lad det gøre installationen færdig."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf diesem Mac: Installiere Xcode aus dem App Store, öffne es einmal und lass es die Installation abschließen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En este Mac: instala Xcode desde el App Store, ábrelo una vez y deja que termine de instalarse."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sur ce Mac : installez Xcode depuis l’App Store, ouvrez-le une fois et laissez-le terminer l’installation."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Su questo Mac: installa Xcode dall’App Store, aprilo una volta e lascia che completi l’installazione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacで：App StoreからXcodeをインストールし、一度開いてインストールが完了するまで待ちます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "នៅលើ Mac នេះ៖ ដំឡើង Xcode ពី App Store បើកវាម្ដង ហើយទុកឱ្យវាដំឡើងរួចរាល់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac에서: App Store에서 Xcode를 설치하고 한 번 열어 설치가 끝날 때까지 기다리십시오."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "På denne Macen: Installer Xcode fra App Store, åpne det én gang og la det fullføre installeringen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Na tym Macu: zainstaluj Xcode z App Store, otwórz go raz i poczekaj, aż dokończy instalację."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Neste Mac: instale o Xcode pela App Store, abra-o uma vez e deixe-o concluir a instalação."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На этом Mac: установите Xcode из App Store, откройте его один раз и дождитесь завершения установки."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บน Mac เครื่องนี้: ติดตั้ง Xcode จาก App Store เปิดหนึ่งครั้ง แล้วรอให้ติดตั้งจนเสร็จ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac’te: Xcode’u App Store’dan yükleyin, bir kez açın ve yüklemeyi bitirmesini bekleyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На цьому Mac: установіть Xcode з App Store, відкрийте його один раз і дочекайтеся завершення встановлення."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trên máy Mac này: cài Xcode từ App Store, mở một lần và để nó cài đặt xong."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在这台 Mac 上：从 App Store 安装 Xcode，打开一次并等待它完成安装。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在這台 Mac 上：從 App Store 安裝 Xcode，打開一次並等待它完成安裝。"
+          }
+        }
+      }
+    },
+    "phone.step.developerTools.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Developer tools ready on the iPhone"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أدوات المطوّر جاهزة على iPhone"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alati za programere spremni na iPhoneu"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Udviklerværktøjer klar på iPhonen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Entwicklerwerkzeuge auf dem iPhone bereit"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Herramientas de desarrollo listas en el iPhone"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outils de développement prêts sur l’iPhone"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strumenti per sviluppatori pronti su iPhone"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhoneのデベロッパツールの準備"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ឧបករណ៍អ្នកអភិវឌ្ឍន៍រួចរាល់នៅលើ iPhone"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone의 개발자 도구 준비"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utviklerverktøy klare på iPhonen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Narzędzia programisty gotowe na iPhonie"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ferramentas de desenvolvedor prontas no iPhone"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Инструменты разработчика готовы на iPhone"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เครื่องมือนักพัฒนาพร้อมบน iPhone"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone’da geliştirici araçları hazır"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Інструменти розробника готові на iPhone"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Công cụ nhà phát triển sẵn sàng trên iPhone"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone 上的开发者工具已就绪"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone 上的開發者工具已就緒"
+          }
+        }
+      }
+    },
+    "phone.step.developerTools.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep your iPhone unlocked and plugged in, then open Xcode > Window > Devices and Simulators and wait until it finishes preparing the iPhone."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أبقِ iPhone مفتوح القفل وموصولًا، ثم افتح Xcode > Window > Devices and Simulators وانتظر حتى ينتهي من تجهيز iPhone."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Držite iPhone otključanim i priključenim, zatim otvorite Xcode > Window > Devices and Simulators i sačekajte da završi pripremu iPhonea."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold din iPhone låst op og tilsluttet, åbn derefter Xcode > Window > Devices and Simulators, og vent, til den er færdig med at klargøre iPhonen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lass dein iPhone entsperrt und angeschlossen, öffne dann „Xcode > Window > Devices and Simulators“ und warte, bis das iPhone fertig vorbereitet ist."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mantén tu iPhone desbloqueado y conectado, abre Xcode > Window > Devices and Simulators y espera a que termine de preparar el iPhone."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gardez votre iPhone déverrouillé et branché, puis ouvrez Xcode > Window > Devices and Simulators et attendez la fin de la préparation de l’iPhone."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tieni iPhone sbloccato e collegato, poi apri Xcode > Window > Devices and Simulators e attendi che finisca di preparare iPhone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhoneのロックを解除して接続したまま、Xcode > Window > Devices and Simulatorsを開き、iPhoneの準備が完了するまで待ちます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ទុក iPhone ឱ្យដោះសោ និងដោតជាប់ រួចបើក Xcode > Window > Devices and Simulators ហើយរង់ចាំរហូតដល់វារៀបចំ iPhone រួចរាល់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone을 잠금 해제하고 연결한 상태로 Xcode > Window > Devices and Simulators을(를) 열고 iPhone 준비가 끝날 때까지 기다리십시오."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hold iPhonen ulåst og tilkoblet, åpne deretter Xcode > Window > Devices and Simulators og vent til den er ferdig med å klargjøre iPhonen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pozostaw iPhone’a odblokowanego i podłączonego, a następnie otwórz Xcode > Window > Devices and Simulators i poczekaj, aż skończy przygotowywać iPhone’a."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mantenha o iPhone desbloqueado e conectado, abra Xcode > Window > Devices and Simulators e aguarde até que termine de preparar o iPhone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Держите iPhone разблокированным и подключённым, затем откройте Xcode > Window > Devices and Simulators и дождитесь, пока iPhone будет подготовлен."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ปลดล็อก iPhone และเสียบสายไว้ แล้วเปิด Xcode > Window > Devices and Simulators และรอจนกว่าจะเตรียม iPhone เสร็จ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone’unuzu kilidi açık ve takılı tutun, ardından Xcode > Window > Devices and Simulators’ı açın ve iPhone’u hazırlamayı bitirene kadar bekleyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тримайте iPhone розблокованим і підʼєднаним, потім відкрийте Xcode > Window > Devices and Simulators і зачекайте, доки iPhone буде підготовлено."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Giữ iPhone mở khóa và cắm cáp, sau đó mở Xcode > Window > Devices and Simulators và chờ đến khi chuẩn bị xong iPhone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持 iPhone 解锁并连接，然后打开 Xcode > Window > Devices and Simulators，等待 iPhone 准备完成。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持 iPhone 解鎖並連接，然後打開 Xcode > Window > Devices and Simulators，等待 iPhone 準備完成。"
+          }
+        }
+      }
+    },
+    "phone.connection.reason.cableReady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using Cable: every step is done."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُستخدم الكابل: اكتملت كل الخطوات."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koristi se Kabl: svi koraci su završeni."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruger Kabel: Alle trin er udført."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel wird verwendet: Alle Schritte sind erledigt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Cable: todos los pasos están hechos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Câble utilisé : toutes les étapes sont terminées."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In uso Cavo: tutti i passaggi sono completati."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ケーブルを使用中：すべての手順が完了しています。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងប្រើ ខ្សែ៖ ជំហានទាំងអស់រួចរាល់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "케이블 사용 중: 모든 단계를 마쳤습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruker Kabel: Alle trinn er fullført."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Używany jest Kabel: wszystkie kroki są wykonane."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Cabo: todas as etapas estão concluídas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется кабель: все шаги выполнены."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังใช้สายเคเบิล: ทำทุกขั้นตอนครบแล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kablo kullanılıyor: tüm adımlar tamamlandı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використовується кабель: усі кроки виконано."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang dùng Cáp: mọi bước đã xong."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用线缆：所有步骤均已完成。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用連接線：所有步驟均已完成。"
+          }
+        }
+      }
+    },
+    "phone.connection.reason.xcode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using Bluetooth: Xcode isn’t set up for Cable yet."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُستخدم Bluetooth: لم يُجهَّز Xcode للكابل بعد."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koristi se Bluetooth: Xcode još nije podešen za Kabl."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruger Bluetooth: Xcode er endnu ikke sat op til Kabel."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth wird verwendet: Xcode ist noch nicht für Kabel eingerichtet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth: Xcode aún no está configurado para Cable."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth utilisé : Xcode n’est pas encore configuré pour Câble."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In uso Bluetooth: Xcode non è ancora configurato per Cavo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetoothを使用中：Xcodeはまだケーブル用に設定されていません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងប្រើ Bluetooth៖ Xcode មិនទាន់បានរៀបចំសម្រាប់ ខ្សែ នៅឡើយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth 사용 중: Xcode가 아직 케이블용으로 설정되지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruker Bluetooth: Xcode er ikke konfigurert for Kabel ennå."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Używany jest Bluetooth: Xcode nie jest jeszcze skonfigurowany dla Kabla."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth: o Xcode ainda não está configurado para Cabo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется Bluetooth: Xcode ещё не настроен для кабеля."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังใช้ Bluetooth: Xcode ยังไม่ได้ตั้งค่าสำหรับสายเคเบิล"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth kullanılıyor: Xcode henüz Kablo için ayarlanmadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використовується Bluetooth: Xcode ще не налаштовано для кабелю."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang dùng Bluetooth: Xcode chưa được thiết lập cho Cáp."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用蓝牙：Xcode 尚未为线缆设置好。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用藍牙：Xcode 尚未為連接線設定好。"
+          }
+        }
+      }
+    },
+    "phone.connection.reason.trust": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using Bluetooth: plug in your iPhone and tap Trust to use Cable."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُستخدم Bluetooth: وصّل iPhone واضغط على وثوق لاستخدام الكابل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koristi se Bluetooth: priključite iPhone i dodirnite Vjeruj da biste koristili Kabl."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruger Bluetooth: Tilslut din iPhone, og tryk på Hav tillid for at bruge Kabel."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth wird verwendet: Schließe dein iPhone an und tippe auf „Vertrauen“, um Kabel zu verwenden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth: conecta tu iPhone y toca Confiar para usar Cable."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth utilisé : branchez votre iPhone et touchez Se fier pour utiliser Câble."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In uso Bluetooth: collega iPhone e tocca Autorizza per usare Cavo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetoothを使用中：ケーブルを使うには、iPhoneを接続して「信頼」をタップしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងប្រើ Bluetooth៖ ដោតខ្សែ iPhone ហើយប៉ះ ទុកចិត្ត ដើម្បីប្រើ ខ្សែ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth 사용 중: 케이블을 사용하려면 iPhone을 연결하고 신뢰를 탭하십시오."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruker Bluetooth: Koble til iPhonen og trykk på Stol på for å bruke Kabel."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Używany jest Bluetooth: podłącz iPhone’a i stuknij w Zaufaj, aby używać Kabla."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth: conecte o iPhone e toque em Confiar para usar Cabo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется Bluetooth: подключите iPhone и коснитесь «Доверять», чтобы использовать кабель."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังใช้ Bluetooth: เสียบ iPhone แล้วแตะ เชื่อถือ เพื่อใช้สายเคเบิล"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth kullanılıyor: Kablo’yu kullanmak için iPhone’unuzu takın ve Güven’e dokunun."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використовується Bluetooth: підʼєднайте iPhone й торкніться «Довіряти», щоб використовувати кабель."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang dùng Bluetooth: cắm iPhone và chạm vào Tin cậy để dùng Cáp."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用蓝牙：连接 iPhone 并轻点“信任”即可使用线缆。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用藍牙：連接 iPhone 並點一下「信任」即可使用連接線。"
+          }
+        }
+      }
+    },
+    "phone.connection.reason.developerMode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using Bluetooth: Developer Mode is off."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُستخدم Bluetooth: وضع المطوّر متوقف."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koristi se Bluetooth: Način rada za programere je isključen."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruger Bluetooth: Udviklertilstand er slået fra."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth wird verwendet: Der Entwicklermodus ist aus."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth: el modo de desarrollador está desactivado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth utilisé : le mode développeur est désactivé."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In uso Bluetooth: la Modalità sviluppatore è disattivata."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetoothを使用中：デベロッパモードがオフです。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងប្រើ Bluetooth៖ មុខងារអ្នកអភិវឌ្ឍន៍ត្រូវបានបិទ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth 사용 중: 개발자 모드가 꺼져 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruker Bluetooth: Utviklermodus er av."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Używany jest Bluetooth: tryb programisty jest wyłączony."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth: o Modo de Desenvolvedor está desativado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется Bluetooth: режим разработчика выключен."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังใช้ Bluetooth: โหมดนักพัฒนาปิดอยู่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth kullanılıyor: Geliştirici Modu kapalı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використовується Bluetooth: режим розробника вимкнено."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang dùng Bluetooth: Chế độ nhà phát triển đang tắt."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用蓝牙：开发者模式已关闭。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用藍牙：開發者模式已關閉。"
+          }
+        }
+      }
+    },
+    "phone.connection.reason.developerTools": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using Bluetooth: the iPhone’s developer tools aren’t ready yet."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُستخدم Bluetooth: أدوات المطوّر على iPhone ليست جاهزة بعد."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koristi se Bluetooth: alati za programere na iPhoneu još nisu spremni."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruger Bluetooth: iPhonens udviklerværktøjer er ikke klar endnu."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth wird verwendet: Die Entwicklerwerkzeuge des iPhone sind noch nicht bereit."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth: las herramientas de desarrollo del iPhone aún no están listas."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth utilisé : les outils de développement de l’iPhone ne sont pas encore prêts."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In uso Bluetooth: gli strumenti per sviluppatori di iPhone non sono ancora pronti."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetoothを使用中：iPhoneのデベロッパツールの準備がまだできていません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងប្រើ Bluetooth៖ ឧបករណ៍អ្នកអភិវឌ្ឍន៍របស់ iPhone មិនទាន់រួចរាល់នៅឡើយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth 사용 중: iPhone의 개발자 도구가 아직 준비되지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruker Bluetooth: iPhonens utviklerverktøy er ikke klare ennå."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Używany jest Bluetooth: narzędzia programisty na iPhonie nie są jeszcze gotowe."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth: as ferramentas de desenvolvedor do iPhone ainda não estão prontas."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется Bluetooth: инструменты разработчика на iPhone ещё не готовы."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังใช้ Bluetooth: เครื่องมือนักพัฒนาของ iPhone ยังไม่พร้อม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth kullanılıyor: iPhone’un geliştirici araçları henüz hazır değil."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використовується Bluetooth: інструменти розробника на iPhone ще не готові."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang dùng Bluetooth: công cụ nhà phát triển của iPhone chưa sẵn sàng."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用蓝牙：iPhone 的开发者工具尚未就绪。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用藍牙：iPhone 的開發者工具尚未就緒。"
+          }
+        }
+      }
+    },
+    "phone.connection.reason.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using Bluetooth while cmux checks Cable."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُستخدم Bluetooth بينما يتحقق cmux من الكابل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koristi se Bluetooth dok cmux provjerava Kabl."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruger Bluetooth, mens cmux tjekker Kabel."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth wird verwendet, während cmux Kabel prüft."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth mientras cmux comprueba Cable."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth utilisé pendant que cmux vérifie Câble."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In uso Bluetooth mentre cmux verifica Cavo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmuxがケーブルを確認している間はBluetoothを使用します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងប្រើ Bluetooth ខណៈ cmux ពិនិត្យ ខ្សែ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux가 케이블을 확인하는 동안 Bluetooth를 사용합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruker Bluetooth mens cmux sjekker Kabel."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Używany jest Bluetooth, dopóki cmux sprawdza Kabel."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth enquanto o cmux verifica Cabo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется Bluetooth, пока cmux проверяет кабель."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังใช้ Bluetooth ระหว่างที่ cmux ตรวจสอบสายเคเบิล"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux Kablo’yu denetlerken Bluetooth kullanılıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використовується Bluetooth, поки cmux перевіряє кабель."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang dùng Bluetooth trong khi cmux kiểm tra Cáp."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 检查线缆期间正在使用蓝牙。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux 檢查連接線期間正在使用藍牙。"
+          }
+        }
+      }
+    },
+    "phone.connection.reason.notAvailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using Bluetooth: this version of cmux can’t use Cable yet."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُستخدم Bluetooth: لا يمكن لهذا الإصدار من cmux استخدام الكابل بعد."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koristi se Bluetooth: ova verzija cmuxa još ne može koristiti Kabl."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruger Bluetooth: Denne version af cmux kan ikke bruge Kabel endnu."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth wird verwendet: Diese Version von cmux kann Kabel noch nicht verwenden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth: esta versión de cmux aún no puede usar Cable."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth utilisé : cette version de cmux ne peut pas encore utiliser Câble."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In uso Bluetooth: questa versione di cmux non può ancora usare Cavo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetoothを使用中：このバージョンのcmuxではまだケーブルを使えません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងប្រើ Bluetooth៖ កំណែ cmux នេះមិនទាន់អាចប្រើ ខ្សែ បាននៅឡើយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth 사용 중: 이 버전의 cmux는 아직 케이블을 사용할 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruker Bluetooth: Denne versjonen av cmux kan ikke bruke Kabel ennå."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Używany jest Bluetooth: ta wersja cmux nie może jeszcze używać Kabla."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth: esta versão do cmux ainda não pode usar Cabo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется Bluetooth: эта версия cmux пока не может использовать кабель."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังใช้ Bluetooth: cmux เวอร์ชันนี้ยังใช้สายเคเบิลไม่ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth kullanılıyor: cmux’un bu sürümü henüz Kablo’yu kullanamıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використовується Bluetooth: ця версія cmux поки не може використовувати кабель."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang dùng Bluetooth: phiên bản cmux này chưa dùng được Cáp."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用蓝牙：此版本的 cmux 暂时无法使用线缆。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用藍牙：此版本的 cmux 暫時無法使用連接線。"
+          }
+        }
+      }
+    },
+    "phone.connection.reason.chosenBluetooth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using Bluetooth, as chosen in Settings."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُستخدم Bluetooth كما هو محدد في الإعدادات."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koristi se Bluetooth, kako je odabrano u Postavkama."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruger Bluetooth som valgt i Indstillinger."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth wird verwendet, wie in den Einstellungen gewählt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth, como se eligió en Ajustes."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bluetooth utilisé, comme choisi dans Réglages."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In uso Bluetooth, come scelto in Impostazioni."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「設定」での選択どおりBluetoothを使用しています。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងប្រើ Bluetooth តាមការជ្រើសរើសក្នុង ការកំណត់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정에서 선택한 대로 Bluetooth를 사용 중입니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruker Bluetooth, slik det er valgt i Innstillinger."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Używany jest Bluetooth, zgodnie z wyborem w Ustawieniach."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Bluetooth, conforme escolhido em Ajustes."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется Bluetooth, как выбрано в настройках."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังใช้ Bluetooth ตามที่เลือกไว้ในการตั้งค่า"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayarlar’da seçildiği gibi Bluetooth kullanılıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використовується Bluetooth, як вибрано в параметрах."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang dùng Bluetooth, như đã chọn trong Cài đặt."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用蓝牙，按“设置”中的选择。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用藍牙，依「設定」中的選擇。"
+          }
+        }
+      }
+    },
+    "phone.connection.reason.chosenCable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Using Cable, as chosen in Settings."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يُستخدم الكابل كما هو محدد في الإعدادات."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Koristi se Kabl, kako je odabrano u Postavkama."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruger Kabel som valgt i Indstillinger."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel wird verwendet, wie in den Einstellungen gewählt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Cable, como se eligió en Ajustes."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Câble utilisé, comme choisi dans Réglages."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In uso Cavo, come scelto in Impostazioni."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「設定」での選択どおりケーブルを使用しています。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងប្រើ ខ្សែ តាមការជ្រើសរើសក្នុង ការកំណត់។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정에서 선택한 대로 케이블을 사용 중입니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bruker Kabel, slik det er valgt i Innstillinger."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Używany jest Kabel, zgodnie z wyborem w Ustawieniach."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usando Cabo, conforme escolhido em Ajustes."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Используется кабель, как выбрано в настройках."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังใช้สายเคเบิลตามที่เลือกไว้ในการตั้งค่า"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayarlar’da seçildiği gibi Kablo kullanılıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Використовується кабель, як вибрано в параметрах."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang dùng Cáp, như đã chọn trong Cài đặt."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用线缆，按“设置”中的选择。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在使用連接線，依「設定」中的選擇。"
+          }
+        }
+      }
+    },
+    "phone.connection.reason.cableNotReady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cable is chosen in Settings, but one of its steps is left."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الكابل محدد في الإعدادات، لكن إحدى خطواته لم تكتمل بعد."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabl je odabran u Postavkama, ali je jedan od njegovih koraka preostao."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel er valgt i Indstillinger, men et af trinene mangler."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel ist in den Einstellungen gewählt, aber einer seiner Schritte ist noch offen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cable está elegido en Ajustes, pero queda uno de sus pasos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Câble est choisi dans Réglages, mais il reste une de ses étapes."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cavo è scelto in Impostazioni, ma manca ancora uno dei suoi passaggi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「設定」でケーブルが選択されていますが、手順が残っています。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ខ្សែ ត្រូវបានជ្រើសរើសក្នុង ការកំណត់ ប៉ុន្តែនៅសល់ជំហានមួយរបស់វា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정에서 케이블을 선택했지만 남은 단계가 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel er valgt i Innstillinger, men ett av trinnene gjenstår."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel jest wybrany w Ustawieniach, ale został jeszcze jeden z jego kroków."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cabo está escolhido em Ajustes, mas falta uma das etapas dele."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В настройках выбран кабель, но один из его шагов не выполнен."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลือกสายเคเบิลไว้ในการตั้งค่า แต่ยังเหลือขั้นตอนหนึ่ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayarlar’da Kablo seçili, ancak adımlarından biri kaldı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "У параметрах вибрано кабель, але один із його кроків не виконано."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cáp được chọn trong Cài đặt, nhưng còn một bước của nó chưa xong."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在“设置”中选择线缆，但还有一个步骤未完成。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在「設定」中選擇連接線，但還有一個步驟未完成。"
+          }
+        }
+      }
+    },
+    "phone.connection.reason.cableChosenNotAvailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cable is chosen in Settings, but this version of cmux can’t use it yet."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الكابل محدد في الإعدادات، لكن لا يمكن لهذا الإصدار من cmux استخدامه بعد."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabl je odabran u Postavkama, ali ga ova verzija cmuxa još ne može koristiti."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel er valgt i Indstillinger, men denne version af cmux kan ikke bruge det endnu."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel ist in den Einstellungen gewählt, aber diese Version von cmux kann es noch nicht verwenden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cable está elegido en Ajustes, pero esta versión de cmux aún no puede usarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Câble est choisi dans Réglages, mais cette version de cmux ne peut pas encore l’utiliser."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cavo è scelto in Impostazioni, ma questa versione di cmux non può ancora usarlo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「設定」でケーブルが選択されていますが、このバージョンのcmuxではまだ使えません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ខ្សែ ត្រូវបានជ្រើសរើសក្នុង ការកំណត់ ប៉ុន្តែកំណែ cmux នេះមិនទាន់អាចប្រើវាបាននៅឡើយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "설정에서 케이블을 선택했지만 이 버전의 cmux는 아직 사용할 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel er valgt i Innstillinger, men denne versjonen av cmux kan ikke bruke den ennå."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kabel jest wybrany w Ustawieniach, ale ta wersja cmux nie może go jeszcze używać."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cabo está escolhido em Ajustes, mas esta versão do cmux ainda não pode usá-lo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В настройках выбран кабель, но эта версия cmux пока не может его использовать."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เลือกสายเคเบิลไว้ในการตั้งค่า แต่ cmux เวอร์ชันนี้ยังใช้ไม่ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayarlar’da Kablo seçili, ancak cmux’un bu sürümü henüz onu kullanamıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "У параметрах вибрано кабель, але ця версія cmux поки не може його використовувати."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cáp được chọn trong Cài đặt, nhưng phiên bản cmux này chưa dùng được."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在“设置”中选择线缆，但此版本的 cmux 暂时无法使用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在「設定」中選擇連接線，但此版本的 cmux 暫時無法使用。"
+          }
+        }
+      }
+    },
     "phone.status.allowBluetoothButton": {
       "extractionState": "manual",
       "localizations": {

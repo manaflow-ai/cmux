@@ -290,6 +290,79 @@ function iphoneSteps(current: number, doneBefore = current) {
   }));
 }
 
+/** Cable's checklist as the app sends it (IPhoneConnectionStrings.swift, cmux-phone-core connection.rs): steps before
+ * `current` done, `current` the one to do now (`unknown` while it can't be read), the rest to come; 4: all done. */
+const CABLE_STEPS: [string, string, string][] = [
+  ["xcode", "Install Xcode and open it once", "On this Mac: install Xcode from the App Store, open it once and let it finish installing."],
+  IPHONE_STEPS[0]!,
+  IPHONE_STEPS[4]!,
+  [
+    "developerTools",
+    "Developer tools ready on the iPhone",
+    "Keep your iPhone unlocked and plugged in, then open Xcode > Window > Devices and Simulators and wait until it finishes preparing the iPhone.",
+  ],
+];
+function cableSteps(current: number, unknown = false) {
+  return CABLE_STEPS.map(([id, title, detail], index) => ({
+    id,
+    title,
+    detail,
+    state:
+      index < current
+        ? ("done" as const)
+        : index === current
+          ? unknown
+            ? ("unknown" as const)
+            : ("current" as const)
+          : ("todo" as const),
+  }));
+}
+/** The iPhone Use status with both connections (IPhoneUsePage.connectionJSON). */
+function iphoneConnection(
+  active: "cable" | "bluetooth",
+  preference: "automatic" | "cable" | "bluetooth",
+  reason: "chosen" | "cable_ready" | "cable_step" | "cable_checking" | "cable_not_available",
+  line: string,
+  cableCurrent: number,
+  bluetoothCurrent = 5,
+) {
+  return {
+    phone_name: "Aziz's iPhone",
+    line:
+      bluetoothCurrent >= 5
+        ? "Ready. Ask an agent to use your iPhone, for example “take a screenshot of my iPhone”."
+        : "On your iPhone, open Settings > Bluetooth and tap “Aziz’s MacBook Pro”, then Pair.",
+    ready: bluetoothCurrent >= 5,
+    allow_bluetooth: false,
+    steps: iphoneSteps(bluetoothCurrent),
+    connection: {
+      preference,
+      active,
+      reason,
+      line,
+      options: [
+        {
+          id: "cable" as const,
+          title: "Cable",
+          needs:
+            "Live screen, real touches, buttons and keys over the USB cable, with no AssistiveTouch. Needs Xcode on this Mac, Developer Mode on the iPhone and the cable plugged in.",
+          active: active === "cable",
+          ready: cableCurrent >= 4,
+          steps: cableSteps(cableCurrent),
+        },
+        {
+          id: "bluetooth" as const,
+          title: "Bluetooth",
+          needs:
+            "This Mac acts as a Bluetooth keyboard and pointer. Needs pairing and AssistiveTouch; the screen still comes over the cable.",
+          active: active === "bluetooth",
+          ready: bluetoothCurrent >= 5,
+        },
+      ],
+    },
+  };
+}
+
 const focusIPhoneUse: PageFixtureStep = {
   selector: '[data-card="iphone-use"] [data-iphone-mode][data-checked] input',
   action: "focus",
@@ -1769,6 +1842,56 @@ Object.assign(variants, {
     },
     steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
     note: "A Bluetooth problem with no step of its own: Trust and Bluetooth done, the line says what is wrong.",
+  }),
+  // Cable and Bluetooth (iphoneUse.connection): both options with what each needs, the one in use and why.
+  "iphone-use-connection-developer-mode-off": variant("iphoneUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [],
+        status: iphoneConnection("bluetooth", "automatic", "cable_step", "Using Bluetooth: Developer Mode is off.", 2, 4),
+      },
+    },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-connection-option]'), focusIPhoneUse],
+    note: "Automatic with Developer Mode off: Bluetooth in use, Cable's checklist stops at Developer Mode.",
+  }),
+  "iphone-use-connection-no-xcode": variant("iphoneUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [],
+        status: iphoneConnection("bluetooth", "automatic", "cable_step", "Using Bluetooth: Xcode isn’t set up for Cable yet.", 0),
+      },
+    },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-connection-option]'), focusIPhoneUse],
+    note: "No Xcode yet: Bluetooth (ready) in use; Cable's first step is to install and open Xcode.",
+  }),
+  "iphone-use-connection-cable-ready": variant("iphoneUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [],
+        status: iphoneConnection("cable", "automatic", "cable_ready", "Using Cable: every step is done.", 4, 3),
+      },
+    },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-connection-option][data-active]'), focusIPhoneUse],
+    note: "Every Cable step done: Automatic uses Cable (real touches, no AssistiveTouch) while Bluetooth still needs pairing.",
+  }),
+  "iphone-use-connection-cable-chosen": variant("iphoneUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [],
+        status: iphoneConnection("cable", "cable", "chosen", "Cable is chosen in Settings, but one of its steps is left.", 3),
+      },
+    },
+    options: { values: { "iphoneUse.connection": "cable" } },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-connection="cable"][data-checked]'), focusIPhoneUse],
+    note: "Cable chosen: kept while its developer tools are not ready yet (no silent switch to Bluetooth).",
   }),
   "iphone-use-full-access": variant("iphoneUse", {
     host: { ...host, computer_use: computerUseReady },

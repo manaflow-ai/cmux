@@ -671,3 +671,47 @@ fn status_reports_bluetooth_readiness_only() {
     assert!(status.get("driver_setting").is_none(), "{status}");
     assert!(!status.to_string().contains("xctest") && !status.to_string().contains("mirroring"));
 }
+
+/// ip_status reports the connection the phone uses (Cable or Bluetooth) and why, as the app says
+/// it, and keeps the Cable driver among the drivers it lists.
+#[test]
+fn status_reports_the_connection_and_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut fake = phone_app(dir.path());
+    let connection = json!({
+        "active": "bluetooth",
+        "preference": "automatic",
+        "reason": "cable_step",
+        "step": "developerMode",
+        "cable_ready": false,
+        "message": "Bluetooth, because Developer Mode is off on the iPhone.",
+        "cable_steps": [
+            {"step": "xcode", "state": "done"},
+            {"step": "trust", "state": "done"},
+            {"step": "developerMode", "state": "current"},
+            {"step": "developerTools", "state": "todo"},
+        ],
+    });
+    fake.action_answers.insert(
+        "phone status".into(),
+        Ok(json!({
+            "device": "dev:B",
+            "drivers": [
+                {"driver": "cable", "state": "needs_setup", "step": "Turn on Developer Mode"},
+                {"driver": "bluetooth", "state": "ready"},
+                {"driver": "xctest", "state": "ready"},
+            ],
+            "driver": "bluetooth",
+            "connection": connection,
+        })),
+    );
+    let mut server = Server::new(fake, None);
+    let result = call(&mut server, "ip_status", json!({"phone": "dev:B"}));
+    assert_eq!(result["isError"], false, "{result}");
+    let status = body(&result);
+    assert_eq!(status["connection"], connection);
+    let drivers: Vec<&str> =
+        status["drivers"].as_array().unwrap().iter().filter_map(|d| d["driver"].as_str()).collect();
+    assert_eq!(drivers, ["cable", "bluetooth"]);
+    assert_eq!(status["driver"], "bluetooth");
+}

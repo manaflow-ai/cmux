@@ -99,11 +99,13 @@ const MAX_BATCH_STEPS: usize = 50;
 /// The most characters of the app's own failure text kept in an error's details.
 const MAX_DETAIL: usize = 2000;
 
-/// The one real-iPhone driver iPhone Use offers.
+/// The Bluetooth driver, the one a caller may still name as `driver`.
 const BLUETOOTH: &str = "bluetooth";
+/// The real-iPhone drivers iPhone Use offers: Bluetooth, and Cable (USB through Xcode) once the
+/// app has it. Which one a phone uses is the person's setting `iphoneUse.connection`.
+const OFFERED_DRIVERS: [&str; 2] = [BLUETOOTH, "cable"];
 /// The refusal for any other `driver` (one sentence).
-pub(super) const DRIVER_REFUSED: &str =
-    "iPhone Use drives iPhones over Bluetooth only; leave out driver.";
+pub(super) const DRIVER_REFUSED: &str = "iPhone Use picks Cable or Bluetooth itself from the person's setting in Settings > iPhone Use; leave out driver.";
 
 /// What a tool does with the phone, for its annotations.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,7 +161,7 @@ pub(super) static TOOLS: &[IpTool] = &[
     IpTool {
         name: STATUS,
         title: "Phone status",
-        description: "One iPhone: connected or not, screen size in points, the inputs it takes, whether its Bluetooth driver is ready (or the one setup step left), and what iPhone Use allows an agent to do with it now (allow, ask, deny and why).",
+        description: "One iPhone: connected or not, screen size in points, the inputs it takes, whether its Bluetooth driver is ready (or the one setup step left), its connection (connection.active: cable or bluetooth, with connection.reason, connection.message and Cable's steps), and what iPhone Use allows an agent to do with it now (allow, ask, deny and why).",
         action: Some("phone status"),
         kind: Kind::Reads,
         properties: none,
@@ -417,8 +419,9 @@ fn text(arguments: &Map<String, Value>, name: &str) -> Result<Option<String>, St
     }
 }
 
-/// iPhone Use drives a phone over Bluetooth only, so `driver` is no argument any more: a caller
-/// that still passes one may name `bluetooth` (nothing changes); any other driver is refused.
+/// iPhone Use picks the connection itself (`iphoneUse.connection`), so `driver` is no argument any
+/// more: a caller that still passes one may name `bluetooth` (nothing changes); any other driver is
+/// refused.
 fn only_bluetooth(arguments: &Map<String, Value>) -> Result<(), String> {
     match arguments.get("driver") {
         None | Some(Value::Null) => Ok(()),
@@ -427,14 +430,16 @@ fn only_bluetooth(arguments: &Map<String, Value>) -> Result<(), String> {
     }
 }
 
-/// `ip_status` reports the Bluetooth driver alone: an app that still lists other drivers (or the
-/// `iphoneUse.driver` setting) has them taken out, so an agent never sees a driver it cannot use.
-fn bluetooth_only(result: &mut Value) {
+/// `ip_status` reports the offered drivers alone (Bluetooth, Cable): an app that still lists other
+/// drivers (or the old `iphoneUse.driver` setting) has them taken out, so an agent never sees a
+/// driver it cannot use. `connection` (which one the phone uses, the setting and why) passes as is.
+fn offered_drivers_only(result: &mut Value) {
+    let offered = |driver: &Value| driver.as_str().is_some_and(|d| OFFERED_DRIVERS.contains(&d));
     parsed(result, "drivers");
     if let Some(drivers) = result.get_mut("drivers").and_then(Value::as_array_mut) {
-        drivers.retain(|row| row["driver"] == BLUETOOTH);
+        drivers.retain(|row| offered(&row["driver"]));
     }
-    if result.get("driver").is_some_and(|driver| driver != BLUETOOTH)
+    if result.get("driver").is_some_and(|driver| !offered(driver))
         && let Some(fields) = result.as_object_mut()
     {
         fields.remove("driver");
@@ -710,7 +715,7 @@ impl<B: Backend> Server<B> {
                 super::success(result, false)
             }
             STATUS => {
-                bluetooth_only(&mut result);
+                offered_drivers_only(&mut result);
                 super::success(result, false)
             }
             SCREENSHOT => {

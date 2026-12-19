@@ -531,6 +531,63 @@
             "permission",
             "approve"
           ]
+        },
+        {
+          "key": "iphoneUse.connection",
+          "name": "iphoneUseConnection",
+          "note": "How cmux reaches a real iPhone: Cable (live screen, touches, buttons and keys over the USB cable through Xcode's CoreDevice) or Bluetooth (this Mac as a Bluetooth keyboard and pointer, AssistiveTouch on the phone). One value for the Mac, not per phone: Automatic decides per phone from that phone's Cable checks. The raw values and the choice are cmux-phone-core's (connection::Preference, connection::choose). Under iphoneUse.*, so person-only like iphoneUse.mode.",
+          "title": {
+            "key": "settings.iphoneUse.connection",
+            "text": "Connection"
+          },
+          "help": {
+            "key": "settings.iphoneUse.connection.help",
+            "text": "How cmux reaches your iPhone. Automatic uses Cable once its steps are done, and Bluetooth until then."
+          },
+          "summary": {
+            "key": "settings.iphoneUse.connection.summary",
+            "text": "Cable or Bluetooth for your iPhone"
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "automatic",
+              "title": {
+                "key": "settings.iphoneUse.connection.automatic",
+                "text": "Automatic"
+              }
+            },
+            {
+              "value": "cable",
+              "title": {
+                "key": "settings.iphoneUse.connection.cable",
+                "text": "Cable"
+              }
+            },
+            {
+              "value": "bluetooth",
+              "title": {
+                "key": "settings.iphoneUse.connection.bluetooth",
+                "text": "Bluetooth"
+              }
+            }
+          ],
+          "default": "automatic",
+          "swift_enum": {
+            "name": "IPhoneUseConnection",
+            "generated": true
+          },
+          "keywords": [
+            "iphone use",
+            "iphone",
+            "phone",
+            "cable",
+            "usb",
+            "bluetooth",
+            "xcode",
+            "developer mode",
+            "connection"
+          ]
         }
       ]
     },

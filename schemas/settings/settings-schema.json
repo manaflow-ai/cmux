@@ -2460,7 +2460,8 @@
           {
             "key" : "settings.group.iphoneUse",
             "rows" : [
-              "iphoneUse.mode"
+              "iphoneUse.mode",
+              "iphoneUse.connection"
             ],
             "title" : {
               "key" : "settings.group.iphoneUse",
@@ -2793,6 +2794,31 @@
 
         ],
         "groups" : [
+          {
+            "key" : "settings.group.labs",
+            "rows" : [
+              "labs.previewFeatures",
+              "labs.appStore",
+              "labs.liveTree",
+              "labs.voiceRoom",
+              "labs.voiceRoomURL",
+              "labs.machineJoin",
+              "labs.liveCode",
+              "labs.bundledCodexAppServer",
+              "labs.pauseAgentMachines",
+              "labs.chatMultiplayer",
+              "labs.automations",
+              "labs.commentThreads",
+              "labs.previousBuild",
+              "labs.autoCloud",
+              "labs.teamCompute",
+              "labs.connectionsUpcoming"
+            ],
+            "title" : {
+              "key" : "settings.group.labs",
+              "text" : "Labs"
+            }
+          },
           {
             "key" : "experimental.1",
             "rows" : [
@@ -16401,6 +16427,169 @@
       "title" : {
         "key" : "settings.iphoneUse.mode",
         "text" : "iPhone Use"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        "automatic",
+        "cable",
+        "bluetooth"
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.iphoneUse.connection.automatic",
+            "text" : "Automatic"
+          },
+          "value" : "automatic"
+        },
+        {
+          "title" : {
+            "key" : "settings.iphoneUse.connection.cable",
+            "text" : "Cable"
+          },
+          "value" : "cable"
+        },
+        {
+          "title" : {
+            "key" : "settings.iphoneUse.connection.bluetooth",
+            "text" : "Bluetooth"
+          },
+          "value" : "bluetooth"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "automatic",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.iphoneUse",
+        "text" : "iPhone Use"
+      },
+      "help" : {
+        "key" : "settings.iphoneUse.connection.help",
+        "text" : "How cmux reaches your iPhone. Automatic uses Cable once its steps are done, and Bluetooth until then."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "iphoneUse.connection",
+      "keywords" : [
+        "iphone use",
+        "iphone",
+        "phone",
+        "cable",
+        "usb",
+        "bluetooth",
+        "xcode",
+        "developer mode",
+        "connection"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "iphoneUse",
+        "connection"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "general",
+      "summary" : {
+        "key" : "settings.iphoneUse.connection.summary",
+        "text" : "Cable or Bluetooth for your iPhone"
+      },
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:iphoneUse.connection"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.iphoneUse.connection",
+        "text" : "Connection"
       },
       "validation" : "portable"
     },
@@ -93711,7 +93900,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : true,
+      "default" : false,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.sidebar",
@@ -93719,7 +93908,7 @@
       },
       "help" : {
         "key" : "settings.sidebar.showAgentSessions.help",
-        "text" : "Sessions an agent starts list under the session that started them. Turn this off to keep them in the parent chat's list; one that needs you still shows."
+        "text" : "Sessions an agent starts list under the session that started them. Off, they stay in the parent chat's list; one that needs you still shows."
       },
       "kept_on_reset_all" : false,
       "key" : "sidebar.showAgentSessions",

@@ -531,6 +531,25 @@ export type IPhoneUseStatus = {
   busy?: boolean;
   /** The whole setup as a checklist, in order (host-localized); absent from an older app. */
   steps?: IPhoneUseStep[];
+  /** Cable and Bluetooth, which one the phone uses and why; null before Cable's checks are read, absent from an older app. */
+  connection?: IPhoneUseConnection | null;
+};
+/** The connection the status phone uses (setting `iphoneUse.connection`): `line` says which and why (host-localized). */
+export type IPhoneUseConnection = {
+  preference: "automatic" | "cable" | "bluetooth";
+  active: "cable" | "bluetooth";
+  reason: "chosen" | "cable_ready" | "cable_step" | "cable_checking" | "cable_not_available";
+  line: string;
+  /** Cable then Bluetooth: what each needs; Cable carries its checklist, Bluetooth's is the status's `steps`. */
+  options: IPhoneUseConnectionOption[];
+};
+export type IPhoneUseConnectionOption = {
+  id: "cable" | "bluetooth";
+  title: string;
+  needs: string;
+  active: boolean;
+  ready: boolean;
+  steps?: IPhoneUseStep[];
 };
 /** One setup step: done, the one to do now (current), still to come (todo), or one cmux can't read (unknown). */
 export type IPhoneUseStep = {

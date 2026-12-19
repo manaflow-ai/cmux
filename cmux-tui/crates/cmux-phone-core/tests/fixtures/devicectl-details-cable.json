@@ -1,0 +1,302 @@
+{
+  "info": {
+    "commandType": "devicectl.device.info.details",
+    "jsonVersion": 6,
+    "outcome": "success",
+    "version": "699.4"
+  },
+  "result": {
+    "capabilities": [
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.acquireusageassertion",
+        "name": "Acquire Usage Assertion"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.applicationcontrol",
+        "name": "Application Control"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.capturescreenshot",
+        "name": "Capture Screenshot"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.capturesysdiagnose",
+        "name": "Capture Sysdiagnose"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.configurationprofiles",
+        "name": "Configuration Profile Management"
+      },
+      {
+        "featureIdentifier": "com.apple.dt.serviceconnection.create",
+        "name": "Create Service Connection"
+      },
+      {
+        "featureIdentifier": "com.apple.dt.servicesocket.create",
+        "name": "Create Service Socket"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.customizeappearancesettings",
+        "name": "Customize Appearance Settings"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.customizeliquidglass",
+        "name": "Customize Liquid Glass"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.customizeuistyle",
+        "name": "Customize User Interface Style"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.remote.devicecontrol.orientation",
+        "name": "Device Orientation"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.disableddiservices",
+        "name": "Disable Developer Disk Image Services"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.disconnectdevice",
+        "name": "Disconnect from Device"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.fetchappicons",
+        "name": "Fetch Application Icons"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.getauthlistingidentifiers",
+        "name": "Fetch AuthListing Identifiers"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.fetchddimetadata",
+        "name": "Fetch Developer Disk Image Services Metadata"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.getdeviceinfo",
+        "name": "Fetch Extended Device Info"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.fetchdyldsharecache",
+        "name": "Fetch dyld Shared Cache Files"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.filesystemoperation",
+        "name": "File Handle Operation"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.getdisplayinfo",
+        "name": "Get Display Information"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.getlockstate",
+        "name": "Get Lock State"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.getmediastreamserverstatus",
+        "name": "Get Media Stream Server Status"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.getmediasupportinfo",
+        "name": "Get Support Info for Media Streams"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.remote.hid.button",
+        "name": "HID Button"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.remote.hid.digitizer",
+        "name": "HID Digitizer"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.remote.hid.keyboard",
+        "name": "HID Keyboard"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.remote.hid.scroll",
+        "name": "HID Scroll"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.remote.hid.vendordefined",
+        "name": "HID Vendor Defined"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.installapp",
+        "name": "Install Application"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.installroot",
+        "name": "Install Root"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.launchapplication",
+        "name": "Launch Application"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.listFiles",
+        "name": "List Files"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.listroots",
+        "name": "List Roots"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.default.user.credentials",
+        "name": "Modify Credentials for Default Users for a Device"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.tags",
+        "name": "Modify Tags"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.monitorfilechanges",
+        "name": "Monitor File Changes"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.monitormotion",
+        "name": "Monitor Motion"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.monitorprocesstermination",
+        "name": "Monitor Process for Termination"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.observedarwinnotification",
+        "name": "Observe Darwin Notifications"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.pasteboard",
+        "name": "Pasteboard"
+      },
+      {
+        "featureIdentifier": "com.apple.dt.customer.postdarwinnotification",
+        "name": "Post Darwin Notification"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.processcontrol",
+        "name": "Process Control"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.provisioningprofiles",
+        "name": "Provisioning Profile Management"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.querymobilegestalt",
+        "name": "Query MobileGestalt"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.rebootdevice",
+        "name": "Reboot Device"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.renamedevice",
+        "name": "Rename Device"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.screenrecording",
+        "name": "Screen Recording"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.sendmemorywarningtoprocess",
+        "name": "Send Memory Warning to Process"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.sendsignaltoprocess",
+        "name": "Send Signal to Process"
+      },
+      {
+        "featureIdentifier": "com.apple.dt.profile",
+        "name": "Service Hub Profile"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.servicexpcpeerconnection",
+        "name": "Service XPC Peer Connection"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.simulatelocation",
+        "name": "Simulate Device Location"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.spawnexecutable",
+        "name": "Spawn Executable"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.startaudiooutput",
+        "name": "Start Audio Output"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.startmediastream",
+        "name": "Start Media Stream"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.startvideooutput",
+        "name": "Start Video Output"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.stopmediastream",
+        "name": "Stop Media Stream"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.streamapplist",
+        "name": "Stream Application List"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.streamprocesslist",
+        "name": "Stream Process List"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.transferFiles",
+        "name": "Transfer Files"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.uninstallapp",
+        "name": "Uninstall Application"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.uninstallroot",
+        "name": "Uninstall Root"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.remote.universalhid",
+        "name": "Universal HID Service Pool"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.remote.universalhidservice",
+        "name": "UniversalHIDService"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.unpairdevice",
+        "name": "Unpair Host Pairing"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.viewdevicescreen",
+        "name": "View Device Screen"
+      },
+      {
+        "featureIdentifier": "com.apple.coredevice.feature.voiceover",
+        "name": "VoiceOver"
+      }
+    ],
+    "connectionProperties": {
+      "authenticationType": "manualPairing",
+      "pairingState": "paired",
+      "transportType": "wired",
+      "tunnelState": "connected"
+    },
+    "deviceProperties": {
+      "bootState": "booted",
+      "ddiServicesAvailable": true,
+      "developerModeStatus": "enabled",
+      "name": "Test’s iPhone",
+      "osVersionNumber": "27.2"
+    },
+    "hardwareProperties": {
+      "deviceType": "iPhone",
+      "marketingName": "iPhone 16 Pro",
+      "platform": "iOS",
+      "productType": "iPhone17,1",
+      "reality": "physical",
+      "udid": "00008140-0000000000000001"
+    },
+    "identifier": "E4058DA9-F4C7-52DD-951D-0354061B8E89"
+  }
+}

@@ -1,4 +1,34 @@
 {
+  "phone.connection.bluetooth.title": {
+    "class": "brand",
+    "source": "Bluetooth"
+  },
+  "settings.iphoneUse.connection.bluetooth": {
+    "class": "brand",
+    "source": "Bluetooth"
+  },
+  "phone.connection.cable.title": {
+    "source": "Cable",
+    "identityLocales": {
+      "es": {
+        "reason": "Cable is the standard Spanish word for a cable.",
+        "values": [
+          "Cable"
+        ]
+      }
+    }
+  },
+  "settings.iphoneUse.connection.cable": {
+    "source": "Cable",
+    "identityLocales": {
+      "es": {
+        "reason": "Cable is the standard Spanish word for a cable.",
+        "values": [
+          "Cable"
+        ]
+      }
+    }
+  },
   "mobile.billing.plan.next_plus": {
     "class": "brand",
     "source": "Plus"

@@ -109,7 +109,8 @@ public struct IPhoneUseActions {
         return .key(key, modifiers: modifiers, repeat: min(max(count, 1), PhoneKey.maxRepeat))
     }
 
-    /// `phone.status`: one phone's state, screen, inputs, Bluetooth driver readiness and what iPhone Use decides for it.
+    /// `phone.status`: one phone's state, screen, inputs, Bluetooth driver readiness, its connection (Cable or Bluetooth, and
+    /// why) and what iPhone Use decides for it.
     @MainActor
     static func status(_ invocation: ActionInvocation, _ phones: PhoneService) async throws -> [String: ActionResultValue] {
         let device = try await PhoneActionArgs.device(invocation, phones)
@@ -128,6 +129,9 @@ public struct IPhoneUseActions {
                 return .object(["driver": .string(kind.rawValue)].merging(driverFields(state)) { $1 })
             })
             if readiness[.bluetooth] == .ready { result["driver"] = .string(IPhoneDriverKind.bluetooth.rawValue) }
+            if let connection = await IPhoneConnectionAnswers.connection(device, phones) {
+                result["connection"] = .object(IPhoneConnectionAnswers.fields(connection))
+            }
         }
         // After the readiness read: a real phone's inputs follow its driver, and read before it they said "screenshot,
         // record" beside a ready Bluetooth driver on the first status after launch (iphone-use-preview15, 2026-12-18).

@@ -83,3 +83,59 @@
   gap: var(--ds-space-2);
   align-items: center;
 }
+
+/* Two connections, Cable and Bluetooth (IPhoneUseCard ConnectionOption): the line saying which one the phone uses
+   and why, then each option as a quiet panel, the one in use outlined in the accent with an "In Use" mark, each with
+   what it needs and its own checklist. */
+.iphone-connection-line {
+  font-weight: var(--weight-emphasis);
+}
+
+.iphone-connection-options {
+  display: grid;
+  gap: var(--ds-space-3);
+  margin: var(--ds-space-3) 0 0;
+}
+
+.iphone-connection-option {
+  padding: var(--ds-space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--ds-radius-sm);
+}
+
+.iphone-connection-option[data-active] {
+  border-color: var(--accent);
+}
+
+.iphone-connection-option-head {
+  display: flex;
+  gap: var(--ds-space-3);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.iphone-connection-option-label {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.iphone-connection-option-title {
+  display: flex;
+  gap: var(--ds-space-2);
+  align-items: center;
+  font-weight: var(--weight-emphasis);
+}
+
+.iphone-connection-active {
+  padding: 1px var(--ds-space-2);
+  border-radius: var(--ds-radius-full, 999px);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.8em;
+  font-weight: var(--weight-emphasis);
+}
+
+.iphone-connection-option .iphone-steps {
+  margin-top: var(--ds-space-2);
+}

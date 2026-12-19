@@ -232,3 +232,101 @@ test("an app that sends no steps still shows the one status line and no checklis
   expect(card(page.container)!.querySelector("[data-iphone-step]")).toBeNull();
   page.unmount();
 });
+
+/** Cable and Bluetooth as the app sends them (IPhoneUsePage.connectionJSON): Automatic, Developer Mode off, so
+ * Bluetooth is in use and Cable's checklist stops at Developer Mode. */
+const connectionStatus = (active: "cable" | "bluetooth" = "bluetooth") => ({
+  phone_name: "Aziz's iPhone",
+  line: "Ready.",
+  ready: true,
+  allow_bluetooth: false,
+  steps: [{ id: "trust", state: "done" as const, title: "Connect and trust", detail: "Plug in." }],
+  connection: {
+    preference: "automatic" as const,
+    active,
+    reason: active === "cable" ? ("cable_ready" as const) : ("cable_step" as const),
+    line: active === "cable" ? "Using Cable: every step is done." : "Using Bluetooth: Developer Mode is off.",
+    options: [
+      {
+        id: "cable" as const,
+        title: "Cable",
+        needs: "Live screen, real touches, buttons and keys over the USB cable, with no AssistiveTouch.",
+        active: active === "cable",
+        ready: active === "cable",
+        steps: [
+          { id: "xcode", state: "done" as const, title: "Install Xcode and open it once", detail: "Install Xcode." },
+          { id: "trust", state: "done" as const, title: "Connect and trust", detail: "Plug in." },
+          {
+            id: "developerMode",
+            state: active === "cable" ? ("done" as const) : ("current" as const),
+            title: "Turn on Developer Mode",
+            detail: "Settings > Privacy & Security > Developer Mode.",
+          },
+          {
+            id: "developerTools",
+            state: active === "cable" ? ("done" as const) : ("todo" as const),
+            title: "Developer tools ready on the iPhone",
+            detail: "Open Xcode.",
+          },
+        ],
+      },
+      {
+        id: "bluetooth" as const,
+        title: "Bluetooth",
+        needs: "This Mac acts as a Bluetooth keyboard and pointer.",
+        active: active === "bluetooth",
+        ready: true,
+      },
+    ],
+  },
+});
+
+test("the connection picker lists Automatic, Cable and Bluetooth, Automatic by default, and writes iphoneUse.connection", async () => {
+  const page = await renderPage({ path: PATH });
+  await settle();
+  const element = card(page.container)!;
+  expect(page.container.querySelectorAll('[data-row-key="iphoneUse.connection"]')).toHaveLength(1);
+  const choices = [...element.querySelectorAll<HTMLElement>("[data-iphone-connection]")];
+  expect(choices.map((choice) => choice.dataset.iphoneConnection)).toEqual(["automatic", "cable", "bluetooth"]);
+  expect(choices.map((choice) => choice.querySelector(".computer-use-mode-title")!.textContent)).toEqual([
+    "Automatic",
+    "Cable",
+    "Bluetooth",
+  ]);
+  expect(choices[0]!.dataset.checked).toBe("");
+  await act(async () => choices[1]!.querySelector<HTMLInputElement>("input")!.click());
+  await settle();
+  expect(wrote(page.provider.log, "iphoneUse.connection", "cable")).toBe(true);
+  page.unmount();
+});
+
+test("both connections show what each needs, the one in use, why, and Cable's own checklist", async () => {
+  const page = await renderPage({ path: PATH });
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone_use: { ...saved, status: connectionStatus() } }));
+  await settle();
+  const row = card(page.container)!.querySelector<HTMLElement>("[data-iphone-status]")!;
+  expect(row.dataset.iphoneConnectionActiveId).toBe("bluetooth");
+  expect(row.querySelector("[data-iphone-connection-line]")!.textContent).toBe("Using Bluetooth: Developer Mode is off.");
+  const options = [...row.querySelectorAll<HTMLElement>("[data-iphone-connection-option]")];
+  expect(options.map((option) => option.dataset.iphoneConnectionOption)).toEqual(["cable", "bluetooth"]);
+  const [cable, bluetooth] = options;
+  expect(cable!.dataset.active).toBeUndefined();
+  expect(bluetooth!.dataset.active).toBe("");
+  expect(row.querySelectorAll("[data-iphone-connection-active]")).toHaveLength(1);
+  expect(bluetooth!.querySelector("[data-iphone-connection-active]")).not.toBeNull();
+  expect(cable!.textContent).toContain("no AssistiveTouch");
+  // Cable's checklist in order, Developer Mode the one to do now; Bluetooth keeps its line and its own steps.
+  const cableSteps = [...cable!.querySelectorAll<HTMLElement>("[data-iphone-step]")];
+  expect(cableSteps.map((step) => step.dataset.iphoneStep)).toEqual(["xcode", "trust", "developerMode", "developerTools"]);
+  expect(cableSteps.map((step) => step.dataset.state)).toEqual(["done", "done", "current", "todo"]);
+  expect(bluetooth!.querySelector("[data-iphone-status-line]")!.textContent).toBe("Ready.");
+  expect([...bluetooth!.querySelectorAll<HTMLElement>("[data-iphone-step]")].map((s) => s.dataset.iphoneStep)).toEqual(["trust"]);
+
+  // Cable ready: it is the one in use.
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone_use: { ...saved, status: connectionStatus("cable") } }));
+  await settle();
+  const active = card(page.container)!.querySelector<HTMLElement>("[data-iphone-connection-option][data-active]")!;
+  expect(active.dataset.iphoneConnectionOption).toBe("cable");
+  expect(card(page.container)!.querySelector("[data-iphone-connection-line]")!.textContent).toBe("Using Cable: every step is done.");
+  page.unmount();
+});

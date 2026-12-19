@@ -34,7 +34,7 @@ import Testing
     /// iPhone Use is its own feature (the owner, 2026-12-11): its rows are their own group, drawn on their own
     /// Settings page beside Computer Use, and nothing of it is on the Computer Use page.
     @Test func iPhoneUseHasItsOwnSettingsPage() throws {
-        for path in [IPhoneUseSettings.modePath] {
+        for path in [IPhoneUseSettings.modePath, IPhoneUseSettings.connectionPath] {
             let row = try #require(SettingsSchema.descriptor(for: path))
             #expect(row.group == "iPhone Use", Comment(rawValue: row.id))
         }
@@ -87,9 +87,43 @@ import Testing
         #expect(settings.snapshot.iphoneUse.mode == .off)
     }
 
-    /// There is nothing to choose: Bluetooth is iPhone Use's only way (the owner, 2026-12-11), so no driver setting.
-    @Test func thereIsNoDriverSetting() {
+    /// Two ways to reach a phone (Cable over USB, Bluetooth): `iphoneUse.connection`, Automatic by default, one value
+    /// for the Mac (Automatic decides per phone), the person's alone like the mode. Still no `driver` setting.
+    @Test func theConnectionIsAChoiceOfAutomaticCableOrBluetooth() throws {
+        #expect(iphoneUse(.object([:])).iphoneUse.connection == .automatic)
+        let row = try #require(SettingsSchema.descriptor(for: IPhoneUseSettings.connectionPath))
+        #expect(row.id == "iphoneUse.connection")
+        #expect(row.group == "iPhone Use")
+        #expect(row.defaultValue == .string("automatic"))
+        guard case .choice(let choices) = row.kind else { Issue.record("iphoneUse.connection is a choice row"); return }
+        #expect(choices.map(\.value) == ["automatic", "cable", "bluetooth"])
+        #expect(Set(IPhoneUseConnection.allCases.map(\.rawValue)) == ["automatic", "cable", "bluetooth"])
         #expect(SettingsSchema.descriptor(for: ["iphoneUse", "driver"]) == nil)
-        #expect(SettingsSchema.all.filter { $0.path.first == "iphoneUse" }.map(\.id) == ["iphoneUse.mode"])
+        #expect(SettingsSchema.all.filter { $0.path.first == "iphoneUse" }.map(\.id) == ["iphoneUse.mode", "iphoneUse.connection"])
+    }
+
+    @Test(arguments: IPhoneUseConnection.allCases)
+    func aConnectionInTheFileApplies(_ connection: IPhoneUseConnection) {
+        let snapshot = iphoneUse(.object(["iphoneUse": .object(["connection": .string(connection.rawValue)])]))
+        #expect(snapshot.iphoneUse.connection == connection)
+        #expect(!snapshot.diagnostics.contains { $0.path.hasPrefix("iphoneUse") })
+        let bad = iphoneUse(.object(["iphoneUse": .object(["connection": .string("wifi")])]))
+        #expect(bad.iphoneUse.connection == .automatic)
+        #expect(bad.diagnostics.contains { $0.path == "iphoneUse.connection" })
+    }
+
+    /// No agent, CLI or MCP caller may change how the phone is reached; the person may.
+    @Test func theConnectionIsTheUsersAlone() async throws {
+        let row = try #require(SettingsSchema.descriptor(for: IPhoneUseSettings.connectionPath))
+        #expect(ComputerUseSettings.isPersonOnly(IPhoneUseSettings.connectionPath))
+        #expect(SettingsSchema.agentRefusedKeys[row.id] == .userOnly)
+        #expect(!SettingsSchema.agentSettableKeys.contains(row.id))
+        let (settings, home) = try controller("{}")
+        defer { try? FileManager.default.removeItem(at: home) }
+        await settings.reload()
+        await #expect(throws: SettingUserOnly.self) { try await settings.setSetting(row, to: .string("cable"), by: .caller("mcp")) }
+        try await settings.setSetting(at: IPhoneUseSettings.connectionPath, to: .string("bluetooth"), by: .user)
+        await settings.reload()
+        #expect(settings.snapshot.iphoneUse.connection == .bluetooth)
     }
 }
