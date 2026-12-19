@@ -85,6 +85,16 @@ class SwapPressureTests(unittest.TestCase):
             self.assertTrue(over["pressured"])
             self.assertEqual(over["stop_gb"], 6.0)
 
+    def test_invalid_or_nonpositive_env_override_falls_back_safely(self):
+        for bad in ("", "abc", "0", "-1", "nan", "inf", "-inf"):
+            with self.subTest(bad=bad), mock.patch.dict(os.environ, {"LOOP_KEEP_WARM_SWAP_STOP_GB": bad}):
+                res = loop.swap_usage(_run_map({
+                    "vm.swapusage": "total = 9216.00M  used = 7950.56M  free = 1265.44M  (encrypted)",
+                    "kern.memorystatus_vm_pressure_level": "1\n",
+                }), ram_total_gb=24.0)
+                self.assertFalse(res["pressured"])
+                self.assertEqual(res["stop_gb"], 12.0)
+
     def test_unread_sysctls_return_not_pressured(self):
         res = loop.swap_usage(_run_map({}), ram_total_gb=24.0)
         self.assertEqual(res, {"pressured": False})

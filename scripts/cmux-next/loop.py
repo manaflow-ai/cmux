@@ -83,6 +83,7 @@ import errno
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -1467,14 +1468,16 @@ def host_capacity() -> dict:
 # >0.75 whenever a Mac holds >=3 GiB of cold swap even at pressure level 1 (normal) with 50-75% free RAM.
 # A stale slot outranks a busy CPU, never a Mac out of memory: the lease that needs it builds its own gap.
 KEEP_WARM_SWAP_STOP = float(os.environ.get("LOOP_KEEP_WARM_SWAP_STOP", "0.75"))
-KEEP_WARM_SWAP_STOP_GB = float(os.environ.get("LOOP_KEEP_WARM_SWAP_STOP_GB", "12.0"))
+KEEP_WARM_SWAP_STOP_GB = 12.0
 
 
 def _swap_stop_gb(ram_total_gb: float | None = None) -> float:
     override = os.environ.get("LOOP_KEEP_WARM_SWAP_STOP_GB", "").strip()
     if override:
         try:
-            return float(override)
+            val = float(override)
+            if math.isfinite(val) and val > 0:
+                return val
         except ValueError:
             pass
     if ram_total_gb is None:
@@ -1495,13 +1498,13 @@ def swap_usage(run=None, *, ram_total_gb: float | None = None) -> dict:
     call = run or subprocess.run
     m = None
     try:
-        out = call(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=10)
+        out = call(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         m = re.search(r"total = ([\d.]+)M\s+used = ([\d.]+)M", out.stdout or "") if out.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         m = None
     pressure_level: int | None = None
     try:
-        pout = call(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], capture_output=True, text=True, timeout=10)
+        pout = call(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         raw_lvl = (pout.stdout or "").strip() if pout.returncode == 0 else ""
         if raw_lvl.isdigit():
             pressure_level = int(raw_lvl)
