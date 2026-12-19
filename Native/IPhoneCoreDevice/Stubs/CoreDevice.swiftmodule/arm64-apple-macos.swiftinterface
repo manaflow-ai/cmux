@@ -18,9 +18,12 @@ import Swift
   public var deviceInfo: CoreDeviceProtocols.DeviceInfo { get }
   public func connect() async throws
   public func getImplementation<A>(for: CoreDevice.CapabilityStaticMember<A>) async throws -> A.ProtocolType where A : CoreDevice.DeviceCapability
+  @objc deinit
+}
+// Statically dispatched in the real framework (no dispatch thunk is exported), so declared in an extension.
+extension CoreDevice.RemoteDevice {
   public func startMediaStream(with: CoreDevice.DeviceMediaStream.StartRequest) async throws -> CoreDevice.DeviceMediaStream.StartResponse
   public func stopMediaStream(with: CoreDevice.DeviceMediaStream.StopRequest) async throws -> CoreDevice.DeviceMediaStream.StopResponse
-  @objc deinit
 }
 
 // The media-stream request/response types. The real ones live in CoreDeviceUtilities but keep the CoreDevice module
@@ -28,13 +31,11 @@ import Swift
 // are declared; every one maps to a getter, init or enum-case symbol the installed framework exports.
 public enum CodableValue {
   case int(Swift.Int)
-  case uint(Swift.UInt)
-  case bool(Swift.Bool)
   case string(Swift.String)
   case uuid(Foundation.UUID)
-  case data(Foundation.Data)
+  public init?(_: Any)
 }
-public enum DeviceMediaStream {
+public struct DeviceMediaStream {
   public enum StreamType {
     case video
     case audio

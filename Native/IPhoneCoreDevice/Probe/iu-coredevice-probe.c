@@ -45,7 +45,7 @@ typedef void (*close_fn)(int);
 
 static struct {
     abi_fn abi; str_fn list; open_fn open; h_int_fn stream_start; frame_fn frame; h_fn stream_stop;
-    touch_fn touch; button_fn button; key_fn key; raw_fn raw; diff_fn diff; free_fn free_; close_fn close_;
+    touch_fn touch; button_fn button; key_fn key; raw_fn raw; raw_fn piggy; diff_fn diff; free_fn free_; close_fn close_;
 } shim;
 
 static int g_argc;
@@ -128,7 +128,7 @@ static int load(void) {
     SYM(abi, "iu_cd_abi_version") SYM(list, "iu_cd_list") SYM(open, "iu_cd_open")
     SYM(stream_start, "iu_cd_stream_start") SYM(frame, "iu_cd_stream_frame") SYM(stream_stop, "iu_cd_stream_stop")
     SYM(touch, "iu_cd_touch") SYM(button, "iu_cd_button") SYM(key, "iu_cd_key") SYM(diff, "iu_cd_image_diff")
-    SYM(raw, "iu_cd_raw_stream") SYM(free_, "iu_cd_free") SYM(close_, "iu_cd_close")
+    SYM(raw, "iu_cd_raw_stream") SYM(piggy, "iu_cd_piggy_stream") SYM(free_, "iu_cd_free") SYM(close_, "iu_cd_close")
     if (shim.abi() != SHIM_ABI) {
         printf("{\"step\":\"load\",\"ok\":false,\"error\":\"shim ABI %d, host wants %d\"}\n", shim.abi(), SHIM_ABI);
         return 0;
@@ -234,13 +234,42 @@ static void demo(const char *udid, const char *dir) {
     shim.close_(session);
 }
 
-// raw UDID DIR [dur MS] [frames N]: open the phone, start a mirrored stream the phone sends to our own socket,
-// decode it ourselves (no AVConference, no entitlement), and save N PNG frames with timing.
-static void raw_stream(const char *udid, const char *dir) {
-    int dur = 8000, frames = 10;
+static double uptime_ms(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6; }
+
+// A timed swipe on its own thread while the receiver runs: swipe at `at` ms, swipe back 2 s later, repeated
+// `count` times. Prints each touch-down's uptime so decoded-frame times can be lined up with it.
+static struct { int session, at, count; } g_act;
+static void *action_thread(void *unused) {
+    (void)unused;
+    usleep((useconds_t)g_act.at * 1000);
+    for (int k = 0; k < g_act.count; k++) {
+        int back = k % 2;
+        double x0 = back ? 0.15 : 0.85, x1 = back ? 0.85 : 0.15;
+        double sent = uptime_ms();
+        char *r = shim.touch(g_act.session, x0, 0.5, 0);
+        double done = uptime_ms();
+        printf("{\"step\":\"swipe\",\"k\":%d,\"downSentUptimeMs\":%.1f,\"downCallMs\":%.1f}\n", k, sent, done - sent);
+        fflush(stdout);
+        if (r) shim.free_(r);
+        for (int i = 1; i <= 8; i++) {
+            usleep(20 * 1000);
+            r = shim.touch(g_act.session, x0 + (x1 - x0) * i / 8.0, 0.5, 1); if (r) shim.free_(r);
+        }
+        r = shim.touch(g_act.session, x1, 0.5, 2); if (r) shim.free_(r);
+        usleep(2000 * 1000);
+    }
+    return NULL;
+}
+
+// raw|piggy UDID DIR [dur MS] [frames N] [swipeat MS] [swipes N]: open the phone, receive and decode the screen
+// stream ourselves (no AVConference decode, no entitlement), save N PNG frames with timing.
+static void raw_stream(const char *udid, const char *dir, int piggy) {
+    int dur = 8000, frames = 10, at = -1, count = 2;
     for (int i = 4; i < g_argc; i++) {
         if (!strcmp(g_argv[i], "dur") && i + 1 < g_argc) dur = atoi(g_argv[++i]);
         else if (!strcmp(g_argv[i], "frames") && i + 1 < g_argc) frames = atoi(g_argv[++i]);
+        else if (!strcmp(g_argv[i], "swipeat") && i + 1 < g_argc) at = atoi(g_argv[++i]);
+        else if (!strcmp(g_argv[i], "swipes") && i + 1 < g_argc) count = atoi(g_argv[++i]);
     }
     mkdir(dir, 0755);
     char *r = shim.open(udid);
@@ -248,7 +277,12 @@ static void raw_stream(const char *udid, const char *dir) {
     int session = json_int(r, "session");
     emit_free("open", r);
     if (!ok) return;
-    emit_free("rawStream", shim.raw(session, dir, dur, frames));
+    printf("{\"step\":\"receiveStart\",\"uptimeMs\":%.1f}\n", uptime_ms());
+    fflush(stdout);
+    pthread_t act;
+    if (at >= 0) { g_act.session = session; g_act.at = at; g_act.count = count; pthread_create(&act, NULL, action_thread, NULL); }
+    emit_free(piggy ? "piggyStream" : "rawStream", (piggy ? shim.piggy : shim.raw)(session, dir, dur, frames));
+    if (piggy) emit_free("streamStop", shim.stream_stop(session));
     shim.close_(session);
 }
 
@@ -258,7 +292,8 @@ static void *run(void *unused) {
     if (!load()) exit(2);
     if (!strcmp(command, "list")) emit_free("list", shim.list());
     else if (!strcmp(command, "demo") && g_argc > 3) demo(g_argv[2], g_argv[3]);
-    else if (!strcmp(command, "raw") && g_argc > 3) raw_stream(g_argv[2], g_argv[3]);
+    else if (!strcmp(command, "raw") && g_argc > 3) raw_stream(g_argv[2], g_argv[3], 0);
+    else if (!strcmp(command, "piggy") && g_argc > 3) raw_stream(g_argv[2], g_argv[3], 1);
     fflush(stdout);
     exit(0);
 }

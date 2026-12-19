@@ -129,7 +129,44 @@ of which run in our process.
    (RFC 7798 single/AP/FU), assemble access units on the RTP marker, build an `HVCC` format description from the
    in-band VPS/SPS/PPS, and decode with a `VTDecompressionSession` to BGRA, saving PNGs.
 
-<!-- ROUTE1-RESULT -->
+**Measured (foldable, 2026-12-19, shim ABI 2, binary built on the fleet lease aws-m4pro-2, run locally):**
+
+Everything up to the bytes works from our unentitled process, and the two things the doc flagged as open are now
+settled:
+
+| Step | Result |
+| --- | --- |
+| `AVCMediaStreamNegotiator` offer in-process | ok, 489-490 byte offer, no entitlement |
+| `startMediaStream(receiverIP: ours, receiverPort: ours)` | ok ~180 ms; phone replies with its sender endpoint and `SRTPCipherSuite 0`, `TransportProtocolType 2`, `RxPayloadType 100` |
+| TCP to the phone's sender (our own socket, retried) | **connects**, `mode: weDialPhone`, 300-310 ms after start |
+| Read RTP off that socket | **0 bytes**: the phone connects but sends nothing |
+
+So the two doubts are cleared in our favour — the media is plaintext (no key work) and the phone accepts our own
+socket — but a new wall appears: **the phone does not push RTP until an AVConference RTP/RTCP session handshake
+completes, and that handshake is exactly what `avconferenced` gatekeeps.** Driving the phone to *start* sending, not
+receiving or decrypting the bytes, is the real barrier. Two confirmations:
+
+- Direct receiver: TCP connects, then silence; the high-level path with the same offer runs AVConference's
+  `AVCVideoStream.start`, which sends the phone RTCP and *does* make it stream (that run dies only 30 s later on
+  `AVC video stream RTCP timeout`, i.e. the phone was waiting for RTCP from a receiver avconferenced never authorized).
+- Piggyback (let CoreDevice's high-level path set up the socket, then read it in-process): across a full 32 s stream
+  attempt, scanning our open sockets every 20 ms, **no media socket to the phone ever appears** — only the two Mercury
+  control-tunnel sockets (port 63450). When `avconferenced` refuses the session config, CoreDevice never brings the
+  media socket up (or tears it down faster than 20 ms) and no video byte reaches our process.
+
+The HEVC depacketizer + `VTDecompressionSession` decode path is built and wired (`HEVCDepacketizer`, RFC 7798
+single/AP/FU, in-band VPS/SPS/PPS -> `CMVideoFormatDescriptionCreateFromHEVCParameterSets`, synchronous decode with a
+per-frame change metric and decode-latency timing) but has no bytes to decode, so it is unexercised; no frames were
+produced. Raw dump `/tmp/iu-cable-video/raw-run/raw-rtp.bin` is 0 bytes.
+
+**What would turn this into a live stream (next experiment, standards-only):** after `startMediaStream`, send the
+phone the RTP/RTCP the receiver owes so it starts the flow — periodic RTCP Receiver Reports (RFC 3550) on the RTCP
+port in the returned `MediaStreamConfig`, using the negotiated `LocalSSRC`/`RemoteSSRC`, and likely an initial RTP/RTCP
+"hello" packet. That is plain RTCP, derivable from the config the negotiator already hands us, not AVConference's
+private internals. If the phone starts sending once it sees valid RTCP from us, the existing decode path takes it the
+rest of the way; if it demands an AVConference-specific session packet, the raw path stays blocked and the live screen
+belongs to a signed helper carrying `com.apple.videoconference.allow-conferencing` (which decodes through
+`avconferenced` the way devicectl does). Measuring fps/latency waits on that experiment.
 
 ### Route 2 — devicectl screen recording, read while writing
 

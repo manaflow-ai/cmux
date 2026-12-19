@@ -494,6 +494,10 @@ private final class HEVCDepacketizer {
     var firstDecodeMs: Double?
     let startMs: Double
     var lastImage: CVImageBuffer?
+    var decodeLatencies: [Double] = []
+    var frameDiffs: [Double] = []
+    private var lastThumb: [UInt8]?
+    private var submitMs: Double = 0
 
     init(outDir: String, wantFrames: Int, startMs: Double) {
         self.outDir = outDir; self.wantFrames = wantFrames; self.startMs = startMs
@@ -577,7 +581,7 @@ private final class HEVCDepacketizer {
         }
         if status == noErr, let fmt {
             format = fmt
-            session?.invalidate(); session = nil   // rebuild on next decode
+            if let s = session { VTDecompressionSessionInvalidate(s) }; session = nil   // rebuild on next decode
         }
     }
 
@@ -622,8 +626,10 @@ private final class HEVCDepacketizer {
             sampleSizeEntryCount: 1, sampleSizeArray: &sizeArr, sampleBufferOut: &sample) == noErr,
             let sample else { return }
         var outFlags = VTDecodeInfoFlags()
+        submitMs = Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000
+        // Synchronous decode: the handler runs before this returns, so submit->decoded is the decode latency.
         VTDecompressionSessionDecodeFrame(
-            session, sampleBuffer: sample, flags: ._EnableAsynchronousDecompression,
+            session, sampleBuffer: sample, flags: [],
             infoFlagsOut: &outFlags,
             outputHandler: { [weak self] status, _, imageBuffer, _, _ in
                 guard let self, status == noErr, let imageBuffer else { return }
@@ -636,6 +642,8 @@ private final class HEVCDepacketizer {
         let now = Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000
         frameTimestamps.append(now)
         if firstDecodeMs == nil { firstDecodeMs = now - startMs }
+        decodeLatencies.append(now - submitMs)
+        frameDiffs.append(changeFromLast(image))
         lastImage = image
         if savedFrames < wantFrames {
             var cg: CGImage?
@@ -651,9 +659,78 @@ private final class HEVCDepacketizer {
         }
     }
 
-    func finish() {
-        if let session { VTDecompressionSessionWaitForAsynchronousFrames(session); session.invalidate() }
+    /// Share of a 32x64 sample grid whose green value moved by more than 24/255 since the previous frame.
+    private func changeFromLast(_ image: CVImageBuffer) -> Double {
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(image) else { return -1 }
+        let w = CVPixelBufferGetWidth(image), h = CVPixelBufferGetHeight(image)
+        let row = CVPixelBufferGetBytesPerRow(image)
+        let p = base.assumingMemoryBound(to: UInt8.self)
+        var thumb = [UInt8](repeating: 0, count: 32 * 64)
+        for y in 0..<64 { for x in 0..<32 {
+            let px = (x * w / 32) + w / 64, py = (y * h / 64) + h / 128
+            thumb[y * 32 + x] = p[py * row + px * 4 + 1]
+        } }
+        defer { lastThumb = thumb }
+        guard let last = lastThumb else { return 0 }
+        var moved = 0
+        for i in 0..<thumb.count where abs(Int(thumb[i]) - Int(last[i])) > 24 { moved += 1 }
+        return Double(moved) / Double(thumb.count)
     }
+
+    func finish() {
+        if let session { VTDecompressionSessionInvalidate(session) }
+    }
+}
+
+
+/// Reads RFC 4571-framed RTP from `fd` for `durationMs`, depacketizes HEVC, decodes, saves frames, fills `out`.
+private func receiveLoop(fd sock: Int32, dir: String, durationMs: Int32, wantFrames: Int32, out: inout [String: Any]) {
+        var tv = timeval(tv_sec: 2, tv_usec: 0)
+        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        let depack = HEVCDepacketizer(outDir: dir, wantFrames: Int(wantFrames),
+                                      startMs: Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000)
+        let deadline = Date().addingTimeInterval(Double(durationMs) / 1000)
+        var totalBytes = 0, packets = 0, rtcp = 0, gaps = 0
+        var lastSeq: Int = -1
+        var arrivals: [Double] = []
+        var rawDump = Data()
+        while Date() < deadline {
+            guard let packet = readFramedPacket(sock) else { break }
+            totalBytes += packet.count + 2
+            packets += 1
+            if rawDump.count < 262_144 { rawDump.append(contentsOf: packet) }
+            if packet.count >= 2, packet[1] >= 200 && packet[1] <= 206 { rtcp += 1; continue }
+            if packet.count >= 4 {
+                let seq = Int(packet[2]) << 8 | Int(packet[3])
+                if lastSeq >= 0 && seq != (lastSeq + 1) & 0xFFFF { gaps += 1 }
+                lastSeq = seq
+                if (packet[1] & 0x80) != 0 { arrivals.append(Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000) }
+            }
+            depack.handleRTP(packet)
+        }
+        depack.finish()
+        try? rawDump.write(to: URL(fileURLWithPath: "\(dir)/raw-rtp.bin"))
+        out["bytes"] = totalBytes
+        out["packets"] = packets
+        out["rtcpPackets"] = rtcp
+        out["seqGaps"] = gaps
+        out["accessUnits"] = arrivals.count
+        out["decodedFrames"] = depack.decodedFrames
+        out["savedFrames"] = depack.savedFrames
+        out["firstFrameMs"] = depack.firstDecodeMs ?? NSNull()
+        out["decodeLatencyMsAvg"] = depack.decodeLatencies.isEmpty ? NSNull() : depack.decodeLatencies.reduce(0, +) / Double(depack.decodeLatencies.count)
+        out["decodeLatencyMsMax"] = depack.decodeLatencies.max() ?? NSNull()
+        if depack.frameTimestamps.count >= 2 {
+            let span = depack.frameTimestamps.last! - depack.frameTimestamps.first!
+            out["fps"] = span > 0 ? Double(depack.frameTimestamps.count - 1) / (span / 1000) : NSNull()
+        }
+        // Frame times (ms since first frame) let the host line decoded frames up with input it sent.
+        let t0 = depack.frameTimestamps.first ?? 0
+        out["frameTimesMs"] = depack.frameTimestamps.prefix(400).map { ($0 - t0).rounded() }
+        out["frameDiffs"] = depack.frameDiffs.prefix(400).map { ($0 * 1000).rounded() / 1000 }
+        out["firstFrameUptimeMs"] = t0
 }
 
 /// Reads one RFC 4571 framed RTP packet (2-byte big-endian length prefix) from the socket. Returns nil on EOF/error.
@@ -694,7 +771,7 @@ public func iu_cd_raw_stream(_ handle: Int32, _ dirC: UnsafePointer<CChar>, _ du
         out["localIP"] = localIP
 
         // Our receiver socket: bind to an ephemeral port on the tunnel, learn the port, announce it to the phone.
-        let sock = socket(AF_INET6, SOCK_STREAM, 0)
+        var sock = socket(AF_INET6, SOCK_STREAM, 0)
         guard sock >= 0 else { throw ShimError("socket failed") }
         var yes: Int32 = 1
         setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
@@ -704,9 +781,11 @@ public func iu_cd_raw_stream(_ handle: Int32, _ dirC: UnsafePointer<CChar>, _ du
         }
         guard bound == 0 else { close(sock); throw ShimError("bind failed errno \(errno)") }
         var nameAddr = sockaddr_in6(); var nameLen = socklen_t(MemoryLayout<sockaddr_in6>.size)
-        withUnsafeMutablePointer(to: &nameAddr) { p in p.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(sock, $0, &nameLen) } }
+        _ = withUnsafeMutablePointer(to: &nameAddr) { p in p.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(sock, $0, &nameLen) } }
         let receiverPort = UInt16(bigEndian: nameAddr.sin6_port)
         out["receiverPort"] = receiverPort
+        // With the receiverIP variant the phone may be the TCP client: listen first so its connect lands.
+        guard listen(sock, 4) == 0 else { close(sock); throw ShimError("listen failed errno \(errno)") }
 
         // In-process negotiator offer (AVConference), mode 5 = mirrored screen, TCP + LAN, as CoreDevice itself does.
         let options: [CFString: Any] = [
@@ -721,14 +800,16 @@ public func iu_cd_raw_stream(_ handle: Int32, _ dirC: UnsafePointer<CChar>, _ du
         let offer = offerCF.takeRetainedValue() as Data
         out["negOfferBytes"] = offer.count
 
+        // Built with the framework's own CodableValue.init(Any) so the private enum's layout stays its business.
+        var streamOptions: [String: CodableValue] = [:]
+        streamOptions["AVCMediaStreamNegotiatorAccessNetworkType"] = CodableValue(1 as Int)
+        streamOptions["AVCMediaStreamNegotiatorTransportProtocolType"] = CodableValue(2 as Int)
+        streamOptions["avcMediaStreamOptionClientSessionID"] = CodableValue(UUID())
+        out["optionCount"] = streamOptions.count
         let request = DeviceMediaStream.StartRequest(
             timeout: 30, type: .video, direction: .output, negotiatorOffer: offer, clientSupportedFeatures: 140,
             receiverIP: localIP, receiverPort: receiverPort,
-            options: [
-                "AVCMediaStreamNegotiatorAccessNetworkType": .int(1),
-                "AVCMediaStreamNegotiatorTransportProtocolType": .int(2),
-                "avcMediaStreamOptionClientSessionID": .uuid(UUID()),
-            ])
+            options: streamOptions)
         let startResult = blocking { try await session.device.startMediaStream(with: request) }
         let response: DeviceMediaStream.StartResponse
         switch startResult {
@@ -744,46 +825,106 @@ public func iu_cd_raw_stream(_ handle: Int32, _ dirC: UnsafePointer<CChar>, _ du
         out["startMs"] = nowMs() - start
         _ = iu_avc_negotiator_set_answer(neg, response.negotiatorAnswer as CFData)
 
-        // Connect our socket to the phone's sender (active open, from our announced port), then read.
-        guard var remote = makeSockaddr(senderIP, port: senderPort, scope: scope) else { close(sock); throw ShimError("bad sender addr") }
-        let connected = withUnsafePointer(to: &remote) { p in
-            p.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(sock, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) }
+        // Two ways the media path can come up: the phone dials our listening socket, or we dial its sender. Try both
+        // at once and retry the dial, because the phone opens its sender listener a beat after startMediaStream returns
+        // (a single immediate connect raced ahead of it and got ECONNREFUSED).
+        var dataFD: Int32 = -1
+        let s2 = socket(AF_INET6, SOCK_STREAM, 0)
+        var one: Int32 = 1
+        setsockopt(s2, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(s2, SOL_SOCKET, SO_REUSEPORT, &one, socklen_t(MemoryLayout<Int32>.size))
+        if var b2 = makeSockaddr(localIP, port: receiverPort, scope: scope) {
+            _ = withUnsafePointer(to: &b2) { p in p.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s2, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) } }
         }
-        guard connected == 0 else { close(sock); throw ShimError("connect failed errno \(errno)") }
-
-        var tv = timeval(tv_sec: 2, tv_usec: 0)
-        setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-
-        let depack = HEVCDepacketizer(outDir: dir, wantFrames: Int(wantFrames),
-                                      startMs: Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000)
-        let deadline = Date().addingTimeInterval(Double(durationMs) / 1000)
-        var totalBytes = 0, packets = 0
-        var rawDump = Data()
-        while Date() < deadline {
-            guard let packet = readFramedPacket(sock) else {
-                if Date() < deadline && errno == EAGAIN { continue }
-                break
+        guard var remote = makeSockaddr(senderIP, port: senderPort, scope: scope) else { close(sock); close(s2); throw ShimError("bad sender addr") }
+        let connStart = nowMs()
+        var dialErr: Int32 = 0
+        while nowMs() - connStart < 6000 && dataFD < 0 {
+            var pfd = pollfd(fd: sock, events: Int16(POLLIN), revents: 0)
+            if poll(&pfd, 1, 100) > 0 {
+                dataFD = accept(sock, nil, nil)
+                if dataFD >= 0 { out["mode"] = "phoneDialsUs"; close(s2); break }
             }
-            totalBytes += packet.count + 2
-            packets += 1
-            if rawDump.count < 262_144 { rawDump.append(contentsOf: packet) }
-            depack.handleRTP(packet)
+            let c = withUnsafePointer(to: &remote) { p in p.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(s2, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) } }
+            if c == 0 { dataFD = s2; out["mode"] = "weDialPhone"; break }
+            dialErr = errno
+            if dialErr != ECONNREFUSED && dialErr != EINPROGRESS && dialErr != EALREADY && dialErr != EISCONN { break }
+            if dialErr == EISCONN { dataFD = s2; out["mode"] = "weDialPhone"; break }
+            usleep(100_000)
         }
-        depack.finish()
+        out["dialWaitMs"] = nowMs() - connStart
+        guard dataFD >= 0 else { close(sock); close(s2); throw ShimError("no media connection in 6 s (last dial errno \(dialErr))") }
+        close(sock)
+        sock = dataFD
+
+        receiveLoop(fd: sock, dir: dir, durationMs: durationMs, wantFrames: wantFrames, out: &out)
         _ = blocking { _ = try await session.device.stopMediaStream(with: DeviceMediaStream.StopRequest(stopAll: true, identifiers: nil)) }
         close(sock)
-        try? rawDump.write(to: URL(fileURLWithPath: "\(dir)/raw-rtp.bin"))
+        out["ok"] = (out["decodedFrames"] as? Int ?? 0) > 0
+        return json(out)
+    } catch {
+        return failure(error, out)
+    }
+}
 
-        out["bytes"] = totalBytes
-        out["packets"] = packets
-        out["decodedFrames"] = depack.decodedFrames
-        out["savedFrames"] = depack.savedFrames
-        out["firstFrameMs"] = depack.firstDecodeMs ?? NSNull()
-        if depack.frameTimestamps.count >= 2 {
-            let span = depack.frameTimestamps.last! - depack.frameTimestamps.first!
-            out["fps"] = span > 0 ? Double(depack.frameTimestamps.count - 1) / (span / 1000) : NSNull()
+/// Our process's TCP sockets connected to `phoneIP` whose next bytes look like RFC 4571-framed RTP (a 2-byte length,
+/// then version 2). Found by peeking only, so nothing is consumed from sockets that are not the media stream.
+private func findMediaSocket(phoneIP: String, log: inout [[String: Any]]) -> (Int32, Int)? {
+    var phone = in6_addr()
+    guard inet_pton(AF_INET6, phoneIP, &phone) == 1 else { return nil }
+    var best: Int32 = -1, bestQueued = 0, candidates = 0
+    for fd in Int32(0)..<Int32(1024) {
+        var type: Int32 = 0; var len = socklen_t(MemoryLayout<Int32>.size)
+        guard getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) == 0, type == SOCK_STREAM else { continue }
+        var peer = sockaddr_in6(); var plen = socklen_t(MemoryLayout<sockaddr_in6>.size)
+        let ok = withUnsafeMutablePointer(to: &peer) { p in p.withMemoryRebound(to: sockaddr.self, capacity: 1) { getpeername(fd, $0, &plen) } }
+        guard ok == 0, peer.sin6_family == UInt8(AF_INET6) else { continue }
+        var a = peer.sin6_addr
+        let same = withUnsafeBytes(of: &a) { x in withUnsafeBytes(of: &phone) { y in memcmp(x.baseAddress, y.baseAddress, 16) == 0 } }
+        guard same else { continue }
+        candidates += 1
+        var queued: Int32 = 0
+        _ = ioctl(fd, 0x4004667F, &queued)  // FIONREAD
+        let pport = Int(UInt16(bigEndian: peer.sin6_port))
+        log.append(["fd": fd, "peerPort": pport, "queued": Int(queued)])
+        if pport == 63450 { continue }   // the Mercury control tunnel, not media
+        if best < 0 || Int(queued) > bestQueued { bestQueued = Int(queued); best = fd }
+    }
+    return best >= 0 ? (best, candidates) : nil
+}
+
+/// Route 1b: let CoreDevice's own high-level path negotiate, start and connect the stream (side channel included),
+/// then take the connected media socket in our process and read and decode it ourselves; avconferenced, which
+/// refuses our process, never gets frames to decode. Same JSON as iu_cd_raw_stream plus "mode":"piggyback".
+@_cdecl("iu_cd_piggy_stream")
+public func iu_cd_piggy_stream(_ handle: Int32, _ dirC: UnsafePointer<CChar>, _ durationMs: Int32, _ wantFrames: Int32) -> UnsafeMutablePointer<CChar> {
+    let dir = String(cString: dirC)
+    let start = nowMs()
+    var out: [String: Any] = ["mode": "piggyback"]
+    do {
+        let session = try session(handle)
+        guard let phoneIP = session.device.deviceInfo.tunnelIPAddressString else { throw ShimError("no tunnel IP") }
+        out["phoneIP"] = phoneIP
+        // Kick off the high-level stream on a worker; it returns after its own first-frame wait, which never
+        // succeeds here (avconferenced refuses), so poll for the socket meanwhile.
+        DispatchQueue.global().async { let r = iu_cd_stream_start(handle, 30000); free(r) }
+        var found: (Int32, Int)?
+        var sockLog: [[String: Any]] = []
+        let scanDeadline = Date().addingTimeInterval(Double(durationMs) / 1000)
+        while Date() < scanDeadline {
+            sockLog = []
+            if let f = findMediaSocket(phoneIP: phoneIP, log: &sockLog) { found = f; break }
+            usleep(20_000)
         }
-        out["ok"] = depack.decodedFrames > 0
+        out["sockets"] = sockLog
+        guard let (fd, candidates) = found else { out["ok"] = false; out["note"] = "no media socket (only the control tunnel) ever appeared"; return json(out) }
+        out["foundMs"] = nowMs() - start
+        out["socketCandidates"] = candidates
+        let mine = dup(fd)
+        let remaining = max(2000, durationMs - Int32(nowMs() - start))
+        receiveLoop(fd: mine, dir: dir, durationMs: remaining, wantFrames: wantFrames, out: &out)
+        close(mine)
+        out["ok"] = (out["decodedFrames"] as? Int ?? 0) > 0
         return json(out)
     } catch {
         return failure(error, out)
