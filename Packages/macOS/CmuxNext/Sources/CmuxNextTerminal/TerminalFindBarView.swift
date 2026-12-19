@@ -8,10 +8,10 @@ import Observation
 /// The inline find bar over a terminal's top-trailing corner: the shared
 /// ``FindPillView`` (the same Liquid Glass capsule as the browser's and the
 /// web pages' find), driven by ``TerminalFindController``. It renders the
-/// controller and sends every edit, key and click to it. While the daemon
-/// searches the whole history the pill has case, whole-word and regex toggles;
-/// Ghostty's screen search has none, so a terminal without the daemon's search
-/// hides them.
+/// controller and sends every edit, key and click to it. A terminal with the
+/// daemon's history search has case, whole-word and regex toggles (a query with
+/// one on goes to the daemon; a plain one is Ghostty's search); Ghostty's search
+/// has none, so a terminal without the daemon's search hides them.
 final class TerminalFindBarView: NSView {
     private let find: TerminalFindController
     let pill: FindPillView
