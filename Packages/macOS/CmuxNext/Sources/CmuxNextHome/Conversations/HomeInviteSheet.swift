@@ -24,7 +24,7 @@ public final class HomeInviteSheet: HomeSheetController, NSTextFieldDelegate {
     override func addContent(to stack: NSStackView) {
         let body = ThemedLabel(wrappingLabelWithString: HomeConversationStrings.inviteBody)
         body.font = Typography.body
-        body.preferredMaxLayoutWidth = 420 - 2 * Metrics.space6
+        body.preferredMaxLayoutWidth = Self.contentWidth
         stack.addArrangedSubview(body)
         email.delegate = self
         stack.addArrangedSubview(Self.boxed(email))
