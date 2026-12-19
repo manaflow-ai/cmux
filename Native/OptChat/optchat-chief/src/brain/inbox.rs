@@ -258,6 +258,7 @@ impl Brain {
             }
             if let Some(turn) = &mut self.state.turn {
                 turn.pending_steer.retain(|(_, id)| *id != message.id);
+                turn.confirmed_steer.remove(&message.seq);
             }
             self.reply_not_needed(std::slice::from_ref(&message.id));
             if !self.queued_messages_of(None) {
@@ -298,9 +299,18 @@ impl Brain {
                     if q.text != updated {
                         pending.edited.insert(message.id.clone());
                         q.text = updated;
+                        if let Some((_, saved)) = self
+                            .state
+                            .turn
+                            .as_mut()
+                            .and_then(|turn| turn.confirmed_steer.get_mut(&message.seq))
+                        {
+                            *saved = q.text.clone();
+                        }
                     }
                 }
             }
+            self.save();
         }
     }
 
@@ -550,6 +560,9 @@ impl Brain {
                 super::files::logged_text(&super::images::logged_text(&framed, &images), &files);
             self.posted
                 .insert(message.id.clone(), message.created_at.clone());
+            // A synchronous refusal or waiter-start failure can close the
+            // obligation inside queue_with_images. Register it first.
+            self.await_reply(&message, &text);
             self.queue_with_images(
                 logged,
                 images,
@@ -562,10 +575,6 @@ impl Brain {
                     relay,
                 },
             );
-            // A waking message of the Chief conversation is a person's
-            // (other Chiefs wake it only in side conversations): it waits
-            // for a reply (reply_ledger.rs).
-            self.await_reply(&message, &text);
             return;
         }
         if !self.queued_messages_of(None) {

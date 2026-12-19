@@ -816,6 +816,10 @@ pub struct PendingTurn {
     /// A process restart cannot safely assume a missing receipt means refusal.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_steer: Vec<(u64, String)>,
+    /// Delivery was confirmed, but earlier or later receipts in this
+    /// group are still outstanding. Keyed by the conversation sequence.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub confirmed_steer: BTreeMap<u64, (Item, String)>,
     /// The reply's idempotency key and client_msg_id. Empty while the turn's
     /// messages are being logged (the key needs the first one's stamp).
     pub key: String,

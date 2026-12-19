@@ -141,9 +141,9 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
     } else if !turn.pending_steer.is_empty()
         && let Some(conversation) = &turn.conversation
     {
-        // The ordered batches on the wire are unresolved. Advance over them
-        // without passing newer queued messages. A later reply to the original
-        // turn must not claim these IDs.
+        // Receipts from separate waiters can arrive in either order. Fold
+        // confirmed corrections into the cut in input order. Only unresolved
+        // ones require a notice. A proven refusal remains behind the gap.
         let mut ids = Vec::new();
         for (seq, id) in &turn.pending_steer {
             if state.conversation.as_ref() == Some(conversation) {
@@ -160,17 +160,40 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                     floor.handled(*seq, id);
                 }
             }
-            ids.push(id.clone());
+            if let Some((item, text)) = turn.confirmed_steer.get(seq) {
+                human = true;
+                remote |= item.remote;
+                requires_approval |= item.requires_approval;
+                for image in &item.images {
+                    if !state.undescribed.contains(image) {
+                        state.undescribed.push(image.clone());
+                    }
+                }
+                // The same key as log_items makes a second recovery harmless.
+                let entry = optchat_host::NewMessage {
+                    key: Some(format!("{conversation}#{seq}")),
+                    ..optchat_host::NewMessage::new(optchat_core::Kind::User, text)
+                };
+                // Even if the store is closing, keep the text in the resume.
+                // The host's save fails with the same closed/fatal state.
+                let _ = chat.append_with(&[entry], |_| Vec::new());
+                cut.push(text.clone());
+                super::turns::add_answers(&mut state.carry_answers, vec![id.clone()]);
+            } else {
+                ids.push(id.clone());
+            }
         }
-        state.awaiting.retain(|a| !ids.contains(&a.id));
-        state.carry_answers.retain(|id| !ids.contains(id));
-        state.outbox.push(super::answer_entry(
-            conversation.clone(),
-            &format!("unconfirmed-{}-restart", turn.key),
-            super::steer::UNCERTAIN,
-            ids,
-            Vec::new(),
-        ));
+        if !ids.is_empty() {
+            state.awaiting.retain(|a| !ids.contains(&a.id));
+            state.carry_answers.retain(|id| !ids.contains(id));
+            state.outbox.push(super::answer_entry(
+                conversation.clone(),
+                &format!("unconfirmed-{}-restart", turn.key),
+                super::steer::UNCERTAIN,
+                ids,
+                Vec::new(),
+            ));
+        }
     }
     if human
         && !turn.owner_stopped

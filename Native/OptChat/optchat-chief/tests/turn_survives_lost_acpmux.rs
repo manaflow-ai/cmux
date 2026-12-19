@@ -73,15 +73,20 @@ fn failures(h: &Harness) -> Vec<String> {
 
 #[test]
 fn a_reconnect_before_the_worker_finishes_still_honors_stop() {
-    reconnect_before_worker_end(true);
+    reconnect_before_worker_end(true, false);
 }
 
 #[test]
 fn a_reconnect_before_the_worker_finishes_does_not_wait_for_another_up() {
-    reconnect_before_worker_end(false);
+    reconnect_before_worker_end(false, false);
 }
 
-fn reconnect_before_worker_end(stop: bool) {
+#[test]
+fn a_reconnect_after_a_refusal_folds_the_old_tool_before_the_correction() {
+    reconnect_before_worker_end(false, true);
+}
+
+fn reconnect_before_worker_end(stop: bool, correct: bool) {
     let mut h = Harness::new(cut_first_script());
     h.agents.hold(true);
     h.connect();
@@ -97,6 +102,24 @@ fn reconnect_before_worker_end(stop: bool) {
             input => h.brain.step(input),
         }
     };
+    if correct {
+        // The old worker lost its link before the user's correction.
+        // This steer receives an explicit refusal.
+        {
+            let mut agent = h.agents.inner.lock().unwrap();
+            agent.steering = true;
+            agent.steer_refused = true;
+        }
+        h.say("user_local", "new plan after reconnect");
+        loop {
+            let input = h.rx.recv_timeout(WAIT).unwrap();
+            if matches!(input, Input::Steered { .. }) {
+                h.brain.step(input);
+                break;
+            }
+            h.brain.step(input);
+        }
+    }
     if stop {
         let (reply, answer) = std::sync::mpsc::channel();
         h.brain.step(Input::Stop { reply });
@@ -108,7 +131,7 @@ fn reconnect_before_worker_end(stop: bool) {
         agent.lose = false;
         agent.session_status.insert(
             session.clone(),
-            if stop { "running" } else { "idle" }.into(),
+            if stop || correct { "running" } else { "idle" }.into(),
         );
     }
     h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
@@ -119,6 +142,21 @@ fn reconnect_before_worker_end(stop: bool) {
     assert!(inner.ended.contains(&session), "lost session was stranded");
     assert!(h.brain.state().orphans.is_empty());
     assert_eq!(inner.prompts.len(), if stop { 1 } else { 2 });
+    if correct {
+        let close = inner
+            .calls
+            .iter()
+            .position(|c| c == &format!("end {session}"));
+        let next_prompt = inner
+            .calls
+            .iter()
+            .rposition(|c| c.starts_with("prompt "))
+            .unwrap();
+        assert!(close.is_some_and(|i| i < next_prompt), "{:?}", inner.calls);
+        let next = serde_json::to_string(&inner.prompts[1]).unwrap();
+        assert_eq!(next.matches("new plan after reconnect").count(), 1);
+        assert_eq!(h.brain.state().last_answers.len(), 2);
+    }
     assert!(failures(&h).is_empty());
 }
 

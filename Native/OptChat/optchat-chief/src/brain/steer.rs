@@ -225,6 +225,7 @@ impl Brain {
     /// back to the head of the queue, and a turn that still runs is stopped
     /// so the next one answers them.
     pub(super) fn steered(&mut self, id: u64, result: Result<(), String>) {
+        let overlapping = self.steering.len() > 1;
         let Some(sent) = self
             .steering
             .iter_mut()
@@ -233,19 +234,27 @@ impl Brain {
             return;
         };
         let refused = result.as_ref().is_err_and(|e| !uncertain(e)) && has_person(&sent.items);
-        if refused && let Some(turn) = self.state.turn.as_mut().filter(|t| t.key == sent.key) {
-            // The original is behind the read cursor. A proven refusal
-            // must remain replayable if the host stops before other
-            // receipts arrive.
-            let rejected = human_messages(&sent.items);
-            turn.pending_steer.retain(|entry| !rejected.contains(entry));
+        if let Some(turn) = self.state.turn.as_mut().filter(|t| t.key == sent.key) {
+            if refused {
+                // The original is ahead of the read cursor. A proven refusal
+                // must remain replayable even if other receipts are lost.
+                let rejected = human_messages(&sent.items);
+                turn.pending_steer.retain(|entry| !rejected.contains(entry));
+            } else if overlapping && result.is_ok() {
+                for q in &sent.items {
+                    if let Source::Message { seq, .. } = q.source {
+                        turn.confirmed_steer
+                            .insert(seq, (super::turns::item(q), q.text.clone()));
+                    }
+                }
+            }
         }
         sent.receipt = Some(result);
         // Hold out-of-order callbacks behind earlier writes. A refused
         // batch returns ahead of later input, including another refusal.
         if self.steering.iter().any(|s| s.receipt.is_none()) {
+            self.save();
             if refused {
-                self.save();
                 // Do not cancel a final receipt timer if the worker ended.
                 if self.deferred_turn_end.is_none() {
                     self.interrupt_for_person("steer refused");
@@ -277,6 +286,9 @@ impl Brain {
         let id = steer.id;
         if let Some(turn) = self.state.turn.as_mut().filter(|t| t.key == steer.key) {
             let answered = human_messages(&steer.items);
+            for (seq, _) in &answered {
+                turn.confirmed_steer.remove(seq);
+            }
             turn.pending_steer.retain(|entry| !answered.contains(entry));
         }
         let current = self.phase == Phase::Running

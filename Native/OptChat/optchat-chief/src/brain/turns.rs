@@ -1682,8 +1682,15 @@ impl Brain {
         // which starts now with that message, answers both.
         // A wake can finish normally before its cancel arrives. Its draft is
         // still superseded, but an unrelated harness failure remains visible.
+        let replaced_after_cut = outcome.error.as_deref() == Some(turn::CONNECTION_LOST)
+            && self
+                .queue
+                .iter()
+                .any(|item| item.conversation == self.turn_side() && item.is_owner_message());
         let superseded = self.stop_wanted
-            && (outcome.cancelled || (self.wake_run.is_some() && outcome.error.is_none()));
+            && (outcome.cancelled
+                || replaced_after_cut
+                || (self.wake_run.is_some() && outcome.error.is_none()));
         self.trace_end(key, &outcome, superseded);
         // A failure names the harness that ran the turn, and the one it
         // stood in for when acpmux moved the session onto a fallback.
@@ -1877,6 +1884,7 @@ impl Brain {
         self.turn_denied.clear();
         self.repeat_denials = 0;
         self.interrupt.set_gate(false);
+        let needs_adoption = outcome.orphan.is_some() && self.agents_up;
         if let Some(mut orphan) = outcome.orphan {
             orphan.owner_stopped = owner_stopped;
             self.state.orphans.push(orphan);
@@ -2014,7 +2022,7 @@ impl Brain {
         self.state.turn = None;
         self.stop_wanted = false;
         self.save_with(extra);
-        if owner_stopped && self.agents_up && self.state.orphans.iter().any(|o| o.owner_stopped) {
+        if needs_adoption {
             self.adopt_orphans(false);
         }
         self.flush_outbox();
@@ -2430,7 +2438,7 @@ fn source_name(source: &Source) -> &'static str {
 /// The turn's images go just before its last block (the new messages, which
 /// name them), so the view blocks and their cache marker stay as they were.
 /// A queued item's source as the pending turn saves it.
-fn item(queued: &Queued) -> Item {
+pub(super) fn item(queued: &Queued) -> Item {
     let images = queued.images.iter().map(|i| i.source.clone()).collect();
     match &queued.source {
         Source::Message {

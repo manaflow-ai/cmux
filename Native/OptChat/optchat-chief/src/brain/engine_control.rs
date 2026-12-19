@@ -304,6 +304,7 @@ impl Brain {
             if let Some(active) = self.state.turn.as_mut() {
                 active.owner_stopped = true;
                 active.pending_steer.clear();
+                active.confirmed_steer.clear();
             }
             self.stop_turn_input();
             if self.turn_side().is_none() {
