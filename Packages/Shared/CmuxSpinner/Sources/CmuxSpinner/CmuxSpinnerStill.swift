@@ -20,23 +20,31 @@ struct CmuxSpinnerStill: View {
                 ChevronOutline(inset: g.line / 2).stroke(ink.opacity(CmuxSpinnerLayer.trackOpacity + 0.06), style: stroke)
                 ChevronOutline(inset: g.line / 2).trim(from: 0, to: rest.end * 2).stroke(ink, style: stroke)
             case .dots:
-                let gap = g.dot * CmuxSpinnerLayer.dotGapRatio
+                let gap: CGFloat = g.dot * CmuxSpinnerLayer.dotGapRatio
                 HStack(spacing: gap) {
                     // visible-only: three dots, fixed
                     ForEach(0..<3, id: \.self) { i in
+                        let clamped: Float = max(0, min(1, 1 + Float(i) * rest.alphaOffset))
+                        let opacity = Double(rest.instanceOpacity * clamped)
                         Circle().fill(ink).frame(width: g.dot, height: g.dot)
-                            .opacity(Double(rest.instanceOpacity * max(0, min(1, 1 + Float(i) * rest.alphaOffset))))
+                            .opacity(opacity)
                     }
                 }
             case .spokes:
+                let spokeHeight: CGFloat = side * CmuxSpinnerLayer.spokeLength
+                let spokeOffset: CGFloat = -(side / 2 - spokeHeight / 2)
+                let spokeCount = Double(CmuxSpinnerLayer.spokeCount)
                 // visible-only: eight spokes, fixed
                 ForEach(0..<CmuxSpinnerLayer.spokeCount, id: \.self) { i in
+                    let angle: Double = -Double(i) * 360.0 / spokeCount
+                    let clamped: Float = max(0, min(1, 1 + Float(i) * rest.alphaOffset))
+                    let opacity = Double(rest.instanceOpacity * clamped)
                     // The head at the top, each next spoke a step counterclockwise and fainter.
                     Capsule().fill(ink)
-                        .frame(width: g.line, height: side * CmuxSpinnerLayer.spokeLength)
-                        .offset(y: -(side / 2 - side * CmuxSpinnerLayer.spokeLength / 2))
-                        .rotationEffect(.degrees(-Double(i) * 360 / Double(CmuxSpinnerLayer.spokeCount)))
-                        .opacity(Double(rest.instanceOpacity * max(0, min(1, 1 + Float(i) * rest.alphaOffset))))
+                        .frame(width: g.line, height: spokeHeight)
+                        .offset(y: spokeOffset)
+                        .rotationEffect(.degrees(angle))
+                        .opacity(opacity)
                 }
             }
         }
