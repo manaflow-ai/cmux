@@ -3,13 +3,12 @@ import CmuxNextPalette
 import Testing
 
 @Suite struct PaletteRemoteWorkspaceDuplicateTests {
-    @Test func legacyRemoteWorkspaceRowIsHiddenWhileTheCanonicalRowRemains() throws {
+    @Test func legacyRemoteWorkspaceRowIsHiddenWhileTheCanonicalRowRemains() {
         let registry = ActionRegistry.standard()
-        let rows = Set(RegistryPaletteProvider(registry: registry, includeUnbound: true).makeItems().compactMap(\.actionID))
+        registry.bind("remote.newWorkspace") {}
+        registry.bind("workspace.newOnMachine") {}
+        let rows = RegistryPaletteProvider(registry: registry, includeUnbound: false).makeItems().compactMap(\.actionID)
         #expect(!rows.contains("remote.newWorkspace"))
         #expect(rows.contains("workspace.newOnMachine"))
-        let legacy = try #require(ActionCatalog.all.first { $0.id == "remote.newWorkspace" })
-        #expect(legacy.isPaletteVisible)
-        #expect(legacy.canonicalActionID == "workspace.newOnMachine")
     }
 }

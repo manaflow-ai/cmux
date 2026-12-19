@@ -1,41 +1,37 @@
 import CmuxNextAgentLanes
+import CmuxNextWindowRules
 import Foundation
 
 extension MachineRegistry {
     /// The sidebar name (``machineName(_:)``) of the machine an acpmux peer is (``machineID(peer:)``).
     func machineName(peer: String) -> String? { machineID(peer: peer).flatMap { machineName($0) } }
 
-    /// The machine an acpmux peer is: the connected SSH machine or server whose id, host, short
-    /// host or sidebar name is the peer's name. Nil when no machine the app shows matches.
+    /// Use the SSH action's id-first, unique-name rule across all remote workspace targets.
     func machineID(peer: String) -> String? {
-        let wanted = peer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !wanted.isEmpty else { return nil }
-        if wanted == Self.localID { return Self.localID }
-        return sshMachine(named: [peer])?.machineID
-            ?? servers.first { [$0.machineID, $0.name].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == wanted } }?.machineID
+        let name = Self.peerName(peer)
+        guard !name.isEmpty else { return nil }
+        let choices = sshTargets + servers.map { WindowRules.Machine(id: $0.machineID, names: [Self.peerName($0.name)]) }
+        guard case .success(let index)? = WindowRules().machine(target: name, machines: choices, active: nil),
+              choices.indices.contains(index) else { return nil }
+        return choices[index].id
     }
 
-    /// The SSH machine whose host, short host or sidebar name is one of `names` (any case, trailing dot ignored).
-    func sshMachine(named names: [String]) -> SSHMachineSession? {
-        let normalize = { (name: String) in
-            let name = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return name.hasSuffix(".") ? String(name.dropLast()) : name
-        }
-        let wanted = Set(names.map(normalize).filter { !$0.isEmpty })
-        guard !wanted.isEmpty else { return nil }
-        return ssh.first { session in
-            [session.machineID, session.host.destination.host, session.host.destination.displayName, session.host.destination.description, session.host.destination.sshArgument, session.host.label]
-                .contains { wanted.contains(normalize($0)) }
+    var sshTargets: [WindowRules.Machine] {
+        ssh.map { session in
+            let host = session.host, destination = host.destination
+            return WindowRules.Machine(id: session.machineID, names: [host.label, destination.host, destination.displayName,
+                                                                     destination.description, destination.sshArgument].map(Self.peerName))
         }
     }
 
-    /// The SSH machine whose route host or short display host is one of `names`. This intentionally
-    /// ignores a custom sidebar label: tailnet discovery must match the route, not a person's title.
+    nonisolated static func peerName(_ name: String) -> String {
+        let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.hasSuffix(".") ? String(value.dropLast()) : value
+    }
+
+    /// Tailnet discovery matches the route, ignoring a custom sidebar label.
     func sshMachine(routeNames names: [String]) -> SSHMachineSession? {
-        let normalize = { (name: String) in
-            let name = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return name.hasSuffix(".") ? String(name.dropLast()) : name
-        }
+        let normalize = { (name: String) in Self.peerName(name).lowercased() }
         let wanted = Set(names.map(normalize).filter { !$0.isEmpty })
         guard !wanted.isEmpty else { return nil }
         return ssh.first { session in
@@ -44,7 +40,9 @@ extension MachineRegistry {
         }
     }
 
-    /// The other machines whose agent chats the sidebar's Priority view ranks, each reachable one's daemon tree under its sidebar name.
+    /// The other machines whose agent chats the sidebar's Priority view ranks: each reachable
+    /// one's daemon tree under its sidebar name. A tree that runs on this Mac (``tabBadge(_:)``
+    /// nil: a server reached at a Unix socket here) is named as this Mac is.
     var priorityMachines: [SidebarPriorityMachine] {
         remoteDaemons.compactMap { daemon in
             guard self.daemon(machine: daemon.machineID) != nil else { return nil }

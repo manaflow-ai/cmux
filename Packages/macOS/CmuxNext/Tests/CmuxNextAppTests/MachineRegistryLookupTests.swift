@@ -72,12 +72,27 @@ struct MachineRegistryLookupTests {
         let machines = fixture.services.machines
         let remote = try #require(fixture.remotes.first)
         let names = [remote.machineID, remote.host.label, remote.host.destination.displayName,
-                     remote.host.destination.description, remote.host.destination.sshArgument]
+                     remote.host.destination.description, remote.host.destination.sshArgument, " LOOKUP-0.INVALID. "]
         for name in names {
             #expect(machines.machineID(peer: name) == remote.machineID, "\(name) did not resolve")
             #expect(machines.machineID(peer: name).flatMap { machines.daemon(machine: $0) } === remote.daemon, "\(name) did not reach its daemon")
         }
         #expect(machines.machineID(peer: "missing-machine") == nil)
+        #expect(machines.machineID(peer: " ") == nil)
+        let source = PaletteSourcesBridge.targetSource(fixture.services)
+        #expect(source.targets(of: .machine, for: "workspace.newOnMachine").map(\.id) == [MachineRegistry.localID])
+        #expect(source.targets(of: .machine, for: "remote.newWorkspace").map(\.id) == [remote.machineID])
+    }
+
+    @Test func aSharedMachineNameNeverSelectsTheFirstHost() throws {
+        let fixture = try Fixture(remotes: 2, tabs: 1)
+        let machines = fixture.services.machines
+        let first = fixture.remotes[0], second = fixture.remotes[1]
+        second.host = second.host.named(first.host.destination.displayName)
+        #expect(machines.machineID(peer: first.host.destination.displayName) == nil)
+        #expect(machines.machineID(peer: first.host.destination.host) == first.machineID)
+        second.host = second.host.named(first.machineID)
+        #expect(machines.machineID(peer: first.machineID) == first.machineID)
     }
 
     /// Duress: an observation state closure that resolves every tab's daemon, as the agent tab

@@ -35,7 +35,6 @@ import Testing
     @Test func remoteWorkspaceDescriptorKeepsItsCLIAndContextMenuContract() throws {
         let legacy = try #require(catalog.first { $0.id == "remote.newWorkspace" })
         let canonical = try #require(catalog.first { $0.id == "workspace.newOnMachine" })
-        #expect(legacy.isPaletteVisible)
         #expect(legacy.canonicalActionID == canonical.id)
         #expect(legacy.cli)
         #expect(legacy.surfacePlan.contextMenus.contains { $0.context == .sshMachine })

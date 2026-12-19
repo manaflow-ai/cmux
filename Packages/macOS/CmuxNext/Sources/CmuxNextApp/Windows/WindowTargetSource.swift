@@ -41,16 +41,14 @@ final class WindowTargetSource: PaletteTargetSource {
         return options.filter { $0.id != shown } + options.filter { $0.id == shown }
     }
 
-    /// Connected machines: this Mac, then SSH machines (New Workspace on Machine…).
+    /// Connected machines: this Mac, then SSH machines and servers (New Workspace on Machine…).
     func machines(includeDisconnected: Bool = false) -> [PaletteTargetOption] {
         let machines = services.machines
         let local = Self.symbol(machines.icon(machine: MachineRegistry.localID), or: "laptopcomputer")
         var options = [PaletteTargetOption(id: MachineRegistry.localID, title: WorkspaceVerbStrings.thisMac, symbol: local)]
-        if includeDisconnected {
-            options += machines.ssh.map { PaletteTargetOption(id: $0.machineID, title: $0.host.label, symbol: "server.rack") }
-            options += machines.servers.map { PaletteTargetOption(id: $0.machineID, title: $0.name, symbol: "desktopcomputer") }
-        }
-        return options
+        options += machines.ssh.map { PaletteTargetOption(id: $0.machineID, title: $0.host.label, symbol: "server.rack") }
+        options += machines.servers.map { PaletteTargetOption(id: $0.machineID, title: $0.name, symbol: "desktopcomputer") }
+        return includeDisconnected ? options : options.filter { $0.id == MachineRegistry.localID || machines.daemon(machine: $0.id)?.connection != nil }
     }
 
     /// A machine's own icon (`session-icon-v1`) where it is an SF Symbol, else
