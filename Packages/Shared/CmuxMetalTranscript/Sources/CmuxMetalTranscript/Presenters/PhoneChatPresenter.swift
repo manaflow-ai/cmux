@@ -588,8 +588,9 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
             let shown = Int((codeCapHeight - 44 - 48) / codePitch)
             // UIKit's test: the fence's lines at 1.46 em plus 20 pt past 480 pt.
             let fits = Int((codeCapHeight - 20) / (codeSize * 1.46))
-            let index = Self.codeIndex(bytes, range.lowerBound, limit: fits) ?? Int.max
+            let index = Self.codeIndex(bytes, open: Int(block.extra), start: range.lowerBound, limit: fits) ?? Int.max
             let total = index == Int.max ? Int.max : index + 1 + Self.linesAfter(bytes, range.upperBound, limit: fits + 1)
+            NSLog("METALCAP start=%d extra=%d idx=%d total=%d fits=%d shown=%d pitch=%f", range.lowerBound, Int(block.extra), index, total, fits, shown, Double(codePitch))
             if total > fits {
                 if index > shown { out.height = 0; return }
                 if index == shown {
@@ -651,25 +652,20 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
     private let codeCapHeight: CGFloat = 480
     private var codePitch: CGFloat { monoLine + codeSize * 0.46 }
 
-    /// This code line's index in its fence, counting back to the opening fence; nil past `limit` + 1 lines.
-    static func codeIndex(_ bytes: UnsafeBufferPointer<UInt8>, _ start: Int, limit: Int) -> Int? {
-        var count = 0
-        var lineEnd = start - 1 // the newline before this line
-        while lineEnd > 0 {
-            var lineStart = lineEnd
-            while lineStart > 0, bytes[lineStart - 1] != 10 { lineStart -= 1 }
-            var i = lineStart
-            while i < lineEnd, bytes[i] == 32 { i += 1 }
-            if i + 2 < lineEnd + 1, i + 2 < bytes.count,
-               (bytes[i] == UInt8(ascii: "`") && bytes[i + 1] == UInt8(ascii: "`") && bytes[i + 2] == UInt8(ascii: "`"))
-                || (bytes[i] == UInt8(ascii: "~") && bytes[i + 1] == UInt8(ascii: "~") && bytes[i + 2] == UInt8(ascii: "~")) {
-                return count
+    /// This code line's index in its fence (the scanner keeps the fence's opening line's offset in `extra`); nil
+    /// past `limit` + 1 lines.
+    static func codeIndex(_ bytes: UnsafeBufferPointer<UInt8>, open: Int, start: Int, limit: Int) -> Int? {
+        guard open >= 0, open < start, start <= bytes.count else { return nil }
+        var newlines = 0
+        var i = open
+        while i < start {
+            if bytes[i] == 10 {
+                newlines += 1
+                if newlines > limit + 2 { return nil }
             }
-            count += 1
-            if count > limit { return nil }
-            lineEnd = lineStart - 1
+            i += 1
         }
-        return nil
+        return max(0, newlines - 1)
     }
 
     /// The code lines after `end` up to the closing fence, counting no further than `limit`.
