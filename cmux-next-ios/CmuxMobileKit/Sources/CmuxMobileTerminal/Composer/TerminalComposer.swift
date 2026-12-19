@@ -354,7 +354,11 @@ struct TerminalAttachMenu: View, Equatable {
         } label: {
             ComposerCircleLabel(systemImage: "paperclip")
         }
-        .buttonStyle(.cmuxPressFill)
+        // No button style. On iOS 27 a styled Menu whose label is Liquid Glass is hosted in the glass's
+        // interaction view, and a quick tap on a row of the menu it opens is dropped: the row lights, the
+        // touch lifts with no recognizer left on it, and the menu stays open (T121, Aziz 2026-12-18:
+        // Photo Library needed a second tap; any style, `.cmuxPressGlass` too). The interactive glass is
+        // the pressed look, as `.cmuxPressGlass` intends (PhotoLibraryOneTapUITests).
         .accessibilityLabel("Add Attachment")
         .accessibilityIdentifier("terminal.composer.attach")
     }
