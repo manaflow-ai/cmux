@@ -1,42 +1,258 @@
-import CmuxNextRemoteLayerPane
+import CmuxNextCompat
+import CmuxNextControl
+@testable import CmuxNextRemoteLayerPane
+import CmuxNextSettings
+import CmuxRemoteLayerWire
+import CoreGraphics
+import Darwin
 import Foundation
+import ImageIO
 import Testing
 
-/// The doctor report is deliberately data-first so every check can be exercised
-/// with stand-in helper observations without creating an AppKit window.
+/// Runs the real doctor on a socket pair. The stand-in answers only messages it actually receives.
+@MainActor @Suite(.serialized)
 struct RemoteLayerHelperDoctorTests {
-    private let checkNames = ["signature", "seal", "stated_access", "launch", "handshake", "ping", "drawing",
-                              "resize_fences", "focus_activation", "idle_resources", "quit"]
+    nonisolated final class Helper: RemoteLayerHelperLaunching {
+        let fault: String
+        let inbox = RemoteLayerFenceInbox(sender: getpid())
+        let channel = Mutex<RemoteLayerChannel?>(nil)
+        let exit = Mutex<(@Sendable (RemoteLayerHelperExit) -> Void)?>(nil)
+        let received = Mutex<[RemoteLayerMessage]>([])
+        let killed = Mutex(false)
+        let secondSample = Mutex(false)
+        let size = Mutex((width: 0, height: 0))
 
-    @Test func everyDoctorCheckCarriesARepairHintWhenItFails() {
-        let checks = checkNames.map {
-            RemoteLayerHelperDoctorCheck(name: $0, passed: false, detail: "stand-in failure", hint: "stand-in fix")
+        init(_ fault: String) { self.fault = fault }
+
+        func start(_ source: RemoteLayerHelperSource, once: RemoteLayerHelperSigner?) async throws -> RemoteLayerHelperHandle {
+            var pair: [Int32] = [-1, -1]
+            guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw CocoaError(.fileReadUnknown) }
+            let peer = RemoteLayerChannel(fd: pair[1], queue: DispatchQueue(label: "doctor.stand-in"),
+                                          onMessage: { [weak self] in self?.answer($0) }, onClose: { _ in })
+            channel.withLock { $0 = peer }
+            return RemoteLayerHelperHandle(fd: pair[0], pid: getpid())
         }
-        let report = RemoteLayerHelperDoctorReport(path: "/stand-in/Helper.app", checks: checks)
-        #expect(!report.passed)
-        #expect(report.checks.count == checkNames.count)
-        #expect(report.checks.allSatisfy { !$0.passed && $0.hint == "stand-in fix" })
-    }
 
-    @Test func aPassingStandInReportIsMachineReadable() throws {
-        let report = RemoteLayerHelperDoctorReport(
-            path: "/stand-in/Helper.app",
-            checks: checkNames.map { RemoteLayerHelperDoctorCheck(name: $0, passed: true, detail: "ok") })
-        #expect(report.passed)
-        let data = try JSONEncoder().encode(report)
-        let decoded = try JSONDecoder().decode(RemoteLayerHelperDoctorReport.self, from: data)
-        #expect(decoded == report)
-    }
+        func watchExit(of pid: pid_t, ended: @escaping @Sendable (RemoteLayerHelperExit) -> Void) {
+            exit.withLock { $0 = ended }
+        }
 
-    @Test func eachStandInFailureChangesTheOverallResult() {
-        for failed in checkNames {
-            let checks = checkNames.map {
-                RemoteLayerHelperDoctorCheck(name: $0, passed: $0 != failed, detail: $0 == failed ? "failed" : "ok",
-                                             hint: $0 == failed ? "fix \(failed)" : nil)
+        func answer(_ message: RemoteLayerMessage) {
+            received.withLock { $0.append(message) }
+            guard let peer = channel.withLock({ $0 }) else { return }
+            switch message {
+            case .hello:
+                if fault == "silent" { return }
+                if fault == "order" { peer.send(.context(.init(id: 9))) }
+                peer.send(.ready(.init(version: fault == "version" ? 999 : remoteLayerProtocolVersion,
+                                       pid: fault == "pid" ? 0 : getpid(), name: "Stand-in",
+                                       fenceInbox: fault == "noInbox" ? nil : inbox?.name)))
+                if fault != "missing" { peer.send(.context(.init(id: fault == "zero" ? 0 : 42))) }
+            case .ping(let ping):
+                if (fault == "focus" && ping.seq == 2) || (fault == "activation" && ping.seq == 5) { return }
+                peer.send(.ack(.init(seq: fault == "ping" && ping.seq == 1 ? 99 : ping.seq)))
+                if fault == "early", ping.seq == 5 { exit.withLock { $0 }?(.exited(0)) }
+            case .geometry(let geometry):
+                size.withLock { $0 = (Int(geometry.width), Int(geometry.height)) }
+                if let number = geometry.fence {
+                    let taken = inbox?.take(through: number) ?? []
+                    for fence in taken { RemoteLayerFenceInbox.release(fence.port) }
+                    guard taken.first?.number == number else { return }
+                    if fault == "timeout" { return }
+                    if number == 2 {
+                        peer.send(.fenceReleased(.init(fence: fault == "fence" ? 99 : number)))
+                        return
+                    }
+                }
+                let width = fault == "resize" && geometry.width == 640 ? 641 : geometry.width
+                peer.send(.resized(.init(width: width, height: geometry.height, fence: geometry.fence)))
+            case .snapshot(let request):
+                let current = size.withLock { $0 }
+                let png = fault == "png" ? "broken" : Self.png(fault == "size" ? 1 : current.width, current.height)
+                peer.send(.picture(.init(id: fault == "id" ? 0 : request.id, png: png, scale: 1)))
+            case .quit:
+                if fault != "ignore" { exit.withLock { $0 }?(.exited(fault == "crash" ? 1 : 0)) }
+            default: break
             }
-            let report = RemoteLayerHelperDoctorReport(path: "/stand-in/Helper.app", checks: checks)
-            #expect(!report.passed, "\(failed) must fail the stand-in helper")
-            #expect(report.checks.first(where: { $0.name == failed })?.hint == "fix \(failed)")
         }
+
+        static func png(_ width: Int, _ height: Int) -> String {
+            let bytes = NSMutableData()
+            guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                         space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let output = CGImageDestinationCreateWithData(bytes, "public.png" as CFString, 1, nil) else { return "" }
+            bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            guard let image = bitmap.makeImage() else { return "" }
+            CGImageDestinationAddImage(output, image, nil)
+            return CGImageDestinationFinalize(output) ? bytes.base64EncodedString() : ""
+        }
+    }
+
+    private func doctor(_ helper: Helper, panes: RemoteLayerPanes) -> RemoteLayerHelperDoctor {
+        var doctor = RemoteLayerHelperDoctor(panes: panes)
+        doctor.launcher = helper
+        // Our stand-in reports the test process's own pid. Never signal it.
+        doctor.terminate = { ending in
+            if !ending.hasEnded { helper.killed.withLock { $0 = true } }
+        }
+        doctor.handshakeNanos = 300_000_000
+        doctor.responseNanos = 300_000_000
+        doctor.quitTimeout = .milliseconds(300)
+        doctor.idleDuration = .milliseconds(5)
+        let sample = doctor.sample
+        doctor.sample = { pid in
+            guard helper.fault != "sampling", var reading = sample(pid) else { return nil }
+            let after = helper.secondSample.withLock { flag in defer { flag = true }; return flag }
+            reading.uptimeNanos = after ? 3_000_000_000 : 0
+            reading.cpuNanos = after && helper.fault == "cpu" ? 900_000_000 : 0
+            reading.physFootprint = helper.fault == "memory" ? 513 * 1_048_576 : 1_048_576
+            return reading
+        }
+        return doctor
+    }
+
+    @Test func anAddedHelperByNameSeesTheProtocolInOrder() async throws {
+        let panes = RemoteLayerPanes()
+        let path = RemoteLayerHelperApprovalTests.signed
+        await panes.approvals.add(try RemoteLayerCode.file(path).get().signer, name: "Stand In")
+        let helper = Helper("")
+        let report = await doctor(helper, panes: panes).run("stand in")
+        #expect(report.path == path)
+        #expect(report.passed, "\(report.checks)")
+        #expect(report.checks.map(\.name) == ["signature", "seal", "stated_access", "launch", "handshake", "ping", "drawing",
+                                             "resize_fences", "focus", "activation", "idle_cpu", "idle_memory", "quit"])
+        #expect(report.checks.first { $0.name == "stated_access" }?.detail == "CMUXHelperAccess=none")
+        #expect(report.json["ok"] as? Bool == true)
+        #expect(JSONSerialization.isValidJSONObject(report.json))
+        let messages = helper.received.withLock { $0 }
+        #expect(messages.first?.type == "hello")
+        #expect(messages.last == .quit)
+        let widths: [Double] = messages.compactMap {
+            if case .geometry(let geometry) = $0 { return geometry.width }
+            return nil
+        }
+        #expect(widths == [320, 640, 1280, 336, 352, 368])
+        #expect(messages.filter { $0.type == "snapshot" }.count == 3)
+        #expect(messages.filter { $0.type == "focus" || $0.type == "activation" } ==
+                [.focus(.init(focused: false)), .focus(.init(focused: true)), .activation(.init(active: false)), .activation(.init(active: true))])
+        #expect(!helper.killed.withLock { $0 })
+    }
+
+    @Test(arguments: ["silent", "missing", "order", "pid", "version", "zero"])
+    func handshakeMustCompleteInOrder(_ fault: String) async {
+        let helper = Helper(fault)
+        let report = await doctor(helper, panes: RemoteLayerPanes()).run(RemoteLayerHelperApprovalTests.signed)
+        expectFailure(report, "handshake")
+        #expect(helper.received.withLock { $0.map(\.type) } == ["hello", "quit"])
+        #expect(report.checks.last?.passed == true)
+    }
+
+    @Test(arguments: ["ping", "resize", "png", "size", "id", "noInbox", "timeout", "fence", "focus", "activation",
+                      "sampling", "cpu", "memory", "early", "ignore", "crash"])
+    func badRepliesAndResourceUseFailTheirChecks(_ fault: String) async {
+        let helper = Helper(fault)
+        let report = await doctor(helper, panes: RemoteLayerPanes()).run(RemoteLayerHelperApprovalTests.signed)
+        let key = switch fault {
+        case "resize", "png", "size", "id": "drawing"
+        case "noInbox", "timeout", "fence": "resize_fences"
+        case "sampling", "cpu": "idle_cpu"
+        case "memory": "idle_memory"
+        case "early", "ignore", "crash": "quit"
+        default: fault
+        }
+        expectFailure(report, key)
+        #expect(helper.killed.withLock { $0 } == (fault == "ignore"))
+        if fault == "sampling" { expectFailure(report, "idle_memory") }
+    }
+
+    func expectFailure(_ report: RemoteLayerHelperDoctorReport, _ key: String) {
+        #expect(!report.passed)
+        #expect(report.json["ok"] as? Bool == false)
+        #expect(report.checks.contains { $0.name == key && !$0.passed }, "\(report.checks)")
+        #expect(report.checks.filter { !$0.passed }.allSatisfy { $0.hint?.isEmpty == false })
+    }
+
+    @Test func unsignedAndUnsealedFilesNeverStart() async throws {
+        let helper = Helper("")
+        let probe = doctor(helper, panes: RemoteLayerPanes())
+        let script = try RemoteLayerHelperApprovalTests.scratch("doctor.sh", Data("#!/bin/sh\nexit 0\n".utf8))
+        expectFailure(await probe.run(script), "signature")
+        let plain = try RemoteLayerSealedHelperTests.helper("plain", options: [])
+        expectFailure(await probe.run(plain), "seal")
+        #expect(helper.received.withLock { $0.isEmpty })
+    }
+
+    @Test func admissionIsEnforcedAndDoctorDoesNotGrantAccess() async throws {
+        let panes = RemoteLayerPanes()
+        let probe = RemoteLayerHelperDoctor(panes: panes)
+        let unadded = await probe.run(RemoteLayerHelperApprovalTests.signed)
+        expectFailure(unadded, "launch")
+        #expect(unadded.checks.first { $0.name == "launch" }?.detail.contains("not a helper you added") == true)
+        #expect(panes.helpers.current.isEmpty)
+        #expect(await panes.approvals.all().isEmpty)
+        let launcher = try #require(probe.launcher as? RemoteLayerHelperLauncher)
+        #expect(launcher.running === panes.helpers)
+        let path = try Self.bundle(access: "control")
+        let code = try RemoteLayerCode.file(path).get()
+        await panes.approvals.add(code.signer, name: "Control", access: .control)
+        let regular = RemoteLayerHelperLauncher(running: panes.helpers, approvals: panes.approvals)
+        #expect(regular.standing(.success(code), launched: true).helper?.access == .control)
+        #expect(launcher.standing(.success(code), launched: true).helper == nil)
+    }
+
+    @Test(arguments: ["see", "control", "none", "unknown", "non-string"])
+    func readsTheSignedDeclaration(_ access: String) async throws {
+        let helper = Helper("")
+        let path = try Self.bundle(access: access)
+        let result = await doctor(helper, panes: RemoteLayerPanes()).run(path)
+        let row = try #require(result.checks.first { $0.name == "stated_access" })
+        if access == "see" || access == "control" {
+            #expect(row.passed)
+            #expect(row.detail == "CMUXHelperAccess=\(access)")
+        } else {
+            expectFailure(result, "stated_access")
+            #expect(row.detail == "invalid CMUXHelperAccess")
+            #expect(helper.received.withLock { $0.isEmpty })
+        }
+    }
+
+    private final class NoActions: ControlActionExecutor {
+        func performAction(_ request: ControlActionRequest) -> ControlActionOutcome { .ran }
+    }
+
+    @Test func controlReturnsAReportForFailedChecksAndRejectsMissingInput() async throws {
+        let panes = RemoteLayerPanes()
+        let router = ControlRouter(identity: ControlIdentity(version: "test", build: "1", bundleID: nil, tag: nil, processID: 0),
+                                   executor: NoActions(), configuration: .init(requestDeadline: .seconds(30)))
+        router.register(RemoteLayerControlMethods.make(panes, appBundle: URL(filePath: "/nonexistent.app"), caller: { _ in nil },
+                                                       open: { _, _ in
+                                                           Issue.record("doctor opened a pane")
+                                                           return [:]
+                                                       }))
+        let method = "remoteLayer.helpers.doctor"
+        guard case .failure(let error) = await router.handle(ControlRequest(id: "1", method: method, params: [:])) else {
+            Issue.record("accepted missing helper")
+            return
+        }
+        #expect(error.code == "invalid_params")
+        let result = try await router.handle(ControlRequest(id: "2", method: method, params: ["helper": "unknown"])).get()
+        let report = try #require(result.foundationObject as? [String: Any])
+        #expect(report["ok"] as? Bool == false)
+        let checks = try #require(report["checks"] as? [[String: Any]])
+        #expect(checks.first?["name"] as? String == "signature")
+        #expect(checks.first?["hint"] as? String != nil)
+    }
+
+    private static func bundle(access: String) throws -> String {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "Doctor-\(UUID().uuidString).app")
+        let contents = folder.appending(path: "Contents")
+        try FileManager.default.createDirectory(at: contents.appending(path: "MacOS"), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: RemoteLayerHelperApprovalTests.signed, toPath: contents.appending(path: "MacOS/Probe").path)
+        var info: [String: Any] = ["CFBundleIdentifier": "dev.cmux.test.doctor", "CFBundleExecutable": "Probe",
+                                   "CFBundlePackageType": "APPL", "CMUXHelperAccess": access]
+        if access == "non-string" { info["CMUXHelperAccess"] = 42 }
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: contents.appending(path: "Info.plist"))
+        try ReproApp.run("/usr/bin/codesign", ["--force", "--sign", "-", "--options", "runtime", folder.path])
+        return folder.path
     }
 }

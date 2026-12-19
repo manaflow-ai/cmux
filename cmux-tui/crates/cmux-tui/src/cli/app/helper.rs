@@ -12,9 +12,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::options::Options;
-use super::{
-    AppCommand, OutputMode, READ_TIMEOUT, UsageError, WAITING_RUN_TIMEOUT, caller_absolute,
-};
+use super::{AppCommand, READ_TIMEOUT, UsageError, WAITING_RUN_TIMEOUT, caller_absolute};
 
 /// The verbs this file parses; any other `helper` word takes the generic `<noun> <verb>` route.
 pub(super) const VERBS: &[&str] = &[
@@ -41,8 +39,7 @@ usage: cmux helper open <path> [--pane <pane>] [--focus | --no-focus] [--args <a
        cmux helper restart <tab>
        cmux helper quit <tab>
 Helper apps are executables and .app bundles built with the cmux pane SDK,
-shown in a tab of a pane. `doctor` launches a headless probe and checks the
-signature, protocol, drawing, input state and idle resource use. Opening or adding one that is not added yet shows
+shown in a tab of a pane. Opening or adding one that is not added yet shows
 cmux's approval card, and the command waits for the answer (up to 3 minutes).
 <helper> is an added helper's id, name or path (`cmux helper list`); <tab> is a
 helper tab's key, as `helper open` and `helper state` print it. `open` leaves
@@ -129,7 +126,13 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
         "doctor" => {
             let (word, options) = split(tail, &["helper"], &[])?;
             let helper = value(word, &options, "helper", verb)?.ok_or_else(|| usage(verb))?;
-            params.insert("helper".into(), json!(named(helper)));
+            // A bare filename in the caller's directory can also be an added name.
+            let query = if std::path::Path::new(&helper).exists() {
+                absolute(helper)
+            } else {
+                named(helper)
+            };
+            params.insert("helper".into(), json!(query));
             ("remoteLayer.helpers.doctor", Some(WAITING_RUN_TIMEOUT))
         }
         "state" => {
@@ -206,12 +209,17 @@ pub(super) fn human_line(method: &str, result: &Value) -> Option<String> {
             })
         }
         "remoteLayer.helpers.access" => access_line(result),
-        "remoteLayer.helpers.doctor" => doctor_line(result),
+        "remoteLayer.helpers.doctor" => {
+            doctor_line(result, &crate::localization::catalog().app_control)
+        }
         _ => None,
     }
 }
 
-fn doctor_line(result: &Value) -> Option<String> {
+fn doctor_line(
+    result: &Value,
+    messages: &crate::localization::AppControlMessages,
+) -> Option<String> {
     let checks = result.get("checks")?.as_array()?;
     let mut lines = Vec::with_capacity(checks.len() + 1);
     for check in checks {
@@ -219,15 +227,16 @@ fn doctor_line(result: &Value) -> Option<String> {
         let passed = check.get("passed").and_then(Value::as_bool).unwrap_or(false);
         let detail = check.get("detail").and_then(Value::as_str).unwrap_or("");
         let mut line = format!("{} {}: {}", if passed { "PASS" } else { "FAIL" }, name, detail);
-        if !passed {
-            if let Some(hint) = check.get("hint").and_then(Value::as_str) {
-                line.push_str(&format!(". Fix: {hint}"));
-            }
+        if !passed && let Some(hint) = check.get("hint").and_then(Value::as_str) {
+            line.push_str(&format!(". {}: {hint}", messages.helper_doctor_fix));
         }
-        lines.push(line);
+        // The diagnostic can include a path or code identifier supplied by the helper.
+        lines.push(line.replace(char::is_control, " "));
     }
     let ok = result.get("ok").and_then(Value::as_bool).unwrap_or(false);
-    lines.push(if ok { "Helper doctor passed." } else { "Helper doctor failed." }.to_owned());
+    lines.push(
+        if ok { messages.helper_doctor_passed } else { messages.helper_doctor_failed }.to_owned(),
+    );
     Some(lines.join("\n") + "\n")
 }
 
@@ -250,15 +259,12 @@ fn access_line(result: &Value) -> Option<String> {
     Some(format!("{may}{same}.\n"))
 }
 
-pub(super) fn doctor_failed(method: &str, result: &Value) -> bool {
-    method == "remoteLayer.helpers.doctor" && result.get("ok") == Some(&Value::Bool(false))
-}
-
-pub(super) fn doctor_status(method: &str, result: &Value, output: OutputMode) -> i32 {
-    if doctor_failed(method, result) {
+/// Keep the report on stdout even on failure, including in machine modes.
+pub(super) fn doctor_status(method: &str, result: &Value, printed: i32) -> i32 {
+    if printed == 0 && method == "remoteLayer.helpers.doctor" && result["ok"] != true {
         1
     } else {
-        super::super::wire::print_local_success(result, output)
+        printed
     }
 }
 

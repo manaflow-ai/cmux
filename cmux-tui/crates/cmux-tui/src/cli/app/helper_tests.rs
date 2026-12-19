@@ -402,17 +402,18 @@ fn access_answers_in_one_sentence() {
 
 #[test]
 fn doctor_result_controls_failure_status() {
-    assert!(super::doctor_failed("remoteLayer.helpers.doctor", &json!({"ok": false})));
-    assert!(!super::doctor_failed("remoteLayer.helpers.doctor", &json!({"ok": true})));
-    assert!(!super::doctor_failed("remoteLayer.helpers.check", &json!({"ok": false})));
-    assert_eq!(
-        super::doctor_status(
-            "remoteLayer.helpers.doctor",
-            &json!({"ok": false}),
-            super::super::OutputMode::Quiet
-        ),
-        1
-    );
+    let method = "remoteLayer.helpers.doctor";
+    assert_eq!(super::doctor_status(method, &json!({"ok": false}), 0), 1);
+    assert_eq!(super::doctor_status(method, &json!({"ok": true}), 0), 0);
+    assert_eq!(super::doctor_status(method, &json!({}), 0), 1);
+    assert_eq!(super::doctor_status(method, &json!({"ok": true}), 2), 2);
+    assert_eq!(super::doctor_status("remoteLayer.helpers.check", &json!({"ok": false}), 0), 0);
+}
+
+#[test]
+fn doctor_resolves_existing_bare_files_in_the_callers_directory() {
+    let (_, params, _) = sent(&["helper", "doctor", "Cargo.toml"]);
+    assert_eq!(params["helper"], cwd_joined("Cargo.toml"));
 }
 
 #[test]
@@ -424,10 +425,24 @@ fn doctor_human_output_keeps_each_failure_hint() {
             {"name": "ping", "passed": false, "detail": "no ack", "hint": "Keep the event loop responsive."}
         ]
     });
-    let line = super::human_line("remoteLayer.helpers.doctor", &result);
+    let messages = &crate::localization::catalog_for_locale("en").app_control;
+    let line = super::doctor_line(&result, messages);
     assert!(line.is_some(), "doctor output");
     let line = line.unwrap_or_default();
     assert!(line.contains("PASS handshake: hello → ready → context"), "{line}");
     assert!(line.contains("FAIL ping: no ack. Fix: Keep the event loop responsive."), "{line}");
     assert!(line.ends_with("Helper doctor failed.\n"), "{line}");
+}
+
+#[test]
+fn doctor_localizes_the_summary_and_keeps_untrusted_details_on_one_line() {
+    let messages = &crate::localization::catalog_for_locale("ja").app_control;
+    let report = json!({"ok":false, "checks":[{"name":"signature","passed":false,
+        "detail":"bad\nfile\u{1b}[31m","hint":"Sign it"}]});
+    let line = super::doctor_line(&report, messages).unwrap_or_default();
+    assert_eq!(line.lines().count(), 2);
+    assert!(!line.contains('\u{1b}'));
+    assert!(line.contains("対処法"));
+    assert!(line.contains("診断に失敗"));
+    assert!(messages.helper_doctor_help.contains("--json"));
 }

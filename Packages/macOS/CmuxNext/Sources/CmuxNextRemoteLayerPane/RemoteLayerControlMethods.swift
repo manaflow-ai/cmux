@@ -87,8 +87,8 @@ public struct RemoteLayerControlMethods {
                 guard let query = call.params["helper"]?.stringValue, !query.isEmpty else {
                     return try answer(["error": "pass path or helper name", "code": "invalid_params"])
                 }
-                return try answer(await RemoteLayerHelperDoctor.run(query: query, approvals: panes.approvals).json)
-            }.withDeadline(.fixed(RemoteLayerHelperDoctor.handshakeTimeout + .seconds(10))),
+                return try answer(await RemoteLayerHelperDoctor(panes: panes).run(query).json)
+            }.withDeadline(.fixed(.seconds(40))),
             .mainActor("remoteLayer.state") { call in .value(try answer(panes.state(tab: call.params["tab"]?.stringValue))) },
             // A pane's tree holds another app's words and, as each text field's value, what the person typed in it:
             // read by whom the picture is, no one else.

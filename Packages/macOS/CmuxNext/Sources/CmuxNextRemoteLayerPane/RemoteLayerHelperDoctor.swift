@@ -1,245 +1,175 @@
-import CmuxNextCompat
 import CmuxNextWakeups
 import CmuxRemoteLayerWire
 import Darwin
 import Foundation
 
-/// One result from `cmux helper doctor`. Every check carries a repair hint so the
-/// human output stays useful when a helper is incomplete.
-public nonisolated struct RemoteLayerHelperDoctorCheck: Codable, Equatable, Sendable {
-    public let name: String
-    public let passed: Bool
-    public let detail: String
-    public let hint: String?
-
-    public init(name: String, passed: Bool, detail: String, hint: String? = nil) {
-        self.name = name
-        self.passed = passed
-        self.detail = detail
-        self.hint = hint
+nonisolated struct RemoteLayerHelperDoctorReport: Sendable {
+    struct Check: Sendable {
+        let name: String
+        let passed: Bool
+        let detail: String
+        let hint: String?
     }
 
+    let path: String
+    private(set) var checks: [Check] = []
+    init(path: String) { self.path = path }
+
+    var passed: Bool { !checks.isEmpty && checks.allSatisfy(\.passed) }
+
     var json: [String: Any] {
-        ["name": name, "passed": passed, "detail": detail, "hint": hint ?? NSNull()]
+        let rows: [[String: Any]] = checks.map {
+            ["name": $0.name, "passed": $0.passed, "detail": $0.detail, "hint": $0.hint ?? NSNull()]
+        }
+        return ["path": path, "ok": passed, "checks": rows]
+    }
+
+    mutating func record(_ name: String, _ passed: Bool, _ detail: String, fix: String) {
+        checks.append(Check(name: name, passed: passed, detail: detail, hint: passed ? nil : fix))
+    }
+
+    /// Keep a stable list of rows for scripts, including checks blocked by an earlier failure.
+    mutating func blocked(by reason: String, from first: String, throughQuit: Bool = true) {
+        let order = ["seal", "stated_access", "launch", "handshake", "ping", "drawing", "resize_fences",
+                     "focus", "activation", "idle_cpu", "idle_memory", "quit"]
+        for key in order.drop(while: { $0 != first }) where throughQuit || key != "quit" {
+            let hint = reason == "process sampling" ? "Keep the helper running throughout the three-second idle sample." :
+                "Fix \(reason) first and rerun doctor."
+            record(key, false, "skipped after \(reason) failed", fix: hint)
+        }
     }
 }
 
-/// The complete result of a headless helper probe.
-public nonisolated struct RemoteLayerHelperDoctorReport: Codable, Equatable, Sendable {
-    public let path: String
-    public let checks: [RemoteLayerHelperDoctorCheck]
+/// Runs the pane protocol off the UI thread, without opening a tab, asking for approval or sending user input.
+nonisolated struct RemoteLayerHelperDoctor: Sendable {
+    let approvals: RemoteLayerHelperApprovals
+    var launcher: any RemoteLayerHelperLaunching
+    var terminate: @Sendable (RemoteLayerHelperEnding) -> Void = { $0.killUnlessEnded() }
+    var sample: @Sendable (pid_t) -> ProcessUsage? = { ProcessUsage.sample($0) }
+    var handshakeNanos: UInt64 = 10_000_000_000
+    var responseNanos: UInt64 = 1_000_000_000
+    var fenceNanos: UInt64 = 100_000_000
+    var idleDuration: Duration = .seconds(3)
+    var quitTimeout: Duration = .seconds(2)
 
-    public init(path: String, checks: [RemoteLayerHelperDoctorCheck]) {
-        self.path = path
-        self.checks = checks
+    init(panes: RemoteLayerPanes) {
+        approvals = panes.approvals
+        var launcher = RemoteLayerHelperLauncher(running: panes.helpers, approvals: panes.approvals, ownCode: panes.ownCode)
+        launcher.diagnosing = true
+        self.launcher = launcher
     }
 
-    public var passed: Bool { checks.allSatisfy(\.passed) }
-
-    var json: [String: Any] {
-        ["path": path, "ok": passed, "checks": checks.map(\.json)]
-    }
-}
-
-/// Runs the checks for a helper without creating a cmux pane or a window.
-public enum RemoteLayerHelperDoctor {
-    /// The probe leaves enough time for a cold AppKit helper while keeping a broken
-    /// helper from holding the CLI forever.
-    public static let handshakeTimeout: Duration = .seconds(10)
-    public static let responseTimeout: Duration = .milliseconds(500)
-    public static let idleSampleDuration: Duration = .seconds(2)
-    public static let maxIdleCPUShare = 0.25
-    public static let maxIdleMemoryBytes: UInt64 = 512 * 1024 * 1024
-
-    /// Runs signature checks and, when possible, a complete protocol probe.
-    @concurrent public nonisolated static func run(path: String) async -> RemoteLayerHelperDoctorReport {
-        let path = (path as NSString).expandingTildeInPath
-        var checks: [RemoteLayerHelperDoctorCheck] = []
-        let code = RemoteLayerCode.file(path)
-        let executable = RemoteLayerHelperLauncher.executable(for: path) != nil
-        let signed: RemoteLayerCode?
-        switch code {
-        case .success(let value):
-            signed = value
-            checks.append(.init(name: "signature", passed: true,
-                                detail: "signed as \(value.signer.identifier)", hint: nil))
-            let intact = value.filesAreIntact()
-            checks.append(.init(name: "seal", passed: value.sealed && intact,
-                                detail: value.sealed && intact ? "sealed and all nested code is intact" :
-                                    "the hardened runtime or nested code check is missing",
-                                hint: value.sealed && intact ? nil :
-                                    "Sign with the hardened runtime and library validation, then verify the bundle contents."))
-            let access = value.statedAccess?.rawValue ?? "none"
-            checks.append(.init(name: "stated_access", passed: true,
-                                detail: "CMUXHelperAccess=\(access)", hint: nil))
-        case .failure(let problem):
-            signed = nil
-            checks.append(.init(name: "signature", passed: false, detail: problem.description,
-                                hint: "Sign the executable or app bundle with codesign before adding it to cmux."))
-            checks.append(.init(name: "seal", passed: false, detail: "not checked because the signature is unavailable",
-                                hint: "Sign with the hardened runtime and library validation."))
-            checks.append(.init(name: "stated_access", passed: false, detail: "not checked because the signature is unavailable",
-                                hint: "Add CMUXHelperAccess=see or control to the signed Info.plist, or leave it absent for none."))
-        }
-
-        guard executable, signed != nil else {
-            let detail = executable ? "skipped because the signature is unavailable" : "not an executable or .app bundle"
-            let hint = "Build an executable or .app with CmuxRemoteLayerKit and make its main target executable."
-            for name in ["launch", "handshake", "ping", "drawing", "resize_fences", "focus_activation", "idle_resources", "quit"] {
-                checks.append(.init(name: name, passed: false, detail: detail, hint: hint))
-            }
-            return .init(path: path, checks: checks)
-        }
-
-        let launcher = RemoteLayerHelperLauncher(running: RemoteLayerHelperPIDs())
-        let handle: RemoteLayerHelperHandle
-        do {
-            handle = try await launcher.start(.launch(path: path, arguments: []))
-            checks.append(.init(name: "launch", passed: true, detail: "started pid \(handle.pid)", hint: nil))
-        } catch {
-            checks.append(.init(name: "launch", passed: false, detail: "\(error)",
-                                hint: "Run the helper directly and make sure it calls RemoteLayerHelper.run()."))
-            for name in ["handshake", "ping", "drawing", "resize_fences", "focus_activation", "idle_resources", "quit"] {
-                checks.append(.init(name: name, passed: false, detail: "skipped because the helper did not start",
-                                    hint: "Fix the launch error first."))
-            }
-            return .init(path: path, checks: checks)
-        }
-
-        let probe = RemoteLayerHelperDoctorProbe(handle: handle)
-        var stopped = false
-        defer {
-            probe.close()
-            // `RemoteLayerHelperLauncher` owns the reaper. Only kill while its running set still
-            // contains this pid, so a late cleanup cannot signal a recycled pid.
-            if !stopped, launcher.running.current.contains(handle.pid) { Darwin.kill(handle.pid, SIGKILL) }
-        }
-        let launcherExit = RemoteLayerHelperDoctorExitWaiter(launcher: launcher, pid: handle.pid)
-        defer { launcherExit.cancel() }
-        probe.send(.hello(.init(geometry: .init(width: 320, height: 200, screenX: 0, screenY: 0, scale: 1),
-                             appearance: .init(dark: false, background: "#ffffff", foreground: "#000000", accent: "#007aff"),
-                             focused: true, active: true, canvas: false)))
-
-        let handshake = await probe.handshake(timeout: handshakeTimeout)
-        let ready = handshake.ready
-        let context = handshake.context
-        let readyDetails = probe.readyDetails
-        checks.append(.init(name: "handshake", passed: ready && context,
-                            detail: ready && context ? "hello → ready → context (\(readyDetails))" :
-                                "timed out waiting for hello → ready → context",
-                            hint: ready && context ? nil :
-                                "Connect CMUX_REMOTE_LAYER_FD and send ready, then publish a non-zero context after drawing."))
-
-        var nextSequence: UInt64 = 1
-        let pingPassed = await probe.roundTrip(.ping(.init(seq: nextSequence)), sequence: nextSequence,
-                                               timeout: responseTimeout)
-        nextSequence += 1
-        checks.append(.init(name: "ping", passed: pingPassed,
-                            detail: pingPassed ? "ack received" : "no ack within 500 ms",
-                            hint: pingPassed ? nil : "Keep the helper's event loop responsive and acknowledge ping.seq."))
-
-        var drawingPassed = true
-        var drawingDetail = ""
-        let sizes: [(Double, Double)] = [(320, 200), (640, 360), (1280, 720)]
-        for (width, height) in sizes {
-            let before = probe.messageCount
-            let sent = probe.send(.geometry(.init(width: width, height: height, screenX: 0, screenY: 0, scale: 1)))
-            let resized = sent && await probe.wait({ message in
-                guard case .resized(let value) = message else { return false }
-                return value.width == width && value.height == height
-            }, timeout: responseTimeout, after: before)
-            drawingPassed = drawingPassed && resized
-            drawingDetail += "\(Int(width))×\(Int(height)) \(resized ? "ok" : "timed out"); "
-        }
-        checks.append(.init(name: "drawing", passed: drawingPassed, detail: drawingDetail,
-                            hint: drawingPassed ? nil : "Handle every geometry, draw at the requested size, and send resized."))
-
-        let outbox = probe.readyFenceInbox.flatMap { RemoteLayerFenceOutbox(service: $0, peer: handle.pid) }
-        var fencePassed = outbox != nil
-        var fenceDetail = outbox == nil ? "no usable fence inbox advertised; " : "fence inbox advertised; "
-        for fence in 1...3 {
-            let sentFence = outbox.flatMap { outbox in
-                Self.sendFence(outbox, number: UInt64(fence))
-            } ?? false
-            let before = probe.messageCount
-            let sent = sentFence && probe.send(.geometry(.init(width: 320 + Double(fence * 16), height: 200 + Double(fence * 8),
-                                                              screenX: 0, screenY: 0, scale: 1, fence: UInt64(fence))))
-            let answered = sent && await probe.wait({ message in
-                switch message {
-                case .resized(let value): return value.fence == UInt64(fence)
-                case .fenceReleased(let value): return value.fence == UInt64(fence)
-                default: return false
-                }
-            }, timeout: responseTimeout, after: before)
-            fencePassed = fencePassed && answered
-            fenceDetail += "fence \(fence) \(answered ? "ok" : "late"); "
-        }
-        checks.append(.init(name: "resize_fences", passed: fencePassed, detail: fenceDetail,
-                            hint: fencePassed ? nil : "Advertise fenceInbox and answer each geometry with resized or fenceReleased before its deadline."))
-
-        var statePassed = true
-        for state in [RemoteLayerMessage.focus(.init(focused: false)), .focus(.init(focused: true)),
-                      .activation(.init(active: false)), .activation(.init(active: true))] {
-            let sent = probe.send(state)
-            statePassed = statePassed && sent
-            let ping = await probe.roundTrip(.ping(.init(seq: nextSequence)), sequence: nextSequence, timeout: responseTimeout)
-            nextSequence += 1
-            statePassed = statePassed && ping
-        }
-        checks.append(.init(name: "focus_activation", passed: statePassed,
-                            detail: statePassed ? "focus and activation transitions stayed responsive" : "a transition stopped the helper responding",
-                            hint: statePassed ? nil : "Handle focus and activation on the helper's main run loop without blocking it."))
-
-        let usageBefore = ProcessUsage.sample(handle.pid)
-        // concurrency-allow: run(path:) is @concurrent, so this one-shot deadline suspends a background task and never blocks the main actor.
-        await RemoteLayerHelperDoctorDeadline(owner: "cmux.remote-layer.doctor.idle").wait(idleSampleDuration)
-        let usageAfter = ProcessUsage.sample(handle.pid)
-        if let usageBefore, let usageAfter {
-            let cpu = usageAfter.cpuShare(since: usageBefore)
-            let memory = usageAfter.physFootprint
-            let resourcesPassed = cpu <= maxIdleCPUShare && memory <= maxIdleMemoryBytes
-            checks.append(.init(name: "idle_resources", passed: resourcesPassed,
-                                detail: String(format: "cpu %.1f%%, memory %.1f MiB", cpu * 100, Double(memory) / 1_048_576),
-                                hint: resourcesPassed ? nil :
-                                    "Avoid polling and retain fewer layers while idle; move work off the helper's idle path."))
-        } else {
-            checks.append(.init(name: "idle_resources", passed: false, detail: "could not sample the helper process",
-                                hint: "Keep the helper alive while idle so cmux can measure its resource use."))
-        }
-
-        probe.send(.quit)
-        // concurrency-allow: run(path:) is @concurrent and launcherExit.wait is an async one-shot exit deadline off the main actor.
-        var exited = await launcherExit.wait(timeout: responseTimeout)
-        if exited == nil {
-            if launcher.running.current.contains(handle.pid) { Darwin.kill(handle.pid, SIGKILL) }
-            // concurrency-allow: the retry is the same bounded async exit deadline on the @concurrent doctor task.
-            exited = await launcherExit.wait(timeout: responseTimeout)
-        }
-        stopped = exited != nil
-        checks.append(.init(name: "quit", passed: exited?.isClean == true,
-                            detail: exited?.description ?? "helper did not exit within 500 ms",
-                            hint: exited?.isClean == true ? nil : "Close the protocol socket and exit cleanly when cmux sends quit."))
-        return .init(path: path, checks: checks)
-    }
-
-    /// Resolves an added helper name or id before calling `run(path:)`.
-    @MainActor public static func run(query: String, approvals: RemoteLayerHelperApprovals) async -> RemoteLayerHelperDoctorReport {
+    @concurrent
+    func run(_ query: String) async -> RemoteLayerHelperDoctorReport {
         let path = RemoteLayerHelperApprovals.find(query, in: await approvals.all())?.path
             ?? (query as NSString).expandingTildeInPath
-        return await run(path: path)
-    }
-
-    private static func sendFence(_ outbox: RemoteLayerFenceOutbox, number: UInt64) -> Bool {
-        var port: mach_port_t = MACH_PORT_NULL
-        guard mach_port_allocate(mach_task_self_, MACH_PORT_RIGHT_RECEIVE, &port) == KERN_SUCCESS else { return false }
-        guard mach_port_insert_right(mach_task_self_, port, port, mach_msg_type_name_t(MACH_MSG_TYPE_MAKE_SEND)) == KERN_SUCCESS else {
-            mach_port_mod_refs(mach_task_self_, port, MACH_PORT_RIGHT_RECEIVE, -1)
-            return false
+        var report = RemoteLayerHelperDoctorReport(path: path)
+        guard path.hasPrefix("/"), !path.utf8.contains(0) else {
+            report.record("signature", false, "unknown helper name or invalid path",
+                          fix: "Use a name from cmux helper list or pass an absolute path.")
+            report.blocked(by: "signature", from: "seal")
+            return report
         }
-        let deadline = DispatchTime.now().uptimeNanoseconds + 100_000_000
-        let sent = outbox.send(port, number: number, deadline: deadline)
-        mach_port_mod_refs(mach_task_self_, port, MACH_PORT_RIGHT_RECEIVE, -1)
-        return sent
+        switch RemoteLayerCode.file(path) {
+        case .failure(let problem):
+            report.record("signature", false, problem.description, fix: "Check the path and sign the app or executable with codesign.")
+            report.blocked(by: "signature", from: "seal")
+            return report
+        case .success(let code):
+            report.record("signature", true, "signed as \(code.signer.identifier)", fix: "")
+            let sealed = code.sealed && code.filesAreIntact()
+            report.record("seal", sealed, sealed ? "hardened and intact" : "unsealed or modified code",
+                          fix: "Sign with the hardened runtime and library validation, then verify nested code.")
+            let access = code.statedAccess?.rawValue ?? "none"
+            report.record("stated_access", !code.invalidAccessDeclaration,
+                          code.invalidAccessDeclaration ? "invalid CMUXHelperAccess" : "CMUXHelperAccess=\(access)",
+                          fix: "Set CMUXHelperAccess to see or control in the signed Info.plist, or omit it for none.")
+            guard sealed, !code.invalidAccessDeclaration else {
+                report.blocked(by: sealed ? "stated_access" : "seal", from: "launch")
+                return report
+            }
+        }
+
+        let handle: RemoteLayerHelperHandle
+        do {
+            try Task.checkCancellation()
+            handle = try await launcher.start(.launch(path: path, arguments: []))
+        } catch {
+            report.record("launch", false, "\(error)",
+                          fix: "Check the executable and its signature. For a trusted helper, run cmux helper add <path> first.")
+            report.blocked(by: "launch", from: "handshake")
+            return report
+        }
+        let probe = RemoteLayerDoctorProbe(handle: handle, launcher: launcher)
+        defer { probe.close(terminate: terminate) }
+        report.record("launch", true, "started pid \(handle.pid) with no cmux access", fix: "")
+        let ready = await probe.handshake(nanos: handshakeNanos)
+        report.record("handshake", ready != nil, ready == nil ? "missing, late or invalid ready or context" : "hello → ready → context",
+                      fix: "Use CMUX_REMOTE_LAYER_FD, report the protocol version and your PID, then publish a nonzero context within 10 s.")
+        if let ready {
+            await exercise(probe, ready: ready, report: &report)
+        } else {
+            report.blocked(by: "handshake", from: "ping", throughQuit: false)
+        }
+        let exit = await probe.quit(timeout: quitTimeout)
+        report.record("quit", exit == .exited(0), exit?.description ?? "disconnected early or no exit within 2 s",
+                      fix: "Handle quit by closing the channel and exiting with status 0 within 2 s.")
+        return report
     }
 
+    private func exercise(_ probe: RemoteLayerDoctorProbe, ready: RemoteLayerMessage.Ready,
+                          report: inout RemoteLayerHelperDoctorReport) async {
+        let ping = await probe.ping(1, nanos: responseNanos)
+        report.record("ping", ping, ping ? "matching ack" : "no matching ack within 1 s",
+                      fix: "Answer ping on the main run loop with ack carrying the same sequence number.")
+
+        var drawings: [String] = []
+        var drawn = true
+        for (index, size) in [(320, 200), (640, 360), (1280, 720)].enumerated() {
+            let ok = await probe.draw(width: Double(size.0), height: Double(size.1), id: UInt64(index + 1), nanos: responseNanos)
+            drawings.append("\(size.0)×\(size.1) \(ok ? "ok" : "failed")")
+            drawn = drawn && ok
+        }
+        report.record("drawing", drawn, drawings.joined(separator: ", "),
+                      fix: "Send resized after drawing each geometry and answer snapshot with a matching ID and correctly sized PNG.")
+
+        var answered = 0
+        if let service = ready.fenceInbox {
+            for number: UInt64 in 1...3 {
+                if await probe.fence(number, service: service, nanos: fenceNanos) { answered += 1 }
+            }
+        }
+        report.record("resize_fences", answered == 3, ready.fenceInbox == nil ? "no fence inbox" : "\(answered)/3 answered within 100 ms",
+                      fix: "Advertise a fence inbox and return each number in resized or fenceReleased before its deadline.")
+
+        // These messages are one-way. A subsequent ping checks the main loop after each transition.
+        let blur = await probe.ping(2, after: .focus(.init(focused: false)), nanos: responseNanos)
+        let focus = await probe.ping(3, after: .focus(.init(focused: true)), nanos: responseNanos)
+        report.record("focus", blur && focus, blur && focus ? "responsive after blur and focus" : "lost responsiveness",
+                      fix: "Handle both focus transitions without blocking the main run loop.")
+        let inactive = await probe.ping(4, after: .activation(.init(active: false)), nanos: responseNanos)
+        let active = await probe.ping(5, after: .activation(.init(active: true)), nanos: responseNanos)
+        report.record("activation", inactive && active, inactive && active ? "responsive after deactivation and activation" : "lost responsiveness",
+                      fix: "Handle both activation transitions without blocking the main run loop.")
+
+        guard !probe.hasExited, let before = sample(probe.pid) else {
+            report.blocked(by: "process sampling", from: "idle_cpu", throughQuit: false)
+            return
+        }
+        let timer = DemandTimer(owner: "cmux.remote-layer.doctor.idle")
+        let pause = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingOldest(1))
+        defer { timer.cancel() }
+        timer.schedule(after: idleDuration) { pause.continuation.finish() }
+        for await _ in pause.stream {}
+        guard !Task.isCancelled, !probe.hasExited, let after = sample(probe.pid), after.uptimeNanos > before.uptimeNanos else {
+            report.blocked(by: "process sampling", from: "idle_cpu", throughQuit: false)
+            return
+        }
+        let cpu = after.cpuShare(since: before)
+        let memory = Double(after.physFootprint) / 1_048_576
+        report.record("idle_cpu", cpu <= 0.25, String(format: "%.1f%% of one core (limit 25%%)", cpu * 100),
+                      fix: "Stop polling and suspend animation while idle.")
+        report.record("idle_memory", memory <= 512, String(format: "%.1f MiB footprint (limit 512 MiB)", memory),
+                      fix: "Release unused layers, images and backing stores after resizing.")
+    }
 }
