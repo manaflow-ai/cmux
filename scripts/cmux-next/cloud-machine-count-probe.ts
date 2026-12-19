@@ -25,7 +25,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { STACK, STACK_API, listAllMachines, resolveBackend, scrub } from "./cloud-journey.ts";
+import { STACK, STACK_API, TEST_MACHINE_TTL_S, listAllMachines, resolveBackend, scrub } from "./cloud-journey.ts";
 
 type Answer = { status: number; body: any };
 
@@ -236,7 +236,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const held = activeMachines(live).length;
       let a: Answer = { status: 0, body: {} };
       for (let attempt = 1; attempt <= 3; attempt++) {
-        a = await op("cloud.machine.create", { name: names[n - 1], size: { cpu: 2, memory_mb: 4096, disk_mb: 16384 } }, `${tag}-create-${n}`);
+        a = await op("cloud.machine.create", { name: names[n - 1], size: { cpu: 2, memory_mb: 4096, disk_mb: 16384 }, ttl_seconds: TEST_MACHINE_TTL_S }, `${tag}-create-${n}`);
         if (!retryable(a)) break;
         await sleep(2000 * attempt);
       }
