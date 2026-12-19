@@ -210,6 +210,7 @@ FLEET_CLIENT_CONFIG = Path.home() / ".local/share/cmux-fleet-client/client.json"
 REPAINT_LAUNCH = 20.0
 REPAINT_THEME = 10.0
 REPAINT_WEB = 20.0
+REPAINT_FLOW_WEB = 3.0
 REPAINT_DEV_SERVER = 30.0
 MAX_STEPS = 60
 ENGINES = ("webkit", "chromium")
@@ -956,6 +957,9 @@ def plan(repo: Path, source: str, app: str | None = None, base: str | None = Non
     # look_where: a type or key step needs the console session, gui-console-input-v1). cmux#82919's
     # chat-picture-rail look (2026-12-14) typed into the composer from an off-console session and ran 1 of 36 steps.
     out["flow_steps"] = planned_flow_steps(out["flow"])
+    galleries = planned_galleries(repo, changed)
+    if galleries:
+        out["galleries"] = galleries
     web += [path for path in webview_routed(rules, changed) if path not in web]
     helpers = left.pop(LEFT_HELPERS, [])
     for kind, paths in left.items():
@@ -1128,6 +1132,8 @@ def plan_text(planned: dict) -> str:
     lines += [f"head: {planned['head']}", f"base: {planned['base']}"]
     if planned.get("daemon_from"):
         lines.append(f"daemon_from: {planned['daemon_from']}")
+    if planned.get("galleries"):
+        lines.append("galleries: " + ", ".join(planned["galleries"][:5]))
     return "\n".join(lines) + "\n"
 
 
@@ -3997,6 +4003,28 @@ def planned_flow_steps(name: str | None) -> list:
     return next((list(f.get("steps") or []) for f in flows if f.get("name") == name), [])
 
 
+def planned_galleries(repo: Path, changed: list[str]) -> list[str]:
+    """Targeted `*.gallery.ts(x)` entries that mount CHANGED webview files (via scripts/cmux-next/proof_relevance.py).
+    Stored in `plan.galleries` so sparse CI publish jobs can report targeted galleries without checking out webviews/src."""
+    if not changed:
+        return []
+    script = HERE / "proof_relevance.py"
+    if not script.is_file():
+        return []
+    try:
+        mod = sys.modules.get("hot_verify_proof_relevance")
+        if mod is None or Path(getattr(mod, "__file__", "")) != script:
+            spec = importlib.util.spec_from_file_location("hot_verify_proof_relevance", script)
+            if spec is None or spec.loader is None:
+                return []
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules["hot_verify_proof_relevance"] = mod
+            spec.loader.exec_module(mod)
+        return [entry["path"] for entry in mod.discover_galleries(list(changed), repo_root=repo)]
+    except Exception:  # noqa: BLE001 - optional advisory planner metadata
+        return []
+
+
 def video_refusal(flow: dict | None, no_video: bool) -> str | None:
     """Why a look must not start: a FLOW (its proof is the before and after video and GIF) with --no-video. Said
     before the copy launches, not as flow_pass's error after every step ran (cmux#77990, 2026-12-11: "flow before:
@@ -4633,9 +4661,13 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                     **({"prefetch": look_web_prefetch} if look_web_prefetch is not None else {}),
                 )
                 # The copy's pages reload on the new overlay: wait for the window to change from the before shot
-                # and settle (a change the main window does not show waits out the bound).
+                # and settle. When a look flow is about to open its own fresh pane (no route_steps, sitting on Chief
+                # Home), polling Chief Home for 20s waiting for pixels to change wastes time; just wait for settle.
                 dev = applied["web"].get("how") == "dev server"
-                repaint.wait("the web reload", REPAINT_DEV_SERVER if dev else REPAINT_WEB, changed=True)
+                if flow is not None and not route_steps:
+                    repaint.wait("the web reload", REPAINT_FLOW_WEB, changed=False)
+                else:
+                    repaint.wait("the web reload", REPAINT_DEV_SERVER if dev else REPAINT_WEB, changed=True)
                 page = str(receipt["route"].get("id") or "").split("/")[0]
                 if (route_steps and page in web_pages(planned.get("changed") or []) and page_log is not None
                         and applied["web"].get("key")):

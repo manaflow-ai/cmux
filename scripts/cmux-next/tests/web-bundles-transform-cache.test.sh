@@ -84,6 +84,8 @@ mkdir -p "$standalone/scripts/cmux-next/lib" "$standalone/scripts/lib" "$standal
   "$standalone/webviews/src/pages/cloud" "$standalone/Resources/markdown-viewer" "$TMP/sbin"
 cp "$ROOT/scripts/cmux-next/build-agent-pane-web.sh" "$standalone/scripts/cmux-next/"
 cp "$ROOT/scripts/cmux-next/build-pages-web.sh" "$standalone/scripts/cmux-next/"
+cp "$ROOT/scripts/cmux-next/build-chief-web.sh" "$standalone/scripts/cmux-next/"
+cp "$ROOT/scripts/cmux-next/build-guest-page-web.sh" "$standalone/scripts/cmux-next/"
 cp "$ROOT/scripts/build-webviews-app.sh" "$standalone/scripts/"
 cp "$ROOT/scripts/lib/bun-options.sh" "$standalone/scripts/lib/"
 printf 'webviews_install() { :; }\n' > "$standalone/scripts/cmux-next/lib/webviews-install.sh"
@@ -137,9 +139,16 @@ case "${1:-}" in
   scripts/agent-pane/tailwind-css.mjs)
     printf '.tw-tail { color: red; }\n'
     ;;
+  --bun)
+    printf 'cache=%s\n' "${CMUX_VITE_TRANSFORM_CACHE:-}" > "$CAPTURE_FILE"
+    target_out="${CMUX_CHIEF_WEB_OUT_DIR:-${CMUX_GUEST_PAGE_OUT_DIR:-}}"
+    mkdir -p "$target_out"
+    printf '<!doctype html><html><head><script type="module" src="app.js"></script></head></html>\n' > "$target_out/index.html"
+    ;;
   scripts/pages/split-strings.mjs)
     mkdir -p "$3"
-    printf '<script src="./locales/loader.js"></script>\n'
+    printf 'var p = "locales/";\n' > "$3/loader.js"
+    printf '<script src="locales/en.js"></script>\n<script src="locales/loader.js"></script>'
     ;;
   scripts/pages/bundle.mjs)
     printf 'cache=%s\n' "${CMUX_VITE_TRANSFORM_CACHE:-}" > "$CAPTURE_FILE"
@@ -217,6 +226,10 @@ for mode_pair in \
     "$standalone/scripts/cmux-next/build-pages-web.sh" --out "$TMP/out-pages-$mode"
   check_standalone "webviews-app-$mode" "$expected" "$mode" \
     "$standalone/scripts/build-webviews-app.sh" --skip-checks --out "$TMP/out-app-$mode"
+  check_standalone "chief-web-$mode" "$expected" "$mode" \
+    "$standalone/scripts/cmux-next/build-chief-web.sh" --out "$TMP/out-chief-$mode"
+  check_standalone "guest-page-$mode" "$expected" "$mode" \
+    "$standalone/scripts/cmux-next/build-guest-page-web.sh" --out "$TMP/out-guest-$mode"
 done
 
 # Verify build-agent-pane-web.sh still appends Tailwind utilities after base CSS in pane.css.
