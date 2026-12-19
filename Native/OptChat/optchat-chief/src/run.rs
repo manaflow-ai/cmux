@@ -278,6 +278,33 @@ impl RunSteps {
     /// A tool call started or its input arrived (ACP `tool_call`).
     pub fn tool_call(&mut self, id: &str, name: &str, update: &Value, at: Option<u64>) {
         let doing = activity_line(name, update);
+        self.update_activity(id, doing);
+        let step = self.upsert(&step_id("tool", id), "tool");
+        step.value
+            .entry("status")
+            .or_insert_with(|| json!("running"));
+        let tool = tool_of(&mut step.value);
+        tool.insert("name".into(), json!(tool_name(name)));
+        if let Some(kind) = update.get("kind").and_then(Value::as_str) {
+            tool.insert("kind".into(), json!(line(kind, 32)));
+        }
+        if let Some(title) = update
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+        {
+            tool.insert("title".into(), json!(cut_head(title, 2000)));
+        }
+        if let Some(input) = update.get("rawInput").filter(|v| !is_empty(v)) {
+            tool.insert("input".into(), capped_input(input));
+        }
+        if let Some(at) = at {
+            tool.entry("started_at").or_insert_with(|| json!(at));
+        }
+        merge_locations(tool, update);
+    }
+
+    fn update_activity(&mut self, id: &str, doing: String) {
         match self.running.iter_mut().find(|(call, _, _)| call == id) {
             Some((_, line, _)) => line.clone_from(&doing),
             None => self
@@ -304,29 +331,6 @@ impl RunSteps {
                 }
             }
         }
-        let step = self.upsert(&step_id("tool", id), "tool");
-        step.value
-            .entry("status")
-            .or_insert_with(|| json!("running"));
-        let tool = tool_of(&mut step.value);
-        tool.insert("name".into(), json!(tool_name(name)));
-        if let Some(kind) = update.get("kind").and_then(Value::as_str) {
-            tool.insert("kind".into(), json!(line(kind, 32)));
-        }
-        if let Some(title) = update
-            .get("title")
-            .and_then(Value::as_str)
-            .filter(|t| !t.is_empty())
-        {
-            tool.insert("title".into(), json!(cut_head(title, 2000)));
-        }
-        if let Some(input) = update.get("rawInput").filter(|v| !is_empty(v)) {
-            tool.insert("input".into(), capped_input(input));
-        }
-        if let Some(at) = at {
-            tool.entry("started_at").or_insert_with(|| json!(at));
-        }
-        merge_locations(tool, update);
     }
 
     /// A tool call changed or ended (ACP `tool_call_update`).
@@ -389,6 +393,9 @@ impl RunSteps {
         }
         merge_locations(tool, update);
         merge_diffs(tool, update);
+        if !ended && has_activity_details(update) {
+            self.update_activity(id, activity_line(name, update));
+        }
         let step_id = step_id("tool", id);
         for (mime_type, data) in images_of(update) {
             let count = self.image_counts.entry(step_id.clone()).or_default();
@@ -645,6 +652,18 @@ pub fn activity_line(name: &str, update: &Value) -> String {
     } else {
         text
     }
+}
+
+fn has_activity_details(update: &Value) -> bool {
+    update.get("rawInput").is_some_and(|input| !is_empty(input))
+        || update
+            .get("title")
+            .and_then(Value::as_str)
+            .is_some_and(|title| !title.is_empty())
+        || update
+            .get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| !kind.is_empty())
 }
 
 /// `mcp__<server>__<tool>` (Claude Code's MCP tool names) as `(server, tool)`.
