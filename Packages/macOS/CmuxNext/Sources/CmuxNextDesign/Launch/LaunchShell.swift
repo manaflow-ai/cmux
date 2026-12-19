@@ -107,9 +107,8 @@ public final class LaunchShell {
     /// restores no frame of another session's windows.
     public static func atLaunch(bundleID: String?, session: String?, showsWindow: Bool = true,
                                 mark: @escaping @Sendable (String) -> Void) -> LaunchShell {
-        guard let bundleID, let support = FileManager().urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return LaunchShell(prepared: nil, mark: mark)
-        }
+        guard let bundleID else { return LaunchShell(prepared: nil, mark: mark) }
+        let support = NextSupport.applicationSupportDirectory()
         return prepare(support: support.appending(path: bundleID, directoryHint: .isDirectory), appSupport: support, session: session,
                        build: LaunchShellPaths.build(info: Bundle.main.infoDictionary ?? [:]), showsWindow: showsWindow, mark: mark)
     }
