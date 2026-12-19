@@ -194,7 +194,7 @@ enum WorkspaceGroupHandlers {
         }
         let model = windows.controller(for: target)?.sidebar.model
         let daemon: DaemonService
-        if let model, let machine = model.hostGroupMachine(containing: model.groupID(personal: id.rawValue)) {
+        if let model, let machine = SidebarHostLookup(model).hostGroupMachine(containing: model.groupID(personal: id.rawValue)) {
             guard let owner = machines.daemon(machine: machine.rawValue) else {
                 throw ActionFailure.invalidTarget(WorkspaceVerbStrings.machineNotConnected)
             }

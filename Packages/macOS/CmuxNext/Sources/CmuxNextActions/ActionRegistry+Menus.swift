@@ -23,16 +23,6 @@ extension ActionRegistry {
         return item
     }
 
-    /// A creation menu must offer the first space even when the space switcher
-    /// and its associated menu rows are hidden. All policy and availability checks still apply.
-    package func makeSpaceCreationItem() -> NSMenuItem? {
-        guard let item = makeMenuItem(for: "space.new") else { return nil }
-        let payload = ActionMenuPayload(id: "space.new", target: nil)
-        payload.offersFirstSpace = true
-        item.representedObject = payload
-        return item
-    }
-
     /// A menu bar item for `id`: ``makeMenuItem(for:)``, hidden for a palette-only action (``ActionID/isPaletteOnly``,
     /// Screen Sharing), whose item shows no row but keeps its key in every window, also where the key router does not
     /// decide keys (the floating chat, a browser popup).
@@ -158,4 +148,14 @@ final class ActionMenuTarget: NSObject, NSMenuItemValidation {
         if let raw = item.representedObject as? String { return ActionMenuPayload(id: ActionID(rawValue: raw), target: nil) }
         return nil
     }
+}
+
+/// A creation menu must offer the first space even when the space switcher
+/// and its associated menu rows are hidden. All policy and availability checks still apply.
+@MainActor package func makeSpaceCreationItem(in registry: ActionRegistry) -> NSMenuItem? {
+    guard let item = registry.makeMenuItem(for: "space.new") else { return nil }
+    let payload = ActionMenuPayload(id: "space.new", target: nil)
+    payload.offersFirstSpace = true
+    item.representedObject = payload
+    return item
 }

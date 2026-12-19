@@ -50,7 +50,7 @@ import Testing
             for id in ["w-1", "w-2"] {
                 #expect(user.sidebarCreationMachine(workspace: id, sidebar: model) == machine.rawValue)
             }
-            #expect(model.hostGroupMachine(containing: GroupID("g-a")) == machine)
+            #expect(SidebarHostLookup(model).hostGroupMachine(containing: GroupID("g-a")) == machine)
             #expect(user.sidebarCreationMachine(workspace: "w-3", sidebar: model) == other.rawValue)
             #expect(user.sidebarCreationMachine(workspace: nil, sidebar: model) == nil)
             let explicit = ActionInvocation(arguments: ["machine": .string(other.rawValue)], origin: .user)
@@ -61,7 +61,7 @@ import Testing
         ordinary.isHostGroup = false
         model.setSections([ordinary, another])
         #expect(user.sidebarCreationMachine(workspace: "w-2", sidebar: model) == nil)
-        #expect(model.hostGroupMachine(containing: GroupID("g-a")) == nil)
+        #expect(SidebarHostLookup(model).hostGroupMachine(containing: GroupID("g-a")) == nil)
     }
 
     @Test func creationUsesTheSelectedHostWhileItsGroupHeaderIsStillLoading() {

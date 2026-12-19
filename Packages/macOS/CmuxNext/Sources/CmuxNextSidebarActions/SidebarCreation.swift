@@ -7,7 +7,7 @@ extension ActionRegistry {
     public func sidebarCreateMenu() -> NSMenu {
         let menu = NSMenu()
         for id: ActionID in ["newTab", "newWindow", "space.new", "newWorkspaceGroup", "remote.newGroup"] {
-            guard let item = id == "space.new" ? makeSpaceCreationItem() : makeMenuItem(for: id) else { continue }
+            guard let item = id == "space.new" ? makeSpaceCreationItem(in: self) : makeMenuItem(for: id) else { continue }
             if id == "newWorkspaceGroup" {
                 menu.addItem(.separator())
                 item.title = SidebarGroup.named("")
@@ -86,6 +86,6 @@ extension ActionInvocation {
     public func sidebarCreationMachine(workspace: String?, sidebar: SidebarModel?, pending: (String) -> String? = { _ in nil }) -> String? {
         if let explicit = self["machine"] { return explicit.targetValue?.id ?? explicit.stringValue }
         guard origin == .user, let workspace else { return nil }
-        return sidebar?.hostGroupMachine(containing: CmuxNextSidebar.WorkspaceID(workspace))?.rawValue ?? pending(workspace)
+        return sidebar.flatMap { SidebarHostLookup($0).hostGroupMachine(containing: CmuxNextSidebar.WorkspaceID(workspace))?.rawValue } ?? pending(workspace)
     }
 }

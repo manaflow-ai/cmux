@@ -35,12 +35,6 @@ extension SidebarDocStore {
         return (try? plan(request).get()) ?? []
     }
 
-    /// Query the reducer's mirror, including a pending mark, without sending the removal.
-    /// The visible section and the confirmed records can both lag a New Remote Group request.
-    public func hasHostGroup(session: String) -> Bool {
-        !hostGroupRemovalOps(session: session).isEmpty
-    }
-
     /// The ops that turn daemon session `session`'s remote group back into rows of the one list (the section and its
     /// rows stay; only the header goes). Empty when its section is not a remote group.
     public func hostGroupRemovalOps(session: String) -> [[String: Any]] {
