@@ -1454,32 +1454,69 @@ def host_capacity() -> dict:
             "startable": load_ratio < START_BELOW_RATIO,
         },
         "ram": {
-            "total_gb": gib(total_pages),
+            "total_gb": (ram_total := gib(total_pages)),
             "available_gb": gib(available_pages),
         },
-        "swap": swap_usage(),
+        "swap": swap_usage(ram_total_gb=ram_total),
     }
 
 
-# keep-warm builds nothing while swap in use is at least this share of its total (2026-12-16: a stale slot built the
-# tip past "host busy" with rustc at 4-12 GB each while swap was nearly full, starving everything else on the Mac). A
-# stale slot outranks a busy CPU, never a Mac out of memory: the lease that needs it builds its own gap.
+# keep-warm builds nothing while the kernel reports memory pressure (kern.memorystatus_vm_pressure_level >= 2: warn or
+# critical) or absolute swap in use reaches the cap (default min(12 GB, 50% of RAM, floor 4 GB)). Never gate on macOS
+# vm.swapusage `used / total`: macOS dynamic_pager grows swap in 1 GiB files with ~1 GiB headroom, so `used / total` is
+# >0.75 whenever a Mac holds >=3 GiB of cold swap even at pressure level 1 (normal) with 50-75% free RAM.
+# A stale slot outranks a busy CPU, never a Mac out of memory: the lease that needs it builds its own gap.
 KEEP_WARM_SWAP_STOP = float(os.environ.get("LOOP_KEEP_WARM_SWAP_STOP", "0.75"))
+KEEP_WARM_SWAP_STOP_GB = float(os.environ.get("LOOP_KEEP_WARM_SWAP_STOP_GB", "12.0"))
 
 
-def swap_usage(run=None) -> dict:
-    """Swap in use and total in GB (sysctl vm.swapusage) and whether keep-warm must stand down. Unread or no swap:
-    not pressured."""
+def _swap_stop_gb(ram_total_gb: float | None = None) -> float:
+    override = os.environ.get("LOOP_KEEP_WARM_SWAP_STOP_GB", "").strip()
+    if override:
+        try:
+            return float(override)
+        except ValueError:
+            pass
+    if ram_total_gb is None:
+        try:
+            ps, pp = os.sysconf("SC_PAGE_SIZE"), os.sysconf("SC_PHYS_PAGES")
+            if isinstance(ps, int) and isinstance(pp, int) and ps > 0 and pp > 0:
+                ram_total_gb = ps * pp / (1024 ** 3)
+        except (AttributeError, OSError, ValueError):
+            ram_total_gb = None
+    if ram_total_gb is not None and ram_total_gb > 0:
+        return max(4.0, min(KEEP_WARM_SWAP_STOP_GB, round(ram_total_gb * 0.5, 2)))
+    return KEEP_WARM_SWAP_STOP_GB
+
+
+def swap_usage(run=None, *, ram_total_gb: float | None = None) -> dict:
+    """Swap in use/total (sysctl vm.swapusage), macOS memory pressure level (kern.memorystatus_vm_pressure_level),
+    and whether keep-warm must stand down. Unread or normal pressure below swap cap: not pressured."""
+    call = run or subprocess.run
+    m = None
     try:
-        out = (run or subprocess.run)(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=10)
+        out = call(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=10)
         m = re.search(r"total = ([\d.]+)M\s+used = ([\d.]+)M", out.stdout or "") if out.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         m = None
-    if not m or float(m.group(1)) <= 0:
+    pressure_level: int | None = None
+    try:
+        pout = call(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], capture_output=True, text=True, timeout=10)
+        raw_lvl = (pout.stdout or "").strip() if pout.returncode == 0 else ""
+        if raw_lvl.isdigit():
+            pressure_level = int(raw_lvl)
+    except (OSError, subprocess.SubprocessError):
+        pressure_level = None
+    total = float(m.group(1)) / 1024 if m else 0.0
+    used = float(m.group(2)) / 1024 if m else 0.0
+    if (not m or total <= 0) and pressure_level is None:
         return {"pressured": False}
-    total, used = float(m.group(1)) / 1024, float(m.group(2)) / 1024
-    return {"used_gb": round(used, 2), "total_gb": round(total, 2), "stop_ratio": KEEP_WARM_SWAP_STOP,
-            "pressured": used / total >= KEEP_WARM_SWAP_STOP}
+    stop_gb = _swap_stop_gb(ram_total_gb)
+    pressured = (pressure_level is not None and pressure_level >= 2) or (total > 0 and used >= stop_gb)
+    res: dict = {"used_gb": round(used, 2), "total_gb": round(total, 2), "stop_gb": stop_gb, "pressured": pressured}
+    if pressure_level is not None:
+        res["pressure_level"] = pressure_level
+    return res
 
 
 def host_idle(state) -> bool:
@@ -4622,9 +4659,12 @@ def remote_keep_warm(args) -> int:
             report.append({"slot": slot, "skipped": "holds a prebuilt PR head for its lease"})
             continue
         if swap.get("pressured") and not forced:
-            # Deep in swap no build starts, always-on, stale slot or not: a rustc here takes 4-12 GB.
-            report.append({"slot": slot, "skipped": f"host deep in swap: {swap.get('used_gb')} of "
-                           f"{swap.get('total_gb')} GB, keep-warm stops at {KEEP_WARM_SWAP_STOP:g}"})
+            # Under kernel memory pressure or deep in swap no build starts, always-on, stale slot or not: a rustc here takes 4-12 GB.
+            lvl = swap.get("pressure_level")
+            stop_gb = swap.get("stop_gb", KEEP_WARM_SWAP_STOP_GB)
+            why = f"pressure level {lvl}, " if isinstance(lvl, int) and lvl >= 2 else ""
+            report.append({"slot": slot, "skipped": f"host deep in swap: {why}{swap.get('used_gb', 0)} of "
+                           f"{swap.get('total_gb', 0)} GB (stop at {stop_gb:g} GB or pressure >= 2)"})
             continue
         if always_on():
             # Always building: the exact tip every tick, no idle gate, no gap; a lease still preempts it.
