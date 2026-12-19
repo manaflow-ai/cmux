@@ -66,11 +66,12 @@ pub(crate) fn text(value: &Value) -> String {
         let who =
             Some(field(g, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| field(g, "machine"));
         let until = when(g.get("expires_at").and_then(Value::as_u64));
-        out.push_str(&format!(
-            "{}  {who}  reads {}  {until}\n",
-            field(g, "id"),
+        let what = if g.get("all").and_then(Value::as_bool) == Some(true) {
+            "everything (all reads)".to_owned()
+        } else {
             field(g, "folder")
-        ));
+        };
+        out.push_str(&format!("{}  {who}  reads {what}  {until}\n", field(g, "id")));
     }
     for a in value.get("asks").and_then(Value::as_array).into_iter().flatten() {
         let who =

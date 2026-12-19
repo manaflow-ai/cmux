@@ -285,6 +285,10 @@ pub(crate) async fn ask_read(asker: Asker, params: &Value) -> RpcError {
             if store.covering(&asker.machine, &folder, now).is_some() {
                 return None;
             }
+            // Not Now a moment ago: the same card again would be noise; the call is refused.
+            if store.quieted(&asker.machine, &folder, now) {
+                return Some(None);
+            }
             let ask = Ask {
                 id: new_id(),
                 kind: AskKind::Read,
@@ -297,7 +301,7 @@ pub(crate) async fn ask_read(asker: Asker, params: &Value) -> RpcError {
                 call: String::new(),
                 at: now,
             };
-            Some(store.ask(ask, now))
+            Some(Some(store.ask(ask, now)))
         })
     })
     .await
@@ -312,7 +316,14 @@ pub(crate) async fn ask_read(asker: Asker, params: &Value) -> RpcError {
                  nothing new to ask the person there"
             ),
         ),
-        Ok(Some(_)) => refused(
+        Ok(Some(None)) => refused(
+            NOT_GRANTED,
+            format!(
+                "the person at that machine answered Not Now to reading {shown} a moment ago: \
+                 do without it, or ask them in the conversation"
+            ),
+        ),
+        Ok(Some(Some(_))) => refused(
             NOT_GRANTED,
             format!(
                 "no read grant covers this for this machine. cmux on that machine now asks the \

@@ -40,6 +40,7 @@ import {
   type ChannelsState,
   type AccountsState,
   type DevicesJoinState,
+  type ReadGrantRow,
   type DevicesRelay,
   type SharesState,
   type TailnetState,
@@ -158,6 +159,8 @@ export type MockOptions = {
   themeOverrides?: ThemeOverride[];
   /** This Mac joined to a team (the host lists' `devices_join`); absent: not joined. */
   devicesJoin?: DevicesJoinState;
+  /** Settings > Devices > Folder Access (the host lists' `read_grants`); default none. */
+  readGrants?: ReadGrantRow[];
   /** The customize library (`cmux customize library`); default a few entries with one conflict. */
   library?: LibraryListing;
   /** The CLI refuses every library change with this message (a preview is open). */
@@ -540,6 +543,7 @@ export class MockSettingsProvider {
     if (options.settingsFile !== undefined) this.host = { ...this.host, settings_file: options.settingsFile };
     if (options.themeOverrides) this.host = { ...this.host, theme_overrides: options.themeOverrides };
     if (options.devicesJoin) this.host = { ...this.host, devices_join: options.devicesJoin };
+    if (options.readGrants) this.host = { ...this.host, read_grants: options.readGrants };
     if (options.library) this.library = options.library;
     if (options.libraryRefusal) this.libraryRefusal = options.libraryRefusal;
     if (options.looks) this.looks = options.looks;
@@ -656,6 +660,10 @@ export class MockSettingsProvider {
               ),
             },
           });
+        return {};
+      },
+      "cmux.settings.read_grants.revoke": (params) => {
+        this.setHost({ ...this.host, read_grants: (this.host.read_grants ?? []).filter((g) => g.id !== params.id) });
         return {};
       },
       "cmux.settings.machines.vm_host": (params) => {
@@ -1507,6 +1515,7 @@ export class MockSettingsProvider {
       "cmux.settings.devices.full_access",
       "cmux.settings.devices.join_consent",
       "cmux.settings.machines.vm_host",
+      "cmux.settings.read_grants.revoke",
       "cmux.settings.accounts.state",
       "cmux.settings.accounts.run",
       "cmux.settings.slack.request",
