@@ -1,22 +1,14 @@
 // The preview window: a floating panel inside the agent pane that shows the chat's newest frame
 // live. Drag it by its header, resize it from the corner, collapse it to a pill, expand it to
 // fill the pane, hide it. Its place, size and state persist per pane (dockState.ts). It appears
-// only once the chat has a frame, and polls for the newest one only while a turn runs and the
-// window is on screen. Pure CSS and pointer events.
+// only once the chat has a frame, and polls while a turn runs unless the window was hidden.
+// Pure CSS and pointer events.
 // Leo, 2026-11-24: "we can also drag and shrink and expand and hide the preview window".
 // Off by default (Settings > Agent Chat > Floating Turn Preview, `agentPane.display.framesPreview`, the
 // person's alone): it used to open by itself over the chat as soon as acpmux kept a frame, a picture
 // of the cmux window in a turn that customized the app (issue 73995). Off, nothing draws and the chat
 // never asks acpmux for a frame.
-import {
-  useCallback,
-  useEffect,
-  useReducer,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-  memo,
-} from "react";
+import { useMemo, useEffect, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, memo } from "react";
 import { useT } from "../i18n";
 import { useFramesPreviewOn } from "../chatDisplay";
 import {
@@ -30,6 +22,7 @@ import {
   type DockState,
 } from "./dockState";
 import type { TurnFrame } from "./turnFrames";
+import { createFramePoll } from "./framePoll";
 import "./liveFrames.css";
 
 export type LatestFrame = (sinceSeq: number) => Promise<{ frame?: TurnFrame; seq: number }>;
@@ -53,9 +46,11 @@ function FramesDockView(props: FramesDockProps) {
 function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
   const t = useT();
   const layer = useRef<HTMLDivElement>(null);
-  const [frame, setFrame] = useState<TurnFrame>();
+  const source = useMemo(() => ({ pane, latest }), [pane, latest]);
+  const [snapshot, setSnapshot] = useState<{ source: typeof source; frame: TurnFrame }>();
+  const frame = snapshot?.source === source ? snapshot.frame : undefined;
   const hasFrame = frame !== undefined;
-  const seq = useRef(0);
+  const poll = useRef<ReturnType<typeof createFramePoll<TurnFrame>> | null>(null);
   const bounds = (): Bounds => {
     const box = layer.current?.getBoundingClientRect();
     return { width: box?.width || 600, height: box?.height || 400 };
@@ -83,25 +78,18 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
     return () => observer.disconnect();
   }, [hasFrame]);
 
-  // A new chat starts from its own frames.
+  // A new source starts at zero and owns its reads until it is retired.
   useEffect(() => {
-    seq.current = 0;
-    setFrame(undefined);
-  }, [pane, latest]);
-  const pull = useCallback(async () => {
-    if (!latest) return;
-    try {
-      const next = await latest(seq.current);
-      seq.current = next.seq;
-      if (next.frame) setFrame(next.frame);
-    } catch {
-      // The next tick asks again.
-    }
-  }, [latest]);
-  // One read to learn whether the chat has any frame at all (the window appears only then).
-  useEffect(() => {
-    void pull();
-  }, [pull]);
+    setSnapshot(undefined);
+    if (!source.latest) return;
+    const current = createFramePoll(source.latest, (frame) => setSnapshot({ source, frame }));
+    poll.current = current;
+    void current.pull();
+    return () => {
+      current.dispose();
+      poll.current = null;
+    };
+  }, [source]);
   // A turn starting brings a hidden window back as its pill.
   const wasWorking = useRef(false);
   useEffect(() => {
@@ -110,14 +98,16 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
     }
     wasWorking.current = working;
   }, [working, dock.mode]);
-  const visible = frame !== undefined && dock.mode !== "hidden";
-  // Live: poll only while a turn runs and the window shows.
+  const canPoll = dock.mode !== "hidden";
+  // An empty first read still needs live discovery while the turn runs.
   useEffect(() => {
-    if (!working || !visible) return;
-    const timer = setInterval(() => void pull(), POLL_MS);
-    void pull();
+    if (!working || !canPoll) return;
+    const current = poll.current;
+    if (!current) return;
+    const timer = setInterval(() => void current.pull(), POLL_MS);
+    void current.pull();
     return () => clearInterval(timer);
-  }, [working, visible, pull]);
+  }, [working, canPoll, source]);
 
   const drag = useRef<{ x: number; y: number; kind: "move" | "resize" }>(null);
   const begin = (kind: "move" | "resize") => (event: ReactPointerEvent<HTMLElement>) => {
