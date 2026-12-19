@@ -12,7 +12,7 @@ workspace = true
 
 [dependencies]
 # settings.json edits in place, byte for byte outside the edited value (cmux-config jsonc).
-cmux-config.workspace = true
+cmux-config = { path = "../cmux-config", default-features = false }
 # Codex's app-server ends with the read that started it.
 cmux-process.workspace = true
 # The codex config.toml lock every cmux writer of it takes.

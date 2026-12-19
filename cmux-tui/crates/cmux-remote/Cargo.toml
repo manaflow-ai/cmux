@@ -43,7 +43,7 @@ cmux-tailnet-local.workspace = true
 # The terminal host's wire and keepalive, and accept backoff, without cmux-tui-core: a
 # cmux-tui-core edit then rebuilds neither this crate nor acpmux (its hub carrier uses it).
 cmux-terminal-host-protocol.workspace = true
-cmux-tui-util.workspace = true
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
 cmux-unix-socket.workspace = true
 cmux-wg = { workspace = true, optional = true }
 diffy.workspace = true

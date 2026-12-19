@@ -402,3 +402,68 @@ fn tail_stays_running_while_waiting_for_dependents_across_child_and_timeout_noti
     assert_eq!(tail.snapshot().state, ChildState::Completed);
     assert_eq!(tail.snapshot().result.as_deref(), Some("Both helpers finished."));
 }
+
+#[test]
+fn records_multiple_parent_messages_across_wakeups_and_ignores_peer_sends() {
+    let mut tail = TranscriptTail::default();
+    let parent = "parent-conv-1";
+    let peer = "peer-conv-2";
+    tail.ingest_line(
+        &json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-18T10:00:10Z",
+            "tool_calls": [
+                {"name": "send_message", "args": {"Recipient": format!("\"{peer}\""), "Message": "\"Peer note\""}},
+                {"name": "send_message", "args": {"Recipient": format!("\"{parent}\""), "Message": "\"First report back\""}}
+            ]
+        }),
+        Some(parent),
+    );
+    tail.ingest_line(
+        &json!({
+            "step_index": 2,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-18T10:00:12Z",
+            "content": "Done round 1"
+        }),
+        Some(parent),
+    );
+    assert_eq!(tail.snapshot().state, ChildState::Completed);
+    // Parent wakes child with follow-up; prior parent_messages must stay preserved.
+    tail.mark_running();
+    tail.ingest_line(
+        &json!({
+            "step_index": 3,
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "created_at": "2026-12-18T10:01:00Z",
+            "content": format!("<SYSTEM_MESSAGE>\n[Message] sender={parent} content=Check second detail\n</SYSTEM_MESSAGE>")
+        }),
+        Some(parent),
+    );
+    tail.ingest_line(
+        &json!({
+            "step_index": 4,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "created_at": "2026-12-18T10:01:20Z",
+            "tool_calls": [
+                {"name": "send_message", "args": {"Recipient": format!("\"{parent}\""), "Message": "\"Second report back\""}}
+            ]
+        }),
+        Some(parent),
+    );
+    let msgs = &tail.snapshot().parent_messages;
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[0].step, 1);
+    assert_eq!(msgs[0].call_index, 1);
+    assert_eq!(msgs[0].text, "First report back");
+    assert!(msgs[0].at_ms.is_some());
+    assert_eq!(msgs[1].step, 4);
+    assert_eq!(msgs[1].call_index, 0);
+    assert_eq!(msgs[1].text, "Second report back");
+    assert!(msgs[1].at_ms.is_some());
+}
