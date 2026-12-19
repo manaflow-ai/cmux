@@ -70,13 +70,14 @@ fn the_history_setting_is_on_unless_false() {
     assert!(!history_of(&json!({"agents": {"chats": {"coldSegmentsHistory": false}}})));
 }
 
-/// Off unless the settings say so, at level 3 unless they name one from 1 to 19; flat and
+/// On unless the settings say false, at level 3 unless they name one from 1 to 19; flat and
 /// nested keys alike.
 #[test]
-fn the_setting_is_off_by_default_and_names_the_level() {
-    assert_eq!(level_of(&json!({})), None);
+fn the_setting_is_on_by_default_and_names_the_level() {
+    assert_eq!(level_of(&json!({})), Some(3));
     assert_eq!(level_of(&json!({"agents.chats.coldSegments": false})), None);
-    assert_eq!(level_of(&json!({"agents.chats.coldSegmentsLevel": 9})), None);
+    assert_eq!(level_of(&json!({"agents": {"chats": {"coldSegments": false}}})), None);
+    assert_eq!(level_of(&json!({"agents.chats.coldSegmentsLevel": 9})), Some(9));
     assert_eq!(level_of(&json!({"agents.chats.coldSegments": true})), Some(3));
     assert_eq!(
         level_of(&json!({"agents": {"chats": {"coldSegments": true, "coldSegmentsLevel": 7}}})),
