@@ -4554,10 +4554,150 @@ public func FfiConverterTypeWorkspacesListStore_lower(_ value: WorkspacesListSto
 
 
 /**
+ * The Mac host's encoder of the acpmux zstd stream (cmux-mobile-link `StreamEncoder`, which
+ * cmux-mobile-host's `acpmux_framing.rs` runs per channel), so the phone's Swift tests read
+ * the bytes a Mac sends, not a copy of the format.
+ */
+public protocol ZstdStreamEncoderProtocol: AnyObject, Sendable {
+    
+    /**
+     * `text` as the stream's next envelope, as the Mac sends it.
+     */
+    func envelope(text: Data) throws  -> Data
+    
+}
+/**
+ * The Mac host's encoder of the acpmux zstd stream (cmux-mobile-link `StreamEncoder`, which
+ * cmux-mobile-host's `acpmux_framing.rs` runs per channel), so the phone's Swift tests read
+ * the bytes a Mac sends, not a copy of the format.
+ */
+open class ZstdStreamEncoder: ZstdStreamEncoderProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_zstdstreamencoder(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_zstdstreamencoder_new($0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_zstdstreamencoder(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * `text` as the stream's next envelope, as the Mac sends it.
+     */
+open func envelope(text: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeCmuxMobileError_lift) {
+    uniffi_cmux_mobile_link_ffi_fn_method_zstdstreamencoder_envelope(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(text),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeZstdStreamEncoder: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = ZstdStreamEncoder
+
+    public static func lift(_ handle: UInt64) throws -> ZstdStreamEncoder {
+        return ZstdStreamEncoder(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: ZstdStreamEncoder) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ZstdStreamEncoder {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: ZstdStreamEncoder, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeZstdStreamEncoder_lift(_ handle: UInt64) throws -> ZstdStreamEncoder {
+    return try FfiConverterTypeZstdStreamEncoder.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeZstdStreamEncoder_lower(_ value: ZstdStreamEncoder) -> UInt64 {
+    return FfiConverterTypeZstdStreamEncoder.lower(value)
+}
+
+
+
+
+
+
+/**
  * The phone's reader of an `acpmux` channel opened with `compressions` listing
  * `zstd-stream-v2`, as the channel's `recv` uses it: the link's data frames in, the Mac's
  * messages out, each whole (from a Mac that chose the stream) or each frame as it came (from
- * one that did not). Swift's transport tests feed it frames a Mac encoded.
+ * one that did not). Swift's transport tests feed it frames [`ZstdStreamEncoder`] made.
  */
 public protocol ZstdStreamReaderProtocol: AnyObject, Sendable {
     
@@ -4572,7 +4712,7 @@ public protocol ZstdStreamReaderProtocol: AnyObject, Sendable {
  * The phone's reader of an `acpmux` channel opened with `compressions` listing
  * `zstd-stream-v2`, as the channel's `recv` uses it: the link's data frames in, the Mac's
  * messages out, each whole (from a Mac that chose the stream) or each frame as it came (from
- * one that did not). Swift's transport tests feed it frames a Mac encoded.
+ * one that did not). Swift's transport tests feed it frames [`ZstdStreamEncoder`] made.
  */
 open class ZstdStreamReader: ZstdStreamReaderProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -11915,6 +12055,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkobserver_on_event() != 31759) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_zstdstreamencoder_envelope() != 43363) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_zstdstreamreader_feed() != 22877) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -12126,6 +12269,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_dialcancel_new() != 17136) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_zstdstreamencoder_new() != 49807) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_zstdstreamreader_new() != 41853) {

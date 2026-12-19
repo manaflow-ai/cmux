@@ -61,7 +61,7 @@ impl StreamRead {
 /// The phone's reader of an `acpmux` channel opened with `compressions` listing
 /// `zstd-stream-v2`, as the channel's `recv` uses it: the link's data frames in, the Mac's
 /// messages out, each whole (from a Mac that chose the stream) or each frame as it came (from
-/// one that did not). Swift's transport tests feed it frames a Mac encoded.
+/// one that did not). Swift's transport tests feed it frames [`ZstdStreamEncoder`] made.
 #[derive(uniffi::Object)]
 pub struct ZstdStreamReader {
     inner: Mutex<stream_zstd::StreamReader>,
@@ -88,6 +88,37 @@ impl ZstdStreamReader {
 }
 
 impl Default for ZstdStreamReader {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The Mac host's encoder of the acpmux zstd stream (cmux-mobile-link `StreamEncoder`, which
+/// cmux-mobile-host's `acpmux_framing.rs` runs per channel), so the phone's Swift tests read
+/// the bytes a Mac sends, not a copy of the format.
+#[derive(uniffi::Object)]
+pub struct ZstdStreamEncoder {
+    inner: Mutex<stream_zstd::StreamEncoder>,
+}
+
+#[uniffi::export]
+impl ZstdStreamEncoder {
+    #[uniffi::constructor]
+    pub fn new() -> Self {
+        Self { inner: Mutex::new(stream_zstd::StreamEncoder::new()) }
+    }
+
+    /// `text` as the stream's next envelope, as the Mac sends it.
+    pub fn envelope(&self, text: Vec<u8>) -> Result<Vec<u8>, CmuxMobileError> {
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .envelope(&text)
+            .map_err(|error| CmuxMobileError::InvalidArgument { message: error.to_string() })
+    }
+}
+
+impl Default for ZstdStreamEncoder {
     fn default() -> Self {
         Self::new()
     }

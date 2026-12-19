@@ -31,7 +31,7 @@ mod terminal_size_claim;
 mod vnc;
 mod workspaces_list;
 
-pub use acpmux_stream::ZstdStreamReader;
+pub use acpmux_stream::{ZstdStreamEncoder, ZstdStreamReader};
 pub use browser::{BrowserFrame, BrowserObserver, BrowserStats, BrowserStream};
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
 pub use close_landing::{ClosedTabPlace, close_landing_tab};
