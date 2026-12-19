@@ -69,7 +69,17 @@ extension AgentCatalog {
             if lhs.isDefault != rhs.isDefault { return lhs.isDefault }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
-        self.init(harnesses: choices, lastPicks: Self.lastPicks(reply["lastPicks"]))
+        self.init(harnesses: choices, lastPicks: Self.lastPicks(reply["lastPicks"]),
+                  newChatTrio: Self.newChatTrio(reply["newChatTrio"]))
+    }
+
+    /// acpmux `newChatTrio` (`[String]`, 0-3 harness ids, most used first): nil when the Mac did not
+    /// send one (an older daemon), empty when it says show none.
+    static func newChatTrio(_ value: JSONValue?) -> [String]? {
+        guard let rows = value?.arrayValue else { return nil }
+        var ids: [String] = []
+        for id in rows.compactMap(\.stringValue) where !id.isEmpty && !ids.contains(id) { ids.append(id) }
+        return Array(ids.prefix(3))
     }
 
     /// One reported config option (ACP `configOptions[]`: a `select` with its choices, flat or in

@@ -83,6 +83,9 @@ public final class AcpmuxHub {
     /// A chat with a tab here turned out to be gone from the Mac (`AcpmuxHub+ChatPresence.swift`).
     /// `nothingShown`: its tab never showed a record of it (a tab opened on a chat already gone).
     @ObservationIgnored public var onChatGone: (@MainActor (_ sessionID: String, _ nothingShown: Bool) -> Void)?
+    /// The Mac's agents changed (`_acpmux/harnesses_changed`): a profile, a probe, or the person's
+    /// New Agent Chat trio (`{newChatTrio}` alone). The params as sent; none names the whole catalog.
+    @ObservationIgnored public var onHarnessesChanged: (@MainActor (_ params: JSONValue) -> Void)?
     /// The one recovery running now; every stalled read waits on it rather than starting its own.
     @ObservationIgnored var recovering: Task<Void, Never>?
     /// The probe of a stalled channel under way (`AcpmuxHub+Steady.swift`), shared by every read
@@ -870,6 +873,8 @@ public final class AcpmuxHub {
             // A whole row: what a resync waited for, if one was asked.
             if !rowResyncs.isEmpty, let key = AcpmuxDeltas.key(params) { rowResyncs.remove(key) }
             sessionChanged(deltas.changed(params))
+        case "_acpmux/harnesses_changed":
+            onHarnessesChanged?(params)
         case "_acpmux/permission_pending":
             guard let sessionID, let permissionID = params["permissionId"]?.stringValue, let request = params["request"] else { return }
             onWatchEvent?(.permissionPending(sessionID: sessionID, permissionID: permissionID, request: request))

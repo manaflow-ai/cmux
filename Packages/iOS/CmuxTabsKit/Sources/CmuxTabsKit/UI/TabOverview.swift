@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxAgentBrands
 import SwiftUI
 import UIKit
 
@@ -255,6 +256,8 @@ struct TabOverview<Source: TabsDataSource>: View {
 
     @Environment(\.tabsKitTheme) private var theme
     @Environment(\.tabsKitLeadingCorner) private var leadingCorner
+    /// The (+) menu's trio image is drawn for the scheme the menu shows in.
+    @Environment(\.colorScheme) private var colorScheme
     /// A card dragged from its lifted context-menu preview to another slot.
     @State private var dragging: String?
     /// What Select Tabs has selected.
@@ -838,7 +841,14 @@ struct TabOverview<Source: TabsDataSource>: View {
                         // `Image(tabsSymbol:)`: the app's own symbols (the agent's mark, Claude's and
                         // Codex's logos) too, which `systemImage:` does not load.
                         Button { onNewTab(option) } label: {
-                            Label { Text(option.title) } icon: { Image(tabsSymbol: option.systemImage) }
+                            Label { Text(option.title) } icon: {
+                                // A system menu flattens its rows' views: the trio as an image.
+                                if let trio = AgentTrio(option.agents).uiImage(size: 15, dark: colorScheme == .dark) {
+                                    Image(uiImage: trio)
+                                } else {
+                                    Image(tabsSymbol: option.systemImage)
+                                }
+                            }
                         }
                     }
                 } label: {

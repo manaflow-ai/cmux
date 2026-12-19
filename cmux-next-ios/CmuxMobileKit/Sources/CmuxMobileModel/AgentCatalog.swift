@@ -195,13 +195,35 @@ public struct AgentCatalog: Hashable, Sendable, Codable {
     /// The agent and model the Mac's New Tab page picked last (acpmux `lastPicks`), so the
     /// phone's New Agent Chat starts where the Mac's does; nil when the Mac didn't say.
     public var lastPicks: AgentLastPicks?
+    /// The New Agent Chat buttons' trio (acpmux `newChatTrio`): up to three harness ids, the most
+    /// used first, padded and deduplicated by the daemon. Empty: the Mac says show none (the
+    /// buttons keep their glyph). Nil: an older Mac that does not say (``newChatAgents`` fills it).
+    public var newChatTrio: [String]?
 
-    public init(harnesses: [AgentHarnessChoice], lastPicks: AgentLastPicks? = nil) {
+    public init(harnesses: [AgentHarnessChoice], lastPicks: AgentLastPicks? = nil, newChatTrio: [String]? = nil) {
         self.harnesses = harnesses
         self.lastPicks = lastPicks
+        self.newChatTrio = newChatTrio
     }
 
     public static let empty = AgentCatalog(harnesses: [])
+
+    /// The agents New Agent Chat's trio shows for this Mac, the most used first: the daemon's
+    /// ``newChatTrio``; from an older Mac that does not send one, the agent it picked last, its
+    /// default, then the others it can start, one per family.
+    public var newChatAgents: [String] {
+        if let newChatTrio { return Array(newChatTrio.prefix(3)) }
+        var out: [String] = []
+        func add(_ id: String?) {
+            guard let id, !id.isEmpty else { return }
+            let family = harness(id)?.family ?? id
+            if !out.contains(family) { out.append(family) }
+        }
+        add(lastPicks?.lastAgent ?? lastPicks?.global?.harness)
+        add(defaultChoice?.id)
+        for choice in harnesses where choice.canStart { add(choice.id) }
+        return Array(out.prefix(3))
+    }
 
     /// What New Agent Chat starts: the Mac's default agent when it can start, else the first
     /// agent that can (Claude before others).

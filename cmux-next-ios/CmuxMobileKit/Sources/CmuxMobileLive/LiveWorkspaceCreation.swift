@@ -38,6 +38,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// Every whole catalog this Mac answered (``agentCatalog(on:)``: New Task, the agent chooser, a
     /// new chat's picker): the coordinator keeps the last one, so a new chat's picker shows it at once.
     var catalogRead: (@MainActor (_ macID: String, _ catalog: AgentCatalog) -> Void)?
+    /// Every catalog the Mac answers, models or not: its New Agent Chat trio (`NewChatTrios`).
+    var trioRead: (@MainActor (_ macID: String, _ catalog: AgentCatalog) -> Void)?
     /// Creates whose answers were lost with the link, by creation key: the workspace key the Mac
     /// may hold with no tab (LiveKeyedCreation.swift `settleLater`). A Retry claims its entry.
     var unsettledCreations: [String: String] = [:]
@@ -538,6 +540,8 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
         let models = await modelsReply
         let catalog = AgentCatalog(harnesses: harnesses, models: models)
         if models != nil { catalogRead?(macID, catalog) }
+        // Every answer carries the New Agent Chat trio, with or without models.
+        trioRead?(macID, catalog)
         return catalog
     }
 

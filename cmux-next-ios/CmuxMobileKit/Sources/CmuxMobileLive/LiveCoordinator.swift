@@ -260,6 +260,11 @@ public final class LiveCoordinator {
     /// Each Mac's last agent catalog (its agents, models, effort levels, modes), so a new chat's
     /// picker shows the Mac's choices at once while the Mac is asked again (``newChatChoices``).
     @ObservationIgnored public var catalogCache: AgentCatalogCache? = .standard
+    /// Each Mac's New Agent Chat trio for the buttons that start one, seeded from ``catalogCache``
+    /// when the Mac's session is made, then from every catalog the Mac answers. Nil: kept nowhere (tests).
+    @ObservationIgnored public var newChatTrios: NewChatTrios? = .shared
+    /// Macs whose harness list is being read again after `_acpmux/harnesses_changed`.
+    @ObservationIgnored var trioReads: Set<String> = []
     /// Where each Mac's chat list is kept across relaunches (`AcpmuxHub+ListDisk.swift`): a launch
     /// follows the list from the last run's position instead of reading it whole. Nil: not kept.
     @ObservationIgnored public var chatListDisk: AcpmuxListDisk? = .standard
@@ -581,6 +586,25 @@ public final class LiveCoordinator {
         }, hooks: hooks)
         made.source = source
         return source
+    }
+
+    /// `_acpmux/harnesses_changed` from `macID`: its `newChatTrio` when the note has one (kept with the
+    /// Mac's catalog on disk too, for the next launch), else the harness list read again (its trio
+    /// goes through `trioRead`). One read per Mac at a time.
+    func harnessesChanged(_ params: JSONValue, macID: String, account: String) {
+        if let trio = AgentCatalog.newChatTrio(params["newChatTrio"]) {
+            newChatTrios?.note(trio: trio, mac: macID)
+            if var kept = catalogCache?.entry(account: account, mac: macID)?.catalog, kept.newChatTrio != trio {
+                kept.newChatTrio = trio
+                catalogCache?.save(kept, account: account, mac: macID)
+            }
+            return
+        }
+        guard trioReads.insert(macID).inserted, let owner = sessions[macID] else { return }
+        Task { @MainActor [weak self] in
+            defer { self?.trioReads.remove(macID) }
+            _ = try? await owner.creation.agentCatalog(on: macID, models: false)
+        }
     }
 
     /// No choices: the coordinator is gone.
@@ -1213,6 +1237,18 @@ public final class LiveCoordinator {
         session.creation.catalogRead = { [weak self] macID, catalog in
             self?.catalogCache?.save(catalog, account: account, mac: macID)
         }
+        session.creation.trioRead = { [weak self] macID, catalog in
+            self?.newChatTrios?.note(catalog, mac: macID)
+        }
+        if let kept = catalogCache?.entry(account: account, mac: macID) {
+            newChatTrios?.seed(kept.catalog, mac: macID)
+        }
+        // The person's trio changed on the Mac (a new chat, a new last pick): the note's own trio at
+        // once; a note without one (another harness change) reads the harness list again. A note
+        // never stands for the catalog: one with no `harnesses` empties nothing.
+        session.acpmux.onHarnessesChanged = { [weak self] params in
+            self?.harnessesChanged(params, macID: macID, account: account)
+        }
         session.acpmux.onStall = { [weak self] in await self?.recoverAcpmuxChannel(macID: macID) }
         session.acpmux.onDown = { [weak self] in self?.keepAgentsConnected(macID: macID) }
         // A tab that opened on a chat the Mac no longer has shows nothing of it: it closes, as a
@@ -1470,6 +1506,7 @@ public final class LiveCoordinator {
         transcriptCache = nil
         pageCache = nil
         catalogCache = nil
+        newChatTrios = nil
         chatListDisk = nil
         keptSessionIDs = [:]
         ChiefSources.shared.stop()

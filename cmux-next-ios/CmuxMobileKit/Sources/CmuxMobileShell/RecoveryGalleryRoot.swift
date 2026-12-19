@@ -25,6 +25,7 @@ import SwiftUI
 /// - `cloudkept`: a Cloud machine opened again, drawing the chats this run last listed while its channel opens;
 /// - `cloudmachines`: Settings → Cloud → Cloud Machines with fixed machines, plan and snapshots.
 /// - `theme-mocha`, `theme-solarized`, `theme-wallpaper`: the chrome under a Mac's theme (`MacThemeGallery`).
+/// - `trio`: New Agent Chat's trio mark at every size, for no to three agents, light and dark (`AgentTrioGallery`).
 /// - `reconnect`: a list riding out a dropped or quiet connection to the Mac with its rows kept
 ///   (Leo 2026-11-21: no "didn't answer in time"): A, the line the Chats list shows
 ///   (`ListStatusRow`), in its three states, then the variants it was picked from, B and C.
@@ -66,6 +67,8 @@ public struct RecoveryGalleryRoot: View {
                 reconnect
             case "theme-mocha", "theme-solarized", "theme-wallpaper":
                 MacThemeGallery(variant: scene)
+            case "trio":
+                AgentTrioGallery()
             default:
                 states
             }
