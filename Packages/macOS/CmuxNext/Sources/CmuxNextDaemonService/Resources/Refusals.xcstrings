@@ -25037,6 +25037,137 @@
         }
       }
     },
+    "refusal.app.needsFocus": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ستظل لوحة التطبيق مخفية. أعِد تشغيل الأمر مع ‎--focus‎ لإظهارها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Panel aplikacije će ostati skriven. Ponovo pokrenite naredbu uz --focus da ga prikažete."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appruden forbliver skjult. Kør kommandoen igen med --focus for at vise den."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der App-Bereich bleibt ausgeblendet. Führe den Befehl erneut mit --focus aus, um ihn anzuzeigen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app pane would stay hidden. Run again with --focus to show it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El panel de la app seguirá oculto. Vuelve a ejecutar el comando con --focus para mostrarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le volet de l’app restera masqué. Relancez la commande avec --focus pour l’afficher."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il pannello dell’app rimarrà nascosto. Esegui di nuovo il comando con --focus per mostrarlo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリのペインは非表示のままです。表示するには --focus を付けてもう一度実行してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ផ្ទាំងកម្មវិធីនឹងនៅតែលាក់។ ដំណើរការពាក្យបញ្ជាម្តងទៀតជាមួយ --focus ដើម្បីបង្ហាញវា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "앱 창이 계속 숨겨진 상태로 유지됩니다. 표시하려면 --focus 옵션을 추가하여 다시 실행하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appruten forblir skjult. Kjør kommandoen på nytt med --focus for å vise den."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Panel aplikacji pozostanie ukryty. Aby go wyświetlić, uruchom polecenie ponownie z opcją --focus."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O painel do app ficará oculto. Execute o comando novamente com --focus para exibi-lo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Панель приложения останется скрытой. Чтобы показать её, повторите команду с параметром --focus."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "บานหน้าต่างแอปจะยังคงซ่อนอยู่ เรียกใช้คำสั่งอีกครั้งพร้อม --focus เพื่อแสดงบานหน้าต่าง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uygulama bölmesi gizli kalacak. Göstermek için komutu --focus ile yeniden çalıştırın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Панель програми залишиться прихованою. Щоб показати її, повторіть команду з параметром --focus."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ngăn ứng dụng sẽ vẫn bị ẩn. Hãy chạy lại lệnh với --focus để hiển thị ngăn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用窗格仍会隐藏。请使用 --focus 重新运行命令以显示窗格。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App 窗格仍會隱藏。請使用 --focus 重新執行指令以顯示窗格。"
+          }
+        }
+      }
+    },
     "refusal.app.noPage": {
       "extractionState": "manual",
       "localizations": {
@@ -25173,25 +25304,25 @@
       "localizations": {
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "افتح نافذة cmux أو لوحة أولًا، ثم افتح التطبيق."
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Prvo otvorite cmux prozor ili panel, a zatim otvorite aplikaciju."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Åbn først et cmux-vindue eller en rude, og åbn derefter appen."
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Öffne zuerst ein cmux-Fenster oder einen Bereich und dann die App."
           }
         },
@@ -25203,97 +25334,97 @@
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Abre primero una ventana o un panel de cmux y luego abre la app."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Ouvrez d’abord une fenêtre ou un volet cmux, puis ouvrez l’app."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Apri prima una finestra o un pannello di cmux, poi apri l’app."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "先にcmuxのウインドウまたはペインを開いてから、Appを開いてください。"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "បើកបង្អួច cmux ឬបន្ទះជាមុនសិន បន្ទាប់មកបើកកម្មវិធី។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "먼저 cmux 윈도우나 패널을 연 다음 앱을 여세요."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Åpne et cmux-vindu eller en rute først, og åpne deretter appen."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Najpierw otwórz okno cmux lub panel, a potem otwórz aplikację."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Abra primeiro uma janela ou painel do cmux e depois abra o app."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Сначала откройте окно или панель cmux, затем откройте приложение."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "เปิดหน้าต่างหรือบานหน้าต่าง cmux ก่อน แล้วจึงเปิดแอป"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Önce bir cmux penceresi veya bölmesi açın, ardından uygulamayı açın."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Спершу відкрийте вікно або панель cmux, потім відкрийте застосунок."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "Hãy mở một cửa sổ hoặc ngăn cmux trước, rồi mở ứng dụng."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "请先打开一个 cmux 窗口或窗格，然后再打开此 App。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
+            "state": "translated",
             "value": "請先開啟一個 cmux 視窗或窗格，然後再開啟此 App。"
           }
         }

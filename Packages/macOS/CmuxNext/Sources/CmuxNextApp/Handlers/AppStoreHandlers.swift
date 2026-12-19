@@ -40,20 +40,18 @@ enum AppStoreHandlers {
                 })
             })
         }
-        // `app.open` (sidebar item, palette, CLI `app open <id> [--command <id>]`); without an app, a palette page lists them.
+        // `app.open` (sidebar item, palette, CLI `app open --app <id> [--command <id>]`); without an app, a palette page lists them.
         registry.bind("app.open", run: { invocation in
             let appID = invocation["app"]?.stringValue?.trimmingCharacters(in: .whitespaces) ?? ""
             guard !appID.isEmpty else {
                 return services.palette.show(page: AppCommandPalette.page(services), relativeTo: context.activeWindow?.window)
             }
             let command = invocation["command"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
-            let work: ActionWork?
             do throws(AppsServiceError) {
-                work = try services.apps.openApp(appID, command: command, focus: invocation.allowsViewChange, origin: invocation.origin)
-            } catch {
-                throw Self.failure(error)
-            }
-            if let work { registry.track(work) }
+                if let work = try services.apps.openApp(appID, command: command, focus: invocation.allowsViewChange, origin: invocation.origin) {
+                    registry.track(work)
+                }
+            } catch { throw Self.failure(error) }
         })
         // The root palette lists "Open <App>" and the commands of visible apps.
         services.palette.sources.extraProviders.append(AsyncPaletteProvider(id: "apps", showsItemsForEmptyQuery: false) { [weak services] in
@@ -122,6 +120,7 @@ enum AppStoreHandlers {
         case .disabled: ActionFailure(message: RefusalStrings.text("refusal.app.disabled", "This app is turned off. Turn it on in the App Store."))
         case .noPage: ActionFailure(message: RefusalStrings.text("refusal.app.noPage", "This app has no page to open."))
         case .noWindow, .noPane: ActionFailure(message: RefusalStrings.text("refusal.app.noWindow", "Open a cmux window or pane first, then open the app."))
+        case .needsFocus: ActionFailure(message: RefusalStrings.text("refusal.app.needsFocus", "The app pane would stay hidden. Run again with --focus to show it."))
         case .unknownCommand: ActionFailure(message: RefusalStrings.text("refusal.app.unknownCommand", "This app has no command with that id."))
         case .notDeployed: ActionFailure(message: RefusalStrings.text("refusal.app.notDeployed", "This app is not running yet. Install it with a deploy target, for example: cmux apps install <app> --deploy self-hosted:<host>."))
         }
