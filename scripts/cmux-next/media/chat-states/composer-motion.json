@@ -1,0 +1,180 @@
+{
+ "title": "A loaded chat's composer: lines and an attachment come and go",
+ "history": {
+  "turns": 40
+ },
+ "steps": [
+  {
+   "title": "Launch",
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "Open the saved chat in a tab",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "agent.openSessionTab",
+     "focus": true,
+     "args": {
+      "session": "{history}"
+     }
+    }
+   },
+   "wait": 4,
+   "shot": {
+    "name": "loaded"
+   }
+  },
+  {
+   "title": "Focus the composer",
+   "rpc": {
+    "method": "debug.agent_pane",
+    "params": {
+     "action": "focus_composer"
+    }
+   },
+   "wait": 0.5,
+   "shot": false
+  },
+  {
+   "title": "Type a",
+   "rpc": {
+    "method": "debug.key",
+    "params": {
+     "key": "a"
+    }
+   },
+   "wait": 0.5,
+   "shot": false
+  },
+  {
+   "title": "A second line",
+   "rpc": {
+    "method": "debug.key",
+    "params": {
+     "key": "return",
+     "modifiers": [
+      "shift"
+     ]
+    }
+   },
+   "wait": 0.8,
+   "shot": false
+  },
+  {
+   "title": "Type b",
+   "rpc": {
+    "method": "debug.key",
+    "params": {
+     "key": "b"
+    }
+   },
+   "wait": 0.5,
+   "shot": false
+  },
+  {
+   "title": "A third line",
+   "rpc": {
+    "method": "debug.key",
+    "params": {
+     "key": "return",
+     "modifiers": [
+      "shift"
+     ]
+    }
+   },
+   "wait": 0.8,
+   "shot": false
+  },
+  {
+   "title": "Type c",
+   "rpc": {
+    "method": "debug.key",
+    "params": {
+     "key": "c"
+    }
+   },
+   "wait": 1.0,
+   "shot": {
+    "name": "three-lines"
+   }
+  },
+  {
+   "title": "Delete c",
+   "rpc": {
+    "method": "debug.key",
+    "params": {
+     "key": "delete"
+    }
+   },
+   "wait": 0.5,
+   "shot": false
+  },
+  {
+   "title": "Delete the third line",
+   "rpc": {
+    "method": "debug.key",
+    "params": {
+     "key": "delete"
+    }
+   },
+   "wait": 0.8,
+   "shot": false
+  },
+  {
+   "title": "Delete b",
+   "rpc": {
+    "method": "debug.key",
+    "params": {
+     "key": "delete"
+    }
+   },
+   "wait": 0.5,
+   "shot": false
+  },
+  {
+   "title": "Delete the second line",
+   "rpc": {
+    "method": "debug.key",
+    "params": {
+     "key": "delete"
+    }
+   },
+   "wait": 1.0,
+   "shot": {
+    "name": "one-line"
+   }
+  },
+  {
+   "title": "Attach a file",
+   "rpc": {
+    "method": "debug.agent_pane",
+    "params": {
+     "action": "set_files",
+     "paths": [
+      "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericDocumentIcon.icns"
+     ]
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "attached"
+   }
+  },
+  {
+   "title": "Remove the attachment",
+   "rpc": {
+    "method": "debug.agent_pane",
+    "params": {
+     "action": "click",
+     "selector": ".acpmux-attachment-remove"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "removed"
+   }
+  }
+ ]
+}

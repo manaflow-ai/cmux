@@ -57,11 +57,28 @@ and optionally:
     relaunch  true: quit the app alone and open it again on the same socket, before the
               step's `cmux`/`rpc`; its daemon, Chief owner and state stay (what a person's
               quit and reopen keeps)
+    hold      true: from this step on, every chat attach waits (the chat stays in its loading state, its
+              history not yet arrived), set before the step's relaunch, `cmux` and `rpc`; the step's
+              shot waits until an attach is held. false: let them load (the loaded state). Needs a
+              debug acpmux (`--acpmux`): release builds have no hold (ACPMUX_TEST_HOLD_ATTACH)
+    grow      on a `relaunch` step of a tour with `history`: while the app is closed, the saved chat
+              is rewritten with this many turns, so the reopened app's saved copy shows the old
+              length and its live page the new one (a chat that grew since the copy was saved)
     collect   a file name (`sidebar-order.png`) for an image the step's `rpc`
               writes itself, as debug.palette.capture does for the palette panel
               the window shot leaves out: `{collect}` in the rpc's params is its
               path, and the image is kept beside the step's shot as a "collected"
               window; an rpc that writes none fails the step
+
+`history` seeds the launch's own acpmux home with one saved chat of real-looking history
+before the app opens (webviews/scripts/agent-pane/chat-load/fixture.ts: {"turns": N, "noise":
+K, "harness": name}), so a tour shows a chat with N turns, loading and loaded, the same on
+every run and on base and head. `{history}` in a step's `cmux` words or `rpc` params is the
+chat's session id (`agent.openSessionTab` opens it in a tab), `{history_link}` this build's
+link to it (a `link.open` of it asks the person first; synthetic input cannot answer). With `--acpmux BIN`
+the app runs that acpmux (a `cargo build -p acpmux` debug binary, CMUX_NEXT_ACPMUX_BIN; DEBUG
+apps only), which `hold` needs. The tours in chat-states/ use them; they need that binary, so
+they are not in tours/, which the media job runs with a release acpmux.
 
 Screenshots are the DEV app's own drawing of its main window
 (`debug.window_snapshot`, which needs no grant), child windows it owns
@@ -117,7 +134,7 @@ except ImportError:  # a copy of this script outside scripts/: the same helper (
 
 MAX_SECONDS = 300
 
-STEP_KEYS = {"title", "relaunch", "goto", "cmux", "rpc", "daemon", "wait", "shot", "display", "optional", "expect", "windows", "capture",
+STEP_KEYS = {"title", "relaunch", "hold", "grow", "goto", "cmux", "rpc", "daemon", "wait", "shot", "display", "optional", "expect", "windows", "capture",
              "collect",
              # Read by `cmux-ci capture` only (whats-new-clips.py CAPTURE_ONLY_STEP_KEYS): where a clip's
              # steps are and where its video starts. A tour run takes them and does nothing with them.
@@ -142,7 +159,12 @@ MAX_OTHER_WINDOWS = 4
 MIN_OTHER_WINDOW = (40, 24)
 # All of a step's other-window shots share this many seconds.
 OTHER_WINDOWS_BUDGET = 20.0
-TOUR_KEYS = {"title", "steps", "settings", "env", "customize", "launch_args", "harnessFixture", "menus"}
+TOUR_KEYS = {"title", "steps", "settings", "env", "customize", "launch_args", "harnessFixture", "menus", "history"}
+# `history`: the saved chat a tour launches with (seed_history): turns 1..HISTORY_MAX_TURNS.
+HISTORY_KEYS = {"turns", "noise", "harness"}
+HISTORY_MAX_TURNS = 5000
+# How long a `hold: true` step waits for an attach to reach the hold before its shot.
+HOLD_REACH_TIMEOUT = 30.0
 # A directional focus right after a pane close (focus_after_close).
 DIRECTIONAL_FOCUS = {"focusLeft", "focusRight", "focusUp", "focusDown"}
 # Focus moves that open no pane, so they never undo a close (ActionCatalog+Focus.swift).
@@ -265,6 +287,13 @@ def load_tour(path: Path) -> dict[str, Any]:
         raise TourError(f"{path}: `harnessFixture` is an acpmux harness fixture object ({{\"harnesses\": {{...}}}})")
     if not isinstance(data.get("menus", False), bool):
         raise TourError(f"{path}: `menus` must be true or false")
+    history = data.get("history")
+    if history is not None and (
+            not isinstance(history, dict) or set(history) - HISTORY_KEYS
+            or type(history.get("turns")) is not int or not 1 <= history["turns"] <= HISTORY_MAX_TURNS
+            or type(history.get("noise", 0)) is not int or not 0 <= history.get("noise", 0) <= 50
+            or not isinstance(history.get("harness", "fc"), str) or not history.get("harness", "fc").strip()):
+        raise TourError(f"{path}: `history` is {{\"turns\": 1..{HISTORY_MAX_TURNS}, \"noise\": 0..50, \"harness\": name}}")
     launch_args = data.get("launch_args", [])
     if not isinstance(launch_args, list) or not all(isinstance(arg, str) for arg in launch_args):
         raise TourError(f"{path}: `launch_args` must be a list of strings (arguments the app launches with)")
@@ -327,6 +356,12 @@ def load_tour(path: Path) -> dict[str, Any]:
                 and all(isinstance(shot.get(key, False), bool) for key in ("with_popups", "dismiss"))):
             raise TourError(f"{where}: `shot` is true, false or a capture shot object "
                             "{\"name\": lowercase-slug, \"with_popups\": bool, \"dismiss\": bool}")
+        if "grow" in step and (type(step["grow"]) is not int or not 1 <= step["grow"] <= HISTORY_MAX_TURNS
+                               or not step.get("relaunch") or data.get("history") is None):
+            raise TourError(f"{where}: `grow` is the saved chat's new turn count (1 to {HISTORY_MAX_TURNS}), "
+                            "on a `relaunch` step of a tour with `history`")
+        if "hold" in step and not isinstance(step["hold"], bool):
+            raise TourError(f"{where}: `hold` must be true (attaches wait) or false (they load)")
         if "optional" in step and (not isinstance(step["optional"], str) or not step["optional"].strip()):
             raise TourError(f"{where}: `optional` is the reason the step may fail")
         readback = step.get("readback")
@@ -369,7 +404,7 @@ def load_tour(path: Path) -> dict[str, Any]:
         harness_fixture = json.loads(json.dumps(harness_fixture).replace("{repo}", json.dumps(repo)[1:-1]))
     return {"name": slug(path.stem), "title": data["title"].strip(), "steps": steps, "settings": data.get("settings"),
             "env": launch_env, "customize": data.get("customize", False), "launch_args": launch_args,
-            "harness_fixture": harness_fixture, "menus": data.get("menus", False)}
+            "harness_fixture": harness_fixture, "menus": data.get("menus", False), "history": history}
 
 
 def _action(step: dict[str, Any]) -> str | None:
@@ -810,6 +845,46 @@ class App:
             self.settings_path.chmod(0o666)
         self.process: subprocess.Popen[bytes] | None = None
         self.identity: dict[str, Any] = {}
+        # The attach hold's file (ACPMUX_TEST_HOLD_ATTACH, set by run_tour when a step holds): while it exists,
+        # the debug acpmux answers no chat attach; it writes `<file>.reached` when one waits.
+        self.hold_path: Path | None = None
+        # The acpmux the app runs and the home it was seeded in (`history`), so cleanup ends that daemon.
+        self.acpmux_bin: Path | None = None
+        self.acpmux_env: dict[str, str] = {}
+        self.history: dict[str, Any] = {}
+
+    def hold_attach(self, on: bool) -> None:
+        """`hold: true` makes every chat attach wait; false lets them load."""
+        if self.hold_path is None:
+            raise TourError("`hold` needs the tour's attach hold (run_tour sets it)")
+        reached = Path(f"{self.hold_path}.reached")
+        if on:
+            reached.unlink(missing_ok=True)
+            self.hold_path.write_text("hold\n", encoding="utf-8")
+        else:
+            self.hold_path.unlink(missing_ok=True)
+
+    def attach_held(self, timeout: float = HOLD_REACH_TIMEOUT) -> bool:
+        """Whether an attach reached the hold within `timeout` (the chat shows its loading state)."""
+        reached = Path(f"{self.hold_path}.reached")
+        deadline = time.monotonic() + timeout
+        while not reached.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        return reached.exists()
+
+    def stop_acpmux(self) -> None:
+        """End the acpmux daemon of the tour's own seeded home (`history`), which outlives the app."""
+        if self.hold_path is not None:
+            self.hold_path.unlink(missing_ok=True)
+        if not self.acpmux_env:
+            return
+        binary = self.acpmux_bin or self.app_path / "Contents/Resources/bin/acpmux"
+        try:
+            subprocess.run(self.session.prefix + ["env", *[f"{k}={v}" for k, v in self.acpmux_env.items()],
+                                                  str(binary), "daemon", "shutdown"],
+                           capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as error:
+            safe_print(f"acpmux daemon shutdown: {error}", flush=True)
 
     def environment(self) -> dict[str, str]:
         """The steps' and the bundled CLI's environment: the caller's, scrubbed, with the files this launch's
@@ -867,8 +942,10 @@ class App:
         self.clear_state()
         self.start()
 
-    def relaunch(self) -> None:
-        """Quit the app alone and open it again: its daemon and state stay, as a person's quit and reopen."""
+    def relaunch(self, grow: int | None = None) -> None:
+        """Quit the app alone and open it again: its daemon and state stay, as a person's quit and reopen.
+        `grow`: while the app is closed, the saved chat is rewritten with that many turns (its daemon ended
+        first, so the reopened app's copy shows the old length and its live page the new one)."""
         pid = self.pid()
         if isinstance(pid, int):
             self.session.run(["kill", str(pid)])
@@ -882,6 +959,12 @@ class App:
             except subprocess.TimeoutExpired:
                 pass
         self.identity = {}
+        if grow is not None:
+            held = self.hold_path is not None and self.hold_path.exists()
+            self.stop_acpmux()
+            seed_history(self.session, Path(self.acpmux_env["ACPMUX_HOME"]), {**self.history, "turns": grow})
+            if held:
+                self.hold_attach(True)
         self.start()
 
     def start(self) -> None:
@@ -1006,6 +1089,7 @@ class App:
             self.session.run(["kill", "-9", str(pid)])
         # The app leaves its daemon running by design; this tour started it.
         self.stop_daemon()
+        self.stop_acpmux()
         self.clear_leftovers()
         self.clear_state()
 
@@ -1231,10 +1315,17 @@ def where_now(app: App) -> dict[str, str] | None:
 def run_step(app: App, screen: Screen, step: dict[str, Any], index: int, shots: Path) -> dict[str, Any]:
     started = time.monotonic()
     result: dict[str, Any] = {"index": index, "title": step["title"], "status": "ok"}
-    if step.get("relaunch"):
+    # Before the relaunch: a relaunch held from its first attach shows its loading state (the reopened copy).
+    if "hold" in step:
+        try:
+            app.hold_attach(step["hold"])
+        except (OSError, TourError) as problem:
+            result["status"] = "failed"
+            result["detail"] = f"hold: {problem}"
+    if step.get("relaunch") and result["status"] == "ok":
         result["command"] = "relaunch"
         try:
-            app.relaunch()
+            app.relaunch(step.get("grow"))
             if screen.pid is not None:
                 screen.pid = app.pid()
         except TourError as problem:
@@ -1285,6 +1376,10 @@ def run_step(app: App, screen: Screen, step: dict[str, Any], index: int, shots: 
             result["detail"] = f"{rpc['method']}: {error}"
             if step.get("optional"):
                 result["detail"] += f" ({step['optional']})"
+    if step.get("hold") and result["status"] == "ok" and not app.attach_held():
+        result["status"] = "failed"
+        result["detail"] = (f"no chat attach reached the hold within {HOLD_REACH_TIMEOUT:.0f}s "
+                            "(a release acpmux has no hold: run with --acpmux)")
     time.sleep(step.get("wait", DEFAULT_WAIT))
     postcondition_status, postcondition_detail = check_postcondition(app, step)
     result["postcondition"] = {
@@ -1335,8 +1430,38 @@ def run_step(app: App, screen: Screen, step: dict[str, Any], index: int, shots: 
     return result
 
 
+def link_scheme(app_path: Path) -> str:
+    """The build's own URL scheme (`cmux-dev-<tag>` for a tagged DEV app), from its Info.plist."""
+    with (app_path / "Contents/Info.plist").open("rb") as plist:
+        info = plistlib.load(plist)
+    for kind in info.get("CFBundleURLTypes") or []:
+        for scheme in kind.get("CFBundleURLSchemes") or []:
+            if scheme.startswith("cmux"):
+                return scheme
+    raise TourError(f"{app_path.name} declares no cmux URL scheme")
+
+
+def seed_history(session: Session, home: Path, history: dict[str, Any]) -> str:
+    """Writes one saved chat of `history["turns"]` turns into the acpmux home `home` before launch
+    (webviews/scripts/agent-pane/chat-load/fixture.ts, deterministic), as the app's user; its session id."""
+    repo = Path(__file__).resolve().parents[3]
+    fixture = repo / "webviews/scripts/agent-pane/chat-load/fixture.ts"
+    bun = shutil.which("bun") or next((str(p) for p in (Path.home() / ".bun/bin/bun", Path.home() / ".local/bin/bun",
+                                                 Path("/opt/homebrew/bin/bun"))
+                                       if p.is_file()), None)
+    if bun is None:
+        raise TourError("`history` needs bun (webviews' fixture.ts)")
+    done = session.run([bun, str(fixture), "--home", str(home), "--turns", str(history["turns"]),
+                        "--noise", str(history.get("noise", 0)), "--harness", history.get("harness", "fc")],
+                       timeout=300)
+    try:
+        return str(json.loads(done.stdout)["sessions"][0]["id"])
+    except (ValueError, KeyError, IndexError, TypeError) as error:
+        raise TourError(f"history fixture: exit {done.returncode}: {(done.stderr or done.stdout)[-400:]}") from error
+
+
 def run_tour(app_path: Path, tour: dict[str, Any], out: Path, session: Session, *,
-             fresh_state: bool = False) -> dict[str, Any]:
+             fresh_state: bool = False, acpmux: Path | None = None) -> dict[str, Any]:
     directory = out / tour["name"]
     if directory.exists():
         shutil.rmtree(directory)
@@ -1366,8 +1491,26 @@ def run_tour(app_path: Path, tour: dict[str, Any], out: Path, session: Session, 
         fixture.write_text(json.dumps(tour["harness_fixture"]), encoding="utf-8")
         fixture.chmod(0o644)
         launch_env["ACPMUX_HARNESS_FIXTURE"] = str(fixture)
+    if acpmux is not None:
+        launch_env["CMUX_NEXT_ACPMUX_BIN"] = str(acpmux)
+    acpmux_env: dict[str, str] = {}
+    steps = tour["steps"]
+    if tour.get("history") is not None:
+        # The tour's own acpmux home with the saved chat in it, and its own socket (sun_path is short).
+        acpmux_env = {"ACPMUX_HOME": str(session.shareable(workdir / "acpmux")),
+                      "ACPMUX_SOCKET": str(session.shareable(workdir) / "a.sock")}
+        launch_env.update(acpmux_env)
+        session_id = seed_history(session, Path(acpmux_env["ACPMUX_HOME"]), tour["history"])
+        link = f"{link_scheme(app_path)}://agent/{tour['history'].get('harness', 'fc')}/{session_id}"
+        steps = json.loads(json.dumps(steps).replace("{history_link}", link).replace("{history}", session_id))
+    hold_path = None
+    if any("hold" in step for step in steps):
+        hold_path = session.shareable(workdir / "hold") / "attach"
+        launch_env["ACPMUX_TEST_HOLD_ATTACH"] = str(hold_path)
     app = App(app_path, session, workdir, fresh_state=fresh_state, settings=tour.get("settings"),
               launch_env=launch_env, launch_args=tour.get("launch_args"))
+    app.hold_path, app.acpmux_bin, app.acpmux_env = hold_path, acpmux, acpmux_env
+    app.history = tour.get("history") or {}
     screen = Screen(session, session.shareable(workdir / "raw"), app)
     recorder = Recorder(screen, frames)
     video = WindowVideo(session, None, session.shareable(directory), screen.scratch, menus=bool(tour.get("menus")))
@@ -1416,7 +1559,7 @@ def run_tour(app_path: Path, tour: dict[str, Any], out: Path, session: Session, 
                 manifest["video_fallback"] = video.reason
                 print(f"[{tour['name']}] still-only video fallback: {video.reason}", flush=True)
                 recorder.start()
-        for index, step in enumerate(tour["steps"], 1):
+        for index, step in enumerate(steps, 1):
             recorder.step = index
             step_started = time.monotonic()
             result = run_step(app, screen, step, index, shots)
@@ -1536,6 +1679,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="only validate the tour files")
     parser.add_argument("--fresh-state", action="store_true",
                         help="delete the tagged build's saved workspaces before and after each tour")
+    parser.add_argument("--acpmux", type=Path,
+                        help="the acpmux the app runs (a debug build, for `hold`; DEBUG apps only)")
     parser.add_argument("--stop", type=Path, action="append", default=[], metavar="APP",
                         help="end what this built app left running, then exit (repeatable)")
     args = parser.parse_args(argv)
@@ -1569,7 +1714,8 @@ def main(argv: list[str] | None = None) -> int:
     for tour in tours:
         signal.signal(signal.SIGINT, signal.default_int_handler)
         signal.signal(signal.SIGTERM, terminated)
-        manifest = run_tour(args.app, tour, args.out, session, fresh_state=args.fresh_state)
+        manifest = run_tour(args.app, tour, args.out, session, fresh_state=args.fresh_state,
+                            acpmux=args.acpmux.resolve() if args.acpmux else None)
         manifest["result"] = classify_result(manifest)
         (args.out / tour["name"] / "manifest.json").write_text(
             json.dumps(manifest, indent=2) + "\n", encoding="utf-8"

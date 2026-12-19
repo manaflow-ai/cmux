@@ -3373,6 +3373,18 @@ async fn dispatch_method(
             }))
         }
         method::MUX_ATTACH => {
+            // Debug builds only: a chat's loading state, held. While the file
+            // `ACPMUX_TEST_HOLD_ATTACH` names exists, an attach waits (at most 120 s,
+            // `hub::test_hold`) before it reads the chat, so a DEV app shows a chat whose history
+            // has not arrived for as long as a capture needs, then loads it when the file goes
+            // (`hold` in scripts/cmux-next/media/tour.py). Release builds have no seam.
+            #[cfg(debug_assertions)]
+            if std::env::var_os("ACPMUX_TEST_HOLD_ATTACH").is_some() {
+                let _ = tokio::task::spawn_blocking(|| {
+                    crate::hub::test_hold("ACPMUX_TEST_HOLD_ATTACH");
+                })
+                .await;
+            }
             let s = hub.resolve(session_key(&params)?)?;
             // The machine's fill, to a client that asked for it (`fill.rs`, RFD 0139).
             super::fill::follow(
