@@ -1,16 +1,14 @@
 import XCTest
 
-/// The tab grid's top controls (Workspaces back, More) are the same glass circles as its
-/// bottom bar (+ and Done): one toolbar size, top and bottom. They were 36 pt over a 48 pt
-/// bottom bar (person, 2026-11-05: "the top toolbar buttons ... are too small, they should
-/// match the sizes at the bottom"). Mock data, workspace `ws-cmux`.
+/// The page and its grid share the navigation bar. The grid keeps the page's toolbar
+/// height at the top and the 48 pt TabsKit controls at the bottom. Mock workspace `ws-cmux`.
 final class GridToolbarSizeUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
     @MainActor
-    func testTopControlsMatchTheBottomBar() throws {
+    func testGridKeepsTheNavigationBarAndBottomControlSizes() throws {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
@@ -25,6 +23,7 @@ final class GridToolbarSizeUITests: XCTestCase {
         XCTAssertTrue(tabsButton.waitForExistence(timeout: 15), "tabs button\n\(app.debugDescription)")
         let pageBar = tabsButton.frame
         tabsButton.tap()
+        XCTAssertTrue(app.staticTexts["workspace.grid.title"].waitForExistence(timeout: 15))
 
         // Several elements share these labels (the root tab bar's Workspaces, a parked page's
         // More): take the one on screen in the grid's top row or bottom bar.
@@ -51,10 +50,12 @@ final class GridToolbarSizeUITests: XCTestCase {
 
         let bottom = done.frame
         print("CMUX_MOBILE_UI_SIZES page-tabs=\(pageBar.size) back=\(back.frame.size) more=\(more.frame.size) done=\(bottom.size)")
-        // Height is the toolbar size (the bottom bar's Done reports its row's width, not its
-        // circle's, so widths are not compared across bars).
+        // UIKit sizes Back and More in the native bar. The previous custom bar used the
+        // bottom circle's diameter for both, which would reject a standard 44 pt item.
+        // Done can report the whole row's width, so check the diameter by height.
+        XCTAssertEqual(bottom.height, 48, accuracy: 1, "Done lost its 48 pt target")
         for (name, top) in [("Workspaces", back.frame), ("More", more.frame)] {
-            XCTAssertEqual(top.height, bottom.height, accuracy: 1, "\(name) is \(top.size), the bottom bar's Done is \(bottom.size)")
+            XCTAssertEqual(top.height, pageBar.height, accuracy: 1, "\(name) is \(top.size), the page's Tabs is \(pageBar.size)")
             XCTAssertGreaterThanOrEqual(top.height, 44, "\(name) is under the 44 pt minimum hit target")
         }
         // Back is a circle, as wide as it is tall.
@@ -64,10 +65,10 @@ final class GridToolbarSizeUITests: XCTestCase {
 
         // The same grid in the other appearance, for the before and after pictures.
         let appearance = XCUIDevice.shared.appearance
+        defer { XCUIDevice.shared.appearance = appearance }
         XCUIDevice.shared.appearance = appearance == .dark ? .light : .dark
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         attach(app, appearance == .dark ? "grid-light" : "grid-dark")
-        XCUIDevice.shared.appearance = appearance
     }
 
     @MainActor
