@@ -296,6 +296,37 @@ def simulate(name: str, runs: int, seed: int) -> set[str]:
 
 
 class ClassicNightlyJobConditions(unittest.TestCase):
+    def test_next_does_not_allocate_a_classic_notarization_runner(self) -> None:
+        document = load("auto-resume-nightly-notarization.yml")
+        jobs = document["jobs"]
+        # Filtering the entire workflow would also suppress sealed checkpoint recovery.
+        trigger = triggers(document)["workflow_run"]
+        self.assertNotIn("branches", trigger)
+        self.assertNotIn("branches-ignore", trigger)
+        same = "manaflow-ai/cmux"
+        for branch, conclusion, repo, preflight, recover in (
+            ("nightly-next", "success", same, False, False),
+            ("nightly-next", "failure", same, False, True),
+            ("main", "success", same, True, False),
+            ("main", "failure", same, True, False),
+            ("rc/1.2", "failure", same, True, False),
+            ("main", "cancelled", same, False, False),
+            ("main", "success", "someone/cmux", False, False),
+        ):
+            with self.subTest(branch=branch, conclusion=conclusion, repo=repo):
+                run = Run({
+                    "github.event_name": "workflow_run",
+                    "github.repository": same,
+                    "github.event.workflow_run.head_repository.full_name": repo,
+                    "github.event.workflow_run.head_branch": branch,
+                    "github.event.workflow_run.conclusion": conclusion,
+                    "github.event.workflow_run.event": "push",
+                    "github.event.workflow_run.run_attempt": 1,
+                }, jobs)
+                self.assertEqual(run.admits("preflight"), preflight)
+                self.assertEqual(run.admits("rerun-sealed-nightly-next"), recover)
+        self.assertTrue(Run({"github.event_name": "workflow_dispatch"}, jobs).admits("preflight"))
+
     def test_every_job_can_run(self) -> None:
         for name in CHECKED:
             jobs = load(name)["jobs"]
