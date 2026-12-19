@@ -154,13 +154,10 @@ extension LiveCoordinator {
             self.store.updateWorkspaces(macID: session.macID, rows: rows, keepingPlaces: session.workspaces.rowsAheadOfTree)
             // A tab closed inside a workspace: its Feed rows go. Only the changed rows' tabs are
             // read (a busy Mac changes rows many times a second; the whole tree's tabs were built
-            // and compared each time). A changed row that is not among the listed ones (a home
-            // workspace), or a Mac whose tabs were never set, takes the whole tree's.
-            var tabs: [String: Set<String>] = [:]
-            for row in rows { tabs[row.id, default: []].formUnion(row.tabStubs.lazy.map(\.id)) }
-            if tabs.count != ids.count || !self.feedStore.updateOpenTabs(tabs, macID: session.macID) {
-                self.feedStore.setOpenTabs(FeedOpenTabs(tree: tree), macID: session.macID)
-            }
+            // and compared each time). A missing workspace is represented by nil, while a partial
+            // launch snapshot takes the whole-tree fallback.
+            self.feedStore.updateOpenTabs(FeedOpenTabs.changedTabs(in: tree, workspaceIDs: ids),
+                                          macID: session.macID) { FeedOpenTabs(tree: tree) }
             if agentChanged {
                 session.terminalFeed.treeChanged(tree, macID: session.macID,
                                                 connection: session.workspaces.connectionSerial, changedWorkspaceIDs: ids,
