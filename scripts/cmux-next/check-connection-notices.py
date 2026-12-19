@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -96,14 +97,21 @@ WORD_STEMS = ("connect", "attaching", "retrying", "restoring", "handshak", "gett
 KEY_TOKEN = re.compile(r"[A-Za-z0-9_.\-]+")
 
 
-_WORD_STEMS_RE = re.compile("|".join(re.escape(s) for s in WORD_STEMS), re.IGNORECASE)
+_WORD_STEMS_B = tuple(s.encode("ascii") for s in WORD_STEMS)
+_DOTTED_KEY_TOKEN = re.compile(r"[A-Za-z0-9_.\-]*[.\-][A-Za-z0-9_.\-]*")
+_OPAQUE_IMPORT_RE = re.compile(r"""(?:\bfrom\s*|\b(?:import|require)\s*\(\s*)["']([^"']+)["']""")
+_TIME_GATE_STEMS = (
+    "Quiet", "QUIET", "Lasting", "LASTING", "Delay", "DELAY", "Retry", "Notice", "notice",
+    "DEADLINE", "host", "stillTrying", "LinkDown", "LINK_DOWN", "Hold", "connectionChip",
+)
 
 
 def may_say_words(text: str) -> bool:
     """False only when CONNECTION_WORDS cannot match: ASCII text holding none of WORD_STEMS."""
     if not text.isascii():
         return True
-    return _WORD_STEMS_RE.search(text) is not None
+    low = text.lower()
+    return any(s in low for s in WORD_STEMS)
 
 
 # A string literal that is UI copy, not a state tag, an identifier or a log reason: it starts with a capital (or an
@@ -263,8 +271,17 @@ class Tree:
             names = [str(p.relative_to(self.root)) for pre in prefixes for p in (self.root / pre).rglob("*")
                      if p.is_file()]
         checked = [n for n in names if is_checked_file(n)]
-        self.missing = sorted(n for n in checked if not (self.root / n).exists())
-        self._files_cache = sorted(n for n in checked if (self.root / n).is_file())
+        root_str = str(self.root)
+        missing: list[str] = []
+        present: list[str] = []
+        for n in checked:
+            full = os.path.join(root_str, n)
+            if os.path.isfile(full):
+                present.append(n)
+            elif not os.path.exists(full):
+                missing.append(n)
+        self.missing = sorted(missing)
+        self._files_cache = sorted(present)
         return self._files_cache
 
     def read(self, path: str) -> str:
@@ -321,11 +338,25 @@ def bound_drift(tree: Tree) -> list[str]:
 def connection_keys(tree: Tree, files: list[str]) -> set[str]:
     """Every string-table key whose English value says a connection state."""
     keys: set[str] = set()
+    fast_tree = type(tree) is Tree
+    root_str = str(tree.root) if fast_tree else ""
     for path in files:
         if not path.endswith(STRING_TABLE_SUFFIX):
             continue
         try:
-            table = json.loads(tree.read(path))
+            if fast_tree and path not in tree._text_cache:
+                with open(os.path.join(root_str, path), "rb") as handle:
+                    raw_b = handle.read()
+                if b"\\u" not in raw_b and raw_b.isascii():
+                    low_b = raw_b.lower()
+                    if not any(s in low_b for s in _WORD_STEMS_B):
+                        continue
+                raw = raw_b.decode("utf-8", errors="replace")
+            else:
+                raw = tree.read(path)
+                if "\\u" not in raw and not may_say_words(raw):
+                    continue
+            table = json.loads(raw)
         except (OSError, ValueError):
             continue
         strings = table.get("strings") if isinstance(table, dict) else None
@@ -349,7 +380,8 @@ def strip_comments(source: str) -> str:
     if "/*" in source:
         source = BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), source)
     if "//" in source:
-        source = LINE_COMMENT_ML.sub(r"\1", source)
+        sub = LINE_COMMENT_ML.sub
+        source = "\n".join(sub(r"\1", line) if "//" in line else line for line in source.split("\n"))
     return source
 
 
@@ -376,9 +408,18 @@ def resolve_spec(importer: str, spec: str) -> str:
 def units_of(path: str, source: str) -> list[tuple[str, int, int]]:
     """(name, first line, last line) of each top-level declaration; Swift extensions merge into their type."""
     lines = source.split("\n")
-    top = SWIFT_TOP if path.endswith(".swift") else TS_TOP
+    is_swift = path.endswith(".swift")
+    top = SWIFT_TOP if is_swift else TS_TOP
     starts: list[tuple[int, str]] = []
     for i, line in enumerate(lines):
+        if not line:
+            continue
+        c0 = line[0]
+        if is_swift:
+            if c0 != "@" and not c0.isalpha():
+                continue
+        elif not c0.isalpha():
+            continue
         m = top.match(line)
         if m:
             name = next(g for g in m.groups() if g)
@@ -453,32 +494,33 @@ def scan(tree: Tree) -> list[Unit]:
         source = strip_comments(tree.read(path))
         lines = source.split("\n")
         file_words = may_say_words(source)
-        file_keys = bool(keys) and not keys.isdisjoint(KEY_TOKEN.findall(source))
+        file_keys = bool(keys) and ("." in source or "-" in source) and not keys.isdisjoint(_DOTTED_KEY_TOKEN.findall(source))
         if path.endswith((".ts", ".tsx")):
             imports[path] = []
-            for match in TS_IMPORT.finditer(source):
-                target = resolve_spec(path, match[2]) if match[2].startswith(".") else None
-                for binding in match[1].split(","):
-                    binding = binding.strip()
-                    if binding and binding != "type":
-                        exported, _, local = binding.partition(" as ")
-                        local = local.strip() or exported
-                        if target is None:
-                            # Bundler aliases or bare specifiers are not relative module paths. An
-                            # unresolved import of this export can hide another JSX consumer.
-                            unresolved_exports.add(exported.strip())
-                        else:
-                            imports[path].append((local, target))
-                            if not exported.startswith("type "):
-                                presenter_imports.setdefault(target, []).append((path, exported.strip(), local))
-            # A default, namespace, re-export or dynamic module edge cannot identify every drawing.
-            other_imports = TS_IMPORT.sub("", source)
-            for match in re.finditer(r"""(?:\bfrom\s*|\b(?:import|require)\s*\(\s*)["']([^"']+)["']""", other_imports):
-                if match[1].startswith("."):
-                    opaque_modules.add(resolve_spec(path, match[1]))
-                else:
-                    # Only the filename survives an unknown namespace/default/dynamic alias.
-                    opaque_modules.add(re.sub(r"\.(tsx?|js)$", "", match[1]).rsplit("/", 1)[-1])
+            if "import" in source or "from" in source or "require" in source:
+                for match in TS_IMPORT.finditer(source):
+                    target = resolve_spec(path, match[2]) if match[2].startswith(".") else None
+                    for binding in match[1].split(","):
+                        binding = binding.strip()
+                        if binding and binding != "type":
+                            exported, _, local = binding.partition(" as ")
+                            local = local.strip() or exported
+                            if target is None:
+                                # Bundler aliases or bare specifiers are not relative module paths. An
+                                # unresolved import of this export can hide another JSX consumer.
+                                unresolved_exports.add(exported.strip())
+                            else:
+                                imports[path].append((local, target))
+                                if not exported.startswith("type "):
+                                    presenter_imports.setdefault(target, []).append((path, exported.strip(), local))
+                # A default, namespace, re-export or dynamic module edge cannot identify every drawing.
+                other_imports = TS_IMPORT.sub("", source) if "import" in source else source
+                for match in _OPAQUE_IMPORT_RE.finditer(other_imports):
+                    if match[1].startswith("."):
+                        opaque_modules.add(resolve_spec(path, match[1]))
+                    else:
+                        # Only the filename survives an unknown namespace/default/dynamic alias.
+                        opaque_modules.add(re.sub(r"\.(tsx?|js)$", "", match[1]).rsplit("/", 1)[-1])
         for name, first, last in units_of(path, source):
             uid = f"{path}::{name}"
             unit = units.setdefault(uid, Unit(path, name, surface))
@@ -488,7 +530,7 @@ def scan(tree: Tree) -> list[Unit]:
             unit.numbers.extend(range(first + 1, last + 2))
             for offset, line in enumerate(body if file_words or file_keys else ()):
                 if not ((file_words and may_say_words(line) and CONNECTION_WORDS.search(line))
-                        or (file_keys and not keys.isdisjoint(KEY_TOKEN.findall(line)))):
+                        or (file_keys and ("." in line or "-" in line) and not keys.isdisjoint(_DOTTED_KEY_TOKEN.findall(line)))):
                     continue
                 if NOT_UI_LINE.search(line):
                     continue
@@ -503,8 +545,8 @@ def scan(tree: Tree) -> list[Unit]:
     person_action_stems_re = re.compile("|".join(re.escape(s) for s in PERSON_ACTION_STEMS))
     for unit in units.values():
         text = "\n".join(unit.lines)
-        unit.acted = bool(person_action_stems_re.search(text) and PERSON_ACTIONS.search(text))
-        unit.gated = bool(TIME_GATES.search(text))
+        unit.acted = any(s in text for s in PERSON_ACTION_STEMS) and bool(PERSON_ACTIONS.search(text))
+        unit.gated = any(stem in text for stem in _TIME_GATE_STEMS) and bool(TIME_GATES.search(text))
         if "useLasting" in text or "useAfterDelay" in text:
             unit.literal_grace = [m.group(0) for m in LITERAL_GRACE.finditer(text)
                                   if int(m.group(2).replace("_", "")) < bound]
