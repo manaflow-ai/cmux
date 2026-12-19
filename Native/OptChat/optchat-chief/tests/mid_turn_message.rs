@@ -882,14 +882,16 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
 
 #[test]
 fn stop_and_restart_preserve_an_earlier_restricted_message_once() {
-    use cmux_conversation::{Change, agent_sender::AgentSender};
+    use cmux_conversation::Change;
     use optchat_chief::{
         brain::{Brain, Input},
         daemon::DaemonEvent,
         state::StateFile,
     };
     let (mut h, _) = codex_waiting_for_receipt(false);
-    let agent = AgentSender::new("lane-a", Some("question"), Some("t1")).unwrap();
+    let agent =
+        cmux_conversation::agent_sender::AgentSender::new("lane-a", Some("question"), Some("t1"))
+            .unwrap();
     let restricted = {
         let mut owner = h.owner.lock().unwrap();
         let seq = owner.messages.len() as u64 + 1;
