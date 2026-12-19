@@ -72,10 +72,25 @@ extension CmuxTopProcessSnapshot {
     }
 
     static func cmuxScope(fromKernProcArgs bytes: [UInt8]) -> CmuxTopProcessScope? {
-        guard let process = processArgumentsAndEnvironment(fromKernProcArgs: bytes) else {
+        // Every scope source names cmux: the CMUX_* variables and the `cmux`
+        // executable of a hook monitor. Most processes do not, so skip the decode.
+        guard mentionsCMUX(bytes), let process = processArgumentsAndEnvironment(fromKernProcArgs: bytes) else {
             return nil
         }
         return cmuxScope(arguments: process.arguments, environment: process.environment)
+    }
+
+    private static func mentionsCMUX(_ bytes: [UInt8]) -> Bool {
+        bytes.withUnsafeBufferPointer { bytes in
+            guard bytes.count >= 4 else { return false }
+            // `| 0x20` folds ASCII case.
+            return (3..<bytes.count).contains { index in
+                bytes[index] | 0x20 == UInt8(ascii: "x")
+                    && bytes[index - 1] | 0x20 == UInt8(ascii: "u")
+                    && bytes[index - 2] | 0x20 == UInt8(ascii: "m")
+                    && bytes[index - 3] | 0x20 == UInt8(ascii: "c")
+            }
+        }
     }
 
     static func cmuxScope(arguments: [String], environment: [String: String]) -> CmuxTopProcessScope? {

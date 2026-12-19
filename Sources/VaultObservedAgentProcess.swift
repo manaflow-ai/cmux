@@ -6,6 +6,8 @@ struct VaultObservedAgentProcess: Sendable {
     let processPath: String?
     let arguments: [String]
     let environment: [String: String]
+    /// Built once: every detection rule compares these names.
+    let executableBasenames: [String]
 
     init(
         processName: String,
@@ -17,9 +19,6 @@ struct VaultObservedAgentProcess: Sendable {
         self.processPath = processPath
         self.arguments = arguments
         self.environment = environment
-    }
-
-    var executableBasenames: [String] {
         var names: [String] = []
         if !processName.isEmpty { names.append(processName) }
         if let processPath, !processPath.isEmpty { names.append((processPath as NSString).lastPathComponent) }
@@ -29,7 +28,7 @@ struct VaultObservedAgentProcess: Sendable {
             names.append(MuseExecutableName.launcher)
         }
         var seen = Set<String>()
-        return names.filter { seen.insert($0).inserted }
+        executableBasenames = names.filter { seen.insert($0).inserted }
     }
 
     var isOpenCodeProcess: Bool {

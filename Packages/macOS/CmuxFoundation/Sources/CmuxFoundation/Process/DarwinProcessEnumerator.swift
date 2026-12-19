@@ -3,17 +3,15 @@ import Darwin
 /// Owns the process-enumeration dependencies for one synchronous sampling operation.
 public struct DarwinProcessEnumerator {
     private let listPIDs: (UnsafeMutableRawPointer?, Int32) -> Int32
-    private let readProcess: (pid_t) -> proc_bsdinfo?
+    private let makeProcessReader: () -> (pid_t) -> proc_bsdinfo?
     private let processHasExited: (pid_t) -> Bool
 
     /// Creates an enumerator backed by Darwin's PID and public topology APIs.
     public init() {
         let reader = DarwinProcessInfoReader()
-        self.init(
-            listPIDs: proc_listallpids,
-            readProcess: reader.readBSDInfo,
-            processHasExited: reader.processHasExited
-        )
+        listPIDs = proc_listallpids
+        makeProcessReader = reader.enumerationReader
+        processHasExited = reader.processHasExited
     }
 
     init(
@@ -22,7 +20,7 @@ public struct DarwinProcessEnumerator {
         processHasExited: @escaping (pid_t) -> Bool = DarwinProcessInfoReader().processHasExited
     ) {
         self.listPIDs = listPIDs
-        self.readProcess = readProcess
+        self.makeProcessReader = { readProcess }
         self.processHasExited = processHasExited
     }
 
@@ -68,6 +66,7 @@ public struct DarwinProcessEnumerator {
         var processes: [proc_bsdinfo] = []
         var missingCount = 0
         var seen: Set<pid_t> = []
+        let readProcess = makeProcessReader()
         for pid in pids where pid > 0 && seen.insert(pid).inserted {
             guard let info = readProcess(pid), info.pbi_pid == UInt32(pid) else {
                 // Processes exit between the listing and this read constantly.

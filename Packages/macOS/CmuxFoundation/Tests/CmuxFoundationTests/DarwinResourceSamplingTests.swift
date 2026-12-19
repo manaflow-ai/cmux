@@ -48,7 +48,7 @@ struct DarwinResourceSamplingTests {
                 pids[1] = exitedPID
                 return 2
             },
-            readProcess: reader.readBSDInfo
+            readProcess: reader.enumerationReader()
         ).capture()
         #expect(listing.isComplete)
         #expect(listing.missingProcessCount == 0)

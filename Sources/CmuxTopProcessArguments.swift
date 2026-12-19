@@ -75,33 +75,39 @@ extension CmuxTopProcessSnapshot {
             guard index < bytes.count else { break }
             let start = index
             skipString(in: bytes, index: &index)
-            guard start < index,
-                  let entry = String(bytes: bytes[start..<index], encoding: .utf8),
-                  let equals = entry.firstIndex(of: "=") else {
+            guard let equals = bytes[start..<index].firstIndex(of: UInt8(ascii: "=")), equals > start,
+                  let key = String(bytes: bytes[start..<equals], encoding: .utf8),
+                  let value = String(bytes: bytes[(equals + 1)..<index], encoding: .utf8) else {
                 continue
             }
-            let key = String(entry[..<equals])
-            guard !key.isEmpty else { continue }
-            environment[key] = String(entry[entry.index(after: equals)...])
+            environment[key] = value
         }
 
         return CmuxTopProcessArguments(arguments: arguments, environment: environment)
     }
 
-    private static func kernProcArgsBytes(for pid: Int) -> [UInt8]? {
+    static func kernProcArgsBytes(for pid: Int) -> [UInt8]? {
+        // One read at the kernel's limit needs no size query. If that is refused,
+        // ask for the size: a wrong limit must cost a retry, never hide a process.
+        // A read that fills the limit may be cut short, so it needs the size too.
+        if let bytes = kernProcArgsBytes(for: pid, capacity: Int(ARG_MAX)), bytes.count < Int(ARG_MAX) { return bytes }
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, Int32(pid)]
         var size: size_t = 0
-        guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0,
+        guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0 else { return nil }
+        return kernProcArgsBytes(for: pid, capacity: size)
+    }
+
+    private static func kernProcArgsBytes(for pid: Int, capacity: Int) -> [UInt8]? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, Int32(pid)]
+        // Heap, not a stack temporary: worker threads have small stacks.
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: capacity, alignment: MemoryLayout<Int32>.alignment)
+        defer { buffer.deallocate() }
+        var size = capacity
+        guard sysctl(&mib, u_int(mib.count), buffer.baseAddress, &size, nil, 0) == 0,
               size > MemoryLayout<Int32>.size else {
             return nil
         }
-
-        var buffer = [UInt8](repeating: 0, count: size)
-        let success = buffer.withUnsafeMutableBytes { rawBuffer in
-            sysctl(&mib, u_int(mib.count), rawBuffer.baseAddress, &size, nil, 0) == 0
-        }
-        guard success else { return nil }
-        return Array(buffer.prefix(Int(size)))
+        return Array(buffer.prefix(size))
     }
 
     private static func skipString(in bytes: [UInt8], index: inout Int) {
