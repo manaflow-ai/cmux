@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50461805797",
+  "recorded_at": "2026-12-19T08:06:02Z",
+  "reason": "cmux-tui 6acf9baeb548 changes the image's cmux-tui (pinned f7a2b84c5cf6)",
+  "dry_run": false,
+  "cmux_tui": "6acf9baeb54869008aceb9a0aa860107afbf5f58",
+  "fixes": [
+    {
+      "sha": "6acf9baeb54869008aceb9a0aa860107afbf5f58",
+      "mergedAt": "2026-12-18T23:35:19-08:00",
+      "subject": "fix(chief): keep recent messages visible and let people choose a memory model (#86507)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T08:06:02Z",
+    "snapshot_id": "sh-d1105f1f3bed4399bae78e68fd5a2b68",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50461805797): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c3cbc360bd5aeb7f8e8b524eee9eeb27594013ff",
+    "image": "cloud-native-auto-6acf9bae-50461805797-1",
+    "revision": "ci-50461805797-1",
+    "at": "2026-12-19T08:06:02Z"
+  },
+  "rolled_back": false
+}
