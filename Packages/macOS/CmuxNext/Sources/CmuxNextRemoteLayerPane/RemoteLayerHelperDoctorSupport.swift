@@ -1,8 +1,63 @@
+import CmuxNextCompat
 import CmuxNextWakeups
 import CmuxRemoteLayerWire
 import Darwin
 import Dispatch
 import Foundation
+
+/// Why a helper did not finish the handshake, in terms a helper's author can act on.
+nonisolated enum RemoteLayerHandshakeFailure: Equatable, Sendable {
+    /// The process ended before it finished the handshake: it crashed, was killed, or exited on launch.
+    case ended(RemoteLayerHelperExit)
+    /// The process is running but the pane channel closed: it never reached, or closed, CMUX_REMOTE_LAYER_FD.
+    case channelClosed(RemoteLayerChannel.CloseReason)
+    /// Running, channel open, and not a single message back.
+    case silent
+    /// It sent something, but never ready.
+    case noReady
+    case contextBeforeReady
+    case version(Int)
+    case pid(Int32)
+    case noContext
+    case zeroContext
+
+    var detail: String {
+        switch self {
+        case .ended(let exit): "the helper ended before the handshake (\(exit))"
+        case .channelClosed(let reason): "the pane channel closed while the helper kept running (\(reason))"
+        case .silent: "no reply to hello: the helper is running but never answered"
+        case .noReady: "the helper sent messages but never ready"
+        case .contextBeforeReady: "context arrived before ready"
+        case .version(let version): "ready reports protocol version \(version); this cmux speaks version \(remoteLayerProtocolVersion)"
+        case .pid(let pid): "ready reports pid \(pid), not the helper's own"
+        case .noContext: "ready arrived but no context followed"
+        case .zeroContext: "context ID is 0"
+        }
+    }
+
+    var fix: String {
+        switch self {
+        case .ended(.signaled(SIGKILL)), .ended(.signaled(SIGBUS)):
+            "macOS killed it on launch. Check Console for a code signing crash: sign every nested framework "
+                + "with the same Team ID as the app (codesign --verify --deep --strict)."
+        case .ended:
+            "It crashed or exited on launch. Run the executable directly to see its output, and fix the crash before cmux sends hello."
+        case .channelClosed:
+            "Connect with the descriptor in CMUX_REMOTE_LAYER_FD (the SDK's RemoteLayerHelper does this), "
+                + "keep it open and write only protocol frames to it."
+        case .silent:
+            "Start RemoteLayerHelper on launch and keep the main run loop free; cmux waits 10 s for ready."
+        case .noReady, .contextBeforeReady:
+            "Send ready first, then context, as the SDK does."
+        case .version:
+            "Build the helper against a CmuxRemoteLayerKit that speaks protocol version \(remoteLayerProtocolVersion), or update cmux."
+        case .pid:
+            "Report getpid() in ready; do not answer from a child or another process."
+        case .noContext, .zeroContext:
+            "Publish the window's layer with a nonzero CAContext ID right after ready."
+        }
+    }
+}
 
 /// A single reader consumes the helper's replies in wire order. Keep only messages the probe can use.
 /// Overflow, a fatal error, EOF and cancellation all stop the reader, even during a deadline.
@@ -15,35 +70,52 @@ nonisolated final class RemoteLayerDoctorProbe: Sendable {
     let pid: pid_t
     private let channel: RemoteLayerChannel
     private let replies = AsyncStream.makeStream(of: Reply.self, bufferingPolicy: .bufferingOldest(8))
-    private let exits = AsyncStream.makeStream(of: RemoteLayerHelperExit.self, bufferingPolicy: .bufferingOldest(1))
+    /// What the reader and the exit watcher learned, shared with their callbacks.
+    private final class Seen: Sendable {
+        let exit = Mutex<RemoteLayerHelperExit?>(nil)
+        let waiters = Mutex<[AsyncStream<Void>.Continuation]>([])
+        let close = Mutex<RemoteLayerChannel.CloseReason?>(nil)
+        let anything = Mutex(false)
+
+        func wakeWaiters() {
+            for waiter in waiters.withLock({ list in defer { list = [] }; return list }) { waiter.finish() }
+        }
+    }
+
+    private let seen: Seen
     private let ending: RemoteLayerHelperEnding
 
     init(handle: RemoteLayerHelperHandle, launcher: any RemoteLayerHelperLaunching) {
         pid = handle.pid
         ending = RemoteLayerHelperEnding(pid: pid)
         let inbox = replies.continuation
+        let seen = Seen()
+        self.seen = seen
         channel = RemoteLayerChannel(fd: handle.fd, queue: DispatchQueue(label: "cmux.remote-layer.doctor"),
                                      onMessage: { message in
+            seen.anything.withLock { $0 = true }
             switch message {
             case .ready, .context, .ack, .picture, .resized, .fenceReleased:
                 if case .dropped = inbox.yield(Reply(message: message)) { inbox.finish() }
             case .error(let problem) where problem.fatal: inbox.finish()
             default: break
             }
-        }, onClose: { _ in inbox.finish() })
-        let exit = exits.continuation
+        }, onClose: { reason in
+            seen.close.withLock { if $0 == nil { $0 = reason } }
+            inbox.finish()
+        })
         launcher.watchExit(of: pid) { [ending] result in
+            seen.exit.withLock { $0 = result }
             ending.markEnded()
             inbox.finish()
-            exit.yield(result)
-            exit.finish()
+            seen.wakeWaiters()
         }
     }
 
     func close(terminate: @Sendable (RemoteLayerHelperEnding) -> Void) {
         channel.close()
         replies.continuation.finish()
-        exits.continuation.finish()
+        seen.wakeWaiters()
         terminate(ending)
     }
 
@@ -51,12 +123,29 @@ nonisolated final class RemoteLayerDoctorProbe: Sendable {
 
     func quit(timeout: Duration) async -> RemoteLayerHelperExit? {
         guard !hasExited, channel.send(.quit) else { return nil }
-        let timer = DemandTimer(owner: "cmux.remote-layer.doctor.quit")
+        return await waitForExit(timeout: timeout)
+    }
+
+    /// The exit, once the helper ends or `timeout` passes (nil: still running).
+    func waitForExit(timeout: Duration) async -> RemoteLayerHelperExit? {
+        if let exit = seen.exit.withLock({ $0 }) { return exit }
+        let wake = AsyncStream.makeStream(of: Void.self)
+        seen.waiters.withLock { $0.append(wake.continuation) }
+        // The exit may have landed between the first read and registering.
+        if let exit = seen.exit.withLock({ $0 }) { wake.continuation.finish(); return exit }
+        let timer = DemandTimer(owner: "cmux.remote-layer.doctor.exit")
         defer { timer.cancel() }
-        let exit = exits.continuation
-        timer.schedule(after: timeout) { exit.finish() }
-        for await result in exits.stream { return result }
-        return nil
+        timer.schedule(after: timeout) { wake.continuation.finish() }
+        for await _ in wake.stream {}
+        return seen.exit.withLock { $0 }
+    }
+
+    /// Names a handshake that got no answer: a crash, a closed channel, or a helper that stayed quiet.
+    private func unanswered(afterReady: Bool, grace: Duration) async -> RemoteLayerHandshakeFailure {
+        if let exit = await waitForExit(timeout: grace) { return .ended(exit) }
+        if let reason = seen.close.withLock({ $0 }), reason != .closedHere { return .channelClosed(reason) }
+        if afterReady { return .noContext }
+        return seen.anything.withLock { $0 } ? .noReady : .silent
     }
 
     private func receive(since start: UInt64, until deadline: UInt64,
@@ -79,7 +168,8 @@ nonisolated final class RemoteLayerDoctorProbe: Sendable {
         return nil
     }
 
-    func handshake(nanos: UInt64) async -> RemoteLayerMessage.Ready? {
+    func handshake(nanos: UInt64, grace: Duration = .milliseconds(250))
+        async -> Result<RemoteLayerMessage.Ready, RemoteLayerHandshakeFailure> {
         let deadline = DispatchTime.now().uptimeNanoseconds + nanos
         let hello = RemoteLayerMessage.Hello(
             geometry: .init(width: 480, height: 320, screenX: 0, screenY: 0, scale: 1),
@@ -93,11 +183,18 @@ nonisolated final class RemoteLayerDoctorProbe: Sendable {
             }
         }
         guard channel.send(.hello(hello)),
-              case .ready(let ready)? = await receive(since: 0, until: deadline, matching: handshakeMessage),
-              ready.version == remoteLayerProtocolVersion, ready.pid == pid,
-              case .context(let context)? = await receive(since: 0, until: deadline, matching: handshakeMessage),
-              context.id != 0 else { return nil }
-        return ready
+              let first = await receive(since: 0, until: deadline, matching: handshakeMessage) else {
+            return .failure(await unanswered(afterReady: false, grace: grace))
+        }
+        guard case .ready(let ready) = first else { return .failure(.contextBeforeReady) }
+        guard ready.version == remoteLayerProtocolVersion else { return .failure(.version(ready.version)) }
+        guard ready.pid == pid else { return .failure(.pid(ready.pid)) }
+        guard let second = await receive(since: 0, until: deadline, matching: handshakeMessage) else {
+            return .failure(await unanswered(afterReady: true, grace: grace))
+        }
+        guard case .context(let context) = second else { return .failure(.noContext) }
+        guard context.id != 0 else { return .failure(.zeroContext) }
+        return .success(ready)
     }
 
     func ping(_ seq: UInt64, after state: RemoteLayerMessage? = nil, nanos: UInt64) async -> Bool {

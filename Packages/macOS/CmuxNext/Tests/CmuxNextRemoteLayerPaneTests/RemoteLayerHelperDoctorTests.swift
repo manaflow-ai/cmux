@@ -43,6 +43,13 @@ struct RemoteLayerHelperDoctorTests {
             switch message {
             case .hello:
                 if fault == "silent" { return }
+                if fault == "launchCrash" || fault == "killed" {
+                    exit.withLock { $0 }?(.signaled(fault == "killed" ? SIGKILL : SIGSEGV))
+                    peer.close()
+                    return
+                }
+                if fault == "closed" { peer.close(); return }
+                if fault == "chatter" { peer.send(.ack(.init(seq: 7))); return }
                 if fault == "order" { peer.send(.context(.init(id: 9))) }
                 peer.send(.ready(.init(version: fault == "version" ? 999 : remoteLayerProtocolVersion,
                                        pid: fault == "pid" ? 0 : getpid(), name: "Stand-in",
@@ -98,6 +105,7 @@ struct RemoteLayerHelperDoctorTests {
         doctor.handshakeNanos = 300_000_000
         doctor.responseNanos = 300_000_000
         doctor.quitTimeout = .milliseconds(300)
+        doctor.exitGrace = .milliseconds(100)
         doctor.idleDuration = .milliseconds(5)
         let sample = doctor.sample
         doctor.sample = { pid in
@@ -119,7 +127,7 @@ struct RemoteLayerHelperDoctorTests {
         let report = await doctor(helper, panes: panes).run("stand in")
         #expect(report.path == path)
         #expect(report.passed, "\(report.checks)")
-        #expect(report.checks.map(\.name) == ["signature", "seal", "stated_access", "launch", "handshake", "ping", "drawing",
+        #expect(report.checks.map(\.name) == ["signature", "added", "seal", "stated_access", "launch", "handshake", "ping", "drawing",
                                              "resize_fences", "focus", "activation", "idle_cpu", "idle_memory", "quit"])
         #expect(report.checks.first { $0.name == "stated_access" }?.detail == "CMUXHelperAccess=none")
         #expect(report.json["ok"] as? Bool == true)
@@ -145,6 +153,82 @@ struct RemoteLayerHelperDoctorTests {
         expectFailure(report, "handshake")
         #expect(helper.received.withLock { $0.map(\.type) } == ["hello", "quit"])
         #expect(report.checks.last?.passed == true)
+    }
+
+    @Test(arguments: [
+        ("launchCrash", RemoteLayerHandshakeFailure.ended(.signaled(SIGSEGV))),
+        ("killed", .ended(.signaled(SIGKILL))),
+        ("closed", .channelClosed(.endOfStream)),
+        ("silent", .silent),
+        ("chatter", .noReady),
+        ("order", .contextBeforeReady),
+        ("version", .version(999)),
+        ("pid", .pid(0)),
+        ("missing", .noContext),
+        ("zero", .zeroContext),
+    ])
+    func handshakeFailuresSayWhatIsWrongAndHowToFixIt(_ fault: String, _ expected: RemoteLayerHandshakeFailure) async throws {
+        let helper = Helper(fault)
+        let report = await doctor(helper, panes: RemoteLayerPanes()).run(RemoteLayerHelperApprovalTests.signed)
+        expectFailure(report, "handshake")
+        let row = try #require(report.checks.first { $0.name == "handshake" })
+        #expect(row.detail == expected.detail)
+        #expect(row.hint == expected.fix)
+        if fault == "version" { #expect(row.detail.contains("version 999") && row.detail.contains("version \(remoteLayerProtocolVersion)")) }
+        if fault == "killed" { #expect(row.hint?.contains("Team ID") == true) }
+        if fault == "closed" { #expect(row.hint?.contains("CMUX_REMOTE_LAYER_FD") == true) }
+        if fault == "launchCrash" || fault == "killed" {
+            let quit = try #require(report.checks.first { $0.name == "quit" })
+            #expect(!quit.passed)
+            #expect(quit.detail.contains("ended before cmux sent quit"))
+            #expect(!helper.received.withLock { $0.contains(.quit) })
+        }
+    }
+
+    @Test func theAddedRowNamesATeamIDMismatchARebuildAndAMissingAdd() throws {
+        let signer = RemoteLayerHelperSigner(identifier: "dev.example.helper", teamID: "NEWTEAM123", cdhash: "aa", path: "/Applications/Helper.app")
+        var old = signer
+        old.teamID = "OLDTEAM456"
+        let mismatch = RemoteLayerHelperDoctor.addedRow(.changed(RemoteLayerAddedHelper(signer: old, name: "Helper")), signer: signer)
+        #expect(!mismatch.passed)
+        #expect(mismatch.detail == "Team ID mismatch: added as OLDTEAM456, now signed by NEWTEAM123")
+        #expect(mismatch.fix.contains("Sign with Team ID OLDTEAM456") && mismatch.fix.contains("cmux helper add /Applications/Helper.app"))
+
+        var local = signer
+        local.teamID = nil
+        var rebuilt = local
+        rebuilt.cdhash = "bb"
+        rebuilt.cdhashes = ["bb"]
+        let rebuild = RemoteLayerHelperDoctor.addedRow(.changed(RemoteLayerAddedHelper(signer: local, name: "Helper")), signer: rebuilt)
+        #expect(!rebuild.passed)
+        #expect(rebuild.detail.contains("rebuilt or replaced"))
+        #expect(rebuild.fix == "Run cmux helper add /Applications/Helper.app to trust this build.")
+
+        let missing = RemoteLayerHelperDoctor.addedRow(.notAdded, signer: signer)
+        #expect(!missing.passed)
+        #expect(missing.fix == "Run cmux helper add /Applications/Helper.app, then rerun doctor.")
+
+        let added = RemoteLayerHelperDoctor.addedRow(.added(RemoteLayerAddedHelper(signer: signer, name: "Helper")), signer: signer)
+        #expect(added.passed && added.detail == "added as Helper")
+        #expect(RemoteLayerHelperDoctor.signedAs(signer) == "signed as dev.example.helper, Team ID NEWTEAM123")
+        #expect(RemoteLayerHelperDoctor.signedAs(local) == "signed as dev.example.helper, ad hoc (no Team ID)")
+    }
+
+    @Test func launchFailuresSayHowToFixThem() {
+        let signer = RemoteLayerHelperSigner(identifier: "x", teamID: nil, cdhash: "aa", path: "/tmp/x")
+        #expect(RemoteLayerHelperDoctor.launchFix(RemoteLayerHelperLauncher.Failure.notAdded(signer), path: "/tmp/x")
+                == "Run cmux helper add /tmp/x, then rerun doctor.")
+        let notExecutable = RemoteLayerHelperLauncher.Failure.notExecutable("/tmp/x")
+        #expect(RemoteLayerHelperDoctor.launchFix(notExecutable, path: "/tmp/x").contains("chmod +x"))
+        let refused = RemoteLayerHelperLauncher.Failure.connect("/tmp/s", ECONNREFUSED)
+        #expect(RemoteLayerHelperDoctor.launchFix(refused, path: "/tmp/s").contains("listens"))
+    }
+
+    @Test func anUnaddedHelperFailsTheAddedRowWithTheAddCommand() async throws {
+        let report = await doctor(Helper(""), panes: RemoteLayerPanes()).run(RemoteLayerHelperApprovalTests.signed)
+        expectFailure(report, "added")
+        let row = try #require(report.checks.first { $0.name == "added" })
+        #expect(row.hint == "Run cmux helper add \(RemoteLayerHelperApprovalTests.signed), then rerun doctor.")
     }
 
     @Test(arguments: ["ping", "resize", "png", "size", "id", "noInbox", "timeout", "fence", "focus", "activation",

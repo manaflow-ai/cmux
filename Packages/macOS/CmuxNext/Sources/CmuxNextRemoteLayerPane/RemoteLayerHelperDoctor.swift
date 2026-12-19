@@ -30,7 +30,7 @@ nonisolated struct RemoteLayerHelperDoctorReport: Sendable {
 
     /// Keep a stable list of rows for scripts, including checks blocked by an earlier failure.
     mutating func blocked(by reason: String, from first: String, throughQuit: Bool = true) {
-        let order = ["seal", "stated_access", "launch", "handshake", "ping", "drawing", "resize_fences",
+        let order = ["added", "seal", "stated_access", "launch", "handshake", "ping", "drawing", "resize_fences",
                      "focus", "activation", "idle_cpu", "idle_memory", "quit"]
         for key in order.drop(while: { $0 != first }) where throughQuit || key != "quit" {
             let hint = reason == "process sampling" ? "Keep the helper running throughout the three-second idle sample." :
@@ -51,6 +51,8 @@ nonisolated struct RemoteLayerHelperDoctor: Sendable {
     var fenceNanos: UInt64 = 100_000_000
     var idleDuration: Duration = .seconds(3)
     var quitTimeout: Duration = .seconds(2)
+    /// How long a helper that went quiet gets to report an exit, so a crash reads as a crash and not a silence.
+    var exitGrace: Duration = .milliseconds(250)
 
     init(panes: RemoteLayerPanes) {
         approvals = panes.approvals
@@ -67,16 +69,18 @@ nonisolated struct RemoteLayerHelperDoctor: Sendable {
         guard path.hasPrefix("/"), !path.utf8.contains(0) else {
             report.record("signature", false, "unknown helper name or invalid path",
                           fix: "Use a name from cmux helper list or pass an absolute path.")
-            report.blocked(by: "signature", from: "seal")
+            report.blocked(by: "signature", from: "added")
             return report
         }
         switch RemoteLayerCode.file(path) {
         case .failure(let problem):
             report.record("signature", false, problem.description, fix: "Check the path and sign the app or executable with codesign.")
-            report.blocked(by: "signature", from: "seal")
+            report.blocked(by: "signature", from: "added")
             return report
         case .success(let code):
-            report.record("signature", true, "signed as \(code.signer.identifier)", fix: "")
+            report.record("signature", true, Self.signedAs(code.signer), fix: "")
+            let added = Self.addedRow(approvals.verdict(for: code), signer: code.signer)
+            report.record("added", added.passed, added.detail, fix: added.fix)
             let sealed = code.sealed && code.filesAreIntact()
             report.record("seal", sealed, sealed ? "hardened and intact" : "unsealed or modified code",
                           fix: "Sign with the hardened runtime and library validation, then verify nested code.")
@@ -95,26 +99,72 @@ nonisolated struct RemoteLayerHelperDoctor: Sendable {
             try Task.checkCancellation()
             handle = try await launcher.start(.launch(path: path, arguments: []))
         } catch {
-            report.record("launch", false, "\(error)",
-                          fix: "Check the executable and its signature. For a trusted helper, run cmux helper add <path> first.")
+            report.record("launch", false, "\(error)", fix: Self.launchFix(error, path: path))
             report.blocked(by: "launch", from: "handshake")
             return report
         }
         let probe = RemoteLayerDoctorProbe(handle: handle, launcher: launcher)
         defer { probe.close(terminate: terminate) }
         report.record("launch", true, "started pid \(handle.pid) with no cmux access", fix: "")
-        let ready = await probe.handshake(nanos: handshakeNanos)
-        report.record("handshake", ready != nil, ready == nil ? "missing, late or invalid ready or context" : "hello → ready → context",
-                      fix: "Use CMUX_REMOTE_LAYER_FD, report the protocol version and your PID, then publish a nonzero context within 10 s.")
-        if let ready {
+        switch await probe.handshake(nanos: handshakeNanos, grace: exitGrace) {
+        case .success(let ready):
+            report.record("handshake", true, "hello → ready → context", fix: "")
             await exercise(probe, ready: ready, report: &report)
-        } else {
+        case .failure(let failure):
+            report.record("handshake", false, failure.detail, fix: failure.fix)
             report.blocked(by: "handshake", from: "ping", throughQuit: false)
         }
+        let earlyExit = probe.hasExited ? await probe.waitForExit(timeout: .zero) : nil
         let exit = await probe.quit(timeout: quitTimeout)
-        report.record("quit", exit == .exited(0), exit?.description ?? "disconnected early or no exit within 2 s",
+        var quitDetail = "no exit within 2 s of quit"
+        if let exit {
+            quitDetail = exit.description
+        } else if let earlyExit {
+            quitDetail = "ended before cmux sent quit (\(earlyExit))"
+        }
+        report.record("quit", exit == .exited(0), quitDetail,
                       fix: "Handle quit by closing the channel and exiting with status 0 within 2 s.")
         return report
+    }
+
+    static func launchFix(_ error: any Error, path: String) -> String {
+        switch error as? RemoteLayerHelperLauncher.Failure {
+        case .notAdded?: "Run cmux helper add \(path), then rerun doctor."
+        case .notExecutable?: "Point at the .app bundle or an executable file with the execute bit set (chmod +x)."
+        case .connect?: "Start the helper so it listens on that socket, and check the path and its permissions."
+        case .socket?, .spawn?:
+            "macOS refused to start it. Check the executable's architecture and that its signature verifies "
+                + "(codesign --verify --strict)."
+        case .notSigned?: "Sign the helper with codesign, then rerun doctor."
+        case .notSealed?: "Sign with the hardened runtime (codesign --options runtime) and library validation."
+        default: "Check the executable and its signature, then rerun doctor."
+        }
+    }
+
+    static func signedAs(_ signer: RemoteLayerHelperSigner) -> String {
+        let team = signer.teamID.map { "Team ID \($0)" } ?? "ad hoc (no Team ID)"
+        return "signed as \(signer.identifier), \(team)"
+    }
+
+    /// Whether this code is the helper the person added: a re-signed or rebuilt helper is refused at launch.
+    static func addedRow(_ verdict: RemoteLayerHelperVerdict, signer: RemoteLayerHelperSigner)
+        -> (passed: Bool, detail: String, fix: String) {
+        switch verdict {
+        case .added(let entry):
+            return (true, "added as \(entry.name)", "")
+        case .notAdded:
+            return (false, "not added to cmux; cmux refuses to start it in a pane",
+                    "Run cmux helper add \(signer.path), then rerun doctor.")
+        case .changed(let entry):
+            if entry.teamID != signer.teamID {
+                let was = entry.teamID ?? "ad hoc"
+                let now = signer.teamID ?? "ad hoc"
+                return (false, "Team ID mismatch: added as \(was), now signed by \(now)",
+                        "Sign with Team ID \(was) again, or run cmux helper add \(signer.path) to trust the new signer.")
+            }
+            return (false, "rebuilt or replaced since it was added as \(entry.name); this build is not the one you added",
+                    "Run cmux helper add \(signer.path) to trust this build.")
+        }
     }
 
     private func exercise(_ probe: RemoteLayerDoctorProbe, ready: RemoteLayerMessage.Ready,
