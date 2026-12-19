@@ -124,8 +124,14 @@ public final class TranscriptDocument {
         BlockScanner.scan(item: items[itemIndex], itemIndex: Int32(itemIndex), from: resume.offset, fence: resume.fence,
                           foldLines: presenter.toolFoldLines, into: &scanned)
         if firstNew > start {
-            // A closing fence may have flagged the carried block; keep that change.
-            blocks[firstNew - 1] = scanned.removeFirst()
+            // A closing fence may flag the carried block, and a continuation line may extend it: keep the change,
+            // and lay it out again when it changed.
+            let carried = scanned.removeFirst()
+            if !Self.same(carried, blocks[firstNew - 1]) {
+                blocks[firstNew - 1] = carried
+                markStale(firstNew - 1)
+                heights.set(firstNew - 1, estimate(firstNew - 1))
+            }
         }
         blocks.append(contentsOf: scanned)
         // Only the new tail's flags change: the blocks before it were never the item's last.
