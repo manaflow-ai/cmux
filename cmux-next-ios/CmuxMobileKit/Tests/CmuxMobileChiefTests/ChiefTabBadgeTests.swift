@@ -65,8 +65,13 @@ import Testing
         session.store.setViewing(false)
         session.isVisible = false
         #expect(session.tabBadge == 0, "leaving the conversation does not bring them back")
-        let toldTheMac = daemon.ops.contains { $0["kind"] as? String == "read_cursor.set" && $0["seq"] as? Int == 2 }
-        #expect(toldTheMac == receipts, "with receipts off the read position stays on the phone")
+        // The read goes to the Mac on its own task; with receipts off it stays on the phone.
+        let toldTheMac = { daemon.ops.contains { $0["kind"] as? String == "read_cursor.set" && $0["seq"] as? Int == 2 } }
+        if receipts {
+            try await waitUntil("the Mac's read cursor moves") { toldTheMac() }
+        } else {
+            try await waitUntil("the phone keeps the read position") { preferences.readHere("conv_chief") == 2 }
+        }
         session.store.stop()
 
         // Relaunch: the read position comes back with the conversation, so nothing is unread again.
@@ -76,6 +81,7 @@ import Testing
         // Only what comes after counts.
         await chiefPosts("One more thing.", daemon, relaunched)
         try await waitUntil("a new reply after the relaunch counts") { relaunched.tabBadge == 1 }
+        if !receipts { #expect(!toldTheMac(), "with receipts off the read position stays on the phone") }
         relaunched.store.stop()
     }
 
