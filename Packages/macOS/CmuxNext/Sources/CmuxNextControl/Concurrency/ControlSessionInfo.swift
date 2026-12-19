@@ -65,23 +65,50 @@ public struct ControlSessionNaming: Sendable {
     /// Names a qualifier may never take: they already mean something in a ref.
     let reserved: Set<String> = ["window", "workspace", "pane", "surface", "tab", "home", "local", "handle", "terminal"]
 
+    /// A host's first non-empty dot label (`box.example.internal` is `box`), read only up to its end: the control
+    /// snapshot publish asks for every session (cmuxterm-hq hang-watch 7b82781818). A name of only dots stays whole.
+    public static func firstLabel(_ name: String) -> String {
+        let label = name.drop { $0 == "." }.prefix { $0 != "." }
+        return label.isEmpty ? name : String(label)
+    }
+
+    /// The longest qualifier a name yields.
+    static let maxTokenLength = 48
+
+    /// Reads only as much of `name` as the token keeps (at most ``maxTokenLength`` kept characters): it runs
+    /// for every session in every control snapshot publish, and a session or machine name is whatever a
+    /// daemon or a machine title reports (cmuxterm-hq hang-watch 7b82781818: 5-7 s on the main thread in
+    /// the old whole-name `lowercased()` and per-scalar `String` appends). ASCII is lowered in place; any
+    /// other scalar takes its own lowercase mapping, so the token is the one the whole-name lowering gave.
     func token(_ name: String?) -> String? {
         guard let name else { return nil }
-        var out = ""
+        var out: [UInt8] = []
+        out.reserveCapacity(Self.maxTokenLength + 4)
         var pendingDash = false
-        for scalar in name.lowercased().unicodeScalars {
-            let keep = (scalar >= "a" && scalar <= "z") || (scalar >= "0" && scalar <= "9") || scalar == "." || scalar == "_" || scalar == "-"
+        func take(_ byte: UInt8) {
+            let lower = (65...90).contains(byte) ? byte + 32 : byte
+            let keep = (97...122).contains(lower) || (48...57).contains(lower) || lower == 46 || lower == 95 || lower == 45
             if keep {
-                if pendingDash, !out.isEmpty { out.append("-") }
+                if pendingDash, !out.isEmpty { out.append(45) }
                 pendingDash = false
-                out.unicodeScalars.append(scalar)
+                out.append(lower)
             } else {
                 pendingDash = true
             }
         }
-        out = String(out.prefix(48))
-        while out.hasSuffix("-") || out.hasSuffix(".") { out.removeLast() }
-        return out.isEmpty || Int(out, radix: 10) != nil ? nil : out
+        for scalar in name.unicodeScalars {
+            if scalar.isASCII {
+                take(UInt8(truncatingIfNeeded: scalar.value))
+            } else {
+                // Rare: a non-ASCII scalar is a separator unless it lowers to ASCII (`İ` to `i` and a combining dot, `K` to `k`).
+                for byte in scalar.properties.lowercaseMapping.utf8 { take(byte >= 0x80 ? 0 : byte) }
+            }
+            if out.count >= Self.maxTokenLength { break }
+        }
+        if out.count > Self.maxTokenLength { out.removeLast(out.count - Self.maxTokenLength) }
+        while let last = out.last, last == 45 || last == 46 { out.removeLast() }
+        let token = String(decoding: out, as: UTF8.self)
+        return token.isEmpty || Int(token, radix: 10) != nil ? nil : token
     }
 
     /// The first 8 hex digits of a session id (`machine:` ids hash to hex).
