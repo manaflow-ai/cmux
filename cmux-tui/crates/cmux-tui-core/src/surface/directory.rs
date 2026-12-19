@@ -317,6 +317,7 @@ impl Surface {
         self.as_pty().is_some_and(|pty| match &*pty.published_directory.lock().unwrap() {
             PublishedDirectory::Unreported => false,
             PublishedDirectory::Cleared => directory.is_none(),
+            PublishedDirectory::Reported(None) if self.directory_was_reported() => false,
             PublishedDirectory::Reported(value) => value == directory,
         })
     }
@@ -324,11 +325,7 @@ impl Surface {
     pub(crate) fn commit_published_directory(&self, directory: Option<String>) {
         if let Some(pty) = self.as_pty() {
             let mut published = pty.published_directory.lock().unwrap();
-            let cleared = directory.is_none()
-                && matches!(
-                    *published,
-                    PublishedDirectory::Reported(Some(_)) | PublishedDirectory::Cleared
-                );
+            let cleared = directory.is_none() && self.directory_was_reported();
             *published = if cleared {
                 PublishedDirectory::Cleared
             } else {
@@ -395,6 +392,11 @@ impl PtyTerminalRuntime {
             metadata.remote_directory
         };
         if remote {
+            // Even a first report from a foreign shell clears the launch
+            // folder. Its raw path never becomes a local cwd candidate.
+            if !self.directory_reported.swap(true, Ordering::AcqRel) {
+                self.directory_pending.store(true, Ordering::Release);
+            }
             self.record_directory(None);
             return;
         }

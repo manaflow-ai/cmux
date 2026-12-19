@@ -676,7 +676,15 @@ pub(crate) struct TerminalMetadata {
     shell_marks_seen: bool,
 }
 
+/// VT replay loses the separate iTerm host. Carry only its foreign
+/// status, after the replay's directory and before any partial sequence.
+pub(crate) const REMOTE_DIRECTORY: &[u8] = b"\x1b]1337;RemoteHost=remote.invalid\x07";
+
 impl TerminalMetadata {
+    pub(crate) fn restore_directory_host(&mut self, replay: &[u8]) {
+        self.remote_directory = memchr::memmem::find(replay, REMOTE_DIRECTORY).is_some();
+    }
+
     /// Observe raw child output. The fast path avoids the state machine for
     /// ordinary output, which is the common case for non-OSC terminals.
     pub(crate) fn observe_output(&mut self, bytes: &[u8]) {
