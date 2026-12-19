@@ -1,4 +1,4 @@
-import AppKit
+package import AppKit
 
 /// A shortcut a key-down resolves to, before the tier check.
 package nonisolated struct KeyBindingCandidate: Equatable, Sendable {
