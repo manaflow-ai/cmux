@@ -126,6 +126,8 @@ public final class MacScreenSession {
     /// This session's connect start, first frame and recent round trips (`mac_screen.state`;
     /// not observed: nothing on screen follows them).
     @ObservationIgnored var timings = MacScreenConnectTimings()
+    /// When the person asked for the session the next `connect()` starts (the hub viewer's request).
+    @ObservationIgnored var requestedAt: ContinuousClock.Instant?
     /// The current transport's frame counter (the pane's decoder sets it), for its frame timings.
     @ObservationIgnored var frameCounter: MacScreenFrameCounter?
     /// Whether this session offers clipboard text sync (cap `clipboard.text`): the setting and the
@@ -184,7 +186,8 @@ public final class MacScreenSession {
         frameSize = .zero
         streamSize = .zero
         stats = LiveStats()
-        timings.connectStarted(at: Date(), .now)
+        timings.connectStarted(at: Date(), .now, requested: requestedAt)
+        requestedAt = nil
         frameCounter = nil
         let process = MacScreenRdProcess()
         do { try process.start(.connect) } catch {
@@ -583,7 +586,15 @@ public final class MacScreenSession {
     func framesCounted(_ counter: MacScreenFrameCounter) {
         guard counter === frameCounter else { return }
         let frames = counter.timings
-        if let first = frames.firstPresentedAt { timings.firstFrame(at: first) }
+        if let first = frames.firstPresentedAt, timings.firstFrameMs == nil {
+            timings.firstFrame(at: first)
+            if let ms = timings.firstFrameMs {
+                let stages = timings.stageMs.sorted { $0.key < $1.key }
+                    .map { "\($0.key.timingKey)=\(Int($0.value))" }.joined(separator: " ")
+                let click = timings.clickToFirstFrameMs.map { "\(Int($0)) ms" } ?? "-"
+                logger.info("cmux rd: first frame \(Int(ms), privacy: .public) ms after the ticket, \(click, privacy: .public) after Connect (\(stages, privacy: .public))")
+            }
+        }
         let dropped = Double(frames.dropped)
         if stats.framesDropped != dropped { stats.framesDropped = dropped }
     }
