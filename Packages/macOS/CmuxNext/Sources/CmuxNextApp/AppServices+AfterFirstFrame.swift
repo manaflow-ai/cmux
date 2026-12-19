@@ -54,15 +54,10 @@ extension AppServices {
         let memoryReporter = MemoryPressureReporter(reporter: crashReporting.reporter)
         memoryPressureReporter = memoryReporter
         // Each level once: a reading that repeats it starts no sample and sends no event (MemoryPressureEvents).
-        memoryPressureReportingObservation = memoryReporter.follow(memoryPressure)
+        memoryPressureReportingObservation = memoryReporter.follow(memoryPressure, onLevel: { [weak recovery = crashRecovery] _ in recovery?.contextRecorder?.actionRan() }) // a level change rewrites the marker's level, footprint and peak
         memoryPressure.refresh() // the level the app runs under now (the kernel sends no event for it)
-        if crashRecovery.recovery.likelyOOM, let previous = crashRecovery.recovery.previous {
-            Task.detached(priority: .utility) {
-                let current = MemoryPressureSnapshot.current()
-                let priorFootprint = previous.context?.footprintMegabytes ?? current.footprintMegabytes
-                memoryReporter.notePreviousOOM(MemoryPressureSnapshot(
-                    footprintMegabytes: priorFootprint, topOwners: current.topOwners, uptimeNanos: current.uptimeNanos))
-            }
+        if let run = crashRecovery.marker?.previousRun { // a jetsam kill, or an unexplained end under pressure or a high peak
+            memoryReporter.reportPreviousRun(PreviousRunEnd(pid: run.pid, launched: run.launched, signal: run.signal, exception: run.exception != nil, quitting: run.quitting, context: run.context))
         }
         // The run's crash breadcrumbs: counts and kinds only, never a title, URL, path or terminal text. The
         // run marker reads the footprint when it writes them (AppRunMarker.encoding).
@@ -74,7 +69,7 @@ extension AppServices {
                                 tabKinds: workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).map(\.kind.rawValue),
                                 focusedPane: windows.active?.focusedPane?.selectedTab?.kind.rawValue, browserEngine: cache.cef.startReport.state,
                                 browserFailures: cache.cef.crashLog.total, footprintMegabytes: 0,
-                                actions: CrashContext.actions(runs, now: Date(), nowUptimeNanos: ActionBudgetMonitor.now()))
+                                actions: CrashContext.actions(runs, now: Date(), nowUptimeNanos: ActionBudgetMonitor.now()), memoryPressure: memoryPressure.level?.rawValue, reporting: crashReporting.reporter.isStarted)
         }
         // Needs you's marked tabs (tab-attention-v1) for every agent page and the palette.
         attentionTabsWatch = AttentionTabsWatch(tabs: attentionTabs, machines: { [weak self] in
