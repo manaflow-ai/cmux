@@ -1,0 +1,45 @@
+/* Smooth collapse for inactive conditional sub-rows (`PHASE1_CONDITIONAL`) when their parent setting is off. */
+:root[data-settings-look="refined"] .settings .group .rows > .row[data-folded] {
+  box-sizing: border-box;
+  height: 0;
+  min-height: 0;
+  max-height: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+  background-image: none;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    max-height var(--cmux-motion-standard) var(--cmux-ease-out),
+    opacity var(--cmux-motion-micro) var(--cmux-ease-out),
+    padding var(--cmux-motion-standard) var(--cmux-ease-out);
+}
+
+/* Remove bottom divider when every remaining sibling row in the card is folded. */
+:root[data-settings-look="refined"]
+  .settings
+  .group
+  .rows
+  > .row:not([data-folded]):has(~ .row[data-folded]):not(:has(~ .row:not([data-folded]))) {
+  box-shadow: none;
+}
+
+/* Collapse sections whose rows are all currently folded (e.g. Browser sub-sections when browser is off). */
+:root[data-settings-look="refined"]
+  .settings
+  section.group:has(> div > .rows > .row[data-folded]):not(:has(> div > .rows > :not(.row[data-folded]))) {
+  display: none;
+}
+
+:root[data-settings-look="refined"] .settings .row-folded-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  margin-top: var(--ds-space-1);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+}
