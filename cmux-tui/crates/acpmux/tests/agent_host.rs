@@ -1249,3 +1249,65 @@ async fn a_streamed_turn_leaves_no_entry_unacked_once_the_link_is_idle() {
     wait_dead(lock).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn a_text_interrupt_compares_the_hosts_latest_entry_even_when_the_reader_is_behind() {
+    let dir = scratch("interrupt-text");
+    let record = link::spawn(&launcher(), &spec(&dir, "s-interrupt")).await.expect("spawn host");
+    let lock = live_lock(&dir, &record);
+    let (first, adopted) = connected(&record, 0).await;
+    assert_eq!(adopted.last_h, 0);
+    let mut logged = 0;
+    request(&first, 1, "initialize", json!({"protocolVersion": 1})).await;
+    read_until(&first, &mut logged, |e| is_response(e, 1)).await;
+    request(&first, 2, "session/new", json!({"cwd": dir, "mcpServers": []})).await;
+    let new = read_until(&first, &mut logged, |e| is_response(e, 2)).await;
+    let Entry::In { msg } = &new.last().unwrap().1 else { unreachable!() };
+    let sid = msg["result"]["sessionId"].as_str().unwrap().to_owned();
+
+    let gate = dir.join("gate");
+    make_fifo(&gate);
+    let prompt = json!({"sessionId":sid, "prompt":[{"type":"text","text":format!("tool-then-cancel: {}",gate.display())}]});
+    request(&first, 3, "session/prompt", prompt).await;
+    read_until(
+        &first,
+        &mut logged,
+        |e| matches!(e,Entry::Tap{msg,..} if msg["method"]=="session/prompt"),
+    )
+    .await;
+    let budget = Duration::from_secs(4);
+    // The host numbered the tool. Its update is still buffered in
+    // Link.entries and no daemon-side tool tracker has seen it.
+    tokio::time::timeout(budget, async {
+        while first.replay_end_within(budget).await.unwrap() <= logged {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!first.interrupt_text(sid.clone(), logged, budget).await.unwrap());
+    read_until(
+        &first,
+        &mut logged,
+        |e| matches!(e,Entry::In{msg} if msg["params"]["update"]["toolCallId"]=="tc-1"),
+    )
+    .await;
+    tokio::fs::write(&gate, b"done").await.unwrap();
+    read_until(&first, &mut logged, |e| chunk_text(e).as_deref() == Some("running")).await;
+    assert!(first.interrupt_text(sid.clone(), logged, budget).await.unwrap());
+    // Do not read the echo back before retrying the same observation.
+    assert!(!first.interrupt_text(sid, logged, budget).await.unwrap());
+    let end = read_until(&first, &mut logged, |e| is_response(e, 3)).await;
+    assert_eq!(
+        end.iter()
+            .filter(|(_, e)| matches!(e, Entry::Tap{msg,..} if msg["method"]=="session/cancel"))
+            .count(),
+        1
+    );
+    let Entry::In { msg } = &end.last().unwrap().1 else { unreachable!() };
+    assert_eq!(msg["result"]["stopReason"], "cancelled");
+    first.terminate(Duration::from_millis(500)).await.unwrap();
+    read_until(&first, &mut logged, |e| matches!(e, Entry::Exit { .. })).await;
+    wait_dead(lock).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}

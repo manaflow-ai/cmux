@@ -12,6 +12,41 @@ impl ChildAgent {
         }
     }
 
+    /// Snapshot this before draining inbound. The hosted reader only
+    /// advances it after both the tap and the inbound handoff.
+    pub(crate) fn logged_for_interrupt(&self) -> Option<u64> {
+        self.hosted.as_ref().map(|h| *h.logged.borrow())
+    }
+
+    pub(crate) fn can_interrupt(&self) -> bool {
+        self.retired.try_lock().is_ok_and(|retired| !*retired)
+            && !self.is_stopped()
+            && !self.replay_pending()
+            && (self.recovery_replay_complete() || self.recovery_replay_retryable())
+    }
+
+    /// The caller holds the host link lease until the host replies.
+    pub(crate) async fn interrupt_text(
+        &self,
+        sid: String,
+        logged: Option<u64>,
+        budget: std::time::Duration,
+    ) -> Result<bool> {
+        if let (Some(h), Some(through)) = (&self.hosted, logged) {
+            return h.link().interrupt_text(sid, through, budget).await;
+        }
+        if self.hosted.is_some() || logged.is_some() {
+            return Ok(false);
+        }
+        tokio::time::timeout(
+            budget,
+            self.notify(crate::rpc::method::SESSION_CANCEL, serde_json::json!({"sessionId":sid})),
+        )
+        .await
+        .map_err(|_| anyhow!("text interrupt write timed out"))??;
+        Ok(true)
+    }
+
     pub async fn is_alive(&self) -> bool {
         if let Some(h) = &self.hosted {
             return !h.exit_seen.load(Ordering::SeqCst)

@@ -300,6 +300,7 @@ pub enum Connect {
 /// Translator state reported by [`Link::query`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QueryReply {
+    pub interrupted: Option<bool>,
     pub claude_session_id: Option<String>,
     pub modes: Option<Value>,
     pub config_options: Option<Value>,
@@ -821,13 +822,18 @@ async fn connect_inner_max(record: HostRecord, resume_after: u64, max: u16) -> R
                     Ok(Some(HostFrame::TerminateAck)) => {}
                     Ok(Some(HostFrame::QueryReply {
                         id,
+                        interrupted,
                         claude_session_id,
                         modes,
                         config_options,
                     })) => {
                         if let Some(reply) = queries.lock_or_recover().remove(&id) {
-                            let _ =
-                                reply.send(QueryReply { claude_session_id, modes, config_options });
+                            let _ = reply.send(QueryReply {
+                                interrupted,
+                                claude_session_id,
+                                modes,
+                                config_options,
+                            });
                         }
                     }
                     Ok(Some(_)) | Ok(None) | Err(_) => break,
@@ -934,10 +940,43 @@ impl Link {
 
     /// [`Link::query`] with the deadline given by the caller.
     pub async fn query_within(&self, budget: std::time::Duration) -> Result<QueryReply> {
+        self.conditional_query(None, budget).await
+    }
+
+    /// A negative or missing acknowledgement is never permission to
+    /// retry with an unconditional cancel.
+    pub async fn interrupt_text(
+        &self,
+        session_id: String,
+        through: u64,
+        budget: std::time::Duration,
+    ) -> Result<bool> {
+        let check = TextInterrupt { session_id, through };
+        Ok(self.conditional_query(Some(check), budget).await?.interrupted == Some(true))
+    }
+
+    async fn conditional_query(
+        &self,
+        interrupt_text: Option<TextInterrupt>,
+        budget: std::time::Duration,
+    ) -> Result<QueryReply> {
         let id = self.next_query.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.queries.lock_or_recover().insert(id, tx);
-        self.send(ControllerFrame::Query { id }).await?;
+        let check = interrupt_text.is_some();
+        let frame = ControllerFrame::Query { id, interrupt_text };
+        // Never leave a conditional cancel waiting to enter a congested writer.
+        let send = if check {
+            self.tx
+                .try_send((frame, None, None))
+                .map_err(|_| anyhow!("agent host writer unavailable"))
+        } else {
+            self.send(frame).await
+        };
+        if let Err(e) = send {
+            self.queries.lock_or_recover().remove(&id);
+            return Err(e);
+        }
         match within("query", budget, rx).await {
             Ok(reply) => reply.map_err(|_| anyhow!("agent host closed before it answered")),
             Err(timeout) => {
@@ -959,7 +998,7 @@ impl Link {
             self.queries.lock_or_recover().remove(&id);
             return Err(anyhow!("agent host connection closed"));
         }
-        if let Err(e) = self.send(ControllerFrame::Query { id }).await {
+        if let Err(e) = self.send(ControllerFrame::Query { id, interrupt_text: None }).await {
             self.queries.lock_or_recover().remove(&id);
             return Err(e);
         }

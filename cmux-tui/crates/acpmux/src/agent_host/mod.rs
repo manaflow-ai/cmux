@@ -131,7 +131,14 @@ pub enum ControllerFrame {
     /// every prior frame and keeps the harness running.
     Detach,
     /// Ask for the translator's state (Claude stream-json harnesses).
-    Query { id: u64 },
+    Query {
+        id: u64,
+        /// Compare the host cursor and interrupt generation in the same
+        /// turn of its event loop. Older hosts ignore this optional field
+        /// and answer an ordinary query, leaving the harness alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interrupt_text: Option<TextInterrupt>,
+    },
     /// The agent holder (`custody.rs`): on a connection of its own, instead of `Hello`. The
     /// host answers with its spawn spec and dups of the harness's stdio, its output ring and
     /// pidfd over `SCM_RIGHTS`, then closes the connection.
@@ -154,6 +161,12 @@ impl std::fmt::Debug for LaunchCredential {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list().entries(self.0.iter().map(|(k, _)| k)).finish()
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextInterrupt {
+    pub session_id: String,
+    pub through: u64,
 }
 
 /// Host to controller.
@@ -202,6 +215,8 @@ pub enum HostFrame {
     /// Answer to `query`; all fields are null for a native ACP harness.
     QueryReply {
         id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        interrupted: Option<bool>,
         claude_session_id: Option<String>,
         modes: Option<Value>,
         config_options: Option<Value>,

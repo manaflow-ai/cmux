@@ -1182,6 +1182,14 @@ async fn prepare_request<'m>(
         if m != method::SESSION_CANCEL || !matches!(conn.origin, Origin::Local | Origin::LocalApp) {
             return Err(RpcError::invalid_params("ifTextAtRevision requires local session/cancel"));
         }
+        // The VM boundary can rewrite aliases even for a local device.
+        // A revision belongs to the caller's original, exact session id.
+        let key = session_key(&params)?;
+        if hub.resolve(key)?.id != key {
+            return Err(RpcError::invalid_params(
+                "conditional text interrupt requires an exact id",
+            ));
+        }
     } else if conn.origin == Origin::Local {
         route_bare_key(hub, m, &mut params)?;
     }

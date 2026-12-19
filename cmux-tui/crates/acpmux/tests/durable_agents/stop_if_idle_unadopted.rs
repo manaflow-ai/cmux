@@ -128,8 +128,11 @@ async fn a_text_interrupt_on_a_replacement_daemon_yields_only_text() {
         for other in [name, prefix] {
             let mut aliased = interrupt(json!(0));
             aliased["sessionId"] = json!(other);
-            let refusal = client.reply("session/cancel", aliased).await;
+            let refusal = client.reply("session/cancel", aliased.clone()).await;
             assert_eq!(refusal["error"]["code"], -32602, "{other}: {refusal}");
+            aliased["_meta"]["acpmux"]["via"] = json!("device");
+            let refusal = client.reply("session/cancel", aliased).await;
+            assert_eq!(refusal["error"]["code"], -32602, "{other} via device: {refusal}");
         }
         let wrong = client.reply("_acpmux/kill", interrupt(json!(0))).await;
         assert_eq!(wrong["error"]["code"], -32602, "{wrong}");

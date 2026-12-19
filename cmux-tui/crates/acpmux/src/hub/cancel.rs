@@ -694,12 +694,8 @@ impl Hub {
         // A generation can outlive a broken host connection. Pin the
         // link while checking both the journal prefix and the reader.
         let _link = child.try_hold_host_link().map_err(|_| changed_text())?;
-        let ready = || {
-            !child.is_stopped()
-                && !child.is_retired()
-                && !child.replay_pending()
-                && (child.recovery_replay_complete() || child.recovery_replay_retryable())
-        };
+        let logged = child.logged_for_interrupt();
+        let ready = || child.can_interrupt();
         if !ready()
             || !matches!(
                 tokio::time::timeout(std::time::Duration::from_millis(500), async {
@@ -723,8 +719,7 @@ impl Hub {
         {
             return Err(changed_text());
         }
-        {
-            use super::stop_cause::{StopCause, noted};
+        let target = {
             use std::sync::atomic::Ordering::SeqCst;
             // The tap sees a command before it acquires append_lock. A
             // command behind the inbound barrier might not be in TurnInfo
@@ -736,7 +731,7 @@ impl Hub {
             let tools = session.open_tools.try_lock().map_err(|_| changed_text())?;
             let subagents = session.subagents.try_lock().map_err(|_| changed_text())?;
             let unwritten = session.unwritten_prompt.try_lock().map_err(|_| changed_text())?;
-            let mut cause = session.stop_cause.try_lock().map_err(|_| changed_text())?;
+            let live = session.unclosed_tools.try_lock().map_err(|_| changed_text())?;
             if slot.as_ref().is_none_or(|c| !Arc::ptr_eq(c, &child))
                 || !turn.accepted
                 || turn.turn_seq == 0
@@ -751,6 +746,9 @@ impl Hub {
                 || !session.queue.try_lock().is_ok_and(|q| q.is_empty())
                 || !session.work_below_since.try_lock().is_ok_and(|since| *since == 0)
                 || !tools.is_empty()
+                // Also covers tools tapped between folding the adoption
+                // checkpoint and installing the recovered TurnInfo.
+                || !live.is_empty()
                 || subagents.running_count() != 0
                 || turn.doing.tool_in_flight()
                 || session.agent_requests.load(SeqCst) > 0
@@ -762,18 +760,29 @@ impl Hub {
             {
                 return Err(changed_text());
             }
-            *cause = Some(noted(cause.take(), &turn.turn_id, StopCause::Requested));
-            session.cancels.fetch_add(1, SeqCst);
+            turn.turn_id.clone()
+        };
+        // Unlike Stop, yielding must never advance the session's cancel
+        // epoch. A newer concurrent steer still belongs to its sender.
+        if !child
+            .interrupt_text(sid, logged, std::time::Duration::from_millis(500))
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?
+        {
+            return Err(changed_text());
         }
-        // A stalled writer must not hold a prompt or a host handoff
-        // forever. As with any lost reply the client must reread.
-        tokio::time::timeout(
-            std::time::Duration::from_millis(500),
-            child.notify(method::SESSION_CANCEL, json!({"sessionId":sid})),
-        )
-        .await
-        .map_err(|_| RpcError::internal("text interrupt write timed out"))?
-        .map_err(|e| RpcError::internal(e.to_string()))
+        // Attribute only the accepted turn. A fast reply can already
+        // have ended it, or the person may have sent an explicit Stop.
+        if let Ok(mut cause) = session.stop_cause.try_lock()
+            && session
+                .turn
+                .try_lock()
+                .is_ok_and(|live| live.as_ref().is_some_and(|t| t.turn_id == target))
+            && cause.as_ref().is_none_or(|(id, _)| *id != target)
+        {
+            *cause = Some((target, super::stop_cause::StopCause::Requested));
+        }
+        Ok(())
     }
 
     async fn cancel_matching(

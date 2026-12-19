@@ -355,6 +355,7 @@ fn the_condition_reads_from_the_request() {
 async fn a_text_interrupt_is_revision_guarded_and_never_closes_the_session() {
     let (hub, s) = chat().await;
     let before = Hub::revision(&s);
+    let epoch = s.cancels.load(std::sync::atomic::Ordering::SeqCst);
     let run = prompt(&hub, &s, "ticking:30:250");
     tokio::time::timeout(WAIT, async {
         while s.turn().is_none() || Hub::revision(&s) <= before + 1 {
@@ -373,6 +374,11 @@ async fn a_text_interrupt_is_revision_guarded_and_never_closes_the_session() {
     let answer = tokio::time::timeout(WAIT, run).await.unwrap().unwrap().unwrap();
     assert_eq!(answer["stopReason"], "cancelled", "{answer}");
     assert!(!closed(&s));
+    assert_eq!(
+        s.cancels.load(std::sync::atomic::Ordering::SeqCst),
+        epoch,
+        "a yield must not withdraw a pending steer"
+    );
     assert!(hub.interrupt_text(&s, Hub::revision(&s)).await.is_err());
     let follow = prompt(&hub, &s, "hello").await.unwrap().unwrap();
     assert_eq!(follow["stopReason"], "end_turn");
@@ -435,14 +441,18 @@ async fn text_takeover_refuses_incomplete_replay_and_a_tool_waiting_for_publicat
     })
     .await
     .unwrap();
-    let child = s.child.lock().await.clone().unwrap();
     let count = s.cancels.load(SeqCst);
     let adopting = s.spawn_lock.lock().await;
     let held = hub.interrupt_text(&s, Hub::revision(&s)).await;
     drop(adopting);
-    crate::agent::TEST_REPLAYING.store(child.generation, SeqCst);
+    // An update tapped after the recovery fold and before the turn
+    // was installed is absent from both of the restored tool sets.
+    s.unclosed_tools.lock().unwrap().insert("after-fold".to_owned());
+    assert!(s.open_tools.lock().unwrap().is_empty());
+    assert!(!s.turn().unwrap().doing.tool_in_flight());
     let replay = hub.interrupt_text(&s, Hub::revision(&s)).await;
-    crate::agent::TEST_REPLAYING.store(0, SeqCst);
+    assert!(replay.is_err(), "interrupted the post-fold command");
+    s.unclosed_tools.lock().unwrap().remove("after-fold");
     // At the same point as the agent reader in tap, before append and
     // before the inbound loop has updated TurnInfo.
     hub.note_tool_update(&s,&json!({"sessionUpdate":"tool_call","toolCallId":"prelog","kind":"execute","status":"in_progress"}));
@@ -460,7 +470,10 @@ async fn text_takeover_refuses_incomplete_replay_and_a_tool_waiting_for_publicat
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_command_with_a_published_exit_can_yield_during_the_following_text() {
     let (hub, s) = chat().await;
-    let run = prompt(&hub, &s, "tool-done-hang");
+    let scratch = tempfile::tempdir().unwrap();
+    let gate = scratch.path().join("after-tool");
+    assert!(std::process::Command::new("mkfifo").arg(&gate).status().unwrap().success());
+    let run = prompt(&hub, &s, &format!("tool-then-cancel: {}", gate.display()));
     let open = || s.turn().is_some_and(|t| t.doing.tool_in_flight());
     tokio::time::timeout(WAIT, async {
         while !open() {
@@ -468,7 +481,8 @@ async fn a_command_with_a_published_exit_can_yield_during_the_following_text() {
         }
         let busy = Hub::revision(&s);
         assert!(hub.interrupt_text(&s, busy).await.is_err());
-        while open() {
+        tokio::fs::write(&gate, b"finish").await.unwrap();
+        while open() || Hub::revision(&s) < busy + 2 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert!(Hub::revision(&s) > busy);
@@ -479,6 +493,7 @@ async fn a_command_with_a_published_exit_can_yield_during_the_following_text() {
     })
     .await
     .unwrap();
+    let answer = tokio::time::timeout(WAIT, run).await.unwrap().unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "cancelled", "{answer}");
     hub.kill(&s, true).await.unwrap();
-    let _ = tokio::time::timeout(WAIT, run).await.unwrap();
 }

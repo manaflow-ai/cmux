@@ -1744,7 +1744,29 @@ impl State {
                 }
             }
             ControllerFrame::Query { .. } if claim_query_stall(&self.spec.env) => {}
-            ControllerFrame::Query { id } => {
+            ControllerFrame::Query { id, interrupt_text: Some(check) } => {
+                // No entry, including an earlier cancel, may have been
+                // numbered since the controller read this exact prefix.
+                // on_line numbers the outbound tap before yielding.
+                let accepted = check.through == self.next_h;
+                if accepted {
+                    let cancel = Message::notification(
+                        crate::rpc::method::SESSION_CANCEL,
+                        serde_json::json!({"sessionId": check.session_id}),
+                    );
+                    self.on_line(cancel.to_value()).await;
+                }
+                if let Some(c) = self.controller.as_ref() {
+                    let _ = c.tx.send(HostFrame::QueryReply {
+                        id,
+                        interrupted: Some(accepted),
+                        claude_session_id: None,
+                        modes: None,
+                        config_options: None,
+                    });
+                }
+            }
+            ControllerFrame::Query { id, interrupt_text: None } => {
                 let (claude_session_id, modes, config_options) = match self.translator.clone() {
                     Some(tr) => (
                         tr.session_id.lock().await.clone(),
@@ -1756,6 +1778,7 @@ impl State {
                 if let Some(c) = self.controller.as_ref() {
                     let _ = c.tx.send(HostFrame::QueryReply {
                         id,
+                        interrupted: None,
                         claude_session_id,
                         modes,
                         config_options,
