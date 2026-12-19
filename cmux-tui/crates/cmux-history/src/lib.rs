@@ -45,6 +45,7 @@ mod search_index;
 mod search_syntax;
 mod visit_stores;
 mod visits;
+mod wal;
 
 pub use entry::{ClosedKind, HistoryEntry, HistoryKind};
 pub use error::HistoryError;
