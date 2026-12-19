@@ -1,0 +1,6 @@
+{"kind":"publish","branch":"main","published":"archive","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":1200000,"why":"no archive yet"}
+{"kind":"sample","arm":"clone","run":1,"branch":"main","ready_ms":1200.0,"source_bytes":1300000,"github_bytes":0,"archive_age_s":null,"source":"git","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","clean":true}
+{"kind":"sample","arm":"clone","run":2,"branch":"main","ready_ms":1100.0,"source_bytes":1300000,"github_bytes":0,"archive_age_s":null,"source":"git","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","clean":true}
+{"kind":"sample","arm":"archive","run":1,"branch":"main","ready_ms":240.0,"source_bytes":1200000,"github_bytes":0,"archive_age_s":42,"source":"archive","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","clean":true,"download_ms":100,"unpack_ms":80,"checkout_ms":40}
+{"kind":"sample","arm":"archive","run":2,"branch":"main","ready_ms":260.0,"source_bytes":1200000,"github_bytes":0,"archive_age_s":48,"source":"archive","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","clean":true,"download_ms":110,"unpack_ms":90,"checkout_ms":45}
+{"kind":"summary","runs":2,"clone_ready_p50_ms":1150.0,"archive_ready_p50_ms":250.0,"archive_ready_p95_ms":259.0,"clone_source_bytes_p50":1300000,"archive_source_bytes_p50":1200000,"archive_github_bytes_max":0,"archive_age_p95_s":47.7,"archive_target_met":true}
