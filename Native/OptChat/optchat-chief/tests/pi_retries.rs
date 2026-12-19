@@ -18,6 +18,22 @@ fn chunk(text: &str) -> Value {
 }
 
 fn drive(exe: &str, events: Vec<Value>) -> (String, String) {
+    resolved(exe, exe, events)
+}
+
+#[test]
+fn pi_retries_follow_the_session_profile_in_both_directions() {
+    let (failure, memory) = resolved("other", "/opt/bin/pi-acp", exhausted());
+    assert!(
+        failure.contains("Pi") && failure.contains("no answer"),
+        "{failure}"
+    );
+    assert!(!memory.contains(START));
+    let (literal, memory) = resolved("pi-acp", "other", exhausted());
+    assert!(literal.contains(START) && memory.contains(END), "{literal}");
+}
+
+fn resolved(exe: &str, actual: &str, events: Vec<Value>) -> (String, String) {
     let dir = tempfile::tempdir().unwrap();
     let owner = Arc::new(Mutex::new(Owner {
         summary: Some(summary()),
@@ -42,7 +58,9 @@ fn drive(exe: &str, events: Vec<Value>) -> (String, String) {
     );
     let mut profiles = catalog();
     profiles["harnesses"]["personal-pi"] = json!({"kind":"acp","argv":[exe],"family":"pi"});
+    profiles["harnesses"]["preferred"] = json!({"kind":"acp","argv":[actual],"family":"pi"});
     h.agents.inner.lock().unwrap().catalog = Some(profiles);
+    h.agents.inner.lock().unwrap().session_harness = Some("preferred".into());
     h.connect();
     h.say("user_local", "Check the report.");
     h.step_to_prompts(1);

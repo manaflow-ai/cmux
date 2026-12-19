@@ -187,7 +187,7 @@ pub fn adopt_orphan(
     orphan: &Orphan,
     log: &dyn Fn(&str),
 ) -> Result<(), String> {
-    match adopt_with_reports(agents, chat, orphan, None, None, log)? {
+    match adopt_with_reports(agents, chat, orphan, None, None, log).map_err(|(e, _)| e)? {
         Adoption::Done(_) => Ok(()),
         Adoption::Deferred => Err(crate::acpmux::NO_CONDITIONAL_CLOSE.into()),
         Adoption::Running => Err("adopted session is still active".into()),
@@ -218,7 +218,7 @@ pub(crate) fn adopt_with_reports(
     following: Option<u64>,
     observed: Option<SessionStatus>,
     log: &dyn Fn(&str),
-) -> Result<Adoption, String> {
+) -> Result<Adoption, (String, Option<SessionStatus>)> {
     // The owner might have pressed Stop just before a restart. Deliver it
     // before reading the journal, even if the journal is still unavailable.
     let unconfirmed = orphan.owner_stopped && agents.cancel_for_recovery(&orphan.session).is_err();
@@ -231,14 +231,36 @@ pub(crate) fn adopt_with_reports(
                 || e == "events: unknown session")
                 && chat.status().fatal.is_none() =>
         {
-            finish_orphan(chat, &orphan.session).map(|_| Adoption::Done(None))
+            finish_orphan(chat, &orphan.session)
+                .map(|_| Adoption::Done(None))
+                .map_err(|e| (e, None))
         }
         Ok(Adoption::Running) if orphan.owner_stopped => {
             agents.rearm_recovery_stop(&orphan.session);
             Ok(Adoption::Running)
         }
         Err(e) if unconfirmed => Ok(Adoption::Stopping(e)),
-        result => result,
+        Err(e) if orphan.owner_stopped && e != crate::acpmux::READING => {
+            // A successful empty cancel can precede adoption. The journal
+            // may be down while status is healthy. Probe once per failed
+            // read, never once per slice of an outstanding read.
+            let status = agents
+                .recovery_session(&orphan.session)
+                .ok()
+                .flatten()
+                .map(|s| s.status);
+            if matches!(
+                status,
+                Some(SessionStatus::Running | SessionStatus::Waiting)
+            ) {
+                agents.rearm_recovery_stop(&orphan.session);
+                Ok(Adoption::Running)
+            } else {
+                Err((e, status))
+            }
+        }
+        Err(e) => Err((e, None)),
+        Ok(done) => Ok(done),
     }
 }
 

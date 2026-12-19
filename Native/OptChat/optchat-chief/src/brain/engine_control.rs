@@ -410,8 +410,25 @@ impl Brain {
     /// worked stopped every subagent).
     pub(super) fn owner_stop(&mut self) -> Value {
         let turn = self.phase == Phase::Running;
+        // During an outage the foreground worker may already have
+        // exited while the daemon has yet to report its status. Only
+        // the interrupted main reply is a Stop target, never a child
+        // or an older session left behind for cleanup.
+        let target = self.adopted_turn.as_ref().or_else(|| {
+            if self.agents_up {
+                return None;
+            }
+            self.state.orphans.iter().rev().find_map(|o| {
+                let here = self
+                    .state
+                    .orphan_conversations
+                    .get(&o.session)
+                    .is_none_or(|id| Some(id) == self.state.conversation.as_ref());
+                (here && self.state.orphan_replies.contains_key(&o.session)).then_some(&o.session)
+            })
+        });
         if !turn
-            && let Some(session) = self.adopted_turn.clone()
+            && let Some(session) = target.cloned()
             && let Some(orphan) = self.state.orphans.iter_mut().find(|o| o.session == session)
         {
             // Stop still belongs to this command while a replacement
@@ -443,8 +460,10 @@ impl Brain {
                 q.conversation.is_some() || !matches!(q.source, super::Source::Resume { .. })
             });
             self.save();
-            self.adopt_orphans(false);
-            self.maybe_start_turn();
+            if self.agents_up {
+                self.adopt_orphans(false);
+                self.maybe_start_turn();
+            }
             return json!({"stopped": true});
         }
         if turn {

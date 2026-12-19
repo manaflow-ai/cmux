@@ -217,6 +217,19 @@ fn serve_with_history(
                             resumed = true;
                             send(reply(json!({})));
                         }
+                        "_acpmux/events" if unknown.contains(&"broken-journal") => {
+                            send(
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"journal failed"}}),
+                            );
+                        }
+                        "_acpmux/info" if unknown.contains(&"broken-journal") => {
+                            let status = if unknown.contains(&"waiting") {
+                                "waiting"
+                            } else {
+                                "running"
+                            };
+                            send(reply(json!({"sessionId":"s-1","name":"x","status":status})));
+                        }
                         "_acpmux/events" if unknown.contains(&"resume-only") => {
                             send(reply(json!({"events":[]})));
                             if resumed {
@@ -3550,6 +3563,87 @@ fn an_empty_ack_before_adoption_must_not_disable_stop_for_the_whole_link() {
     };
     assert!(turn::adopt_orphan(&*port, &chat, &orphan, &|_| {}).is_err());
     turn::adopt_orphan(&*port, &chat, &orphan, &|_| {}).unwrap();
+    assert_eq!(
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r["method"] == "session/cancel")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_placed_port_must_also_rearm_stop_after_an_empty_ack() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with_history(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &["guarded-close", "early-stop"],
+        turn_events("early-stop"),
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let port = optchat_chief::placed_agents::PlacedPort::new(
+        port,
+        common::FakeAgents::new(Box::new(|_, _| Vec::new())),
+        std::collections::HashSet::from(["subagent".into()]),
+    );
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let orphan = turn::Orphan {
+        session: "s-1".into(),
+        after: 0,
+        owner_stopped: true,
+    };
+    assert!(turn::adopt_orphan(&*port, &chat, &orphan, &|_| {}).is_err());
+    turn::adopt_orphan(&*port, &chat, &orphan, &|_| {}).unwrap();
+    assert_eq!(
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r["method"] == "session/cancel")
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_failed_journal_cannot_hide_a_command_running_after_an_empty_stop_ack() {
+    for status in ["running", "waiting"] {
+        stop_after_empty_ack(status);
+    }
+}
+
+fn stop_after_empty_ack(status: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve_with_history(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        if status == "running" {
+            &["guarded-close", "broken-journal", "running"]
+        } else {
+            &["guarded-close", "broken-journal", "waiting"]
+        },
+        turn_events("early-stop"),
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let orphan = turn::Orphan {
+        session: "s-1".into(),
+        after: 0,
+        owner_stopped: true,
+    };
+    assert!(turn::adopt_orphan(&*port, &chat, &orphan, &|_| {}).is_err());
+    assert!(turn::adopt_orphan(&*port, &chat, &orphan, &|_| {}).is_err());
     assert_eq!(
         requests
             .lock()

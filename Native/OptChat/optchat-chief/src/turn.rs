@@ -837,12 +837,6 @@ pub fn run_with_drafts(
         None => 0,
     };
     let mut fold = TurnFold::after(after);
-    let pi = std::path::Path::new(&admitted.argv0)
-        .file_name()
-        .is_some_and(|name| name == "pi-acp");
-    if pi {
-        fold.pi_adapter();
-    }
     // acpmux resolves a name that is also a family through its preference
     // list: the session's own harness is what answers.
     let admitted = match crate::harness_gate::session_harness(agents, &session, &admitted) {
@@ -853,6 +847,12 @@ pub fn run_with_drafts(
             return refused(trace, start, &reason);
         }
     };
+    let pi = std::path::Path::new(&admitted.argv0)
+        .file_name()
+        .is_some_and(|name| name == "pi-acp");
+    if pi {
+        fold.pi_adapter();
+    }
     // A Manual turn on a Claude harness runs under `ask` (brain/turns.rs, from
     // the brain's guess of the family): under any other policy acpmux would
     // allow every ask, so a session that turned out Claude is refused.

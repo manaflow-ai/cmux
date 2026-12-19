@@ -313,6 +313,10 @@ impl AgentPort for PlacedPort {
     fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
         self.port(session).cancel_for_recovery(session)
     }
+
+    fn rearm_recovery_stop(&self, session: &str) {
+        self.port(session).rearm_recovery_stop(session);
+    }
     fn kill_processes(&self, session: &str) -> Result<usize, String> {
         self.port(session).kill_processes(session)
     }

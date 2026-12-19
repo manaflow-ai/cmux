@@ -1447,6 +1447,15 @@ fn a_missing_session_at_retirement_still_publishes_the_only_saved_draft() {
 
 #[test]
 fn an_owner_stop_reaches_an_adopted_command() {
+    stop_interrupted_turn(true);
+}
+
+#[test]
+fn an_owner_stop_before_reconnect_reaches_the_interrupted_command() {
+    stop_interrupted_turn(false);
+}
+
+fn stop_interrupted_turn(connected: bool) {
     let mut h = Harness::new(cut_first_script());
     h.agents.hold(true);
     h.connect();
@@ -1465,7 +1474,9 @@ fn an_owner_stop_reaches_an_adopted_command() {
         .unwrap()
         .session_status
         .insert(session.clone(), "running".into());
-    h.connect();
+    if connected {
+        h.connect();
+    }
     assert_eq!(h.brain.state().orphans.len(), 1);
     // Exercise the separate no-reply watchdog before Stop, too.
     h.brain.fire_reply_checks_at(u64::MAX / 4);
@@ -1478,6 +1489,9 @@ fn an_owner_stop_reaches_an_adopted_command() {
         "Stop left a watchdog retry"
     );
     h.brain.fire_reply_checks_at(u64::MAX / 2);
+    if !connected {
+        h.connect();
+    }
     h.settle_posts();
     assert_eq!(
         h.brain
@@ -2308,5 +2322,32 @@ fn a_slow_permission_retry_cannot_be_invalidated_by_its_own_timer() {
         h.agents.hold(false);
         h.agents.release();
         drain(&mut h, Duration::from_millis(150));
+    }
+}
+
+#[test]
+fn a_stale_idle_ack_cannot_retire_committed_work_while_history_is_down() {
+    for prefix in ["fold-active", "fold-terminal"] {
+        let (mut h, session) = queued_after_handoff("running", false, true);
+        h.chat
+            .put_state(&[
+                (format!("{prefix}/{session}"), Some("1".into())),
+                (format!("observed-work/{session}"), None),
+            ])
+            .unwrap();
+        {
+            let mut a = h.agents.inner.lock().unwrap();
+            a.delay_recovered_stop = true;
+            a.events_error = Some("temporarily unavailable".into());
+            a.session_status.insert(session.clone(), "idle".into());
+        }
+        let (reply, answer) = std::sync::mpsc::channel();
+        h.brain.step(Input::Stop { reply });
+        assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+        h.connect();
+        drain(&mut h, Duration::from_millis(350));
+        let a = h.agents.inner.lock().unwrap();
+        assert_eq!(a.prompts.len(), 1, "{prefix} ignored after stale Idle");
+        assert!(!a.ended.contains(&session));
     }
 }

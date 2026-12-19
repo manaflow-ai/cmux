@@ -635,7 +635,7 @@ impl Brain {
                         Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
                     self.state.orphans.push(orphan);
                 }
-                Err(e) => {
+                Err((e, stop_status)) => {
                     let reading = e == crate::acpmux::READING;
                     if reading {
                         self.force_orphan_read |= force;
@@ -646,10 +646,10 @@ impl Brain {
                     // followed by a closed/idle session can release Home
                     // after real read failures without purging the journal.
                     let idle = idle
-                        || (orphan.owner_stopped
-                            && !reading
-                            && matches!(self.agents.recovery_session(&orphan.session), Ok(Some(ref info)) if info.status==SessionStatus::Closed ||
-                            (info.status==SessionStatus::Idle && !crate::state::uncommitted_work(&self.chat,&orphan.session))));
+                        || matches!(
+                            stop_status,
+                            Some(SessionStatus::Idle | SessionStatus::Closed)
+                        );
                     // An unavailable receipt on an idle daemon should
                     // not lock up Home or cause a perpetual polling loop.
                     // Keep it on disk and retry on a session change or
@@ -660,8 +660,7 @@ impl Brain {
                     // Ready or Idle can precede adoption of a live
                     // host. An unreadable journal cannot disprove a
                     // command already observed on the previous link.
-                    let active_command = observed != Some(SessionStatus::Closed)
-                        && !orphan.owner_stopped
+                    let active_command = stop_status.or(observed) != Some(SessionStatus::Closed)
                         && (crate::state::uncommitted_work(&self.chat, &orphan.session)
                             || [
                                 crate::state::active_key(&orphan.session),
