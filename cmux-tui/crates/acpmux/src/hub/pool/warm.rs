@@ -2,6 +2,29 @@
 
 use super::*;
 
+/// A hint is replaceable until registered under the pool lock. Remember
+/// only the latest target, never credentials or the full launch shape.
+pub(super) struct Preparing {
+    generation: u64,
+    cwd: PathBuf,
+    harness: Option<String>,
+    preset: Option<String>,
+}
+
+impl PoolState {
+    pub(super) fn begin_hint(&self, req: &PrewarmRequest, cwd: &std::path::Path) -> u64 {
+        let mut preparing = lock(&self.preparing);
+        let generation = self.hint_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        *preparing = Some(Preparing {
+            generation,
+            cwd: cwd.to_owned(),
+            harness: req.harness.clone(),
+            preset: req.preset.clone(),
+        });
+        generation
+    }
+}
+
 impl Hub {
     /// The key and spawn line a new session drafted as `draft` would get.
     pub(super) async fn pool_spec_for(
@@ -187,37 +210,58 @@ impl Hub {
 
     /// `_acpmux/prewarm` with `release`: the hint for this harness in this cwd is taken back
     /// and its entry ends unless the last-used role still wants it. Starts nothing, so it
-    /// needs no Trust answer. A debounced hint still waiting is not superseded: it may be
-    /// another new chat's, in another folder.
+    /// needs no Trust answer. A different draft may be waiting on its own
+    /// debounce or context read, so withdraw only the matching target.
     pub(super) async fn pool_release(&self, req: PrewarmRequest) -> Value {
         let Some(cwd) = req.cwd else { return json!({"released": 0}) };
         // Resolve only the hint identity. Closing a draft must also
         // tear down a spare when its instructions are no longer readable.
         self.rediscover_head(req.harness.as_deref(), req.preset.as_deref()).await;
-        let resolved = {
-            let cfg = self.config.read().await;
-            self.resolve_new(&cfg, req.harness, &req.preset, None, false, None)
-        };
-        let Ok(r) = resolved else { return json!({"released":0}) };
-        let family = crate::config::derive_family(&r.agent, &r.profile);
-        let Ok((cwd, _)) = crate::hub::adoption::session_cwd(Some(cwd), None, &family, &[]) else {
+        // New hints admit only absolute paths. Match the original spelling,
+        // even if the folder has disappeared. No stat or context read on release.
+        if !cwd.is_absolute() {
             return json!({"released":0});
+        }
+        let cfg = self.config.read().await;
+        let resolved =
+            self.resolve_new(&cfg, req.harness.clone(), &req.preset, None, false, None).ok();
+        let (released, ended) = {
+            let mut pool = lock(&self.pool.pool);
+            let mut preparing = lock(&self.pool.preparing);
+            if let Some(p) = preparing.as_ref()
+                && p.cwd == cwd
+                && ((p.harness == req.harness && p.preset == req.preset)
+                    || resolved.as_ref().is_some_and(|r| {
+                        self.resolve_new(&cfg, p.harness.clone(), &p.preset, None, false, None)
+                            .is_ok_and(|pending| pending.agent == r.agent)
+                    }))
+            {
+                let _ = self.pool.hint_gen.compare_exchange(
+                    p.generation,
+                    p.generation.wrapping_add(1),
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                );
+                *preparing = None;
+            }
+            let Some(r) = resolved else { return json!({"released":0}) };
+            pool.release(&cwd, Some(&r.agent))
         };
-        let (released, ended) = lock(&self.pool.pool).release(&cwd, Some(&r.agent));
+        drop(cfg);
         self.pool_end_unused(ended);
         json!({"released": released})
     }
 
     /// Point `role` at `spec` and start it when nothing holds it.
     pub(super) async fn pool_want(self: &Arc<Self>, role: Role, spec: PoolSpec) {
-        self.pool_want_checked(role, spec, None, false).await;
+        self.pool_want_checked(role, spec, None, false, None).await;
     }
 
     /// [`pool_want`] for a spare a person's own new session wants again (`spare.rs`,
     /// `Start::Used`): paced one for one by those sessions, so it spends no breaker budget
     /// (`breaker.rs` `admit_paced`).
     pub(super) async fn pool_want_paced(self: &Arc<Self>, role: Role, spec: PoolSpec) {
-        self.pool_want_checked(role, spec, None, true).await;
+        self.pool_want_checked(role, spec, None, true, None).await;
     }
 
     /// [`pool_want`], aborting without inserting if `spec.key.harness` was evicted after
@@ -229,6 +273,7 @@ impl Hub {
         spec: PoolSpec,
         expected_epoch: Option<u64>,
         paced: bool,
+        hint: Option<u64>,
     ) -> bool {
         let harness_epoch =
             expected_epoch.unwrap_or_else(|| self.pool_harness_gen(&spec.key.harness));
@@ -253,6 +298,15 @@ impl Hub {
         let now = lock(&self.clock).now();
         let wanted = {
             let mut pool = lock(&self.pool.pool);
+            // A release during startup, discovery or file reads wins. The
+            // same lock serializes a release after this check with want().
+            if let Some(generation) = hint {
+                let mut preparing = lock(&self.pool.preparing);
+                if self.pool.hint_gen.load(Ordering::SeqCst) != generation {
+                    return false;
+                }
+                *preparing = None;
+            }
             if self.pool_harness_gen(&spec.key.harness) != harness_epoch {
                 return false;
             }

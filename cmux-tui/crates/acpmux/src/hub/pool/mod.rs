@@ -109,6 +109,7 @@ pub(crate) struct PoolState {
     stop: Notify,
     /// The newest `_acpmux/prewarm`; an older debounced hint is dropped.
     hint_gen: AtomicU64,
+    preparing: StdMutex<Option<warm::Preparing>>,
     /// Per-harness auth invalidation epoch (`pool_evict_harness`).
     harness_gen: StdMutex<HashMap<String, u64>>,
     auth: auth::AuthCache,
@@ -161,6 +162,7 @@ impl PoolState {
             stopping: AtomicBool::new(false),
             stop: Notify::new(),
             hint_gen: AtomicU64::new(0),
+            preparing: StdMutex::default(),
             harness_gen: StdMutex::new(HashMap::new()),
             auth: auth::AuthCache::default(),
             recent: StdMutex::new(HashMap::new()),
@@ -590,7 +592,7 @@ impl Hub {
         tokio::spawn(async move {
             match hub.pool_spec(Some(harness), preset, cwd).await {
                 Ok(spec) => {
-                    hub.pool_want_checked(Role::LastUsed, spec, Some(epoch), false).await;
+                    hub.pool_want_checked(Role::LastUsed, spec, Some(epoch), false, None).await;
                 }
                 Err(e) => tracing::debug!("last-used harness not poolable: {}", e.message),
             }
@@ -909,7 +911,7 @@ impl Hub {
         if let Some(reason) = crate::protected_folders::unasked_refusal(&cwd) {
             return Ok(json!({"accepted": false, "reason": reason}));
         }
-        let generation = self.pool.hint_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.pool.begin_hint(&req, &cwd);
         let epochs = self.pool_harness_epochs();
         let debounce = if req.immediate {
             Duration::ZERO
@@ -944,7 +946,10 @@ impl Hub {
             }
             let key = spec.key.clone();
             let epoch = epochs.get(&key.harness).copied().unwrap_or(0);
-            if !hub.pool_want_checked(Role::Hinted, spec, Some(epoch), false).await {
+            if !hub
+                .pool_want_checked(Role::Hinted, spec, Some(epoch), false, Some(generation))
+                .await
+            {
                 return Ok(None);
             }
             Ok::<_, RpcError>(Some(key))

@@ -122,7 +122,8 @@ async fn pool_evict_harness_drops_only_that_harness_and_blocks_in_flight_starts(
         answer: crate::agent_tools::CodexAnswer::default(),
     };
     assert!(
-        !hub.pool_want_checked(Role::Hinted, stale_spec, Some(claude_epoch_before), false).await,
+        !hub.pool_want_checked(Role::Hinted, stale_spec, Some(claude_epoch_before), false, None)
+            .await,
         "stale prewarm must be dropped instead of re-warming an evicted harness"
     );
     let after: Vec<String> =
@@ -319,6 +320,7 @@ async fn pi_first_message_after_a_cold_claim_uses_the_current_folder() {
         remote: false,
     });
 
+    hub.enable_agent_hosts();
     let native = root.path().join("AGENTS.md");
     std::fs::write(root.path().join("GEMINI.md"), "fallback-once").unwrap();
     for present in [true, false] {
@@ -326,16 +328,30 @@ async fn pi_first_message_after_a_cold_claim_uses_the_current_folder() {
             &draft,
             &crate::config::Config::default(),
         ));
-        if present {
-            std::fs::write(&native, "pi loads me").unwrap();
-        } else {
-            std::fs::remove_file(&native).unwrap();
-        }
+        let env = Default::default();
+        let key = hub.pool_spec_for(&draft, &profile, &env, None).await.unwrap().key;
+        let generation =
+            lock(&hub.pool.pool).want(Role::Hinted, key.clone(), Duration::ZERO).start.unwrap();
         let mut missed = None;
-        let taken = hub
-            .pool_claim(&mut draft, &profile, &Default::default(), None, &mut None, &mut missed)
-            .await;
+        let mut asked = None;
+        let arrived = hub.pool.claim_arrived.notified();
+        let change = async {
+            arrived.await;
+            assert!(hub.pool_claim_waits(&key));
+            if present {
+                std::fs::write(&native, "pi loads me").unwrap();
+            } else {
+                std::fs::remove_file(&native).unwrap();
+            }
+            lock(&hub.pool.pool).failed(&key, generation);
+        };
+        let claim = hub.pool_claim(&mut draft, &profile, &env, None, &mut asked, &mut missed);
+        let (taken, ()) =
+            tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(claim, change) })
+                .await
+                .unwrap();
         assert!(taken.is_none());
+        assert_eq!(missed.as_deref(), Some("folder_context_changed"));
         let mut blocks = Vec::new();
         crate::context_inventory::append_snapshot(draft.cmux_context.as_deref(), &mut blocks);
         assert_eq!(
@@ -344,4 +360,46 @@ async fn pi_first_message_after_a_cold_claim_uses_the_current_folder() {
             "native presence at cold start: {present}, miss: {missed:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn releasing_the_preparing_pi_hint_before_registration_is_final() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::LocalStore::new(root.path().join("sessions"), 64 * 1024).unwrap();
+    let cfg = serde_json::from_value(json!({"harnesses":{"pi":{"argv":["pi-acp"]}}})).unwrap();
+    let hub = Hub::new(cfg, Box::new(store));
+    hub.enable_agent_hosts();
+    hub.begin_startup(false);
+    let req = PrewarmRequest {
+        harness: Some("pi".into()),
+        cwd: Some(root.path().to_path_buf()),
+        immediate: true,
+        wait: true,
+        ..Default::default()
+    };
+    let receivers = hub.startup_ready.receiver_count();
+    let release = async {
+        while hub.startup_ready.receiver_count() == receivers {
+            tokio::task::yield_now().await;
+        }
+        let before = hub.pool.hint_gen.load(Ordering::SeqCst);
+        hub.pool_release(PrewarmRequest { cwd: Some(root.path().join("other")), ..req.clone() })
+            .await;
+        assert_eq!(
+            hub.pool.hint_gen.load(Ordering::SeqCst),
+            before,
+            "a different folder cannot withdraw this hint"
+        );
+        let reply = hub.pool_release(req.clone()).await;
+        assert_eq!(reply["released"], 0);
+        hub.startup_ready.send_replace(true);
+    };
+    let prepare = hub.prewarm(req.clone());
+    let (reply, ()) =
+        tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(prepare, release) })
+            .await
+            .unwrap();
+    let reply = reply.unwrap();
+    assert_eq!(reply["superseded"], true, "{reply}");
+    assert!(lock(&hub.pool.pool).view().is_empty());
 }
