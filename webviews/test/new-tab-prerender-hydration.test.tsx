@@ -455,6 +455,40 @@ describe("atomic zero-loss hydration & IME-safe handoff", () => {
     expect(touched).toBe(1);
   });
 
+  test("editing after early Enter keeps the revised draft until the next submit", () => {
+    for (const init of [{}, { metaKey: true }, { ctrlKey: true }, { altKey: true }]) {
+      for (const confirm of [false, true]) {
+        const { win, doc } = makeBootDom({ context: { template: "minimal" } });
+        const boot = initNewTabBoot(doc, win)!;
+        const edit = (value: string) => {
+          boot.input.value = value;
+          boot.input.dispatchEvent(new win.Event("input"));
+        };
+        edit("first draft");
+        boot.input.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", cancelable: true, ...init }));
+        edit("revised draft");
+        expect(boot.pendingSubmit).toBeNull();
+        if (confirm) boot.input.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+
+        const submits: Array<{ cmd: boolean; alt: boolean; value: string }> = [];
+        let draft = "";
+        handOffNewTabBoot(
+          makeMockTarget().target,
+          {
+            onText: (value) => {
+              draft = value;
+            },
+            onTouch: () => {},
+            onSubmit: (pending, value) => submits.push({ ...pending, value }),
+          },
+          win,
+        );
+        expect(draft).toBe("revised draft");
+        expect(submits).toEqual(confirm ? [{ cmd: false, alt: false, value: draft }] : []);
+      }
+    }
+  });
+
   test("queues Enter, Cmd+Enter, and Alt+Enter before hydration without inserting newline, and submits after swap", () => {
     for (const combo of [
       { init: {}, expected: { cmd: false, alt: false } },

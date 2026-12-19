@@ -541,6 +541,8 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
     });
   };
   const onInput = () => {
+    // Enter applies only to the draft the person saw when they pressed it.
+    pendingSubmit = null;
     touched = true;
     syncHeight();
     syncSendReady();
