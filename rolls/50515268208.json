@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50515268208",
+  "recorded_at": "2026-12-19T17:21:41Z",
+  "reason": "cmux-tui fb2a5b8b4aa0 changes the image's cmux-tui (pinned bce745ad146d)",
+  "dry_run": false,
+  "cmux_tui": "fb2a5b8b4aa04d7b42b810cfb431919b2f55303f",
+  "fixes": [
+    {
+      "sha": "976a5004afc7146263fc607f1ff4cbd774be907a",
+      "mergedAt": "2026-12-19T16:36:28+00:00",
+      "subject": "build(cmux-wallpaper): split cmux-wallpaper-manifest so cmux-app-manifest skips naga (#87033)"
+    },
+    {
+      "sha": "0bfcd9a1825227866d92b9226f12b9f188b08444",
+      "mergedAt": "2026-12-19T08:36:19-08:00",
+      "subject": "Any-content panes: a helper process's view in a pane (CALayerHost), with SDK, sample and isolation (#79207)"
+    },
+    {
+      "sha": "9bb27d9823346e19597d062606d4573ce71fbf38",
+      "mergedAt": "2026-12-19T08:35:07-08:00",
+      "subject": "iOS: workspace names match the Mac sidebar row, auto-names included (workspace-label-v1) (#86786)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T17:21:41Z",
+    "snapshot_id": "sh-ef9811cd65194178ba6066a2af9a3824",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50515268208): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "cb3fbdb7eb59524477e920be3a675438f499c3ef",
+    "image": "cloud-native-auto-fb2a5b8b-50515268208-1",
+    "revision": "ci-50515268208-1",
+    "at": "2026-12-19T17:21:41Z"
+  },
+  "rolled_back": false
+}
