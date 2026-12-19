@@ -14,5 +14,8 @@ public struct TabsKitDemo {
     public static let pageSwipe = Notification.Name("CmuxTabsKit.demo.pageSwipe")
     public static let translationKey = "translation"
     public static let durationKey = "duration"
+    /// `userInfo[flingKey] = true`: a flick, not a placed drag: the finger moves at one speed and
+    /// lifts still moving (`translation / duration` points per second), as a quick swipe does.
+    public static let flingKey = "fling"
 }
 #endif

@@ -549,7 +549,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // A recording's scripted page swipe (`TabsKitDemo.pageSwipe`).
         .onReceive(NotificationCenter.default.publisher(for: TabsKitDemo.pageSwipe)) { note in
             guard let dx = note.userInfo?[TabsKitDemo.translationKey] as? CGFloat else { return }
-            demoPageSwipe(dx, duration: note.userInfo?[TabsKitDemo.durationKey] as? Double ?? 0.45)
+            demoPageSwipe(dx, duration: note.userInfo?[TabsKitDemo.durationKey] as? Double ?? 0.45,
+                          fling: note.userInfo?[TabsKitDemo.flingKey] as? Bool ?? false)
         }
         #endif
         .onChange(of: overviewVisible) { _, visible in source.overviewVisibilityChanged(visible) }
@@ -2300,17 +2301,21 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// A recording's scripted page swipe (`TabsKitDemo.pageSwipe`): a finger's path of `dx` points
     /// over `duration` seconds through the handlers a real swipe calls, a frame at a time and
     /// easing out as a hand does, then let go.
-    private func demoPageSwipe(_ dx: CGFloat, duration: Double) {
-        guard contentPagingCanBegin() else { return }
+    private func demoPageSwipe(_ dx: CGFloat, duration: Double, fling: Bool = false) {
+        guard contentPagingCanBegin() else {
+            pagingLog.debug("demo swipe refused: a landing runs")
+            return
+        }
         let frames = max(1, Int(duration * 60))
         Task { @MainActor in
             for frame in 1...frames {
                 let t = Double(frame) / Double(frames)
-                contentPaged(dx * CGFloat(1 - (1 - t) * (1 - t)))
+                // A flick moves at one speed; a placed drag eases out as a hand does.
+                contentPaged(dx * CGFloat(fling ? t : 1 - (1 - t) * (1 - t)))
                 // One display frame between the finger's moves (the recording's pacing, not a wait on state).
                 try? await Task.sleep(for: .milliseconds(16))
             }
-            contentPageEnded(translation: dx, velocity: 0)
+            contentPageEnded(translation: dx, velocity: fling ? dx / CGFloat(max(0.016, duration)) : 0)
         }
     }
     #endif

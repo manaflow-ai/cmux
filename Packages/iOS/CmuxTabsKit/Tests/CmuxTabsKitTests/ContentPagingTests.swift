@@ -97,6 +97,11 @@ struct ContentPagingTests {
         #expect(ContentPaging.target(index: 1, count: 3, offset: 300, velocity: -fling * 3, width: width) == 1)
         // Just under the fling speed, the distance decides.
         #expect(ContentPaging.target(index: 1, count: 3, offset: -30, velocity: -(fling - 1), width: width) == 1)
+        // A fling UIKit recognized on its last move reports no travel: its speed still turns the page
+        // (a quick flick on a busy phone, seen on the iOS 27.2 simulator: dx 0 at 2,900 pt/s).
+        #expect(ContentPaging.target(index: 1, count: 3, offset: 0, velocity: -fling * 9, width: width) == 2)
+        #expect(ContentPaging.target(index: 1, count: 3, offset: 0, velocity: fling * 9, width: width) == 0)
+        #expect(ContentPaging.target(index: 0, count: 3, offset: 0, velocity: fling * 9, width: width) == 0)
     }
 
     /// At the first or the last tab there is nothing to turn to: the page always springs back,

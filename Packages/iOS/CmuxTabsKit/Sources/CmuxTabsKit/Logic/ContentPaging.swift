@@ -85,7 +85,9 @@ enum ContentPaging {
         let direction = offset != 0 ? offset : velocity
         guard let neighbour = neighbour(of: index, count: count, translation: direction) else { return index }
         let towardNeighbour = (velocity < 0) == (direction < 0)
-        if abs(velocity) >= flingVelocity { return towardNeighbour && offset != 0 ? neighbour : index }
+        // A fling with no travel is a pan UIKit recognized on the finger's last move (a busy main
+        // thread coalesced the moves before it): its speed is all there is, and it decides.
+        if abs(velocity) >= flingVelocity { return towardNeighbour ? neighbour : index }
         return abs(offset) >= width * commitFraction ? neighbour : index
     }
 
