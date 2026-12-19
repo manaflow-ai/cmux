@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-18",
+  "row": "app_lines",
+  "allow": 29,
+  "why": "Managed browser policies must be enforced at cmux-owned action, keyboard, and engine boundaries so Chrome policy semantics apply to both WebKit and Chromium. The independent review required central guards for these paths.",
+  "author": "Codex",
+  "owner": "cmux-next browser policy maintainers",
+  "receipt": "Review (test_strategy): SHIP at 0c76557c32923e37fc5f050b0f48e7ed1269e320",
+  "expiry": "2027-03-18"
+}
