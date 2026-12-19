@@ -1,7 +1,7 @@
 import CmuxNextSettings
 import Testing
 
-/// `agentPane.composerLook` (auto, studio) and `agentPane.emptyChatComposerPosition` (bottom,
+/// `agentPane.composerLook` (auto, studio, claude-code) and `agentPane.emptyChatComposerPosition` (bottom,
 /// center): the composer's look and where an empty chat's composer sits, settings a profile can
 /// carry. Both reach the page on the `composer` event (webviews composerSettings.ts, composerLook.ts)
 /// and default to the page's own behaviour: the app's own composer, docked at the bottom.
@@ -17,7 +17,7 @@ struct AgentPaneComposerLookSettingTests {
     }
 
     @Test func setValuesRoundTrip() {
-        for look in ["studio"] {
+        for look in ["studio", "claude-code"] {
             let root = JSONValue.object([
                 "agentPane": .object(["composerLook": .string(look), "emptyChatComposerPosition": .string("center")]),
             ])
