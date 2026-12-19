@@ -928,6 +928,26 @@ jobs:
             done < <(CMUX_FLEET_CAS_REPO_ROOT="$PWD" CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash scripts/ci/fleet-compilation-cache.sh || true)
           fi
 
+          cas_limit_bytes=3221225472
+          cas_dir=/Users/Shared
+          for setting in ${cache_settings[@]+"${cache_settings[@]}"}; do
+            case "$setting" in COMPILATION_CACHE_CAS_PATH=*) cas_dir="${setting#*=}" ;; esac
+          done
+          while [[ ! -d "$cas_dir" && "$cas_dir" == /?* ]]; do cas_dir="${cas_dir%/*}"; done
+          cas_free_kib="$(df -Pk "${cas_dir:-/}" 2>/dev/null | awk 'NR==2 {print $4}')" || cas_free_kib=""
+          if [[ "$cas_free_kib" =~ ^[0-9]+$ ]] && (( cas_free_kib >= 60 * 1024 * 1024 )); then
+            cas_limit_bytes=10737418240
+          fi
+
+          size_opt_args=()
+          if [[ -f scripts/cmux-next/lib/swift-size-opt.sh ]]; then
+            # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
+            source scripts/cmux-next/lib/swift-size-opt.sh
+            while IFS= read -r setting; do
+              [[ -n "$setting" ]] && size_opt_args+=("$setting")
+            done < <(swift_size_opt_xcodebuild_args)
+          fi
+
           run_build() {
             local caching="$1"
             shift
@@ -936,11 +956,15 @@ jobs:
               -derivedDataPath "$derived_data" \
               -destination 'generic/platform=macOS' \
               -clonedSourcePackagesDirPath .spm-cache \
+              -packageCachePath "$PWD/.spm-cache/.package-cache" \
               -showBuildTimingSummary \
               ARCHS="$NIGHTLY_COMPILE_ARCHS" \
               ONLY_ACTIVE_ARCH=NO \
               COMPILATION_CACHE_ENABLE_CACHING="$caching" \
+              COMPILATION_CACHE_LIMIT_SIZE="$cas_limit_bytes" \
+              COMPILER_INDEX_STORE_ENABLE=NO \
               CODE_SIGNING_ALLOWED=NO \
+              ${size_opt_args[@]+"${size_opt_args[@]}"} \
               "$@" build
           }
 
@@ -2058,6 +2082,26 @@ jobs:
             done < <(CMUX_FLEET_CAS_REPO_ROOT="$PWD" CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash scripts/ci/fleet-compilation-cache.sh || true)
           fi
 
+          cas_limit_bytes=3221225472
+          cas_dir=/Users/Shared
+          for setting in ${cache_settings[@]+"${cache_settings[@]}"}; do
+            case "$setting" in COMPILATION_CACHE_CAS_PATH=*) cas_dir="${setting#*=}" ;; esac
+          done
+          while [[ ! -d "$cas_dir" && "$cas_dir" == /?* ]]; do cas_dir="${cas_dir%/*}"; done
+          cas_free_kib="$(df -Pk "${cas_dir:-/}" 2>/dev/null | awk 'NR==2 {print $4}')" || cas_free_kib=""
+          if [[ "$cas_free_kib" =~ ^[0-9]+$ ]] && (( cas_free_kib >= 60 * 1024 * 1024 )); then
+            cas_limit_bytes=10737418240
+          fi
+
+          size_opt_args=()
+          if [[ -f scripts/cmux-next/lib/swift-size-opt.sh ]]; then
+            # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
+            source scripts/cmux-next/lib/swift-size-opt.sh
+            while IFS= read -r setting; do
+              [[ -n "$setting" ]] && size_opt_args+=("$setting")
+            done < <(swift_size_opt_xcodebuild_args)
+          fi
+
           run_build() {
             local caching="$1"
             shift
@@ -2066,11 +2110,15 @@ jobs:
               -derivedDataPath "$derived_data" \
               -destination 'generic/platform=macOS' \
               -clonedSourcePackagesDirPath .spm-cache \
+              -packageCachePath "$PWD/.spm-cache/.package-cache" \
               -showBuildTimingSummary \
               ARCHS="$NIGHTLY_COMPILE_ARCHS" \
               ONLY_ACTIVE_ARCH=NO \
               COMPILATION_CACHE_ENABLE_CACHING="$caching" \
+              COMPILATION_CACHE_LIMIT_SIZE="$cas_limit_bytes" \
+              COMPILER_INDEX_STORE_ENABLE=NO \
               CODE_SIGNING_ALLOWED=NO \
+              ${size_opt_args[@]+"${size_opt_args[@]}"} \
               "$@" build
           }
 
