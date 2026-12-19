@@ -131,7 +131,7 @@ enum ScreenshotHandlers {
     static func shown(_ window: NSWindow, crop view: NSView?, for invocation: ActionInvocation, services: AppServices) async throws -> Capture {
         let shot: (image: CGImage, masked: Int?, areas: [ScreenshotMask.Area]?)
         if !invocation.isPersonsOwnRun {
-            let result = try await AppWindowImage.maskedCapture(window)
+            let result = try await AppWindowImage.maskedCapture(window, allowingCustomPaneViews: services.apps.appPaneOwners.views(for: invocation))
             shot = (result.image, result.masked, result.areas)
         } else {
             shot = (try await AppWindowImage(services: services).capture(window), nil, nil)

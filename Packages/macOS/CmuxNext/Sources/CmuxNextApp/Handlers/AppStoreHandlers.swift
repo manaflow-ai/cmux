@@ -49,7 +49,7 @@ enum AppStoreHandlers {
             let command = invocation["command"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
             let work: ActionWork?
             do throws(AppsServiceError) {
-                work = try services.apps.openApp(appID, command: command, focus: invocation.allowsViewChange, origin: invocation.origin)
+                work = try services.apps.openApp(appID, command: command, focus: invocation.allowsViewChange, origin: invocation.origin, invocation: invocation)
             } catch {
                 throw Self.failure(error)
             }

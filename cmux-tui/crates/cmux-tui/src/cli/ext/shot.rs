@@ -153,9 +153,9 @@ fn take(globals: &[String], out: Option<&Path>) -> Result<Picture, Problem> {
     )
 }
 
-/// The interfaces a window always shows once installed: the sidebar's. A
-/// pane or a Session Info section shows only where a person opens it.
-const ALWAYS_ON_SCREEN: [&str; 2] = ["cmux.section/1", "cmux.sidebar.rows/1"];
+/// The interfaces that produce a visible surface once installed. A pane or a
+/// Session Info section shows only where a person or agent opens it.
+const ALWAYS_ON_SCREEN: [&str; 3] = ["cmux.section/1", "cmux.sidebar.rows/1", "cmux.pane/1"];
 
 /// The placement a window shows now: installed, on, not hidden, in the
 /// sidebar (a preview mount renders, but no window shows it).
@@ -196,9 +196,9 @@ pub(super) fn report(
             place.field("interface").as_str().is_some_and(|i| ALWAYS_ON_SCREEN.contains(&i))
         }) =>
         {
-            "no window shows it now (its section is hidden)".to_string()
+            "no window shows it now (its contribution is hidden)".to_string()
         }
-        None => "it is not in the sidebar, so no window shows it until it is opened; the outline is what it rendered".to_string(),
+        None => "it is not in a shown cmux surface, so no window shows it until it is opened; the outline is what it rendered".to_string(),
     }
     };
     if json_out {
@@ -270,6 +270,10 @@ pub(super) fn report(
     }
     (text, code)
 }
+
+#[cfg(test)]
+#[path = "pane_shot_tests.rs"]
+mod pane_shot_tests;
 
 /// `ext shot`: reload once, outline the scene, take the picture.
 pub(super) fn run(
