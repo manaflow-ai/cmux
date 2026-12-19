@@ -1,0 +1,33 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudGitHubHint.label" : {
+      "comment" : "Agent pane: accessible name of the one-time inline GitHub setup strip above the composer when Cloud is selected",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : { "stringUnit" : { "state" : "needs_review", "value" : "إعداد GitHub لـ Cloud" } },
+        "bs" : { "stringUnit" : { "state" : "needs_review", "value" : "Postavljanje GitHuba za Cloud" } },
+        "da" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub-opsætning til Cloud" } },
+        "de" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub-Einrichtung für Cloud" } },
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "GitHub setup for Cloud" } },
+        "es" : { "stringUnit" : { "state" : "needs_review", "value" : "Configuración de GitHub para Cloud" } },
+        "fr" : { "stringUnit" : { "state" : "needs_review", "value" : "Configuration GitHub pour Cloud" } },
+        "it" : { "stringUnit" : { "state" : "needs_review", "value" : "Configurazione GitHub per Cloud" } },
+        "ja" : { "stringUnit" : { "state" : "needs_review", "value" : "Cloud 用 GitHub 設定" } },
+        "km" : { "stringUnit" : { "state" : "needs_review", "value" : "ការរៀបចំ GitHub សម្រាប់ Cloud" } },
+        "ko" : { "stringUnit" : { "state" : "needs_review", "value" : "Cloud용 GitHub 설정" } },
+        "nb" : { "stringUnit" : { "state" : "needs_review", "value" : "GitHub-oppsett for Cloud" } },
+        "pl" : { "stringUnit" : { "state" : "needs_review", "value" : "Konfiguracja GitHub dla Cloud" } },
+        "pt-BR" : { "stringUnit" : { "state" : "needs_review", "value" : "Configuração do GitHub para Cloud" } },
+        "ru" : { "stringUnit" : { "state" : "needs_review", "value" : "Настройка GitHub для Cloud" } },
+        "th" : { "stringUnit" : { "state" : "needs_review", "value" : "ตั้งค่า GitHub สำหรับ Cloud" } },
+        "tr" : { "stringUnit" : { "state" : "needs_review", "value" : "Cloud için GitHub kurulumu" } },
+        "uk" : { "stringUnit" : { "state" : "needs_review", "value" : "Налаштування GitHub для Cloud" } },
+        "vi" : { "stringUnit" : { "state" : "needs_review", "value" : "Thiết lập GitHub cho Cloud" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "needs_review", "value" : "Cloud 的 GitHub 设置" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "needs_review", "value" : "Cloud 的 GitHub 設定" } }
+      }
+    }
+  },
+  "version" : "1.0"
+}
