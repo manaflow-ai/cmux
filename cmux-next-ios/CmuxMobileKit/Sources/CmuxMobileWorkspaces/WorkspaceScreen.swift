@@ -143,8 +143,9 @@ public struct WorkspaceScreen: View {
         return scheme != appearance
     }
 
-    /// The grid's card shape for the switch's stored value: Safari's unless a Debug or Demo
-    /// build names another (a release build has no Developer page to change it back on).
+    /// The grid's card shape for the switch's stored value: in a Debug or Demo build the stored
+    /// shape, else the switch's default (A, between the bars); Safari's in a release build, which
+    /// has no Developer page to change it back on.
     static func cardShape(_ stored: String) -> TabsKitCardShape {
         #if DEBUG
         TabsKitCardShape(rawValue: DevSwitch.tabsCardShape.allows(stored) ? stored : DevSwitch.tabsCardShape.defaultValue) ?? .safari
