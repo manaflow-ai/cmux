@@ -75,6 +75,9 @@ pub(super) struct OpenWork {
     turn_activity: TurnActivity,
     /// That turn's tool calls with no end logged (`stalled_turn.rs`).
     open_tools: std::collections::HashSet<String>,
+    /// That turn's open `WaitMsBeforeAsync` calls (`acp_background.rs`).
+    #[serde(default, skip_serializing_if = "super::processes::AcpBackground::is_empty")]
+    acp_background: super::processes::AcpBackground,
     /// The `session/prompt` request id written to this host for that turn,
     /// and its answer when it is already logged.
     prompt_request: Option<Value>,
@@ -1140,6 +1143,7 @@ impl Hub {
                     self.recovered_floor(session, control, device.as_deref());
                     *session.open_tools.lock().unwrap_or_else(|e| e.into_inner()) =
                         work.open_tools.clone();
+                    self.recover_acp_background(session, work.acp_background.clone());
                     self.watch_stalled_turn(
                         session,
                         Some(TurnActivity {
