@@ -9,7 +9,12 @@ import {
   type VirtualItem,
   type Virtualizer,
 } from "@tanstack/react-virtual";
-import { writeScrollTop } from "../agent-session/acpmux/conversation/scrollController";
+import {
+  lastScrollWriter,
+  scrollWrites,
+  writeScrollTop,
+  type ScrollWriter,
+} from "../agent-session/acpmux/conversation/scrollController";
 import { motionMode } from "./motion/motionMode";
 
 export type ChatVirtualizerOptions = {
@@ -329,6 +334,69 @@ export function readOffsetIn(
 
 const skipResizeAdjustmentDuringScroll = (): false => false;
 
+/// Writers that carry the reader's own wheel or fling: their scroll events may coalesce inside the overscan cushion
+/// like native ones. Any other write since the last scroll event (a Jump to latest glide, follow, find, a fold) is the
+/// transcript placing the view, and the virtualizer takes each of its offsets: a glide whose steps were coalesced kept a
+/// stale offset to its end and landed later (chat-felt-scroll "jump to bottom" while streaming, PR #82751).
+const readerWriters: ReadonlySet<ScrollWriter> = new Set<ScrollWriter>(["wheel", "momentum"]);
+
+/// True when something other than the reader wrote the scroller's offset since `seen` writes.
+function placedSince(el: HTMLDivElement | null, seen: number): boolean {
+  if (!el || scrollWrites(el) === seen) return false;
+  const writer = lastScrollWriter(el);
+  return writer !== undefined && !readerWriters.has(writer);
+}
+
+/// Returns true when the currently mounted overscan window still covers the visible viewport at
+/// `offset` with at least `cushionRows` mounted rows remaining on both edges, so forwarding an
+/// intermediate `isScrolling=true` offset would only churn off-screen overscan rows.
+function withinOverscanCushion(
+  instance: Virtualizer<HTMLDivElement, Element>,
+  offset: number,
+  lastForwarded: number,
+): boolean {
+  const overscan = instance.options.overscan;
+  if (overscan < 4) return false;
+  const range = instance.range;
+  const measurements = instance.measurementsCache;
+  const rect = instance.scrollRect;
+  if (!range || !rect || rect.height <= 0 || measurements.length === 0) return false;
+
+  const count = measurements.length;
+  // Never coalesce while TanStack Virtual is holding a visual shift (`holdOffset !== 0`) or across
+  // large jumps inside a very tall row, so anchor adjustments and scrollOffset stay tight.
+  const firstVisible = instance.getVirtualItems()[0];
+  if (firstVisible && (measurements[firstVisible.index]?.start ?? firstVisible.start) !== firstVisible.start) {
+    return false;
+  }
+  const maxStepPx = Math.min(280, rect.height * 0.5);
+  if (Math.abs(offset - lastForwarded) > maxStepPx) return false;
+
+  const maxScroll = Math.max(0, instance.getTotalSize() - rect.height);
+  const endZone = Math.max(128, instance.options.scrollEndThreshold + 64);
+  // Always forward exact offsets inside (or crossing) the bottom end-anchor zone or top boundary.
+  if (maxScroll - offset <= endZone || maxScroll - lastForwarded <= endZone) return false;
+  const topZone = instance.options.paddingStart + 64;
+  if (offset <= topZone || lastForwarded <= topZone) return false;
+
+  // TanStack's `range` is the visible window before overscan; mounted items span
+  // `[range.startIndex - overscan, range.endIndex + overscan]`.
+  const mountedStartIdx = Math.max(0, range.startIndex - overscan);
+  const mountedEndIdx = Math.min(count - 1, range.endIndex + overscan);
+  const cushionRows = Math.max(2, Math.floor(overscan / 2));
+  const safeStartIdx = Math.min(mountedEndIdx, mountedStartIdx + cushionRows);
+  const safeEndIdx = Math.max(mountedStartIdx, mountedEndIdx - cushionRows);
+  const safeStartItem = measurements[safeStartIdx];
+  const safeEndItem = measurements[safeEndIdx];
+  if (!safeStartItem || !safeEndItem) return false;
+
+  const viewportStart = offset;
+  const viewportEnd = offset + rect.height;
+  const coveredTop = mountedStartIdx === 0 || viewportStart >= safeStartItem.start;
+  const coveredBottom = mountedEndIdx >= count - 1 || viewportEnd <= safeEndItem.end;
+  return coveredTop && coveredBottom;
+}
+
 /**
  * Thin wrapper around `@tanstack/react-virtual` chat end-anchored mode (`anchorTo: "end"`).
  * Lives under `src/ui/` alongside `VirtualList.tsx` so React Compiler can optimize transcript
@@ -341,6 +409,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
   const readOffsetRef = useRef<((offset: number) => void) | null>(null);
   // One offset read per ResizeObserver batch (`measureElement` below), cleared after the batch's task.
+  const resetCoalesceRef = useRef<(() => void) | null>(null);
   const offsetReadRef = useRef(false);
   const visibleSizeChange = useRef(false);
   const lastHoldOffsetRef = useRef(0);
@@ -448,7 +517,12 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         }
       }),
     observeElementOffset: (instance, cb) => {
+      let wasScrolling = false;
+      let lastForwarded = instance.scrollOffset ?? 0;
+      let seenWrites = instance.scrollElement ? scrollWrites(instance.scrollElement) : 0;
       const reportOffset = (offset: number, scrolling: boolean) => {
+        wasScrolling = scrolling;
+        lastForwarded = offset;
         const adjustment = instance.shouldAdjustScrollPositionOnItemSizeChange;
         if (adjustment === undefined || adjustment === skipResizeAdjustmentDuringScroll) {
           // A growing row must not compete with a wheel gesture. At rest, let TanStack
@@ -461,10 +535,21 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       };
       syncOffsetRef.current = (offset: number) => reportOffset(offset, false);
       readOffsetRef.current = (offset: number) => reportOffset(offset, true);
-      const cleanup = observeElementOffset(instance, reportOffset);
+      resetCoalesceRef.current = () => {
+        wasScrolling = false;
+      };
+      const cleanup = observeElementOffset(instance, (offset, scrolling) => {
+        const placed = placedSince(instance.scrollElement, seenWrites);
+        if (instance.scrollElement) seenWrites = scrollWrites(instance.scrollElement);
+        if (!placed && scrolling && wasScrolling && withinOverscanCushion(instance, offset, lastForwarded)) {
+          return;
+        }
+        reportOffset(offset, scrolling);
+      });
       return () => {
         syncOffsetRef.current = null;
         readOffsetRef.current = null;
+        resetCoalesceRef.current = null;
         if (instance.shouldAdjustScrollPositionOnItemSizeChange === skipResizeAdjustmentDuringScroll) {
           instance.shouldAdjustScrollPositionOnItemSizeChange = undefined;
         }
@@ -474,6 +559,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     scrollToFn: (offset, { adjustments = 0, behavior }, instance) => {
       const el = instance.scrollElement;
       if (!el) return;
+      resetCoalesceRef.current?.();
       const target = Math.max(0, offset + adjustments);
       if (behavior === "smooth" && typeof el.scrollTo === "function" && motionMode(el.ownerDocument, el) === "full") {
         el.scrollTo({ top: target, behavior: "smooth" });
