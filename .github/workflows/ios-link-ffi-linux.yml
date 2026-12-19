@@ -141,8 +141,8 @@ jobs:
             echo "registry-prefix=ios-link-ffi-cargo-registry-v1-"
             echo "registry-key=ios-link-ffi-cargo-registry-v1-$rust_inputs"
             echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
-            echo "swift-prefix=ios-link-ffi-swiftpm-v1-"
-            echo "swift-key=ios-link-ffi-swiftpm-v1-$swift_inputs"
+            echo "swift-prefix=ios-link-ffi-swiftpm-v2-"
+            echo "swift-key=ios-link-ffi-swiftpm-v2-$swift_inputs"
           } >> "$GITHUB_OUTPUT"
 
       - name: Restore R2 Cargo target cache
@@ -242,8 +242,28 @@ jobs:
           path: ${{ steps.r2-cargo-strip.outputs.registry-path }}
           key: ${{ steps.r2-cache-key.outputs.registry-key }}
 
-      - name: Save R2 SwiftPM build cache
+      - name: Prepare R2 SwiftPM dependency cache for save
+        id: r2-swiftpm-prep
         if: ${{ steps.tested.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cache-key.outputs.swift-key != '' && steps.r2-swiftpm.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          # Only save relocatable dependency state (checkouts/repositories/artifacts/workspace-state.json),
+          # never slot-bound .build/<triple>/debug/ModuleCache or *.pch files that bake the elastic slot path.
+          build_dir="cmux-next-ios/CmuxMobileKit/.build"
+          if [[ -d "$build_dir" ]]; then
+            for entry in "$build_dir"/* "$build_dir"/.[!.]*; do
+              [[ -e "$entry" || -L "$entry" ]] || continue
+              case "${entry##*/}" in
+                artifacts|checkouts|repositories|workspace-state.json|Package.resolved) ;;
+                *) rm -rf -- "$entry" ;;
+              esac
+            done
+          fi
+
+      - name: Save R2 SwiftPM build cache
+        if: ${{ steps.r2-swiftpm-prep.outcome == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cache-key.outputs.swift-key != '' && steps.r2-swiftpm.outputs.cache-hit != 'true' }}
         continue-on-error: true
         timeout-minutes: 5
         uses: ./.github/actions/cache-save
