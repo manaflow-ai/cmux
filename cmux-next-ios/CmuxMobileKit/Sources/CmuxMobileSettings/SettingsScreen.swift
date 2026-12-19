@@ -286,15 +286,18 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     }
 
     private func feedbackSection(_ proxy: ScrollViewProxy) -> some View {
-        Section {
-            FeedbackComposer(draft: feedback, email: auth.user?.email) {
+        // Observe the submission state here. Only the field reads the per-keystroke bindings.
+        @Bindable var draft = feedback
+        return Section {
+            FeedbackComposer(message: $draft.message, replyEmail: $draft.replyEmail, email: auth.user?.email,
+                             sending: feedback.pending != nil, result: feedback.status, enqueue: feedback.enqueue) {
                 withAnimation(theme.motion.gentle.animation.unlessReduceMotion) {
                     proxy.scrollTo("feedback", anchor: .center)
                 }
             }
-                .id("feedback")
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                .listRowBackground(Color.clear)
+            .id("feedback")
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            .listRowBackground(Color.clear)
         } header: {
             Text(FeedbackStrings.send)
         }

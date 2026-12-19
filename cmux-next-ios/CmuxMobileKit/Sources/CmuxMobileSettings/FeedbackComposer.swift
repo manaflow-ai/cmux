@@ -20,21 +20,18 @@ final class FeedbackDraft {
 
     enum Status { case idle, sent, failed }
 
-    var message = "" { didSet { status = .idle } }
-    var replyEmail = "" { didSet { status = .idle } }
+    var message = "" { didSet { if status != .idle { status = .idle } } }
+    var replyEmail = "" { didSet { if status != .idle { status = .idle } } }
     private(set) var pending: Submission?
     private(set) var status = Status.idle
 
-    private var trimmed: String { message.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var tooLong: Bool { trimmed.utf16.count > FeedbackClient.messageLimit }
-    var sending: Bool { pending != nil }
-
-    func canSend(email: String) -> Bool {
-        !sending && !trimmed.isEmpty && !tooLong && FeedbackClient.isValidEmail(email)
+    static func isValid(message: String, email: String) -> Bool {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed.utf16.count <= FeedbackClient.messageLimit && FeedbackClient.isValidEmail(email)
     }
 
     func enqueue(email: String) {
-        guard canSend(email: email) else { return }
+        guard pending == nil, Self.isValid(message: message, email: email) else { return }
         status = .idle
         pending = Submission(email: email, message: message)
     }
@@ -68,8 +65,12 @@ final class FeedbackDraft {
 }
 
 struct FeedbackComposer: View {
-    @Bindable var draft: FeedbackDraft
+    @Binding var message: String
+    @Binding var replyEmail: String
     let email: String?
+    let sending: Bool
+    let result: FeedbackDraft.Status
+    let enqueue: (String) -> Void
     let reveal: () -> Void
     @State private var focused = false
     @FocusState private var editingEmail: Bool
@@ -80,14 +81,14 @@ struct FeedbackComposer: View {
         return email
     }
 
-    private var replyTo: String { accountEmail ?? draft.replyEmail.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSend: Bool { draft.canSend(email: replyTo) }
+    private var replyTo: String { accountEmail ?? replyEmail.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSend: Bool { !sending && FeedbackDraft.isValid(message: message, email: replyTo) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if accountEmail == nil {
-                TextField(FeedbackStrings.replyEmail, text: $draft.replyEmail)
-                    .disabled(draft.sending)
+                TextField(FeedbackStrings.replyEmail, text: $replyEmail)
+                    .disabled(sending)
                     .focused($editingEmail)
                     .textContentType(.emailAddress)
                     .keyboardType(.emailAddress)
@@ -100,16 +101,16 @@ struct FeedbackComposer: View {
             }
 
             VStack(alignment: .leading, spacing: 0) {
-                FeedbackComposerField(text: $draft.message, placeholder: FeedbackStrings.placeholder,
+                FeedbackComposerField(text: $message, placeholder: FeedbackStrings.placeholder,
                                       isFocused: $focused, onSend: send)
-                    .disabled(draft.sending)
+                    .disabled(sending)
                     .padding(.horizontal, FeedbackMetrics.textInset)
                     .padding(.top, FeedbackMetrics.textTop)
                     .padding(.bottom, FeedbackMetrics.textBottom)
 
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
-                    if draft.sending {
+                    if sending {
                         CmuxSpinner(tint: feedbackTheme.colors.label2.color, role: .inline)
                             .controlSize(.small)
                             .accessibilityLabel(FeedbackStrings.sending)
@@ -126,7 +127,7 @@ struct FeedbackComposer: View {
             .background {
                 Color.clear
                     .contentShape(.rect)
-                    .onTapGesture { if !draft.sending { focused = true } }
+                    .onTapGesture { if !sending { focused = true } }
                     .accessibilityHidden(true)
             }
             .cmuxMobileGlassEffect(.regular, in: RoundedRectangle(cornerRadius: FeedbackMetrics.cardRadius, style: .continuous))
@@ -165,12 +166,12 @@ struct FeedbackComposer: View {
 
     @ViewBuilder private var status: some View {
         Group {
-            if draft.tooLong {
+            if message.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > FeedbackClient.messageLimit {
                 Text(FeedbackStrings.tooLong).foregroundStyle(feedbackTheme.colors.danger.color)
-            } else if draft.sending {
+            } else if sending {
                 Text(FeedbackStrings.sending)
             } else {
-                switch draft.status {
+                switch result {
                 case .idle: Text(FeedbackStrings.footer)
                 case .sent: Text(FeedbackStrings.sent).foregroundStyle(feedbackTheme.colors.success.color)
                 case .failed: Text(FeedbackStrings.error).foregroundStyle(feedbackTheme.colors.danger.color)
@@ -186,7 +187,7 @@ struct FeedbackComposer: View {
         guard canSend else { return }
         focused = false
         editingEmail = false
-        draft.enqueue(email: replyTo)
+        enqueue(replyTo)
     }
 }
 
