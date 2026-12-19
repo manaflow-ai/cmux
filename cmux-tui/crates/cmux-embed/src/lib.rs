@@ -29,6 +29,14 @@ use std::sync::OnceLock;
 /// dependency, and the build proves the bytes inflate back to the file.
 pub use cmux_embed_macros::packed_str;
 
+/// `minified_json!(include_str!("path"))`: the JSON file with the whitespace
+/// between its tokens dropped at compile time, as a `&'static str`. For JSON
+/// kept as plain text because it is borrowed for the life of the process
+/// (shared clean pages), where [`packed_str!`] would give each process its own
+/// inflated heap copy. The build proves the minified text parses to the same
+/// value as the file.
+pub use cmux_embed_macros::minified_json;
+
 /// A text compiled in zstd-compressed by [`packed_str!`].
 pub struct PackedStr {
     packed: &'static [u8],

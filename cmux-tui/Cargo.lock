@@ -2267,6 +2267,7 @@ name = "cmux-embed"
 version = "0.1.0"
 dependencies = [
  "cmux-embed-macros",
+ "serde_json",
  "zstd",
 ]
 
@@ -2274,6 +2275,7 @@ dependencies = [
 name = "cmux-embed-macros"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "zstd",
 ]
 
