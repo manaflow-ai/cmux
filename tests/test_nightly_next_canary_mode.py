@@ -254,7 +254,7 @@ class WiringTests(unittest.TestCase):
 class VerdictDurabilityTests(unittest.TestCase):
     """A scheduled tick marks a build checked only once its verdict is durable:
     a runner or download error records no verdict, and a failed dispatch of
-    nightly-next-verdict.yml fails the run and leaves the build for the next tick."""
+    the local verdict job records no marker when the artifact cannot be checked."""
 
     jobs = yaml.safe_load((ROOT / ".github/workflows/nightly-next-canary.yml").read_text())["jobs"]
 
@@ -396,106 +396,20 @@ class VerdictDurabilityTests(unittest.TestCase):
         self.assertNotIn("DMG_LENGTH", self.step("canary", "Download the feed's DMG")["run"])
         self.assertIn("DMG_LENGTH", self.step("canary", "Check Gatekeeper and the notary tickets")["run"])
 
-    def test_a_build_is_marked_checked_only_after_its_verdict_dispatch(self):
+    def test_a_build_is_marked_checked_only_after_its_local_verdict(self):
         uses = [s.get("uses", "") for s in self.jobs["canary"]["steps"]]
         self.assertFalse(any(u.startswith("actions/cache/save@") for u in uses), "the canary job saves the marker")
         steps = self.jobs["verdict"]["steps"]
         names = [s.get("name") for s in steps]
-        dispatch = names.index("Write the verdict to R2")
+        record = names.index("Record the canary verdict")
+        checked = names.index("Record the checked verdict")
         save = next(i for i, s in enumerate(steps) if s.get("uses", "").startswith("actions/cache/save@"))
-        self.assertLess(dispatch, save)
-        for s in steps[dispatch + 1:save + 1]:
-            self.assertEqual(s.get("if"), "success()", s.get("name"))
+        self.assertLess(record, checked)
+        self.assertLess(checked, save)
+        self.assertEqual(steps[checked]["if"], "success()")
+        self.assertEqual(steps[save]["if"], "success()")
         self.assertEqual(steps[save]["with"]["key"], "${{ env.CANARY_CACHE_PREFIX }}${{ needs.pick.outputs.build }}")
 
-    def durable(self, document: str | None) -> str:
-        """Run the pick job's durable-verdict read against a `curl` that serves
-        this verdicts/<build>.json body (None: the document is missing)."""
-        with tempfile.TemporaryDirectory() as tmp:
-            bin_dir = Path(tmp)
-            if document is not None:
-                (bin_dir / "doc").write_text(document)
-            (bin_dir / "curl").write_text(f"""#!/bin/bash
-out=
-while [ $# -gt 0 ]; do [ "$1" = -o ] && {{ out=$2; shift; }}; case "$1" in https://*) echo "$1" >> {tmp}/urls ;; esac; shift; done
-[ -f {tmp}/doc ] || {{ echo "curl: (22) 404" >&2; exit 22; }}
-cp {tmp}/doc "$out"
-""")
-            (bin_dir / "curl").chmod(0o755)
-            env = yaml.safe_load((ROOT / ".github/workflows/nightly-next-canary.yml").read_text())["env"]
-            result, output = self.run_step("pick", "Read the build's durable verdict",
-                                           {"BUILD": "4100", "NIGHTLY_NEXT_FEED": env["NIGHTLY_NEXT_FEED"],
-                                            "NIGHTLY_NEXT_VERDICTS_BASE": env["NIGHTLY_NEXT_VERDICTS_BASE"]},
-                                           path=bin_dir)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            # The verdicts' folder nightly-next-verdict.yml writes (nightly-next/next/verdicts/), not the feed's.
-            self.assertTrue((bin_dir / "urls").read_text().startswith(
-                "https://files-next.cmux.com/nightly-next/next/verdicts/4100.json?"), (bin_dir / "urls").read_text())
-            return output
-
-    def test_a_step_writes_nothing_where_the_tests_run(self):
-        # The durable-verdict step downloads verdict.json into its working
-        # folder; run from a checkout, it must not leave the file there.
-        with tempfile.TemporaryDirectory() as here:
-            before = os.getcwd()
-            os.chdir(here)
-            try:
-                self.durable('{"build": "4100", "verdict": "pass"}')
-            finally:
-                os.chdir(before)
-            self.assertEqual(os.listdir(here), [])
-
-    def test_a_marked_build_is_checked_only_while_its_verdict_document_exists(self):
-        # The dispatch was accepted, but nightly-next-verdict.yml failed before
-        # its upload: the marker alone must not suppress the build forever.
-        self.assertIn("written=true", self.durable('{"build": "4100", "verdict": "pass"}'))
-        self.assertIn("written=true", self.durable('{"build": "4100", "verdict": "fail"}'))
-        self.assertNotIn("written=", self.durable(None))
-        self.assertNotIn("written=", self.durable('{"build": "4099", "verdict": "pass"}'))
-        self.assertNotIn("written=", self.durable("not json"))
-        checked = self.jobs["pick"]["outputs"]["checked"]
-        self.assertIn("steps.seen.outputs.cache-hit == 'true'", checked)
-        self.assertIn("steps.durable.outputs.written == 'true'", checked)
-
-    def dispatch(self, *answers: str) -> subprocess.CompletedProcess:
-        """Run the dispatch step against a `gh` that gives these answers in turn
-        (`ok`, or the error text it prints before exiting 1)."""
-        with tempfile.TemporaryDirectory() as tmp:
-            bin_dir = Path(tmp)
-            for i, answer in enumerate(answers):
-                (bin_dir / f"answer{i}").write_text(answer)
-            (bin_dir / "gh").write_text(f"""#!/bin/bash
-n=$(cat {tmp}/count 2>/dev/null || echo 0); echo $((n + 1)) > {tmp}/count
-answer="$(cat {tmp}/answer$n 2>/dev/null || echo 'no more answers')"
-[ "$answer" = ok ] && exit 0
-echo "$answer" >&2; exit 1
-""")
-            (bin_dir / "sleep").write_text("#!/bin/bash\nexit 0\n")
-            for tool in ("gh", "sleep"):
-                (bin_dir / tool).chmod(0o755)
-            result, _ = self.run_step("verdict", "Write the verdict to R2",
-                                      {"GH_TOKEN": "t", "BUILD": "4100", "VERDICT": "pass"}, path=bin_dir)
-            result.calls = int((bin_dir / "count").read_text())
-            return result
-
-    def test_a_failed_dispatch_fails_the_verdict_job(self):
-        result = self.dispatch("HTTP 422: Workflow does not have 'workflow_dispatch' trigger")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.calls, 1)
-
-    def test_a_rate_limited_dispatch_is_retried(self):
-        limited = "HTTP 403: API rate limit exceeded for installation"
-        result = self.dispatch(limited, "ok")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.calls, 2)
-        result = self.dispatch(limited, limited, limited)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.calls, 3)
-
-    def test_the_dispatch_succeeds_on_the_first_answer(self):
-        result = self.dispatch("ok")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.calls, 1)
 
 
 if __name__ == "__main__":

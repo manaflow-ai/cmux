@@ -81,7 +81,7 @@ SHARED_NIGHTLY_GROUPS = {
 # The nightly-next push slot with the one job on (docs/ci/nightly-workflow-notes.md#note-19): the
 # workflow-level push group moved to the one job, with the same rule. A newer loop run replaces only a pending
 # one, and main's tick promotes nothing while one is pending (run_holds_group), so none is ever replaced; other
-# runs' nightly-next-one stays run-scoped. tests/test_nightly_next_push_slot_at_build.py evaluates it.
+# runs' nightly-next-one stays run-scoped. the push-slot guard evaluates it.
 PUSH_SLOT_JOBS = {
     # One slot per signer Mac (docs/ci/nightly-workflow-notes.md#note-33); no picked host takes the run's own
     # slot, never a shared one (#70704). `&& true` is the one-mini switch (vars.CI_NIGHTLY_MINI == ''), which #75070

@@ -24,7 +24,7 @@ env:
 jobs:
   kick:
     if: github.repository == 'manaflow-ai/cmux'
-    name: Ask the DEV dispatcher and the nightly-next tick for the newest tip
+    name: Ask the DEV dispatcher and the nightly publisher for the newest tip
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-secret' }} # frozen-label: holds a write token; the dev-kick test keeps it on a one-job runner
     timeout-minutes: 3
     permissions:
@@ -74,14 +74,12 @@ jobs:
           set -uo pipefail
           eval "$KICK"
           kick gh workflow run cmux-next-dev-daily-dispatch.yml --repo "$GH_REPO" --ref main
-      # The nightly-next tick (nightly-next-tick.yml on main) at landing too. It heard of a landing only from its
-      # 5-minute cron, or 15-26 min later when cmux-next or cmux-tui artifacts finished (86dc299b, 2026-11-14: landed
-      # 04:29:21Z; they finished 04:44 and 04:55). With no sha the tick applies its rolling rule, which starts nothing
-      # beside a running build and promotes only a buildable commit.
-      - name: Dispatch nightly-next-tick.yml on main
+      # The publisher workflow owns the direct promotion request. Passing the source
+      # commit avoids a second scheduler and lets nightly.yml's push path publish it.
+      - name: Dispatch nightly.yml promotion on main
         if: ${{ !cancelled() }}
         env: *kick-env
         run: |
           set -uo pipefail
           eval "$KICK"
-          kick gh workflow run nightly-next-tick.yml --repo "$GH_REPO" --ref main
+          kick gh workflow run nightly.yml --repo "$GH_REPO" --ref main -f promote_nightly_next_sha="$GITHUB_SHA"

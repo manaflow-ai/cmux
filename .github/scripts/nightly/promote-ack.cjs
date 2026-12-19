@@ -13,7 +13,6 @@ const decision = await guard.decide({
   requireApproval: true,
   sha: (process.env.REQUESTED_SHA || '').trim(),
   surfaceText: fs.readFileSync(`${process.env.GITHUB_WORKSPACE}/.github/release-surface.txt`, 'utf8'),
-  verifyTrain: guard.trainVerifier(`${process.env.GITHUB_WORKSPACE}/scripts/ci/nightly_next_train.py`, { cwd: process.env.GITHUB_WORKSPACE }),
 });
 const approvers = await guard.approvedBy({ github, owner, repo, runId: context.runId });
 const policy = guard.parsePolicy(fs.readFileSync(`${process.env.GITHUB_WORKSPACE}/.github/release-surface.txt`, 'utf8'));

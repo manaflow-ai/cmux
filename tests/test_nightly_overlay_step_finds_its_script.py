@@ -41,21 +41,15 @@ def git(cwd: Path, *args: str) -> str:
 class OverlayStepFindsItsScript(unittest.TestCase):
     def test_local_overlay_runs_without_a_root_checkout(self) -> None:
         # PR #75047 ran a script present in a full checkout but missing from the preflight
-        # archive and from the picker's workspace root. Exercise the actual YAML steps.
+        # archive and from the workflow's workspace root. Exercise the actual YAML steps.
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         sha = git(ROOT, "rev-parse", "HEAD")
         objects = git(ROOT, "rev-parse", "--path-format=absolute", "--git-path", "objects")
-        for layout in ("mirror", "sparse", "picker", "signer", "smoke"):
-            job = {"picker": "pick-nightly-build-runner", "signer": "pick-nightly-next-signer",
-                   "smoke": "nightly-next-one"}.get(
-                layout, "runner-preflight")
+        for layout in ("mirror", "sparse", "smoke"):
+            job = {"smoke": "nightly-next-one"}.get(layout, "runner-preflight")
             steps = jobs[job]["steps"]
-            # The signer uses checked-in scripts directly (#79728). Exercise its actual pick before ci-stable.
             if layout == "smoke":
                 step = next(s for s in steps if "launch-smoke-gate.sh" in s.get("run", ""))
-            elif layout == "signer":
-                step = next(s for s in steps if s.get("id") == "pick")
-                self.assertTrue(step.get("continue-on-error"))
             else:
                 step = next(s for s in steps if s.get("name", "").startswith("Use local cmux-infra scripts/ci"))
                 self.assertFalse(step.get("continue-on-error"))
@@ -96,7 +90,7 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                     inputs = action["with"]
                     self.assertEqual(inputs["ref"], "${{ github.sha }}")
                     checkout = workspace / inputs.get("path", "")
-                    self.assertEqual(checkout, workspace / ".publish-tooling" if layout in ("picker", "signer", "smoke") else workspace)
+                    self.assertEqual(checkout, workspace / ".publish-tooling" if layout == "smoke" else workspace)
                     git_fixture_env.init_repo(checkout, env=env)
                     cone = "--no-cone" if str(inputs.get("sparse-checkout-cone-mode")).lower() == "false" else "--cone"
                     run("git", "sparse-checkout", "set", cone, "--stdin", cwd=checkout, stdin=inputs["sparse-checkout"])
@@ -105,15 +99,11 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 if layout == "smoke":
                     self.check_launch_smoke(checkout, env, run, step["run"])
                     continue
-                if layout == "signer":
-                    self.check_signer(checkout, env, run, step["run"])
-                    continue
-
-                script = "nightly_build_runner.py" if layout == "picker" else "nightly_runner_preflight.py"
+                script = "nightly_runner_preflight.py"
                 target = checkout / "scripts/ci" / script
                 original = target.read_bytes()
                 command = ("bash", "-eo", "pipefail", "-c", step["run"])
-                # The runner starts the step in its working-directory (the picker's .publish-tooling checkout).
+                # The runner starts the step in its configured working directory.
                 wd = str(step.get("working-directory") or "").replace("${{ github.workspace }}", "").strip("/")
                 step_cwd = workspace / wd if wd else workspace
                 env["CI_INFRA_PIN"] = "1" * 40
@@ -121,8 +111,8 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 self.assertIn("no local copy", run(*command, cwd=step_cwd))
                 self.assertEqual(target.read_bytes(), original)
                 del env["CI_INFRA_PIN"]
-                # A reused picker workspace can also have a stale copy at the root.
-                stale = workspace if layout == "picker" else workspace / "unrelated"
+                # A reused workspace can also have a stale copy at the root.
+                stale = workspace / "unrelated"
                 helper = stale / SCRIPT
                 helper.parent.mkdir(parents=True)
                 helper.write_text("exit 47\n")
@@ -135,10 +125,9 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                 self.assertEqual(target.read_text(), "local overlay")
                 self.assertEqual(stale_target.read_text(), "unrelated")
 
-                # RC uses the same picker subdirectory and a full root checkout in decide.
+                # RC uses the same overlay and a full root checkout in decide.
                 env["GITHUB_REF"] = "refs/heads/rc/test"
-                if layout != "picker":
-                    env["GITHUB_JOB"] = "decide"
+                env["GITHUB_JOB"] = "decide"
                 target.write_bytes(original)
                 run(*command, cwd=step_cwd)
                 self.assertEqual(target.read_text(), "local overlay")
@@ -152,18 +141,6 @@ class OverlayStepFindsItsScript(unittest.TestCase):
                         required.unlink()
                     result = subprocess.run(command, cwd=step_cwd, env=env, capture_output=True, timeout=10)
                     self.assertNotIn(result.returncode, (0, 47), state)
-                if layout == "picker":
-                    # Another ref skips the checkout, so the step is gated on the same ref condition
-                    # as the checkout (after stripping the host-mirror fallback guard on actions/checkout).
-                    action_if = re.sub(
-                        r"\s*&&\s*steps\.mirror-1\.outputs\.served\s*!=\s*'true'$",
-                        "",
-                        str(action.get("if") or ""),
-                    )
-                    if action_if.startswith("(") and action_if.endswith(")"):
-                        action_if = action_if[1:-1]
-                    self.assertEqual(step.get("if"), action_if)
-                    self.assertIn("refs/heads/nightly-next", step["if"])
 
     def check_launch_smoke(self, checkout, env, run, command):
         # The signer smokes through its own sparse copy before any CI overlay can fill missing files.

@@ -23,60 +23,11 @@ env:
   SOURCE_WORKFLOW_PATHS: .github/workflows/cmux-next.yml
 
 jobs:
-  # Picks sign's runner (scripts/ci/signing_runner.py): the Blacksmith macOS label whose queue moves, and the other
-  # size for a re-run. Never an owned Mac: the side lane's minis run pull request jobs as the same macOS user, so DEV
-  # signing secrets stay on ephemeral Blacksmith, as main's copy (which runs) signs on Blacksmith Linux. The pick
-  # reads no routing token and offers no owned label (no ENABLED, no OWNED_LABELS), so its `owned` is always empty
-  # and sign-blacksmith never runs (tests/test_cmux_next_dev_daily_sign_ephemeral.py). actions: read is the queue
-  # janitor's pool snapshot. A failed pick reads as success, and sign then falls back to Blacksmith 6 vCPU. The pick
-  # is a few API reads (nightly.yml's twin: W44 p50 9 s), so it takes the linux_4 pool on every attempt
-  # (the hosted pool started nothing for hours on 2026-11-18), never 16 or 32 vCPU (Leo, 2026-11-01: "surely we measured the signign we
-  # dont need 32/16 just for signing").
-  pick-sign-runner:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
-    environment:
-      name: ci-routing-agent
-      deployment: false
-    continue-on-error: true
-    # Checkout, then the token mints 1 + 1 and the pick 3.
-    timeout-minutes: 8
-    permissions:
-      actions: read
-      contents: read
-    outputs:
-      owned: ${{ steps.pick.outputs.owned }}
-      runner: ${{ steps.pick.outputs.runner }}
-      alternate: ${{ steps.pick.outputs.alternate }}
-    steps:
-      - name: Checkout the picker
-        if: github.repository_owner == 'manaflow-ai'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.repository_owner == 'manaflow-ai'"
-        uses: ./.github/actions/ci-infra-lay
-        with:
-          path: scripts/ci
-      - name: Pick the signing runner
-        id: pick
-        if: github.repository_owner == 'manaflow-ai'
-        continue-on-error: true
-        timeout-minutes: 3
-        env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          SNAPSHOT_TOKEN: ${{ github.token }}
-          CANDIDATE: ${{ vars.MACOS_RUNNER_26 }}
-        run: python3 scripts/ci/signing_runner.py
-
   sign:
-    needs: [pick-sign-runner]
-    # The source run is checked again by id in the first step. pick-sign-runner is continue-on-error: a
-    # timed-out pick ends `cancelled`, and without !cancelled() that skipped this signer; its empty outputs
-    # fall back to the runs-on default (tests/test_nightly_delivery_concurrency.py).
+    # DEV signing never uses the routing picker. The ephemeral Blacksmith label
+    # is the direct request, with cmux-mac retained for internal runs.
+    # The source run is checked again by id in the first step. The direct runner
+    # request keeps a timed-out source handoff from reaching the signing steps.
     if: "!cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
     name: Sign cmux NEXT DEV
     # No concurrency group: a group keeps one pending run and replaces it with
@@ -87,17 +38,17 @@ jobs:
     # sidecar without secrets; publish uploads only the archive it tested.
     environment: release
     # Blacksmith only (ephemeral), never an owned Mac or the side lane's label.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
     timeout-minutes: 30
-    permissions: &sign-permissions
+    permissions:
       actions: read
       contents: read
-    outputs: &sign-outputs
+    outputs:
       # owned when the claim gate passed on an owned Mac; the Blacksmith twin signs when it did not.
       claim: ${{ steps.claim-gate.outputs.claim }}
       signed: ${{ steps.package.outputs.signed }}
       source_sha: ${{ steps.package.outputs.source_sha }}
-    env: &sign-env
+    env:
       SOURCE_RUN_ID: ${{ inputs.source_run_id }}
       RELEASE_TAG: cmux-next-dev
       APP_NAME: cmux NEXT DEV
@@ -109,7 +60,7 @@ jobs:
         cmux NEXT DEV Release compile
         cmux app scheme compile (Debug)
         cmux-next Release compile (Xcode 26)
-    steps: &sign-steps
+    steps:
       # First, before the checkout's token or any secret: on an owned Mac this job holds the whole
       # mini (glaeda's exclusive class) or fails here (tests/test_ci_signing_owned_mac.py CLAIM_GATE).
       - name: Hold the signing slot before any credential
@@ -302,28 +253,11 @@ jobs:
               || security delete-keychain "$CMUX_NEXT_DEV_DAILY_KEYCHAIN" >/dev/null 2>&1 || true
           fi
 
-  sign-blacksmith:
-    needs: [pick-sign-runner, sign]
-    # The same run signs on Blacksmith when the owned Mac took sign but its claim gate never passed
-    # (glaeda refused the job).
-    # The pick offers no owned Mac now, so `owned` is empty and this job skips; it stays until the jobs after it stop
-    # reading it.
-    if: "!cancelled() && github.run_attempt == 1 && needs.pick-sign-runner.outputs.owned != '' && needs.sign.result != 'skipped' && needs.sign.result != 'cancelled' && needs.sign.outputs.claim != 'owned'"
-    name: Sign cmux NEXT DEV on Blacksmith
-    environment: release
-    # Blacksmith only: this run's sign when the owned Mac refused the job (its claim gate).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt > 1 && needs.pick-sign-runner.outputs.alternate || needs.pick-sign-runner.outputs.runner || 'cmux-mac' }}
-    timeout-minutes: 30
-    permissions: *sign-permissions
-    outputs: *sign-outputs
-    env: *sign-env
-    steps: *sign-steps
-
   verify:
     name: Verify signed cmux NEXT DEV
     # No environment and no secrets: this job runs the app's diff sidecar.
-    needs: [sign, sign-blacksmith]
-    if: ${{ !cancelled() && (needs.sign-blacksmith.result == 'skipped' && needs.sign.result || needs.sign-blacksmith.result) == 'success' && (needs.sign-blacksmith.outputs.signed || needs.sign.outputs.signed) == 'true' }}
+    needs: sign
+    if: ${{ !cancelled() && needs.sign.result == 'success' && needs.sign.outputs.signed == 'true' }}
     # CI v2 (RFD 0106 steps 8/9): the fleet scheduler places verify on an owned Mac; no picker job.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
     timeout-minutes: 15
@@ -374,12 +308,13 @@ jobs:
 
   publish:
     name: Publish cmux NEXT DEV
+    # Leo, 2026-11-18: "surely we measured the signign we dont need 32/16 just for signing".
     # Leo: "skip whatever else slows it (smoke, train gating, waiting for
     # nightly)." Signing and codesign verification remain the admission gate;
     # the sidecar verification job runs independently and never blocks the
     # cutting-edge DEV artifact.
-    needs: [sign, sign-blacksmith]
-    if: "!cancelled() && (needs.sign-blacksmith.result == 'skipped' && needs.sign.result || needs.sign-blacksmith.result) == 'success' && ((needs.sign-blacksmith.outputs.signed || needs.sign.outputs.signed) == 'true')"
+    needs: sign
+    if: "!cancelled() && needs.sign.result == 'success' && needs.sign.outputs.signed == 'true'"
     # This copy's publish updates the rolling release without a lease, so its
     # group still serializes it. main's copy, the one that runs, replaced the
     # group with an R2 lease and a newest-wins check.
@@ -393,7 +328,7 @@ jobs:
     env:
       RELEASE_TAG: cmux-next-dev
       APP_ARCHIVE_NAME: cmux-NEXT-DEV.zip
-      SOURCE_SHA: ${{ (needs.sign-blacksmith.outputs.source_sha || needs.sign.outputs.source_sha) }}
+      SOURCE_SHA: ${{ needs.sign.outputs.source_sha }}
     steps:
       - name: Download the signed app
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
