@@ -1,0 +1,16 @@
+name: probe mac xcode
+on:
+  push:
+    branches: [lane/ci-ios-xcode-probe]
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [blacksmith-6vcpu-macos-26, blacksmith-12vcpu-macos-26, blacksmith-6vcpu-macos-latest, nscloud-macos-tahoe-arm64-6x14, nscloud-macos-sequoia-arm64-6x14]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - run: |
+          sw_vers; ls /Applications | grep -i xcode; xcodebuild -version; xcrun simctl list runtimes; xcodebuild -showsdks | grep -i simulator
+          s=$(date +%s); 
