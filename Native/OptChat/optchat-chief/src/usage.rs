@@ -1316,7 +1316,10 @@ fn text(s: &Value, by: By) -> String {
                 "  {} {:>10}  {} {} {} {}\n",
                 clock(u(&row, "ts")),
                 usd(row["usd"].as_f64().unwrap_or(0.0)),
-                row["kind"].as_str().unwrap_or("?"),
+                row["purpose"]
+                    .as_str()
+                    .or_else(|| row["kind"].as_str())
+                    .unwrap_or("?"),
                 row["agent"]
                     .as_str()
                     .unwrap_or(row["key"].as_str().unwrap_or("")),

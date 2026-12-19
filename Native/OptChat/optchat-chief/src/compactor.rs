@@ -1554,41 +1554,37 @@ impl AcpmuxCompactor {
         // acpmux answers a refused Claude turn with a JSON-RPC error that
         // carries Claude Code's text (claude_stdio/inbound.rs), never with
         // `stopReason: "refusal"`; both are refusals.
-        let answer = answer.map_err(|e| {
-            if self.claude() && is_refusal_error(&e) {
-                ModelError::refusal(format!("refused: {e}"))
-            } else {
-                ModelError::new(format!("compactor session: {e}"))
-            }
-        })?;
-        self.count(node, &answer);
-        match answer.get("stopReason").and_then(Value::as_str) {
-            Some("refusal") => {
-                return Err(ModelError::refusal(format!("refused: {answer}")));
-            }
-            Some("max_tokens") => return Err(ModelError::new("reply hit max_tokens")),
-            Some("end_turn") | None => {}
-            Some(other) => {
+        let outcome = answer
+            .map_err(|e| {
+                if self.claude() && is_refusal_error(&e) {
+                    ModelError::refusal(format!("refused: {e}"))
+                } else {
+                    ModelError::new(format!("compactor session: {e}"))
+                }
+            })
+            .and_then(|answer| {
+                self.count(node, &answer);
+                match answer.get("stopReason").and_then(Value::as_str) {
+                    Some("refusal") => Err(ModelError::refusal(format!("refused: {answer}"))),
+                    Some("max_tokens") => Err(ModelError::new("reply hit max_tokens")),
+                    Some("end_turn") | None => Ok(()),
+                    Some(other) => Err(ModelError::new(format!(
+                        "the compactor turn stopped early ({other})"
+                    ))),
+                }
+            });
+        // A truncated or cancelled answer may already have a model receipt.
+        // Preserve the stop reason if the session log is also unavailable.
+        let events = match self.port.events(session, before) {
+            Ok(events) => events,
+            Err(error) => {
+                outcome?;
                 return Err(ModelError::new(format!(
-                    "the compactor turn stopped early ({other})"
+                    "reading the compactor reply: {error}"
                 )));
             }
-        }
-        let after = self
-            .live
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&node)
-            .map_or(0, |l| l.seq);
-        let events = self
-            .port
-            .events(session, after)
-            .map_err(|e| ModelError::new(format!("reading the compactor reply: {e}")))?;
-        if node == PROBE_NODE {
-            check_isolation(&events).map_err(ModelError::new)?;
-            self.check_model_known(&events);
-        }
-        let mut fold = TurnFold::after(after);
+        };
+        let mut fold = TurnFold::after(before);
         for event in &events {
             fold.apply(event);
         }
@@ -1608,6 +1604,11 @@ impl AcpmuxCompactor {
             {
                 l.served_model = Some(model);
             }
+        }
+        outcome?;
+        if node == PROBE_NODE {
+            check_isolation(&events).map_err(ModelError::new)?;
+            self.check_model_known(&events);
         }
         if let Some(error) = fold.ended().and_then(|e| e.error.clone()) {
             return Err(ModelError::new(format!("compactor turn: {error}")));
@@ -1735,30 +1736,40 @@ impl AcpmuxCompactor {
         let reply = self.first_call(request, Some(&last.retry), started);
         // The retry failed before it opened a session: the slot goes back.
         self.give_held(node);
-        if let Some(old) = old
-            && let Some(l) = self
-                .live
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get_mut(&node)
-        {
-            l.opened = old.opened;
-            l.prompts += old.prompts;
-            l.timing.add(old.timing);
-            l.cost = match (l.cost, old.cost) {
-                (Some(a), Some(b)) => Some(a + b),
-                (a, b) => a.or(b),
-            };
-            if let Some(u) = old.usage {
-                let sum = l.usage.get_or_insert_with(Usage::default);
-                sum.input += u.input;
-                sum.cache_read += u.cache_read;
-                sum.cache_write += u.cache_write;
-                sum.output += u.output;
+        let Some(mut old) = old else { return reply };
+        let mut live = self
+            .live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(l) = live.get_mut(&node) else {
+            drop(live);
+            // The paid attempt was retired, but its replacement never
+            // started. Nothing remains for end_node to count or release.
+            if let Err(error) = &reply {
+                old.error = Some(error.message.clone());
+                self.log_node(node, &old);
             }
-            if l.context.is_null() {
-                l.context = old.context;
-            }
+            return reply;
+        };
+        if l.served_model.is_none() && l.route == old.route && l.model == old.model {
+            l.served_model = old.served_model;
+        }
+        l.opened = old.opened;
+        l.prompts += old.prompts;
+        l.timing.add(old.timing);
+        l.cost = match (l.cost, old.cost) {
+            (Some(a), Some(b)) => Some(a + b),
+            (a, b) => a.or(b),
+        };
+        if let Some(u) = old.usage {
+            let sum = l.usage.get_or_insert_with(Usage::default);
+            sum.input += u.input;
+            sum.cache_read += u.cache_read;
+            sum.cache_write += u.cache_write;
+            sum.output += u.output;
+        }
+        if l.context.is_null() {
+            l.context = old.context;
         }
         reply
     }
@@ -1916,39 +1927,7 @@ impl AcpmuxCompactor {
         else {
             return;
         };
-        use crate::brain::reaction_wake::JudgePurpose;
-        let (label, what) = match live.purpose {
-            Some(JudgePurpose::Reaction) => {
-                ("reaction".to_owned(), "reaction classifier".to_owned())
-            }
-            Some(JudgePurpose::MemoryReview) => (
-                "memory_review".to_owned(),
-                "memory review request".to_owned(),
-            ),
-            None if node == PROBE_NODE => (node_label(node), "compactor probe".to_owned()),
-            None if is_describe(node) => {
-                (node_label(node), "compactor image description".to_owned())
-            }
-            None => (node_label(node), format!("compactor node {}", node.name())),
-        };
-        self.trace.emit(
-            "node",
-            json!({
-                "node": label,
-                "usage_key": format!("{}:{}", node.name(), live.id),
-                "harness": live.route,
-                "model": live.model,
-                "served_model": live.served_model,
-                "ms": live.opened.elapsed().as_millis() as u64,
-                "prompts": live.prompts,
-                "usage": live.usage.as_ref().map(crate::trace::usage),
-                "cost_usd": live.cost,
-                "ok": live.error.is_none(),
-                "error": live.error.as_deref().map(|e| self.trace.text(e)),
-                "context": live.context,
-                "timing": live.timing.json(),
-            }),
-        );
+        self.log_node(node, &live);
         // Purged: a node's session holds the chat's text, and nothing reads it again.
         let _ = self.port.end_session(&live.id);
         // So is Claude Code's own transcript of it (the whole view, each time),
@@ -1983,6 +1962,42 @@ impl AcpmuxCompactor {
             self.slots.give(live.slot);
         }
         self.schedule_idle_reap();
+    }
+
+    fn log_node(&self, node: NodeId, live: &Live) {
+        use crate::brain::reaction_wake::JudgePurpose;
+        let (label, what) = match live.purpose {
+            Some(JudgePurpose::Reaction) => {
+                ("reaction".to_owned(), "reaction classifier".to_owned())
+            }
+            Some(JudgePurpose::MemoryReview) => (
+                "memory_review".to_owned(),
+                "memory review request".to_owned(),
+            ),
+            None if node == PROBE_NODE => (node_label(node), "compactor probe".to_owned()),
+            None if is_describe(node) => {
+                (node_label(node), "compactor image description".to_owned())
+            }
+            None => (node_label(node), format!("compactor node {}", node.name())),
+        };
+        self.trace.emit(
+            "node",
+            json!({
+                "node": label,
+                "usage_key": format!("{}:{}", node.name(), live.id),
+                "harness": live.route,
+                "model": live.model,
+                "served_model": live.served_model,
+                "ms": live.opened.elapsed().as_millis() as u64,
+                "prompts": live.prompts,
+                "usage": live.usage.as_ref().map(crate::trace::usage),
+                "cost_usd": live.cost,
+                "ok": live.error.is_none(),
+                "error": live.error.as_deref().map(|e| self.trace.text(e)),
+                "context": live.context,
+                "timing": live.timing.json(),
+            }),
+        );
         let tokens = match live.usage {
             Some(u) => format!(
                 "uncached {} cache write {} cache read {} output {}",

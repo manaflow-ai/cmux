@@ -156,11 +156,96 @@ fn auxiliary_failures_and_served_models_reach_the_ledger() {
     assert_eq!(units[0].status.as_deref(), Some("error"));
     assert_eq!(units[1].status.as_deref(), Some("error"));
     assert_eq!(units[2].status.as_deref(), Some("ok"));
-    assert_eq!(units[2].model.as_deref(), Some("claude-receipt"));
+    for unit in units {
+        assert_eq!(unit.model.as_deref(), Some("claude-receipt"));
+    }
     assert!(
         events
             .iter()
             .any(|e| e["model"] == "claude-alias" && e["served_model"] == "claude-receipt")
+    );
+}
+
+#[test]
+fn a_retry_without_a_receipt_keeps_the_last_confirmed_model_for_this_route() {
+    use optchat_chief::trace::Trace;
+    let dir = tempfile::tempdir().unwrap();
+    let traces = dir.path().join("traces");
+    let agents = FakeAgents::new(Box::new(|i, _| {
+        if i == 0 {
+            vec![
+                json!({"dir":"in","kind":"claude.assistant","msg":{"type":"assistant","message":{
+                    "model":"claude-real","id":"msg_1","usage":{"input_tokens":12,"output_tokens":28}
+                }}}),
+                update(
+                    "agent_message_chunk",
+                    json!({"content":{"type":"text","text":"dense ".repeat(130)}}),
+                ),
+            ]
+        } else {
+            answers()(i, &[])
+        }
+    }));
+    let (backend, _) = compactor(dir.path(), &agents);
+    let backend = backend.with_trace(Trace::open(&traces, false).unwrap());
+    let draft = request(optchat_host::NodeId::new(0, 12));
+    assert_eq!(
+        optchat_host::run_node(&backend, &draft).unwrap(),
+        "user: ping"
+    );
+    let rows = optchat_chief::report::read(&traces, 0).unwrap();
+    let node = rows.iter().find(|e| e["ev"] == "node").unwrap();
+    assert_eq!(node["prompts"], 2);
+    assert_eq!(node["served_model"], "claude-real");
+}
+
+#[test]
+fn a_failed_retry_start_does_not_discard_the_first_paid_call() {
+    use optchat_chief::trace::Trace;
+    use optchat_host::{CompactModel, Followup};
+    let dir = tempfile::tempdir().unwrap();
+    let traces = dir.path().join("traces");
+    let agents = FakeAgents::new(answers());
+    let (backend, _) = compactor(dir.path(), &agents);
+    let backend = backend.with_trace(Trace::open(&traces, false).unwrap());
+    let draft = request(optchat_host::NodeId::new(0, 3));
+    agents.inner.lock().unwrap().answer = Some(json!({
+        "stopReason":"end_turn", "_meta":{"claude":{"cost_usd":0.04}}
+    }));
+    let reply = backend.call(&draft, &[]).unwrap();
+    agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_errors
+        .insert("claude-sr".into(), "account unavailable".into());
+    let retry = Followup {
+        reply,
+        retry: "rewrite".into(),
+    };
+    assert!(backend.call(&draft, &[retry]).is_err());
+    backend.end(&draft);
+    let rows = optchat_chief::report::read(&traces, 0).unwrap();
+    let nodes: Vec<_> = rows.iter().filter(|e| e["ev"] == "node").collect();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["prompts"], 1);
+    assert_eq!(nodes[0]["cost_usd"], 0.04);
+    assert_eq!(nodes[0]["ok"], false);
+}
+
+#[test]
+fn a_missing_event_log_does_not_hide_why_an_auxiliary_request_stopped() {
+    use optchat_chief::brain::images::Describe;
+    let dir = tempfile::tempdir().unwrap();
+    let agents = FakeAgents::new(answers());
+    let (backend, _) = compactor(dir.path(), &agents);
+    agents.inner.lock().unwrap().events_error = Some("events missing".to_owned());
+    agents.inner.lock().unwrap().answer = Some(json!({"stopReason":"cancelled"}));
+    assert!(
+        backend
+            .describe(vec![json!({"type":"text","text":"image"})])
+            .unwrap_err()
+            .contains("cancelled")
     );
 }
 
