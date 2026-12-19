@@ -292,8 +292,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         SettingsSearchAvailability(
             team: store.activeTeam?.name, screenSharing: screenSharing != nil, chiefCalls: showsChiefCalls,
             longPressMenus: showsLongPressMenus, matchMacTheme: showsMatchMacTheme, cloud: cloudPages != nil && CloudGate.enabled,
-            internalSettings: InternalSettings.isAvailable, developer: showsDeveloper,
-            diagnosticsChoice: HelpPage.currentSharing == .choice)
+            internalSettings: InternalSettings.isAvailable, developer: showsDeveloper)
     }
 
     /// Settings → Developer: always in DEBUG, else only for an account granted the session timeline.
