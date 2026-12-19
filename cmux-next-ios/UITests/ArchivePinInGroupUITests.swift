@@ -44,7 +44,9 @@ final class ArchivePinInGroupUITests: XCTestCase {
         XCTAssertFalse(web.label.contains("pinned") || web.label.contains("archived"), "cmux.com has no mark: \(web.label)")
         XCTAssertLessThan(pinned.frame.minY, web.frame.minY, "the pinned member lists first in its group")
         XCTAssertLessThan(web.frame.minY, archived.frame.minY, "the archived member lists last in its group")
-        XCTAssertFalse(app.staticTexts["Pinned"].exists, "a pin inside a group is not the Pinned section")
+        // A pin inside a group lists in Pinned, as the Mac's `workspace list --pinned` lists it
+        // (2026-12-19-pinned-matches-mac-pinned-list.md), with its pin mark.
+        XCTAssertTrue(app.staticTexts["Pinned"].exists, "a pin inside a group lists in Pinned")
         let docs = header(app, Self.docs)
         XCTAssertTrue(docs.waitForExistence(timeout: 10))
         XCTAssertTrue(docs.label.contains("archived"), "Docs is archived as a group: \(docs.label)")
@@ -61,14 +63,14 @@ final class ArchivePinInGroupUITests: XCTestCase {
         choose(app, on: web, "Unarchive Workspace")
         expectLabel(web, lacks: "archived", "Unarchive Workspace brings it back")
 
-        // Unpin and pin again inside the group: the row stays in Ship, never moves to Pinned.
+        // Unpin and pin again inside the group: the row goes back into Ship, then to Pinned again.
         choose(app, on: pinned, "Unpin Workspace")
         expectLabel(pinned, lacks: "pinned", "Unpin Workspace clears the pin inside the group")
         pause(1, "unpinned")
         shot(app, "archive-pin-\(appearance)-3-unpinned")
         choose(app, on: pinned, "Pin Workspace")
         expectLabel(pinned, contains: "pinned", "Pin Workspace pins it inside Ship again")
-        XCTAssertFalse(app.staticTexts["Pinned"].exists, "a member pinned from the phone stays in its group")
+        XCTAssertTrue(app.staticTexts["Pinned"].waitForExistence(timeout: 5), "a member pinned from the phone lists in Pinned at once")
         pause(1.5, "end")
         shot(app, "archive-pin-\(appearance)-4-pinned-again")
     }

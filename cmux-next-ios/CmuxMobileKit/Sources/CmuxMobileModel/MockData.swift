@@ -177,6 +177,11 @@ extension AppStore {
         // CMUX_MOBILE_MOCK_ARCHIVE_PIN=1 (with the groups): the Mac's archive and pin-in-group marks
         // (ArchivePinInGroupUITests).
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_ARCHIVE_PIN"] == "1" { all = Self.mockArchivePin(all) }
+        // CMUX_MOBILE_MOCK_PINNED_PARITY=1 | reordered | unpinned: the Mac Studio's rows arranged from a
+        // sidebar document through the phone's own parser (PinnedParityUITests).
+        if let variant = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_PINNED_PARITY"], !variant.isEmpty {
+            all = Self.mockPinnedParity(all, variant: variant)
+        }
         return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all, feed: feed, tabMemory: tabMemory, groupFolds: groupFolds)
     }
 
@@ -315,6 +320,56 @@ extension AppStore {
             }
             return row
         }
+    }
+
+    /// The Mac Studio's sidebar document for the Pinned parity captures, read by the phone's own parser
+    /// (`SidebarArrangement.document`, then `apply`): cmux and release 0.64 at the top of the Pinned band,
+    /// a pinned group "Launch" holding ghostty (its member's order key sorts before the band's), and in
+    /// the machine section Ship (cmux.com, cmux-next-ios pinned in the group, fleet) and Docs (design
+    /// system, blog pinned in the group). The Mac's `workspace list --pinned`: cmux, release 0.64,
+    /// cmux-next-ios, blog. `reordered`: release 0.64 moved above cmux on the Mac; `unpinned`:
+    /// cmux-next-ios unpinned on the Mac.
+    public static func mockPinnedParityDocument(variant: String) -> [String: Any] {
+        func ws(_ id: String, _ section: String, _ order: String, parent: String? = nil, pinned: Bool = false) -> [String: Any] {
+            var item: [String: Any] = ["id": "itm_w_\(id)", "section": section, "order": order,
+                                       "body": ["type": "workspace", "ref": ["session_id": "studio", "workspace_id": id]]]
+            if let parent { item["parent"] = parent }
+            if pinned { item["extra"] = ["pinned": true] }
+            return item
+        }
+        func group(_ id: String, _ name: String, _ section: String, _ order: String) -> [String: Any] {
+            ["id": "itm_g_\(id)", "section": section, "order": order, "body": ["type": "group", "name": name, "collapsed": false]]
+        }
+        let machine = "sec_m_studio"
+        let items: [[String: Any]] = [
+            ws("ws-cmux", "sec_pinned", "WW"),
+            ws("ws-release", "sec_pinned", variant == "reordered" ? "V" : "X"),
+            group("grp_mock_launch", "Launch", "sec_pinned", "e"),
+            ws("ws-ghostty", "sec_pinned", "G", parent: "itm_g_grp_mock_launch"),
+            group("grp_mock_ship", "Ship", machine, "M"),
+            ws("ws-web", machine, "V", parent: "itm_g_grp_mock_ship"),
+            ws("ws-ios", machine, "W", parent: "itm_g_grp_mock_ship", pinned: variant != "unpinned"),
+            ws("ws-infra", machine, "X", parent: "itm_g_grp_mock_ship"),
+            group("grp_mock_docs", "Docs", machine, "N"),
+            ws("ws-design", machine, "V", parent: "itm_g_grp_mock_docs"),
+            ws("ws-blog", machine, "W", parent: "itm_g_grp_mock_docs", pinned: true),
+        ]
+        return ["revision": "1", "sections": [["id": "sec_pinned"], ["id": machine]], "items": items]
+    }
+
+    /// The Mac Studio's rows arranged by ``mockPinnedParityDocument(variant:)``; other Macs' rows as they are.
+    public static func mockPinnedParity(_ rows: [Workspace], variant: String) -> [Workspace] {
+        guard let doc = SidebarArrangement.document(mockPinnedParityDocument(variant: variant)) else { return rows }
+        var studio = rows.filter { $0.macID == "mac-studio" }.map { row in
+            var row = row
+            row.resourceID = row.id
+            return row
+        }
+        let arrangement = SidebarArrangement(rows: [], pins: doc.pins, groups: [mockShipGroup, mockDocsGroup],
+                                             documentItems: doc.items, documentRows: doc.rows, documentGroups: doc.groups)
+        arrangement.apply(to: &studio, registryID: "studio", legacyPinned: [])
+        let byID = Dictionary(uniqueKeysWithValues: studio.map { ($0.id, $0) })
+        return rows.map { byID[$0.id] ?? $0 }
     }
 
     public static func mockGroups(_ rows: [Workspace]) -> [Workspace] {
