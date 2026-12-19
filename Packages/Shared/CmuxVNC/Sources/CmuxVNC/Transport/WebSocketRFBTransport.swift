@@ -74,7 +74,10 @@ public final class WebSocketRFBTransport: RFBTransport {
             frame.append(contentsOf: [UInt8(payload.count >> 8), UInt8(payload.count & 0xFF)])
         default:
             frame.append(0x80 | 127)
-            frame.append(contentsOf: (0..<8).reversed().map { UInt8((UInt64(payload.count) >> ($0 * 8)) & 0xFF) })
+            let length = UInt64(payload.count)
+            for shift in stride(from: 56, through: 0, by: -8) {
+                frame.append(UInt8((length >> shift) & 0xFF))
+            }
         }
         var generator = SystemRandomNumberGenerator()
         let mask = (0..<4).map { _ in UInt8.random(in: .min ... .max, using: &generator) }

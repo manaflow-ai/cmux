@@ -160,7 +160,7 @@ public actor SFSpeechDictationTranscriber: SpeechTranscribing {
     private func observeConfigurationChanges() {
         configurationChangeTask = Task { [weak self] in
             let changes = NotificationCenter.default.notifications(
-                named: .AVAudioEngineConfigurationChange
+                named: Notification.Name.AVAudioEngineConfigurationChange
             )
             for await _ in changes {
                 guard let self else { return }

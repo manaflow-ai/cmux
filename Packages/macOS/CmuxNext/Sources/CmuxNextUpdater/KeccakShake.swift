@@ -68,9 +68,10 @@ nonisolated struct KeccakShakeSponge: Sendable {
     private mutating func permute() {
         for i in 0..<25 {
             let o = i * 8
-            let lane = UInt64(buf[o]) | (UInt64(buf[o + 1]) << 8) | (UInt64(buf[o + 2]) << 16)
-                | (UInt64(buf[o + 3]) << 24) | (UInt64(buf[o + 4]) << 32) | (UInt64(buf[o + 5]) << 40)
-                | (UInt64(buf[o + 6]) << 48) | (UInt64(buf[o + 7]) << 56)
+            var lane: UInt64 = 0
+            for byteIndex in 0..<8 {
+                lane |= UInt64(buf[o + byteIndex]) << UInt64(byteIndex * 8)
+            }
             state[i] = lane
         }
         var c = [UInt64](repeating: 0, count: 5)

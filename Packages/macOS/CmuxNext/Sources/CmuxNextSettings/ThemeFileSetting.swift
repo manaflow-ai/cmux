@@ -52,12 +52,17 @@ public nonisolated struct ThemeFileSetting: Sendable {
     /// The names of the theme files in the folder and the shipped ones, each once, sorted as Finder
     /// sorts them. File I/O.
     public static func names(configDirectory: URL, bundled: URL? = bundledFolder) -> [String] {
-        let files = [folder(configDirectory: configDirectory)] + [bundled].compactMap(\.self)
-        let names = files.flatMap { (try? FileManager.checked.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? [] }
-            .filter { $0.pathExtension.lowercased() == fileExtension }
-            .map { $0.deletingPathExtension().lastPathComponent }
-            .filter(isValidName)
-        return Set(names).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        var directories: [URL] = [folder(configDirectory: configDirectory)]
+        if let bundled { directories.append(bundled) }
+        var unique: Set<String> = []
+        for directory in directories {
+            guard let contents = try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { continue }
+            for url in contents where url.pathExtension.lowercased() == fileExtension {
+                let name = url.deletingPathExtension().lastPathComponent
+                if isValidName(name) { unique.insert(name) }
+            }
+        }
+        return unique.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 }
 
