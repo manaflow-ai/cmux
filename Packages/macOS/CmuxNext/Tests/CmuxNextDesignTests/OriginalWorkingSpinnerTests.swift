@@ -8,7 +8,7 @@ import CmuxNextDesignTokens
 /// hover cards and Home (Lawrence msg 19638: "we need it to be reverted back to original state").
 /// The test reads the drawn layers, not the source: a bare arc of 0.72 of the circle at the
 /// indicator's 1.5 pt stroke, with no track behind it, turning once per 0.9 s on the shared clock.
-/// Changing it needs Lawrence's ask.
+/// Changing it is a design proposal (design-propose) in its own PR.
 @MainActor @Suite(.serialized) struct OriginalWorkingSpinnerTests {
     private static func drawn(side: CGFloat, clock: SpinnerClock = SpinnerClock(mediaTime: { 100 }, unixTime: { 1_000.45 })) -> StatusIndicatorLayer {
         let indicator = StatusIndicatorLayer(clock: clock)

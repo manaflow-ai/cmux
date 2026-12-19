@@ -12,8 +12,10 @@
   --find-pill-height: 34px;
   --find-pill-inset: 10px;
   --find-pill-button: 24px;
-  --find-pill-field-width: 150px;
-  --find-pill-count-min: 52px;
+  --find-pill-width: 360px;
+  --find-pill-width-toggles: 400px;
+  --find-pill-width-terminal: 448px;
+  --find-pill-count-min: 72px;
   --find-pill-padding-start: 12px;
   --find-pill-padding-end: 5px;
   /* The shared icon set's glyphs in the buttons (Octicons are drawn on a 16px grid). */
@@ -25,6 +27,9 @@
   align-items: center;
   gap: 2px;
   box-sizing: border-box;
+  width: min(var(--find-pill-width), 100%);
+  max-width: 100%;
+  min-width: 0;
   height: var(--find-pill-height);
   padding: 0 var(--find-pill-padding-end) 0 var(--find-pill-padding-start);
   border-radius: calc(var(--find-pill-height) / 2);
@@ -86,10 +91,16 @@
   color: inherit;
 }
 
+.find-pill--toggles {
+  --find-pill-width: var(--find-pill-width-toggles);
+}
+.find-pill--terminal {
+  --find-pill-width: var(--find-pill-width-terminal);
+}
+
 .find-pill__field {
-  flex: 0 1 var(--find-pill-field-width);
-  width: var(--find-pill-field-width);
-  min-width: 40px;
+  flex: 1 1 auto;
+  min-width: 0;
   height: 100%;
   padding: 0;
   border: 0;
@@ -118,7 +129,13 @@
 }
 
 .find-pill__count {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  box-sizing: border-box;
   min-width: var(--find-pill-count-min);
+  height: 100%;
   padding-right: var(--ds-space-fixed-1);
   text-align: right;
   color: inherit;
@@ -200,12 +217,15 @@
 }
 .find-pill__row {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
   gap: 2px;
+  min-width: 0;
   height: calc(var(--find-pill-height) - 10px);
 }
-.find-pill__replace .find-pill__field {
-  flex: 1 1 auto;
+.find-pill--replace .find-pill__row {
+  flex: none;
+  width: 100%;
 }
 .find-pill__toggle {
   margin-left: -6px;

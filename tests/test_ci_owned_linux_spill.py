@@ -74,6 +74,14 @@ STAYS_OWNED = {
 SECRET = re.compile(r"\bsecrets\.(?!GITHUB_TOKEN\b)[A-Za-z0-9_]+|\bsecrets:\s*inherit\b")
 
 
+# Jobs on cmux-need-secret whose only credential is a write-scoped job token, kept owned on every attempt as their
+# main twins are (tests/test_ci_owned_pool_sources.py twin rule: one workflow, one runner); this list only shrinks.
+WRITE_TOKEN_OWNED = {
+    "sync-reviewed-release-producers.yml:sync-allowlist-pr": "contents: write push to a main PR branch (cmux#85689)",
+    "triage-radar.yml:refresh": "issues: write; main's twin names cmux-need-secret bare (cmux#82955)",
+}
+
+
 def holds_secret(job: dict, events: set) -> bool:
     return "pull_request_target" in events or bool(SECRET.search(yaml.safe_dump(job)))
 
@@ -134,9 +142,17 @@ class OwnedLinuxSpill(unittest.TestCase):
             for job_id, job in (document.get("jobs") or {}).items():
                 runs_on = job.get("runs-on") if isinstance(job, dict) else None
                 if (isinstance(runs_on, str) and "cmux-need-secret" in spill.unguarded(runs_on) and not release(job)
-                        and not protected_environment(job) and not holds_secret(job, events_of(document))):
+                        and not protected_environment(job) and not holds_secret(job, events_of(document))
+                        and f"{path.name}:{job_id}" not in WRITE_TOKEN_OWNED):
                     offenders.append(f"{path.name} {job_id}")
         self.assertEqual(offenders, [], "write cmux-need-secret as owned_linux_spill.rung('cmux-need-secret', SPILL)")
+
+    def test_write_token_owned_names_real_jobs(self) -> None:
+        for pair in WRITE_TOKEN_OWNED:
+            name, job_id = pair.split(":")
+            jobs = yaml.safe_load((WORKFLOWS / name).read_text()).get("jobs") or {}
+            self.assertIn(job_id, jobs, f"{pair} is gone; drop it from WRITE_TOKEN_OWNED")
+            self.assertIn("cmux-need-secret", jobs[job_id]["runs-on"], f"{pair} left cmux-need-secret; drop it")
 
     def test_release_jobs_keep_their_key_label(self) -> None:
         spilled = [f"{name} {job_id}" for name, job_id, job, _ in pull_request_jobs()

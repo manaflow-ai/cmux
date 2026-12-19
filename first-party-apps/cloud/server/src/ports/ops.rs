@@ -86,10 +86,13 @@ pub(crate) fn run<C: ControlPlane>(
             let port = port_arg(map)?;
             let scheme = scheme_arg(map)?;
             let carrier = link(server, &machine, origin, key)?;
+            let vm_kind = crate::link::ops::vm_kind(server, &machine, &carrier)?;
             let (edge, links) = server.edge_parts();
             let at = (machine.clone(), port);
             let forward = ensure(edge, links, &carrier, Slot::Forward(&at), port, scheme)?;
-            Ok(record(&machine, port, forward))
+            let mut answer = record(&machine, port, forward);
+            answer["vm_kind"] = json!(vm_kind);
+            Ok(answer)
         }
         CLOSE => {
             let map = args::object(raw, &["machine", "port"])?;

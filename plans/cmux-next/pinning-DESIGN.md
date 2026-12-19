@@ -110,7 +110,8 @@ tests. Nothing in this matrix was tried in the running app.
   every pin (`WorkspacePinFlags`), so they show a pin made in the app; they do not know a pin inside a
   group from one in the Pinned band. A legacy pin of a grouped workspace now pins inside the group.
 - The iPhone app lists a member pinned in its group in its group, in the document's order (pinned members
-  first), and draws no pin mark on it yet.
+  first), and leads its name with the pin, as the Mac's row does; Pin on a member from the phone pins it inside
+  its group (cmux-next-ios/verify/parity-mac/2026-12-18-workspaces-archive-and-pin-in-group.md).
 - The terminal UI's pin key and menu read the document: a row of Pinned and a member pinned in its group read
   pinned (Unpin), a plain member of a pinned group reads unpinned (Pin). Its rail lists pinned members first and
   draws no pin mark.

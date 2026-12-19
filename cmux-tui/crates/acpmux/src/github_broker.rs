@@ -9,8 +9,8 @@
 //! - The Mac serves only a peer whose saved config says `githubBroker`
 //!   (`PeerConfig::github_broker`); any other peer is refused, as every request from a peer was.
 //! - Only these actions exist: read a repository or a pull request, open an issue, comment on
-//!   one, open a draft pull request, and `token`. There is no merge, close, delete, edit,
-//!   settings, secret or `gh api` passthrough.
+//!   one, open a draft pull request, land one exact pull-request head, and `token`. There is no
+//!   arbitrary merge, close, delete, edit, settings, secret or `gh api` passthrough.
 //! - `token` (remote-integrations slice 2) is how git, `gh` and GitHub MCP on the machine push
 //!   and open pull requests: the Mac mints a GitHub App installation token for one repository
 //!   with the permissions asked (from `TOKEN_PERMISSIONS`, at most an hour), with the cmux
@@ -106,7 +106,7 @@ pub struct OwnerPermit {
 pub fn is_read(params: &Value) -> bool {
     !matches!(
         params.get("action").and_then(Value::as_str),
-        Some("token" | "issue" | "comment" | "draft_pr" | "pr_create")
+        Some("token" | "issue" | "comment" | "draft_pr" | "pr_create" | "land")
     )
 }
 
@@ -148,6 +148,7 @@ pub enum GithubAction {
     Comment,
     DraftPr,
     PrCreate,
+    Land,
     Token,
 }
 
@@ -159,6 +160,7 @@ impl GithubAction {
             Self::Comment => "comment",
             Self::DraftPr => "draft_pr",
             Self::PrCreate => "pr_create",
+            Self::Land => "land",
             Self::Token => "token",
         }
     }
@@ -181,6 +183,9 @@ pub struct GithubActionParams {
     /// The issue or pull request number of a comment or a pull request read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<u64>,
+    /// The exact 40-character head commit a `land` action may merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -312,6 +317,10 @@ fn valid_branch(branch: &str) -> bool {
         && branch.bytes().all(|c| c.is_ascii_graphic() && !b"\\~^?*[".contains(&c))
 }
 
+fn valid_commit(commit: &str) -> bool {
+    commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Check one request completely, with no I/O. The lane runs it before anything is sent or
 /// recorded (an event row holds only checked strings), and the Mac runs it again: the Mac
 /// trusts nothing the lane sends.
@@ -336,12 +345,14 @@ pub fn validate(r: &GithubActionParams) -> Result<(), RpcError> {
         GithubAction::Comment => (&["issue", "body"], &["private", "leakWords"]),
         GithubAction::DraftPr => (&["branch", "title"], &["base", "body", "private", "leakWords"]),
         GithubAction::PrCreate => (&["branch", "title"], &["base", "body", "private", "leakWords"]),
+        GithubAction::Land => (&["issue", "head"], &[]),
         GithubAction::Token => (&["permissions"], &[]),
     };
     let given = [
         ("branch", r.branch.is_some()),
         ("base", r.base.is_some()),
         ("issue", r.issue.is_some()),
+        ("head", r.head.is_some()),
         ("title", r.title.is_some()),
         ("body", r.body.is_some()),
         ("permissions", r.permissions.is_some()),
@@ -358,6 +369,9 @@ pub fn validate(r: &GithubActionParams) -> Result<(), RpcError> {
     }
     if r.issue.is_some_and(|n| !(1..=1_000_000_000).contains(&n)) {
         return Err(invalid("issue must be a positive number"));
+    }
+    if r.head.as_deref().is_some_and(|head| !valid_commit(head)) {
+        return Err(invalid("head must be the exact 40-character commit SHA"));
     }
     if r.permissions.as_ref().is_some_and(|p| !valid_token_permissions(p)) {
         return Err(invalid(
@@ -395,6 +409,13 @@ pub fn gh_args(r: &GithubActionParams) -> Vec<String> {
         (GithubAction::Comment, _) => {
             vec!["issue".into(), "comment".into(), n, opt("--body", &r.body)]
         }
+        (GithubAction::Land, _) => vec![
+            "pr".into(),
+            "merge".into(),
+            n,
+            "--squash".into(),
+            opt("--match-head-commit", &r.head),
+        ],
         // A token runs no `gh` (`serve_owner` mints it instead).
         (GithubAction::Token, _) => Vec::new(),
         (GithubAction::DraftPr, _) => vec![
@@ -422,6 +443,7 @@ pub fn gh_args(r: &GithubActionParams) -> Vec<String> {
             | GithubAction::Comment
             | GithubAction::DraftPr
             | GithubAction::PrCreate
+            | GithubAction::Land
     ) {
         a.push(repo);
     }
@@ -673,6 +695,7 @@ pub async fn serve_owner(
             | GithubAction::Comment
             | GithubAction::DraftPr
             | GithubAction::PrCreate
+            | GithubAction::Land
     ) {
         let args = gh_args(&request);
         let mut guard = crate::server::github_write_leaks::Guard {
@@ -697,6 +720,9 @@ pub async fn serve_owner(
         } else {
             crate::server::github_write_pr_target::Target { args, warning: None }
         };
+        if request.action == GithubAction::Land {
+            crate::server::github_write::check_remote_judge(&target.args).await?;
+        }
         let caller = format!("{peer}/{}", request.session_id.as_deref().unwrap_or("-"));
         crate::github_pool::admit_write(&caller, crate::github_pool::write_class_of(&target.args))?;
         Some(target.args)

@@ -119,7 +119,7 @@ jobs:
     timeout-minutes: 12
     outputs:
       key: ${{ steps.web-bundle-key.outputs.key }}
-      transport: ${{ steps.artifact-transport.outputs.transport }}
+      transport: ${{ steps.r2-upload.outputs.failure_kind == 'infrastructure' && 'github' || steps.artifact-transport.outputs.transport }}
       artifact: ${{ steps.artifact-name.outputs.name }}
     env:
       GH_HTTP_DEADLINE_S: "660"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
@@ -127,7 +127,9 @@ jobs:
       CMUX_WEB_BUN_VERSION: "1.4.4"
       # publish false (pr-router.yml when no job reads the bundles): the live base is the one build, so the root
       # checkout is the source and the web-source worktree is not written (see that step).
-      WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && format('{0}/web-source', github.workspace) || github.workspace }}
+      # A forced build of the event SHA with no live-base validation neither moves nor overlays the root.
+      # Use that checkout directly. A different ref always gets its own checkout.
+      WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && (inputs.source_ref != github.sha || inputs.validate_live_base || !inputs.force_web) && format('{0}/web-source', github.workspace) || github.workspace }}
     steps:
       # The merge commit (pull_request's default ref) and its first parent, the base it merged onto.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -184,6 +186,10 @@ jobs:
             exit 1
           fi
           git worktree prune
+          if [ "$WEB_SOURCE_ROOT" = "$GITHUB_WORKSPACE" ]; then
+            echo "Using the verified root checkout for the fixed web bundle"
+            exit 0
+          fi
           git worktree add --force --detach web-source "$SOURCE_REF"
 
       - name: Checkout the requested bundle source
@@ -470,7 +476,7 @@ jobs:
         run: python3 -I scripts/ci/compile_preflight.py web-artifact write "$RUNNER_TEMP/web-bundles-out" "$KEY"
 
       # Run-scoped artifacts never write the trusted base-branch cache. Forks without an Actions identity
-      # use GitHub; a failed R2 upload with an identity is an error, not a silent second transport.
+      # use GitHub; an exhausted R2 store outage falls back to GitHub, while artifact errors remain fatal.
       - name: Select the run artifact transport
         id: artifact-transport
         if: steps.touched.outputs.web == 'true' && inputs.publish
@@ -485,6 +491,7 @@ jobs:
         if: steps.touched.outputs.web == 'true' && inputs.publish
         run: echo "name=${{ inputs.artifact_prefix || 'pr-web-bundles' }}-${{ steps.web-bundle-key.outputs.key }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - name: Publish this run's web bundles to R2
+        id: r2-upload
         if: steps.artifact-transport.outputs.transport == 'r2'
         uses: ./.github/actions/r2-artifact/upload
         with:
@@ -494,7 +501,7 @@ jobs:
           include-hidden-files: true
           retention-days: 3  # retention-class: report
       - name: Publish this run's web bundles without a fleet identity
-        if: steps.artifact-transport.outputs.transport == 'github'
+        if: steps.artifact-transport.outputs.transport == 'github' || steps.r2-upload.outputs.failure_kind == 'infrastructure'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ steps.artifact-name.outputs.name }}

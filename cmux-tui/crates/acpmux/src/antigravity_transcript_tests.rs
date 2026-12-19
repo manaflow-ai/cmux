@@ -235,3 +235,64 @@ fn replay_converts_antigravity_steps_into_acp_updates_and_pairs_results() {
         Some(&json!("1: //! Subagent attribution"))
     );
 }
+
+#[test]
+fn replay_normalizes_run_command_and_file_locations() {
+    let lines = vec![json!({
+        "step_index": 1,
+        "type": "PLANNER_RESPONSE",
+        "tool_calls": [
+            {"name": "run_command", "args": {"CommandLine": "\"git status\"", "toolSummary": "\"Git status\""}},
+            {"name": "read_file", "args": {"Path": "\"/repo/src/lib.rs\""}}
+        ]
+    })];
+    let per_line = replay(&lines, 0);
+    let calls = per_line.first().map(Vec::as_slice).unwrap_or(&[]);
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert_eq!(calls[0].pointer("/rawInput/command"), Some(&json!("git status")));
+    assert_eq!(calls[1].pointer("/locations/0/path"), Some(&json!("/repo/src/lib.rs")));
+}
+
+#[test]
+fn tail_classifies_error_message_failed_and_cancelled_while_ignoring_generic_tool_errors() {
+    // A failed GENERIC tool call does not terminate the child subagent.
+    let mut running = TranscriptTail::default();
+    running.ingest_jsonl(
+        concat!(
+            r#"{"step_index":0,"type":"USER_INPUT","status":"DONE"}"#,
+            "\n",
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command"}]}"#,
+            "\n",
+            r#"{"step_index":2,"type":"GENERIC","status":"ERROR","exit_code":1,"content":"command failed"}"#,
+            "\n"
+        ),
+        None,
+    );
+    assert_eq!(running.snapshot().state, ChildState::Running);
+
+    // ERROR_MESSAGE settles as Failed with its error detail.
+    let mut err_msg = TranscriptTail::default();
+    err_msg.ingest_jsonl(
+        r#"{"step_index":1,"type":"ERROR_MESSAGE","status":"ERROR","error":"rate limited","created_at":"2026-12-18T04:01:00Z"}"#,
+        None,
+    );
+    assert_eq!(err_msg.snapshot().state, ChildState::Failed(Some("rate limited".into())));
+
+    // PLANNER_RESPONSE with FAILED / CANCELLED / CANCELED settles even if tool_calls is present.
+    for (status, expected) in [
+        ("FAILED", ChildState::Failed(Some("aborted".into()))),
+        ("CANCELLED", ChildState::Cancelled),
+        ("CANCELED", ChildState::Cancelled),
+    ] {
+        let mut tail = TranscriptTail::default();
+        let line = json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "status": status,
+            "content": "aborted",
+            "tool_calls": [{"name": "read_file"}]
+        });
+        tail.ingest_line(&line, None);
+        assert_eq!(tail.snapshot().state, expected, "status={status}");
+    }
+}

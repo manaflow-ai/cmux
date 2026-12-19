@@ -15,6 +15,9 @@ import UniformTypeIdentifiers
         var pictures: [String: ChiefAvatarPicture] = [:]
         var sets = 0
         var reachable = true
+        var downloadsFail = false
+
+        func failDownloads() { downloadsFail = true }
 
         func unreachable() { reachable = false }
 
@@ -24,7 +27,7 @@ import UniformTypeIdentifiers
         }
 
         func picture(of chief: String) async throws -> ChiefAvatarPicture? {
-            guard reachable else { throw CocoaError(.fileReadUnknown) }
+            guard reachable, !downloadsFail else { throw CocoaError(.fileReadUnknown) }
             return pictures[chief]
         }
 
@@ -56,6 +59,42 @@ import UniformTypeIdentifiers
 
     static func files(_ home: URL, _ chief: String) -> HomeChiefFiles {
         HomeChiefFiles(muxHome: ChiefHome.brainHome(muxHome: home, chief: chief == "agent_mux" ? nil : chief))
+    }
+
+    @Test func aRegistryErrorKeepsTheCachedPhotoButAnExplicitResetClearsIt() async throws {
+        let home = try Self.folder(), cache = try Self.folder()
+        let registry = FakeRegistry()
+        let avatars = HomeChiefAvatars(muxHome: home, registry: registry, cache: cache)
+        let picture = ChiefAvatarPicture(mediaType: "image/png", data: try Self.png())
+        try await registry.setPicture(picture, of: "agent_mux")
+        let cached = await avatars.read(chiefs: ["agent_mux"])
+        try #require(cached["agent_mux"] != nil)
+        try await registry.setPicture(.init(mediaType: "image/png", data: try Self.png(side: 128)), of: "agent_mux")
+        await registry.failDownloads()
+        let interrupted = await avatars.read(chiefs: ["agent_mux"], retaining: cached)
+        #expect(interrupted == cached)
+        try await registry.clearPicture(of: "agent_mux")
+        let cleared = await avatars.read(chiefs: ["agent_mux"], retaining: cached)
+        #expect(cleared.isEmpty)
+        await registry.unreachable()
+        let offline = await avatars.read(chiefs: ["agent_mux"], retaining: cached)
+        #expect(offline == cached)
+    }
+
+    @Test func theHeaderFollowsReplacementAndResetInTheSameRegistry() async throws {
+        let home = try Self.folder(), cache = try Self.folder()
+        let registry = FakeRegistry()
+        let avatars = HomeChiefAvatars(muxHome: home, registry: registry, cache: cache)
+        for side in [64, 128] {
+            let bytes = try Self.png(side: side)
+            try await registry.setPicture(.init(mediaType: "image/png", data: bytes), of: "agent_mux")
+            let face = await avatars.read(chief: "agent_mux")
+            let header = await HomeChiefAvatars.headerAvatar(face: face)
+            #expect(header.picture == bytes)
+        }
+        try await registry.clearPicture(of: "agent_mux")
+        let reset = await avatars.headerAvatar(chief: "agent_mux")
+        #expect(reset.picture == nil && reset.text == nil)
     }
 
     @Test func aPictureSetWithAToolShowsInTheHomeList() async throws {
@@ -129,6 +168,56 @@ import UniformTypeIdentifiers
         Self.files(home, "agent_scout01").writeAvatar("SC")
         let avatars = HomeChiefAvatars(muxHome: home, registry: FakeRegistry(), cache: cache)
         #expect(await avatars.read(chiefs: ["agent_scout01"]) == ["agent_scout01": .text("SC")])
+    }
+
+    /// A new picture saved in Settings > Chief (or by a tool or the CLI) writes the registry alone, so the
+    /// Chief's profile.json can still name an older picture. The next launch reads Home's header and list
+    /// before the daemon answers: they show the registry's picture, never that old one (cmux 2.0.0 build 117).
+    @Test func aPictureSavedInSettingsShowsAfterARelaunchBeforeTheDaemonAnswers() async throws {
+        let home = try Self.folder(), cache = try Self.folder()
+        let registry = FakeRegistry()
+        let files = Self.files(home, "agent_mux")
+        let folder = files.profileFile.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let old = try Self.png(side: 32), new = try Self.png(side: 48)
+        try old.write(to: folder.appendingPathComponent("avatar.png"))
+        files.writeAvatar("avatar.png")
+        // Settings > Chief: chief.profile.avatar.set on the daemon; profile.json is not touched.
+        try await registry.setPicture(ChiefAvatarPicture(mediaType: "image/png", data: new), of: "agent_mux")
+
+        let avatars = HomeChiefAvatars(muxHome: home, registry: registry, cache: cache)
+        guard case .picture(let url)? = await avatars.read(chief: "agent_mux") else {
+            Issue.record("the new picture does not show")
+            return
+        }
+        #expect(try Data(contentsOf: url) == new)
+
+        // The next launch: the header and the list read before the daemon answers.
+        await registry.unreachable()
+        #expect(await avatars.headerAvatar(chief: "agent_mux").picture == new, "the header shows the old picture after a relaunch")
+        guard case .picture(let listed)? = await avatars.read(chief: "agent_mux") else {
+            Issue.record("the list lost the picture after a relaunch")
+            return
+        }
+        #expect(try Data(contentsOf: listed) == new, "the list shows the old picture after a relaunch")
+        #expect(files.avatar() == "avatar.png", "a read changed the Chief's profile.json")
+    }
+
+    /// Use Default Picture (or a tool's clear) while the app runs: the next launch, before the daemon
+    /// answers, does not bring the cleared picture back.
+    @Test func aClearedPictureStaysClearedAfterARelaunch() async throws {
+        let home = try Self.folder(), cache = try Self.folder()
+        let registry = FakeRegistry()
+        try await registry.setPicture(ChiefAvatarPicture(mediaType: "image/png", data: try Self.png()), of: "agent_scout01")
+        let avatars = HomeChiefAvatars(muxHome: home, registry: registry, cache: cache)
+        guard case .picture? = await avatars.read(chief: "agent_scout01") else {
+            Issue.record("the picture does not show")
+            return
+        }
+        try await registry.clearPicture(of: "agent_scout01")
+        #expect(await avatars.read(chief: "agent_scout01") == nil)
+        await registry.unreachable()
+        #expect(await avatars.read(chief: "agent_scout01") == nil, "the cleared picture came back")
     }
 
     @Test func anUnreachableDaemonKeepsTheOldPictureAndMovesNothing() async throws {

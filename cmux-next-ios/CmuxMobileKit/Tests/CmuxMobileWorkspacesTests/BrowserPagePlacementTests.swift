@@ -102,23 +102,46 @@ import WebKit
 
     @Test func theSettingIsReadFromItsKey() {
         let saved = defaults()
-        // On iPhone by default (Aziz, 2026-12-04): the Mac's sign-in comes when the person allows it.
-        #expect(BrowserOpenDefault.current(saved) == .phone, "an install that never chose")
-        #expect(BrowserOpenDefault.fallback == .phone)
+        // Automatic by default (Aziz, 2026-12-17; On iPhone from 2026-12-04).
+        #expect(BrowserOpenDefault.current(saved) == .automatic, "an install that never chose")
+        #expect(BrowserOpenDefault.fallback == .automatic)
         saved.set("stream", forKey: BrowserOpenDefault.defaultsKey)
         #expect(BrowserOpenDefault.current(saved) == .stream)
-        saved.set("automatic", forKey: BrowserOpenDefault.defaultsKey)
-        #expect(BrowserOpenDefault.current(saved) == .automatic, "an install that picked Automatic keeps it")
+        saved.set("phone", forKey: BrowserOpenDefault.defaultsKey)
+        #expect(BrowserOpenDefault.current(saved) == .phone, "an install that picked Always on iPhone keeps it")
         saved.set("bogus", forKey: BrowserOpenDefault.defaultsKey)
-        #expect(BrowserOpenDefault.current(saved) == .phone)
+        #expect(BrowserOpenDefault.current(saved) == .automatic)
         let store = SettingsStore(defaults: saved)
         store.browserOpenDefault = .phone
         #expect(BrowserOpenDefault.current(saved) == .phone, "Settings writes the key the tabs read")
     }
 
+    /// A fresh install reads Automatic, in Settings and in the tabs, and opening Settings saves
+    /// nothing: an install that never chose follows the default when it changes.
+    @Test func aFreshInstallIsAutomaticAndOpeningSettingsSavesNoChoice() {
+        let fresh = defaults()
+        let store = SettingsStore(defaults: fresh)
+        #expect(store.browserOpenDefault == .automatic)
+        #expect(BrowserOpenDefault.current(fresh) == .automatic)
+        #expect(fresh.object(forKey: BrowserOpenDefault.defaultsKey) == nil, "no choice written for the person")
+    }
+
+    /// A person who picked Always on iPhone (the default from 2026-12-04) keeps it after the
+    /// default became Automatic, in Settings and in the tabs.
+    @Test func anExplicitAlwaysOnIPhoneStaysOnIPhone() {
+        let saved = defaults()
+        saved.set(BrowserOpenDefault.phone.rawValue, forKey: BrowserOpenDefault.defaultsKey)
+        let store = SettingsStore(defaults: saved)
+        #expect(store.browserOpenDefault == .phone)
+        #expect(BrowserOpenDefault.current(saved) == .phone)
+        #expect(native(BrowserOpenDefault.current(saved)).placement(for: URL(string: "https://github.com/manaflow-ai/cmux/pull/1"), macID: "mac")
+                == Placement(.phone, .alwaysPhone))
+    }
+
     @Test func theDefaultStillStreamsWhatOnlyTheMacCanOpen() {
         let native = native(BrowserOpenDefault.fallback)
-        #expect(native.placement(for: URL(string: "https://github.com/manaflow-ai/cmux/pull/1"), macID: "mac") == Placement(.phone, .alwaysPhone))
+        #expect(native.placement(for: URL(string: "https://example.com/docs"), macID: "mac") == Placement(.phone, .publicPage))
+        #expect(native.placement(for: URL(string: "https://github.com/manaflow-ai/cmux/pull/1"), macID: "mac") == Placement(.stream, .signInSite))
         #expect(native.placement(for: URL(string: "file:///Users/me/shot.png"), macID: "mac") == Placement(.stream, .macOnly))
         #expect(native.placement(for: URL(string: "http://localhost:3000/"), macID: "mac") == Placement(.stream, .localhostNotForwarded))
     }

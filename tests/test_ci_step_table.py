@@ -2025,6 +2025,10 @@ class SetupTest(unittest.TestCase):
                     '    [ "$RUSTUP_AUTO_INSTALL" = 0 ] || exit 90\n'
                     '    printf "%s\\n" "$COMPONENTS"; exit "$QUERY_EXIT" ;;\n'
                     '  "toolchain install 1.94.0 --profile minimal --component clippy,rustfmt")\n'
+                    # The install must hold the host's rustup-home lock: a second taker is refused.
+                    f'    {sys.executable} -c "import fcntl, os, sys; fd = os.open(sys.argv[1], os.O_RDWR); '
+                    'fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)" "$RUSTUP_HOME/cmux-toolchain.lock" '
+                    '2>/dev/null && exit 92\n'
                     '    touch "$INSTALL_RECORD" ;;\n'
                     '  *) exit 91 ;;\n'
                     'esac\n'
@@ -2032,6 +2036,7 @@ class SetupTest(unittest.TestCase):
                 rustup.chmod(0o755)
                 marker = root / "installed"
                 env = dict(os.environ, CARGO_HOME=str(bin_dir.parent), CI_TOOLS=str(root / "tools"),
+                           RUSTUP_HOME=str(root / "rustup-home"),
                            GITHUB_ACTIONS="false", COMPONENTS=components, QUERY_EXIT=str(query_exit),
                            INSTALL_RECORD=str(marker))
                 result = subprocess.run(
@@ -2041,6 +2046,47 @@ class SetupTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(marker.exists(), installs)
                 self.assertTrue((root / "tools" / "bin" / "cargo").is_symlink())
+
+    def test_rust_setup_installs_wait_for_the_rustup_home_lock(self) -> None:
+        # Two jobs on one host share the rustup home; rustup empties downloads/ after an install, so one job's
+        # install removed the other's .partial (pr pipeline / ios, run 49901504095). An install waits for the lock.
+        setup = ci_steps.load().tools["rust"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "cargo" / "bin"
+            bin_dir.mkdir(parents=True)
+            rustup = bin_dir / "rustup"
+            rustup.write_text(
+                '#!/bin/sh\n'
+                'case "$*" in\n'
+                '  "component list --toolchain 1.94.0 --installed") exit 1 ;;\n'
+                '  "toolchain install 1.94.0 --profile minimal --component clippy,rustfmt")\n'
+                '    date +%s.%N > "$INSTALL_RECORD" ;;\n'
+                '  *) exit 91 ;;\n'
+                'esac\n'
+            )
+            rustup.chmod(0o755)
+            home = root / "rustup-home"
+            home.mkdir()
+            marker = root / "installed"
+            holder = subprocess.Popen(
+                [sys.executable, "-c", "import fcntl, os, sys, time; fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT); "
+                 "fcntl.flock(fd, fcntl.LOCK_EX); print('held', flush=True); time.sleep(2)",
+                 str(home / "cmux-toolchain.lock")],
+                stdout=subprocess.PIPE, text=True)
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "held")
+                env = dict(os.environ, CARGO_HOME=str(bin_dir.parent), CI_TOOLS=str(root / "tools"),
+                           RUSTUP_HOME=str(home), GITHUB_ACTIONS="false", INSTALL_RECORD=str(marker))
+                started = time.monotonic()
+                result = subprocess.run(["bash", "-euo", "pipefail", "-c", setup],
+                                        env=env, capture_output=True, text=True, timeout=20)
+                waited = time.monotonic() - started
+            finally:
+                holder.wait(timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(marker.exists())
+            self.assertGreaterEqual(waited, 1.5, "the install ran while another job held the rustup-home lock")
 
     def test_tools_only_makes_every_routed_steps_tools_and_runs_no_step(self) -> None:
         # A pool image bake warms the caches the tools keep (RUNNER_TOOL_CACHE, CARGO_HOME) without a step.
@@ -4458,6 +4504,42 @@ class BaseLinuxShards(unittest.TestCase):
     leg records its own tip and marker; base_red_excuse.py joins the legs back into 'base linux' (joined_legs)."""
 
     ALONE_LEG_CAP_S = 4 * 3600  # one leg held 653 min of alone-step bounds before the split
+
+    def test_budget_skips_are_never_passes_or_flakes(self) -> None:
+        wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())
+        script = next(s["run"] for s in wf["jobs"]["linux"]["steps"]
+                      if s.get("name", "").startswith("Run the routed"))
+        skip = "::notice title=Step table::step tui skipped: 168 s of the job's budget left (a later run takes its turn)"
+        cut = "::warning title=Step table::step tui was cut at the job's budget after 601 s (no verdict)"
+        red = "::error title=TUI::step tui exited 1; see its log group"
+        mixed = red.replace("step tui", "step lint") + "\n" + skip
+        for first, second, status, flaky in [(mixed, skip, 1, False), (mixed, "", 0, True),
+                                             (red, skip, 1, False), (red, cut, 1, False),
+                                             (skip, "", 0, False), (cut, skip, 1, False),
+                                             (red, "", 0, True), (red, red, 1, False)]:
+            with self.subTest(first=first, second=second), tempfile.TemporaryDirectory() as tmp:
+                runner = Path(tmp, "ci/run")
+                runner.parent.mkdir()
+                runner.write_text('''#!/bin/bash
+echo "$*" >> calls
+if [[ -e started ]]; then
+    echo "$SECOND"
+    exit "$SECOND_CODE"
+fi
+touch started
+echo "$FIRST"
+exit "$FIRST_CODE"
+''')
+                runner.chmod(0o755)
+                env = dict(os.environ, TABLE_JOB="linux", RUNNER_TEMP=tmp, GITHUB_STEP_SUMMARY=f"{tmp}/summary",
+                           FIRST=first, SECOND=second, FIRST_CODE=str(int(first in (red, mixed))),
+                           SECOND_CODE=str(int(second == red)), PATHS_FILE="")
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=tmp, env=env,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertEqual("Flaky on the base" in result.stdout, flaky)
+                self.assertEqual(Path(tmp, "calls").read_text().splitlines(),
+                                 ["run --job linux", "run --job linux --only " + ("lint,tui" if first == mixed else "tui")])
 
     def legs(self) -> list[dict]:
         wf = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-linux.yml").read_text())

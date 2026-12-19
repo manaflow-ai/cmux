@@ -386,9 +386,9 @@ extension OnboardingPageState {
     }
 
     @MainActor
-    static func makeItYours(_ model: MakeItYoursStepModel) -> MakeItYours {
+    static func makeItYours(_ model: MakeItYoursStepModel, selectedWorkStyle: WorkStyle? = nil) -> MakeItYours {
         let choices = model.choices
-        return MakeItYours(workStyle: choices.workStyle.rawValue, density: choices.density,
+        return MakeItYours(workStyle: (selectedWorkStyle ?? choices.workStyle).rawValue, density: choices.density,
                            densities: model.densities.map { Density(id: $0.id, name: $0.name) },
                            background: choices.background,
                            backgrounds: model.backgrounds.map { Background(id: $0.id, name: $0.name, preview: $0.preview.map { Image(src: $0, template: false) }) },
@@ -522,7 +522,7 @@ extension OnboardingPageState {
     }
 
     @MainActor
-    private static func computerUse(_ model: ComputerUseStepModel, _ images: OnboardingPageImages) -> ComputerUse {
+    static func computerUse(_ model: ComputerUseStepModel, _ images: OnboardingPageImages) -> ComputerUse {
         ComputerUse(helperIcon: images.helper(model.helperAppURL),
                     rows: ComputerUsePermissionPane.allCases.map { pane in
                         GrantRow(pane: pane.rawValue, control: control(pane, model), icon: images.grant(pane))

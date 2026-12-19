@@ -1255,9 +1255,15 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(launched, [])
         self.assertEqual(stopped, ["try-test"])
         self.assertIn("no published daemon", text)
+        result = json.loads(text.strip().splitlines()[-1])
+        self.assertIsNone(result["run_to_socket_s"])
+        self.assertIsNone(result["run_to_apply_complete_s"])
+
+    def test_run_receipt_retains_socket_time_when_web_apply_fails(self):
+        self.assert_run_app_case(swift=False, fail_overlay=True)
 
     def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False, nothing=False,
-                            owner_pid_env="", expected_owner_pid=None):
+                            owner_pid_env="", expected_owner_pid=None, fail_overlay=False):
         app = self.fake_app(self.fx.base)
         abi = app / hv.hot().APP_ABI
         abi.parent.mkdir(parents=True, exist_ok=True)
@@ -1271,6 +1277,7 @@ class PlanTest(unittest.TestCase):
         (built / "Contents").mkdir(parents=True)
         calls = []
         stops = []
+        clock_s = [100.0]
 
         tmp = self.tmp.name
         class FakeSide:
@@ -1286,6 +1293,10 @@ class PlanTest(unittest.TestCase):
 
             def run(self, *args, **kwargs):
                 calls.append(args)
+                if args[0] == "make":
+                    clock_s[0] += 4
+                if args[0] == "launch":
+                    clock_s[0] += 2
                 return "try-test: pid 123" if args[0] == "launch" else ""
 
             def remember(self, **fields):
@@ -1311,25 +1322,46 @@ class PlanTest(unittest.TestCase):
             self.assertTrue(scratch.is_dir())
             (scratch / "overlay-input").write_text("payload")
             scratch_paths.append(scratch)
+            clock_s[0] += 7
+            if fail_overlay:
+                raise hv.LookError("test overlay failed")
             return {"how": "test overlay"}
 
+        def answer_socket(*args):
+            clock_s[0] += 3
+            return "/tmp/try-test.sock"
+
         with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_LEAN_PLAN": "1"}), \
+                unittest.mock.patch.object(hv, "time", wraps=hv.time) as clock, \
                 unittest.mock.patch.object(hv, "Side", FakeSide), \
                 unittest.mock.patch.object(hv, "build_swift_app", return_value=built) as app_build, \
                 unittest.mock.patch.object(hv, "rules_for", return_value=self.fx.repo) as rules_for, \
                 unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
                 unittest.mock.patch.object(hv, "apply_web", side_effect=apply_overlay) as apply_web, \
-                unittest.mock.patch.object(hv, "control_socket", return_value="/tmp/try-test.sock"), \
+                unittest.mock.patch.object(hv, "control_socket", side_effect=answer_socket), \
                 unittest.mock.patch.dict(os.environ, {"CMUX_SIDE_TRY_OWNER_PID": owner_pid_env}), \
                 unittest.mock.patch.object(hv.sys, "platform", "darwin"):
+            clock.monotonic.side_effect = lambda: clock_s[0]
             code, text = self.cli("run", "--source", f"sha:{head}", "--app", str(app),
                                   "--repo", str(self.fx.repo), "--side", "try-test")
-        self.assertEqual(code, 0)
         result = json.loads(text.strip().splitlines()[-1])
+        socket_s = 5 + (4 if any(call[0] == "make" for call in calls) else 0)
+        self.assertEqual(result["run_to_socket_s"], socket_s)
+        if fail_overlay:
+            self.assertEqual(code, hv.EXIT_FAILED)
+            self.assertIsNone(result["run_to_apply_complete_s"])
+            self.assertIsNone(result["edit_to_live_s"])
+            self.assertIn("test overlay failed", text)
+            return stops
+        self.assertEqual(code, 0)
         if nothing:
             rules_for.assert_not_called()
         else:
             rules_for.assert_called()
+        apply_s = 0 if swift or nothing else 7
+        self.assertEqual(result["run_to_apply_complete_s"], socket_s + apply_s)
+        self.assertEqual(result["edit_to_live_s"], apply_s)
+        self.assertLessEqual(result["run_to_apply_complete_s"], result["phases"]["total"])
         if swift:
             self.assertEqual(result["applied"]["app"]["how"], "fleet app build (re-sealed side instance)")
             self.assertEqual(calls[0][:3], ("make", "--from", str(built)))
@@ -3730,6 +3762,75 @@ class IsolatedHarnessTest(unittest.TestCase):
                 (root / "ocr.swift").write_text("x\n")
                 failed = hv.kit_ocr(kit, run=lambda argv, **_: SimpleNamespace(returncode=1, stderr="error: x"))
             self.assertEqual(failed, hv.NO_OCR)
+
+    def test_state_chat_uses_a_single_offline_agent_without_modifying_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "steps.json"
+            data = {"steps": [{"chat": {"prompt": "until-cancel", "harness": "codex"}},
+                              {"chat": {"prompt": "subagents: 3"}}],
+                    "tunables": {"sidebar.bottomControls": "accountRow"}}
+            original = json.dumps(data)
+            state.write_text(original)
+            cleanup = [{"chat": {"prompt": "done", "harness": "claude"}}]
+            path = hv.fake_chat_state(data["steps"], root, str(state), {"cleanup": cleanup})
+            saved = json.loads(Path(path).read_text())
+            self.assertEqual(state.read_text(), original)
+            self.assertEqual(saved["tunables"], data["tunables"])
+            self.assertEqual(saved["fakeHarness"]["id"], "codex")
+            self.assertEqual(saved["fakeHarness"]["env"]["FAKE_STABLE_IDS"], hv.LOOK_ID_SEED)
+            self.assertTrue(all(s["chat"]["harness"] == "codex" for s in data["steps"] + cleanup))
+
+    def test_chat_scenarios_preserve_custom_fake_options_and_bind_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for explicit in (True, False):
+                with self.subTest(explicit=explicit):
+                    steps = [{"chat": {"prompt": "hi", "harness": "codex"}}]
+                    flow = {"fakeHarness": {"id": "fixture", "family": "claude",
+                                            "env": {"FAKE_STABLE_IDS": "scene"}}}
+                    state = root / "input.json"
+                    state.write_text(json.dumps({**flow, "steps": steps}))
+                    path = hv.fake_chat_state(steps, root, str(state) if explicit else None,
+                                              None if explicit else flow)
+                    self.assertEqual(json.loads(Path(path).read_text())["fakeHarness"], flow["fakeHarness"])
+                    self.assertEqual(steps[0]["chat"]["harness"], "fixture")
+
+    def test_no_chat_state_passes_through_and_disabled_fake_cannot_send_live(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "input.json"
+            state.write_text(json.dumps({"fakeHarness": False}))
+            self.assertEqual(hv.fake_chat_state([{"shot": "one"}], root, str(state)), str(state))
+            steps = [{"chat": {"prompt": "hello"}}]
+            path = hv.fake_chat_state(steps, root, str(state))
+            self.assertEqual(json.loads(Path(path).read_text())["fakeHarness"]["id"], "claude")
+            state.write_text(json.dumps({"fakeHarness": True}))
+            path = hv.fake_chat_state(steps, root, str(state))
+            self.assertEqual(json.loads(Path(path).read_text())["fakeHarness"]["id"], "fake")
+            self.assertEqual(steps[0]["chat"]["harness"], "fake")
+
+    def test_unprepared_or_mismatched_chat_cannot_reach_the_runner(self):
+        from types import SimpleNamespace
+        for notes in ({}, {"fake_harness": {"id": "other"}}, {"fake_harness": "failed"}):
+            with self.subTest(notes=notes), self.assertRaisesRegex(hv.LookError, "fakeHarness"):
+                hv.run_kit_steps(None, [{"chat": {"harness": "codex", "prompt": "hello"}}],
+                                 123, "socket", Path("copy.app"), Path("out"),
+                                 prepared=SimpleNamespace(notes=notes))
+
+    def test_look_cannot_enable_the_fake_agents_http_integration_mode(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            side = SimpleNamespace(dir=lambda: root)
+            kit = SimpleNamespace(__file__=str(root / "kit/nightly_steps.py"),
+                                  _load=lambda *a: SimpleNamespace(normalize=lambda value: value))
+            upstream = {"FAKE_UPSTREAM_URL": "https://unused.invalid"}
+            for inherited in (True, False):
+                profile = {"id": "demo", "env": {} if inherited else upstream}
+                with unittest.mock.patch.dict(os.environ, upstream if inherited else {}, clear=True), \
+                        self.assertRaisesRegex(hv.LookError, "FAKE_UPSTREAM_URL"):
+                    hv.prepare_kit_home(kit, None, root, "head", side, "webkit", flow_fake=profile)
 
     def test_fake_harness_needs_a_kit_instead_of_silently_using_a_real_model(self):
         with tempfile.TemporaryDirectory() as tmp:
