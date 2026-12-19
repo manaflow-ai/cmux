@@ -3057,6 +3057,10 @@ name = "backend:scripts"
 paths = ["backend/scripts/**"]
 
 [[unit]]
+name = "ci:fast_yaml"
+paths = ["ci/fast_yaml/**"]
+
+[[unit]]
 name = "ci:proof-record"
 paths = ["ci/proof-record/**"]
 
@@ -3629,8 +3633,8 @@ dependents = ["acpmux", "cmux-tui", "cmux-tui-core", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-agent-pane-policy"
 paths = ["cmux-tui/crates/cmux-agent-pane-policy/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-agent-pane-policy", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-build-space -p cmux-tui -p cmux-tui-core -p cmux-tui-lib", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
-dependents = ["acpmux", "cmux-app-ffi", "cmux-build-space", "cmux-tui", "cmux-tui-core", "cmux-tui-lib"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-agent-pane-policy", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-build-space -p cmux-install-import -p cmux-tui -p cmux-tui-core -p cmux-tui-lib", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
+dependents = ["acpmux", "cmux-app-ffi", "cmux-build-space", "cmux-install-import", "cmux-tui", "cmux-tui-core", "cmux-tui-lib"]
 
 [[unit]]
 name = "rust:cmux-api-compat"
@@ -3671,6 +3675,11 @@ name = "rust:cmux-app-manifest"
 paths = ["cmux-tui/crates/cmux-app-manifest/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-manifest", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-customize -p cmux-extension-sdk -p cmux-tui -p cmux-tui-core -p cmux-tui-lib"]
 dependents = ["cmux-customize", "cmux-extension-sdk", "cmux-tui", "cmux-tui-core", "cmux-tui-lib"]
+
+[[unit]]
+name = "rust:cmux-app-surface"
+paths = ["cmux-tui/crates/cmux-app-surface/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-surface"]
 
 [[unit]]
 name = "rust:cmux-app-workspace-creation"
@@ -3926,8 +3935,8 @@ dependents = ["cmux-tui-core"]
 [[unit]]
 name = "rust:cmux-config"
 paths = ["cmux-tui/crates/cmux-config/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-config", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-agent-customize -p cmux-app-manifest -p cmux-classic-import -p cmux-customize -p cmux-customize-recipes -p cmux-design-core -p cmux-theme-pack -p cmux-tui -p cmux-tui-core -p cmux-tui-lib -p cmux-tui-util -p cmux-usage-patterns -p cmux-usage-share", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
-dependents = ["acpmux", "cmux-agent-customize", "cmux-app-ffi", "cmux-app-manifest", "cmux-classic-import", "cmux-customize", "cmux-customize-recipes", "cmux-design-core", "cmux-theme-pack", "cmux-tui", "cmux-tui-core", "cmux-tui-lib", "cmux-tui-util", "cmux-usage-patterns", "cmux-usage-share"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-config", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-agent-customize -p cmux-app-manifest -p cmux-classic-import -p cmux-customize -p cmux-customize-recipes -p cmux-design-core -p cmux-install-import -p cmux-theme-pack -p cmux-tui -p cmux-tui-core -p cmux-tui-lib -p cmux-tui-util -p cmux-usage-patterns -p cmux-usage-share", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
+dependents = ["acpmux", "cmux-agent-customize", "cmux-app-ffi", "cmux-app-manifest", "cmux-classic-import", "cmux-customize", "cmux-customize-recipes", "cmux-design-core", "cmux-install-import", "cmux-theme-pack", "cmux-tui", "cmux-tui-core", "cmux-tui-lib", "cmux-tui-util", "cmux-usage-patterns", "cmux-usage-share"]
 
 [[unit]]
 name = "rust:cmux-conversation"
@@ -4035,8 +4044,8 @@ paths = ["cmux-tui/crates/cmux-extension-sdk/typescript/**"]
 [[unit]]
 name = "rust:cmux-fault"
 paths = ["cmux-tui/crates/cmux-fault/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-fault", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-bundle -p cmux-duress -p cmux-remote -p cmux-tui -p cmux-tui-lib"]
-dependents = ["acpmux", "cmux-bundle", "cmux-duress", "cmux-remote", "cmux-tui", "cmux-tui-lib"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-fault", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-bundle -p cmux-duress -p cmux-remote -p cmux-tui -p cmux-tui-core -p cmux-tui-lib"]
+dependents = ["acpmux", "cmux-bundle", "cmux-duress", "cmux-remote", "cmux-tui", "cmux-tui-core", "cmux-tui-lib"]
 
 [[unit]]
 name = "rust:cmux-feed-core"
@@ -4175,6 +4184,12 @@ dependents = ["cmux-layout-reducer-ffi"]
 name = "rust:cmux-install-check"
 paths = ["cmux-tui/crates/cmux-install-check/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-install-check", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui -p cmux-tui-lib"]
+dependents = ["cmux-tui", "cmux-tui-lib"]
+
+[[unit]]
+name = "rust:cmux-install-import"
+paths = ["cmux-tui/crates/cmux-install-import/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-install-import", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui -p cmux-tui-lib"]
 dependents = ["cmux-tui", "cmux-tui-lib"]
 
 [[unit]]
@@ -4776,8 +4791,8 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-terminal-projec
 [[unit]]
 name = "rust:cmux-terminal-sizing"
 paths = ["cmux-tui/crates/cmux-terminal-sizing/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-terminal-sizing", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-mobile-core -p cmux-tui-core"]
-dependents = ["cmux-mobile-core", "cmux-tui-core"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-terminal-sizing", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-mobile-core -p cmux-tui-core", "cargo test --manifest-path cmux-next-ios/rust/Cargo.toml -p cmux-mobile-link-ffi"]
+dependents = ["cmux-mobile-core", "cmux-mobile-link-ffi", "cmux-tui-core"]
 
 [[unit]]
 name = "rust:cmux-theme-pack"
@@ -4953,8 +4968,14 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-voice"]
 [[unit]]
 name = "rust:cmux-wallpaper"
 paths = ["cmux-tui/crates/cmux-wallpaper/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-app-manifest", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
-dependents = ["acpmux", "cmux-app-ffi", "cmux-app-manifest"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-manifest"]
+dependents = ["cmux-app-ffi", "cmux-app-manifest"]
+
+[[unit]]
+name = "rust:cmux-wallpaper-signature"
+paths = ["cmux-tui/crates/cmux-wallpaper-signature/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper-signature", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-wallpaper"]
+dependents = ["acpmux", "cmux-wallpaper"]
 
 [[unit]]
 name = "rust:cmux-web-pieces"
@@ -6040,7 +6061,6 @@ tests = ["cargo test --manifest-path scripts/cmux-next/rust-change-class/Cargo.t
 [[unit]]
 name = "scripts:code-index"
 paths = ["scripts/code-index/**"]
-tests = ["python3 tests/test_code_index_module_maps.py", "python3 tests/test_code_index_swift_scip.py"]
 
 [[unit]]
 name = "scripts:dev"
@@ -6147,10 +6167,6 @@ paths = ["scripts/profanity/**"]
 [[unit]]
 name = "scripts:react-doctor"
 paths = ["scripts/react-doctor/**"]
-
-[[unit]]
-name = "scripts:release"
-paths = ["scripts/release/**"]
 
 [[unit]]
 name = "scripts:release-media"
@@ -6825,16 +6841,28 @@ name = "App:(top level)"
 paths = ["App/*"]
 
 [[unit]]
-name = "AppIcon-Debug.icon"
-paths = ["AppIcon-Debug.icon/**"]
+name = "AppIcon-Debug.icon:Assets"
+paths = ["AppIcon-Debug.icon/Assets/**"]
 
 [[unit]]
-name = "AppIcon-Nightly.icon"
-paths = ["AppIcon-Nightly.icon/**"]
+name = "AppIcon-Debug.icon:(top level)"
+paths = ["AppIcon-Debug.icon/*"]
 
 [[unit]]
-name = "AppIcon-RC.icon"
-paths = ["AppIcon-RC.icon/**"]
+name = "AppIcon-Nightly.icon:Assets"
+paths = ["AppIcon-Nightly.icon/Assets/**"]
+
+[[unit]]
+name = "AppIcon-Nightly.icon:(top level)"
+paths = ["AppIcon-Nightly.icon/*"]
+
+[[unit]]
+name = "AppIcon-RC.icon:Assets"
+paths = ["AppIcon-RC.icon/Assets/**"]
+
+[[unit]]
+name = "AppIcon-RC.icon:(top level)"
+paths = ["AppIcon-RC.icon/*"]
 
 [[unit]]
 name = "AppIcon.icon:Assets"
