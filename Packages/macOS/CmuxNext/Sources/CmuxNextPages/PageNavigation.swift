@@ -114,6 +114,11 @@ public nonisolated struct PageEngineOptions: Sendable, Equatable {
 
     public static let standard = PageEngineOptions()
 
+    /// Whether the page or its host opts into click-through.
+    func acceptsFirstMouse(for page: PageDescriptor) -> Bool {
+        page.acceptsFirstMouse || acceptsFirstMouse
+    }
+
     /// WebKit's feature that renders a page at the display-rate divisor nearest 60 fps.
     public static let near60FPSFeature = "PreferPageRenderingUpdatesNear60FPSEnabled"  // WebKitRenderRate.near60FPSFeature
 }
