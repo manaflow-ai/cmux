@@ -1,4 +1,5 @@
 import AppKit
+import os
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextIcons
@@ -8,7 +9,7 @@ import CmuxNextWakeups
 @MainActor final class SidebarFooterCommand {
     private let search = SidebarIconButton(icon: .search, pointSize: { Metrics.iconSize }, label: Strings.searchButton)
     private let plus = SidebarIconButton(plus: Strings.createButton)
-    private var shortcutObservation: Task<Void, Never>?
+    private let shortcutObservation = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
     private(set) var style: SidebarPlusStyle = .off
     var button: SidebarIconButton { style == .off ? search : plus }
 
@@ -42,12 +43,15 @@ import CmuxNextWakeups
     }
 
     func followShortcut(_ shortcut: @escaping @MainActor () -> String?) {
-        shortcutObservation?.cancel()
         // task-owner: the footer cancels its shortcut observation on replacement and teardown.
-        shortcutObservation = Task { [weak search] in
+        let task = Task { [weak search] in
             for await key in ObservationStream({ shortcut() }) { search?.themedToolTipShortcut = key }
+        }
+        shortcutObservation.withLock { previous in
+            previous?.cancel()
+            previous = task
         }
     }
 
-    deinit { shortcutObservation?.cancel() }
+    nonisolated deinit { shortcutObservation.withLock { $0?.cancel() } }
 }
