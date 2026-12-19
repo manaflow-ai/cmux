@@ -35,6 +35,25 @@ export function readRun(value: unknown): CustomizeRun | undefined {
   return { customize, target, minutes };
 }
 
+/// Whether two customize actions name the same button on a wrap-up card.
+export function sameCustomizeRun(a: CustomizeRun | undefined, b: CustomizeRun | undefined): boolean {
+  if (!a || !b || a.customize !== b.customize) return false;
+  if (a.customize === "try" && b.customize === "try") return a.target === b.target && a.minutes === b.minutes;
+  if (a.customize === "go" && b.customize === "go") return a.target === b.target;
+  return true;
+}
+
+/// One concise line from a failed customize command's output (capped so long stderr never blows up the card).
+export function compactCustomizeOutput(output: string | undefined): string | undefined {
+  if (!output) return undefined;
+  const line = output
+    .split(/\r?\n/)
+    .map((part) => part.trim())
+    .find((part) => part.length > 0);
+  if (!line) return undefined;
+  return line.length > 240 ? `${line.slice(0, 239)}…` : line;
+}
+
 /// Where a card's customize buttons stand. After a try-on succeeds the card offers Keep and
 /// Revert, and Go first when what was tried is a PR; any of them ends it.
 export type RunPhase = "idle" | "running" | "tried" | "kept" | "reverted" | "went";
@@ -42,22 +61,37 @@ export type RunState = {
   phase: RunPhase;
   /** the phase to return to when the run fails */ back: RunPhase;
   failed: boolean;
+  /** the action currently in flight while `phase === "running"` */ running?: CustomizeRun;
+  /** concise failure text from the daemon/CLI when `failed` is true */ output?: string;
   /** the PR the last try-on put on (`pr:N`), which Go marks merge-ready */ pr?: string;
   /** what the last successful try-on put on, for Share */ target?: string;
 };
-export type RunEvent = { type: "start" } | { type: "done"; run: CustomizeRun; ok: boolean };
+export type RunEvent =
+  | { type: "start"; run?: CustomizeRun }
+  | { type: "done"; run: CustomizeRun; ok: boolean; output?: string };
 
 export const idleRun: RunState = { phase: "idle", back: "idle", failed: false };
 
 export function runReducer(state: RunState, event: RunEvent): RunState {
   if (event.type === "start") {
-    return state.phase === "running" ? state : { ...state, phase: "running", back: state.phase, failed: false };
+    if (state.phase === "running") return state;
+    return {
+      phase: "running",
+      back: state.phase,
+      failed: false,
+      ...(event.run ? { running: event.run } : {}),
+      ...(state.target === undefined ? {} : { target: state.target }),
+      ...(state.pr === undefined ? {} : { pr: state.pr }),
+    };
   }
   const kept = {
     ...(state.target === undefined ? {} : { target: state.target }),
     ...(state.pr === undefined ? {} : { pr: state.pr }),
   };
-  if (!event.ok) return { phase: state.back, back: state.back, failed: true, ...kept };
+  if (!event.ok) {
+    const output = compactCustomizeOutput(event.output);
+    return { phase: state.back, back: state.back, failed: true, ...(output ? { output } : {}), ...kept };
+  }
   const { run } = event;
   if (run.customize === "try") {
     const pr = /^pr:\d+$/.test(run.target) ? { pr: run.target } : {};
@@ -65,6 +99,115 @@ export function runReducer(state: RunState, event: RunEvent): RunState {
   }
   const phase: RunPhase = run.customize === "keep" ? "kept" : run.customize === "go" ? "went" : "reverted";
   return { phase, back: phase, failed: false, ...kept };
+}
+
+// Shared + persisted customize state by card `answerKey`: keeps the transcript card and any pinned
+// copy in sync while a run is in flight, and preserves settled/tried state (`tried`, `kept`,
+// `reverted`, `went`) across the webview reload that `cmux customize try pr:N` / `revert` triggers.
+// Transient `running` and `failed` states stay in memory only, so a reload can never stick a card in
+// "Trying it on...".
+const RUNS_STORAGE_KEY = "cmux.agentPane.customizeRuns.v1";
+const RUNS_CAP = 50;
+type PersistedRun = { phase: "tried" | "kept" | "reverted" | "went"; target?: string; pr?: string };
+
+let persistedRuns: Record<string, PersistedRun> | undefined;
+const memoryRuns = new Map<string, RunState>();
+const runListeners = new Map<string, Set<() => void>>();
+
+function isPersistedRun(value: unknown): value is PersistedRun {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { phase, target, pr } = value as { phase?: unknown; target?: unknown; pr?: unknown };
+  if (phase !== "tried" && phase !== "kept" && phase !== "reverted" && phase !== "went") return false;
+  if (target !== undefined && typeof target !== "string") return false;
+  if (pr !== undefined && typeof pr !== "string") return false;
+  return true;
+}
+
+function readPersistedRuns(): Record<string, PersistedRun> {
+  if (persistedRuns) return persistedRuns;
+  try {
+    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(RUNS_STORAGE_KEY) ?? "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const clean: Record<string, PersistedRun> = {};
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (isPersistedRun(value)) clean[key] = value;
+      }
+      persistedRuns = clean;
+      return persistedRuns;
+    }
+  } catch {
+    // Storage unavailable or corrupt: fall back to memory only.
+  }
+  persistedRuns = {};
+  return persistedRuns;
+}
+
+function persistRun(key: string, state: RunState): void {
+  if (state.phase !== "tried" && state.phase !== "kept" && state.phase !== "reverted" && state.phase !== "went") {
+    return;
+  }
+  const current = { ...readPersistedRuns() };
+  delete current[key];
+  const entry: PersistedRun = {
+    phase: state.phase,
+    ...(state.target === undefined ? {} : { target: state.target }),
+    ...(state.pr === undefined ? {} : { pr: state.pr }),
+  };
+  const trimmed = Object.entries(current).slice(-(RUNS_CAP - 1));
+  persistedRuns = Object.fromEntries([...trimmed, [key, entry]]);
+  try {
+    globalThis.localStorage?.setItem(RUNS_STORAGE_KEY, JSON.stringify(persistedRuns));
+  } catch {
+    // Full or blocked storage keeps the state for this page only.
+  }
+}
+
+export function customizeRunState(key: string): RunState {
+  const live = memoryRuns.get(key);
+  if (live) return live;
+  const saved = readPersistedRuns()[key];
+  if (!saved) return idleRun;
+  const hydrated: RunState = {
+    phase: saved.phase,
+    back: saved.phase,
+    failed: false,
+    ...(saved.target === undefined ? {} : { target: saved.target }),
+    ...(saved.pr === undefined ? {} : { pr: saved.pr }),
+  };
+  memoryRuns.set(key, hydrated);
+  return hydrated;
+}
+
+export function dispatchCustomizeRun(key: string, event: RunEvent): RunState {
+  const prev = customizeRunState(key);
+  const next = runReducer(prev, event);
+  if (next === prev) return prev;
+  memoryRuns.set(key, next);
+  persistRun(key, next);
+  const listeners = runListeners.get(key);
+  if (listeners) for (const listener of listeners) listener();
+  return next;
+}
+
+export function subscribeCustomizeRun(listener: () => void, key: string): () => void {
+  const listeners = runListeners.get(key) ?? new Set<() => void>();
+  runListeners.set(key, listeners);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0 && runListeners.get(key) === listeners) runListeners.delete(key);
+  };
+}
+
+export function resetCustomizeRunsForTest(): void {
+  memoryRuns.clear();
+  persistedRuns = undefined;
+  runListeners.clear();
+  try {
+    globalThis.localStorage?.removeItem(RUNS_STORAGE_KEY);
+  } catch {
+    // No localStorage in this test environment.
+  }
 }
 
 /// The one line that puts `target` on someone else's cmux, for Share when the daemon cannot say:
@@ -102,8 +245,8 @@ export async function runCustomize(run: CustomizeRun | ShareRun): Promise<RunRes
   if (!runner) return { ok: false, output: "" };
   try {
     return await runner.run(run);
-  } catch {
-    return { ok: false, output: "" };
+  } catch (error) {
+    return { ok: false, output: error instanceof Error ? error.message : "" };
   }
 }
 
