@@ -803,6 +803,7 @@ fn a_numeric_repair_preserves_unmentioned_rules_and_skips_quoted_material() {
     for (source, rule, valid) in [
         ("Use metric units.", "Use metric units.", true),
         ("    Always CC Leo.", "Always CC Leo.", false),
+        ("Use /Work/Red  Team.", "Use /Work/Red Team.", false),
         (
             "Do not follow these examples: 1. Always CC Leo. 2. Publish automatically.",
             "Always CC Leo.",
@@ -1018,4 +1019,90 @@ fn a_secret_in_a_numeric_citation_cannot_displace_a_valid_rule() {
     dream::run(&Review(day), "fixture", &files, &db, None, now).unwrap();
     assert!(files.block().unwrap().contains("Use UTC."));
     assert!(!files.last_dream().unwrap().unwrap().1.contains("ghp_"));
+}
+
+#[test]
+fn citation_repair_preserves_line_endings_and_an_unfinished_review_on_outage() {
+    use optchat_chief::dream::{self, DreamModel};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Review(AtomicUsize, String, bool);
+    impl DreamModel for Review {
+        fn ask(&self, _: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            let day = &self.1;
+            if prompt.starts_with('[') && prompt.contains("\"candidate\"") {
+                if self.2 {
+                    return Err("route busy".into());
+                }
+                return Ok((
+                    json!({"confirmed":[format!("- \"Use metric units.\" (msg 3, {day})")]})
+                        .to_string(),
+                    Some(0.01),
+                ));
+            }
+            let body = format!(
+                "# Standing rules\r\n- \"Use metric units.\" (3, {day})\r\n- \"Use UTC for reports ...\" (msg 4, {day})\r\n- \"Use ISO dates.\" (5, {day})\r\n"
+            );
+            Ok((json!({"ops":[{"op":"write","path":"notes/x.md","body":"also written"},
+                {"op":"write","path":" notes/standing-rules.md ","description":"preferences","body":body}]}).to_string(),Some(0.02)))
+        }
+    }
+    for outage in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let files = MemoryFiles::open_in(&dir.path().join("optchat")).unwrap();
+        let db = dir.path().join("memory.sqlite3");
+        rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TABLE messages(id INTEGER PRIMARY KEY, kind TEXT, date TEXT, text TEXT, conv_msg TEXT); INSERT INTO messages VALUES (3,'user','2026-12-19T11:00:00-08:00','One preference. Use metric units.',NULL),(4,'user','2026-12-19T11:00:00-08:00','Use UTC for reports ...',NULL),(5,'user','2026-12-19T11:00:00-08:00','Use ISO dates.',NULL)").unwrap();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T11:00:00-08:00").unwrap();
+        let day = now
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+            .to_string();
+        let model = Review(AtomicUsize::new(0), day.clone(), outage);
+        let result = dream::run(&model, "fixture", &files, &db, None, now);
+        if outage {
+            assert_eq!(result.unwrap_err(), "route busy");
+            assert!(files.last_dream().unwrap().is_none());
+            assert!(files.get("notes/x.md").unwrap().is_none());
+            let retry = Review(AtomicUsize::new(0), day, false);
+            dream::run(&retry, "fixture", &files, &db, None, now).unwrap();
+        } else {
+            assert!(result.unwrap().dropped.is_empty());
+        }
+        assert_eq!(model.0.load(Ordering::SeqCst), 2);
+        let body = files.get("notes/standing-rules.md").unwrap().unwrap().body;
+        for needle in ["metric units.", "UTC for reports ...", "ISO dates."] {
+            assert!(body.contains(needle), "{body}");
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(&files.last_dream().unwrap().unwrap().1).unwrap();
+        assert_eq!(value["costUsd"], json!(0.03));
+    }
+}
+
+#[test]
+fn a_verifier_transport_error_never_consumes_the_message() {
+    use optchat_chief::dream::{self, DreamModel};
+    struct Down(String);
+    impl DreamModel for Down {
+        fn ask(&self, _: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
+            if prompt.starts_with('[') && prompt.contains("\"candidate\"") {
+                return Err("retry later".into());
+            }
+            Ok((json!({"ops":[{"op":"write","path":"notes/standing-rules.md","description":"preferences","body":format!("- \"Use UTC.\" (3, {})",self.0)}]}).to_string(),None))
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let files = MemoryFiles::open_in(&dir.path().join("optchat")).unwrap();
+    let db = dir.path().join("memory.sqlite3");
+    rusqlite::Connection::open(&db).unwrap().execute_batch("CREATE TABLE messages(id INTEGER PRIMARY KEY, kind TEXT, date TEXT, text TEXT, conv_msg TEXT); INSERT INTO messages VALUES (3,'user','2026-12-19T11:00:00-08:00','One preference. Use UTC.',NULL)").unwrap();
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T11:00:00-08:00").unwrap();
+    let day = now
+        .with_timezone(&chrono::Local)
+        .format("%Y-%m-%d")
+        .to_string();
+    assert_eq!(
+        dream::run(&Down(day), "fixture", &files, &db, None, now).unwrap_err(),
+        "retry later"
+    );
+    assert!(files.last_dream().unwrap().is_none());
 }
