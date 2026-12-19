@@ -311,6 +311,7 @@ export type PaneComposerDeps = {
   setDraftSettled: React.Dispatch<React.SetStateAction<string | undefined>>;
   onNewChatDraft: (text: string) => Promise<unknown>;
   onCloudTyping: (text: string, sessionId?: string) => void;
+  onCloudPromptFocus: (sessionId?: string) => void;
   onCloudMachinePicked: (machine: CloudMachine | undefined) => void;
   wakeOnTyping: (text: string) => void;
   handleCmuxCommand: (
@@ -578,6 +579,7 @@ export function drawPaneComposer({
   setDraftSettled,
   onNewChatDraft,
   onCloudTyping,
+  onCloudPromptFocus,
   onCloudMachinePicked,
   wakeOnTyping,
   handleCmuxCommand,
@@ -1137,6 +1139,7 @@ export function drawPaneComposer({
             onDraftSettled={setDraftSettled}
             onUnsentDraft={quick ? undefined : onNewChatDraft}
             onTyping={quick ? undefined : onCloudTyping}
+            onPromptFocus={quick ? undefined : onCloudPromptFocus}
             onCloudMachinePicked={quick ? undefined : onCloudMachinePicked}
             onPromptEdit={quick ? undefined : wakeOnTyping}
             onSuggestionTaken={() => directClient.current?.takeSuggestion()}
