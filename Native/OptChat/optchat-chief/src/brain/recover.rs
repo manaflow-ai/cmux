@@ -215,9 +215,8 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
             }),
         }
     }
-    if !acpmux {
-        return Vec::new();
-    }
+    // The engine setting is for future turns. A persisted session id or
+    // fold position belongs to the previous engine even on a native start.
     // A session the brain never heard of: its fold position, written when
     // the turn created it, names it (one turn runs at a time, and a turn's
     // position is dropped when it ends).
@@ -242,7 +241,8 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
             });
             Vec::new()
         }
-        None => vec![turn.session],
+        None if acpmux => vec![turn.session],
+        None => Vec::new(),
     }
 }
 

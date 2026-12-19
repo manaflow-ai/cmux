@@ -151,8 +151,28 @@ fn native_brain_ignores_saved_model_unless_turn_routing_is_on() {
     assert_eq!(model.0.lock().unwrap().len(), 4);
 }
 
+enum AcpmuxCrash {
+    Adopted,
+    Pending,
+    FoldOnly,
+}
+
 #[test]
 fn native_replacement_still_waits_for_an_adopted_acpmux_session() {
+    wait_for_cleanup(AcpmuxCrash::Adopted);
+}
+
+#[test]
+fn native_replacement_adopts_a_pending_acpmux_session_on_restart() {
+    wait_for_cleanup(AcpmuxCrash::Pending);
+}
+
+#[test]
+fn native_replacement_adopts_a_session_before_its_first_progress_update() {
+    wait_for_cleanup(AcpmuxCrash::FoldOnly);
+}
+
+fn wait_for_cleanup(crash: AcpmuxCrash) {
     use common::*;
     use optchat_chief::acpmux::AgentEvent;
     use optchat_chief::brain::{Brain, Engine, Input};
@@ -174,11 +194,25 @@ fn native_replacement_still_waits_for_an_adopted_acpmux_session() {
     );
     let file = StateFile::new(&h.dir.path().join("host.json")).attach(h.chat.clone());
     let mut state = file.load();
-    state.orphans.push(Orphan {
-        session: "old".into(),
-        after: 0,
-        owner_stopped: false,
-    });
+    match crash {
+        AcpmuxCrash::Adopted => state.orphans.push(Orphan {
+            session: "old".into(),
+            after: 0,
+            owner_stopped: false,
+        }),
+        AcpmuxCrash::Pending | AcpmuxCrash::FoldOnly => {
+            state.turn = Some(optchat_chief::state::PendingTurn {
+                session: "old-name".into(),
+                session_id: matches!(crash, AcpmuxCrash::Pending).then(|| "old".into()),
+                ..Default::default()
+            });
+            if matches!(crash, AcpmuxCrash::FoldOnly) {
+                h.chat
+                    .put_state(&[optchat_chief::state::fold_write("old", 1)])
+                    .unwrap();
+            }
+        }
+    }
     file.save(&state).unwrap();
     let mut s = settings(h.dir.path());
     s.engine = Engine::Native(Arc::new(native_in(h.dir.path(), model.clone())));
