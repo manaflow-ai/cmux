@@ -1,16 +1,15 @@
 public import CmuxNextActions
 public import CmuxNextCloud
-public import CmuxNextDaemonService
 import Foundation
 
 /// The stable action result shape shared by `cmux cloud list-machines` and VM shortcuts.
 public struct CloudMachineListReply {
     public init() {}
     public static func diagnosticsSummary(unavailable: String?, signedIn: Bool, accountLabel: String, machines: [CloudMachine]) -> String {
-        let facts: [String: Any] = ["unavailable": unavailable as Any, "signedIn": signedIn,
-                                    "accountLabel": accountLabel, "machines": machines.map { ["id": $0.id, "title": $0.title, "status": $0.shownStatus.rawValue] }]
-        let summary = CloudHandlerRules().ask("cloud_handler_diagnostics", facts.compacted)?["summary"]
-        return CloudHandlerRules.text(CloudHandlerRules.decodeSaid(summary ?? NSNull()))
+        if let unavailable { return unavailable }
+        if !signedIn { return "Sign in to view Cloud machines." }
+        if machines.isEmpty { return "No Cloud machines found for (accountLabel)." }
+        return "(machines.count) Cloud machine\(machines.count == 1 ? "" : "s") available for (accountLabel)."
     }
 
     public static func bind(into registry: ActionRegistry, unavailable: @escaping @MainActor () -> String?, read: @escaping @MainActor () async -> [String: ActionResultValue]) {
