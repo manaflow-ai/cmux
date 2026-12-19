@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ports published through Tailscale Serve"
+            "state" : "translated",
+            "value" : "Tailscale Serve で公開するポート"
           }
         },
         "km" : {

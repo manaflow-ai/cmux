@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Leave empty for Tailscale, or enter your Headscale control server URL."
+            "state" : "translated",
+            "value" : "Tailscale を使う場合は空欄のままにし、Headscale を使う場合はコントロールサーバーの URL を入力してください。"
           }
         },
         "km" : {

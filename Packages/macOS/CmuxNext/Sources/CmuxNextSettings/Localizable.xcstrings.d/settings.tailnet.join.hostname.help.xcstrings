@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Optional device name template. Use {vm} for the Cloud machine name."
+            "state" : "translated",
+            "value" : "デバイス名のテンプレート（任意）。{vm} は Cloud マシンの名前に置き換わります。"
           }
         },
         "km" : {

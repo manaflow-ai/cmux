@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Remove offline machines automatically"
+            "state" : "translated",
+            "value" : "オフラインのマシンを自動で削除する"
           }
         },
         "km" : {

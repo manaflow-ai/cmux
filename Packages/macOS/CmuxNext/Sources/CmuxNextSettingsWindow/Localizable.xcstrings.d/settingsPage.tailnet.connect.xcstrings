@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Connect Your Tailnet"
+            "state" : "translated",
+            "value" : "tailnet に接続"
           }
         },
         "km" : {

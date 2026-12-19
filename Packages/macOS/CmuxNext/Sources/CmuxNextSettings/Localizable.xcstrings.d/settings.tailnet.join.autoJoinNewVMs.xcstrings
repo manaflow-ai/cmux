@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Join New Cloud Machines Automatically"
+            "state" : "translated",
+            "value" : "新しい Cloud マシンを自動で参加させる"
           }
         },
         "km" : {

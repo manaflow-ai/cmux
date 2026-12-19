@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud Machines on Your Tailnet"
+            "state" : "translated",
+            "value" : "tailnet 上の Cloud マシン"
           }
         },
         "km" : {

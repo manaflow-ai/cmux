@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Add Cloud Machines to Your Tailnet"
+            "state" : "translated",
+            "value" : "Cloud マシンを tailnet に追加"
           }
         },
         "km" : {

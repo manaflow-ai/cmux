@@ -55,8 +55,8 @@
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Cloud machines can join your tailnet"
+            "state" : "translated",
+            "value" : "Cloud マシンが tailnet に参加できる"
           }
         },
         "km" : {
