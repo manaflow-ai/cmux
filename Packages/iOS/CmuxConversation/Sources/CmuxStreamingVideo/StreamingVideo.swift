@@ -175,6 +175,8 @@ enum StartTiming {
     static var open: ContinuousClock.Instant?
     /// Each player's tap-to-first-frame time, once it played (the DEBUG HUD reads it).
     static var firstFrameMs: [ObjectIdentifier: Int] = [:]
+    /// Each player's last seek-to-first-frame-there time (the DEBUG HUD reads it).
+    static var seekMs: [ObjectIdentifier: Int] = [:]
 
     /// The last tap's instant if it was recent (else now), used once.
     static func takeOpen() -> ContinuousClock.Instant {
@@ -183,7 +185,8 @@ enum StartTiming {
         return open
     }
 
-    /// Times `player` from `openedAt` to its first frame on screen (its time moving while it plays,
+    /// Times `player` from `openedAt` to its first frame on screen, then each seek to its first
+    /// frame at the new place (its time moving while it plays,
     /// which a player that starts without waiting reports truly; its status says "playing" before
     /// a frame shows). With `guardStallsOnce`, the player's stall guard goes back on then.
     @MainActor
@@ -198,22 +201,46 @@ enum StartTiming {
 
     @MainActor
     private static func played(_ key: ObjectIdentifier, at seconds: Double) {
-        guard seconds > 0, let watch = watches[key] else { return }
+        guard let watch = watches[key] else { return }
         guard let player = watch.player else {
             watches[key] = nil
             return
         }
-        guard player.timeControlStatus == .playing else { return }
-        watches[key] = nil
-        player.removeTimeObserver(watch.observer)
-        if watch.guardStallsOnce { player.automaticallyWaitsToMinimizeStalling = true }
-        let elapsed = ContinuousClock.now - watch.openedAt
-        let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
-        StreamingVideo.log.info("video.first_frame mode=\(watch.mode, privacy: .public) ms=\(ms, privacy: .public)")
-        firstFrameMs[key] = ms
+        if watch.firstAt == nil {
+            guard seconds > 0, player.timeControlStatus == .playing else { return }
+            watches[key]?.firstAt = .now
+            watches[key]?.last = seconds
+            if watch.guardStallsOnce { player.automaticallyWaitsToMinimizeStalling = true }
+            let ms = milliseconds(since: watch.openedAt)
+            StreamingVideo.log.info("video.first_frame mode=\(watch.mode, privacy: .public) ms=\(ms, privacy: .public)")
+            firstFrameMs[key] = ms
+            note(player, "FIRST")
+            return
+        }
+        // After the first frame: a jump in time is a seek, timed to the first frame past it.
+        defer { watches[key]?.last = seconds }
+        if abs(seconds - watch.last) > 1.0 {
+            watches[key]?.seek = (at: .now, to: seconds)
+            note(player, "SEEK")
+            return
+        }
+        guard let seek = watch.seek, player.timeControlStatus == .playing, seconds > seek.to + 0.02 else { return }
+        watches[key]?.seek = nil
+        let ms = milliseconds(since: seek.at)
+        StreamingVideo.log.info("video.seek_frame mode=\(watch.mode, privacy: .public) ms=\(ms, privacy: .public)")
+        seekMs[key] = ms
+        note(player, "SEEKPLAY")
+    }
+
+    private static func milliseconds(since start: ContinuousClock.Instant) -> Int {
+        let elapsed = ContinuousClock.now - start
+        return Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+    }
+
+    private static func note(_ player: AVPlayer, _ event: String) {
         #if DEBUG
         if let url = (player.currentItem?.asset as? AVURLAsset)?.url, let cache = StreamingVideo.cache(for: url) {
-            Task { await cache.note("FIRST") }
+            Task { await cache.note(event) }
         }
         #endif
     }
@@ -224,9 +251,12 @@ enum StartTiming {
         let mode: String
         let openedAt: ContinuousClock.Instant
         let guardStallsOnce: Bool
+        var firstAt: ContinuousClock.Instant?
+        var last: Double = 0
+        var seek: (at: ContinuousClock.Instant, to: Double)?
     }
 
-    /// Each watched player, until its first frame.
+    /// Each watched player, while it lives.
     @MainActor private static var watches: [ObjectIdentifier: Watch] = [:]
 }
 

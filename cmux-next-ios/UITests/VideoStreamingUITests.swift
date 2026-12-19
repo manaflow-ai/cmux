@@ -159,7 +159,9 @@ final class VideoStreamingUITests: XCTestCase {
         slider.adjust(toNormalizedSliderPosition: 0.75)
         let play = app.buttons["conversation.video.playPause"]
         if play.label == "Play" { play.tap() }
-        pause(3.0)
+        // Timed in the app, from the jump to the first frame past it (the HUD's seek_ms).
+        _ = waitFor(30) { (hud.value as? String ?? "").contains("seek_ms=") && !(hud.value as? String ?? "").contains("seek_ms=-1") }
+        pause(1.0)
         step(app, "\(name)-4-seeked")
         print("VIDEOSTREAM-RESULT \(name)-seek waited_s=\(String(format: "%.2f", Date().timeIntervalSince(seekStart))) hud=\(hud.value as? String ?? "")")
         result(name, hud)
@@ -193,7 +195,8 @@ final class VideoStreamingUITests: XCTestCase {
         let slider = app.sliders.firstMatch
         if slider.waitForExistence(timeout: 3) {
             slider.adjust(toNormalizedSliderPosition: 0.75)
-            pause(3.0)
+            _ = waitFor(30) { (hud.value as? String ?? "").contains("seek_ms=") && !(hud.value as? String ?? "").contains("seek_ms=-1") }
+            pause(1.0)
             step(app, "\(name)-3-seeked")
         }
         result(name, hud)
