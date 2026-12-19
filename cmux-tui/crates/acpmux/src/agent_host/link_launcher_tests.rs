@@ -49,3 +49,45 @@ fn a_host_started_with_the_flag_has_no_new_privs() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("NoNewPrivs:\t1"), "{text}");
 }
+
+/// A host is responsible for itself on macOS, never the app that started the daemon: a force quit of the
+/// cmux GUI (or of the terminal that ran the daemon) signals every process it is responsible for, and with
+/// that every agent session.
+/// The host is started as `spawn_with_fds` starts it ([`super::detach_host`]); `sleep` stands in for it.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_host_is_responsible_for_itself_on_macos() {
+    unsafe extern "C" {
+        fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
+    }
+    let mut cmd = tokio::process::Command::new("/bin/sleep");
+    cmd.arg("30")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    super::detach_host(&mut cmd, std::ffi::OsStr::new("/bin/sleep"), Vec::new(), false)
+        .expect("detach");
+    let mut child = cmd.spawn().expect("spawn the stand-in host");
+    let pid = child.id().expect("pid") as libc::pid_t;
+    // The responsible pid is set at spawn; poll briefly so a slow exec is not read mid-flight.
+    let mut seen = 0;
+    for _ in 0..50 {
+        // SAFETY: a read of a live child's responsible pid.
+        seen = unsafe { responsibility_get_pid_responsible_for_pid(pid) };
+        if seen == pid {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // SAFETY: getpid has no preconditions.
+    let me = unsafe { libc::getpid() };
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+    assert_eq!(
+        seen, pid,
+        "the host's responsible process is {seen}, not itself (this test is {me})"
+    );
+}

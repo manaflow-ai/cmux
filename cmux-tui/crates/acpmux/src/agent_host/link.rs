@@ -141,28 +141,7 @@ pub async fn spawn_with_fds(
     let inherit: Vec<std::os::fd::RawFd> =
         high.iter().map(std::os::fd::AsRawFd::as_raw_fd).collect();
     let no_new_privs = agents_no_new_privs(std::path::Path::new(AGENTS_NO_NEW_PRIVS_FLAG));
-    // SAFETY: setsid and dup2 are async-signal-safe and touch no Rust state. The host
-    // leads its own session so it outlives the controller and its group.
-    unsafe {
-        cmd.pre_exec(move || {
-            if libc::setsid() < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            for (i, fd) in inherit.iter().enumerate() {
-                // dup2 leaves the copy open across exec.
-                if libc::dup2(*fd, 3 + i as libc::c_int) < 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-            }
-            #[cfg(target_os = "linux")]
-            if no_new_privs {
-                set_no_new_privs()?;
-            }
-            #[cfg(not(target_os = "linux"))]
-            let _ = no_new_privs;
-            Ok(())
-        });
-    }
+    detach_host(&mut cmd, launcher.exe.as_os_str(), inherit, no_new_privs)?;
     let child = cmd
         .spawn()
         .map_err(|e| crate::agent::spawn_error(&format!("start {}", launcher.exe.display()), e))?;
@@ -209,6 +188,178 @@ pub async fn spawn_with_fds(
         BootstrapReply::SpawnFailed { message } => Err(anyhow!(message)),
     }
 }
+/// Set up `cmd` to start as an agent host: it leads its own session, so it outlives the controller and its
+/// group, with `inherit` as its descriptors 3, 4, ... and, on Linux with the flag on, no_new_privs.
+///
+/// On macOS it is also responsible for itself: a force quit of the app the daemon was started from (cmux, a
+/// terminal) signals every process that app is responsible for, and a host started by a plain fork and exec
+/// inherits the daemon's responsible app, so the quit ended every agent session with it. The host is exec'd
+/// by `posix_spawn(POSIX_SPAWN_SETEXEC)` with responsibility disclaimed ([`disclaimed::Exec`]). `cmd` must be
+/// `env_clear`ed (every host start is): its environment is read from what `cmd` sets, and `argv0` is its argv0.
+#[cfg(unix)]
+pub(crate) fn detach_host(
+    cmd: &mut tokio::process::Command,
+    argv0: &std::ffi::OsStr,
+    inherit: Vec<std::os::fd::RawFd>,
+    no_new_privs: bool,
+) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let exec =
+        disclaimed::Exec::new(cmd.as_std(), argv0).context("prepare the disclaimed host exec")?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = argv0;
+    // SAFETY: setsid and dup2 are async-signal-safe and touch no Rust state. On macOS the closure ends in
+    // posix_spawn(SETEXEC) with arguments, environment and attributes built before the fork: it allocates
+    // nothing in the child, and on success it is the exec.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            for (i, fd) in inherit.iter().enumerate() {
+                // dup2 leaves the copy open across exec.
+                if libc::dup2(*fd, 3 + i as libc::c_int) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            #[cfg(target_os = "linux")]
+            if no_new_privs {
+                set_no_new_privs()?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = no_new_privs;
+            let done: std::io::Result<()> = Ok(());
+            // On success this is the exec, and it does not return.
+            #[cfg(target_os = "macos")]
+            let done = Err(exec.run());
+            done
+        });
+    }
+    Ok(())
+}
+
+/// The host's exec on macOS with responsibility disclaimed: `posix_spawn` with `POSIX_SPAWN_SETEXEC`
+/// replaces the calling (forked) process as `execve` does, and `responsibility_spawnattrs_setdisclaim`
+/// makes the new image responsible for itself.
+#[cfg(target_os = "macos")]
+pub(crate) mod disclaimed {
+    use std::ffi::{CString, OsStr};
+    use std::os::unix::ffi::OsStrExt;
+
+    /// `<spawn.h>`: posix_spawn behaves as execve.
+    const POSIX_SPAWN_SETEXEC: libc::c_short = 0x0040;
+
+    unsafe extern "C" {
+        // libSystem (macOS 10.14+), as Chromium and WebKit call it for their helpers.
+        fn responsibility_spawnattrs_setdisclaim(
+            attrs: *mut libc::posix_spawnattr_t,
+            disclaim: libc::c_int,
+        ) -> libc::c_int;
+    }
+
+    /// Everything the exec needs, built in the parent so the child only calls `posix_spawn`.
+    pub(crate) struct Exec {
+        _program: CString,
+        _strings: Vec<CString>,
+        program: *const libc::c_char,
+        argv: Vec<*mut libc::c_char>,
+        envp: Vec<*mut libc::c_char>,
+        attr: libc::posix_spawnattr_t,
+    }
+
+    // SAFETY: the pointers point into the CStrings this value owns, which never move or change; the
+    // attributes are read only by posix_spawn in the forked child.
+    unsafe impl Send for Exec {}
+    // SAFETY: as Send: nothing is written after `new`.
+    unsafe impl Sync for Exec {}
+
+    fn c(s: &OsStr) -> std::io::Result<CString> {
+        CString::new(s.as_bytes())
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
+    }
+
+    impl Exec {
+        /// `cmd`'s program, `argv0` then its arguments, and the variables it sets (it is `env_clear`ed).
+        pub(crate) fn new(cmd: &std::process::Command, argv0: &OsStr) -> std::io::Result<Self> {
+            let program = c(cmd.get_program())?;
+            let mut strings = vec![c(argv0)?];
+            for arg in cmd.get_args() {
+                strings.push(c(arg)?);
+            }
+            let argc = strings.len();
+            for (key, value) in cmd.get_envs() {
+                if let Some(value) = value {
+                    let mut pair = key.as_bytes().to_vec();
+                    pair.push(b'=');
+                    pair.extend_from_slice(value.as_bytes());
+                    strings.push(
+                        CString::new(pair).map_err(|e| {
+                            std::io::Error::new(std::io::ErrorKind::InvalidInput, e)
+                        })?,
+                    );
+                }
+            }
+            let ptrs: Vec<*mut libc::c_char> =
+                strings.iter().map(|s| s.as_ptr().cast_mut()).collect();
+            let mut argv = ptrs[..argc].to_vec();
+            argv.push(std::ptr::null_mut());
+            let mut envp = ptrs[argc..].to_vec();
+            envp.push(std::ptr::null_mut());
+            let mut attr: libc::posix_spawnattr_t = std::ptr::null_mut();
+            // SAFETY: attr is initialised here; from then on the value owns it and Drop destroys it.
+            let rc = unsafe { libc::posix_spawnattr_init(&mut attr) };
+            if rc != 0 {
+                return Err(std::io::Error::from_raw_os_error(rc));
+            }
+            let mut exec = Self {
+                program: program.as_ptr(),
+                _program: program,
+                _strings: strings,
+                argv,
+                envp,
+                attr,
+            };
+            // SAFETY: an initialised attribute set this value owns.
+            let rcs = unsafe {
+                [
+                    libc::posix_spawnattr_setflags(&mut exec.attr, POSIX_SPAWN_SETEXEC),
+                    responsibility_spawnattrs_setdisclaim(&mut exec.attr, 1),
+                ]
+            };
+            if let Some(rc) = rcs.into_iter().find(|rc| *rc != 0) {
+                return Err(std::io::Error::from_raw_os_error(rc));
+            }
+            Ok(exec)
+        }
+
+        /// In the forked child: become the host. Returns only on failure, with its error.
+        pub(crate) fn run(&self) -> std::io::Error {
+            // SAFETY: every pointer is into this value's CStrings, null-terminated arrays, and an
+            // initialised attribute set; a null pid is allowed with SETEXEC.
+            let rc = unsafe {
+                libc::posix_spawnp(
+                    std::ptr::null_mut(),
+                    self.program,
+                    std::ptr::null(),
+                    &self.attr,
+                    self.argv.as_ptr(),
+                    self.envp.as_ptr(),
+                )
+            };
+            std::io::Error::from_raw_os_error(if rc == 0 { libc::EINVAL } else { rc })
+        }
+    }
+
+    impl Drop for Exec {
+        fn drop(&mut self) {
+            // SAFETY: initialised in `new`.
+            unsafe {
+                libc::posix_spawnattr_destroy(&mut self.attr);
+            }
+        }
+    }
+}
+
 /// Windows port: agent hosts start through CreateProcess there (a later
 /// landing).
 #[cfg(not(unix))]
