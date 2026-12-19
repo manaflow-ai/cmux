@@ -1,5 +1,5 @@
 //! A memory node has no tools, files or agent history. For a plain Morph
-//! Ultra route, submit its two messages to the same OpenCode provider over
+//! Ultra route, submit its two messages to the same OpenCode or Pi provider over
 //! pooled HTTPS. Only CompactModel calls come here. Descriptions, judges,
 //! reviews and turns continue to use their own harnesses.
 
@@ -10,7 +10,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -18,9 +18,50 @@ use optchat_host::{CompactRequest, Followup, ModelError, NodeId, Reply};
 use serde_json::{Value, json};
 
 use super::{AcpmuxCompactor, Family, Usage, node_label, trace_context};
-use budget::Budget;
 pub(super) use budget::Budgets;
+use budget::{AdmissionError, Budget};
 use provider::Provider;
+
+pub(crate) type DirectModels =
+    std::collections::BTreeMap<String, Vec<(&'static str, &'static str, &'static str)>>;
+
+/// Read each launcher's policy once per report. Recheck it at execution
+/// time. Neither the provider config nor its credentials enter the report.
+pub(crate) fn configured_models(
+    port: &dyn crate::acpmux::AgentPort,
+    work: &std::path::Path,
+    prepared: &[String],
+) -> DirectModels {
+    let models = [
+        ("morph-ultra/morph-kimik31", "Kimi K3.1", "K3.1"),
+        (
+            "morph-ultra/morph-dsv41flash",
+            "DeepSeek V4.1 Flash",
+            "Flash",
+        ),
+        (
+            "morph-ultra/morph-dsv41flash-1214",
+            "DeepSeek V4.1 Flash 1214",
+            "DS 1214",
+        ),
+        (
+            "morph-ultra/morph-dsv41flash-1017",
+            "DeepSeek V4.1 Flash 1017",
+            "DS 1017",
+        ),
+    ];
+    prepared
+        .iter()
+        .filter_map(|harness| {
+            let dir = Provider::admitted(port, work, harness, true).ok()??;
+            let rows = models
+                .into_iter()
+                .filter(|(model, ..)| Provider::from_profile(harness, &dir, model).is_some())
+                .collect();
+            Some((harness.clone(), rows))
+        })
+        .collect()
+}
 
 impl AcpmuxCompactor {
     pub(crate) fn direct_compactor_model(&self) -> Option<&str> {
@@ -30,6 +71,17 @@ impl AcpmuxCompactor {
     /// The model is known at startup, before acpmux necessarily connects.
     /// Only decide whether a node can use HTTP when it is ready to send.
     pub(super) fn with_text_provider(mut self) -> Self {
+        // Explicit API routes have no coding agent. Neither agent-only
+        // effort nor an alternate agent may override the chosen account.
+        if self
+            .spec
+            .model
+            .as_deref()
+            .is_some_and(|m| m.starts_with("direct:morph-ultra/"))
+        {
+            self.spec.effort = None;
+            self.alternate = None;
+        }
         self.morph = Morph::configured(&self, Provider::load);
         self
     }
@@ -42,14 +94,24 @@ pub(super) struct Morph {
     resolve: Box<Resolve>,
     agent: ureq::Agent,
     budget: Arc<Budget>,
+    generation: AtomicU64,
     nodes: Mutex<HashMap<NodeId, Stats>>,
 }
 
+struct Charge {
+    total: Usage,
+    // A subset of total.output when reported by the provider. Never add
+    // this field to the budget, or log the reasoning text.
+    reasoning: Option<u64>,
+}
+
 struct Stats {
+    generation: u64,
     opened: Instant,
     wait: Duration,
     prompts: u32,
     usage: Option<Usage>,
+    reasoning: Option<u64>,
     error: Option<String>,
 }
 
@@ -63,7 +125,7 @@ impl Morph {
     ) -> Option<Self> {
         let spec = &owner.spec;
         if spec.family != Family::Other
-            || spec.harness != "opencode"
+            || !matches!(spec.harness.as_str(), "opencode" | "pi")
             || spec.fast
             || spec.effort.is_some()
             || owner.alternate.is_some()
@@ -71,7 +133,10 @@ impl Morph {
             return None;
         }
         let model = spec.model.as_deref()?;
-        let id = model.strip_prefix("morph-ultra/")?;
+        let id = model
+            .strip_prefix("direct:")
+            .unwrap_or(model)
+            .strip_prefix("morph-ultra/")?;
         let budget = owner
             .slots
             .budgets
@@ -84,8 +149,14 @@ impl Morph {
                 .timeout(spec.timeout)
                 .build(),
             budget,
+            generation: AtomicU64::new(0),
             nodes: Mutex::default(),
         })
+    }
+
+    pub(super) fn route_changed(&self) {
+        self.generation.fetch_add(1, Ordering::Release);
+        self.budget.wake_waiters();
     }
 
     pub(super) fn call(
@@ -95,30 +166,53 @@ impl Morph {
         followups: &[Followup],
         started: &dyn Fn(),
     ) -> Option<Result<Reply, ModelError>> {
-        // A size retry stays on its original transport. Only a fresh
-        // node may fall back to an agent, and only before sending.
-        if !followups.is_empty()
-            && !self
-                .nodes
+        // A size retry belongs to the same request, even when the user
+        // changed accounts while the first response was in flight. A node
+        // without HTTP stats started on an agent and must stay there.
+        let generation = if followups.is_empty() {
+            self.generation.load(Ordering::Acquire)
+        } else {
+            self.nodes
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .contains_key(&request.node)
-        {
-            return None;
-        }
+                .get(&request.node)?
+                .generation
+        };
         let opened = Instant::now();
         let bytes = request.system.len()
             + request.context.len()
             + request.step.len()
             + REFERENCES.len()
             + followups.last().map_or(0, |last| last.retry.len());
-        let permit = self.budget.acquire(bytes, request.imported);
+        // A budget may be shared by multiple account profiles. Cancel
+        // this route's unsent tickets only. Keep all actual token charges.
+        let current = || self.generation.load(Ordering::Acquire) == generation;
+        let changed = || {
+            let error = ModelError::new("Summary route changed before sending");
+            let mut nodes = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(stats) = nodes.get_mut(&request.node) {
+                stats.error = Some(error.message.clone());
+            }
+            Some(Err(error))
+        };
+        let permit = match self.budget.acquire(bytes, request.imported, current) {
+            Ok(permit) => Ok(permit),
+            Err(AdmissionError::Changed) => return changed(),
+            Err(AdmissionError::Throttled(delay)) => Err(delay),
+        };
         let wait = opened.elapsed();
-        let mut usage = None;
+        let mut charge = None;
         let mut sent = false;
         // Recheck the daemon and resolve the key and endpoint together
         // after queueing. Never keep a revoked provider alive across nodes.
-        let result = match (self.resolve)(owner, &self.model) {
+        let profile = (self.resolve)(owner, &self.model);
+        if !current() {
+            return changed();
+        }
+        let result = match profile {
+            Ok(None) if self.model.starts_with("direct:") => Err(ModelError::setup(
+                "OpenCode compactor cannot verify the selected Morph Ultra API profile. Check the global provider settings or choose Automatic.",
+            )),
             Ok(None) if followups.is_empty() => return None,
             Ok(None) => Err(ModelError::new(
                 "OpenCode compactor settings changed during retry",
@@ -129,10 +223,16 @@ impl Morph {
                 Ok(mut permit) => {
                     let body = messages(&self.model, request, followups);
                     sent = true;
-                    self.send(provider, body, &mut permit, &mut usage)
+                    self.send(provider, body, &mut permit, &mut charge)
                 }
             },
         };
+        let result = result.map_err(|mut error| {
+            if owner.spec.harness == "pi" {
+                error.message = error.message.replace("OpenCode compactor", "Pi compactor");
+            }
+            error
+        });
         if result.is_ok() {
             started();
         }
@@ -143,16 +243,23 @@ impl Morph {
         }
         let mut nodes = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
         let stats = nodes.entry(request.node).or_insert(Stats {
+            generation,
             opened,
             wait: Duration::ZERO,
             prompts: 0,
             usage: None,
+            reasoning: Some(0),
             error: None,
         });
         stats.wait += wait;
         stats.prompts += u32::from(sent);
         stats.error = result.as_ref().err().map(|e| e.message.clone());
-        if let Some(usage) = usage {
+        // Only report a total if every attempt reported its share.
+        stats.reasoning = stats
+            .reasoning
+            .zip(charge.as_ref().and_then(|c| c.reasoning))
+            .map(|(a, b)| a.saturating_add(b));
+        if let Some(Charge { total: usage, .. }) = charge {
             let sum = stats.usage.get_or_insert_default();
             sum.input = sum.input.saturating_add(usage.input);
             sum.output = sum.output.saturating_add(usage.output);
@@ -166,7 +273,7 @@ impl Morph {
         provider: Provider,
         body: Value,
         permit: &mut budget::Permit<'_>,
-        usage: &mut Option<Usage>,
+        charge: &mut Option<Charge>,
     ) -> Result<Reply, ModelError> {
         // Neither error bodies nor transport errors (which can include
         // request URLs) belong in traces or the user's chat.
@@ -196,8 +303,8 @@ impl Morph {
         // have used the estimated tokens even if its usage never arrives.
         permit.received(None);
         let value = response_json(response.into_reader())?;
-        *usage = counts(&value["usage"]);
-        permit.received(*usage);
+        *charge = counts(&value["usage"]);
+        permit.received(charge.as_ref().map(|c| c.total));
         reply(&value)
     }
 
@@ -223,6 +330,7 @@ impl Morph {
             "ms": ms,
             "prompts": stats.prompts,
             "usage": stats.usage.as_ref().map(crate::trace::usage),
+            "reasoning_tokens": stats.reasoning,
             "cost_usd": null,
             "ok": stats.error.is_none(),
             "error": stats.error.as_deref().map(|e| owner.trace.text(e)),
@@ -297,7 +405,7 @@ fn messages(model: &str, request: &CompactRequest, followups: &[Followup]) -> Va
         user.push_str(&last.retry);
     }
     json!({
-        "model": model.trim_start_matches("morph-ultra/"),
+        "model": model.trim_start_matches("direct:").trim_start_matches("morph-ultra/"),
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
@@ -317,18 +425,24 @@ fn retry_after(response: &ureq::Response) -> Option<Duration> {
         .ok()
 }
 
-fn counts(usage: &Value) -> Option<Usage> {
+fn counts(usage: &Value) -> Option<Charge> {
     let total = usage["prompt_tokens"].as_u64()?;
     let cached = usage["prompt_tokens_details"]["cached_tokens"]
         .as_u64()
         .or_else(|| usage["prompt_cache_hit_tokens"].as_u64())
         .unwrap_or(0)
         .min(total);
-    Some(Usage {
-        input: total - cached,
-        cache_read: cached,
-        output: usage["completion_tokens"].as_u64()?,
-        cache_write: 0,
+    let output = usage["completion_tokens"].as_u64()?;
+    Some(Charge {
+        total: Usage {
+            input: total - cached,
+            cache_read: cached,
+            output,
+            cache_write: 0,
+        },
+        reasoning: usage["completion_tokens_details"]["reasoning_tokens"]
+            .as_u64()
+            .filter(|&n| n <= output),
     })
 }
 

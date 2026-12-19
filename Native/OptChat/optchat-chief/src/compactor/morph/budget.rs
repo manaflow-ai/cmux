@@ -114,10 +114,12 @@ pub(in crate::compactor) struct Budgets {
 
 impl Budgets {
     /// Ultra's published uncached input and output tokens per minute.
-    /// https://www.morphllm.com/products/ultra
+    /// https://docs.morphllm.com/ultra-plan
     pub(super) fn for_model(&self, id: &str, jobs: usize) -> Option<Arc<Budget>> {
         let (pool, input, output, width) = match id {
-            "morph-dsv41flash" | "morph-dsv41flash-1017" => (&self.flash, 400_000, 70_000, 4),
+            "morph-dsv41flash" | "morph-dsv41flash-1214" | "morph-dsv41flash-1017" => {
+                (&self.flash, 400_000, 70_000, 4)
+            }
             "morph-kimik31" => (&self.kimi, 24_290, 6_162, 2),
             _ => return None,
         };
@@ -132,24 +134,49 @@ impl Budgets {
     }
 }
 
+#[derive(Debug)]
+pub(super) enum AdmissionError {
+    Changed,
+    Throttled(Duration),
+}
+
 impl Budget {
-    pub(super) fn acquire(&self, bytes: usize, imported: bool) -> Result<Permit<'_>, Duration> {
+    pub(super) fn wake_waiters(&self) {
+        // Pair the notification with the waiter's check under this lock.
+        let _guard = self.window.lock().unwrap_or_else(|e| e.into_inner());
+        self.changed.notify_all();
+    }
+
+    pub(super) fn acquire(
+        &self,
+        bytes: usize,
+        imported: bool,
+        current: impl Fn() -> bool,
+    ) -> Result<Permit<'_>, AdmissionError> {
         let ask = Tokens::estimate(bytes);
         let mut st = self.window.lock().unwrap_or_else(|e| e.into_inner());
         let q = usize::from(imported);
         let ticket = st.queue.join(q);
         loop {
-            let wait = if st.queue.turn(q, ticket) {
-                st.wait(Instant::now(), self.limit, self.width, ask)
+            if !current() {
+                st.queue.queues[q].retain(|other| *other != ticket);
+                self.changed.notify_all();
+                return Err(AdmissionError::Changed);
+            }
+            let now = Instant::now();
+            let turn = st.queue.turn(q, ticket);
+            let wait = if turn {
+                st.wait(now, self.limit, self.width, ask)
             } else {
                 MINUTE
             };
-            // Long pauses must release the host's worker and cache-prefix
-            // lock. Drain in ticket order so no abandoned ticket blocks recovery.
-            if wait > optchat_host::MAX_RETRY_WAIT {
+            // The host can interrupt a provider cooldown when the user
+            // switches models. Don't pin the cache prefix here until then.
+            // Drain in ticket order so no abandoned ticket blocks recovery.
+            if turn && st.resume.is_some_and(|until| until > now) {
                 st.queue.took(q);
                 self.changed.notify_all();
-                return Err(wait);
+                return Err(AdmissionError::Throttled(wait));
             }
             if wait.is_zero() {
                 st.queue.took(q);
@@ -219,7 +246,7 @@ mod tests {
     #[test]
     fn reservations_settle_to_actual_uncached_usage_and_expire() {
         let budget = Budgets::default().for_model("morph-dsv41flash", 2).unwrap();
-        let mut permit = budget.acquire(6000, false).unwrap();
+        let mut permit = budget.acquire(6000, false, || true).unwrap();
         let ask = Tokens::estimate(6000);
         let wait = |now| budget.window.lock().unwrap().wait(now, LIMIT, 2, ask);
         // Two 3k estimates cannot both spend the same 5k.
@@ -232,7 +259,7 @@ mod tests {
         }));
         drop(permit);
         assert_eq!(wait(Instant::now()), Duration::ZERO);
-        let mut next = budget.acquire(6000, true).unwrap();
+        let mut next = budget.acquire(6000, true, || true).unwrap();
         next.received(Some(Usage {
             input: 10,
             output: 2100,
@@ -278,17 +305,136 @@ mod tests {
     }
 
     #[test]
+    fn changing_route_releases_unsent_nodes_behind_the_local_token_limit() {
+        use super::super::tests;
+        use crate::acpmux::Family;
+        use crate::compactor::{AcpmuxCompactor, Slots};
+        use crate::compactor_follow::{FollowingCompactor, Route};
+        use crate::paths::Paths;
+        use optchat_host::{Config, Kind, NodeId, OptChat, SystemClock};
+        use std::thread;
+
+        let home = tempfile::tempdir().unwrap();
+        let spec = crate::compactor::compactor_spec(
+            &Paths::new(home.path()),
+            home.path(),
+            "pi",
+            Family::Other,
+            Some("direct:morph-ultra/morph-kimik31"),
+        );
+        let mut model = AcpmuxCompactor::new(Arc::new(tests::Catalog), spec, Slots::new(2))
+            .with_text_provider();
+        let morph = model.morph.as_mut().unwrap();
+        morph.resolve = Box::new(|_, _| panic!("a queued request used the old account"));
+        let budget = morph.budget.clone();
+        let model = Arc::new(model);
+        let mut prior = budget.acquire(1200, false, || true).unwrap();
+        prior.received(Some(Usage {
+            input: 24_290,
+            ..Default::default()
+        }));
+        drop(prior);
+        let first = Route {
+            harness: "pi".into(),
+            model: Some("direct:morph-ultra/morph-kimik31".into()),
+            family: Family::Other,
+            fast: false,
+        };
+        let next = Route {
+            harness: "opencode".into(),
+            model: Some("direct:morph-ultra/morph-dsv41flash".into()),
+            ..first.clone()
+        };
+        let picked = Arc::new(Mutex::new(first.clone()));
+        let read = picked.clone();
+        let summary = "user: Keep release RC-77 in staging even after signing. Only ship once QA approves build 42.";
+        let (flash, server) = tests::server(
+            home.path(),
+            "direct:morph-ultra/morph-dsv41flash",
+            vec![("200 OK", tests::response(summary))],
+        );
+        let following = FollowingCompactor::new(
+            Box::new(move || read.lock().unwrap().clone()),
+            Box::new(|_| panic!("unexpected summary route")),
+            Arc::new(|_| {}),
+        )
+        .with_built(first, model)
+        .with_built(next.clone(), flash);
+        let chat = OptChat::open_with(
+            home.path().join("history"),
+            Config::default(),
+            Arc::new(following),
+            Arc::new(SystemClock),
+        )
+        .unwrap();
+        let text =
+            "Until QA approves build 42, release RC-77 must stay in staging even if signed. "
+                .repeat(40);
+        chat.append(Kind::User, &text).unwrap();
+        let started = Instant::now();
+        while budget.window.lock().unwrap().queue.queues[0].is_empty() {
+            assert!(started.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(1));
+        }
+        *picked.lock().unwrap() = next;
+        chat.compactor_changed();
+        assert!(
+            chat.wait_idle(None, Some(Duration::from_secs(5))),
+            "summary did not recover on the new account: {:?}",
+            chat.status()
+        );
+        assert_eq!(chat.node(NodeId::new(0, 0)).as_deref(), Some(summary));
+        assert_eq!(chat.message(0).unwrap().1, text);
+        let calls = server.join().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["model"], "morph-dsv41flash");
+        let window = budget.window.lock().unwrap();
+        assert!(window.queue.queues[0].is_empty());
+        assert_eq!(window.active, 0);
+        assert_eq!(
+            window.charges.len(),
+            1,
+            "switching cannot reset the account's budget"
+        );
+    }
+
+    #[test]
+    fn even_a_short_retry_after_returns_to_the_interruptible_host() {
+        let budget = Budgets::default().for_model("morph-dsv41flash", 1).unwrap();
+        let mut permit = budget.acquire(100, false, || true).unwrap();
+        let pause = Duration::from_secs(3);
+        permit.throttle(pause);
+        drop(permit);
+        for imported in [true, false] {
+            let AdmissionError::Throttled(wait) = budget
+                .acquire(100, imported, || true)
+                .err()
+                .expect("cooldown")
+            else {
+                panic!("expected a provider cooldown")
+            };
+            assert!(!wait.is_zero() && wait <= pause);
+        }
+        budget.window.lock().unwrap().resume = Some(Instant::now());
+        assert!(budget.acquire(100, false, || true).is_ok());
+    }
+
+    #[test]
     fn a_long_pause_releases_every_waiter_and_leaves_no_abandoned_ticket() {
         let budget = Budgets::default().for_model("morph-dsv41flash", 1).unwrap();
-        let mut permit = budget.acquire(100, false).unwrap();
+        let mut permit = budget.acquire(100, false, || true).unwrap();
         permit.throttle(Duration::from_secs(1800));
         drop(permit);
         for imported in [true, false, true] {
-            let wait = budget.acquire(100, imported).err().unwrap();
+            let AdmissionError::Throttled(wait) =
+                budget.acquire(100, imported, || true).err().unwrap()
+            else {
+                panic!("expected a provider cooldown")
+            };
             assert!(wait > optchat_host::MAX_RETRY_WAIT);
         }
         budget.window.lock().unwrap().resume = Some(Instant::now());
-        assert!(budget.acquire(100, false).is_ok());
+        assert!(budget.acquire(100, false, || true).is_ok());
     }
 
     #[test]
@@ -297,6 +443,8 @@ mod tests {
         let flash = budgets.for_model("morph-dsv41flash", 16).unwrap();
         let dated = budgets.for_model("morph-dsv41flash-1017", 16).unwrap();
         assert!(Arc::ptr_eq(&flash, &dated));
+        let december = budgets.for_model("morph-dsv41flash-1214", 16).unwrap();
+        assert!(Arc::ptr_eq(&flash, &december));
         assert_eq!(flash.width, 4);
         assert_eq!(budgets.for_model("morph-kimik31", 16).unwrap().width, 2);
         assert_eq!(
