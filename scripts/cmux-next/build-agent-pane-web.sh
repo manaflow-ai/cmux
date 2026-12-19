@@ -88,9 +88,9 @@ PIDS="$PIDS $!"
 # with a policy that allows no network.
 (
   if [ -n "$REPORT_DIR" ]; then
-    bun scripts/agent-pane/bundle.mjs node_modules/@pierre/diffs/dist/worker/worker.js "$SRC/acpmux/shiki" "$WORK/highlight-worker.js" --metafile "$REPORT_DIR/agent-pane-highlight-worker.json"
+    bun scripts/agent-pane/bundle.mjs node_modules/@pierre/diffs/dist/worker/worker.js "$SRC/acpmux/shiki" "$WORK/highlight-worker.js" --no-shiki-langs --metafile "$REPORT_DIR/agent-pane-highlight-worker.json"
   else
-    bun scripts/agent-pane/bundle.mjs node_modules/@pierre/diffs/dist/worker/worker.js "$SRC/acpmux/shiki" "$WORK/highlight-worker.js"
+    bun scripts/agent-pane/bundle.mjs node_modules/@pierre/diffs/dist/worker/worker.js "$SRC/acpmux/shiki" "$WORK/highlight-worker.js" --no-shiki-langs
   fi
 ) &
 PIDS="$PIDS $!"
