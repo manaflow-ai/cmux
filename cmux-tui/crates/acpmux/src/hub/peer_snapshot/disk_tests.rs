@@ -149,8 +149,9 @@ fn names_are_lowercase_hex_so_ids_that_differ_in_case_never_share_a_file() {
 fn a_copy_reads_back_whole_or_not_at_all() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psd");
     let root = dir.path().join(".snapshots");
-    let records: BTreeMap<u64, Value> =
-        (1..=3).map(|s| (s, json!({"sessionId": "m1", "seq": s, "kind": "k"}))).collect();
+    let records: BTreeMap<u64, Rec> = (1..=3)
+        .map(|s| (s, Rec::new(&json!({"sessionId": "m1", "seq": s, "kind": "k"}))))
+        .collect();
     let bytes = encode(&head("m1"), &records);
     write(crate::config::write_atomic, &root, &key("m1"), &bytes).unwrap();
     let file = path(&root, &key("m1")).unwrap();
@@ -257,4 +258,45 @@ fn a_head_reads_only_within_the_bound_the_writer_holds_it_to() {
         assert_eq!(read_head(&file, &key("m1")).is_ok(), fits);
         assert_eq!(read(&file, &key("m1")).is_ok(), fits);
     }
+}
+
+/// What 1,000 streaming records (the commonest kind on a fleet host: a chunk of an agent's
+/// message, 600 bytes of text) cost held as trees and as text: the number behind `Rec`.
+#[cfg(acpmux_tests_hub)]
+#[test]
+fn a_record_held_as_text_costs_about_its_text_not_eight_times_it() {
+    let texts: Vec<String> = (1..=1000u64)
+        .map(|seq| {
+            json!({
+                "at": 1_796_198_549_476u64 + seq, "dir": "mux", "kind": "agent_message_chunk",
+                "seq": seq, "sessionId": "01a1e3f0-e8a7-7488-a4c1-0eb969d4bbc0",
+                "msg": {"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "_meta": {"acpmux": {"subagent": "01a1e3f0-e8a7-7488-a4c1-0eb969d4bbc0/toolu_01"}},
+                    "sessionId": "01a1e3f0-e8a7-7488-a4c1-0eb969d4bbc0",
+                    "update": {
+                        "content": {"text": "x".repeat(131), "type": "text"},
+                        "messageId": "01a1e3f0-e8a7-7488-a4c1-0eb969d4bbc0",
+                        "sessionUpdate": "agent_message_chunk"}}}
+            })
+            .to_string()
+        })
+        .collect();
+    let text: usize = texts.iter().map(String::len).sum();
+    let (trees, as_trees) = thread_peak_bytes(|| {
+        texts.iter().map(|t| serde_json::from_str::<Value>(t).unwrap()).collect::<Vec<_>>()
+    });
+    drop(trees);
+    let (held, as_text) = thread_peak_bytes(|| {
+        let recs: BTreeMap<u64, Rec> = texts
+            .iter()
+            .map(|t| serde_json::from_str::<Value>(t).unwrap())
+            .map(|v| (seq_of(&v).unwrap(), Rec::new(&v)))
+            .collect();
+        recs
+    });
+    let kept: usize = held.values().map(|r| r.text().len()).sum();
+    eprintln!("1000 records, {text} bytes of text: trees {as_trees} B, text {as_text} B");
+    assert_eq!(kept, text, "the text is the record, byte for byte");
+    assert!(as_trees > text * 5, "a tree is several times its text: {as_trees} for {text}");
+    assert!(as_text < text * 2, "the text costs about itself: {as_text} for {text}");
 }
