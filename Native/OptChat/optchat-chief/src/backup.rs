@@ -21,7 +21,8 @@
 //! Configuration per Chief home: `OPTCHAT_BACKUP_REMOTE=on|off`, else
 //! `optchat/settings.json` `{"backup": {"remote": true|false}}`, else on
 //! when `gh auth status` succeeds, except for a tagged dev home
-//! (`.../tags/<tag>`, or a DEV build's own `.../com.cmuxterm.app.debug.<tag>`),
+//! (`.../tags/<tag>`, an app's `.../isolated/<tag>`, or a DEV build's own
+//! `.../com.cmuxterm.app.debug.<tag>`),
 //! which stays off unless configured: every dogfood tag has its own home
 //! and would otherwise make its own repository.
 //! `OPTCHAT_BACKUP_URL` pushes to another remote instead (a local bare
@@ -109,7 +110,7 @@ impl BackupConfig {
             .home
             .parent()
             .and_then(Path::file_name)
-            .is_some_and(|n| n == "tags")
+            .is_some_and(|n| n == "tags" || n == "isolated")
             || is_dev_build_home(&paths.home);
         BackupConfig {
             remote,
