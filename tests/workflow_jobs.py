@@ -66,15 +66,7 @@ def expression_spans(text: str, strict: bool = False) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     start = text.find("${{")
     while start != -1:
-        body_start = start + 3
-        close = text.find("}}", body_start)
-        if close != -1:
-            chunk = text[body_start:close]
-            if "'" not in chunk and '"' not in chunk:
-                spans.append((start, close + 2))
-                start = text.find("${{", close + 2)
-                continue
-        index, quote = body_start, ""
+        index, quote = start + 3, ""
         while index < len(text):
             if quote and text[index] == quote:
                 quote = ""  # `''` inside a literal closes and reopens it
@@ -1379,25 +1371,11 @@ class Resolved:
         self.unverifiable: frozenset[Unverifiable] = frozenset().union(*(r.unverifiable for r in reads.values()))
         self.environment = environment_spec(job)
         self.env = effective_env(None, job)
-        self._workflows = workflows
-        self._secrets_cache: tuple[frozenset[str], frozenset[str]] | None = None
+        self.secrets, self.secrets_unresolved = effective_secrets(job, workflows)
         self.inherits_secrets = str(job.get("secrets", "")).strip().lower() == "inherit"
         passed = job.get("secrets")
         self.passed_secrets = dict(passed) if isinstance(passed, Mapping) else {}
         self.matrix_audit = audited_matrix(workflow, job_id) if workflow and job_id else None
-
-    def _ensure_secrets(self) -> tuple[frozenset[str], frozenset[str]]:
-        if self._secrets_cache is None:
-            self._secrets_cache = effective_secrets(self.job, self._workflows)
-        return self._secrets_cache
-
-    @property
-    def secrets(self) -> frozenset[str]:
-        return self._ensure_secrets()[0]
-
-    @property
-    def secrets_unresolved(self) -> frozenset[str]:
-        return self._ensure_secrets()[1]
 
     @property
     def unresolved(self) -> bool:
