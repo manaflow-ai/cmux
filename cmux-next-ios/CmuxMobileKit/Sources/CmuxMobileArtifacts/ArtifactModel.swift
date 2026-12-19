@@ -186,8 +186,36 @@ public struct ArtifactNotFound: Error, LocalizedError {
 /// A preview that can't load, with the sentence to show.
 public struct ArtifactUnavailable: Error, LocalizedError, Equatable {
     public let message: String
-    public init(_ message: String) { self.message = message }
+    /// Why, for a screen that says it in its own words (a browser tab's card for a Mac file):
+    /// the Mac's refusal code or the link's state, never parsed back out of `message`.
+    public var reason: Reason
+    public init(_ message: String, reason: Reason = .other) {
+        self.message = message
+        self.reason = reason
+    }
     public var errorDescription: String? { message }
+
+    /// The kinds of failure a reader of a Mac file tells apart.
+    public enum Reason: Equatable, Sendable {
+        /// No file at that path on the Mac (`not_found`).
+        case missing
+        /// The file is there but cmux on the Mac can't read it: macOS privacy, file permissions,
+        /// or a path the Mac doesn't share (`unreadable`, `privacy`, `forbidden`).
+        case unreadable
+        /// No link to the Mac now.
+        case offline
+        /// The Mac's cmux predates the service (`unknown_service`).
+        case macOutdated
+        /// The Mac stopped sending mid-read (asleep, link gone quiet).
+        case stalled
+        /// Read, but too large or not text for this screen.
+        case notText
+        /// Anything else: `message` says it.
+        case other
+    }
+
+    /// Same sentence, same failure: the reason is how a screen words it, not a different error.
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.message == rhs.message }
 }
 
 /// Files and Links with no Mac to read from (a terminal or chat that is not

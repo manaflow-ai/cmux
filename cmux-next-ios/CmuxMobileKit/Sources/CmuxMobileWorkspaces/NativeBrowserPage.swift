@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxSpinner
 import SwiftUI
 
 /// A Mac's browser tab opened on this iPhone: the phone's own web view, a small
@@ -14,12 +15,15 @@ struct NativeBrowserPage: View {
     var reportScroll: @MainActor (CGFloat) -> Void
     /// Linked to the Mac: the page can go back to its mirror.
     var canMirror: Bool
-    var mirror: @MainActor () -> Void
+    /// False when there was nothing to mirror (no link to the Mac now).
+    var mirror: @MainActor () -> Bool
     /// The tab on screen: only it shows the sign-in alert and says its sign-in line (a page built
     /// beside it waits to ask until the person turns to it).
     var isActive = true
     /// The workspace toast, for the page's one sign-in line (`BrowserTabModel.signInNotice`).
     var announce: @MainActor (String) -> Void = { _ in }
+    /// A Mac file read that lasts past the skeleton delay shows its loading card (a fast one never flashes).
+    @State private var showsReading = false
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -28,16 +32,12 @@ struct NativeBrowserPage: View {
                 .accessibilityIdentifier("browser.native")
             HeldBrowserFrame(model: model, insets: insets)
             if let problem = model.problem {
-                NativeBrowserProblem(problem: problem, macName: macName, canMirror: canMirror,
-                                     retry: { model.reloadOrStop() }, mirror: mirror)
-                    .padding(.top, insets.top)
-                    .padding(.bottom, insets.bottom)
-                    .padding(.leading, insets.leading)
-                    .padding(.trailing, insets.trailing)
-                    .background(Color(uiColor: .systemBackground))
+                card(NativeBrowserProblemCopy(problem, macName: macName, canMirror: canMirror))
+            } else if let file = model.readingMacFile, showsReading {
+                card(.loading(file: file, macName: macName, canMirror: canMirror), isLoading: true)
             } else if canMirror {
                 // Where the mirrored page has its keyboard button.
-                Button(action: mirror) {
+                Button(action: { _ = mirror() }) {
                     Image(systemName: "macbook")
                         .font(.system(size: 15, weight: .medium))
                         .frame(width: 44, height: 44)
@@ -51,6 +51,12 @@ struct NativeBrowserPage: View {
                 .accessibilityHint(Text("This page is open on this \(CmuxMobileDevice.name). Shows \(macName)'s page instead."))
                 .accessibilityIdentifier("browser.mirror")
             }
+        }
+        .task(id: model.readingMacFile) {
+            showsReading = false
+            guard model.readingMacFile != nil else { return }
+            do { try await Task.sleep(for: CmuxMobileTheme.standard.motion.skeletonDelay) } catch { return }
+            showsReading = true
         }
         // Another tab or the workspace list: the page's sound and video stop.
         .onDisappear { model.webView.pauseAllMediaPlayback() }
@@ -76,6 +82,18 @@ struct NativeBrowserPage: View {
             model.signInNotice = nil
             announce(notice)
         }
+    }
+
+    /// The card over the page: why it is empty, or that the Mac's file is on its way.
+    private func card(_ copy: NativeBrowserProblemCopy, isLoading: Bool = false) -> some View {
+        NativeBrowserProblem(copy: copy, isLoading: isLoading, mirrorFailed: model.mirrorFailed,
+                             retry: { model.mirrorFailed = false; model.reloadOrStop() },
+                             mirror: { model.mirrorFailed = !mirror() })
+            .padding(.top, insets.top)
+            .padding(.bottom, insets.bottom)
+            .padding(.leading, insets.leading)
+            .padding(.trailing, insets.trailing)
+            .background(Color(uiColor: .systemBackground))
     }
 
     /// The alert's title: a question naming the Mac (sentence case, HIG Alerts).
@@ -124,64 +142,88 @@ struct NativeBrowserPage: View {
     }
 }
 
-/// Why the phone's page is empty: the system's empty state (its symbol, title and
-/// secondary text, which follow Dynamic Type and light or dark), with the page's
-/// actions as regular bordered buttons. Never a banner or a full-width slab: the app's
-/// tint is the label color (white in dark mode), which a prominent button fills with.
+/// Why the phone's page is empty, or that it is still reading the Mac's file: the app's empty
+/// state (SPEC 7.2) with the state's symbol on a raised tile, a `headline` title that says
+/// what happened, one `subheadline` sentence that says where (the Mac named once), then the
+/// solid neutral capsule for the action that helps most and a text button for the other.
+/// Follows Dynamic Type and light or dark; scrolls only when it does not fit.
 struct NativeBrowserProblem: View {
-    let problem: BrowserTabModel.Problem
-    let macName: String
-    var canMirror: Bool
+    let copy: NativeBrowserProblemCopy
+    var isLoading = false
+    var mirrorFailed = false
     var retry: @MainActor () -> Void
     var mirror: @MainActor () -> Void
 
+    private let theme = CmuxMobileTheme.standard
+
     var body: some View {
-        // Scrolls only when it does not fit (the largest accessibility sizes).
         ViewThatFits(in: .vertical) {
             content
-            ScrollView { content }
+            ScrollView { content.padding(.vertical, 24) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("browser.native.problem")
+        .accessibilityIdentifier(isLoading ? "browser.native.loading" : "browser.native.problem")
     }
 
     private var content: some View {
-        ContentUnavailableView {
-            Label(NativeBrowserPage.title(problem, label: WorkspaceTabsSource.addressLabel(problem.url), macName: macName),
-                  systemImage: NativeBrowserPage.symbol(problem))
-        } description: {
-            Text(NativeBrowserPage.detail(problem, macName: macName))
-        } actions: {
-            if canRetry || canMirror {
-                // Side by side while they fit, else one above the other.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { buttons }
-                    VStack(spacing: 10) { buttons }
+        VStack(spacing: 0) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(theme.colors.surfaceRaised.color)
+                if isLoading {
+                    CmuxSpinner(role: .page)
+                } else {
+                    Image(systemName: copy.symbol)
+                        .font(.system(size: 28, weight: .regular))
+                        .foregroundStyle(theme.colors.label)
                 }
             }
+            .frame(width: 64, height: 64)
+            .accessibilityHidden(true)
+            Text(verbatim: copy.title)
+                .font(theme.type.emptyTitle)
+                .foregroundStyle(theme.colors.label)
+                .multilineTextAlignment(.center)
+                .padding(.top, 16)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("browser.native.problem.title")
+            Text(verbatim: copy.message)
+                .font(theme.type.rowSubtitle)
+                .foregroundStyle(theme.colors.label2)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+                .accessibilityIdentifier("browser.native.problem.message")
+            if let primary = copy.primary {
+                PrimaryCapsule(primary.title, size: .inline, action: run(primary))
+                    .accessibilityIdentifier(primary.identifier)
+                    .padding(.top, 20)
+            }
+            if let secondary = copy.secondary {
+                TextCTA(secondary.title, action: run(secondary))
+                    .accessibilityIdentifier(secondary.identifier)
+                    .padding(.top, copy.primary == nil ? 20 : 8)
+            }
+            if mirrorFailed {
+                Text("Couldn't reach the Mac to mirror this tab.")
+                    .font(theme.type.meta)
+                    .foregroundStyle(theme.colors.dangerText)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 8)
+                    .accessibilityIdentifier("browser.native.mirrorFailed")
+            }
         }
+        .frame(maxWidth: 300)
+        .padding(.horizontal, theme.metrics.sideMargin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Not for a page only the Mac opens, nor one iOS refuses (plain http).
-    private var canRetry: Bool { !problem.isMacOnly && !problem.isInsecure }
-
-    @ViewBuilder private var buttons: some View {
-        Group {
-            if canRetry {
-                // retry-prompt-ok: loads the page again (the person started its server, or the network is back)
-                Button("Try Again", action: retry)
-                    .accessibilityIdentifier("browser.native.retry")
-            }
-            if canMirror {
-                Button("Mirror from Mac", action: mirror)
-                    .accessibilityLabel(Text("Mirror from \(macName)"))
-                    .accessibilityHint(Text("Shows \(macName)'s page instead of this \(CmuxMobileDevice.name)'s."))
-                    .accessibilityIdentifier("browser.native.mirror")
-            }
+    private func run(_ action: NativeBrowserProblemCopy.Action) -> () -> Void {
+        switch action {
+        case .retry: { retry() }
+        case .mirror: { mirror() }
         }
-        .buttonStyle(.bordered)
-        .controlSize(.regular)
     }
 }
 #endif

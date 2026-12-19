@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxDeviceHub
 import CmuxMobileAgentChat
+import CmuxMobileArtifacts
 import CmuxMobileAuth
 import CmuxMobileBrowserStream
 import CmuxMobileChief
@@ -699,8 +700,12 @@ final class ShellModel {
             // and an HTML file on the Mac reads over its link to show here.
             StreamedBrowserDirectory.shared.browserTabsListed = { NativeBrowserTabs.shared.listed(macID: $0, browserTabs: $1, resources: $2) }
             NativeBrowserTabs.shared.readMacHTML = { [weak live] url, macID in
-                guard let live else { throw CancellationError() }
-                return try await live.macHTMLPage(url, macID: macID)
+                guard let live else { throw MacFileReadError(.offline) }
+                do {
+                    return try await live.macHTMLPage(url, macID: macID)
+                } catch let error as ArtifactUnavailable {
+                    throw MacFileReadError(MacFileFailure(error.reason, message: error.message), message: error.message)
+                }
             }
             // Their `localhost:<port>` pages, forwarded to the Mac when it serves `localhost`.
             NativeBrowserTabs.shared.forwarder = StreamedBrowserDirectory.shared.localhost

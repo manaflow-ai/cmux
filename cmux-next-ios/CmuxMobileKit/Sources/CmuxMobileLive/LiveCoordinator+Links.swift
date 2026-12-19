@@ -465,7 +465,7 @@ extension LiveCoordinator {
         let artifact = TerminalArtifact(reference: url.path(percentEncoded: false), kind: .html)
         switch try await source.load(artifact) {
         case .text(let html): return html
-        default: throw ArtifactUnavailable("\(url.lastPathComponent) is too large or isn't text.")
+        default: throw ArtifactUnavailable("\(url.lastPathComponent) is too large or isn't text.", reason: .notText)
         }
     }
 

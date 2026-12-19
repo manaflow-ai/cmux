@@ -40,9 +40,11 @@ extension WorkspaceTabsSource {
     /// Mirror from the Mac again. When the person browsed on the iPhone, the Mac's
     /// tab goes to that page, so the mirror continues where they were.
     /// Not linked, the tab stays on the phone (nothing to mirror; its page is the newest there is).
-    public func mirrorFromMac(_ id: TabsKitTab.ID) {
+    /// False when there was nothing to mirror (no link to the Mac now): the tab stays here.
+    @discardableResult
+    public func mirrorFromMac(_ id: TabsKitTab.ID) -> Bool {
         guard let tab = workspaceTab(id), tab.kind == .browser, canMirror(tab),
-              let mirror = streamed.model(tab: tab.id, url: tab.url, macID: workspace?.macID) else { return }
+              let mirror = streamed.model(tab: tab.id, url: tab.url, macID: workspace?.macID) else { return false }
         // Already there (the person came back to where the Mac is, or the phone could not show
         // the Mac's own page): no reload of the Mac's page.
         if let carried = native.close(tab: tab.id, macID: workspace?.macID), carried != (mirror.url ?? tab.url) {
@@ -50,6 +52,7 @@ extension WorkspaceTabsSource {
             mirror.navigate(to: carried)
         }
         refreshTab(tab.id)
+        return true
     }
 
     /// A browser tab this iPhone just opened (New Browser Tab, a page's new-tab link,
