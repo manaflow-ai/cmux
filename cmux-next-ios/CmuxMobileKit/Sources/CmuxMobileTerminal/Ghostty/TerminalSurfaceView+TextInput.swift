@@ -159,6 +159,12 @@ extension TerminalSurfaceView: UITextInput {
     public var keyboardType: UIKeyboardType { get { keyboardKind } set { _ = newValue } }
     public var keyboardAppearance: UIKeyboardAppearance { get { .dark } set { _ = newValue } }
     public var returnKeyType: UIReturnKeyType { get { .default } set { _ = newValue } }
+    // A shell line is not prose (SPEC M2), as the terminal composer's field: no AutoFill
+    // callout (contact, address and one-time-code cards) and no Writing Tools panel over the
+    // prompt, whatever the system turns on for text views by default.
+    public var textContentType: UITextContentType! { get { nil } set { _ = newValue } }
+    public var writingToolsBehavior: UIWritingToolsBehavior { get { .none } set { _ = newValue } }
+    public var allowedWritingToolsResultOptions: UIWritingToolsResultOptions { get { [] } set { _ = newValue } }
 }
 
 /// A position in the terminal's virtual document (UTF-16 offset).
