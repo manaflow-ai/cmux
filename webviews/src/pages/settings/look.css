@@ -5229,3 +5229,150 @@
 :root[data-settings-look="refined"] .settings .models-row-plan[data-out] {
   color: var(--danger);
 }
+
+/* ChoiceSetEditor (`browser.toolbarButtons`): live mini browser toolbar preview + compact 2-column native switch grid. */
+:root[data-settings-look="refined"] .settings .row:has([data-choice-set]) > .row-main {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ds-space-3);
+}
+
+:root[data-settings-look="refined"] .settings .row:has([data-choice-set]) .row-control-menu,
+:root[data-settings-look="refined"] .settings .row:has([data-choice-set]) .row-control {
+  width: 100%;
+  max-width: 100%;
+  margin-left: 0;
+  justify-content: flex-start;
+}
+
+:root[data-settings-look="refined"] .settings .choice-set-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-3);
+  width: 100%;
+}
+
+:root[data-settings-look="refined"] .settings .toolbar-preview {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-lg);
+  background: color-mix(in srgb, var(--polish-ink) 4%, var(--polish-base));
+  border: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .toolbar-preview-nav,
+:root[data-settings-look="refined"] .settings .toolbar-preview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--grid-half-step);
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .toolbar-preview-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 24px;
+  height: 24px;
+  border-radius: var(--ds-radius-sm);
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .toolbar-preview-btn[data-dim] {
+  opacity: 0.4;
+}
+
+:root[data-settings-look="refined"] .settings .toolbar-preview-pinned {
+  color: var(--polish-ink);
+  background: color-mix(in srgb, var(--polish-ink) 7%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .toolbar-preview-url {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 24px;
+  padding: 0 var(--ds-space-3);
+  border-radius: 999px;
+  background: var(--look-control-fill);
+  border: 1px solid var(--look-control-line);
+}
+
+:root[data-settings-look="refined"] .settings .toolbar-preview-url-text {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .toolbar-preview-sep {
+  inline-size: 1px;
+  block-size: 14px;
+  margin-inline: var(--grid-half-step);
+  background: var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .choice-set-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ds-space-2);
+  width: 100%;
+}
+
+:root[data-settings-look="refined"] .settings .choice-set-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  min-height: var(--ds-control-row);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-md);
+  background: color-mix(in srgb, var(--polish-ink) 3%, transparent);
+  border: 1px solid var(--look-line);
+  transition: background-color var(--cmux-motion-micro) var(--cmux-ease-out), border-color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .choice-set-item[data-checked] {
+  background: color-mix(in srgb, var(--polish-ink) 5%, transparent);
+  border-color: var(--look-control-line);
+}
+
+:root[data-settings-look="refined"] .settings .choice-set-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .choice-set-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--polish-placeholder);
+  transition: color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .choice-set-item[data-checked] .choice-set-icon {
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .choice-set-name {
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  color: var(--polish-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  :root[data-settings-look="refined"] .settings .choice-set-grid {
+    grid-template-columns: 1fr;
+  }
+}
