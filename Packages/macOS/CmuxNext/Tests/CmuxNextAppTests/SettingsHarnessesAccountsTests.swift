@@ -164,7 +164,7 @@ import Testing
         let kept = reply("studio", 87, 32, now + 2100, #""kept":true,"updatedAt":1"#)
         let answer = OSAllocatedUnfairLock(initialState: studio)
         let harnesses = SettingsHarnesses(environment: { environment }, fetch: { _ in [] },
-            fetchHealth: { _, _ in nil }, openTerminal: { _ in false },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[]}"#.utf8) }, openTerminal: { _ in false },
             accountsCall: { _, method, params in
                 if method == .accounts { return rows }
                 guard method == .accountUsage else { return Data("{}".utf8) }
@@ -210,7 +210,7 @@ import Testing
             socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
         let replaced = OSAllocatedUnfairLock(initialState: false)
         let harnesses = SettingsHarnesses(environment: { environment }, fetch: { _ in [] },
-            fetchHealth: { _, _ in nil }, openTerminal: { _ in false },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[]}"#.utf8) }, openTerminal: { _ in false },
             accountsCall: { _, method, params in
                 let second = replaced.withLock { $0 }
                 if method == .accounts {
