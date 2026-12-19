@@ -497,29 +497,29 @@ struct ChatComposer: View {
         .menuOrder(.fixed)
         // Nothing to open until the Mac answered.
         .disabled(store.newChatPickerLoading)
-        .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : "Mode")
+        .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : (store.accounts.isEmpty ? "Mode" : "Account"))
         .accessibilityValue(store.newChatPickerLoading ? Text("Loading")
             : Text([store.currentModelName ?? store.currentModelID, currentAccountName, currentModeName, currentEffortName]
                 .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
     }
 
-    /// Provider accounts for this chat. Selecting a built-in CLI login sends nil, which lets the
-    /// Mac resolve the family/workspace default exactly as its own Account menu does.
     private var accountSubmenu: some View {
         Menu {
             ForEach(store.accounts) { account in
-                Toggle(account.displayName, isOn: Binding(
+                Toggle(isOn: Binding(
                     get: { account.active },
-                    set: { on in
-                        guard on else { return }
-                        store.setAccount(account.builtin ? nil : account.id)
-                    }))
-                    .disabled(!account.enabled || !account.signedIn)
+                    set: { if $0 { store.setAccount(account.id) } }
+                )) {
+                    Text(verbatim: account.displayName)
+                    if !account.enabled { Text("Turned off") }
+                    else if !account.signedIn { Text("Signed out") }
+                }
+                .disabled(!account.available)
             }
         } label: {
             Text("Account")
-            if let currentAccountName { Text(currentAccountName) }
+            if let currentAccountName { Text(verbatim: currentAccountName) }
         }
         .menuOrder(.fixed)
         .accessibilityIdentifier("agentChat.composer.account")

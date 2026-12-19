@@ -1,127 +1,171 @@
+import CmuxMobileAgentChat
+import CmuxMobileTransport
 import Foundation
 import Testing
-@testable import CmuxMobileAgentChat
-import CmuxMobileTransport
 @testable import CmuxMobileLive
 
-/// Regression coverage for the mobile account picker. The fixtures contain only route metadata,
-/// never credentials or customer data.
 @MainActor
 @Suite struct AccountRoutingLiveTests {
-    private func json(_ text: String) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+    private func choices(_ text: String) throws -> [AgentAccountChoice] {
+        AcpmuxSessionSource.parseAccounts(try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)))
+    }
+
+    @Test func onlyCompatibleRoutesAndOneRowPerID() throws {
+        let rows = try choices(#"""
+        {"family":"claude","active":{"routeId":"work","scope":"family"},"routes":[
+          {"id":"work","name":"Work","email":"work@example.test","serves":true,"enabled":true,"signedIn":true},
+          {"id":"work","name":"Duplicate","serves":true,"enabled":true},
+          {"id":"other","serves":false,"enabled":true},
+          {"id":"unknown","enabled":true},
+          {"id":"expired","serves":true,"enabled":true,"signedIn":false},
+          {"id":"off","serves":true,"enabled":false},
+          {"id":"proxy","serves":true,"enabled":true,"kind":"custom-anthropic"}]}
+        """#)
+        #expect(rows.map(\.id) == ["work", "expired", "proxy"])
+        #expect(rows.first?.displayName == "Work (work@example.test)")
+        #expect(rows.first?.active == true)
+        #expect(rows.first(where: { $0.id == "expired" })?.available == false)
+        #expect(rows.last?.available == true)
+    }
+
+    @Test func codexLoginIsExplicitEvenWithAnotherDefault() throws {
+        let rows = try choices(#"""
+        {"family":"codex","active":{"routeId":"work","scope":"workspace"},"routes":[
+          {"id":"work","serves":true,"enabled":true,"signedIn":true}],
+          "builtins":{"codex":{"enabled":true,"signedIn":true},"claude":{"signedIn":true}}}
+        """#)
+        #expect(rows.map(\.id) == ["work", "codex-login"])
+        #expect(rows.filter(\.active).map(\.id) == ["work"])
+        #expect(rows.last?.available == true)
+    }
+
+    @Test func emptyMalformedOrUnscopedListsCreateNoAccounts() throws {
+        for reply in ["{}", #"{"family":"claude","routes":[]}"#,
+                      #"{"family":"codex","builtins":{"codex":{"signedIn":true}}}"#,
+                      #"{"routes":[{"id":"wrong","serves":true,"enabled":true}]}"#] {
+            let rows = try choices(reply)
+            #expect(rows.isEmpty)
+        }
+    }
+
+    @Test func disabledCurrentAccountCanBeReplaced() throws {
+        let rows = try choices(#"""
+        {"family":"claude","active":{"routeId":"old","scope":"chat"},"routes":[
+          {"id":"old","serves":true,"enabled":false,"signedIn":false}]}
+        """#)
+        #expect(rows.first?.available == false)
+        #expect(rows.first?.active == true)
+        #expect(rows.last?.name == "Mac default")
+        #expect(rows.last?.id == nil)
     }
 
     private final class Mac: @unchecked Sendable {
         private let lock = NSLock()
-        private var _active: String?
-        private var _picks: [String?] = []
-        init(active: String? = nil) { _active = active }
-        var active: String? { lock.withLock { _active } }
-        var picks: [String?] { lock.withLock { _picks } }
-        func picked(_ id: String?) { lock.withLock { _picks.append(id); _active = id } }
-    }
+        private var active: String?
+        private var calls: [String] = []
+        var log: [String] { lock.withLock { calls } }
+        let local: Bool
+        init(local: Bool = true) { self.local = local }
 
-    private static func reply(_ id: String, _ result: String) -> Data {
-        Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8)
-    }
-
-    private static func link(_ mac: Mac) -> MockMacLink {
-        MockMacLink { _, data in
+        func respond(_ data: Data) -> [Data] {
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let method = object["method"] as? String else { return [] }
             let id = object["id"].map { "\($0)" } ?? "null"
-            switch method {
-            case "initialize":
-                return [reply(id, #"{"protocolVersion":1,"_meta":{"acpmux":{"capabilities":["acpmux-v1"]}}}"#)]
-            case "_acpmux/watch":
-                return [reply(id, #"{"sessions":[{"sessionId":"s1","name":"Accounts","harness":"claude","cwd":"/tmp/w","status":"idle"}]}"#)]
-            case "_acpmux/attach":
-                return [reply(id, #"{"session":{"sessionId":"s1","status":"idle","pending":[]},"hasMore":false,"lastSeq":0,"events":[]}"#)]
-            case "_acpmux/route/list":
-                let active = mac.active.map { #"{"routeId":"#($0)","scope":"chat"}"# } ?? "null"
-                return [reply(id, #"{"family":"claude","active":#(active),"routes":[{"id":"claude-work","name":"Work","kind":"direct-subscription","email":"work@example.test","enabled":true,"signedIn":true},{"id":"codex-only","name":"Codex only","kind":"direct-api-key","families":["codex"],"enabled":true,"signedIn":true,"serves":false}],"builtins":{"claude":{"enabled":true,"signedIn":true,"email":"cli@example.test"}}}"#)]
-            case "_acpmux/chat/route.set":
-                let params = object["params"] as? [String: Any]
-                let route = params?["routeId"] as? String
-                if route == "refused" {
-                    return [Data(#"{"jsonrpc":"2.0","id":#(id),"error":{"code":-32602,"message":"route refused","data":{"reason":"route.invalid"}}}"#.utf8)]
+            func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
+            let params = object["params"] as? [String: Any]
+            let session = params?["sessionId"] as? String ?? "-"
+            return lock.withLock {
+                switch method {
+                case "initialize":
+                    let origin = local ? "local" : "remote"
+                    return [reply(#"{"protocolVersion":1,"_meta":{"acpmux":{"origin":"\#(origin)"}}}"#)]
+                case "_acpmux/watch":
+                    return [reply(#"{"sessions":[{"sessionId":"s1","name":"Accounts","harness":"claude","cwd":"/tmp/w","status":"idle"}]}"#)]
+                case "_acpmux/attach":
+                    return [reply(#"{"session":{"sessionId":"s1","status":"idle","pending":[]},"hasMore":false,"lastSeq":0,"events":[]}"#)]
+                case "_acpmux/route/list":
+                    calls.append("list \(session)")
+                    let binding = active.map { #"{"routeId":"\#($0)","scope":"chat"}"# } ?? "null"
+                    return [reply(#"""
+                    {"family":"claude","active":\#(binding),"routes":[
+                      {"id":"work","name":"Work","serves":true,"enabled":true,"signedIn":true},
+                      {"id":"refused","serves":true,"enabled":true,"signedIn":true},
+                      {"id":"expired","serves":true,"enabled":true,"signedIn":false},
+                      {"id":"other","serves":false,"enabled":true}]}
+                    """#.replacingOccurrences(of: "\n", with: ""))]
+                case "_acpmux/chat/route.set":
+                    let route = params?["routeId"] as? String
+                    let named = route ?? (params?["routeId"] is NSNull ? "default" : "missing")
+                    calls.append("pick \(session) \(named) \(params?["when"] as? String ?? "-")")
+                    if route == "refused" {
+                        return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32602,"message":"Route refused"}}"#.utf8)]
+                    }
+                    active = route
+                    let routeJSON = route.map { "\"\($0)\"" } ?? "null"
+                    return [reply(#"{"routeId":\#(routeJSON),"applied":"after-turn"}"#)]
+                case "session/prompt":
+                    calls.append("prompt \(session) \(active ?? "default")")
+                    return [reply(#"{"stopReason":"end_turn"}"#)]
+                default:
+                    return [reply("{}")]
                 }
-                mac.picked(route)
-                let routeJSON = route.map { "\"\($0)\"" } ?? "null"
-                return [reply(id, #"{"routeId":#(routeJSON),"applied":"now"}"#)]
-            default:
-                return [reply(id, "{}")]
             }
         }
     }
 
-    private static let summary = AgentSessionSummary(id: "s1", name: "Accounts", harness: "claude",
-                                                      agentName: "Claude", cwd: "/tmp/w", workspaceTitle: "w", macName: "mini")
-
-    private func settle(_ until: () -> Bool) async {
-        for _ in 0..<2000 where !until() { await Task.yield() }
-    }
-
-    @Test func routeListIncludesCustomAccountsAndBuiltinLogin() throws {
-        let reply = try json(#"""
-        {"family":"claude","active":{"routeId":"claude-work","scope":"chat"},
-         "routes":[
-           {"id":"claude-work","name":"Work subscription","kind":"direct-subscription","email":"work@example.test","enabled":true,"signedIn":true},
-           {"id":"claude-personal","name":"Personal API","kind":"direct-api-key","enabled":true,"signedIn":true}],
-         "builtins":{"claude":{"enabled":true,"signedIn":true,"email":"cli@example.test"}}}
-        """#)
-        let parsed = AcpmuxSessionSource.accountChoices(reply)
-        #expect(parsed.family == "claude")
-        #expect(parsed.accounts.map(\.id) == ["claude-work", "claude-personal", "claude-login"])
-        #expect(parsed.accounts.first?.active == true)
-        #expect(parsed.accounts.last?.builtin == true)
-        #expect(parsed.accounts.last?.email == "cli@example.test")
-    }
-
-    @Test func missingActiveRouteMarksBuiltinDefault() throws {
-        let reply = try json(#"{"family":"codex","routes":[{"id":"team","name":"Team","enabled":true}],"builtins":{"codex":{"enabled":true,"signedIn":true}}}"#)
-        let parsed = AcpmuxSessionSource.accountChoices(reply)
-        #expect(parsed.accounts.first(where: { $0.id == "codex-login" })?.active == true)
-        #expect(parsed.accounts.first(where: { $0.id == "team" })?.active == false)
-    }
-
-    @Test func aSignedOutAccountStaysVisibleButIsDisabled() throws {
-        let reply = try json(#"{"family":"claude","active":{"routeId":"claude-login"},"routes":[{"id":"expired","name":"Expired","enabled":true,"signedIn":false}],"builtins":{"claude":{"enabled":true,"signedIn":true}}}"#)
-        let account = try #require(AcpmuxSessionSource.accountChoices(reply).accounts.first(where: { $0.id == "expired" }))
-        #expect(account.enabled == true)
-        #expect(account.signedIn == false)
-    }
-
-    @Test func aDisabledActiveAccountRemainsVisible() throws {
-        let reply = try json(#"{"family":"claude","active":{"routeId":"expired"},"routes":[{"id":"expired","name":"Expired","enabled":false,"signedIn":false}],"builtins":{"claude":{"enabled":true,"signedIn":true}}}"#)
-        let account = try #require(AcpmuxSessionSource.accountChoices(reply).accounts.first(where: { $0.id == "expired" }))
-        #expect(account.enabled == false)
-        #expect(account.active)
-    }
-
-    @Test func livePickerRoutesSelectionsAndRefusalsThroughTheMac() async throws {
-        let mac = Mac()
-        let link = Self.link(mac)
+    private func open(_ mac: Mac) async throws -> (AcpmuxHub, AgentChatStore) {
+        let link = MockMacLink { _, data in mac.respond(data) }
         let hub = AcpmuxHub()
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
-        let store = AgentChatStore(source: hub.source(sessionID: "s1", summary: Self.summary))
+        let summary = AgentSessionSummary(id: "tab", name: "Accounts", harness: "claude",
+                                          agentName: "Claude", cwd: "/tmp/w", workspaceTitle: "w", macName: "mini")
+        return (hub, AgentChatStore(source: hub.source(sessionID: "s1", summary: summary)))
+    }
+
+    @Test func pickSendThenRestoreOnlyThisChat() async throws {
+        let mac = Mac()
+        let (hub, store) = try await open(mac)
         defer { withExtendedLifetime(hub) {} }
-
-        await settle { store.accounts.count == 2 }
-        #expect(store.accounts.map(\.id) == ["claude-work", "claude-login"])
-        #expect(store.accounts.first(where: { $0.id == "claude-login" })?.active == true)
-
-        store.setAccount("claude-work")
-        await settle { mac.picks == ["claude-work"] }
-        #expect(mac.picks == ["claude-work"])
-
+        try await waitUntil("account choices") { !store.accounts.isEmpty }
+        #expect(store.accounts.map(\.id) == ["work", "refused", "expired", nil])
+        store.setAccount("expired")
+        store.setAccount("other")
+        store.setAccount("work")
+        store.send(prompt: "Check the results.")
+        try await waitUntil("work selected and prompt sent") {
+            store.accounts.first?.active == true && mac.log.contains("prompt s1 work")
+        }
         store.setAccount(nil)
-        await settle { mac.picks.count == 2 }
-        #expect(mac.picks == ["claude-work", nil])
+        try await waitUntil("Mac default restored") { store.accounts.last?.active == true }
+        #expect(mac.log.filter { !$0.hasPrefix("list") } == [
+            "pick s1 work after-turn", "prompt s1 work", "pick s1 default after-turn",
+        ])
+        #expect(mac.log.first == "list s1")
+        await hub.bind(nil)
+        try await waitUntil("account data cleared") { store.accounts.isEmpty }
+    }
 
+    @Test func refusalReturnsAnImmediateSendWithoutUsingOldAccount() async throws {
+        let mac = Mac()
+        let (hub, store) = try await open(mac)
+        defer { withExtendedLifetime(hub) {} }
+        try await waitUntil("account choices") { !store.accounts.isEmpty }
         store.setAccount("refused")
-        await settle { !hub.refusedPicks.isEmpty }
-        #expect(hub.refusedPicks.last?.messages.first?.contains("route refused") == true)
+        store.send(prompt: "Keep this draft.")
+        try await waitUntil("failed switch") { store.returnedDraft != nil }
+        #expect(store.returnedDraft?.text == "Keep this draft.")
+        #expect(store.clientError?.contains("Route refused") == true)
+        #expect(store.accounts.last?.active == true)
+        #expect(!mac.log.contains(where: { $0.hasPrefix("prompt") }))
+    }
+
+    @Test func restrictedConnectionSkipsAccountReads() async throws {
+        let mac = Mac(local: false)
+        let (hub, store) = try await open(mac)
+        defer { withExtendedLifetime(hub) {} }
+        store.send(prompt: "Test")
+        try await waitUntil("ordinary send") { mac.log.contains("prompt s1 default") }
+        #expect(store.accounts.isEmpty)
+        #expect(!mac.log.contains("list s1"))
     }
 }

@@ -62,33 +62,31 @@ public struct AgentSessionSummary: Hashable, Sendable, Identifiable {
     }
 }
 
-/// One provider account the Mac can route a chat through. Built-in CLI logins use the
-/// provider's `*-login` id and switch back to the daemon default when selected.
+/// A session-scoped choice from the Mac. A nil route explicitly clears the chat override.
 public struct AgentAccountChoice: Hashable, Sendable, Identifiable {
-    public var id: String
-    public var name: String
-    public var email: String?
-    public var kind: String?
-    public var enabled: Bool
-    public var signedIn: Bool
-    public var builtin: Bool
+    public let routeID: String?
+    public let name: String
+    public let email: String?
+    public let enabled: Bool
+    public let signedIn: Bool
     public var active: Bool
 
-    public init(id: String, name: String, email: String? = nil, kind: String? = nil,
-                enabled: Bool = true, signedIn: Bool = true, builtin: Bool = false, active: Bool = false) {
-        self.id = id
+    public var id: String? { routeID }
+    public var available: Bool { enabled && signedIn }
+
+    public init(id: String?, name: String, email: String? = nil, enabled: Bool = true,
+                signedIn: Bool = true, active: Bool = false) {
+        routeID = id
         self.name = name
         self.email = email
-        self.kind = kind
         self.enabled = enabled
         self.signedIn = signedIn
-        self.builtin = builtin
         self.active = active
     }
 
     public var displayName: String {
-        if let email, !email.isEmpty { return "\(name) (\(email))" }
-        return name
+        guard let email, !email.isEmpty, name.caseInsensitiveCompare(email) != .orderedSame else { return name }
+        return "\(name) (\(email))"
     }
 }
 
@@ -186,7 +184,7 @@ public enum AgentSessionEvent: Hashable, Sendable {
     case modelsAvailable([ACPModelInfo], current: String?)
     case modesAvailable([ACPMode], current: String?)
     /// The provider accounts available to this chat and the route currently in force.
-    case accountsAvailable([AgentAccountChoice], family: String?)
+    case accountsAvailable([AgentAccountChoice])
     /// A chat that has not started yet (an agent tab no one sent a message in): its picker shows
     /// the Mac's choices for `harness` (the acpmux harness id the first message starts), from the
     /// models, modes and options events that follow. `loading`: the Mac has not answered yet, so

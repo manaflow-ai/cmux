@@ -992,9 +992,11 @@ public final class AgentChatStore {
 
     public func setModel(_ id: String) { source.send(.setModel(id)) }
 
-    /// Select a provider account for this chat. Built-in accounts pass nil to acpmux so the chat
-    /// returns to its configured default route.
-    public func setAccount(_ id: String?) { source.send(.setAccount(id)) }
+    /// Only a choice offered for this session can change its binding.
+    public func setAccount(_ id: String?) {
+        guard accounts.contains(where: { $0.id == id && $0.available && !$0.active }) else { return }
+        source.send(.setAccount(id))
+    }
 
     /// Retry on a finished turn: its prompt goes again with what it attached. An image only
     /// the Mac's record holds is read back first; one that can't be read goes without its
@@ -1046,7 +1048,7 @@ public final class AgentChatStore {
     /// A pick made in the chat this one took the place of (``NewChatPicker/pickIntents``).
     public func replayPick(_ intent: AgentClientIntent) {
         switch intent {
-        case .setHarness, .setModel, .setMode, .setConfigOption, .setAccount: source.send(intent)
+        case .setHarness, .setModel, .setMode, .setConfigOption: source.send(intent)
         default: break
         }
     }
@@ -1415,7 +1417,7 @@ public final class AgentChatStore {
         case .modelsAvailable(let models, let current):
             self.models = models
             currentModelID = current
-        case .accountsAvailable(let accounts, _):
+        case .accountsAvailable(let accounts):
             self.accounts = accounts
         case .modesAvailable(let modes, let current):
             self.modes = modes

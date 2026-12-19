@@ -222,7 +222,7 @@ final class GallerySession: AgentSessionSource {
         isStarting = scenario.isStarting
         isOffline = scenario.isOffline
         accountChoices = scenario.events.compactMap { event in
-            if case .accountsAvailable(let accounts, _) = event { return accounts }
+            if case .accountsAvailable(let accounts) = event { return accounts }
             return nil
         }.first ?? []
     }
@@ -316,10 +316,10 @@ final class GallerySession: AgentSessionSource {
             // never talks to a provider, and keeps all account metadata synthetic.
             accountChoices = accountChoices.map { account in
                 var changed = account
-                changed.active = account.builtin ? id == nil : account.id == id
+                changed.active = account.id == id
                 return changed
             }
-            continuation?.yield(.accountsAvailable(accountChoices, family: scenario.harness.id))
+            continuation?.yield(.accountsAvailable(accountChoices))
         case .setMode(let id):
             continuation?.yield(.update(.currentMode(id)))
         case .removeQueued(let id), .sendQueuedNow(let id):
