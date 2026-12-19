@@ -126,9 +126,12 @@ pub(super) fn check_in(batches: &[&Value], surface: Surface, system: &System) ->
         if !seen.insert(id) {
             continue;
         }
-        // AppWidgetTileView supplies the bounds of its root, even with no natural size.
-        let fills_tile = surface == Surface::Widget && seen.len() == 1;
-        let layer = layout::visit(node, parent, fills_tile, &mut layers, &mut findings);
+        // Widget tiles provide their own bounds and support different fill rules, e.g.
+        // minHeight: "infinity" means 100% in the web widget renderer.
+        let layer = match surface {
+            Surface::Widget => None,
+            Surface::Other => layout::visit(node, parent, &mut layers, &mut findings),
+        };
         let background = node.props.get("background").and_then(Value::as_str);
         let behind = match background.and_then(hex) {
             Some((rgb, alpha)) if alpha >= 1.0 => vec![("its background".to_string(), rgb)],

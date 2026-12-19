@@ -99,7 +99,6 @@ impl Layers<'_> {
 pub(super) fn visit<'a>(
     node: &'a Node,
     parent: Option<usize>,
-    fills_tile: bool,
     layers: &mut Vec<Layers<'a>>,
     findings: &mut Findings,
 ) -> Option<usize> {
@@ -123,7 +122,7 @@ pub(super) fn visit<'a>(
         let no_height = height("height").unwrap_or_else(|| {
             side.unwrap_or_default().max(height("minHeight").unwrap_or_default())
         }) <= 0.0;
-        if invalid_side || (no_height && !fills_tile) {
+        if invalid_side || no_height {
             findings.add(
                 "shape-size",
                 Some(node),
@@ -181,6 +180,6 @@ pub(super) fn visit<'a>(
         );
     }
     let index = layers.len();
-    layers.push(Layers { node, has_child: false, has_sizer: fills_tile });
+    layers.push(Layers { node, has_child: false, has_sizer: false });
     Some(index)
 }

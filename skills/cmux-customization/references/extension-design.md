@@ -2,7 +2,8 @@
 
 Read this page before you write a widget, a sidebar section or a pane. Every view an
 extension draws goes through the design check. It checks type sizes, spacing, colors,
-contrast, line limits and [layered layouts](local-app-views.md#pane-sizing-and-layered-layouts). `cmux ext dev` and `cmux ext shot` print each warning with its fix
+contrast and line limits. Native panes also get [layout checks](local-app-views.md#pane-sizing-and-layered-layouts).
+`cmux ext dev` and `cmux ext shot` print each warning with its fix
 and still load the view. Registry review refuses a listing that has any warning. The
 cmux-extension-sdk helpers below already pass the check, so build from them and leave raw
 sizes, raw gaps and hex colors out.

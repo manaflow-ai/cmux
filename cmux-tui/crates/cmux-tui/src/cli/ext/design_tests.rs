@@ -372,13 +372,19 @@ fn layer_order_follows_the_final_inline_children_once() {
 }
 
 #[test]
-fn a_widget_tile_supplies_the_root_size_only() {
+fn native_pane_sizing_rules_do_not_reject_widget_tile_layouts() {
     let ops = layered(Value::Null, json!({"x": 8}));
     assert!(!checks(&ops, Surface::Widget).contains(&"layer-size"));
-    let wrap = json!([
+    let widget = scene(&[
+        ("VStack", json!({"frame":{"minHeight":"infinity","maxHeight":"infinity"}})),
+        ("Capsule", json!({"frame":{"width":4,"maxHeight":"infinity"}})),
+    ]);
+    assert!(checks(&widget, Surface::Widget).is_empty());
+    assert_eq!(checks(&widget, Surface::Other), ["frame", "shape-size"]);
+    let nested = json!([
         {"op":"create","id":"outer","type":"VStack"},
         {"op":"children","id":"outer","children":["z"]},
         {"op":"root","id":"outer"}
     ]);
-    assert!(check(&[&ops, &wrap], Surface::Widget).iter().any(|f| f.check == "layer-size"));
+    assert!(check(&[&ops, &nested], Surface::Other).iter().any(|f| f.check == "layer-size"));
 }
