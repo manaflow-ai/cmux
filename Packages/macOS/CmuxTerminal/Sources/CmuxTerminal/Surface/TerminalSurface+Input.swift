@@ -769,47 +769,6 @@ extension TerminalSurface {
         manualIONoReflow = value
     }
 
-    /// Enqueues remote tmux `%output` for the terminal parser.
-    ///
-    /// The native parser runs on the surface generation's FIFO output lane and
-    /// this method returns without waiting for Ghostty's renderer-state mutex.
-    /// If the runtime is not live yet, a bounded tail is buffered and flushed on
-    /// creation.
-    @MainActor
-    public func processRemoteOutput(_ data: Data) {
-        guard !data.isEmpty else { return }
-        guard let surface = liveSurfaceForGhosttyAccess(reason: "remoteOutput") else {
-            let overflow = data.count > maxPendingRemoteOutputBytes - pendingRemoteOutput.count
-            pendingRemoteOutput.append(data)
-            if pendingRemoteOutput.count > maxPendingRemoteOutputBytes {
-                pendingRemoteOutput.removeFirst(pendingRemoteOutput.count - maxPendingRemoteOutputBytes)
-            }
-            if overflow { discardPendingRemoteReplayCompletions() }
-            return
-        }
-        flushPendingRemoteOutput(to: surface)
-        remoteOutputLane.enqueue(data, to: surface)
-    }
-
-    @MainActor
-    func flushPendingRemoteOutput(to surface: ghostty_surface_t) {
-        guard !pendingRemoteOutput.isEmpty else { return }
-        let buffered = pendingRemoteOutput
-        pendingRemoteOutput = Data()
-        let replayCompletions = pendingRemoteReplayCompletions
-        pendingRemoteReplayCompletions.removeAll(keepingCapacity: true)
-        remoteOutputLane.enqueue(buffered, to: surface) {
-            replayCompletions.forEach { $0.applied() }
-        }
-    }
-
-    @MainActor
-    func discardPendingRemoteReplayCompletions() {
-        let replayCompletions = pendingRemoteReplayCompletions
-        pendingRemoteReplayCompletions.removeAll(keepingCapacity: true)
-        replayCompletions.forEach { $0.discarded() }
-    }
-
     private func keycodeForLetter(_ letter: Character) -> UInt32? {
         switch String(letter).lowercased() {
         case "a": return UInt32(kVK_ANSI_A)
