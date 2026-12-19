@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
-"""DaemonWireTypesPlugin's pick-python.sh finds a 3.10+ Python the way a plugin run sees the host.
+"""Exercise the shared Python picker used by the SwiftPM wire type plugins.
 
-Xcode and SwiftPM run the plugin's `/bin/sh pick-python.sh` with PATH=/usr/bin:/bin. A Homebrew python installed as
-another formula's dependency links only bin/python3.13, never bin/python3, so the script before 7b1ef3fb, which
-looked only at the unversioned names in its fixed folders and then PATH, failed every build on aws-m4pro-1..3
-(2026-11-27). This runs the script text of cmux-tui/bindings/codegen/swift_app/pick-python.sh under /bin/sh with an empty PATH and its absolute prefixes
-(/opt/homebrew, /usr/local, /Library/Frameworks) moved under a temporary root, so no host's own Python can answer:
-each case plants fake interpreters there and checks which one the script runs. No Swift build, no Python 3.10; runs
-on macOS and Linux.
+Xcode and SwiftPM can run plugins with PATH=/usr/bin:/bin. Relocate the picker's absolute
+prefixes under a temporary root so no host Python can answer, then plant fake interpreters
+and check which one runs and what arguments it receives.
 
     python3 scripts/cmux-next/tests/test_daemon_wire_types_pick_python.py
 """
@@ -23,7 +19,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-PLUGIN = ROOT / "Packages/macOS/CmuxNext/Plugins/DaemonWireTypesPlugin/plugin.swift"
+PLUGINS = ROOT / "Packages/macOS/CmuxNext/Plugins"
 PICK = ROOT / "cmux-tui/bindings/codegen/swift_app/pick-python.sh"
 PREFIXES = ("/opt/homebrew", "/usr/local", "/Library/Frameworks")
 # The start of an absolute path in the script: a slash no name, variable or version runs into.
@@ -66,19 +62,22 @@ class PickPython(unittest.TestCase):
     def plant(self, relative: str, label: str, supported: bool = True) -> None:
         fake_python(self.root / relative.lstrip("/"), label, supported, self.record)
 
-    def run_script(self, path: Path | str | None = None, home: Path | None = None) -> subprocess.CompletedProcess[str]:
+    def run_script(self, path: Path | str | None = None, home: Path | None = None,
+                   bindings: Path | None = None) -> subprocess.CompletedProcess[str]:
         # The whole environment: an empty or fixture PATH (and HOME when a case sets one), nothing else (`env -i`).
         argv = ["/bin/sh", "-c", rooted(self.script, self.root), "sh", str(self.generator), str(self.out)]
+        if bindings is not None:
+            argv.append(str(bindings))
         env = {"PATH": str(path or self.empty_bin)} | ({"HOME": str(home)} if home else {})
         return subprocess.run(argv, env=env, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=60)
 
-    def assert_ran(self, result: subprocess.CompletedProcess[str], label: str) -> None:
+    def assert_ran(self, result: subprocess.CompletedProcess[str], label: str, *extra: str) -> None:
         detail = f"exit {result.returncode}, stderr: {result.stderr.strip()!r}"
         self.assertEqual(result.returncode, 0, detail)
         self.assertTrue(self.record.exists(), f"no interpreter ran the generator ({detail})")
         self.assertEqual(self.record.read_text().split("\n")[:-1],
-                         [label, "-I", "-B", str(self.generator), "--out", str(self.out)])
+                         [label, "-I", "-B", str(self.generator), "--out", str(self.out), *extra])
 
     def test_the_script_is_hermetic_once_rooted(self):
         for prefix in PREFIXES:
@@ -89,7 +88,7 @@ class PickPython(unittest.TestCase):
         self.assertEqual(strays, [], "an absolute path this test does not move under its root reads the host")
 
     def test_homebrew_python_linked_only_by_its_versioned_name(self):
-        # aws-m4pro-1..3: python@3.13 came in as a dependency, so only bin/python3.13 is linked.
+        # A Homebrew dependency can have a versioned link alone.
         self.plant("/opt/homebrew/bin/python3.13", "brew-3.13")
         self.assert_ran(self.run_script(), "brew-3.13")
 
@@ -122,9 +121,15 @@ class PickPython(unittest.TestCase):
         self.assert_ran(self.run_script(), "brew-3.15")
 
     def test_uv_python_in_home_local_bin(self):
-        # leo-workspace tools/py links uv's pinned Python as ~/.local/bin/python3.15 on every host.
         self.plant("/home-dir/.local/bin/python3.15", "uv-3.15")
         self.assert_ran(self.run_script(home=self.root / "home-dir"), "uv-3.15")
+
+    def test_rules_bindings_reach_uv_when_python3_is_too_old(self):
+        self.plant("/opt/homebrew/bin/python3", "old-3.9", supported=False)
+        self.plant("/user home/.local/bin/python3.15", "uv-3.15")
+        bindings = self.root / "rule files" / "window_rules.json"
+        result = self.run_script(home=self.root / "user home", bindings=bindings)
+        self.assert_ran(result, "uv-3.15", "--bindings", str(bindings))
 
     def test_every_path_entry_is_read_with_versioned_names(self):
         self.plant("/path-a/python3", "old-3.9", supported=False)
@@ -134,9 +139,17 @@ class PickPython(unittest.TestCase):
     def test_the_echoed_command_carries_no_error_text(self):
         # SwiftPM prints a failed prebuild command's arguments; any error text in them is quoted in every
         # plugin failure (bb23166636a: a codegen error read as "needs Python 3.10+").
-        arguments = re.search(r"arguments: \[(.*?)\]", PLUGIN.read_text(), re.S)
-        self.assertIsNotNone(arguments, f"no prebuild `arguments: [...]` in {PLUGIN}")
-        self.assertEqual(re.findall(r"(\w+)\.path\(", arguments.group(1)), ["pick", "script", "out"])
+        for name in ("Daemon", "HomeRules", "WindowRules"):
+            with self.subTest(plugin=name):
+                plugin = PLUGINS / f"{name}WireTypesPlugin" / "plugin.swift"
+                source = plugin.read_text()
+                self.assertIn(f'let pick = repo.appending(path: "{PICK.relative_to(ROOT)}")', source)
+                arguments = re.search(r"arguments: \[(.*?)\]", source, re.S)
+                self.assertIsNotNone(arguments, f"no prebuild `arguments: [...]` in {plugin}")
+                expected = ["pick", "script", "out"]
+                if name != "Daemon":
+                    expected.append("bindings")
+                self.assertEqual(re.findall(r"(\w+)\.path\(", arguments.group(1)), expected)
 
     def test_no_python_fails_naming_the_fix(self):
         self.plant("/usr/local/bin/python3", "brew-3.9", supported=False)
