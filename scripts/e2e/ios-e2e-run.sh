@@ -245,7 +245,7 @@ first_workspace_row() {
   while :; do
     ui="$("$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null || true)"
     if ! dismiss_system_alert "$ui"; then
-      row="$(grep -oE 'MobileWorkspaceRow-[^"[:space:]]+' < <(printf '%s\n' "$ui") | head -1 || true)"
+      row="$(grep -oE 'workspace\.row\.[^"[:space:]]+' < <(printf '%s\n' "$ui") | head -1 || true)"
       [[ -n "$row" ]] && { printf '%s\n' "$row"; return 0; }
     fi
     (( $(date +%s) < deadline )) || break
@@ -283,7 +283,7 @@ ensure_terminal_surface() {
 
   local row_id
   if [[ -n "$WORKSPACE_ID" ]]; then
-    row_id="MobileWorkspaceRow-$WORKSPACE_ID"
+    row_id="workspace.row.$WORKSPACE_ID"
     local ui_dump
     row_id=""
     # The workload creates multiple workspaces, so the target can be below
@@ -291,17 +291,17 @@ ensure_terminal_surface() {
     # workspace suffix appears, preserving any U+001F Mac namespace for AXe.
     for _ in {1..12}; do
       ui_dump="$($AXE describe-ui --udid "$SIM_UDID" 2>/dev/null || true)"
-      if grep -qF "MobileWorkspaceRow-$WORKSPACE_ID" < <(printf '%s\n' "$ui_dump"); then
-        row_id="MobileWorkspaceRow-$WORKSPACE_ID"
+      if grep -qF "workspace.row.$WORKSPACE_ID" < <(printf '%s\n' "$ui_dump"); then
+        row_id="workspace.row.$WORKSPACE_ID"
         break
       fi
-      row_id="$(grep -oE 'MobileWorkspaceRow-[^"[:space:]]+' < <(printf '%s\n' "$ui_dump") \
+      row_id="$(grep -oE 'workspace\.row\.[^"[:space:]]+' < <(printf '%s\n' "$ui_dump") \
         | grep -F -- "$WORKSPACE_ID" | head -1 || true)"
       [[ -n "$row_id" ]] && break
       "$AXE" gesture scroll-up --udid "$SIM_UDID" >/dev/null 2>&1 || true
       sleep 1
     done
-    [[ -n "$row_id" ]] || fail "target workspace row is not visible: MobileWorkspaceRow-$WORKSPACE_ID"
+    [[ -n "$row_id" ]] || fail "target workspace row is not visible: workspace.row.$WORKSPACE_ID"
   else
     row_id="$(first_workspace_row || true)"
   fi
