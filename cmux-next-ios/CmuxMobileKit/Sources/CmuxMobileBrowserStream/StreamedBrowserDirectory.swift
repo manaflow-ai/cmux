@@ -137,8 +137,8 @@ public final class StreamedBrowserDirectory {
     /// became real (``rename(tab:to:)``): pages opened on the iPhone follow them.
     public var tabsRetained: (@MainActor (Set<String>) -> Void)?
     public var tabRenamed: (@MainActor (_ old: String, _ new: String) -> Void)?
-    /// Hears one Mac's browser tabs each time it lists its workspaces: a tab new since
-    /// the last list opens where Settings → Browser → Open New Pages says.
+    /// Hears one Mac's browser tabs each time it lists its workspaces: a tab not placed yet
+    /// opens where Settings → Browser → Open New Pages says.
     /// `resources`: each tab's `tab_` resource id (it outlives the Mac's restarts; tab ids don't).
     public var browserTabsListed: (@MainActor (_ macID: String, _ tabs: [(id: String, url: URL?)], _ resources: [String: String]) -> Void)?
 

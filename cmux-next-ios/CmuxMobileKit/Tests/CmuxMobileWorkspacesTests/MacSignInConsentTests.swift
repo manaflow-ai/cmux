@@ -34,7 +34,6 @@ import WebKit
         if let choice { signIns.setChoice(choice, for: macID) }
         let native = NativeBrowserTabs(defaults: defaults, signIns: signIns)
         native.preference = { .phone }
-        native.seedWindow = .zero
         let mac = FakeMac()
         mac.hands = hands
         mac.hasSwitch = hasSwitch
@@ -332,7 +331,6 @@ import WebKit
         func make() -> NativeBrowserTabs {
             let native = NativeBrowserTabs(defaults: saved, signIns: signIns)
             native.preference = { .phone }
-            native.seedWindow = .zero
             native.siteData = { _, _, url, _ in asked += 1; return SiteDataFrames.signedIn(url) }
             native.macHandsSiteData = { _ in true }
             native.macHasSiteDataSwitch = { _ in true }
@@ -363,7 +361,6 @@ import WebKit
         func make() -> NativeBrowserTabs {
             let native = NativeBrowserTabs(defaults: saved, signIns: signIns)
             native.preference = { .phone }
-            native.seedWindow = .zero
             native.siteData = { _, _, url, _ in SiteDataFrames.signedIn(url) }
             native.macHandsSiteData = { _ in true }
             native.macHasSiteDataSwitch = { _ in true }

@@ -125,7 +125,6 @@ final class TabHistoryDemoFixture {
         defaults.removePersistentDomain(forName: suite)
         let native = NativeBrowserTabs(defaults: defaults)
         native.preference = { .phone }
-        native.seedWindow = .zero
         let url = URL(string: Self.pages[0])
         let tab = WorkspaceTab(id: tabID, kind: .browser, title: "Terminal emulator", url: url)
         let workspace = Workspace(id: "history-workspace", macID: "demo", title: "Agent research",

@@ -170,7 +170,6 @@ private final class BrowserPlacementDemoFixture {
         defaults.removePersistentDomain(forName: suite)
         let native = NativeBrowserTabs(defaults: defaults)
         native.preference = { preference }
-        native.seedWindow = .zero
         // Linked: a page Automatic put on the phone that can't load there shows the Mac's page.
         native.mirrorAvailable = { [directory] _ in directory.isLive }
         native.readMacHTML = { url, _ in

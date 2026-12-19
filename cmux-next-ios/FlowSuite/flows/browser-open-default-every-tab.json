@@ -1,0 +1,21 @@
+{
+  "id": "browser-open-default-every-tab",
+  "title": "Settings > Browser > Open New Pages takes effect for every browser tab, live when it changes: a Mac tab open before the phone first listed the Mac, a tab the Mac restored after a restart, a terminal's Open Link and a page's new tab land where the choice says; a tab the person switched (Open on iPhone, Mirror from Mac, browsed on the phone) keeps that choice, that tab only",
+  "source": ["report:aziz-2026-12-19", "aziz:T118"],
+  "kit": [
+    "CmuxMobileWorkspacesTests/BrowserOpenDefaultEveryTabTests",
+    "CmuxMobileWorkspacesTests/BrowserPagePlacementTests"
+  ],
+  "ui": ["BrowserOpenDefaultLiveUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/NativeBrowserTabs.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserPagePlacement.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+NativeBrowser.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/Settings.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/BrowserSettingsPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserDirectory.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/BrowserOpenDefaultLiveDemoRoot.swift",
+    "cmux-next-ios/UITests/BrowserOpenDefaultLiveUITests.swift"
+  ]
+}

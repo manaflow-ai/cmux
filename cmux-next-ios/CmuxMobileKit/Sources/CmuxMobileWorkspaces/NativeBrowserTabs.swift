@@ -8,10 +8,12 @@ import OSLog
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "tabs")
 
 /// Browser tabs this iPhone shows in its own web view instead of mirroring the
-/// Mac's page ("Open on iPhone" in the tab's page menu). The choice is per tab and
-/// stays on this device (across workspace visits and launches) until the person
-/// picks "Mirror from <Mac>" or the tab closes. It is view state, like the last
-/// opened tab, not a setting: the Mac and its other viewers never see it.
+/// Mac's page. Settings → Browser → Open New Pages places every tab of every Mac
+/// (`BrowserPagePlacement`), the ones open before too, and places them again when it
+/// changes. A tab the person put somewhere themselves (Open on iPhone or Mirror from
+/// <Mac> on its menu, or a page they browsed on the phone) stays where they put it, on
+/// this device, across workspace visits and launches, until the tab closes. It is view
+/// state, like the last opened tab: the Mac and its other viewers never see it.
 @MainActor
 @Observable
 public final class NativeBrowserTabs {
@@ -38,13 +40,17 @@ public final class NativeBrowserTabs {
     /// The tabs shown on the phone: the one observed state (a page or toolbar
     /// re-renders when a tab flips; where the page is changes nothing they show).
     private var nativeKeys: Set<String>
-    @ObservationIgnored private var entries: [String: Entry]
+    @ObservationIgnored var entries: [String: Entry]
     @ObservationIgnored private var models: [String: BrowserTabModel] = [:]
     /// The `localhost` ports each tab opened: they stay forwarded until the tab
     /// mirrors or closes (a sign-in round trip through another site comes back).
     @ObservationIgnored private var tabPorts: [String: Set<UInt16>] = [:]
     @ObservationIgnored private let defaults: UserDefaults
     static let defaultsKey = "cmuxMobile.browser.nativeTabs"
+    /// A change of Open New Pages is placing every tab: ports are cleaned up once, after.
+    @ObservationIgnored private var placingAll = false
+    /// Port cleanups run (tests: a change of the choice cleans up once, not once per tab).
+    @ObservationIgnored var portCleanups = 0
     /// Forwards a tab's `localhost:<port>` page to its Mac's loopback (nil: those
     /// pages stay on the Mac).
     @ObservationIgnored public var forwarder: LocalhostForwarder?
@@ -57,7 +63,8 @@ public final class NativeBrowserTabs {
     /// Reads an HTML file on a Mac (`file:///…/report.html`) over its link's `file-preview`
     /// service, for a tab that shows it on this iPhone (nil: such pages stay on the Mac).
     @ObservationIgnored public var readMacHTML: (@MainActor (_ url: URL, _ macID: String?) async throws -> String)?
-    /// Settings → Browser → Open New Pages, read when a new tab appears.
+    /// Settings → Browser → Open New Pages, read when a tab is placed. A change places every
+    /// tab again (``preferenceChanged()``), but the ones the person put somewhere themselves.
     @ObservationIgnored public var preference: @MainActor () -> BrowserOpenDefault = { BrowserOpenDefault.current() }
 
     // MARK: Sign-ins from the Mac (`site-data`, PROTOCOL.md)
@@ -89,19 +96,27 @@ public final class NativeBrowserTabs {
         case allowedOnIPhone = "allowed_on_iphone"
     }
 
-    /// Tabs whose first placement was decided (or that were already open when this iPhone
-    /// first saw their Mac): the rule never moves them again. Oldest first, capped.
+    /// Tabs placed under ``placedUnder``: the rule does not place them again (a Mac's page that
+    /// moves to another kind of site stays where it is) until Open New Pages changes. Oldest first, capped.
     @ObservationIgnored private var placed: [String]
     @ObservationIgnored private var placedSet: Set<String>
-    /// Macs this iPhone has listed tabs of; their tabs open before that stay as they were.
-    @ObservationIgnored private var seededMacs: Set<String>
-    /// A Mac's first lists can come in pieces: tabs listed this soon after its first list
-    /// were open before too.
-    @ObservationIgnored private var seedingUntil: [String: ContinuousClock.Instant] = [:]
+    /// The Open New Pages choice ``placed`` was placed under (nil: a build before it was kept,
+    /// whose tabs open before a Mac's first list stayed mirrored whatever the choice).
+    @ObservationIgnored private var placedUnder: BrowserOpenDefault?
+    /// Where the person put a tab themselves: Open on iPhone (or a page they browsed on the
+    /// phone) and Mirror from <Mac>. The rule never moves those. Kept under the tab's resource
+    /// key too, so the tab keeps it when its Mac restarts and lists it under a new surface id.
+    @ObservationIgnored private var chosen: [String: BrowserPagePlacement.Target]
+    /// Each Mac's browser tabs as it listed them last, with their addresses: what a change of
+    /// Open New Pages places again.
+    @ObservationIgnored private var macTabs: [String: [String: URL?]] = [:]
+    /// Each listed tab's resource key (``resourcePrefix``), by tab key.
+    @ObservationIgnored private var resourceKeys: [String: String] = [:]
+    @ObservationIgnored private var settingObserver: (any NSObjectProtocol)?
     static let placedKey = "cmuxMobile.browser.placedTabs"
-    static let seededKey = "cmuxMobile.browser.placedMacs"
+    static let placedUnderKey = "cmuxMobile.browser.placedUnder"
+    static let chosenKey = "cmuxMobile.browser.chosenTabs"
     static let placedCap = 2000
-    @ObservationIgnored public var seedWindow: Duration = .seconds(10)
     /// The last placement the rule made per tab key (the tab's notice, the DEBUG receipt).
     @ObservationIgnored public private(set) var lastPlacement: [String: BrowserPagePlacement] = [:]
 
@@ -117,15 +132,31 @@ public final class NativeBrowserTabs {
         nativeKeys = Set(entries.keys)
         placed = defaults.stringArray(forKey: Self.placedKey) ?? []
         placedSet = Set(placed)
-        seededMacs = Set(defaults.stringArray(forKey: Self.seededKey) ?? [])
+        placedUnder = defaults.string(forKey: Self.placedUnderKey).flatMap(BrowserOpenDefault.init(rawValue:))
+        let saved = (defaults.dictionary(forKey: Self.chosenKey) as? [String: String]) ?? [:]
+        var chosen = saved.compactMapValues(BrowserPagePlacement.Target.init(rawValue:))
+        if placedUnder == nil {
+            // A build before choices were kept: a page the person browsed on the phone is theirs.
+            // Any other page follows Open New Pages from now on.
+            for (key, entry) in entries where entry.browsed { chosen[key] = .phone }
+        }
+        self.chosen = chosen
         // A Mac's choice changed (another page's alert, Settings): its pages waiting on the alert
         // go on with it.
         signIns.onChoiceChanged { [weak self] macID, choice in self?.signInChoiceChanged(macID: macID, choice: choice) }
+        // Settings → Browser writes the choice to the preferences: the tabs follow it at once. Before
+        // anything was placed this launch or the last, the first list or tab places them.
+        settingObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.placedUnder != nil else { return }
+                self.preferenceChanged()
+            }
+        }
     }
 
     // MARK: Placement of new pages (Settings → Browser → Open New Pages)
 
-    /// Whether the tab's first placement was already decided.
+    /// Whether the tab was placed under the Open New Pages choice of now.
     func isPlaced(tab: String, macID: String?) -> Bool {
         placedSet.contains(Self.key(tab: tab, macID: macID))
     }
@@ -140,20 +171,74 @@ public final class NativeBrowserTabs {
         return decision
     }
 
-    /// A browser tab that just opened (on this iPhone, or listed new by its Mac): shown
-    /// where the rule says, once. A tab already placed keeps the person's choice.
+    /// Open New Pages changed (Settings → Browser): every tab the Macs list is placed again
+    /// under the new choice, at once, but the ones the person put somewhere themselves. Tabs of
+    /// a Mac not listed this launch are placed when it lists them. Nothing when it is the
+    /// choice the tabs were placed under.
+    public func preferenceChanged() {
+        let now = preference()
+        guard placedUnder != now else { return }
+        if let before = placedUnder {
+            log.info("browser placement: Open New Pages \(before.rawValue, privacy: .public) -> \(now.rawValue, privacy: .public), placing every tab again")
+        }
+        placedUnder = now
+        defaults.set(now.rawValue, forKey: Self.placedUnderKey)
+        placed.removeAll { chosen[$0] == nil }
+        placedSet = Set(placed)
+        // Every tab moves first; the forwarded ports are cleaned up once for them all.
+        placingAll = true
+        for (macID, tabs) in macTabs {
+            for (tab, url) in tabs { place(tab: tab, macID: macID, url: url) }
+        }
+        placingAll = false
+        retainPorts()
+        savePlaced()
+    }
+
+    /// A browser tab, as it appears (opened on this iPhone, or listed by its Mac): shown where
+    /// the rule says, once per Open New Pages choice. A tab the person put somewhere stays there.
+    /// Returns the rule's placement (nil: placed already, or the person's choice decides).
     /// `load`: make its web view now (the tab is on screen), else when it is first shown.
     @discardableResult
     public func place(tab: String, macID: String?, url: URL?, load: Bool = false) -> BrowserPagePlacement? {
+        preferenceChanged()
         let key = Self.key(tab: tab, macID: macID)
+        // A tab opened here before its Mac lists it: a change of the choice places it too.
+        if let macID, !macID.isEmpty, macTabs[macID]?[tab] == nil { macTabs[macID, default: [:]][tab] = .some(url) }
         guard !placedSet.contains(key) else { return nil }
         markPlaced(key)
         savePlaced()
+        if let target = chosen[key] {
+            // Theirs (a choice the tab kept across its Mac's restart lands here): where they put it.
+            switch target {
+            case .stream: backToMirrorByRule(key)
+            case .phone where !nativeKeys.contains(key):
+                let start = url.flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
+                entries[key] = Entry(url: start?.absoluteString, handOff: start == nil ? nil : true)
+                nativeKeys.insert(key)
+                save()
+            case .phone: break
+            }
+            return nil
+        }
         let decision = placement(for: url, macID: macID)
         lastPlacement[key] = decision
-        guard decision.target == .phone, !nativeKeys.contains(key) else { return decision }
+        guard decision.target == .phone else {
+            // On the phone by the choice before (the person never browsed there): the Mac's page.
+            backToMirrorByRule(key)
+            return decision
+        }
         // Automatic's pick, not the person's: a page that can't load here goes back to the Mac's.
         let byRule: Bool? = preference() == .automatic ? true : nil
+        guard !nativeKeys.contains(key) else {
+            // Already here and no page has shown yet: a failure follows the choice of now (Always
+            // on iPhone keeps the page and says why), not the one it was placed under.
+            if entries[key]?.byRule == true, byRule == nil {
+                entries[key]?.byRule = nil
+                save()
+            }
+            return decision
+        }
         let start = url.flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
         entries[key] = Entry(url: start?.absoluteString, byRule: byRule, handOff: start == nil ? nil : true)
         nativeKeys.insert(key)
@@ -162,64 +247,70 @@ public final class NativeBrowserTabs {
         return decision
     }
 
-    /// A tab the person sent where it is on purpose: the rule leaves it there.
-    public func keepWhereItIs(tab: String, macID: String?) {
-        let key = Self.key(tab: tab, macID: macID)
-        guard !placedSet.contains(key) else { return }
-        markPlaced(key)
-        savePlaced()
+    /// A page the rule had on the phone goes back to the Mac's. Its web view goes too: when the
+    /// rule or the person brings the tab back, the page opens fresh at the Mac's address of then
+    /// (and its Mac's sign-in may come with it), never the old page or a stopped load.
+    private func backToMirrorByRule(_ key: String) {
+        guard nativeKeys.contains(key) else { return }
+        entries.removeValue(forKey: key)
+        nativeKeys.remove(key)
+        models.removeValue(forKey: key)?.pause()
+        save()
+        retainPorts()
     }
 
-    /// One Mac's browser tabs as it lists them now. The first list of a Mac this iPhone
-    /// never listed only notes its tabs (they were open before: they stay as they are);
-    /// a tab new after that is placed by the rule. Returns the tabs placed on the phone.
+    /// The person put the tab where it is now: Open New Pages leaves it there.
+    private func choose(_ target: BrowserPagePlacement.Target, key: String) {
+        chosen[key] = target
+        if let resource = resourceKeys[key] { chosen[resource] = target }
+        if !placedSet.contains(key) {
+            markPlaced(key)
+            savePlaced()
+        }
+        saveChosen()
+    }
+
+    private func saveChosen() {
+        if chosen.isEmpty {
+            defaults.removeObject(forKey: Self.chosenKey)
+        } else {
+            defaults.set(chosen.mapValues(\.rawValue), forKey: Self.chosenKey)
+        }
+    }
+
+    /// One Mac's browser tabs as it lists them now, each placed by the rule once per Open New
+    /// Pages choice, the ones open before this iPhone first listed the Mac too. Returns the tabs
+    /// placed on the phone.
     ///
     /// `resources`: each tab's `tab_` resource id, which outlives the Mac's restarts. The
     /// Mac gives every tab a new surface id (`s<N>`) each time it starts and restores its
-    /// tabs, so after an update every tab was listed as new and the rule placed it again
-    /// (I61: a restored tab on a dead `127.0.0.1:8791` dev server opened on the phone). A tab
-    /// whose resource id was listed before is that same tab: it stays as it was (mirrored).
+    /// tabs: a tab whose resource id the person chose a place for keeps that choice.
     @discardableResult
     public func listed(macID: String, browserTabs: [(id: String, url: URL?)], resources: [String: String] = [:]) -> [String] {
-        let now = ContinuousClock.now
-        let first = !seededMacs.contains(macID)
-        if first {
-            seededMacs.insert(macID)
-            seedingUntil[macID] = now.advanced(by: seedWindow)
-            defaults.set(seededMacs.sorted(), forKey: Self.seededKey)
-        }
-        let seeding = first || seedingUntil[macID].map { now < $0 } ?? false
+        preferenceChanged()
+        var known = macTabs[macID] ?? [:]
         var onPhone: [String] = []
-        var changed = false
+        var choicesChanged = false
         for tab in browserTabs {
             let key = Self.key(tab: tab.id, macID: macID)
-            let resource = resources[tab.id].flatMap { $0.isEmpty ? nil : Self.key(tab: Self.resourcePrefix + $0, macID: macID) }
-            if placedSet.contains(key) {
-                // Placed before its resource id was known (an older Mac, or before this was kept).
-                if let resource, !placedSet.contains(resource) {
-                    markPlaced(resource)
-                    changed = true
+            known[tab.id] = .some(tab.url)
+            if let resource = resources[tab.id].flatMap({ $0.isEmpty ? nil : Self.key(tab: Self.resourcePrefix + $0, macID: macID) }) {
+                resourceKeys[key] = resource
+                // The same tab under a new surface id (its Mac restarted): the person's choice comes with it.
+                if chosen[key] == nil, let carried = chosen[resource] {
+                    chosen[key] = carried
+                    choicesChanged = true
+                } else if let own = chosen[key], chosen[resource] == nil {
+                    // Chosen before its resource id was known (an older Mac, or before choices were kept).
+                    chosen[resource] = own
+                    choicesChanged = true
                 }
-                continue
             }
-            // The same tab under a new surface id: the Mac restarted and restored it.
-            if let resource, placedSet.contains(resource) {
-                markPlaced(key)
-                changed = true
-                continue
-            }
-            if let resource {
-                markPlaced(resource)
-                changed = true
-            }
-            if seeding {
-                markPlaced(key)
-                changed = true
-                continue
-            }
+            if placedSet.contains(key) { continue }
             if place(tab: tab.id, macID: macID, url: tab.url)?.target == .phone { onPhone.append(tab.id) }
         }
-        if changed { savePlaced() }
+        macTabs[macID] = known
+        if choicesChanged { saveChosen() }
         return onPhone
     }
 
@@ -237,7 +328,7 @@ public final class NativeBrowserTabs {
         defaults.set(placed, forKey: Self.placedKey)
     }
 
-    /// A tab's resource id in the placed list (never a tab id: those are `s<N>` or `pending-…`).
+    /// A tab's resource id among the chosen tabs (never a tab id: those are `s<N>` or `pending-…`).
     static let resourcePrefix = "resource:"
 
     static func key(tab: String, macID: String?) -> String {
@@ -304,7 +395,8 @@ public final class NativeBrowserTabs {
 
     /// Stops forwarding ports no tab on this iPhone shows any more.
     private func retainPorts() {
-        guard let forwarder else { return }
+        guard let forwarder, !placingAll else { return }
+        portCleanups += 1
         tabPorts = tabPorts.filter { nativeKeys.contains($0.key) }
         let shown = nativeKeys.compactMap { entries[$0]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.port) }
         forwarder.retain(ports: Set(shown).union(tabPorts.values.joined()))
@@ -333,6 +425,8 @@ public final class NativeBrowserTabs {
         entries[key] = Entry(url: start?.absoluteString, byRule: byRule, handOff: start == nil ? nil : true)
         nativeKeys.insert(key)
         save()
+        // The person's Open on iPhone: theirs from now on.
+        if trigger == .openOnIPhone { choose(.phone, key: key) }
         if let model = models[key] {
             // Back on the phone after mirroring: the page follows the Mac, keeping
             // the phone's own history behind it.
@@ -456,6 +550,8 @@ public final class NativeBrowserTabs {
     /// else nil (the Mac's page stays as it is).
     func close(tab: String, macID: String?) -> URL? {
         let key = Self.key(tab: tab, macID: macID)
+        // The person's Mirror from <Mac>: theirs from now on.
+        choose(.stream, key: key)
         guard let entry = entries.removeValue(forKey: key) else { return nil }
         nativeKeys.remove(key)
         save()
@@ -479,6 +575,17 @@ public final class NativeBrowserTabs {
     /// another viewer) go, with their web views.
     public func retain(tabs: Set<String>) {
         for key in Array(nativeKeys) where !tabs.contains(Self.tab(ofKey: key)) { forget(key) }
+        for (macID, listed) in macTabs where listed.keys.contains(where: { !tabs.contains($0) }) {
+            macTabs[macID] = listed.filter { tabs.contains($0.key) }
+        }
+        // A choice for a tab that closed goes; one by resource id stays for the tab's next surface id.
+        let gone = chosen.keys.filter { !Self.tab(ofKey: $0).hasPrefix(Self.resourcePrefix) && !tabs.contains(Self.tab(ofKey: $0)) }
+        guard !gone.isEmpty else { return }
+        for key in gone {
+            chosen[key] = nil
+            resourceKeys[key] = nil
+        }
+        saveChosen()
     }
 
     /// A new workspace's placeholder tab became the Mac's real tab.
@@ -499,11 +606,25 @@ public final class NativeBrowserTabs {
             placedSet.remove(key)
             placedSet.insert(next)
         }
+        for (macID, tabs) in macTabs {
+            if let url = tabs[old] {
+                macTabs[macID]?[old] = nil
+                macTabs[macID]?[new] = .some(url)
+            }
+        }
+        for key in chosen.keys.filter({ Self.tab(ofKey: $0) == old }) {
+            chosen[key.replacingOccurrences(of: old, with: new, options: [.anchored, .backwards])] = chosen.removeValue(forKey: key)
+        }
+        saveChosen()
         savePlaced()
         save()
     }
 
     private func forget(_ key: String) {
+        if chosen.removeValue(forKey: key) != nil {
+            resourceKeys[key] = nil
+            saveChosen()
+        }
         models.removeValue(forKey: key)?.pause()
         nativeKeys.remove(key)
         if entries.removeValue(forKey: key) != nil { save() }
@@ -586,11 +707,13 @@ public final class NativeBrowserTabs {
         save()
     }
 
+    /// The person browsed on the phone's page: the page is theirs, and Open New Pages leaves it here.
     private func noteBrowsed(_ key: String) {
         guard var entry = entries[key], !entry.browsed else { return }
         entry.browsed = true
         entries[key] = entry
         save()
+        choose(.phone, key: key)
     }
 
     private func save() {
