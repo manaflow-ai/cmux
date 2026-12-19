@@ -166,6 +166,27 @@ Rules:
 - `Toggle` and `Slider` are two-way: keep the value in a `signal`, pass the
   signal, and set it in `onChange`.
 
+### Pane sizing and layered layouts
+
+A pane can be narrow, tall, wide or resized while it is open. Let the root
+follow the available pane instead of choosing a fixed width or height. When a
+pane needs to fill its host, use frame({ maxWidth: "infinity", maxHeight:
+"infinity" }) on the root. Keep minimums below the smallest pane the person
+can reasonably open.
+
+ZStack centers unpositioned children and draws them in declaration order. The
+first child is behind the next child. A child with position is placed by its
+center and does not give the stack a natural width or height. Give the stack
+an explicit frame or leave one child unpositioned to establish the stack's
+size. Fraction coordinates use 0 through 1. Point coordinates are useful for
+fixed overlays. Position belongs on a ZStack child only.
+
+For a background effect, put an unframed Particles node first. It fills the
+stack and draws behind the other children. Give it a frame when it should be
+a positioned layer. The host removes invalid frame and position props and
+logs a warning with the node id, so the app can be corrected without a
+visibly corrupted native pane.
+
 ### Template: a focus timer
 
 A sidebar pane built only from the kit: a `Panel` with the time, a `Slider`

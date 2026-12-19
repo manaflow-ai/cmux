@@ -53,6 +53,7 @@
 pub mod entry;
 #[cfg(feature = "engine")]
 pub mod host_loop;
+pub mod layout;
 pub mod motion;
 pub mod motion_profile;
 pub mod particles;

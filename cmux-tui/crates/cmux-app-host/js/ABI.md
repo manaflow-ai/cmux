@@ -143,6 +143,23 @@ Symbol rendering: `Icon(...).symbolRendering(mode, colors?)` sets `symbolRenderi
 
 Limits: 4096 nodes per mount, depth 64 (render fails with `app.limit`). The daemon counts the nodes too: a batch that takes a mount past 4096 fails the mount with `app.limit` whatever the runtime let through.
 
+### Native layout validation
+
+The host validates frame and position props as cmux.layout/1 before either
+renderer sees them. A frame contains only width, height, minWidth, maxWidth,
+minHeight and maxHeight. Numeric dimensions are finite and nonnegative, and a
+minimum cannot exceed its matching maximum. The string infinity is the fill
+value. An invalid frame or position is removed and a warning names the node
+and property.
+
+Position is only meaningful on a direct child of ZStack. Group and ForEach
+wrappers are flattened for this check. Point coordinates may be outside the
+stack. Fraction coordinates stay in the range 0 through 1. A positioned child
+does not contribute to the ZStack natural size, so give the stack a frame or
+leave one child unpositioned to size it. ZStack children draw in order, with
+the first behind later children. An unframed Particles node is a full-stack
+backdrop and belongs first.
+
 ## Motion (runtime 1.4.0)
 The contract is `cmux.motion/1`. The app host normalizes `animation`, `loop`, `transition` and `contentTransition` on every scene batch before it leaves the VM (`cmux-app-host/src/motion.rs`, exported as `cmux_extension_sdk::motion`): a valid value goes out in its canonical form (a spring gets `dampingFraction` 1 when it names none, a timed curve gets `curve` `easeOut`, a loop gets the effect's `period` and `amount` 1, numbers clamped to the ranges below, loop `amount` to [-10, 10]) and an invalid one (an unknown token, curve or effect, an extra key, a non-finite number) goes out as `null` with a log line naming the node and the prop, so both renderers read every value the same way.
 

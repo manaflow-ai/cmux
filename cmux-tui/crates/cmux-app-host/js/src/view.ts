@@ -7,6 +7,16 @@ import type { Read } from "./reactive.ts"
 
 export type Bindable<T> = T | (() => T)
 export type Handler = (...args: never[]) => unknown
+export type FrameDimension = number | "infinity"
+export type Frame = {
+  width?: FrameDimension
+  height?: FrameDimension
+  minWidth?: number
+  maxWidth?: FrameDimension
+  minHeight?: number
+  maxHeight?: FrameDimension
+}
+export type Position = { x?: number; y?: number; unit?: "points" | "fraction" }
 
 export interface ListSpec<T> {
   items: () => readonly T[] | null | undefined
@@ -95,7 +105,8 @@ export class ViewNode {
   padding(v: Bindable<number | Record<string, number>> = 8) { return this.set("padding", v) }
   paddingHorizontal(v: Bindable<number>) { return this.set("paddingHorizontal", v) }
   paddingVertical(v: Bindable<number>) { return this.set("paddingVertical", v) }
-  frame(v: Bindable<Record<string, number | string>>) { return this.set("frame", v) }
+  /** Safe native sizing. Dimensions are finite and nonnegative; min values must not exceed max values. */
+  frame(v: Bindable<Frame>) { return this.set("frame", v) }
   layoutPriority(v: Bindable<number>) { return this.set("layoutPriority", v) }
   fixedSize(axis: "both" | "horizontal" | "vertical" = "both") { return this.set("fixedSize", axis) }
   // Surface
@@ -151,7 +162,7 @@ export class ViewNode {
   /** In a ZStack: places the node's center at `{x, y}`, in points or, with `unit: "fraction"`, as 0...1
    * of the stack (SwiftUI's `.position`); an axis left out stays centered. A placed child does not size
    * the stack: an hour grid sizes it and the events and now line sit on it. */
-  position(v: Bindable<{ x?: number; y?: number; unit?: "points" | "fraction" }>) { return this.set("position", v) }
+  position(v: Bindable<Position>) { return this.set("position", v) }
   cursor(v: "pointer" | "default") { return this.set("cursor", v) }
   help(v: Bindable<string>) { return this.set("help", v) }
   // Motion: the host animates these (the app never runs a timer for them). Reduce Motion and
