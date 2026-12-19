@@ -445,7 +445,7 @@ pub(super) fn record_bytes(rec: &EventRecord) -> usize {
     let mut counter = ByteCounter(0);
     let len = if serde_json::to_writer(&mut counter, &envelope).is_ok() { counter.0 } else { 0 };
     // `null` stands where the `msg` goes.
-    len - 4 + json_bytes(&rec.msg) + 120
+    len.saturating_sub(4).saturating_add(json_bytes(&rec.msg)).saturating_add(120)
 }
 
 /// The bytes of `value` as `serde_json` writes it compactly, counted without writing it.
@@ -460,11 +460,14 @@ pub(super) fn json_bytes(value: &Value) -> usize {
         }
         Value::String(s) => string_bytes(s),
         Value::Array(items) => {
-            2 + items.len().saturating_sub(1) + items.iter().map(json_bytes).sum::<usize>()
+            let inner = items.iter().fold(0usize, |sum, item| sum.saturating_add(json_bytes(item)));
+            items.len().saturating_sub(1).saturating_add(2).saturating_add(inner)
         }
         Value::Object(map) => {
-            2 + map.len().saturating_sub(1)
-                + map.iter().map(|(k, v)| string_bytes(k) + 1 + json_bytes(v)).sum::<usize>()
+            let inner = map.iter().fold(0usize, |sum, (k, v)| {
+                sum.saturating_add(string_bytes(k)).saturating_add(1).saturating_add(json_bytes(v))
+            });
+            map.len().saturating_sub(1).saturating_add(2).saturating_add(inner)
         }
     }
 }
@@ -472,16 +475,14 @@ pub(super) fn json_bytes(value: &Value) -> usize {
 /// A JSON string's bytes as `serde_json` escapes it: `"` and `\` and the short control escapes
 /// (`\b \f \n \r \t`) take two bytes, every other control byte six (`\u00XX`), the rest one.
 fn string_bytes(s: &str) -> usize {
-    let extra: usize = s
-        .as_bytes()
-        .iter()
-        .map(|&b| match b {
+    let extra = s.as_bytes().iter().fold(0usize, |sum, &b| {
+        sum.saturating_add(match b {
             b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 1,
             0..=0x1f => 5,
             _ => 0,
         })
-        .sum();
-    s.len() + 2 + extra
+    });
+    s.len().saturating_add(2).saturating_add(extra)
 }
 
 /// The most JSON one page holds when the caller names no `maxBytes`, and the most it may

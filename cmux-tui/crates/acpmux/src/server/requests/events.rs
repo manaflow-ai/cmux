@@ -191,8 +191,8 @@ pub(in crate::server) fn handle(
         if turn_opener && let Some(object) = reply.as_object_mut() {
             object.insert("turnOpener".to_owned(), json!(opener));
         }
-        if lean {
-            reply["lean"] = json!(true);
+        if lean && let Some(object) = reply.as_object_mut() {
+            object.insert("lean".to_owned(), json!(true));
         }
         if let Some((key, stamp)) = keep {
             hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
@@ -253,8 +253,8 @@ pub(in crate::server) fn handle(
         reply["seenSeq"] = json!(seen);
     }
     // Says the records are lean: a daemon before `lean` sends them whole and says nothing.
-    if lean {
-        reply["lean"] = json!(true);
+    if lean && let Some(object) = reply.as_object_mut() {
+        object.insert("lean".to_owned(), json!(true));
     }
     if turn_opener && let Some(object) = reply.as_object_mut() {
         object.insert("turnOpener".to_owned(), json!(opener));
