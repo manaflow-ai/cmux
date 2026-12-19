@@ -76,6 +76,11 @@ extension SidebarListViewComponents {
         let background = model.groupHeaderDetails.background, showsColors = model.showsColors
         return lines.map { line in
             var line = line
+            if groups[line.group]?.isSelectableRow == true {
+                line.background = .tree
+                line.color = .none
+                return line
+            }
             line.background = background
             if !showsColors { line.color = .none }
             return line

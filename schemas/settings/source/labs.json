@@ -447,6 +447,119 @@
             "gmail",
             "mcp"
           ]
+        },
+        {
+          "key": "labs.teamsCollab",
+          "note": "Isolated Teams & Multiplayer Collaboration module (CmuxNextCollab, /v1/collab): opt-in Slack-style team switcher, channels, presence, and explicitly shared remote workspaces alongside private local workspaces. Off by default; zero network traffic while off. The person turns it on: agents may not.",
+          "title": {
+            "key": "settings.labs.teamsCollab",
+            "text": "Teams Collaboration"
+          },
+          "help": {
+            "key": "settings.labs.teamsCollab.help",
+            "text": "Enable team channels, presence, and explicitly shared remote workspaces. Local workspaces stay private on this Mac."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "labs",
+            "teams",
+            "collab",
+            "collaboration",
+            "channels",
+            "presence",
+            "multiplayer",
+            "shared",
+            "workspace"
+          ]
+        },
+        {
+          "key": "labs.teamsCollabStyle",
+          "note": "Integrated sidebar variant for Teams & Channels (CmuxNextCollab). Off by default with zero network traffic; customizable from Cmd-Shift-P > Teams & Channels… or Settings > Advanced > Labs. The person turns it on: agents may not.",
+          "title": {
+            "key": "settings.labs.teamsCollabStyle",
+            "text": "Teams & Channels"
+          },
+          "help": {
+            "key": "settings.labs.teamsCollabStyle.help",
+            "text": "Show team channels, threads, and explicitly shared remote workspaces in the primary sidebar. Off by default with zero network traffic."
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "off",
+              "title": {
+                "key": "settings.choice.teamsCollabOff",
+                "text": "Off"
+              },
+              "note": "Disabled by default: zero network traffic and zero sidebar or Dock changes."
+            },
+            {
+              "value": "integrated",
+              "title": {
+                "key": "settings.choice.teamsCollabIntegrated",
+                "text": "Integrated Sidebar"
+              },
+              "note": "Blended primary sidebar with expandable project channels, threads, linked remote workspaces, quiet presence, and unread badges."
+            },
+            {
+              "value": "compact",
+              "title": {
+                "key": "settings.choice.teamsCollabCompact",
+                "text": "Compact Sidebar"
+              },
+              "note": "Tighter blended sidebar header and channel tree without header online summary or channel-header presence dots."
+            },
+            {
+              "value": "quiet",
+              "title": {
+                "key": "settings.choice.teamsCollabQuiet",
+                "text": "Quiet Channels"
+              },
+              "note": "Blended primary sidebar channels and threads without presence indicators, unread badges, or Dock count."
+            }
+          ],
+          "default": "off",
+          "keywords": [
+            "labs",
+            "teams",
+            "channels",
+            "collab",
+            "collaboration",
+            "sidebar",
+            "multiplayer",
+            "shared",
+            "workspace",
+            "presence",
+            "variant",
+            "integrated",
+            "compact",
+            "quiet",
+            "off"
+          ]
+        },
+        {
+          "key": "labs.teamsCollabURL",
+          "note": "Optional /v1/collab backend base URL override for local or staging testing. Empty uses the configured cmux Cloud API origin. The person sets it: agents may not.",
+          "title": {
+            "key": "settings.labs.teamsCollabURL",
+            "text": "Teams Collaboration Address"
+          },
+          "help": {
+            "key": "settings.labs.teamsCollabURL.help",
+            "text": "Optional server address for Teams collaboration. Empty uses the configured Cloud API."
+          },
+          "kind": "text",
+          "default": "",
+          "keywords": [
+            "labs",
+            "teams",
+            "collab",
+            "address",
+            "url",
+            "server",
+            "endpoint"
+          ]
         }
       ]
     }

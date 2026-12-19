@@ -428,6 +428,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCloudCredentials",
                 "CmuxNextCloudUI",
                 "CmuxNextCodeRouter",
+                "CmuxNextCollab",
                 "CmuxNextCompat",
                 "CmuxNextComputerUse",
                 "CmuxNextComputerUsePreview",
@@ -2044,6 +2045,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextRemoteView",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
+                "CmuxNextActions",
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextIcons",
@@ -3371,6 +3373,56 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .testTarget(
             name: "CmuxNextActionsTests",
             dependencies: ["CmuxNextActions"],
+            swiftSettings: uiSwiftSettings
+        ),
+        // Isolated Teams & Multiplayer Collaboration module (off by default, labs.teamsCollab).
+        // Removable by deleting this target, its tests, and the thin hooks listed in plans/cmux-next/teams-collab.md.
+        .target(
+            name: "CmuxNextCollab",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextCloud",
+                "CmuxNextCompat",
+                "CmuxNextControl",
+                "CmuxNextDesign",
+                "CmuxNextIcons",
+                "CmuxNextPages",
+                "CmuxNextPalette",
+                "CmuxNextSettings",
+                "CmuxNextSidebar",
+                "CmuxNextWakeups",
+                .product(name: "CmuxEgress", package: "CmuxEgress"),
+            ],
+            resources: [
+                .process("Resources"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        .testTarget(
+            name: "CmuxNextCollabTests",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextCloud",
+                "CmuxNextCollab",
+                "CmuxNextCompat",
+                "CmuxNextDesign",
+                "CmuxNextPalette",
+                "CmuxNextSettings",
+                "CmuxNextSidebar",
+                "CmuxNextWakeups",
+            ],
+            resources: [
+                .copy("Fixtures"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        // Dedicated live router-capture check: requires actual router-captured.json from Astra with
+        // verified non-synthetic provenance (CMUX_COLLAB_ROUTER_CAPTURED_PATH), with zero fallback.
+        .testTarget(
+            name: "CmuxNextCollabLiveRouterTests",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCollab",
+            ],
             swiftSettings: uiSwiftSettings
         ),
         .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin"),

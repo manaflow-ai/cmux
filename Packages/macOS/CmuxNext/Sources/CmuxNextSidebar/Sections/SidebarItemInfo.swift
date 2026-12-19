@@ -69,6 +69,10 @@ public nonisolated struct SidebarItemInfo: Hashable, Sendable {
     /// What VoiceOver reads for the row; nil reads `title`. For a row whose title only makes sense
     /// under the item before it (a remote machine's room row names its machine here).
     public var accessibilityTitle: String?
+    /// Quiet presence dots shown on a listed sidebar item row (empty by default).
+    public var presence: [SidebarPresence] = []
+    /// When true and no favicon is present, draws `icon` or `symbol` in the leading icon column.
+    public var showsSymbol = false
 
     public init(title: String, symbol: String, icon: IconName? = nil, color: GroupColor? = nil, badge: Int? = nil, isActive: Bool = false,
                 isMissing: Bool = false, isHidden: Bool = false, caption: String? = nil, shortcut: String? = nil, tooltip: String? = nil, brand: String? = nil,

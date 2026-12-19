@@ -23,7 +23,7 @@ extension SidebarListViewComponents {
         let hit = clickHit(at: point)
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         // A double-click on a group's name renames it in place; its first click's fold never ran, so no row moves.
-        if !model.isOnboardingLocked, case let .group(group)? = hit?.key, event.clickCount == 2, flags.isEmpty, isOnGroupName(group, at: point),
+        if !model.isOnboardingLocked, case let .group(group)? = hit?.key, groups[group]?.isSelectableRow != true, event.clickCount == 2, flags.isEmpty, isOnGroupName(group, at: point),
            groupNameClick.take(group) {
             press = nil
             SidebarGroupKeys(list: self).setFocus(group, ring: false)
@@ -150,6 +150,18 @@ extension SidebarListViewComponents {
             // (u2455: every click laid the whole list out and configured every row).
             return syncRowStates()
         case let .group(group):
+            if groups[group]?.isSelectableRow == true {
+                if isOnGroupChevron(group, at: press.point) {
+                    model.noteUserIntent()
+                    model.send(.toggleCollapse(.group(group)))
+                } else {
+                    let (oldItem, oldSelection) = (model.selectedItem, model.selection)
+                    model.selectedItem = .group(group)
+                    model.send(.openGroup(group))
+                    if !patchSelection(from: oldItem, oldSelection: oldSelection) { reload(animated: false) }
+                }
+                return
+            }
             // 2026-10-20: a plain click anywhere on the header only collapses or expands it; the more button and
             // a right-click open the editor and the menu. Every group, an empty pinned one too: its click sent
             // the open-group intent, which restores nothing, so the arrow never turned (user, 2026-12-08).
@@ -190,6 +202,11 @@ extension SidebarListViewComponents {
     func isOnGroupName(_ group: GroupID, at point: NSPoint) -> Bool {
         guard let header = rowViews[.group(group)] as? GroupHeaderRowView else { return false }
         return header.convert(header.nameHitFrame, to: self).contains(point)
+    }
+    /// Whether `point` (list coordinates) hits a selectable group row's disclosure chevron.
+    func isOnGroupChevron(_ group: GroupID, at point: NSPoint) -> Bool {
+        guard let header = rowViews[.group(group)] as? GroupHeaderRowView else { return false }
+        return header.convert(header.chevronHitFrame, to: self).contains(point)
     }
     // MARK: - Middle click (MIDDLE-CLICK-CLOSES-WORKSPACE; SidebarMiddleClick)
     override func otherMouseDown(with event: NSEvent) {

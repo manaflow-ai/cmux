@@ -35,6 +35,13 @@ public nonisolated struct SidebarGroup: Identifiable, Hashable, Sendable {
     public var machine: SidebarMachine?
     /// How a remote group's header draws its machine (the gallery sets the others).
     public var hostLook: SidebarHostGroupLook = .trailingMarkAndDot
+    /// Quiet selectable tree-row mode (e.g., an expandable project channel): clicking the chevron toggles collapse,
+    /// while clicking the row body selects and opens the group (`SidebarIntent.openGroup`). Off by default.
+    public var isSelectableRow = false
+    /// Optional quiet presence dots shown on a selectable tree-row header.
+    public var presence: [SidebarPresence] = []
+    /// Optional explicit unread badge count shown on the header even while expanded.
+    public var explicitUnreadCount: Int?
 
     /// Every member in document order: the workspaces, with each item after
     /// the workspace it follows (first when it follows none; last when that

@@ -27,6 +27,10 @@ extension GroupHeaderRowView {
         var unreadOverlay: StatusIndicatorUnreadOverlay
         /// The unread total its badge shows; 0 shows none.
         var unread: Int
+        /// Quiet selectable tree-row mode (channel rows).
+        var isSelectableRow: Bool
+        /// Quiet presence dots shown on selectable tree rows.
+        var presence: [SidebarPresence]
 
         /// What a header configured for `group` and `row` shows; `rollUp` as ``configure(_:row:details:status:busyAndUnread:animated:)``.
         init(_ group: SidebarGroup, row: SidebarRow, details: GroupHeaderDetails, rollUp: StatusIndicatorState?,
@@ -48,7 +52,14 @@ extension GroupHeaderRowView {
             (status, unreadOverlay) = SidebarBusyUnreadMark.resolveGroupHeader(
                 group, folded: folded, details: details, rollUp: rollUp, busyAndUnread: busyAndUnread,
                 mark: busyUnreadMark ?? SidebarBusyUnreadMark.tunable.value)
-            unread = details.unreadCount && folded ? group.unreadTotal : 0
+            isSelectableRow = group.isSelectableRow
+            presence = group.presence
+            unread = group.explicitUnreadCount ?? (details.unreadCount && folded ? group.unreadTotal : 0)
         }
+    }
+
+    /// Hit box for the trailing disclosure chevron on selectable tree rows (e.g. project channels).
+    var chevronHitFrame: NSRect {
+        channelLook.chevronHitFrame(chevronFrame: debugDisclosure?.frame ?? .zero, rowBounds: bounds)
     }
 }

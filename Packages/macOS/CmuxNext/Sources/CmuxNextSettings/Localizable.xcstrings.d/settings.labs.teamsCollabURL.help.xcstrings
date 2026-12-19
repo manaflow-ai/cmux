@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.labs.teamsCollabURL.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عنوان خادم اختياري لتعاون الفرق. تركه فارغاً يستخدم واجهة Cloud API المكوّنة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcionalna adresa servera za timsku saradnju. Prazno koristi konfigurirani Cloud API."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valgfri serveradresse til teamsamarbejde. Tom bruger den konfigurerede Cloud API."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optionale Serveradresse für Team-Zusammenarbeit. Leer nutzt die konfigurierte Cloud-API."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optional server address for Teams collaboration. Empty uses the configured Cloud API."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dirección de servidor opcional para colaboración en equipo. Vacío usa la API de Cloud configurada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adresse serveur facultative pour la collaboration d’équipe. Vide utilise l’API Cloud configurée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indirizzo server facoltativo per la collaborazione in team. Vuoto usa l’API Cloud configurata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チームコラボレーション用の任意のサーバーアドレス。空の場合は設定済みの Cloud API を使用します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "អាសយដ្ឋានម៉ាស៊ីនមេជាជម្រើសសម្រាប់សហការក្រុម។ ទុកទទេដើម្បីប្រើ Cloud API ដែលបានកំណត់។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "팀 협업을 위한 선택적 서버 주소입니다. 비워 두면 구성된 Cloud API를 사용합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valgfri serveradresse for teamsamarbeid. Tom bruker den konfigurerte Cloud-API-en."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcjonalny adres serwera dla współpracy zespołowej. Puste pole używa skonfigurowanego Cloud API."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endereço de servidor opcional para colaboração em equipe. Vazio usa a API de Cloud configurada."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Необязательный адрес сервера командной работы. Пустое значение использует настроенный Cloud API."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ที่อยู่เซิร์ฟเวอร์เสริมสำหรับการทำงานร่วมกันของทีม หากว่างไว้จะใช้ Cloud API ที่ตั้งค่าไว้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Takım işbirliği için isteğe bağlı sunucu adresi. Boş bırakılırsa yapılandırılan Cloud API kullanılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Необов’язкова адреса сервера командної співпраці. Порожнє поле використовує налаштований Cloud API."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Địa chỉ máy chủ tùy chọn cho cộng tác nhóm. Để trống sẽ dùng Cloud API đã cấu hình."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "团队协作的可选服务器地址。留空则使用已配置的 Cloud API。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "團隊協作的選用伺服器位址。留空則使用已設定的 Cloud API。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
