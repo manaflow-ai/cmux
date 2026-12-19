@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "build": "5049235138301",
+  "notes": "notes/5049235138301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86975,
+      "title": "perf(ci): speed up 9 slow static check and lint scripts",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86886,
+      "title": "Fold Gemini sent messages and subagent replies inside Worked for without turn-end shift",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86886/hv-254d153d5e35-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86965,
+      "title": "build(cmux-tui-util): gate rusqlite and user-settings behind default features",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86963,
+      "title": "perf(webviews): add sound raw-source pre-filters to fixed-waits, browser-lanes, frame-reads, and pane-selectors checks",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86964,
+      "title": "perf(ci): speed up arch_counts, ffi_caller_ratchet, and 7 cmux-next check scripts (wave 5)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86894,
+      "title": "fix(next): polish floating glass live tinting, theme adoption, and inks",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86894/hv-869ce877368e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86960,
+      "title": "perf(ci): speed up check-concurrency, check-crash-safety, crash_ratchet, and check-test-redefinitions (wave 4: -139s)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86908,
+      "title": "fix(chief): skip status polling while the listener keeper waits for a daemon",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86873,
+      "title": "perf(webviews): parallelize pages CSS pass and pack-pages deflation, memoize Tailwind",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86873/hv-9dbc160d1d89-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86877,
+      "title": "perf(sidebar): cut redundant layout, allocation, and cache churn on row patches, switches, and block ticks",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86942,
+      "title": "build(cmux-pty): gate portable-pty behind default pty feature",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86859,
+      "title": "fix(webviews): render <br> line breaks and scale numeric inline code pills in Markdown tables",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86859/hv-da0e5259cf98-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86955,
+      "title": "perf(webviews): run check:closed-kit typecheck via native oxlint --type-check",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86854,
+      "title": "perf(webviews): parallelize esbuild React Compiler plugin and fast-skip pure .ts files",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86854/hv-84045826a518-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86943,
+      "title": "iOS terminal: one tap on the attach menu's Photo Library opens the picker on iOS 27",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86846,
+      "title": "perf(cmux-next): bridge cached restart-to-update view straight to interactive",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86846/hv-2e8ebe220919-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86933,
+      "title": "perf(webviews): pre-filter and share AST/CSS parses in ui-review and design-tokens checks",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86933/hv-724ab929ef8c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86907,
+      "title": "build(cmux-computer-use): gate zbus, wayland, objc2, block2, and cmux-process behind desktop feature",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86887,
+      "title": "perf(webviews): fast-skip and parallelize check-stable-ref-reads and check-compiler-bails",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86885,
+      "title": "build(acpmux): split pure cmux-wallpaper-signature crate to remove naga from acpmux",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86934,
+      "title": "perf(ci): speed up 8 slow check scripts (wave 3: 6.57x combined, -56s)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
