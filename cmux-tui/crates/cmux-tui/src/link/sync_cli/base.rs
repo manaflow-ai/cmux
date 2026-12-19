@@ -211,6 +211,7 @@ pub(super) fn save_streaming(
         .mode(0o700)
         .create(&rev_dir)
         .with_context(|| format!("cannot make {}", rev_dir.display()))?;
+    sweep_orphan_parts(&rev_dir);
     let part = rev_dir.join(format!(".{}.part", std::process::id()));
     let _ = std::fs::remove_file(&part);
     let mut file = std::fs::OpenOptions::new()
@@ -240,6 +241,30 @@ pub(super) fn save_streaming(
     match store.error {
         Some(error) => Err(error),
         None => Ok(()),
+    }
+}
+
+/// Removes the `.<pid>.part` files in `rev_dir` whose writer is gone. A helper stopped by detach
+/// mid-[`save_streaming`] leaves one (hundreds of MB for a folder of millions of files), and no
+/// later helper has its pid. A pid that is alive, ours or another's, keeps its file.
+fn sweep_orphan_parts(rev_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(rev_dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix('.')?.strip_suffix(".part"))
+            .and_then(|pid| pid.parse::<libc::pid_t>().ok())
+            .filter(|pid| *pid > 0)
+        else {
+            continue;
+        };
+        // SAFETY: signal 0 only asks whether `pid` exists; nothing is sent.
+        let gone = unsafe { libc::kill(pid, 0) } != 0
+            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        if gone {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 

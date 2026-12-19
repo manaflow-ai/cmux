@@ -603,6 +603,52 @@ fn a_tracked_secret_below_a_folder_of_repos_is_listed_with_its_stat_and_never_se
     assert_eq!(decoded.kept(key), manifest.kept(key));
 }
 
+/// A nested repository mid-merge lists its conflicted kept file once per stage: it stays one
+/// kept entry, and every other kept file stays listed too (before, the duplicate dropped them all).
+#[test]
+fn a_kept_file_mid_merge_in_a_nested_repo_keeps_every_kept_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(folder.path()).unwrap();
+    let repo = root.join("svc");
+    std::fs::create_dir_all(repo.join("certs")).unwrap();
+    std::fs::create_dir_all(repo.join("web/node_modules/x")).unwrap();
+    std::fs::write(repo.join("web/package.json"), "{}\n").unwrap();
+    std::fs::write(repo.join("web/node_modules/x/index.js"), "x\n").unwrap();
+    std::fs::write(repo.join("certs/server.key"), "BASE\n").unwrap();
+    git_in(&repo, &["init", "-q", "-b", "main"]);
+    git_in(&repo, &["add", "-f", "."]);
+    git_in(&repo, &["commit", "-qm", "base"]);
+    git_in(&repo, &["checkout", "-qb", "other"]);
+    std::fs::write(repo.join("certs/server.key"), "OTHER\n").unwrap();
+    git_in(&repo, &["commit", "-qam", "other"]);
+    git_in(&repo, &["checkout", "-q", "main"]);
+    std::fs::write(repo.join("certs/server.key"), "MAIN\n").unwrap();
+    git_in(&repo, &["commit", "-qam", "main"]);
+    let merged = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "-q", "other"])
+        .output()
+        .unwrap();
+    assert!(!merged.status.success(), "the merge conflicts");
+    let stages = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["ls-files", "--cached", "--", "certs/server.key"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&stages.stdout).lines().count() > 1, "listed once per stage");
+
+    let listed = list(&root).unwrap();
+    let manifest = &listed.manifest;
+    let key = manifest.resolve("svc/certs/server.key").expect("the conflicted key is listed");
+    assert_eq!(manifest.kept(key), Some("secret: key files are shared only on purpose"));
+    let heavy = manifest.resolve("svc/web/node_modules/x/index.js").expect("still listed");
+    assert_eq!(manifest.kept(heavy), Some("a heavy folder rebuilt on the machine"));
+    assert_eq!(manifest.kept_count(), 2);
+    assert_eq!(Source::whole(&listed, key), Part::status(wire::REFUSED));
+}
+
 /// A repository folder itself lists every tracked file with its bytes (tracked secrets were
 /// committed on purpose): nothing is kept.
 #[test]
