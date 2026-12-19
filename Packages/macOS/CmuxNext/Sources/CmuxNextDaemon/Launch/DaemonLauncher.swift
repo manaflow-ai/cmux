@@ -457,8 +457,7 @@ public struct DaemonLauncher: Sendable {
         if reapGrace { args += ["--terminal-reap-grace-seconds", String(configuration.terminalReapGraceSeconds)] }
         if configuration.installKey != nil { args.append("--install-key-stdin") }
         if let pid = configuration.exitWithProcess { args += ["--exit-with-pid", String(pid)] }
-        if progress { args.append("--restore-progress") }
-        args += pageListenerArguments(configuration)
+        if progress { args.append("--restore-progress") }; args += pageListenerArguments(configuration)
         if let takeOverFrom { args += ["--take-over-from", takeOverFrom] }; return args
     }
 
