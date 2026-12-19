@@ -173,7 +173,13 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
         invalidateIntrinsicContentSize()
         needsLayout = true
         updateSelection()
-        applyColors()
+        // Visible rows already ran `applyColors()` inside `rowViews[index].configure(...)`;
+        // only recolor visible group headers here.
+        if !groups.isEmpty {
+            performWithTheme {
+                for label in groupLabels where !label.isHidden { label.textColor = Palette.textTertiary }
+            }
+        }
     }
 
     override func layout() {

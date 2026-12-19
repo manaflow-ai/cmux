@@ -282,7 +282,7 @@ extension HoverCardPanel {
 
     /// Ends the morph in flight (or only `generation`'s): the card is laid out at rest at once,
     /// where the morph was going. What waited for it (a refit, a glide's leaving content) runs now.
-    func finishMorph(_ generation: Int? = nil) {
+    func finishMorph(_ generation: Int? = nil, applyFrame: Bool = true) {
         guard let morph = activeMorph, generation == nil || generation == morph.generation else { return }
         activeMorph = nil
         if !morph.isStepping { MotionClock.forWindow(self).stop(morph) }
@@ -294,8 +294,10 @@ extension HoverCardPanel {
         CATransaction.setDisableActions(true)
         host?.cardRect = nil
         host?.travelMargin = Self.travel
-        setFrame(restCardFrame.insetBy(dx: -margin, dy: -margin), display: true)
-        host?.layoutSubtreeIfNeeded()
+        if applyFrame {
+            setFrame(restCardFrame.insetBy(dx: -margin, dy: -margin), display: !isVisible)
+            host?.layoutSubtreeIfNeeded()
+        }
         CATransaction.commit()
         // A settled morph (not one a newer show or a hide ended): what changed while it ran takes its place now.
         guard generation != nil else { return }
@@ -307,12 +309,18 @@ extension HoverCardPanel {
         bodyRests()
     }
 
-    /// The card rests at its size: once this frame committed, a body that reports its own size measures what its next
-    /// change asks for (not while a morph runs: the morph's frames keep the main thread for themselves).
+    /// True while this card is actively sweeping across adjacent targets within `HoverCardTiming.sweepInterval`.
+    var isInSweep: Bool {
+        isShowingCard && lastPresentAt.map { now() - $0 < HoverCardTiming.sweepInterval.hoverCardSeconds } == true
+    }
+
+    /// The card rests at its size: once the pointer rests past `HoverCardTiming.sweepInterval`, a body that reports
+    /// its own size measures what its next change asks for (never during a sweep across rows or a morph).
     func bodyRests() {
         guard body is HoverCardSizeReporting else { return }
-        AfterFrameCommit().run { [weak self] in
-            guard let self, self.activeMorph == nil, self.isShowingCard, let body = self.body as? HoverCardSizeReporting else { return }
+        restPrepareTimer.schedule(after: HoverCardTiming.sweepInterval) { @MainActor [weak self] in
+            guard let self, self.activeMorph == nil, self.isShowingCard,
+                  let body = self.body as? HoverCardSizeReporting else { return }
             body.prepareSizes()
         }
     }
