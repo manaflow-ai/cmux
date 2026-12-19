@@ -583,10 +583,10 @@ public final class TerminalSurfaceView: NSView {
 
     /// The model's grid: the owner's announced grid, else `shown` (the grid the committed bounds fit).
     private func publish(size: ghostty_surface_size_s, grid shown: TerminalGridSize?) {
-        guard let model = session?.model else { return }
-        if let grid = geometry.gridToRender ?? shown, model.grid != grid { model.grid = grid }
+        guard let session else { return }
+        if let grid = geometry.gridToRender ?? shown, session.model.grid != grid { session.model.grid = grid }
         let cell = CGSize(width: Int(size.cell_width_px), height: Int(size.cell_height_px))
-        session?.updateCellPixelSize(cell)
+        session.model.updateCellPixelSize(cell, for: session)
     }
 
     /// A rough app-side memory cost of this surface for the resource hover

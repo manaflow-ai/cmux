@@ -103,17 +103,17 @@ public extension TerminalSessionDelegate {
     func terminalSessionDidRequestClose(_ session: TerminalSession) {}
 }
 
-extension TerminalSession {
+extension TerminalSurfaceModel {
     /// The delegate can be installed after first layout. Forward the same
     /// configured measurement then, but never export a tab's private zoom.
-    func publishCellPixelSize() {
-        guard let delegate, let cell = configuredCellPixelSize else { return }
-        delegate.terminalSession(self, didUpdateCellPixelSize: cell)
+    func publishCellPixelSize(for session: TerminalSession) {
+        guard let delegate = session.delegate, let cell = session.configuredCellPixelSize else { return }
+        delegate.terminalSession(session, didUpdateCellPixelSize: cell)
     }
 
-    func updateCellPixelSize(_ cell: CGSize) {
-        guard model.cellPixelSize != cell else { return }
-        model.cellPixelSize = cell
-        publishCellPixelSize()
+    func updateCellPixelSize(_ cell: CGSize, for session: TerminalSession) {
+        guard cellPixelSize != cell else { return }
+        cellPixelSize = cell
+        publishCellPixelSize(for: session)
     }
 }
