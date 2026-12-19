@@ -443,7 +443,10 @@ impl Brain {
         // A different harness can pick up this correction. A stopped
         // answer says nothing about which actions have already run.
         let handoff = (!self.state.carry_answers.is_empty()).then(|| {
-            "The previous answer was interrupted. Use the recorded tool results to continue. Check uncertain outcomes before repeating any action. The latest correction takes precedence where instructions conflict.".to_owned()
+            format!(
+                "The previous answer was interrupted. {}",
+                super::recover::CONTINUE
+            )
         });
         let mut answers = self.state.carry_answers.clone();
         add_answers(&mut answers, self.answers_of(&items));
@@ -2074,6 +2077,14 @@ impl Brain {
         }
         self.reply_not_needed(&not_needed);
         self.state.turn = None;
+        self.turn_asks.retain(|(session, _), _| {
+            self.state.moved_reports.contains_key(session)
+                || self.state.orphans.iter().any(|o| o.session == *session)
+                || self
+                    .kept
+                    .as_ref()
+                    .is_some_and(|k| k.kept.session == *session)
+        });
         self.stop_wanted = false;
         self.save_with(extra);
         if needs_adoption {

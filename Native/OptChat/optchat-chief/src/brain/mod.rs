@@ -129,6 +129,13 @@ pub enum Input {
         session_id: String,
         after: u64,
     },
+    /// The original live worker caught up on a replacement connection.
+    RecoveredAsks {
+        key: String,
+        session: String,
+        connection: u64,
+        asks: Vec<(String, u64, serde_json::Value)>,
+    },
     /// A native turn is between tool calls: the brain logs what is queued
     /// and answers with the texts to deliver (section 7).
     Boundary {
@@ -1316,6 +1323,10 @@ pub struct Brain {
     /// Read through a live command once per connection. These cursors are
     /// never used to commit output or authorize an interrupt.
     adopted_tools: HashMap<String, Box<crate::fold::TurnFold>>,
+    /// Answer at most once per permission receipt on a connection,
+    /// including when the live notification and the journal race.
+    turn_asks: HashMap<(String, String), u64>,
+    connection_generation: u64,
     /// A confirmed idle session with a missing receipt gets an immediate
     /// adoption and a timed retry before it can wait for the next link.
     idle_misses: HashMap<String, u8>,
@@ -1539,6 +1550,8 @@ impl Brain {
             resume_at: None,
             adopted_turn: None,
             adopted_tools: HashMap::new(),
+            turn_asks: HashMap::new(),
+            connection_generation: 0,
             idle_misses: HashMap::new(),
             orphan_wait: None,
             orphan_retry: None,
@@ -2026,6 +2039,20 @@ impl Brain {
                 session_id,
                 after,
             } => self.progress(&key, session_id, after),
+            Input::RecoveredAsks {
+                key,
+                session,
+                connection,
+                asks,
+            } => {
+                if self.agents_up
+                    && self.connection_generation == connection
+                    && self.state.turn.as_ref().is_some_and(|t| t.key == key)
+                    && self.is_turn_session(&session)
+                {
+                    self.refuse_missed_asks(&session, asks);
+                }
+            }
             Input::Boundary { key, reply } => {
                 let blocks = self.boundary(&key);
                 let _ = reply.send(blocks);

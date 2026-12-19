@@ -188,6 +188,7 @@ fn permission(id: &str, tool: &str, input: Value) -> Input {
 
 fn permission_in(session: &str, id: &str, tool: &str, input: Value) -> Input {
     Input::from(AgentEvent::Permission {
+        seq: 0,
         session_id: session.into(),
         permission_id: id.into(),
         request: json!({

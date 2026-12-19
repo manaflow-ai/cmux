@@ -223,6 +223,13 @@ pub(crate) fn adopt_with_reports(
             .map(|s| s.parse::<u64>().map_err(|e| e.to_string()))
             .transpose()?;
         if let Some(after) = following.into_iter().chain(moved).min() {
+            // A closed journal need not contain a final tool exit. There
+            // is no foreground left to wait for. Keep the report cursor
+            // until its own reader has consumed the durable brackets.
+            if observed == Some(SessionStatus::Closed) {
+                publish_saved(chat, &orphan.session, Some(revision))?;
+                return Ok(Adoption::Done(Some(after)));
+            }
             // A move receipt says the shell runs in the background.
             // Claude can still issue foreground work after that receipt.
             // Reconstruct foreground tools from before the durable

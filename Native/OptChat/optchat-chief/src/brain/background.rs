@@ -413,6 +413,9 @@ impl Brain {
             }
             fold = TurnFold::following(after);
         }
+        if caught_up && started.is_some() {
+            self.refuse_missed_asks(session, fold.open_asks());
+        }
         // A reconnect can miss the start. Only a complete read may
         // restore Stop's target, and never displace a newer live event.
         if caught_up

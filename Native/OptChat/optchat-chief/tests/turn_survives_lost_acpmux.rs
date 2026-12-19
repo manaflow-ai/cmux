@@ -1316,6 +1316,11 @@ fn a_correction_waits_for_an_adopted_command_before_and_after_up() {
             "missing terminal receipt"
         );
         assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
+        let next = serde_json::to_string(&h.agents.inner.lock().unwrap().prompts[1]).unwrap();
+        assert!(next.contains("PUB-968"));
+        assert!(next.contains("Check uncertain outcomes before repeating"));
+        assert!(next.contains("latest correction takes precedence"));
+        assert!(!next.contains("finish them first"));
     }
 }
 
@@ -1884,4 +1889,92 @@ fn an_adopted_background_process_with_a_settled_command_only_defers_cleanup() {
     h.settle_posts();
     assert!(h.agents.inner.lock().unwrap().ended.contains(&session));
     assert_eq!(h.log().iter().filter(|(_, t)| t == "PUB-968").count(), 1);
+}
+
+#[test]
+fn a_closed_moved_foreground_releases_home_with_its_only_partial_result() {
+    let (mut h, session) = queued_after_handoff("running", true, true);
+    h.agents.append_events(&session, vec![
+        json!({"dir":"mux","kind":"process_update","msg":{"process":{"origin":"user_backgrounded","toolCallId":"one","id":"s1/one","state":"running"}}}),
+        update("tool_call",json!({"toolCallId":"next","title":"Bash","status":"in_progress"})),
+        update("tool_call_update",json!({"toolCallId":"next","status":"in_progress","_meta":{"terminal_output":{"terminal_id":"next","data":"CODA-414"}}})),
+    ]);
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_status
+        .insert(session.clone(), "closed".into());
+    h.connect();
+    drain(&mut h, Duration::from_millis(400));
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
+    assert!(h.brain.state().moved_reports.contains_key(&session));
+    h.connect();
+    drain(&mut h, Duration::from_millis(200));
+    assert_eq!(
+        h.log()
+            .iter()
+            .filter(|(_, t)| t.contains("CODA-414"))
+            .count(),
+        1
+    );
+    assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+}
+
+#[test]
+fn a_surviving_live_prompt_recovers_only_the_reissued_open_permission() {
+    for live_first in [true, false] {
+        recover_ask_across_reconnect(live_first);
+    }
+}
+
+fn recover_ask_across_reconnect(live_first: bool) {
+    let mut h = Harness::new(cut_first_script());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "run once");
+    h.step_to_prompts(1);
+    let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+    h.brain.step(Input::from(AgentEvent::Down));
+    h.agents.append_events(&session, vec![
+        json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"old","request":{"options":[]}}}),
+        json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"old","outcome":{"outcome":"cancelled"}}}),
+        json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"live","request":{"options":[]}}}),
+        json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"live","outcome":{"outcome":"cancelled"}}}),
+        json!({"dir":"mux","kind":"permission_reissued","msg":{"permissionId":"live","request":{"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"no"}]}}}),
+    ]);
+    let seq = h.agents.inner.lock().unwrap().events[&session]
+        .last()
+        .unwrap()
+        .seq;
+    let notice = || {
+        Input::from(AgentEvent::Permission {
+            session_id: session.clone(),
+            seq,
+            permission_id: "live".into(),
+            request: json!({"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"no"}]}),
+        })
+    };
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    if live_first {
+        h.brain.step(notice());
+    }
+    drain(&mut h, Duration::from_millis(200));
+    assert_eq!(
+        h.agents.inner.lock().unwrap().responses.len(),
+        1,
+        "first delivery"
+    );
+    h.brain.step(notice());
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    drain(&mut h, Duration::from_millis(180));
+    assert_eq!(
+        h.agents.inner.lock().unwrap().responses,
+        vec![(session.clone(), "live".to_string(), Some("no".to_string()))]
+    );
+    assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+    h.agents.append_events(&session, vec![json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"live","outcome":{"outcome":"cancelled"}}})]);
+    h.agents.hold(false);
+    h.agents.release();
+    drain(&mut h, Duration::from_millis(180));
 }

@@ -30,6 +30,22 @@ impl Brain {
             AgentEvent::Up(sessions) => {
                 if self.phase == super::Phase::Running {
                     self.reconnected_during_turn = true;
+                    if let Some(turn) = &self.state.turn {
+                        let key = turn.key.clone();
+                        let connection = self.connection_generation;
+                        let tx = self.tx.clone();
+                        self.interrupt.review_asks(Box::new(move |session, fold| {
+                            let asks = fold.open_asks();
+                            if !asks.is_empty() {
+                                let _ = tx.send(super::Input::RecoveredAsks {
+                                    key,
+                                    session: session.to_owned(),
+                                    connection,
+                                    asks,
+                                });
+                            }
+                        }));
+                    }
                 }
                 // Repeated discovery on the same link must not answer a
                 // pending permission twice. A real outage invalidates
@@ -107,7 +123,11 @@ impl Brain {
                 self.maybe_start_turn();
                 self.prewarm_next_turn();
             }
-            AgentEvent::Down => self.agents_up = false,
+            AgentEvent::Down => {
+                self.agents_up = false;
+                self.connection_generation = self.connection_generation.wrapping_add(1);
+                self.turn_asks.clear();
+            }
             AgentEvent::Ended => self.daemon_ended(),
             AgentEvent::SessionChanged(session) => self.on_session(session),
             AgentEvent::MovedProcessEnded(session) => {
@@ -122,10 +142,14 @@ impl Brain {
             } => self.on_background_turn(&session_id, &state, seq),
             AgentEvent::Permission {
                 session_id,
+                seq,
                 permission_id,
                 request,
             } => {
                 if self.is_turn_session(&session_id) {
+                    if !self.new_turn_ask(&session_id, &permission_id, seq) {
+                        return;
+                    }
                     self.turn_permission(session_id, permission_id, request);
                     return;
                 }
@@ -177,6 +201,9 @@ impl Brain {
                         "a child agent has no approval button in the app",
                     );
                 } else if self.is_own_turn_session(&session) {
+                    if !self.new_turn_ask(&session_id, &permission_id, seq) {
+                        return;
+                    }
                     // A turn session of this Chief that is not the running
                     // turn (a kept, adopted or ended one): nobody sees its
                     // request, so it is refused at once.
@@ -447,14 +474,12 @@ impl Brain {
             let still_runs = match status {
                 Ok(Some(s)) if pending || (busy(s) && force) => {
                     let fold = prior.get_or_insert_with(Default::default);
-                    crate::turn::busy_tool(&*self.agents, &orphan.session, fold).and_then(
-                        |working| {
-                            if pending {
-                                fold.refuse_missed_asks(&*self.agents, &orphan.session)?;
-                            }
-                            Ok(pending || working)
-                        },
-                    )
+                    crate::turn::busy_tool(&*self.agents, &orphan.session, fold).map(|working| {
+                        if pending {
+                            self.refuse_missed_asks(&orphan.session, fold.open_asks());
+                        }
+                        pending || working
+                    })
                 }
                 result => result.map(|s| s.is_some_and(busy)),
             }

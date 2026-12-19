@@ -250,6 +250,7 @@ pub enum AgentEvent {
     SessionChanged(SessionSummary),
     Permission {
         session_id: String,
+        seq: u64,
         permission_id: String,
         request: Value,
     },
@@ -1319,6 +1320,7 @@ fn route(turns: &Mutex<HashMap<String, TurnRoute>>, sink: &Sink, n: Notification
         }
         "_acpmux/permission_pending" => sink(AgentEvent::Permission {
             session_id: session.to_owned(),
+            seq: n.params.get("seq").and_then(Value::as_u64).unwrap_or(0),
             permission_id: n
                 .params
                 .get("permissionId")

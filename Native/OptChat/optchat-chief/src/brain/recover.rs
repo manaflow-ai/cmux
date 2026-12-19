@@ -17,6 +17,8 @@ use crate::turn::Orphan;
 /// logged as `user`; the cut turn's messages are in the log before it.
 pub(super) const RESUMED: &str = "The server restarted, cutting the turn; nothing was lost: go on.";
 
+pub(super) const CONTINUE: &str = "Use the recorded tool results to continue. Check uncertain outcomes before repeating any action. The latest correction takes precedence where instructions conflict.";
+
 /// Whether a logged item represented work whose interrupted turn must run
 /// again. A quiet stopped-subagent report intentionally waits for another
 /// message; a normal report wakes a turn just like a human message. So does
@@ -43,10 +45,10 @@ fn replays_after_cut(item: &Item) -> bool {
 /// new messages), before any newer message. Only the note is logged.
 pub(super) fn resume_prompt(cut: &[String]) -> String {
     if cut.is_empty() {
-        return RESUMED.to_owned();
+        return format!("{RESUMED} {CONTINUE}");
     }
     format!(
-        "{RESUMED} These are the cut turn's requests, in order: finish them first, then any newer message.\n\n{}",
+        "{RESUMED} {CONTINUE} The interrupted requests follow in order.\n\n{}",
         cut.join("\n\n")
     )
 }

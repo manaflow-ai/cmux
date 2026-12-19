@@ -81,6 +81,40 @@ impl Brain {
             == Some(session_id)
     }
 
+    // A watch notification and a completed catch-up read can report
+    // the same ask in either order. A reissue has a new sequence.
+    pub(super) fn new_turn_ask(&mut self, session: &str, id: &str, seq: u64) -> bool {
+        if id.is_empty() {
+            return false;
+        }
+        let key = (session.to_owned(), id.to_owned());
+        if self.turn_asks.get(&key).is_some_and(|old| *old >= seq) {
+            return false;
+        }
+        self.turn_asks.insert(key, seq);
+        true
+    }
+
+    /// An unseen request in a main turn's journal has no approval UI.
+    /// Only refuse it. A replay must never authorize a tool. The same
+    /// watchdog as a live refusal retries an undelivered answer.
+    pub(super) fn refuse_missed_asks(&mut self, session: &str, asks: Vec<(String, u64, Value)>) {
+        for (id, seq, request) in asks {
+            if self.new_turn_ask(session, &id, seq) {
+                self.refuse_by(
+                    &Pending {
+                        session_id: session.to_owned(),
+                        permission_id: id,
+                        tool: tool_name(&request),
+                        request,
+                        child: None,
+                    },
+                    NO_ANSWER,
+                );
+            }
+        }
+    }
+
     /// A permission request of the running turn's session.
     pub(super) fn turn_permission(
         &mut self,

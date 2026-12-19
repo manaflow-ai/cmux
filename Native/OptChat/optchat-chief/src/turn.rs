@@ -28,6 +28,8 @@ pub const CANCEL_RESEND: Duration = Duration::from_secs(1);
 /// which acpmux sends after it and which alone carries the token use.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(10);
 
+type ReviewAsks = Box<dyn FnOnce(&str, &TurnFold) + Send>;
+
 /// A human message arrived during the turn (decision 2026-10-04: interrupt
 /// at once, even mid-thinking; a running tool call finishes first). The
 /// brain requests it; the turn's runner acts on it.
@@ -69,6 +71,9 @@ pub struct Interrupt {
     tool_running: AtomicBool,
     /// The running acpmux turn's signals, woken on a request.
     wake: Mutex<Option<Sender<TurnSignal>>>,
+    /// A new connection does not replay permission notifications. The
+    /// original worker already has a cursor and the open calls.
+    review_asks: Mutex<Option<ReviewAsks>>,
     /// Wakes [`Interrupt::wait`] on a request.
     waiting: (Mutex<()>, std::sync::Condvar),
 }
@@ -102,6 +107,18 @@ impl Interrupt {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             self.waiting.1.notify_all();
         }
+        self.wake_reader();
+    }
+
+    pub(crate) fn review_asks(&self, review: ReviewAsks) {
+        *self
+            .review_asks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(review);
+        self.wake_reader();
+    }
+
+    fn wake_reader(&self) {
         if let Some(tx) = self
             .wake
             .lock()
@@ -1010,6 +1027,14 @@ pub fn run_with_drafts(
         });
         // Publish and commit each page before requesting another. If the
         // next request fails, the next fetch resumes after the last commit.
+        let reviews = || {
+            interrupt
+                .review_asks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        // A review requested during this read belongs to the next one.
+        let review = reviews().take();
         let read =
             agents.visit_event_pages(&session, fold.seq(), until, &keep_reading, &mut |page| {
                 let before = fold.seq();
@@ -1059,7 +1084,13 @@ pub fn run_with_drafts(
             missing_page.set(None);
             recover_by.set(None);
             interrupt.set_tool_running(fold.tool_running());
+            if let Some(review) = review {
+                review(&session, fold);
+            }
         } else {
+            if let Some(review) = review {
+                reviews().get_or_insert(review);
+            }
             // Even the first page could hide work or an approval.
             // Only a complete read proves that it is safe to interrupt.
             history_gap.set(true);

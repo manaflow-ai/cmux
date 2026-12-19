@@ -176,10 +176,12 @@ impl PlacedPort {
             }
             AgentEvent::Permission {
                 session_id,
+                seq,
                 permission_id,
                 request,
             } if self.placed.contains(&session_id) => vec![AgentEvent::Permission {
                 session_id,
+                seq,
                 permission_id,
                 request,
             }],
@@ -577,6 +579,7 @@ mod tests {
                 .is_empty()
         );
         let asked = port.here_events(AgentEvent::Permission {
+            seq: 1,
             session_id: "s-work".into(),
             permission_id: "perm".into(),
             request: json!({}),
