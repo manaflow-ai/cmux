@@ -1,62 +1,55 @@
 import CmuxNextApps
 import Testing
 
-/// `agent_tree.list` is a scoped, read-only projection for custom panes.
+/// The custom pane's agent tree is a separate read, never a Chief control operation.
 @MainActor
 struct AgentTreeAppOpsTests {
-    private static let snapshot = AgentTreeSnapshot(
-        chief: AgentTreeChief(id: "chief:home-1", participant: "agent-chief-1", state: "working"),
-        nodes: [
-            AgentTreeNode(id: "turn-1", kind: "turn", parentID: "chief:home-1", parentKey: "optchat-chief:home-1", state: "working", harness: "claude"),
-            AgentTreeNode(id: "sub-1", kind: "subagent", parentID: "chief:home-1", parentKey: "optchat-chief:home-1", state: "input", harness: "codex"),
-            AgentTreeNode(id: "compact-1", kind: "compactor", parentID: "chief:home-1", parentKey: "optchat-chief:home-1", state: "idle", harness: "claude"),
-            AgentTreeNode(id: "agent-1", kind: "agent", parentID: "sub-1", parentKey: "sub-1", state: "idle", harness: nil),
-        ],
-        compaction: AgentTreeCompaction(slots: [
-            AgentTreeNode(id: "compact-1", kind: "compactor", parentID: "chief:home-1", parentKey: "optchat-chief:home-1", state: "idle", harness: "claude"),
-        ])
-    )
-
     private func request(_ params: AppJSON = [:], op: String = "agent_tree.list") -> AppHostCapabilityRequest {
-        AppHostCapabilityRequest(app: "local/agent-map", op: op, params: params, origin: "script")
+        AppHostCapabilityRequest(app: "local/tree-test", op: op, params: params, origin: "script")
     }
 
-    @Test func listReturnsChiefLinksAndActiveCompactionSlots() async throws {
-        let ops = AgentTreeAppOps { Self.snapshot }
+    @Test func listReturnsOnlyStructuralFieldsAndVisibleSlots() async throws {
+        let snapshot = AgentTreeSnapshot(
+            chiefs: [AgentTreeNode(id: "chief:0123abcd", kind: "chief", state: "working")],
+            nodes: [
+                AgentTreeNode(id: "sub", kind: "subagent", parentID: "chief:0123abcd", state: "input"),
+                AgentTreeNode(id: "a", kind: "compactor", parentID: "chief:0123abcd", state: "idle", slot: 7),
+                AgentTreeNode(id: "b", kind: "compactor", parentID: "chief:0123abcd", state: "working"),
+            ]
+        )
+        let ops = AgentTreeAppOps { snapshot }
         #expect(ops.families == ["agent_tree"])
         let value = try await ops.handle(request())
-        #expect(value["chief"] == ["id": "chief:home-1", "participant": "agent-chief-1", "state": "working"])
         let nodes = try #require(value["nodes"]?.arrayValue)
-        #expect(nodes.count == 4)
-        #expect(nodes[1]["parent_id"] == "chief:home-1")
-        #expect(nodes[1]["kind"] == "subagent")
-        #expect(nodes[3]["parent_id"] == "sub-1")
-        #expect(nodes[1]["title"] == nil, "task text is not part of the tree projection")
-        #expect(nodes[1]["cwd"] == nil, "paths are not part of the tree projection")
-        let compaction = try #require(value["compaction"]?.objectValue)
-        #expect(compaction["active"] == 1)
-        #expect(compaction["slots"]?.arrayValue?.first?["kind"] == "compactor")
+        #expect(nodes.count == 3)
+        #expect(nodes[0] == ["id": "sub", "kind": "subagent", "state": "input", "parent_id": "chief:0123abcd"])
+        #expect(nodes[1]["slot"] == 7)
+        #expect(nodes[2]["slot"] == AppJSON.null)
+        #expect(value["chiefs"]?.arrayValue?.first?["id"] == "chief:0123abcd")
+        #expect(value["compaction"] == ["active": 2, "slots": .array([nodes[1], nodes[2]])])
     }
 
-    @Test func noParamsIsTheSameAsEmptyParams() async throws {
-        let ops = AgentTreeAppOps { Self.snapshot }
-        #expect(try await ops.handle(request(.null)) == ops.handle(request([:])))
+    @Test func emptyWatchAndNullParams() async throws {
+        let ops = AgentTreeAppOps { AgentTreeSnapshot(chiefs: [], nodes: []) }
+        let empty = try await ops.handle(request())
+        let omitted = try await ops.handle(request(.null))
+        #expect(omitted == empty)
+        #expect(empty == ["chiefs": [], "nodes": [], "compaction": ["active": 0, "slots": []]])
     }
 
     @Test func unknownParamsAndOtherOpsAreRefused() async {
-        let ops = AgentTreeAppOps { Self.snapshot }
-        await #expect(throws: AppHostCapabilityError.self) { try await ops.handle(request(["limit": 3])) }
-        do {
-            _ = try await ops.handle(request(op: "agent_tree.write"))
-            Issue.record("expected a refusal")
-        } catch {
-            #expect(error.code == "operation.unsupported")
+        let ops = AgentTreeAppOps { AgentTreeSnapshot(chiefs: [], nodes: []) }
+        for call in [request(["limit": 3]), request("invalid"), request(op: "agent_tree.write"), request(op: "chief.list")] {
+            do {
+                _ = try await ops.handle(call)
+                Issue.record("expected a refusal")
+            } catch {
+                #expect(error.code == (call.op == "agent_tree.list" ? "validation.invalid" : "operation.unsupported"))
+            }
         }
-    }
-
-    @Test func routerKeepsTheTreeFamilySeparateFromDaemonAgentList() {
-        let router = AppHostCapabilities([AgentTreeAppOps { Self.snapshot }])
+        let router = AppHostCapabilities([ops])
         #expect(router.handles("agent_tree.list"))
         #expect(!router.handles("agent.list"))
+        #expect(!router.handles("chief.list"))
     }
 }

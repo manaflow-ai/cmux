@@ -1,102 +1,68 @@
-/// `agent_tree.list` (`cmux.agent_tree.list()`, scope `agent_tree:read`): a
-/// read-only structural view of the Chief and the agent lanes the app already
-/// holds. The projection intentionally contains no prompts, transcripts,
-/// folders, task text or secrets.
+/// Read-only topology for a pane with the supervisor's `agent_tree:read` grant.
 public nonisolated struct AgentTreeAppOps: AppHostCapabilityHandler {
-    private let snapshot: @MainActor @Sendable () -> AgentTreeSnapshot
+    private let snapshot: @Sendable () async -> AgentTreeSnapshot
 
     /// - Parameter snapshot: Reads the current lane stores at call time.
-    public init(snapshot: @escaping @MainActor @Sendable () -> AgentTreeSnapshot) {
+    public init(snapshot: @escaping @Sendable () async -> AgentTreeSnapshot) {
         self.snapshot = snapshot
     }
 
     /// The capability family supplied on the verified-app provider channel.
     public var families: Set<String> { ["agent_tree"] }
 
-    /// Answers `agent_tree.list` with `{chief, nodes, compaction}`.
+    /// Answers `agent_tree.list` with the current forest and visible compactor slots.
     /// - Parameter request: The supervisor-admitted call.
-    /// - Returns: A structural snapshot with active compactor slots.
-    /// - Throws: `operation.unsupported` for another op, or `validation.invalid` for params.
+    /// - Returns: Structural identifiers and states, without session content.
+    /// - Throws: `operation.unsupported` for another op or `validation.invalid` for params.
     public func handle(_ request: AppHostCapabilityRequest) async throws(AppHostCapabilityError) -> AppJSON {
         guard request.op == "agent_tree.list" else { throw .unsupported(request.op) }
         guard request.params == .null || request.params.objectValue?.isEmpty == true else {
-            throw AppHostCapabilityError(code: "validation.invalid", message: "agent_tree.list takes no params")
+            throw AppHostCapabilityError(code: "validation.invalid", message: "agent_tree.list({})",
+                                         details: ["op": "agent_tree.list", "expected_params": [:]])
         }
         return await snapshot().appJSON
     }
 }
 
-/// A Chief root in an ``AgentTreeSnapshot``. `participant` is the opaque
-/// ACPmux identity, when the running Chief supplied one.
-public nonisolated struct AgentTreeChief: Equatable, Sendable {
-    public let id: String
-    public let participant: String?
-    public let state: String
-
-    public init(id: String, participant: String? = nil, state: String) {
-        self.id = id
-        self.participant = participant
-        self.state = state
-    }
-
-    fileprivate var appJSON: AppJSON {
-        ["id": .string(id), "participant": participant.map(AppJSON.string) ?? .null, "state": .string(state)]
-    }
-}
-
-/// One node in the read-only agent tree. IDs and parent keys are structural
-/// identifiers only. Display text, paths and prompts are deliberately absent.
+/// Only resolved IDs cross the app boundary. No raw tags, names, titles or prompts.
 public nonisolated struct AgentTreeNode: Equatable, Sendable {
     public let id: String
     public let kind: String
     public let parentID: String?
-    public let parentKey: String?
     public let state: String
-    public let harness: String?
+    public let slot: Int?
 
-    public init(id: String, kind: String, parentID: String? = nil, parentKey: String? = nil,
-                state: String, harness: String? = nil) {
+    public init(id: String, kind: String, parentID: String? = nil, state: String, slot: Int? = nil) {
         self.id = id
         self.kind = kind
         self.parentID = parentID
-        self.parentKey = parentKey
         self.state = state
-        self.harness = harness
+        self.slot = slot
     }
 
     fileprivate var appJSON: AppJSON {
-        ["id": .string(id), "kind": .string(kind), "parent_id": parentID.map(AppJSON.string) ?? .null,
-         "parent_key": parentKey.map(AppJSON.string) ?? .null, "state": .string(state),
-         "harness": harness.map(AppJSON.string) ?? .null]
+        var row: [String: AppJSON] = [
+            "id": .string(id), "kind": .string(kind), "state": .string(state),
+            "parent_id": parentID.map(AppJSON.string) ?? .null,
+        ]
+        if kind == "compactor" { row["slot"] = slot.map { .number(Double($0)) } ?? .null }
+        return .object(row)
     }
 }
 
-/// An active Chief compactor session. The app reports active rows only. The
-/// configured pool capacity is intentionally omitted because it is not part
-/// of the lane watch and would otherwise be guessed from session names.
-public nonisolated struct AgentTreeCompaction: Equatable, Sendable {
-    public let slots: [AgentTreeNode]
-
-    public init(slots: [AgentTreeNode]) { self.slots = slots }
-
-    fileprivate var appJSON: AppJSON {
-        ["active": .number(Double(slots.count)), "slots": .array(slots.map(\.appJSON))]
-    }
-}
-
-/// The complete read-only projection returned by `agent_tree.list`.
+/// All Chief homes and the sessions currently mirrored by the Mac.
 public nonisolated struct AgentTreeSnapshot: Equatable, Sendable {
-    public let chief: AgentTreeChief?
+    public let chiefs: [AgentTreeNode]
     public let nodes: [AgentTreeNode]
-    public let compaction: AgentTreeCompaction
 
-    public init(chief: AgentTreeChief?, nodes: [AgentTreeNode], compaction: AgentTreeCompaction) {
-        self.chief = chief
+    public init(chiefs: [AgentTreeNode], nodes: [AgentTreeNode]) {
+        self.chiefs = chiefs
         self.nodes = nodes
-        self.compaction = compaction
     }
 
     fileprivate var appJSON: AppJSON {
-        ["chief": chief?.appJSON ?? .null, "nodes": .array(nodes.map(\.appJSON)), "compaction": compaction.appJSON]
+        let slots = nodes.filter { $0.kind == "compactor" }
+        return ["chiefs": .array(chiefs.map(\.appJSON)), "nodes": .array(nodes.map(\.appJSON)),
+                "compaction": ["active": .number(Double(slots.count)), "slots": .array(slots.map(\.appJSON))]]
     }
 }

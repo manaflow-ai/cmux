@@ -2,115 +2,131 @@ public import CmuxNextAgentActivity
 public import CmuxNextApps
 import Foundation
 
-/// The app-provider projection of ACPmux's structural lanes. This stays in
-/// the lane target so the provider can read both the normal and Chief stores
-/// without making the generic app-ops target depend on UI state.
 extension AgentTreeAppOps {
-    /// `agent_tree.list` over the lane stores the Mac app already mirrors.
+    /// Read both watches together. Sorting and linking run off the main actor.
     @MainActor public static func sidebarTree(
         lanes: AgentLaneStore = .shared,
         chiefLanes: AgentLaneStore = .chief
     ) -> AgentTreeAppOps {
-        AgentTreeAppOps { AgentLaneStore.agentTreeSnapshot(lanes: lanes, chiefLanes: chiefLanes) }
+        AgentTreeAppOps {
+            let (local, chief) = await MainActor.run { (lanes.lanes, chiefLanes.lanes) }
+            return await AgentLaneStore.agentTreeSnapshot(lanes: local, chiefLanes: chief)
+        }
+    }
+}
+
+/// An ambiguous name, participant or coordinator key cannot identify a parent.
+private nonisolated struct TreeIndex {
+    private var values: [String: Set<String>] = [:]
+
+    mutating func add(_ key: String?, id: String) {
+        if let key { values[key, default: []].insert(id) }
+    }
+
+    subscript(key: String?) -> String? {
+        guard let key, let ids = values[key], ids.count == 1 else { return nil }
+        return ids.first
     }
 }
 
 extension AgentLaneStore {
-    /// Builds a structural tree without copying prompts, paths, titles or
-    /// latest messages. Chief sessions come from the Chief watch and ordinary
-    /// lanes from the app watch; duplicate IDs are kept once.
-    @MainActor public static func agentTreeSnapshot(
-        lanes: AgentLaneStore = .shared,
-        chiefLanes: AgentLaneStore = .chief
-    ) -> AgentTreeSnapshot {
-        var all: [String: AgentActivityLane] = chiefLanes.lanes
-        for (id, lane) in lanes.lanes where all[id] == nil { all[id] = lane }
+    /// Each mirrored session appears once. Only a valid Chief home ID becomes a root.
+    @concurrent public nonisolated static func agentTreeSnapshot(
+        lanes: [String: AgentActivityLane], chiefLanes: [String: AgentActivityLane]
+    ) async -> AgentTreeSnapshot {
+        let all = lanes.merging(chiefLanes) { _, chief in chief }
+        let ordered = all.values.sorted { $0.id < $1.id }
+        var names: [String?: TreeIndex] = [:]
+        var owners = TreeIndex()
+        var participants = TreeIndex()
+        var turns: [String: [AgentActivityLane]] = [:]
+        var roots = Set<String>()
+        var parents: [String: String] = [:]
+        var kinds: [String: String] = [:]
 
-        let chiefs = Dictionary(grouping: all.values.compactMap { lane -> (String, AgentActivityLane)? in
-            guard let chiefID = lane.chiefID else { return nil }
-            return (chiefID, lane)
-        }, by: { $0.0 }).mapValues { $0.map { $0.1 } }
-
-        let chiefIDs = chiefs.keys.sorted()
-        let rootID = { (chiefID: String) in "chief:\(chiefID)" }
-        let chiefParentKeys = Dictionary(uniqueKeysWithValues: chiefIDs.map { id in
-            (id, "optchat-chief:\(id)")
-        })
-
-        var idByName: [String: String] = [:]
-        for (id, lane) in all { idByName[lane.name] = id }
-
-        func stateRank(_ state: AgentActivityLane.State) -> Int {
-            switch state {
-            case .input: 4
-            case .working: 3
-            case .failed: 2
-            case .lost: 1
-            case .idle: 0
+        for lane in ordered {
+            names[lane.peer, default: TreeIndex()].add(lane.name, id: lane.id)
+            guard let root = chiefRoot(lane.chiefID) else { continue }
+            roots.insert(root)
+            parents[lane.id] = root
+            if lane.chiefRole == "compactor" {
+                kinds[lane.id] = "compactor"
+            } else if lane.chiefRole == "turn" || lane.chiefChildren != nil {
+                kinds[lane.id] = "turn"
+                turns[root, default: []].append(lane)
+                owners.add(lane.chiefChildren, id: root)
+                participants.add(lane.chiefParticipant, id: root)
             }
         }
 
-        func chiefState(_ values: [AgentActivityLane]) -> String {
-            let turns = values.filter { $0.chiefRole == "turn" }
-            let source = turns.isEmpty ? values : turns
-            return source.max { stateRank($0.state) < stateRank($1.state) }?.state.rawValue ?? "idle"
-        }
-
-        func chiefFor(_ lane: AgentActivityLane) -> String? {
-            if let chiefID = lane.chiefID { return chiefID }
-            guard let parent = lane.parent else { return nil }
-            return chiefParentKeys.first(where: { $0.value == parent })?.key
-        }
-
-        /// Parent tags are opaque topology identifiers. Drop path-shaped or
-        /// control-bearing values rather than turning this read scope into a
-        /// path disclosure channel.
-        func structuralKey(_ raw: String) -> String? {
-            guard raw.utf8.count <= 256, !raw.contains("/"), !raw.contains("\\"),
-                  !raw.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }) else { return nil }
-            return raw
-        }
-
-        func parentID(for lane: AgentActivityLane) -> (id: String?, key: String?) {
-            let raw = lane.parent ?? lane.spawnedBy
-            guard let raw, !raw.isEmpty else { return (nil, nil) }
-            let key = structuralKey(raw)
-            if let direct = all[raw] { return (direct.id, key) }
-            if let direct = idByName[raw] { return (direct, key) }
-            if let chiefID = chiefParentKeys.first(where: { $0.value == raw })?.key { return (rootID(chiefID), key) }
-            return (nil, key)
-        }
-
-        func kind(for lane: AgentActivityLane) -> String {
-            if lane.chiefRole == "compactor" { return "compactor" }
-            if lane.chiefRole == "turn" { return "turn" }
-            let bareName = lane.name.split(separator: "/").last.map(String.init) ?? lane.name
-            if bareName.hasPrefix("optchat-sub-") || chiefFor(lane) != nil { return "subagent" }
-            return "agent"
-        }
-
-        let roots = chiefIDs.map { id -> AgentTreeChief in
-            let values = chiefs[id] ?? []
-            let participant = values.compactMap(\.chiefParticipant).first
-            return AgentTreeChief(id: rootID(id), participant: participant, state: chiefState(values))
-        }
-        let primary = roots.first
-
-        var nodes: [AgentTreeNode] = []
-        nodes.reserveCapacity(all.count)
-        for lane in all.values.sorted(by: { $0.id < $1.id }) {
-            let kind = kind(for: lane)
-            let parent = if let chiefID = lane.chiefID, lane.chiefRole != nil {
-                (rootID(chiefID), chiefParentKeys[chiefID])
+        for lane in ordered where parents[lane.id] == nil {
+            func resolve(_ key: String?) -> String? {
+                guard let key else { return nil }
+                let direct = all[key].flatMap { $0.peer == lane.peer ? $0.id : nil }
+                guard let id = direct ?? names[lane.peer]?[key], id != lane.id else { return nil }
+                return id
+            }
+            // Preserve direct nesting under a worker. A coordinator tag can
+            // identify a Chief even after its last turn has disappeared.
+            let direct = resolve(lane.sessionParent) ?? resolve(lane.spawnedBy)
+            if let parent = direct, kinds[parent] != "turn" {
+                parents[lane.id] = parent
+            } else if let root = ownerRoot(lane.parent) ?? owners[lane.parent] {
+                roots.insert(root)
+                parents[lane.id] = root
             } else {
-                parentID(for: lane)
+                parents[lane.id] = direct ?? resolve(lane.parent) ?? participants[lane.chiefOwner]
             }
-            nodes.append(AgentTreeNode(id: lane.id, kind: kind, parentID: parent.id, parentKey: parent.key,
-                                       state: lane.state.rawValue, harness: lane.harness))
         }
+        removeCycles(&parents, ordered: ordered)
+        let chiefs = roots.sorted().map { id in
+            AgentTreeNode(id: id, kind: "chief", state: treeChiefState(turns[id] ?? []))
+        }
+        let nodes = ordered.map { lane in
+            let parent = parents[lane.id]
+            let kind = kinds[lane.id] ?? (parent == nil ? "agent" : "subagent")
+            return AgentTreeNode(id: lane.id, kind: kind, parentID: parent, state: lane.state.rawValue,
+                                 slot: kind == "compactor" ? lane.chiefSlot : nil)
+        }
+        return AgentTreeSnapshot(chiefs: chiefs, nodes: nodes)
+    }
 
-        let slots = nodes.filter { $0.kind == "compactor" }
-            .sorted { $0.id < $1.id }
-        return AgentTreeSnapshot(chief: primary, nodes: nodes, compaction: AgentTreeCompaction(slots: slots))
+    private nonisolated static func chiefRoot(_ home: String?) -> String? {
+        guard let home, home.utf8.count == 8,
+              home.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        return "chief:" + home
+    }
+
+    private nonisolated static func ownerRoot(_ parent: String?) -> String? {
+        let prefix = "optchat-chief:"
+        guard let parent, parent.hasPrefix(prefix) else { return nil }
+        return chiefRoot(String(parent.dropFirst(prefix.count)))
+    }
+
+    /// Match the sidebar: a waiting or running turn wins, otherwise only the newest turn counts.
+    private nonisolated static func treeChiefState(_ turns: [AgentActivityLane]) -> String {
+        if turns.contains(where: { $0.state == .input }) { return "input" }
+        if turns.contains(where: { $0.state == .working }) { return "working" }
+        let newest = turns.max { ($0.turnNumber ?? -1) < ($1.turnNumber ?? -1) }
+        return newest?.state.rawValue ?? "idle"
+    }
+
+    /// Each node has at most one parent. Visit each edge once, cutting a back edge
+    /// deterministically so even malformed tags cannot produce a recursive tree.
+    private nonisolated static func removeCycles(_ parents: inout [String: String], ordered: [AgentActivityLane]) {
+        var visited = Set<String>()
+        for lane in ordered where !visited.contains(lane.id) {
+            var path = Set<String>()
+            var id = lane.id
+            while let next = parents[id], !visited.contains(id) {
+                path.insert(id)
+                if path.contains(next) {
+                    parents[id] = nil
+                    break
+                }
+                id = next
+            }
+            visited.formUnion(path)
+        }
     }
 }
