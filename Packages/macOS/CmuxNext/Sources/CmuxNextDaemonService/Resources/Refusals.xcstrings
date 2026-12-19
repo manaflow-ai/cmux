@@ -25198,7 +25198,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open a cmux window first, then open the app."
+            "value": "Open a cmux window or pane first, then open the app."
           }
         },
         "es": {

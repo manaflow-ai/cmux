@@ -11,6 +11,6 @@ import Testing
     @Test func aDaemonWithoutAppsV1SaysAppsCannotRunInThisBuild() throws {
         let reason = try #require(AppsUnavailableReason.daemon(capabilities: ["identify-v1"]))
         #expect(reason.text == "Apps can’t run in this build of cmux")
-        #expect(AppStoreHandlers.unavailable(reason).message == reason.text)
+        #expect(AppStoreHandlers.unavailable(reason).message == reason.text); #expect(AppStoreHandlers.failure(.noPane).message == "Open a cmux window or pane first, then open the app.")
     }
 }

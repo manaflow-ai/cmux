@@ -129,17 +129,17 @@ final class AppsService {
         switch AppOpenTarget(app) {
         case .scenePane:
             guard AppPanePage.opens(app), let provider = pageProvider(appID: appID) else { throw .noPage }
-            guard services.pages.show(provider.page, in: services.windows.active, focus: focus) != nil else { throw .noWindow }
+            guard let window = services.windows.active, services.pages.show(provider.page, in: window, focus: focus) != nil else { throw services.windows.active == nil ? .noWindow : .noPane }
         case .web(let url):
             // A web app is a browser tab in the active workspace, through the one browser-open path
             // (`openBrowser`), so the browser's policy, engine and placement rules apply as for any tab.
-            guard services.windows.active != nil else { throw .noWindow }
+            guard let window = services.windows.active, window.focusedPane != nil else { throw services.windows.active == nil ? .noWindow : .noPane }
             let opened = services.registry.perform("openBrowser", invocation: ActionInvocation(
                 arguments: ["url": .string(url.absoluteString)], origin: origin, focusRequested: focus))
             guard opened else { throw .noPage }
             return nil
         case .notDeployed: throw .notDeployed
-        case .widget: // Its tile's New Tab page: a person's Cmd-T (`newTab`, needs no pane: the store has none), else the focused pane's.
+        case .widget: // Its tile's New Tab page: a person's Cmd-T or the focused pane's scripted new-tab action.
             guard let window = services.windows.active else { throw .noWindow }
             guard origin == .user || window.focusedPane != nil, services.registry.perform(origin == .user ? "newTab" : NewTabPage.action, invocation: ActionInvocation(origin: origin, focusRequested: focus)) else { throw .noPage }
         case .none: guard let show = SidebarBridgeRules().nativePaneShowAction(appID), services.registry.perform(
@@ -219,7 +219,7 @@ extension AppServices {
 }
 
 enum AppsServiceError: Error {
-    case unknownApp, noPage, noWindow, unknownCommand
+    case unknownApp, noPage, noWindow, noPane, unknownCommand
     /// A remote pane whose instance is not running yet (install it with a deploy target).
     case notDeployed
     /// Installed but turned off.

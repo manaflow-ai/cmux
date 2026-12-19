@@ -121,7 +121,7 @@ enum AppStoreHandlers {
         case .unknownApp: ActionFailure(message: RefusalStrings.text("refusal.app.unknown", "No installed app with that id."))
         case .disabled: ActionFailure(message: RefusalStrings.text("refusal.app.disabled", "This app is turned off. Turn it on in the App Store."))
         case .noPage: ActionFailure(message: RefusalStrings.text("refusal.app.noPage", "This app has no page to open."))
-        case .noWindow: ActionFailure(message: RefusalStrings.text("refusal.app.noWindow", "Open a cmux window first, then open the app."))
+        case .noWindow, .noPane: ActionFailure(message: RefusalStrings.text("refusal.app.noWindow", "Open a cmux window or pane first, then open the app."))
         case .unknownCommand: ActionFailure(message: RefusalStrings.text("refusal.app.unknownCommand", "This app has no command with that id."))
         case .notDeployed: ActionFailure(message: RefusalStrings.text("refusal.app.notDeployed", "This app is not running yet. Install it with a deploy target, for example: cmux apps install <app> --deploy self-hosted:<host>."))
         }
