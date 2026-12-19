@@ -1,6 +1,7 @@
 public import AppKit
 public import CmuxNextPages
 import Foundation
+import WebKit
 
 /// The views of apps' own panes (`cmux.pane/1`), one per page tab: the app's scene mounted
 /// through the supervisor (`apps-mount`), or its web page (`render: web`) on the shared page
@@ -63,8 +64,16 @@ final class AppWebPaneHost {
             return try await client.pageCall(app: appID, page: pageKey, message: message)
         }
         // Chromium serves only the app's own bundled pages; an extension's root stays on WebKit.
-        guard let view = PageWebView(descriptor: descriptor, root: root, routes: [PageRoute(prefix: host + ".", provider: provider)],
+        guard let view = PageWebView(descriptor: descriptor, root: root,
+                                     routes: [PageRoute(prefix: host + ".", provider: provider)],
                                      options: PageEngineOptions(requiresWebKit: .notServedByChromium)) else { return nil }
+        // PageWebView has already created its WebKit bridge by this point. Install the app API at
+        // document start, then reload before the page is handed to the tab so its own scripts see
+        // the documented global from their first successful document.
+        view.webKitView.configuration.userContentController.addUserScript(
+            WKUserScript(source: AppWebPaneProvider.globalCallScript, injectionTime: .atDocumentStart,
+                         forMainFrameOnly: true, in: .page))
+        view.reload()
         // The page stays on its own origin: every navigation elsewhere (a link, `window.open`, a
         // form, a redirect, a frame) is cancelled, never opened through LinkRouter. An opened URL
         // would carry what the page put in it (workspace data in a query) past the page bridge,
