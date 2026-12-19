@@ -106,6 +106,33 @@ import Testing
         }
     }
 
+    @Test func menuKeyEquivalentsRefreshWhenRegistryShortcutsChange() throws {
+        _ = NSApplication.shared
+        let registry = ActionRegistry.standard()
+        let bar = MainMenu.make(registry: registry)
+        let view = try #require(Self.topMenu(.view, in: bar))
+        let sidebar = try #require(view.items.first { $0.representedObject as? String == "toggleSidebar" })
+        let window = try #require(Self.topMenu(.window, in: bar))
+        let newWindow = try #require(window.items.first { $0.representedObject as? String == "newWindow" })
+        let defaultShortcut = try #require(registry.effectiveShortcut(for: "toggleSidebar"))
+        registry.shortcutBindingsDidChange = { [registry, bar] in
+            MainMenu.refreshShortcutKeyEquivalents(in: bar, registry: registry)
+        }
+        #expect(sidebar.keyEquivalent == defaultShortcut.key)
+        #expect(sidebar.keyEquivalentModifierMask == defaultShortcut.modifiers)
+
+        registry.setShortcutOverride(Shortcut("x", modifiers: [.command, .shift]), for: "toggleSidebar")
+        #expect(sidebar.keyEquivalent == "x")
+        #expect(sidebar.keyEquivalentModifierMask == [.command, .shift])
+
+        registry.setShortcutOverride(Shortcut("b", modifiers: [.command]), for: "newWindow")
+        registry.setShortcutOverride(nil, for: "toggleSidebar")
+        #expect(sidebar.keyEquivalent.isEmpty)
+        #expect(sidebar.keyEquivalentModifierMask.isEmpty)
+        #expect(newWindow.keyEquivalent == "b")
+        #expect(newWindow.keyEquivalentModifierMask == [.command])
+    }
+
     /// One Quit (CMUX-630, Leo 2026-11-15: "we should just have the one quit and it's the same quit when i right
     /// click the icon in the dock"): the cmux menu ends with Quit cmux (Cmd-Q) and no other quit; the quits that end
     /// the sessions stay command palette rows.

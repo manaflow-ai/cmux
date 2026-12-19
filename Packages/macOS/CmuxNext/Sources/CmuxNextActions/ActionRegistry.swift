@@ -45,7 +45,14 @@ public final class ActionRegistry {
 
     /// Settings > General > Work style is Terminals: Cmd-T and Cmd-N open a terminal, so Ctrl-` opens the other kind,
     /// the New Tab page (``WorkStyleKeys``). `SettingsApplier` sets it.
-    public var terminalsWorkStyle = false { didSet { if oldValue != terminalsWorkStyle { shortcutIndex = nil } } }
+    public var terminalsWorkStyle = false {
+        didSet {
+            if oldValue != terminalsWorkStyle {
+                shortcutIndex = nil
+                shortcutBindingsDidChange?()
+            }
+        }
+    }
 
     /// User shortcut overrides (from `cmux.json` `shortcuts`). A stored nil
     /// removes the default shortcut.
@@ -93,6 +100,10 @@ public final class ActionRegistry {
     /// Called when a bound toggle's `paletteState` changes after its run returned (a cmux.json write that
     /// lands later): the open palette reads its rows again. The palette installs it.
     @ObservationIgnored public var paletteStateDidChange: (@MainActor () -> Void)?
+    /// Called after a shortcut binding changes so native surfaces that cache
+    /// key equivalents can update without waiting for the settings file to
+    /// reload.
+    @ObservationIgnored public var shortcutBindingsDidChange: (@MainActor () -> Void)?
     /// Customize Menu…: opens Settings > Menus on that menu. The App installs it; nil shows no row.
     @ObservationIgnored public var customizeMenu: (@MainActor (ActionMenuContext) -> Void)?
     /// The rows apps add to a whole right-click menu on `target` (`contributes.menus`): drawn
