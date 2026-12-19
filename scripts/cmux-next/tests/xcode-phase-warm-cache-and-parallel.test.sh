@@ -104,6 +104,17 @@ out4="$(run_rbh EXPANDED_CODE_SIGN_IDENTITY="Developer ID" CMUX_TIMESTAMP= 2>&1)
 signs4="$(wc -l < "$rbh_dir/codesign.log" | tr -d ' ')"
 (( signs4 > signs3 )) || fail "rbh CMUX_TIMESTAMP change did not invalidate stamp"
 
+# Deleting one of the 5 helper apps forces a rebuild instead of a false warm hit.
+rm -rf "$rbh_dir/build/app.app/Contents/Helpers/cmux-remote-browser-host.app/Contents/Frameworks/cmux-remote-browser-host Helper (GPU).app"
+out4b="$(run_rbh EXPANDED_CODE_SIGN_IDENTITY="Developer ID" CMUX_TIMESTAMP= 2>&1)" || fail "rbh run 4b failed" "$out4b"
+signs4b="$(wc -l < "$rbh_dir/codesign.log" | tr -d ' ')"
+(( signs4b > signs4 )) || fail "rbh missing helper did not trigger rebuild"
+
+# CMUX_CEF_PATH set without a CEF manifest must succeed cleanly (trailing empty JSON line).
+out_local_cef="$(run_rbh CMUX_CEF_PATH="$rbh_dir/local-cef" CMUX_CEF_MANIFEST="$rbh_dir/missing-manifest.json" 2>&1)" \
+  || fail "rbh with CMUX_CEF_PATH and missing manifest failed" "$out_local_cef"
+grep -q "CMUX_CEF_PATH is set" < <(printf '%s\n' "$out_local_cef") || fail "rbh did not hit CMUX_CEF_PATH branch" "$out_local_cef"
+
 # Failing run must NOT leave a stale output stamp.
 printf '{"sha256":"2222222222222222222222222222222222222222222222222222222222222222"}\n' > "$rbh_dir/cef-manifest.json"
 if run_rbh >/dev/null 2>&1; then

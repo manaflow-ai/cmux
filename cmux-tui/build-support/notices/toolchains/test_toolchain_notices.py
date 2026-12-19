@@ -263,6 +263,11 @@ class ToolchainNoticesTest(unittest.TestCase):
         tn.install(manifest, resources)
         self.assertEqual(gzip.decompress(gz.read_bytes()), self.fx.files["rust-1.95.0/COPYRIGHT-library.html"])
 
+        # Valid gzip header with corrupt deflate stream (raises zlib.error) is also repaired cleanly.
+        gz.write_bytes(b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03\xff\xff\xff")
+        tn.install(manifest, resources)
+        self.assertEqual(gzip.decompress(gz.read_bytes()), self.fx.files["rust-1.95.0/COPYRIGHT-library.html"])
+
     def test_install_refuses_a_text_that_does_not_match(self) -> None:
         (self.fx.texts / "rust-1.95.0/COPYRIGHT-library.html").write_bytes(b"edited\n")
         with self.assertRaises(tn.ManifestError):

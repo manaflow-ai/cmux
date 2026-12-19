@@ -107,10 +107,10 @@ for d, k in ((pin, "cef_sha256"), (pin, "sha256"), (pin, "asset"), (manifest, "s
 PYJSON
 )"
 {
-  IFS= read -r host_cef
-  IFS= read -r host_sha
-  IFS= read -r host_asset
-  IFS= read -r app_cef
+  IFS= read -r host_cef || true
+  IFS= read -r host_sha || true
+  IFS= read -r host_asset || true
+  IFS= read -r app_cef || true
 } <<< "$json_lines"
 if [[ -n "${CMUX_CEF_PATH:-}" ]]; then
   echo "warning: CMUX_CEF_PATH is set; the app's CEF is a local dist, so the host's CEF pin is not checked"
@@ -149,7 +149,17 @@ if [[ "$identity" != "-" ]]; then
   ts_mode=" ts=${CMUX_TIMESTAMP:-default}"
 fi
 want="$LAYOUT $host_sha $helper_sha $identity$ts_mode"
-if [[ -n "$prior_stamp" && "$prior_stamp" == "$want"       && -L "$dest/Contents/Frameworks/$FW_NAME"       && -x "$dest/Contents/Frameworks/$RBH_NAME Helper.app/Contents/MacOS/$RBH_NAME Helper" ]] &&
+helpers_present=1
+for suffix in "${RBH_HELPER_SUFFIXES[@]}"; do
+  helper_name="$RBH_NAME Helper$suffix"
+  if [[ ! -x "$dest/Contents/Frameworks/$helper_name.app/Contents/MacOS/$helper_name" ]]; then
+    helpers_present=0
+    break
+  fi
+done
+if [[ -n "$prior_stamp" && "$prior_stamp" == "$want" \
+      && -L "$dest/Contents/Frameworks/$FW_NAME" \
+      && "$helpers_present" == "1" ]] &&
   codesign --verify "$dest/Contents/MacOS/$RBH_NAME" 2>/dev/null; then
   mkdir -p "$(dirname "$stamp")"
   printf '%s' "$want" > "$stamp"

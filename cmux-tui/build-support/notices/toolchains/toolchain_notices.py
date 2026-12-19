@@ -60,6 +60,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import zlib
 from typing import List, Optional
 
 HERE = Path(__file__).resolve().parent
@@ -242,7 +243,7 @@ def _target_matches(dest: Path, target: Path, text: Text) -> bool:
         data = target.read_bytes()
         if text.COMPRESSED:
             data = gzip.decompress(data)
-    except (OSError, EOFError):
+    except (OSError, EOFError, zlib.error):
         return False
     return hashlib.sha256(data).hexdigest() == text.sha256
 
