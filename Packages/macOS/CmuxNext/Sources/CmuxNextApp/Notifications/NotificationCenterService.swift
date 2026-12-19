@@ -21,7 +21,6 @@ import CmuxNextFocus
 @MainActor
 @Observable
 final class NotificationCenterService {
-    func postKeyRequestBanners(_ requests: KeyRequests) -> KeyRequests { requests.postBanners(on: desktop) }
     /// `notifications.*` from cmux.json (the mute action updates it at once).
     var preferences = NotificationPreferences() {
         didSet { CmuxToastCenter.shared.styles.configure(preferences.toastStyle); soundGate.apply(preferences.sounds); mutedCells.set(preferences.mutedWorkspaces) }
@@ -715,3 +714,4 @@ extension NotificationCenterService: AttentionBannerHost {
         return services.windows.controllers.contains { ownsKey($0) && viewedTab($0) == tabID && $0.content?.daemon.machineID == machine }
     }
 }
+@MainActor func postKeyRequestBanners(_ requests: KeyRequests, on desktop: DesktopNotifier) -> KeyRequests { requests.postBanners(on: desktop) }
