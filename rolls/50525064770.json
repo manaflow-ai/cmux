@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50525064770",
+  "recorded_at": "2026-12-19T18:58:37Z",
+  "reason": "cmux-tui 95f66d96d4ff changes the image's cmux-tui (pinned 4ed868fec5d8)",
+  "dry_run": false,
+  "cmux_tui": "95f66d96d4ffcc1e4a519cd0f7b8b21ee1b55ce9",
+  "fixes": [
+    {
+      "sha": "59c371918cc01092da1bb2e6af8601e30a59a475",
+      "mergedAt": "2026-12-19T17:52:09Z",
+      "subject": "build(cmux-remote): gate workspace and ssh-artifacts behind default features (#87058)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T18:58:37Z",
+    "snapshot_id": "sh-8a5b3e43a7674f57af6dee3225ccaf7b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50525064770): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1af93139fcb1d4738aa860f8ae3316fc9a94170d",
+    "image": "cloud-native-auto-95f66d96-50525064770-1",
+    "revision": "ci-50525064770-1",
+    "at": "2026-12-19T18:58:37Z"
+  },
+  "rolled_back": false
+}
