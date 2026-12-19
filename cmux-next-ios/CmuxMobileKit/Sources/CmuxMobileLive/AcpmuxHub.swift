@@ -13,6 +13,15 @@ import UniformTypeIdentifiers
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "acpmux")
 
+fileprivate struct PendingCatchUpPage {
+    let sessionID: String
+    let result: JSONValue
+    let throughSeq: UInt64?
+    let hasMore: Bool
+    let olderBefore: UInt64?
+    let generation: Int
+}
+
 /// The app's acpmux client for the connected Mac. It outlives links: each
 /// new link binds a fresh `acpmux` channel, runs `initialize` and
 /// `_acpmux/watch`, and re-attaches every open chat from its last seq.
@@ -68,6 +77,8 @@ public final class AcpmuxHub {
     @ObservationIgnored public var macLink: (any MacLink)?
 
     @ObservationIgnored var connection: AcpmuxConnection?
+    @ObservationIgnored fileprivate var catchUpGeneration = 0
+    @ObservationIgnored fileprivate var pendingCatchUpPages: [String: PendingCatchUpPage] = [:]
     /// Recovers this hub's channel when a read stalls on it (`AcpmuxHub+Steady.swift`): the live
     /// coordinator opens a fresh `acpmux` channel on the same link and binds it. Nil: no recovery,
     /// a stalled read fails at its deadline as before.
@@ -352,6 +363,10 @@ public final class AcpmuxHub {
     /// `gate` says this phone's own check of the Mac passed; when it fails the channel just closes.
     public func bind(_ channel: (any LinkChannel)?, requestTimeout: Duration = .seconds(20),
                      until gate: (@Sendable () async -> Bool)? = nil) async {
+        if channel == nil {
+            catchUpGeneration &+= 1
+            pendingCatchUpPages.removeAll(keepingCapacity: true)
+        }
         // The list kept by the last run is read first (a launch's first bind only): the watch
         // below follows from its position.
         if channel != nil, let restoring = listRestoring { await restoring.value }
@@ -488,7 +503,8 @@ public final class AcpmuxHub {
                 // The list was followed from the position held, not read (`list_follow` has the rows).
                 "followed": .flag(followed != nil),
             ], detail: capabilities.sorted().joined(separator: ","))
-            for source in liveSources { source.linkUp() }
+            let pendingApplied = await applyPendingCatchUpPages()
+            for source in liveSources where !pendingApplied.contains(source.sessionID) { source.linkUp() }
             openChatsChanged(again: true)
             onWatchEvent?(.sessionsLoaded(Array(next.values)))
             if let followed {
@@ -654,7 +670,8 @@ public final class AcpmuxHub {
     public func source(sessionID: String, summary: AgentSessionSummary) -> AcpmuxSessionSource {
         let existing = (sources[sessionID] ?? []).compactMap(\.source)
         if let source = existing.last(where: { !$0.replay.requiresResync }) { return source }
-        let source = AcpmuxSessionSource(hub: self, sessionID: sessionID, summary: summary)
+        let pending = pendingCatchUpPages[sessionID]
+        let source = AcpmuxSessionSource(hub: self, sessionID: sessionID, summary: summary, pendingPage: pending)
         sources[sessionID] = (existing + [source]).map { WeakSource(source: $0) }
         // An open chat stays held (MEM-CAP): one the hub does not hold is read by id.
         if sessions[sessionID] == nil { resolvePins() }
@@ -993,6 +1010,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     var hasReaders: Bool { readers > 0 }
     fileprivate var replay = AcpmuxReplay<AgentSessionEvent>(limit: AcpmuxSessionSource.replayEventLimit)
     private var lastSeq = 0
+    var catchUpLastSeq: Int { lastSeq }
     /// The chat keeps the name its chat showed (acpmux titles.rs `KEPT`, a fork's title): its agent's own
     /// title events never rename it here, as acpmux never takes them for it.
     private var keepsName = false
@@ -1022,6 +1040,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
     }
     private var attaching = false
+    fileprivate var canApplyCatchUpPage: Bool { hub != nil && !attached && !attaching && !restoring }
+    fileprivate var canRetainCatchUpPage: Bool { hub != nil && !attached && !isGone }
     /// Records that arrive while attaching are applied after the attach page.
     private var held: [JSONValue] = []
     private var questions: [String: AgentQuestion] = [:]
@@ -1075,7 +1095,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         hub.capabilities.contains(elevationCapability) ? chatKindsWithElevation : chatKinds
     }
 
-    init(hub: AcpmuxHub, sessionID: String, summary: AgentSessionSummary) {
+    init(hub: AcpmuxHub, sessionID: String, summary: AgentSessionSummary,
+         pendingPage: PendingCatchUpPage? = nil) {
         self.hub = hub
         self.sessionID = sessionID
         self.summary = summary
@@ -1083,7 +1104,19 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         restoredPending = hub.pendingPrompts.load(pendingKey)
         keptPending = restoredPending
         restoreKept()
-        if hub.isReady { linkUp() } else { sayNoLinkAtOpen() }
+        if hub.isReady {
+            if let pendingPage {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let applied = await self.applyCatchUpPage(pendingPage.result)
+                    if applied { self.hub?.discardPendingCatchUpPage(sessionID: self.sessionID, generation: pendingPage.generation) }
+                }
+            } else {
+                linkUp()
+            }
+        } else {
+            sayNoLinkAtOpen()
+        }
     }
 
     /// A chat opened with no link (a relaunch offline, the Mac asleep) that shows the turns this
@@ -2880,6 +2913,123 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             out.failure = error
         }
         return out
+    }
+
+    /// Finishes a server-cache page through the same gap parser as an attach reply.
+    private static func readRest(
+        _ hub: AcpmuxHub, _ read: CatchUpRead, _ out: inout CatchUpPages,
+        request: (String, [String: JSONValue]) async throws -> JSONValue
+    ) async throws {
+        let page = out.result["events"]?.arrayValue ?? []
+        if read.fromKept, out.result["hasMore"] == .bool(true) {
+            out.page = page
+            out.keptTooOld = true
+            guard let through = out.result["pageThrough"]?.numberValue,
+                  let last = out.result["lastSeq"]?.numberValue,
+                  through == last, !page.isEmpty else { return }
+            out.opensOnPage = true
+        }
+        let opens = read.firstAttach || out.opensOnPage
+        if !opens {
+            var more = out.result["hasMore"] == .bool(true)
+            var cursor: Double?
+            if more, read.allowGap, let first = page.first?["seq"]?.numberValue, Int(first) > read.after + 1,
+               let newest = page.last?["seq"]?.numberValue {
+                let next = try await request("_acpmux/events", [
+                    "sessionId": .string(read.sessionID), "afterSeq": .number(newest),
+                    "limit": .number(Double(pageSize)), "kinds": kinds(hub),
+                ])
+                let events = next["events"]?.arrayValue ?? []
+                let nextMore = !events.isEmpty && next["hasMore"] == .bool(true)
+                if let after = events.first?["seq"]?.numberValue, Int(after) <= stateSeq(out.result) {
+                    out.page = page + events
+                    more = nextMore
+                } else if let tail = tailStart(page, after: read.after) {
+                    out.page = Array(page[tail.index...]) + events
+                    out.gap = tail.gap
+                    more = nextMore
+                } else {
+                    cursor = Double(read.after)
+                }
+            } else {
+                out.page = page
+            }
+            cursor = cursor ?? out.page.last?["seq"]?.numberValue
+            while more, let from = cursor {
+                let next = try await request("_acpmux/events", [
+                    "sessionId": .string(read.sessionID), "afterSeq": .number(from),
+                    "limit": .number(Double(pageSize)), "kinds": kinds(hub),
+                ])
+                let events = next["events"]?.arrayValue ?? []
+                out.page += events
+                cursor = events.last?["seq"]?.numberValue
+                more = !events.isEmpty && next["hasMore"] == .bool(true)
+            }
+        } else {
+            out.page = page
+        }
+        out.earlier = opens && out.result["hasMore"] == .bool(true)
+        if out.earlier {
+            if let first = out.page.firstIndex(where: isPrompt) {
+                out.page.removeFirst(first)
+            } else if let oldest = out.page.first?["seq"]?.numberValue {
+                let opener = try await request("_acpmux/events", [
+                    "sessionId": .string(read.sessionID), "beforeSeq": .number(oldest),
+                    "limit": .number(16), "kinds": .array([.string("user_message")]),
+                ])
+                let records = opener["events"]?.arrayValue ?? []
+                let start = records.lastIndex(where: isPrompt)
+                out.page = start.map { [records[$0]] + out.page } ?? out.page
+                out.earlier = start.map { $0 > 0 || opener["hasMore"] == .bool(true) } ?? false
+            }
+        }
+    }
+
+    /// Applies one relay-cache page through the normal catch-up state machine.
+    func applyCatchUpPage(_ result: JSONValue) async -> Bool {
+        guard !attached, !attaching, !restoring, let hub,
+              result["events"]?.arrayValue != nil else { return false }
+        retryTask?.cancel()
+        retryTask = nil
+        attaching = true
+        refillPending = false
+        generation += 1
+        let generation = generation
+        var read = CatchUpRead(sessionID: sessionID, after: lastSeq, allowGap: gapFill == nil,
+                               fromKept: keptRestored)
+        for _ in 0..<2 {
+            var pages = CatchUpPages()
+            pages.result = result
+            var requests = 0
+            do {
+                try await Self.readRest(hub, read, &pages) { [weak self] method, params in
+                    guard let self, self.generation == generation, !Task.isCancelled else {
+                        throw CancellationError()
+                    }
+                    requests += 1
+                    return try await hub.request(method, .object(params), timeout: Self.pageTimeout)
+                }
+            } catch {
+                pages.failure = error
+            }
+            pages.requests = requests
+            guard generation == self.generation else { return false }
+            guard pages.failure == nil else { break }
+            let again = caughtUp(pages, read, generation)
+            if !again, attached {
+                attached = false
+                linkUp()
+                return true
+            }
+            guard again, !refillPending, lastSeq == 0 else { break }
+            read = CatchUpRead(sessionID: sessionID, after: 0)
+        }
+        guard generation == self.generation else { return false }
+        attaching = false
+        attachTask = nil
+        held = []
+        linkUp()
+        return true
     }
 
     /// Applies a catch-up's pages. False when it caught up or ended (failed: a retry is

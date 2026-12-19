@@ -18,6 +18,8 @@ redundant_clone = "warn"
 
 [workspace.dependencies]
 cmux-mobile-link = { path = "crates/cmux-mobile-link" }
+cmux-mobile-core = { path = "../../cmux-tui/crates/cmux-mobile-core" }
+cmux-relay-snapshot = { path = "../../cmux-tui/crates/cmux-relay-snapshot" }
 # Page-level terminal size claim debounce shared with the daemon's terminal sizing rules.
 cmux-terminal-sizing = { path = "../../cmux-tui/crates/cmux-terminal-sizing" }
 # The build space value and its fail-closed rule, shared with the Mac's other Rust cloud clients.
