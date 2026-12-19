@@ -23,6 +23,7 @@
 // HEAP_SNAPSHOT=DIR writes each launch's V8 heap snapshots (shown page; in xN also a hidden one) for DevTools.
 // HEAP_RETAINERS=1 prints per launch the renderers' memory-infra allocators and what holds the JS heap
 // (heapRetainers.ts: dominator tree, self size by class over the empty launch).
+// CLIENT_STATE=1 prints after each launch every page's acpmux client state (events, rows, paging, collections of 50+).
 // HIDDEN=0 keeps every chat shown; HIDDEN_FOCUS=1 lets hidden chats keep composer focus (the fake hide before
 // cmux#45531).
 // CASES=long runs only empty x1, long x1, empty xN, long xN. CASES=long-many runs only empty xN and long xN; with
@@ -1423,6 +1424,58 @@ try {
       const heapMb = usedSize / 1048576;
       const elements = await shownPage.page.evaluate(() => document.getElementsByTagName("*").length);
       console.log(`  ${name}: JS heap ${heapMb.toFixed(1)} MB; shown page ${elements} elements`);
+      if (process.env.CLIENT_STATE) {
+        for (const [which, { page }] of pages.entries()) {
+          const state = await page.evaluate(() => {
+            const isClient = (value: any) =>
+              !!value && typeof value === "object" && typeof value.lastSeq === "number" && "selectedSessionId" in value;
+            let client: any;
+            for (const element of document.querySelectorAll("*")) {
+              const key = Object.keys(element).find((name) => name.startsWith("__reactFiber$"));
+              for (let fiber = key ? (element as any)[key] : undefined; fiber && !client; fiber = fiber.return)
+                for (
+                  let hook = fiber.memoizedState;
+                  hook && typeof hook === "object" && "next" in hook;
+                  hook = hook.next
+                )
+                  if (isClient(hook.memoizedState?.current)) {
+                    client = hook.memoizedState.current;
+                    break;
+                  }
+              if (client) break;
+            }
+            if (!client) return { error: "no client" };
+            return {
+              events: client.events?.length,
+              firstSeq: client.events?.[0]?.seq,
+              rows: client.rows?.size ?? client.rows?.length,
+              following: client.following,
+              newerLeft: client.newerLeft,
+              replayThrough: client.replayThrough,
+              loadingOlder: client.loadingOlder,
+              snapshotHold: client.snapshotHold,
+              placeholders: client.indexedPlaceholders?.size,
+              gaps: client.indexedGaps?.length,
+              shedRetryAt: client.shedRetryAt,
+              sizes: Object.fromEntries(
+                Object.entries(client)
+                  .map(([key, value]: [string, any]) => [
+                    key,
+                    value instanceof Map || value instanceof Set
+                      ? value.size
+                      : Array.isArray(value)
+                        ? value.length
+                        : value && typeof value === "object" && typeof value.size === "number"
+                          ? value.size
+                          : -1,
+                  ])
+                  .filter(([, size]) => (size as number) >= 50),
+              ),
+            };
+          });
+          console.log(`  ${name}: page ${which} client ${JSON.stringify(state)}`);
+        }
+      }
       if (process.env.CPU_PROFILE_S) {
         // CPU_PROFILE_S=N: N s of the renderer's JS, by self time, from the first (hidden) page and the shown page.
         for (const at of [0, pages.length - 1]) {
