@@ -28,7 +28,7 @@ final class HomeLinkPreviewProvider: HomeLinkPreviewing {
         if url.isFileURL { return filePreview(url, kind: kind) }
         if url.scheme == "https" { return gitHubPreview(url, kind: kind) }
         guard let services,
-              let link = CmuxAppLinks.link(for: url, linkScheme: services.linkScheme, chiefHost: services.agentTabs.chiefHost) else {
+              let link = DeepLink.appLink(for: url, linkScheme: services.linkScheme, chiefHost: services.agentTabs.chiefHost) else {
             return closed(kind, url.lastPathComponent)
         }
         switch link.target {
@@ -74,7 +74,7 @@ final class HomeLinkPreviewProvider: HomeLinkPreviewing {
             if let lines { out.lines = lines; out.monospaced = kind == .code } else { out.status = HomeLinkPreviewStrings.closed; out.statusTone = .danger }
             return out
         }
-        guard let services, let link = CmuxAppLinks.link(for: url, linkScheme: services.linkScheme, chiefHost: services.agentTabs.chiefHost) else { return out }
+        guard let services, let link = DeepLink.appLink(for: url, linkScheme: services.linkScheme, chiefHost: services.agentTabs.chiefHost) else { return out }
         let tabID: String? = switch link.target {
         case .tab(let id): id
         case .pane(let id): services.pane(id: id)?.tabs.first?.id
