@@ -6,7 +6,7 @@ name: CI main full suite
 # schedule or a run's completion dispatches CI on main's HEAD when no
 # full-suite run is in flight and the last one ended at least the batch gap
 # (main_full_suite.py DEFAULT_GAP_MINUTES, 30 min) ago. A red result covers the
-# commits that landed during one run and its gap. The every-30-minutes
+# commits that landed during one run and its gap. The :23 and :38
 # schedule is the gap's tail and a backstop for a missed event. It keeps one tracking issue open while main is
 # red, and names the merged pull requests suspected of each new failure, on
 # the issue and on those pull requests (main_regression_attribution.py).
@@ -18,13 +18,16 @@ name: CI main full suite
 on:
   push:
     branches: [main]
-  # Together every 30 min: the tail of the batch gap (main_full_suite.py DEFAULT_GAP_MINUTES), so the
-  # newest HEAD starts within 30 min of the gap passing even with no push after it. The first, three-hourly
-  # entry is also the report job's re-sync tick; the others run only the dispatch gate.
+  # Together every hour at :23 and :38: the tail of the batch gap (main_full_suite.py DEFAULT_GAP_MINUTES),
+  # so the newest HEAD starts within 45 min of the gap passing even with no push after it. The second tick sits
+  # at :38, not :53: the repository's GITHUB_TOKEN hour resets near :55, and a :53 tick (run ~:57) put a whole
+  # CI run's calls into the reset's first minutes (sampler, 11-29: 2,101-3,210 of 5,000 used in the first
+  # 5 min, dry 9-14 min in; R&D card rc-cdd0bff3). The first, three-hourly entry is also the report job's
+  # re-sync tick; the others run only the dispatch gate.
   schedule:
     - cron: "23 */3 * * *"
     - cron: "23 1-2,4-5,7-8,10-11,13-14,16-17,19-20,22-23 * * *"
-    - cron: "53 * * * *"
+    - cron: "38 * * * *"
   workflow_dispatch:
     inputs:
       force:
