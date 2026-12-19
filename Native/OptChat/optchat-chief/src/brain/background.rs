@@ -76,8 +76,64 @@ impl Brain {
                 return;
             }
         };
+        self.finish_background(session, after, conversation, draining, &events);
+    }
+
+    /// Catch up a report that could already have ended while the old
+    /// listener owned the route. Never wait on an unreliable history
+    /// socket on the brain's input thread.
+    pub(super) fn check_draining(&self, session: String, after: u64) {
+        let agents = self.agents.clone();
+        let tx = self.tx.clone();
+        let log = self.log.clone();
+        let started = std::thread::Builder::new()
+            .name("chief-background-catchup".into())
+            .spawn(move || match agents.events(&session, after) {
+                Ok(events) => {
+                    let _ = tx.send(super::Input::DrainingEvents {
+                        session,
+                        after,
+                        events,
+                    });
+                }
+                Err(e) => log(&format!(
+                    "reading the moved command's background report: {e}"
+                )),
+            });
+        if let Err(e) = started {
+            (self.log)(&format!("starting background catch-up: {e}"));
+        }
+    }
+
+    pub(super) fn recovered_background(
+        &mut self,
+        session: &str,
+        after: u64,
+        events: &[cmux_chief::acp::AcpmuxEvent],
+    ) {
+        // An actual end event or a reconnect may already have posted
+        // this result and retired the session.
+        let Some(i) = self
+            .draining
+            .iter()
+            .position(|d| d.session == session && d.after == after)
+        else {
+            return;
+        };
+        let conversation = self.draining[i].conversation.clone();
+        self.finish_background(session, after, conversation, Some(i), events);
+    }
+
+    fn finish_background(
+        &mut self,
+        session: &str,
+        after: u64,
+        conversation: Option<String>,
+        draining: Option<usize>,
+        events: &[cmux_chief::acp::AcpmuxEvent],
+    ) {
         let mut fold = TurnFold::following(after);
-        for event in &events {
+        for event in events {
             fold.apply(event);
             if fold.ended().is_some() {
                 break;

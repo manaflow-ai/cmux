@@ -119,7 +119,9 @@ pub fn adopt_orphan(
         Err(e) if e.contains("no session matches") => {
             return finish_orphan(chat, &orphan.session);
         }
-        Err(e) if !orphan.owner_stopped => return Err(e),
+        // The owner already sent cancel. Never purge the only durable
+        // copy of a receipt after the local database refused its write.
+        Err(e) if !orphan.owner_stopped || chat.status().fatal.is_some() => return Err(e),
         Err(e) => log(&format!("reading stopped session {}: {e}", orphan.session)),
     }
     if let Err(e) = agents.end_session(&orphan.session)
@@ -178,7 +180,6 @@ fn fold_orphan(
         .after
         .max(crate::state::folded(chat, &orphan.session));
     let mut fold = TurnFold::after(after);
-    let mut entries = Vec::new();
     let pending = Pending::read(chat, &orphan.session, after)?;
     let replay = pending
         .terminal
@@ -187,12 +188,19 @@ fn fold_orphan(
         .chain(pending.completed)
         .min();
     let mut prefix = replay.map(TurnFold::after);
-    agents.visit_event_pages(
+    let mut saved = pending;
+    let mut write = Ok(());
+    let read = agents.visit_event_pages(
         &orphan.session,
         replay.unwrap_or(after),
         None,
         &|| true,
         &mut |page| {
+            if write.is_err() {
+                return;
+            }
+            let before = fold.seq();
+            let mut entries = Vec::new();
             for event in page {
                 if event.seq <= after {
                     if let Some(prior) = &mut prefix {
@@ -209,18 +217,42 @@ fn fold_orphan(
                 }
                 entries.extend(fold.apply_history(&event));
             }
+            if fold.seq() == before {
+                return;
+            }
+            // Stop can force a close even if the next read fails. Commit
+            // this page's receipts before asking for its successor and
+            // invalidate a stale preview in the very same transaction.
+            // The replay cursor suffices until close, so a long stream
+            // never rewrites its whole preview on every page.
+            let mut cursors = saved.changes(&orphan.session, &fold);
+            if saved.terminal.is_some() {
+                cursors.push((crate::state::partial_key(&orphan.session), None));
+            }
+            write = append_folded(chat, &orphan.session, &entries, fold.seq(), cursors, log);
+            saved = Pending::of(&fold);
         },
-    )?;
+    );
+    write?;
+    if read.is_err() && fold.seq() == after {
+        // A partial replay cannot safely replace a previous preview.
+        return read;
+    }
     if let Some(prior) = prefix {
         fold.restore_pending(prior, pending.reply.is_some(), pending.terminal.is_some());
     }
-    entries.extend(fold.finish(None));
-    // A failed end_session can leave this turn running. Keep the first
-    // pending chunk recoverable even when this adoption saw it first.
-    let seq = fold.seq();
-    let mut cursors = pending.changes(&orphan.session, &fold);
-    if fold.terminal_after().is_some() || pending.terminal.is_some() {
+    // Do not finalize a reply halfway through a recoverable read.
+    let entries = if read.is_ok() || orphan.owner_stopped {
+        fold.finish(None)
+    } else {
+        Vec::new()
+    };
+    let mut cursors = saved.changes(&orphan.session, &fold);
+    if fold.terminal_after().is_some() || saved.terminal.is_some() {
         cursors.push(stage_terminal(&mut fold, &orphan.session)?);
     }
-    append_folded(chat, &orphan.session, &entries, seq, cursors, log)
+    if !entries.is_empty() || !cursors.is_empty() {
+        append_folded(chat, &orphan.session, &entries, fold.seq(), cursors, log)?;
+    }
+    read
 }

@@ -3200,8 +3200,9 @@ impl Brain {
         // ending the session would kill that work and its promised report.
         // The runner read the move's answer before it finished; the brain's
         // own note of it (`SteerBackgrounded`) may come after this.
-        let moved = self.moved.as_deref() == Some(key) || self.interrupt.moved_work();
-        match pending {
+        let moved =
+            outcome.drain_only || self.moved.as_deref() == Some(key) || self.interrupt.moved_work();
+        match pending.filter(|_| !outcome.drain_only) {
             Some((_, sig, view_identity))
                 if !uncached && !steer_left && tokens < KEEP_MAX_TOKENS =>
             {
@@ -3229,6 +3230,11 @@ impl Brain {
                     after: kept.after,
                     conversation,
                 });
+                if outcome.drain_only {
+                    // The end notification may have been consumed by
+                    // the foreground route before this handoff.
+                    self.check_draining(kept.session, kept.after);
+                }
             }
             _ => {
                 if uncached {

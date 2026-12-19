@@ -493,6 +493,9 @@ pub struct TurnOutcome {
     /// The session this turn left running for the next turn (`TurnStart::keep`
     /// and a clean end); None: the session was ended.
     pub kept: Option<Kept>,
+    /// A confirmed background move owns the session, but the foreground
+    /// cannot reuse it (for example, a lost final background page).
+    pub drain_only: bool,
     /// The host stopped the turn at its cost limit: the estimated dollars.
     pub budget_stopped: Option<f64>,
     /// The turn failed before its prompt reached a harness (its session did
@@ -1567,11 +1570,22 @@ pub fn run_with_drafts(
     // carried turn. A retryable error does not prove an earlier
     // tool had no effects. Never replay it after a history gap.
     let recorded = fold.ended().and_then(|e| e.error.as_deref());
-    let no_replay = history_gap.get() && fold.saw_tool();
+    // A clean first read on the replacement link can contain a command
+    // that already acted and a retryable model error. Do not repeat it,
+    // even when reconnection itself never failed a history RPC.
+    let no_replay = fold.saw_tool()
+        && (history_gap.get()
+            || handoff_until.is_some()
+            || (answered && (recorded.is_some() || answer_failed)));
     // A transport failure leaves the result in doubt. Preserve
     // confirmed model errors and their recovery instructions, even
     // when a harness reports its quota only in the RPC response.
-    if no_replay && !acknowledged_cancel && !is_cancelled(recorded) && !interrupt.is_set() {
+    if history_gap.get()
+        && no_replay
+        && !acknowledged_cancel
+        && !is_cancelled(recorded)
+        && !interrupt.is_set()
+    {
         use crate::auto_resume::{StopKind, classify_error};
         unconfirmed |= match recorded {
             None => answer_failed,
@@ -1678,20 +1692,26 @@ pub fn run_with_drafts(
     // answer decides whether the session outlives the turn (acpmux bounds
     // the request at 5 s).
     let moved_work = interrupt.settled_moved_work(Duration::from_secs(6));
-    let kept = ((start.keep || moved_work)
-        && !interrupt.ends_session()
+    // A moved command has a separate lifetime. A missing page forbids
+    // another foreground prompt on this session, but killing the session
+    // also kills that command and its pending report.
+    let can_follow = !interrupt.ends_session() && orphan.is_none() && moved.is_none();
+    let reusable = can_follow
         && !fold.expects_carry()
         && missing_page.get().is_none()
-        && orphan.is_none()
-        && moved.is_none()
         && (error.is_none() || resumable)
         && !answer_failed
         && (!cancelled || resumable)
         && !forced_end
-        && fold.ended().is_some())
-    .then(|| Kept {
+        && fold.ended().is_some();
+    let drain_only = can_follow && moved_work && (!reusable || fold.background_after().is_some());
+    let kept = ((reusable && (start.keep || moved_work)) || drain_only).then(|| Kept {
         session: session.clone(),
-        after: fold.seq(),
+        after: if drain_only {
+            fold.background_after().unwrap_or(fold.seq())
+        } else {
+            fold.seq()
+        },
         cost_total: cost.map(micros),
         context: fold
             .requests()
@@ -1777,7 +1797,8 @@ pub fn run_with_drafts(
         done_draft,
         cancelled,
         unstarted: false,
-        no_replay: no_replay || unconfirmed,
+        no_replay: no_replay || unconfirmed || moved_work,
+        drain_only,
         error,
         orphan,
         harness: Some(Box::new(admitted)),

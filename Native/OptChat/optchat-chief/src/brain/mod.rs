@@ -158,6 +158,13 @@ pub enum Input {
         key: String,
         moved: bool,
     },
+    /// A report may already be in the log when a foreground reader
+    /// hands its session to the background follower.
+    DrainingEvents {
+        session: String,
+        after: u64,
+        events: Vec<cmux_chief::acp::AcpmuxEvent>,
+    },
     TurnEnded {
         key: String,
         /// Boxed: the outcome and its stats are the largest input.
@@ -2011,6 +2018,11 @@ impl Brain {
             }
             Input::SteersWithdrawn { key, all } => self.steers_withdrawn(&key, all),
             Input::SteerBackgrounded { key, moved } => self.steer_backgrounded(&key, moved),
+            Input::DrainingEvents {
+                session,
+                after,
+                events,
+            } => self.recovered_background(&session, after, &events),
             Input::TurnEnded { key, outcome } => {
                 if self.steering.iter().any(|s| s.key == key) {
                     // The normal answer and the receipt use separate waiters on

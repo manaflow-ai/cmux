@@ -1117,7 +1117,16 @@ fn route(turns: &Mutex<HashMap<String, TurnRoute>>, sink: &Sink, n: Notification
             let mut turns = turns
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if kind == "background_turn" && !turns.contains_key(session) {
+            if kind == "background_turn" {
+                // Kept sessions retain a route until the next prompt or
+                // reconnect. A route whose reader already returned cannot
+                // consume a report owed to the background follower.
+                if let Some(turn) = turns.get(session) {
+                    if turn.tx.send(event_signal(&n.method, &n.params)).is_ok() {
+                        return;
+                    }
+                    turns.remove(session);
+                }
                 let state = n
                     .params
                     .pointer("/msg/state")
@@ -2179,6 +2188,47 @@ fn models_params(harness: &str) -> Value {
         json!({})
     } else {
         json!({"localOnly": true})
+    }
+}
+
+#[cfg(test)]
+mod background_route_tests {
+    use super::*;
+
+    #[test]
+    fn a_held_session_reports_after_its_foreground_reader_left() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let turns = Mutex::new(HashMap::from([(
+            "s1".to_string(),
+            TurnRoute {
+                tx,
+                spoke: true,
+                follow: None,
+            },
+        )]));
+        let (events, received) = std::sync::mpsc::channel();
+        let sink: Sink = Arc::new(move |event| {
+            let _ = events.send(event);
+        });
+        let notify = |state: &str| {
+            route(
+                &turns,
+                &sink,
+                Notification {
+                    method: "_acpmux/event".into(),
+                    params: json!({"sessionId":"s1","kind":"background_turn","dir":"mux","msg":{"state":state}}),
+                },
+            )
+        };
+        notify("started");
+        assert!(matches!(rx.try_recv(), Ok(TurnSignal::Noted)));
+        assert!(received.try_recv().is_err());
+        drop(rx);
+        notify("ended");
+        assert!(
+            matches!(received.try_recv(),Ok(AgentEvent::BackgroundTurn{session_id,state}) if session_id=="s1" && state=="ended")
+        );
+        assert!(received.try_recv().is_err());
     }
 }
 

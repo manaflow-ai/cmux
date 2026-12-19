@@ -169,6 +169,9 @@ pub struct TurnFold {
     /// between two Chief turns of a kept session: its lines are not this
     /// turn's, and its words never join this turn's reply.
     in_background_turn: bool,
+    /// A report can start after the foreground result but before
+    /// the prompt waiter gives the session back to the brain.
+    background_after: Option<u64>,
     /// The fold reads the turns Claude Code runs on its own (`following`):
     /// only the lines inside a `background_turn` bracket count.
     follow_background: bool,
@@ -317,6 +320,10 @@ impl TurnFold {
         self.last_seq
     }
 
+    pub(crate) fn background_after(&self) -> Option<u64> {
+        self.background_after
+    }
+
     pub(crate) fn ended_on_denial(&self) -> bool {
         self.denied_call.is_some() && is_cancelled(self.ended().and_then(|e| e.error.as_deref()))
     }
@@ -373,6 +380,10 @@ impl TurnFold {
                 self.ended = Some(Ended { error: None });
                 self.in_background_turn = false;
                 return out;
+            }
+            if started && !self.follow_background && self.ended.is_some() {
+                self.background_after
+                    .get_or_insert(event.seq.saturating_sub(1));
             }
             self.in_background_turn = started;
             return out;

@@ -433,6 +433,18 @@ fn serve_with_history(
                         "_acpmux/events" => {
                             let after = req["params"]["afterSeq"].as_u64().unwrap();
                             let prompt = events.first().map(|e| &e["msg"]["promptId"]);
+                            if prompt.is_some_and(|p| p == "stop-page") {
+                                if after < 7 {
+                                    send(reply(
+                                        json!({"events": &events[after as usize..7],"hasMore":true}),
+                                    ));
+                                } else {
+                                    send(
+                                        json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"last page unavailable"}}),
+                                    );
+                                }
+                                continue;
+                            }
                             if prompt.is_some_and(|p| {
                                 p == "carry-final-gap" || p == "carry-late-final-gap"
                             }) {
@@ -834,7 +846,16 @@ fn a_final_carried_result_after_the_prompt_answer_precedes_an_unreadable_backgro
     check_carry("carry-late-final-gap");
 }
 
+#[test]
+fn a_moved_job_survives_an_unread_page_after_a_confirmed_foreground_result() {
+    check_carry_move("carry-final-gap", true);
+}
+
 fn check_carry(prompt: &str) {
+    check_carry_move(prompt, false);
+}
+
+fn check_carry_move(prompt: &str, moved: bool) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -851,7 +872,9 @@ fn check_carry(prompt: &str) {
     start.limit = Some(Duration::from_secs(12));
     // An eligible warm session must survive the gap and the correction.
     start.keep = prompt == "carry-gapped" || prompt.ends_with("final-gap");
-    let began = std::time::Instant::now();
+    if moved {
+        interrupt.set_moved_work();
+    }
     if prompt.ends_with("final-gap") {
         start.limit = Some(Duration::from_secs(6));
     }
@@ -869,12 +892,12 @@ fn check_carry(prompt: &str) {
         &optchat_chief::trace::Trace::off(),
     );
     if prompt.ends_with("final-gap") {
-        assert!(
-            began.elapsed() < Duration::from_secs(4),
-            "final result held until timeout: {:?}",
-            outcome.error
+        assert_eq!(
+            outcome.kept.is_some(),
+            moved,
+            "movement must survive without foreground reuse"
         );
-        assert!(outcome.kept.is_none());
+        assert_eq!(outcome.drain_only, moved);
         assert!(
             outcome
                 .reply
@@ -902,6 +925,17 @@ fn check_carry(prompt: &str) {
         .collect();
     if prompt.ends_with("final-gap") {
         assert!(reads.contains(&15), "{reads:?}");
+        // Recovery cannot wait for a background approval after the
+        // foreground has settled. Only the prompt's final-read retries
+        // may reread that page, never a carry watchdog.
+        assert!(
+            reads.iter().filter(|&&seq| seq == 15).count() <= 4,
+            "{reads:?}"
+        );
+        assert_eq!(
+            requests.iter().any(|r| r["method"] == "_acpmux/kill"),
+            !moved
+        );
         assert_eq!(
             requests
                 .iter()
@@ -2242,4 +2276,112 @@ fn streaming_prose_cannot_starve_a_correction() {
     );
     assert!(outcome.cancelled, "{:?}", outcome.error);
     assert_eq!(a.prompts.len(), 1);
+}
+
+#[test]
+fn a_stopped_orphan_preserves_a_confirmed_exit_before_a_failed_successor() {
+    orphan_page_gap(true);
+}
+
+#[test]
+fn a_running_orphan_preserves_a_confirmed_exit_before_a_failed_successor() {
+    orphan_page_gap(false);
+}
+
+fn orphan_page_gap(stopped: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mut events = turn_events("stop-page");
+    streamed_exit(&mut events);
+    serve_with_history(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+        &[],
+        events,
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    chat.put_state(&[
+        ("fold-terminal/s-1".into(), Some("4".into())),
+        (
+            "fold-partial/s-1".into(),
+            Some(json!(["old preview"]).to_string()),
+        ),
+    ])
+    .unwrap();
+    let orphan = turn::Orphan {
+        session: "s-1".into(),
+        after: 6,
+        owner_stopped: stopped,
+    };
+    let result = turn::adopt_orphan(&*port, &chat, &orphan, &|_| {});
+    if stopped {
+        result.unwrap();
+    } else {
+        assert!(result.is_err());
+    }
+    assert_eq!(chat.status().messages, 1);
+    assert_eq!(chat.message(0).unwrap().1, "receipt QZ-318");
+    assert!(chat.state("fold-partial/s-1").unwrap().is_none());
+    let calls = requests.lock().unwrap();
+    assert_eq!(calls.iter().any(|r| r["method"] == "_acpmux/kill"), stopped);
+    assert_eq!(
+        calls.iter().any(|r| r["method"] == "session/cancel"),
+        stopped
+    );
+    let reads: Vec<_> = calls
+        .iter()
+        .filter(|r| r["method"] == "_acpmux/events")
+        .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
+        .collect();
+    assert_eq!(reads, [4, 7]);
+}
+
+#[test]
+fn a_clean_handoff_after_a_carried_tool_cannot_replay_a_command() {
+    use optchat_chief::acpmux::TurnSignal;
+    let dir = tempfile::tempdir().unwrap();
+    let agents = common::FakeAgents::new(Box::new(|_, _| {
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            json!({"dir":"mux","kind":"turn_end","msg":{}}),
+            json!({"dir":"mux","kind":"turn_result","msg":{"status":"completed","carriedTo":{"turnId":"t2"}}}),
+            json!({"dir":"mux","kind":"turn_started","msg":{"carried":["optchat-steer:x:1"]}}),
+        ]
+    }));
+    let start = paged_start(dir.path(), "moved");
+    let interrupt = Interrupt::new();
+    let trace = optchat_chief::trace::Trace::off();
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let outcome = turn::run(
+        &*agents,
+        &chat,
+        &start,
+        &interrupt,
+        &|msg| {
+            if msg.contains("following it") {
+                agents.append_events("s1", vec![
+                common::update("tool_call",json!({"toolCallId":"x","title":"Bash","rawInput":{"command":"apply"}})),
+                common::update("tool_call_update",json!({"toolCallId":"x","status":"completed","rawOutput":{"stdout":"done"}})),
+                json!({"dir":"mux","kind":"turn_error","msg":{"error":"connection error"}}),
+                json!({"dir":"mux","kind":"turn_result","msg":{"status":"failed","error":"connection error"}}),
+            ]);
+                let tx = agents.inner.lock().unwrap().signals["s1"].clone();
+                tx.send(TurnSignal::Handoff).unwrap();
+                tx.send(TurnSignal::Noted).unwrap();
+            }
+        },
+        &|_, _| {},
+        &trace,
+    );
+    assert!(outcome.reply.is_none());
+    assert_eq!(outcome.stats.tools, 1);
+    assert!(outcome.no_replay, "{:?}", outcome.error);
+    turn::run_after_capacity_waits(outcome, &start, &interrupt, &|_| {}, &trace, |_| {
+        panic!("unexpected replay")
+    });
+    assert_eq!(agents.inner.lock().unwrap().prompts.len(), 1);
 }

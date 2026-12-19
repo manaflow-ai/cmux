@@ -703,6 +703,82 @@ fn moved_work_survives_a_move_answer_that_comes_after_the_turn_ends() {
     moved_work_outlives_its_turn(true);
 }
 
+/// The foreground reads a complete background report on the final
+/// page before handing its session back. There is no extra notification.
+#[test]
+fn an_early_background_report_survives_and_does_not_accept_a_new_prompt() {
+    let mut h = harness(long_tool_script());
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.steering = true;
+        a.steer_at_end = true;
+        a.backgrounds = true;
+    }
+    h.brain.set_steer_deadline(Some(Duration::from_millis(20)));
+    running(&mut h, "run the long build");
+    h.say("user_local", "while that runs: what is 5 plus 6?");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while h.agents.inner.lock().unwrap().background_answers == 0 {
+        assert!(std::time::Instant::now() < deadline, "no background move");
+        tick(&mut h);
+    }
+    h.agents.append_events(
+        "s1",
+        vec![
+            serde_json::json!({"dir":"mux","kind":"turn_end","msg":{}}),
+            serde_json::json!({"dir":"mux","kind":"turn_result","msg":{"status":"completed"}}),
+        ],
+    );
+    h.agents.append_events(
+        "s1",
+        vec![
+            serde_json::json!({"dir": "mux", "kind": "background_turn", "msg": {"state": "started", "id": "b1", "trigger": "task_notification"}}),
+            update(
+                "agent_message_chunk",
+                serde_json::json!({"content": {"type": "text", "text": "The long build passed."}}),
+            ),
+            serde_json::json!({"dir": "mux", "kind": "background_turn", "msg": {"state": "ended", "id": "b1", "trigger": "task_notification", "quiet": false, "reason": "result"}}),
+        ],
+    );
+    h.agents.hold(false);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while posted(&h, "The long build passed.") == 0 {
+        assert!(std::time::Instant::now() < deadline, "missed the report");
+        tick(&mut h);
+    }
+    h.brain.step(Input::from(
+        optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            session_id: "s1".into(),
+            state: "ended".into(),
+        },
+    ));
+    h.settle_posts();
+    assert_eq!(posted(&h, "The long build passed."), 1);
+    assert_eq!(
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .ended
+            .iter()
+            .filter(|s| s.as_str() == "s1")
+            .count(),
+        1
+    );
+    h.say("user_local", "start a fresh turn");
+    h.settle_posts();
+    assert_ne!(
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .prompt_sessions
+            .last()
+            .unwrap(),
+        "s1"
+    );
+}
+
 fn moved_work_outlives_its_turn(answer_late: bool) {
     // keep_turn_session off: the session would end with the turn.
     let dir = tempfile::tempdir().unwrap();

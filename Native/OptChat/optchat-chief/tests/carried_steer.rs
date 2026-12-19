@@ -159,6 +159,13 @@ fn a_turn_with_no_carry_ends_at_its_turn_end_as_before() {
 }
 
 fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
+    pending_carry_with_gap(restart_first, None)
+}
+
+fn pending_carry_with_gap(
+    restart_first: bool,
+    gap: Option<std::sync::mpsc::Sender<()>>,
+) -> (Harness, Vec<serde_json::Value>) {
     use std::sync::{Arc, Mutex, mpsc};
     let dir = tempfile::tempdir().unwrap();
     let cfg = settings(dir.path());
@@ -175,6 +182,11 @@ fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
         cfg,
         Arc::new(move |s| {
             if s.contains("following it") {
+                let _ = tx.send(());
+            }
+            if s.contains("disconnected")
+                && let Some(tx) = &gap
+            {
                 let _ = tx.send(());
             }
         }),
@@ -438,7 +450,8 @@ fn an_idle_carried_session_is_bounded_even_without_a_socket_restart() {
 fn explicit_stop_survives_failed_retirement_during_a_carry_disconnect() {
     use optchat_chief::acpmux::{AgentEvent, TurnSignal};
     use optchat_chief::brain::Input;
-    let (mut h, _) = pending_carry(false);
+    let (observed, gap) = std::sync::mpsc::channel();
+    let (mut h, _) = pending_carry_with_gap(false, Some(observed));
     {
         let mut a = h.agents.inner.lock().unwrap();
         a.events_error = Some("disconnected".into());
@@ -448,10 +461,8 @@ fn explicit_stop_survives_failed_retirement_during_a_carry_disconnect() {
         a.signals["s1"].send(TurnSignal::Handoff).unwrap();
         a.signals["s1"].send(TurnSignal::Noted).unwrap();
     }
-    let end = std::time::Instant::now() + Duration::from_millis(200);
-    while std::time::Instant::now() < end {
-        h.poll_step();
-    }
+    gap.recv_timeout(Duration::from_secs(5))
+        .expect("the reader observed the disconnect");
     let (reply, rx) = std::sync::mpsc::channel();
     h.brain.step(Input::Stop { reply });
     assert_eq!(rx.try_recv().unwrap()["stopped"], true);
