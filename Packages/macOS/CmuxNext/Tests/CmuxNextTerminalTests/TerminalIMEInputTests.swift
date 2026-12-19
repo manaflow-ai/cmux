@@ -68,6 +68,14 @@ struct TerminalIMEInputTests {
             // A second key must not inherit the first one's delete request.
             mark("ㄴ")
             view.handleKeyDown(key) { _ in view.insertText("ㄴ", replacementRange: none) }
+            mark("ㄷ")
+            view.handleKeyDown(key) { _ in
+                view.insertText("", replacementRange: none)
+                view.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+            }
+            mark("가")
+            view.handleKeyDown(key) { _ in mark("ㄱ") }
+            #expect(view.markedText.string == "ㄱ")
             mark("に")
             view.handleKeyDown(key) { _ in view.unmarkText() }
             #expect(!view.hasMarkedText())
