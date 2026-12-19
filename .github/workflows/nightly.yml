@@ -3894,10 +3894,17 @@ jobs:
           SNAPSHOT_TOKEN: ${{ github.token }}
           OWNED_LABELS: mac-trusted-signing
         run: python3 scripts/ci/signing_runner.py owned
+      - name: Mint the recovery read token
+        id: recovery-read-token
+        if: github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with: *glaeda-app-with-2
       - name: List newer pending nightly-next notarizations
         id: find
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: &recovery-read-gh-token ${{ steps.recovery-read-token.outputs.token || github.token }}
           CHANNEL_RELEASE_TAG: *release-tag
           REQUIRED: &same-required-52 ${{ vars.NIGHTLY_LEGACY_REQUIRED_COMMITS }}
         run: bash scripts/ci/nightly-steps/recover-list-newer-pending.sh
@@ -3918,7 +3925,7 @@ jobs:
         id: stage
         if: *found
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: *recovery-read-gh-token
           CANDIDATES: ${{ steps.find.outputs.candidates }}
           REQUIRED: *same-required-52
           CHANNEL: ${{ needs.decide.outputs.channel }}
