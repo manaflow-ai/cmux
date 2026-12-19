@@ -154,7 +154,8 @@ without it, the recorded phone, else the first booted simulator.
 | `phone logs` | log stream in a new terminal tab beside | |
 | `phone record` / `phone stop` / `phone feedback` | recordings and Send to Chief (phone.md) | |
 
-`pane new-simulator` (the existing pane-menu action) opens the phone tab.
+`pane new-phone` (New Phone Pane, the pane-menu action; `pane new-simulator` still runs it) opens the phone tab,
+on the phone its `device` names (`dev:<udid>`, `sim:<udid>` or a name) when given.
 
 ## 7. Multiple devices
 

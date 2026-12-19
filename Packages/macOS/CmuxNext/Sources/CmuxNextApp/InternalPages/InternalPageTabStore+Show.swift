@@ -65,7 +65,7 @@ extension InternalPageTabStore {
         return view(for: key)
     }
 
-    /// One more tab of `page` in a new split right of `pane` (New Simulator Pane), even when the
+    /// One more tab of `page` in a new split right of `pane` (New Phone Pane), even when the
     /// window shows one already. The split follows the one tool-split rule (`AppServices.toolSplit`),
     /// as Split Browser does: refused without room (`refusal` gets the reason), and from the chat dock
     /// it is a tab in the strip pane. Where the daemon makes a page tab in its own split

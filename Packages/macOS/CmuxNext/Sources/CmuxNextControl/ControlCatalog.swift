@@ -288,13 +288,17 @@ public struct ControlCatalog: Sendable {
     /// Resolves a CLI name only (`tab-group create`, extra spaces allowed).
     public func resolveCLIName(_ name: String) -> ControlActionInfo? {
         let spaced = name.split(whereSeparator: { $0 == " " }).joined(separator: " ")
-        return indexByCLIName[spaced].flatMap { actions[checked: $0] }
+        return (indexByCLIName[spaced] ?? Self.renamedVerbs[spaced].flatMap { indexByCLIName[$0] }).flatMap { actions[checked: $0] }
     }
 
+    /// CLI names an action had before, still run by their old spelling and listed by the new one only
+    /// (New Simulator Pane became New Phone Pane, 2026-12-18: a real iPhone shows in it too).
+    static let renamedVerbs = ["pane new-simulator": "pane new-phone"]
+
     /// The current name of a CLI name from before Rooms became Spaces
-    /// (`room create`, `workspace move-to-room`); every other name as is.
+    /// (`room create`, `workspace move-to-room`) or from ``renamedVerbs``; every other name as is.
     static func renamedCLIName(_ name: String) -> String {
-        name.replacingOccurrences(of: "room", with: "space")
+        renamedVerbs[name] ?? name.replacingOccurrences(of: "room", with: "space")
     }
     func isAvailable(_ action: ControlActionInfo) -> Bool {
         action.isAvailable(contextMask: contextMask, debugActionsAvailable: debugActionsAvailable)

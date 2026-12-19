@@ -690,14 +690,17 @@ pub static ACTIONS: &[Action] = &[
     Action {
         id: "palette.newSimulatorPane",
         group: GROUP,
-        title: t("ActionCatalog", "action.palette.newSimulatorPane", "New Simulator Pane"),
-        keywords: &["ios", "simulator", "xcode"],
+        // A real iPhone shows in it as well as a simulator (2026-12-18: an agent driving a real iPhone found no pane
+        // for it). The id stays; `pane new-simulator` still runs it (ControlCatalog.renamedCLIName).
+        title: t("ActionCatalog", "action.palette.newPhonePane", "New Phone Pane"),
+        keywords: &["ios", "simulator", "xcode", "iphone", "phone", "device"],
         category: "pane",
         symbol: "iphone",
         surfaces: PALETTE | MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        arguments: &[args::DEVICE_2.optional()],
         targets: &["pane"],
-        cli_name: "pane new-simulator",
+        cli_name: "pane new-phone",
         main_menu: Some("view"),
         ..Action::DEFAULT
     },

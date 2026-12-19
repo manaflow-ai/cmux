@@ -356,7 +356,7 @@ Niche: Allow Site Request, Always Center Focused Column, Attempt Update, Base Ke
 | Panes | `newColumn` | New Column | ⌃⌘X | b. standard | its section, catalog order |
 | Panes | `newPaneAutoLayout` | New Pane (Auto Layout) | ⌃⌘N | b. standard | its section, catalog order |
 | Panes | `newRow` | New Row | ⌃⇧⌘X | b. standard | its section, catalog order |
-| Panes | `palette.newSimulatorPane` | New Simulator Pane |  | b. standard | its section, catalog order |
+| Panes | `palette.newSimulatorPane` | New Phone Pane |  | b. standard | its section, catalog order |
 | Panes | `palette.openCloudPane` | Open Cloud as Pane |  | b. standard | its section, catalog order |
 | Panes | `palette.openFilesPane` | Open Files as Pane |  | b. standard | its section, catalog order |
 | Panes | `palette.openFindPane` | Open Find as Pane |  | b. standard | its section, catalog order |

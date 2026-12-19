@@ -58295,133 +58295,133 @@
         }
       }
     },
-    "action.palette.newSimulatorPane": {
+    "action.palette.newPhonePane": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "New Simulator Pane"
+            "value": "New Phone Pane"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "新規シミュレータペイン"
+            "value": "新規スマートフォンペイン"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "جزء محاكي جديد"
+            "value": "جزء هاتف جديد"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Novi panel simulatora"
+            "state": "translated",
+            "value": "Novi panel telefona"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ny simulatorrude"
+            "state": "translated",
+            "value": "Ny telefonrude"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Neues Simulator-Teilfenster"
+            "value": "Neues Telefon-Teilfenster"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nuevo panel de simulador"
+            "value": "Nuevo panel de teléfono"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nouveau volet de simulateur"
+            "value": "Nouveau volet de téléphone"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Nuovo pannello Simulator"
+            "state": "translated",
+            "value": "Nuovo pannello telefono"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ផ្ទាំង Simulator ថ្មី"
+            "state": "translated",
+            "value": "ផ្ទាំងទូរសព្ទថ្មី"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "새 시뮬레이터 분할 창"
+            "value": "새 휴대폰 분할 창"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ny simulatorrute"
+            "state": "translated",
+            "value": "Ny telefonrute"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Nowy panel symulatora"
+            "state": "translated",
+            "value": "Nowy panel telefonu"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Novo Painel de Simulador"
+            "state": "translated",
+            "value": "Novo Painel de Telefone"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Новая панель симулятора"
+            "state": "translated",
+            "value": "Новая панель телефона"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "บานหน้าต่าง Simulator ใหม่"
+            "state": "translated",
+            "value": "บานหน้าต่างโทรศัพท์ใหม่"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Yeni Simülatör Bölmesi"
+            "state": "translated",
+            "value": "Yeni Telefon Bölmesi"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Нова панель симулятора"
+            "state": "translated",
+            "value": "Нова панель телефона"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Khung Simulator mới"
+            "state": "translated",
+            "value": "Khung điện thoại mới"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "新建模拟器窗格"
+            "value": "新建手机窗格"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "新增模擬器窗格"
+            "value": "新增手機窗格"
           }
         }
       }

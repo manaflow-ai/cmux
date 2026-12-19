@@ -22,7 +22,7 @@ import Testing
         #expect(phone.name == "iPhone 18 Pro")
     }
 
-    /// New Simulator Pane beside a phone tab shows another simulator, not the one already shown
+    /// New Phone Pane beside a phone tab shows another simulator, not the one already shown
     /// (2026-12-11 feedback: the action reused the one phone tab). Needs the app FFI with `pane_device`.
     @Test func aNewSimulatorPaneShowsASimulatorNoTabShows() async throws {
         let phones = try service(FakePhoneRunner())
