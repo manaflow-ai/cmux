@@ -31,26 +31,67 @@
 
 pub mod app_caller;
 pub mod caller;
+#[cfg(feature = "full")]
 pub mod carrier_grant;
+#[cfg(feature = "full")]
 pub mod carrier_role;
+#[cfg(feature = "full")]
 pub mod dial;
 pub mod elapsed;
+#[cfg(feature = "full")]
 pub mod entry_path;
+#[cfg(feature = "full")]
 mod jws;
+#[cfg(feature = "full")]
 pub mod key_holder;
+#[cfg(feature = "full")]
 pub mod keyset;
+#[cfg(feature = "full")]
 pub mod overlay_addr;
+#[cfg(feature = "full")]
 pub mod owner_phone;
+#[cfg(feature = "full")]
 pub mod owner_session;
+#[cfg(feature = "full")]
 pub mod pairing;
+#[cfg(feature = "full")]
 pub mod registration;
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "full"))]
 pub mod root_bootstrap;
 #[cfg(any(test, target_os = "macos"))]
 mod sign_clone;
+#[cfg(feature = "stamp")]
 pub mod stamp;
+#[cfg(feature = "full")]
 pub mod stream_lease;
+#[cfg(feature = "full")]
 pub mod token;
 
 /// The overlay TCP port of the link service (transport.md 3.1).
 pub const LINK_PORT: u16 = 4100;
+
+#[cfg(test)]
+mod feature_gate_tests {
+    #[test]
+    fn elapsed_available_without_optional_features() {
+        let clock = crate::elapsed::Elapsed::system();
+        assert!(clock.elapsed().is_some());
+    }
+
+    #[cfg(feature = "stamp")]
+    #[test]
+    fn stamp_available_with_stamp_feature() {
+        let peer = crate::stamp::LinkPeer {
+            install: "inst_1".into(),
+            user: "user_1".into(),
+            team: "team_1".into(),
+        };
+        let encoded = crate::stamp::encode(&peer, None).unwrap();
+        let decoded = crate::stamp::parse(&format!(
+            "{encoded}
+"
+        ))
+        .unwrap();
+        assert_eq!(decoded.peer, peer);
+    }
+}

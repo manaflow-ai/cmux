@@ -10,13 +10,31 @@ description = "The cmux link contract: the peer identity stamp, the daemon remot
 [lints]
 workspace = true
 
+[features]
+# Default enables the full cmux-link surface so existing callers work unchanged.
+# Lean callers opt into only what they use:
+#   - `default-features = false` -> `app_caller`, `caller`, `elapsed` (no `ring`, `sha2`, `base64`, `serde`)
+#   - `features = ["stamp"]`     -> adds `stamp` (`LinkPeer`, `StampCheck`, `VmKind`) via `serde`/`serde_json`
+#   - `features = ["full"]`      -> adds JWS/keyset/carrier-grant/pairing/token/dial/root_bootstrap (`ring`, `sha2`, `base64`)
+default = ["full"]
+stamp = ["dep:serde", "dep:serde_json"]
+full = ["stamp", "dep:base64", "dep:ring", "dep:sha2"]
+
+[[test]]
+name = "key_holder_processes"
+required-features = ["full"]
+
+[[test]]
+name = "receiver_root"
+required-features = ["full"]
+
 [dependencies]
 cmux-process.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-base64.workspace = true
-ring.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
+ring = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
