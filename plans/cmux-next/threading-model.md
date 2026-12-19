@@ -203,6 +203,9 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   `phone ui` or hit test, never the main thread, which the translator also needs free while it reads),
   `dev.cmux.phone.accessibility.replies` (CoreSimulator's answers to those questions, serial: it blocks on
   nothing and signals the waiting read)
+- Wired iPhone screen: `com.cmuxterm.next.iphone-screen` (AVIPhoneCaptureSource, user-initiated, serial: one per
+  phone tab streaming a wired iPhone; runs the capture session's blocking `startRunning`/`stopRunning` in call order
+  and receives its frames, keeping at most one waiting for the main thread, which only shows each frame's surface)
 - Page tab titles: `cmux.page-tab-titles` (PageTabDocumentTitles, utility, serial: reads the first 16 KB of a
   Markdown file a restored tab names, to name it for its title; it blocks only on that read of a regular file on
   disk (never a pipe, a device or a cloud file not downloaded); one read per path at a time, the main thread only

@@ -8,8 +8,8 @@ use crate::devices::{PhoneDevice, PhoneDeviceId, PhoneMode};
 use crate::keyboard_layout::Layout;
 use crate::recording::{PhoneInput, Recorder, Recording};
 use crate::{
-    android, bluetooth_hid, bluetooth_launch, devices, feedback, input, iphone_use, keys, log_tail,
-    recording, replica, service, uiautomator,
+    android, bluetooth_hid, bluetooth_launch, devices, feedback, input, iphone_use, keys,
+    live_screen, log_tail, recording, replica, service, uiautomator,
 };
 
 #[derive(Deserialize)]
@@ -111,6 +111,20 @@ enum Request {
     BluetoothHidFit {
         x: Vec<(f64, f64)>,
         y: Vec<(f64, f64)>,
+    },
+    /// The phone's screen capture device among those AVFoundation lists (`live_screen::pick`).
+    IphoneCapturePick {
+        udid: String,
+        #[serde(default)]
+        device_name: String,
+        devices: Vec<live_screen::CaptureDevice>,
+    },
+    /// One event of a phone pane's live screen (`live_screen::step`).
+    IphoneLiveScreen {
+        #[serde(default)]
+        state: live_screen::State,
+        event: live_screen::Event,
+        now_ms: u64,
     },
     KeyStrokes {
         text: String,
@@ -478,6 +492,13 @@ fn answer(request: Request) -> Value {
                 y: bluetooth_hid::fit_axis(&y),
             }
         }),
+        Request::IphoneCapturePick { udid, device_name, devices } => {
+            json!({ "unique_id": live_screen::pick(&udid, &device_name, &devices) })
+        }
+        Request::IphoneLiveScreen { state, event, now_ms } => {
+            let (state, actions) = live_screen::step(&state, &event, now_ms);
+            json!({ "state": state, "actions": actions })
+        }
         Request::KeyStrokes { text } => json!({ "strokes": input::strokes(&text) }),
         Request::MacKeyUsage { code } => json!({ "usage": input::usage_for_mac_key_code(code) }),
         Request::Tap { screen, point } => touches(input::tap(screen, point)),

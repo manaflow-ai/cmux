@@ -20,6 +20,7 @@ pub mod input;
 pub mod iphone_use;
 pub mod keyboard_layout;
 pub mod keys;
+pub mod live_screen;
 pub mod log_tail;
 mod natural;
 pub mod ops;

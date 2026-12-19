@@ -36,6 +36,8 @@ public final class PhoneService {
     @ObservationIgnored public var allowBluetooth: (@MainActor () -> Void)?
     /// Opens Settings > iPhone Use, where the whole setup checklist shows (the app sets it; nil: no link).
     @ObservationIgnored public var openIPhoneUseSettings: (@MainActor () -> Void)?
+    /// Makes the source of a wired iPhone's live screen for a phone tab (AVFoundation's; nil: still frames only).
+    @ObservationIgnored public var iPhoneCapture: (@MainActor () -> any IPhoneCaptureSource)? = { AVIPhoneCaptureSource() }
     /// Phones whose tab status line the person dismissed, for this run of the app.
     public var statusLineDismissed: Set<PhoneDeviceID> = []
     @ObservationIgnored private var statusReadAt: ContinuousClock.Instant?
@@ -62,6 +64,7 @@ public final class PhoneService {
         drivers = IPhoneDriverRegistry()
         self.backend = backend
         live = nil
+        iPhoneCapture = nil
         self.recorder = recorder
         self.scratch = scratch
         iPhoneUse = IPhoneUseSession(file: nil)

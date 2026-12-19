@@ -308,3 +308,26 @@ fn answers_allow_remember_or_refuse() {
     );
     assert_eq!(forgot["saved"], json!({"always": [], "never": ["sim:A"]}));
 }
+
+/// The phone pane's live screen through the JSON door, as `IPhoneScreenStream` asks it: the
+/// state goes back and forth as JSON, actions come tagged `do`, and the pick names the device.
+#[test]
+fn the_live_screen_round_trips_its_state_and_names_its_actions() {
+    let first = ask(
+        json!({"op": "iphone_live_screen", "event": {"kind": "want", "camera": "granted"}, "now_ms": 5}),
+    );
+    assert_eq!(first["actions"], json!([{"do": "find_device"}, {"do": "deadline", "at_ms": 3005}]));
+    assert_eq!(first["state"]["phase"], "finding");
+    let found = ask(json!({
+        "op": "iphone_live_screen", "state": first["state"].clone(),
+        "event": {"kind": "found", "unique_id": "U"}, "now_ms": 10,
+    }));
+    assert_eq!(found["actions"][0], json!({"do": "start", "unique_id": "U"}));
+    let pick = ask(json!({
+        "op": "iphone_capture_pick", "udid": "00008140-001E3C840E8B001C", "device_name": "x",
+        "devices": [{"unique_id": "00008140001E3C840E8B001C", "model_id": "iOS Device", "name": "y"}],
+    }));
+    assert_eq!(pick["unique_id"], "00008140001E3C840E8B001C");
+    let none = ask(json!({"op": "iphone_capture_pick", "udid": "u", "devices": []}));
+    assert_eq!(none["unique_id"], Value::Null);
+}

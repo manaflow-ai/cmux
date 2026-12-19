@@ -128,6 +128,21 @@ and `Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Drivers/Bluetooth/` (Swift gl
   delivers no frames: Apple's `iOSScreenCaptureAssistant` logs "StartStream throwing valeria connection not seen".
   The driver falls back to `devicectl device capture screenshot`: 0.65 to 0.83 s per screenshot, 1290x2796.
   `devicectl device capture screen-record` is refused for this phone ("Screen Recording is not supported").
+- **Live screen in the phone tab** (2026-12-18): the tab streams a wired iPhone in the app process
+  (`CmuxNextPhone` `AVIPhoneCaptureSource`, `IPhoneScreenStream`; the steps in `cmux-phone-core` `live_screen.rs`)
+  and keeps `devicectl`'s still frames until the first frame and whenever it fails, backing off 30 s doubling to
+  10 min. Why the earlier attempt gave no frame, from `iOSScreenCaptureAssistant`'s own strings (macOS 27.0.1): a
+  start is three steps, (1) the device is listed (MobileDevice sees the phone; this worked), (2) the assistant
+  switches the phone's USB link into its capture mode ("Transitioning to valeria", else "valeria transition not
+  seen"; this worked), (3) it starts an AirPlay-style receiver (`AirPlayReceiver`'s `APValeriaHelperReceiverStart`)
+  and waits for the phone to connect its screen stream ("Connecting to valeria"); "valeria connection not seen" is
+  that wait ending with no connection from the phone. So the device and the Mac-side setup were right; the phone
+  never sent. Nothing in cmux's process changes step 3: QuickTime Player's New Movie Recording on the same Mac and
+  phone is the test (if it shows nothing either, it is the OS pair; if it shows the screen, compare cmux's session).
+  The release helper's `capture` never had a capture device (it answers `capture_no_frame`), so release builds were
+  stills only. Capture runs in the app, not the helper: the frames are drawn there (no per-frame process hop), and the
+  Camera grant it needs is cmux's own, already asked for a web page's camera (`NSCameraUsageDescription`,
+  `com.apple.security.device.camera`); macOS shows that prompt the first time a wired iPhone's tab is shown.
 - **Developer Mode and devicectl** (2026-12-11): `devicectl device process launch` and `devicectl device capture
   screenshot` are both served from the developer disk image: its launchd plists list `dtappserviced`
   (`com.apple.coredevice.feature.launchapplication`) and `dtscreencaptured` (`...capturescreenshot`) as

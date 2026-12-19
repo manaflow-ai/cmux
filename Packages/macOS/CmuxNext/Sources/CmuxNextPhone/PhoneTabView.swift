@@ -30,6 +30,8 @@ public final class PhoneTabView: NSView {
     private var liveWatch: SimulatorKitHID.ScreenWatch?
     /// The Android phone streaming into ``screen`` now, if any.
     private var androidStream: (id: PhoneDeviceID, stream: AndroidScreenStream)?
+    /// The wired iPhone this tab streams, or tries to (``IPhoneScreenStream``); kept while hidden for its back-off.
+    var iPhoneStream: IPhoneScreenStream?
     /// Where and when a touch on a still frame began (sent as one tap or swipe when it ends).
     private var stillTouch: (point: CGPoint, time: ContinuousClock.Instant)?
     /// The live simulator's finger, moved onto the bottom edge when it goes down in the bottom strip.
@@ -180,6 +182,15 @@ public final class PhoneTabView: NSView {
         }
     }
 
+    /// A wired iPhone's stream sent its first frame: a still frame still loading would cover it, and an error from
+    /// before no longer holds.
+    func streamWentLive() {
+        frameLoad?.cancel()
+        frameLoad = nil
+        if let shownError, status.stringValue == shownError { status.stringValue = "" }
+        shownError = nil
+    }
+
     nonisolated private static func read(_ url: URL) async throws -> Data {
         try Data(contentsOf: url)
     }
@@ -243,6 +254,7 @@ extension PhoneTabView {
     /// Streams a booted simulator into the screen while the tab is visible. False when it cannot.
     func startLiveIfPossible(_ device: PhoneDevice) -> Bool {
         if device.mode.isAndroid { return startAndroidStream(device) }
+        if device.mode == .device { return startIPhoneStream(device) }
         guard device.mode == .simulator, screen.isOnScreen, let live = service.live else { return false }
         if liveUDID == device.id.raw { return true }
         stopLive()
@@ -324,6 +336,7 @@ extension PhoneTabView {
     func stopLive() {
         // Anything held on the phone is let go while it still goes to that phone.
         screen.endInput()
+        iPhoneStream?.unwanted()
         if let android = androidStream {
             android.stream.stop()
             androidStream = nil
