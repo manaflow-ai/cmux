@@ -145,7 +145,7 @@ extension WorkspaceTabsSource {
         var out: [PaletteCommand] = []
         for workspace in ordered {
             for tab in workspace.tabs {
-                let title = Self.searchTitle(tab, in: workspace)
+                let title = searchTitle(tab, in: workspace)
                 let place = [workspace.title, macs[workspace.macID]].compactMap(\.self).joined(separator: " · ")
                 let detail = [tab.kind == .browser ? tab.url?.host() : tab.subtitle, place].compactMap(\.self)
                     .filter { !$0.isEmpty && $0 != title }.joined(separator: " · ")
@@ -162,8 +162,8 @@ extension WorkspaceTabsSource {
     }
 
     /// A chat's own title (its session's), else the tab's.
-    static func searchTitle(_ tab: WorkspaceTab, in workspace: Workspace) -> String {
-        if tab.kind == .agent, let title = AgentSessionDirectory.shared.existingStore(id: tab.id, macID: workspace.macID)?.displayTitle,
+    func searchTitle(_ tab: WorkspaceTab, in workspace: Workspace) -> String {
+        if tab.kind == .agent, let title = sessions.existingStore(id: tab.id, macID: workspace.macID)?.displayTitle,
            !title.isEmpty { return title }
         return tab.title
     }
