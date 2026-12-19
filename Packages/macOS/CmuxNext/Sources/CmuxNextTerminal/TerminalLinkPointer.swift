@@ -1,5 +1,7 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextCopyMode
+import CmuxNextWakeups
 import GhosttyNextKit
 
 /// Cmd-hover and Cmd-click on links in one terminal, beyond what Ghostty and
@@ -25,8 +27,55 @@ import GhosttyNextKit
     private var wrappedPress: TerminalWrappedLink?
     /// The view hid during such a press: its release, if it still comes, goes nowhere.
     private var swallowsRelease = false
+    /// Lock-free gate telling off-main output/scroll paths whether a wrapped link is underlined
+    /// and coalescing bursts to at most one in-flight `MainActor` wakeup.
+    nonisolated final class ViewportMoveGate: Sendable {
+        private let active = Atomic<Bool>(false)
+        private let pending = Atomic<Bool>(false)
+        private let dispatches = Atomic<Int>(0)
+
+        nonisolated init() {}
+
+        var isActive: Bool { active.load(ordering: .acquiring) }
+
+        /// Total coalesced main-actor viewport-move wakeups claimed (diagnostics and benchmarks).
+        var scheduledDispatches: Int { dispatches.load(ordering: .relaxed) }
+
+        func setActive(_ isActive: Bool) {
+            active.store(isActive, ordering: .releasing)
+        }
+
+        /// Returns true when a wrapped link is active and this caller won the single in-flight wakeup slot.
+        func claimDispatch() -> Bool {
+            guard active.load(ordering: .acquiring) else { return false }
+            guard pending.compareExchange(expected: false, desired: true, ordering: .acquiringAndReleasing).exchanged else {
+                return false
+            }
+            dispatches.add(1, ordering: .relaxed)
+            return true
+        }
+
+        /// Releases the in-flight wakeup slot before `viewportMoved()` runs so concurrent output is never missed.
+        func finishDispatch() {
+            pending.store(false, ordering: .releasing)
+        }
+
+        /// Off-main output-lane callback that skips `MainActor` hops when idle and coalesces bursts.
+        func makeOutputCallback(view: TerminalSurfaceView) -> @Sendable () -> Void {
+            { [weak view, self] in
+                guard claimDispatch() else { return }
+                MainDelivery().later { [weak view] in
+                    view?.linkPointer.handleCoalescedViewportMove()
+                }
+            }
+        }
+    }
+
+    nonisolated let viewportMoveGate: ViewportMoveGate
     /// The wrapped link under the pointer, underlined.
-    private(set) var wrapped: TerminalWrappedLink?
+    private(set) var wrapped: TerminalWrappedLink? {
+        didSet { viewportMoveGate.setActive(wrapped != nil) }
+    }
     private var wrappedCell: (column: Int, row: Int)?
     private var underlines: [NSView] = []
     private var cursorBeforeWrapped: NSCursor?
@@ -43,8 +92,9 @@ import GhosttyNextKit
     /// Installed while the pointer is over the view.
     private lazy var modifierMonitor = TerminalModifierMonitor { [weak self] flags in self?.modifiersChanged(flags) }
 
-    init(view: TerminalSurfaceView) {
+    init(view: TerminalSurfaceView, viewportMoveGate: ViewportMoveGate = ViewportMoveGate()) {
         self.view = view
+        self.viewportMoveGate = viewportMoveGate
     }
 
     // MARK: Modifiers
@@ -200,6 +250,13 @@ import GhosttyNextKit
     /// The viewport moved (a scroll, output that scrolled it): the underlines sit on the rows
     /// the link had, over other text now. Look for the link under the pointer again (Leo,
     /// 2026-11-24: "sometimes the highlights in terminal just float and dont move when i scroll?").
+    /// Coalesced entry point from the off-main output lane: clears the pending flag before
+    /// reading the viewport so any output chunk arriving mid-refresh schedules a follow-up.
+    func handleCoalescedViewportMove() {
+        viewportMoveGate.finishDispatch()
+        viewportMoved()
+    }
+
     func viewportMoved() {
         guard wrapped != nil else { return }
         clearWrapped()
