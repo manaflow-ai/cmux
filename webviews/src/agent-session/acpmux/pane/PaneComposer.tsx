@@ -1244,7 +1244,7 @@ export function drawPaneComposer({
                     // composer with those behind it, never kept for a chat that is gone.
                     await starting;
                     await untilAcpmuxTakesSends();
-                    return sendWhenTaken(steer === true, sentIn)(
+                    return sendWhenTaken(steer === true && directClient.current?.sessionSteering !== false, sentIn)(
                       words,
                       shellContextAttachments(attachments, (id) => shellRuns.get(id)),
                       held,
@@ -1557,7 +1557,22 @@ export function drawPaneComposer({
               // in the composer. The Quick Composer and View Only chats keep the prompt until acpmux takes it.
               const queues = surfaceRef.current !== "quick" && !snapshot.summary?.watching;
               if (queues && startingSends.busy) {
-                startingSends.add(text, attachments, sendWhenTaken(steer === true), gesture);
+                const steerIntent = steer === true;
+                startingSends.add(
+                  text,
+                  attachments,
+                  (words, attached, held, steered, id) =>
+                    sendWhenTaken(steerIntent && directClient.current?.sessionSteering !== false)(
+                      words,
+                      attached,
+                      held,
+                      steered,
+                      id,
+                    ),
+                  gesture,
+                  gesture?.promptId,
+                  steerIntent ? { steer: true } : undefined,
+                );
                 return true;
               }
               let accept: (taken: true) => void = () => undefined;

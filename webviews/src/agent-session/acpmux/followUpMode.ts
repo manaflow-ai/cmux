@@ -27,6 +27,13 @@ export function returnQueues(mode: FollowUpMode, facts: FollowUpFacts): boolean 
   return mode === "queue" && facts.returnSteers && !facts.steersAlways;
 }
 
+/// Whether a Return sent before the chat's summary has arrived (e.g. a rapid follow-up while a new
+/// chat is still starting) keeps steer intent: true in default steer mode or with queueing off,
+/// false when Follow-Up Messages is explicitly set to Queue with queueing on.
+export function steersBeforeSummary(mode: FollowUpMode, queueing: boolean): boolean {
+  return mode !== "queue" || !queueing;
+}
+
 /// Every way the composer sends a draft. Each one's steer flag is decided here, and only here:
 /// - `return`: Return, and Send (the button does what Return does);
 /// - `commandReturn`: ⌘Return, the other choice;

@@ -13110,6 +13110,11 @@ export class AcpmuxDirectClient {
     return this.host.harness;
   }
 
+  /// Whether the selected session's summary reports steering support (undefined before summary arrives).
+  get sessionSteering(): boolean | undefined {
+    return this.summary?.steering;
+  }
+
   async ensureSession(keepHold?: { key?: number }): Promise<string | undefined> {
     if (this.missingSession && !this.selectedSessionId) throw new Error(translate("error.notOpen"));
     // Never misroute a refused start to the prior chat or default harness.

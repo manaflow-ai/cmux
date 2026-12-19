@@ -2,7 +2,14 @@
 // off, an agent that steers or not, mid-turn or not. Leo, 2026-11-25: queuing and batching the
 // person's messages is awkward, "we need to improve them"; this is the table of what each key does.
 import { describe, expect, test } from "bun:test";
-import { type FollowUpFacts, type FollowUpMode, followUpSteers, returnQueues, type SendKey } from "./followUpMode";
+import {
+  type FollowUpFacts,
+  type FollowUpMode,
+  followUpSteers,
+  returnQueues,
+  type SendKey,
+  steersBeforeSummary,
+} from "./followUpMode";
 
 type Situation = { working: boolean; agentSteers: boolean; queueing: boolean };
 
@@ -68,4 +75,24 @@ test("Follow-Up Messages on Queue holds Return only when Return would have steer
 test("an empty draft with nothing staged does not steer on Return", () => {
   const f: FollowUpFacts = { returnSteers: false, steersAlways: false, steersUnseen: false };
   for (const mode of MODES) expect(followUpSteers("return", mode, f)).toBe(false);
+});
+
+test("steersBeforeSummary keeps default Return steer intent while a new chat starts, and honors Queue mode", () => {
+  expect(steersBeforeSummary("steer", true)).toBe(true);
+  expect(steersBeforeSummary("steer", false)).toBe(true);
+  expect(steersBeforeSummary("queue", true)).toBe(false);
+  expect(steersBeforeSummary("queue", false)).toBe(true);
+  // Rapid Return on a starting new chat (no summary yet, not working yet):
+  const steerModeFacts: FollowUpFacts = {
+    returnSteers: false,
+    steersAlways: false,
+    steersUnseen: steersBeforeSummary("steer", true),
+  };
+  expect(followUpSteers("return", "steer", steerModeFacts)).toBe(true);
+  const queueModeFacts: FollowUpFacts = {
+    returnSteers: false,
+    steersAlways: false,
+    steersUnseen: steersBeforeSummary("queue", true),
+  };
+  expect(followUpSteers("return", "queue", queueModeFacts)).toBe(false);
 });
