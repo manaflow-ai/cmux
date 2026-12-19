@@ -57,6 +57,16 @@ import Testing
         #expect(titles["ws-4"] == "Checkmark next to agent status")
     }
 
+    /// Aziz's report (2026-12-18): the phone listed `workspace-63` ("Done · Agent: New chat") while the Mac's sidebar
+    /// showed it auto-renamed "Diagnostics Onboarding". The phone had no title for the chat; the Mac's row name wins.
+    @Test func theReportedWorkspace63ShowsDiagnosticsOnboarding() throws {
+        let before = try Self.titles([Self.row(63, name: "workspace-63", tabs: [Self.chat(1, session: "sess-63")])])
+        #expect(before["ws-63"] == "workspace-63")
+        let after = try Self.titles([Self.row(63, name: "workspace-63", label: "Diagnostics Onboarding",
+                                              tabs: [Self.chat(1, session: "sess-63")])])
+        #expect(after["ws-63"] == "Diagnostics Onboarding")
+    }
+
     /// An explicit title and a name the person gave: the sidebar shows them, so the label is them.
     @Test func anExplicitTitleOrNameIsShown() throws {
         let titles = try Self.titles([

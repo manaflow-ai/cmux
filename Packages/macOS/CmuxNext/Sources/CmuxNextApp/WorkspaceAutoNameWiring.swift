@@ -3,7 +3,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextSettings
 import CmuxNextTabs
-import CmuxNextWorkspaceNaming
+public import CmuxNextWorkspaceNaming
 
 /// The app's sources for workspace auto-naming (hq#1957, CmuxNextWorkspaceNaming).
 @MainActor
