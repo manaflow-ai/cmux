@@ -117,6 +117,9 @@ nonisolated enum UpdaterStrings {
     static var revertFailed: String { text("updater.goBack.failed", "Could Not Go Back") }
     static func revertGoingBack(_ label: String) -> String { format("updater.goBack.going", "Going Back to %@", label) }
     static var revertGoingBackPlain: String { text("updater.goBack.goingPlain", "Going Back to the Previous Build") }
+    /// The same card while switching to a newer build (Channels Switch, Install this version): it is not going back.
+    static func revertSwitching(_ label: String) -> String { format("updater.goBack.switching", "Switching to %@", label) }
+    static var revertSwitchingPlain: String { text("updater.goBack.switchingPlain", "Switching Builds") }
 
     // Test feed
     static var testFeedRefused: String {
