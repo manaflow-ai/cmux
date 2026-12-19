@@ -1186,6 +1186,23 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Reused elastic workspaces with another sparse list trip actions/checkout ("Path ... not uptodate")
+      # and fall back to checking out all ~85k files (~25 s instead of ~2 s). Drop .git and seed the mirror.
+      - name: Drop a reused workspace's repository
+        if: ${{ runner.environment == 'self-hosted' && !startsWith(runner.name, 'cmux-runner-pool-') }}
+        run: &seed-reader-mirror |
+          rm -rf "$GITHUB_WORKSPACE/.git"
+          m="${CMUX_GIT_MIRROR:-/var/lib/cmux-git/cmux.git}"
+          [ "$GITHUB_REPOSITORY" = manaflow-ai/cmux ] && [ -e "$m/cmux-ready" ] && [ -d "$m/objects" ] || exit 0
+          git init -q "$GITHUB_WORKSPACE" && g=(git -C "$GITHUB_WORKSPACE") &&
+            "${g[@]}" config remote.origin.url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" &&
+            "${g[@]}" config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' &&
+            printf '%s\n' "$m/objects" > "$GITHUB_WORKSPACE/.git/objects/info/alternates" &&
+            seed="$(GIT_AUTHOR_NAME=cmux-runner-pool GIT_AUTHOR_EMAIL=pool@cmux.invalid GIT_AUTHOR_DATE='1700000000 +0000' \
+              GIT_COMMITTER_NAME=cmux-runner-pool GIT_COMMITTER_EMAIL=pool@cmux.invalid GIT_COMMITTER_DATE='1700000000 +0000' \
+              "${g[@]}" commit-tree "$("${g[@]}" hash-object -w -t tree /dev/null)" -m 'cmux-runner-pool: empty seed HEAD')" &&
+            "${g[@]}" update-ref --no-deref HEAD "$seed" ||
+            rm -rf "$GITHUB_WORKSPACE/.git"
       - name: Checkout the reader
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 3
@@ -1295,6 +1312,9 @@ jobs:
       contents: read
       pull-requests: read
     steps:
+      - name: Drop a reused workspace's repository
+        if: ${{ runner.environment == 'self-hosted' && !startsWith(runner.name, 'cmux-runner-pool-') }}
+        run: *seed-reader-mirror
       - name: Checkout the reader
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 3
@@ -1428,6 +1448,32 @@ jobs:
           persist-credentials: false
           # The base (HEAD^1) too: a red is judged against it.
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &settings-schema-sparse |
+            /.gitmodules
+            /.gitignore
+            /.github/actions/
+            /.cargo/
+            /scripts/ci/
+            /cmux-tui/
+            /schemas/
+            /Resources/sidebar-looks/
+            /Resources/theme-files/
+            /Resources/cmux-themes/
+            /Resources/ghostty/themes/
+            /docs/mdm/
+            /plans/cmux-next/spec-proposals/visuals/design-tokens.json
+            /examples/**/themes/*.json
+            /webviews/src/agent-session/shared/styles.css
+            /webviews/src/agent-session/acpmux/conversation/conversation.css
+            /webviews/src/pages/shared/desktop.css
+            /Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/
+            /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropShader.swift
+            /workers/cmux-vm/cli/
+            /first-party-apps/cloud/server/
+            /scripts/cmux-next/cmux-config-schema-tests.sh
+            /scripts/cmux-next/cargo-locks.py
 
       - name: "Pool mirror: checkout the merge ref"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -1435,7 +1481,7 @@ jobs:
         env:
           SHA: ${{ github.sha }}
           TOKEN: ${{ github.token }}
-          SPARSE: ""
+          SPARSE: *settings-schema-sparse
         run: *pool-checkout
 
       - name: Set up cmux-tui Rust
@@ -1738,7 +1784,7 @@ jobs:
           # mkdir+chown gave it to the first slot's user and the other 15 slots skipped the seed (job 141573963774).
           if ! want="$(bash scripts/ci/clippy-base-seed.sh cargo-home-prepare)"; then echo "the seed is skipped"; exit 0; fi
           for name in config.toml config credentials.toml; do
-            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
+            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then cp -n "$have/$name" "$want/$name" 2>/dev/null || true; fi
           done
           echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
           echo "CARGO_HOME=$want (was $have)"
@@ -2146,6 +2192,27 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &cargo-locks-sparse |
+            /.gitmodules
+            /.gitignore
+            /.github/actions/
+            /.cargo/
+            /scripts/ci/
+            /scripts/cmux-next/cargo-locks.py
+            /cmux-tui/
+            /cmux-next-ios/rust/
+            /cmux-screen/
+            /Native/
+            /first-party-apps/cloud/server/
+            /samples/apps/ssh-terminal/server/
+            /scripts/bench/phone-speed/
+            /scripts/cmux-next/rust-change-class/
+            /scripts/journeys/tui-kit/rust/
+            /scripts/measure/workspace-factory/
+            /services/iroh-relay-minter/
+            /workers/cmux-vm/cli/
 
       - name: "Pool mirror: checkout"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -2153,7 +2220,7 @@ jobs:
         env:
           SHA: ${{ github.sha }}
           TOKEN: ${{ github.token }}
-          SPARSE: ""
+          SPARSE: *cargo-locks-sparse
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -2203,6 +2270,9 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Sparse checkout of TS_WORKSPACES directories, their declared extra inputs, and webviews'
+      # transitive imports (~34% of repo files; skips Swift/Rust/iOS/docs/vendor), cutting Checkout
+      # from 55-84 s to ~15 s and reusing the pool VM's sparse workspace cache.
       - name: Checkout
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 6
@@ -2210,6 +2280,63 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &compile-ts-sparse |
+            /*
+            !/*/
+            /.github/actions/ci-infra-lay/
+            /.github/actions/cache-restore/
+            /.github/actions/drop-partial-dir/
+            /scripts/
+            /agent-chat/
+            /backend/
+            /cmux-next-ios/backend/
+            /cmux-tui/bindings/typescript/
+            /cmux-tui/frontends/web/
+            /cmux-tui/crates/acpmux/spec/
+            /cmux-tui/crates/cmux-pane-protocol/spec/
+            /cmux-tui/crates/cmux-transport/tests/vectors/
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
+            /mux/
+            /workers/ci-artifacts/
+            /workers/cmux-actions/
+            /workers/cmux-vm/
+            /workers/iroh-v2/
+            /workers/presence/
+            /experiments/cmux-vnc-ios/signal/
+            /webviews/
+            /clients/ts/
+            /libs/integrations-core/
+            /libs/svix-webhook/
+            /libs/vm-instance-identity/
+            /config/vite-plus/
+            /images/cmux-vm/promote.ts
+            /web/bun.lock
+            /web/messages/
+            /web/data/
+            /web/services/
+            /web/dashboard-app/screens/mobile-devices/
+            /schemas/
+            /examples/
+            /Resources/markdown-viewer/
+            /release-notes/
+            /Packages/Shared/
+            /Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift
+            /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json
+            /first-party-apps/
+            /design/icons/neko-candidates/
+            /Native/OptChat/optchat-chief/inspector/
+            /cmux-next-ios/contract/telemetry/
+            /cmux-tui/spec/page-router.json
+            /cmux-tui/crates/acpmux-book/src/translate/fixtures/
+            /cmux-tui/crates/acpmux/src/agent_text_cases.json
+            /cmux-tui/crates/acpmux/src/tool_mention_cases.json
+            /cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json
+            /cmux-tui/crates/cmux-motion/tests/cases/turn_presence.json
+            /cmux-tui/crates/cmux-tui/tests/fixtures/home-inbox-cloud-cases.json
 
       - name: "Pool mirror: checkout"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -2217,7 +2344,7 @@ jobs:
         env:
           SHA: ${{ github.sha }}
           TOKEN: ${{ github.token }}
-          SPARSE: ""
+          SPARSE: *compile-ts-sparse
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -2248,6 +2375,13 @@ jobs:
           bun-version: "1.4.4"
           no-cache: true
 
+      - name: Use the VM runner guest Bun cache
+        id: fsr-bun-cache
+        timeout-minutes: 2
+        if: ${{ startsWith(runner.name, 'fsr-') }}
+        working-directory: .
+        run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
+
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md
       - name: Is this runner's own Bun package cache warm
         id: bun-warm
@@ -2266,7 +2400,7 @@ jobs:
       # from the registry.
       - name: Restore the Bun package cache from R2
         id: bun-r2
-        if: ${{ steps.bun-warm.outputs.warm != 'true' }}
+        if: ${{ steps.fsr-bun-cache.outputs.hit != 'true' && steps.bun-warm.outputs.warm != 'true' }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore

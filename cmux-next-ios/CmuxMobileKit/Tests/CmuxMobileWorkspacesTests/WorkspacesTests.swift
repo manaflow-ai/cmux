@@ -171,37 +171,35 @@ import SwiftUI
     }
 
     /// User report 2026-10-14: GUI sessions must open model-agnostic, as the Mac's New Agent
-    /// Chat (its default agent), never one "New Claude Chat" per harness; another agent or
-    /// model is one step away (New Agent Chat With…).
+    /// Chat (its default agent), never one "New Claude Chat" per harness. Aziz, 2026-12-19: New
+    /// Agent Chat alone, no "New Agent Chat With…" (another agent or model is the new chat's own
+    /// composer picker).
     @Test func agentChatsAreOneModelAgnosticEntry() {
         let (_, source) = make()
         let titles = source.newTabOptions.map(\.title)
-        #expect(titles == ["New Agent Chat", "New Agent Chat With…", "New Terminal", "New Browser Tab"])
+        #expect(titles == ["New Agent Chat", "New Terminal", "New Browser Tab"])
+        #expect(!source.newTabOptions.contains { $0.title.hasPrefix("New Agent Chat With") || $0.id == "agent-choose" })
         #expect(!titles.contains { $0.contains("Claude") || $0.contains("Codex") })
         #expect(WorkspaceTabsSource.kind(of: source.newTabOptions[0]) == .agentChat)
     }
 
-    @Test func newAgentChatWithOpensTheChooser() async throws {
+    /// The Mac's agents (a started chat's picker) and a chat on another of them.
+    @Test func anotherAgentsChatStarts() async throws {
         let (_, source) = make()
         // The waiting path (Horizontal Tabs or `tabs.newTabNow` off); the default opens the tab at
         // once (NewTabNowSourceTests).
         source.newTabNowOn = { false }
         let count = source.tabs.count
-        _ = await source.createTab(try #require(source.newTabOptions.first { $0.title == "New Agent Chat With…" }))
-        #expect(source.choosingAgent)
-        #expect(source.pendingTabTitle == nil)
-        #expect(source.tabs.count == count)
         let catalog = try? await source.agentCatalog()
         #expect(catalog?.defaultChoice?.id == "claude")
         // T45: Codex starts from the phone too, with every mode it reports.
         #expect(catalog?.harness("codex")?.canStart == true)
         #expect(catalog?.harness("codex")?.modes.map(\.id).contains("agent-full-access") == true)
         #expect(catalog?.harness("claude")?.modes.map(\.id).contains("bypassPermissions") == true)
-        // Start Chat with another model: one chat, its harness and model in the request.
+        // Another model: one chat, its harness and model in the request.
         let start = AgentChatStart(harness: "claude", model: "sonnet")
         #expect(WorkspaceTabsSource.kind(of: WorkspaceTabsSource.option(.agent(start))) == .agent(start))
         source.startAgentChat(start)
-        #expect(!source.choosingAgent)
         #expect(source.pendingTabTitle == "New Agent Chat")
         for _ in 0..<200 where source.openedTab == nil { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(source.tabs.count == count + 1)

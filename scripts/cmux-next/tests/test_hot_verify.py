@@ -4334,5 +4334,306 @@ class WarmCaptureFastPathsTest(unittest.TestCase):
             self.assertTrue(all(p.endswith("repaint.png") for p in shoot_calls), shoot_calls)
 
 
+
+class HotVerifySpeedOptimizationsTest(unittest.TestCase):
+    HEAD = "a" * 40
+    KEY_PR = "1" * 64
+    KEY_HEAD = "2" * 64
+    KEY_REF = "3" * 64
+
+    def test_published_web_key_uses_head_and_ref_pointers_before_worktree(self):
+        # Without --pr (e.g., sha: source), head/<sha>.json and ref/<sha>/latest.json resolve without hot().web_key.
+        planned = {"head": self.HEAD}
+        with unittest.mock.patch.object(
+            hv, "fetch_json",
+            side_effect=lambda url: {"head": self.HEAD, "key": self.KEY_HEAD} if url.endswith(f"/head/{self.HEAD}.json") else None,
+        ), unittest.mock.patch.object(hv.hot(), "web_key", side_effect=AssertionError("should not build worktree")):
+            self.assertEqual(hv.published_web_key(Path("/nonexistent"), planned), self.KEY_HEAD)
+
+        with unittest.mock.patch.object(
+            hv, "fetch_json",
+            side_effect=lambda url: {"head": self.HEAD, "key": self.KEY_REF} if url.endswith(f"/ref/{self.HEAD}/latest.json") else None,
+        ), unittest.mock.patch.object(hv.hot(), "web_key", side_effect=AssertionError("should not build worktree")):
+            self.assertEqual(hv.published_web_key(Path("/nonexistent"), planned), self.KEY_REF)
+
+    def test_published_web_key_pointer_priority_and_validation(self):
+        planned = {"head": self.HEAD, "pr": 86737}
+
+        def all_pointers(url):
+            if url.endswith("/pr/86737/latest.json"):
+                return {"head": self.HEAD, "key": self.KEY_PR}
+            if url.endswith(f"/head/{self.HEAD}.json"):
+                return {"head": self.HEAD, "key": self.KEY_HEAD}
+            if url.endswith(f"/ref/{self.HEAD}/latest.json"):
+                return {"head": self.HEAD, "key": self.KEY_REF}
+            return None
+
+        with unittest.mock.patch.object(hv, "fetch_json", side_effect=all_pointers),                 unittest.mock.patch.object(hv.hot(), "web_key", side_effect=AssertionError("should not hash")):
+            self.assertEqual(hv.published_web_key(Path("/nonexistent"), planned), self.KEY_PR)
+
+        # Mismatched head on PR pointer falls through to matching head/<sha>.json.
+        def stale_pr(url):
+            if url.endswith("/pr/86737/latest.json"):
+                return {"head": "b" * 40, "key": self.KEY_PR}
+            if url.endswith(f"/head/{self.HEAD}.json"):
+                return {"head": self.HEAD, "key": self.KEY_HEAD}
+            return None
+
+        with unittest.mock.patch.object(hv, "fetch_json", side_effect=stale_pr),                 unittest.mock.patch.object(hv.hot(), "web_key", side_effect=AssertionError("should not hash")):
+            self.assertEqual(hv.published_web_key(Path("/nonexistent"), planned), self.KEY_HEAD)
+
+    def test_look_web_prefetch_consumes_bundles_and_falls_back_on_miss(self):
+        planned = {"head": self.HEAD, "pr": 86737, "layers": ["web"]}
+        side = unittest.mock.Mock(env=lambda: {})
+        fetches = []
+
+        def fake_fetch(key):
+            fetches.append(key)
+            return Path("/cached/bundles")
+
+        def fake_run(argv, **_kw):
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with unittest.mock.patch.object(
+            hv, "fetch_json",
+            side_effect=lambda url: {"head": self.HEAD, "key": self.KEY_PR} if url.endswith("/pr/86737/latest.json") else None,
+        ), unittest.mock.patch.object(hv, "fetch_bundles", side_effect=fake_fetch):
+            prefetch = hv.LookWebPrefetch(planned)
+            self.assertIsNotNone(prefetch.take(self.HEAD))
+            self.assertEqual(fetches, [self.KEY_PR])
+            with unittest.mock.patch.object(hv, "published_web_key", side_effect=AssertionError("re-queried pointer")),                     unittest.mock.patch.object(hv, "fetch_bundles", side_effect=AssertionError("re-fetched bundles")),                     unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake_run):
+                done = hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/scratch"), prefetch=prefetch)
+        self.assertEqual(done["how"], "published bundles")
+        self.assertEqual(done["key"], self.KEY_PR)
+        self.assertIn("waited", done["steps_ms"])
+
+        # Miss during prefetch falls back cleanly to published_web_key + fetch_bundles inside apply_web.
+        with unittest.mock.patch.object(hv, "fetch_json", return_value=None):
+            missed = hv.LookWebPrefetch(planned)
+            self.assertIsNotNone(missed.take(self.HEAD))
+            self.assertIsNone(missed.key)
+        with unittest.mock.patch.object(hv, "published_web_key", return_value=self.KEY_HEAD) as pub,                 unittest.mock.patch.object(hv, "fetch_bundles", return_value=Path("/b2")) as fb,                 unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake_run):
+            done = hv.apply_web(Path("/nonexistent"), planned, None, side, Path("/scratch"), prefetch=missed)
+        pub.assert_called_once()
+        fb.assert_called_once_with(self.KEY_HEAD)
+        self.assertEqual(done["key"], self.KEY_HEAD)
+
+    def test_make_flow_gif_passes_max_bytes_and_advances_on_early_abort(self):
+        calls = []
+        with tempfile.TemporaryDirectory() as tmp:
+            mp4 = Path(tmp) / "clip.mp4"
+            gif = Path(tmp) / "clip.gif"
+            mp4.write_bytes(b"mp4")
+
+            def fake_run(argv, **_kw):
+                calls.append(argv)
+                if len(calls) == 1:
+                    # First step aborts early with exit code 2 once streaming bytes cross GIF_MAX_BYTES.
+                    return subprocess.CompletedProcess(
+                        argv, 2, "", "make-gif: over-limit bytes=9000100 limit=9000000 at=400/3000\n"
+                    )
+                gif.write_bytes(b"GIF89a-small")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with unittest.mock.patch.object(hv.shutil, "which", return_value=None),                     unittest.mock.patch.object(hv, "swift_tool", return_value=Path("/tmp/make-gif")) as compile_tool,                     unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake_run):
+                why = hv.make_flow_gif(mp4, gif)
+            self.assertIsNone(why)
+            self.assertTrue(gif.is_file())
+            compile_tool.assert_called_once()
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0][-1], str(hv.look_flow.GIF_MAX_BYTES))
+            self.assertEqual(calls[1][-1], str(hv.look_flow.GIF_MAX_BYTES))
+
+    def test_flow_pass_defers_and_finish_flow_gifs_collects_concurrently_in_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, scratch = Path(tmp, "out"), Path(tmp, "scratch")
+            out.mkdir()
+            pending = []
+            info = {"errors": [], "gif": False}
+
+            class FakeVideo:
+                running = False
+
+                def __init__(self, folder, kit, stage, sock=None):
+                    self.folder, self.stage, self.facts = folder, stage, {"window": True}
+
+                def start(self, pid):
+                    return 1
+
+                def stop(self):
+                    mp4 = self.folder / f"{self.stage}.mp4"
+                    mp4.write_bytes(b"mp4")
+                    return mp4
+
+            kit = unittest.mock.Mock()
+            ctx = {"out": out, "kit": kit, "pid": 1, "sock": "s", "app": Path("/app"), "env": {}, "prepared": None,
+                   "scratch": scratch, "no_video": False, "pending_gifs": pending}
+            with unittest.mock.patch.object(hv, "run_kit_steps", return_value=[{"ok": True}]),                     unittest.mock.patch.object(hv, "Video", FakeVideo),                     unittest.mock.patch.object(hv, "make_flow_gif", side_effect=AssertionError("ran synchronously")):
+                hv.flow_pass("before", {}, [{"name": "s"}], info, ctx)
+                hv.flow_pass("after", {}, [{"name": "s"}], info, ctx)
+            self.assertEqual([stage for stage, _, _ in pending], ["before", "after"])
+
+            def fake_gif(mp4, dest):
+                if dest.name == "before.gif":
+                    return "over limit"
+                dest.write_bytes(b"GIF89a")
+                return None
+
+            with hv.concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [(stage, pool.submit(fake_gif, mp4, dest)) for stage, mp4, dest in pending]
+                hv.finish_flow_gifs(futures, info)
+            self.assertTrue(info["gif"])
+            self.assertEqual(info["errors"], ["flow before gif: over limit"])
+
+    def test_swift_tool_concurrent_cold_compile_runs_once_without_race(self):
+        compiles = []
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "cache"
+            src = Path(tmp) / "make-gif.swift"
+            src.write_text("print(1)\n")
+
+            def fake_run(argv, **_kw):
+                out = Path(argv[argv.index("-o") + 1])
+                compiles.append(out.name)
+                hv.time.sleep(0.05)
+                out.write_bytes(b"binary")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with unittest.mock.patch.object(hv, "cache_dir", return_value=cache),                     unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake_run):
+                with hv.concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                    f1 = pool.submit(hv.swift_tool, src)
+                    f2 = pool.submit(hv.swift_tool, src)
+                    b1, b2 = f1.result(), f2.result()
+            self.assertEqual(b1, b2)
+            self.assertTrue(b1.is_file())
+            self.assertEqual(len(compiles), 1)
+            self.assertEqual(list(cache.iterdir()), [b1])
+
+
+class BuildProofRecordTests(unittest.TestCase):
+    @staticmethod
+    def _png(rgb: tuple[int, int, int]) -> bytes:
+        import struct
+        import zlib
+        w, h = 4, 4
+        raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+        return (b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw))
+                + chunk(b"IEND", b""))
+
+    def _verdict_module(self):
+        ci_dir = str(Path(__file__).resolve().parents[3] / "scripts" / "ci")
+        if ci_dir not in sys.path:
+            sys.path.insert(0, ci_dir)
+        import ui_proof_verdict
+        return ui_proof_verdict
+
+    def test_build_proof_record_collects_flow_after_shots_diffed_against_before(self):
+        u = self._verdict_module()
+        head = "a" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for side, light_rgb, dark_rgb in (("before", (240, 240, 240), (20, 20, 20)),
+                                              ("after", (200, 210, 220), (60, 70, 80))):
+                (out / side).mkdir()
+                (out / side / "light.png").write_bytes(self._png(light_rgb))
+                (out / side / "dark.png").write_bytes(self._png(dark_rgb))
+            flow = out / "flow"
+            flow.mkdir()
+            for stem, after_rgb in (
+                ("transcript-before-reply", (10, 20, 30)),
+                ("transcript-streaming", (100, 110, 120)),
+                ("transcript-streaming-later", (150, 160, 170)),
+                ("transcript-reply-done", (200, 210, 220)),
+            ):
+                (flow / f"before-{stem}.png").write_bytes(self._png((10, 20, 30)))
+                (flow / f"after-{stem}.png").write_bytes(self._png(after_rgb))
+            (out / "video.mp4").write_bytes(b"mp4")
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {"layers": ["web"], "base": "b" * 40}, "app": {"commit": "c" * 40},
+                "steps": [], "errors": [], "phases": {"total": 25.0}}))
+
+            rec = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec["verdict"], "pass")
+            self.assertEqual(rec["visual"], {"screens": 6, "baselined": 6, "changed": 5, "video": True, "diffed": True})
+            names = [c["name"] for c in rec["captures"]]
+            self.assertEqual(names, [
+                "after/dark.png", "after/light.png",
+                "flow/after-transcript-before-reply.png",
+                "flow/after-transcript-reply-done.png",
+                "flow/after-transcript-streaming-later.png",
+                "flow/after-transcript-streaming.png",
+            ])
+            by_name = {c["name"]: c for c in rec["captures"]}
+            self.assertEqual(by_name["flow/after-transcript-before-reply.png"]["verdict"], "same")
+            self.assertEqual(by_name["flow/after-transcript-streaming.png"]["verdict"], "changed")
+            state, desc = u.verdict("web", "Visible-UI: complete", {"web-flows": rec}, ["webviews/src/NewCard.tsx"], 7)
+            self.assertEqual(state, "success", desc)
+
+            # Zero double-counting when ui_proof_verdict.build_record already includes flow/after-*.png.
+            with unittest.mock.patch.object(u, "build_record", return_value=rec):
+                rec_again = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(len(rec_again["captures"]), 6)
+            self.assertEqual(rec_again["visual"]["screens"], 6)
+
+            # A flow/after shot without a flow/before pair is recorded as "new".
+            (flow / "after-extra.png").write_bytes(self._png((1, 2, 3)))
+            rec_new = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec_new["visual"]["screens"], 7)
+            self.assertEqual({c["name"]: c["verdict"] for c in rec_new["captures"]}["flow/after-extra.png"], "new")
+
+    def test_build_proof_record_classifies_startup_control_socket_timeouts_as_infra(self):
+        u = self._verdict_module()
+        head = "a" * 40
+        for why in (
+            "LookError: settings.set appearance.theme: timed out (after 1 tries, 30.0 s)",
+            "LookError: settings.set appearance.theme: timed out (after 3 tries, 77.0 s); app launch: running True\nno output",
+            "before (NIGHTLY's copy, not the change): LookError: settings.set appearance.theme: timed out (after 2 tries, 51.0 s)",
+            "LookError: the copy's control socket: nothing within 120 s; app launch: running True\nno output from the copy",
+        ):
+            with self.subTest(why=why):
+                self.assertTrue(hv.is_control_socket_timeout_infra(u, why))
+        for why in (
+            "LookError: the copy's control socket: nothing within 120 s; app launch: running False\ncrash: Fatal error: boom",
+            "LookError: settings.set appearance.theme: timed out (after 2 tries, 51.0 s); app launch: running False",
+            'flow: flow share step 1 (open): {"error": "settings.set appearance.theme: timed out"}',
+            "step theme: text 'settings.set appearance.theme: timed out' not found",
+        ):
+            with self.subTest(why=why):
+                self.assertFalse(hv.is_control_socket_timeout_infra(u, why))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "after").mkdir()
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {"layers": ["web"]},
+                "errors": [
+                    "LookError: settings.set appearance.theme: timed out (after 3 tries, 77.0 s)",
+                    "flow: flow transcript-streaming: its steps never ran on the copy with the change in",
+                ],
+            }))
+            rec = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec["runs"][0]["result"], "error")
+            self.assertEqual(rec["runs"][0]["reason"], "infra: control socket timeout")
+            self.assertEqual(u.verdict("web", "", {"web-flows": rec}, [], 7)[0], "pending")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "after").mkdir()
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {"layers": ["web"]},
+                "errors": [
+                    "LookError: the copy's control socket: nothing within 120 s; app launch: running False\ncrash: Fatal error: boom",
+                ],
+            }))
+            rec = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec["runs"][0]["result"], "fail")
+
+
 if __name__ == "__main__":
     unittest.main()

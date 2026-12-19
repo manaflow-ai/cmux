@@ -65,7 +65,13 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
         }
     }
 
-    private var shownTitle: String { selectedItem?.title ?? title }
+    /// Keep the full title in the menu and for accessibility when space is tight.
+    var compactTitle: ((NSMenuItem) -> String?)?
+
+    private var shownTitle: String {
+        guard let item = selectedItem else { return title }
+        return compactTitle?(item) ?? item.title
+    }
 
     override var intrinsicContentSize: NSSize {
         let font = self.font ?? Typography.system(size: TypeScale.detail, weight: TypeScale.regular)

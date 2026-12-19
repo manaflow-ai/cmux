@@ -9,6 +9,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
 import { followUpSteers, readFollowUpMode, returnQueues } from "../src/agent-session/acpmux/followUpMode";
+import { translate } from "../src/agent-session/acpmux/i18n";
 import { noChat, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
@@ -140,13 +141,25 @@ async function composer(snapshot: AcpmuxSnapshot, typed: string) {
 let chats = 0;
 
 /** A chat whose agent steers, mid-turn when `working`. */
-function chat(working: boolean, steering = true): AcpmuxSnapshot {
+function chat(
+  working: boolean,
+  steering = true,
+  extra: { queue?: AcpmuxSnapshot["queue"]; queuePaused?: boolean } = {},
+): AcpmuxSnapshot {
   const sessionId = `follow-up-${++chats}`;
   const snapshot = noChat([], {
     sessionId,
-    summary: { sessionId, harness: "claude", cwd: "/Users/you/src/app", turnCount: 1, steering },
+    summary: {
+      sessionId,
+      harness: "claude",
+      cwd: "/Users/you/src/app",
+      turnCount: 1,
+      steering,
+      ...(extra.queuePaused !== undefined ? { queuePaused: extra.queuePaused } : {}),
+    },
     rows: [user("Add retries", 1)],
     isWorking: working,
+    ...(extra.queue ? { queue: extra.queue } : {}),
   });
   return snapshot;
 }
@@ -220,4 +233,48 @@ test("Follow-Up Messages set to Queue leaves an idle chat's Return alone", async
   await press(field, {});
   // Idle, an agent that steers still sends as a steer (it starts a turn when none runs).
   expect(sent).toEqual([{ text: "Add retries", steer: true }]);
+});
+
+test("running turn with an existing queued prompt: plain Return and Send queue FIFO instead of shooting above", async () => {
+  const queued = [{ id: "q-1", prompt: "First follow-up" }];
+  const { field, sent } = await composer(chat(true, true, { queue: queued }), "Second follow-up");
+  const send = host.querySelector<HTMLButtonElement>("button.acpmux-send")!;
+  expect(send.title).toBe(translate("composer.queueTooltip"));
+  await press(field, {});
+  expect(sent).toEqual([{ text: "Second follow-up", steer: false }]);
+
+  const next = await composer(chat(true, true, { queue: queued }), "Third follow-up");
+  await press(next.field, { metaKey: true });
+  expect(next.sent).toEqual([{ text: "Third follow-up", steer: false }]);
+});
+
+test("running turn with only non-own (agent) queue entries still steers on plain Return", async () => {
+  const agentQueue: AcpmuxSnapshot["queue"] = [
+    { id: "q-agent", prompt: "Peer report", message: { name: "reviewer", text: "Peer report", raw: "Peer report" } },
+  ];
+  const { field, sent } = await composer(chat(true, true, { queue: agentQueue }), "Steer now");
+  await press(field, {});
+  expect(sent).toEqual([{ text: "Steer now", steer: true }]);
+});
+
+test("idle with queuePaused and non-empty ownQueue still sends immediately on plain Return", async () => {
+  const queued = [{ id: "q-paused", prompt: "Held after Stop" }];
+  const { field, sent } = await composer(chat(false, true, { queue: queued, queuePaused: true }), "Fresh prompt");
+  await press(field, {});
+  expect(sent).toEqual([{ text: "Fresh prompt", steer: true }]);
+});
+
+test("Follow-Up Messages set to Queue with non-empty ownQueue: Return queues FIFO and Command-Return still steers", async () => {
+  setComposerSettings({ followUpMode: "queue" });
+  const queued = [{ id: "q-1", prompt: "First follow-up" }];
+  const { field, sent } = await composer(chat(true, true, { queue: queued }), "Second follow-up");
+  const send = host.querySelector<HTMLButtonElement>("button.acpmux-send")!;
+  expect(send.title).toBe("↵ queue · ⌘↵ steer");
+  await press(field, {});
+  const next = await composer(chat(true, true, { queue: queued }), "Cut ahead explicitly");
+  await press(next.field, { metaKey: true });
+  expect([...sent, ...next.sent]).toEqual([
+    { text: "Second follow-up", steer: false },
+    { text: "Cut ahead explicitly", steer: true },
+  ]);
 });

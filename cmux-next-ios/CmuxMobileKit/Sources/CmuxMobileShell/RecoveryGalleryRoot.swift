@@ -197,7 +197,7 @@ public struct RecoveryGalleryRoot: View {
                             Text("Reconnecting…").font(.footnote.weight(.medium))
                         }
                         .padding(.horizontal, 14).padding(.vertical, 8)
-                        .glassEffect(.regular, in: .capsule)
+                        .cmuxMobileGlassEffect(.regular, in: .capsule)
                         .padding(.bottom, 12)
                     }
                 galleryLabel("C · top bar, rows dimmed")
@@ -236,7 +236,7 @@ public struct RecoveryGalleryRoot: View {
                 RetryButton {}
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
-            .glassEffect(.regular, in: .rect(cornerRadius: 18))
+            .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 18))
             Spacer()
         }
         .padding(.top, 80)

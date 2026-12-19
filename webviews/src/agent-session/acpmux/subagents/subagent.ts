@@ -120,8 +120,45 @@ export type Subagent = {
   /// read it, so its time is unknown and no line, card or panel shows one: never a "0s" for a
   /// subagent that ran for minutes (cmux#65887). A later record that says its start clears it.
   startUnknown?: true;
+  /// Replies this subagent sent back to its parent (rendered chronologically inside the parent turn's Worked for).
+  replies?: readonly SubagentReply[];
 };
 
 /// Why a subagent was stopped: the person stopped it (Stop on the turn, or on the subagent), or a
 /// prompt sent with Send now interrupted its turn.
+/// One reply a subagent sent back to its parent mid-turn (e.g. Antigravity `send_message` targeting parent).
+export type SubagentReply = {
+  id: string;
+  at: number;
+  text: string;
+};
+
+/// Merges parent-targeted replies from acpmux metadata into `existing`, preserving earlier rounds
+/// across wakeups and deduping by reply id.
+export function mergeSubagentReplies(
+  existing: readonly SubagentReply[] | undefined,
+  raw: unknown,
+  fallbackAt: number,
+): readonly SubagentReply[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return existing;
+  const byId = new Map<string, SubagentReply>();
+  for (const entry of existing ?? []) byId.set(entry.id, entry);
+  let changed = false;
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === "string" && rec.id.trim() ? rec.id.trim() : undefined;
+    const text = typeof rec.text === "string" && rec.text.trim() ? rec.text.trim() : undefined;
+    if (!id || !text) continue;
+    const at = typeof rec.at === "number" && Number.isFinite(rec.at) && rec.at > 0 ? rec.at : fallbackAt;
+    const prev = byId.get(id);
+    if (!prev || prev.text !== text || prev.at !== at) {
+      byId.set(id, { id, at, text });
+      changed = true;
+    }
+  }
+  if (!changed) return existing;
+  return [...byId.values()].sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+}
+
 export type SubagentStopReason = "user" | "sendNow";

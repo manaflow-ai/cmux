@@ -44,6 +44,7 @@ Usage: scripts/cmux-next/check-no-process-scan.py [repo-root] [--list]
 from __future__ import annotations
 
 import importlib.util
+import io
 import os
 import re
 import sys
@@ -91,6 +92,35 @@ BANNED_CRATES = re.compile(
 )
 REGEX = re.compile("|".join(f"(?:{p})" for p in PATTERNS))
 COMMENT = re.compile(r"^\s*(//|/\*|\*(\s|/|$))")
+# Every branch in PATTERNS requires at least one of these ASCII literals.
+_BYTE_NEEDLES = (
+    b"proc_list",
+    b"KERN_PROC",
+    b"proc_pid",
+    b"proc_name",
+    b"PROC_PID",
+    b"_ppid",
+    b'"ps',
+    b'/ps"',
+    b"/bin/ps",
+    b"pgrep",
+    b"pkill",
+    b"pidof",
+    b"lsof",
+    b"TH32CS_SNAPPROCESS",
+    b"Process32",
+    b"EnumProcesses",
+    b"WTSEnumerateProcesses",
+    b"NtQuerySystemInformation",
+    b"sysinfo::",
+    b"procfs::",
+    b"libproc::",
+    b"heim::",
+    b"remoteprocess::",
+    b"/proc",
+    b"runningApplications",
+)
+_STR_NEEDLES = tuple(n.decode("ascii") for n in _BYTE_NEEDLES)
 
 
 def load_test_modules():
@@ -124,11 +154,16 @@ def scan(root: str) -> dict[str, list[tuple[int, str]]]:
                 if "/tests/" in rel or "/Tests/" in rel:
                     continue
                 try:
-                    with open(path, encoding="utf-8", errors="replace") as f:
-                        lines = f.readlines()
+                    with open(path, "rb") as f:
+                        raw = f.read()
                 except OSError:
                     continue
+                if not any(needle in raw for needle in _BYTE_NEEDLES):
+                    continue
+                lines = io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8", errors="replace").readlines()
                 for number, line in enumerate(lines, 1):
+                    if not any(needle in line for needle in _STR_NEEDLES):
+                        continue
                     if COMMENT.match(line):
                         continue
                     if REGEX.search(line):

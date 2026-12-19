@@ -14,6 +14,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextImportCards
+import CmuxNextMacScreen
 import CmuxNextOnboarding
 import CmuxNextSettings
 import CmuxNextSidebar
@@ -34,11 +35,40 @@ final class AppOnboardingServices: OnboardingServices {
     /// Folder grants: a browser's profiles are read only after the person picked its folder.
     private let folderAccess = BrowserFolderAccess()
 
+    static let profileUpload = ProtectedProfileUpload(safariRead: { store in
+        await MacScreenHelper.bundled()?.safariImportData(store)
+    })
+    private(set) var safariImportHelperURL: URL?
+
     /// None while `browser.import.enabled` is off: nothing reads another browser's folders.
     func detectBrowsers() async -> [BrowserSource] {
-        guard services.browserImportEnabled else { return [] }
-        return await folderAccess.detect()
+        guard services.browserImportEnabled else {
+            safariImportHelperURL = nil
+            return []
+        }
+        var sources = await folderAccess.detect()
+        guard !Task.isCancelled else { return sources }
+        guard let index = sources.firstIndex(where: { $0.browser == .safari && $0.needsFullDiskAccess }),
+              let directory = sources[index].profiles.first?.path else {
+            safariImportHelperURL = nil
+            return sources
+        }
+        let access = await Self.safariAccess(at: directory)
+        guard !Task.isCancelled else { return sources }
+        safariImportHelperURL = access?.app
+        if let access { sources[index].applySafariAccess(bookmarks: access.bookmarks, history: access.history) }
+        return sources
     }
+    @concurrent private static func safariAccess(at directory: URL) async -> (app: URL, bookmarks: Bool, history: Bool)? {
+        await MacScreenHelper.bundled()?.safariImportAccess(for: directory)
+    }
+
+    func canReadSafari(at directory: URL) async -> Bool {
+        guard services.browserImportEnabled, let helper = safariImportHelperURL,
+              let access = await Self.safariAccess(at: directory), access.app == helper else { return false }
+        return access.bookmarks || access.history
+    }
+
     func browsersAwaitingAccess() async -> [ImportBrowser] { await folderAccess.awaiting() }
     func offerInstallImportAtLaunch() async { await ImportSuggestionsCenter.shared.offerInstallImportAtLaunch(byDefault: classicMigrationRunsAtLaunch) } // once: another cmux install's settings (`cmux import offer`), gated as the classic migration is
     func accessFolder(for browser: ImportBrowser) -> URL? { folderAccess.folder(browser) }

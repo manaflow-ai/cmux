@@ -14,6 +14,7 @@ other than CaptureAccess.swift, or when CaptureAccess.swift loses its device che
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -37,6 +38,8 @@ def problems(files: dict[str, str]) -> list[str]:
     out: list[str] = []
     for path, source in sorted(files.items()):
         if path == HELPER:
+            continue
+        if "AVCaptureDevice" not in source or "requestAccess" not in source:
             continue
         for n, code in code_lines(source):
             if CALL.search(code):
@@ -75,10 +78,31 @@ def self_test() -> int:
     return 1 if failed else 0
 
 
+def _repo_candidate_files() -> dict[str, str]:
+    listed = subprocess.run(["git", "ls-files", "-z", "--", *[f"{r}/*.swift" for r in ROOTS]],
+                            cwd=REPO_ROOT, capture_output=True, check=True).stdout.decode().split("\0")
+    root_str = str(REPO_ROOT)
+    out: dict[str, str] = {}
+    for p in listed:
+        if not p:
+            continue
+        full = os.path.join(root_str, p)
+        if not os.path.isfile(full):
+            continue
+        with open(full, "rb") as handle:
+            raw_b = handle.read()
+        if p == HELPER or (b"AVCaptureDevice" in raw_b and b"requestAccess" in raw_b):
+            text = raw_b.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
+            out[p] = text
+    return out
+
+
 def main() -> int:
     if "--self-test" in sys.argv[1:]:
         return self_test()
-    found = problems(repo_files())
+    found = problems(_repo_candidate_files())
     for p in found:
         print(p)
     return 1 if found else 0

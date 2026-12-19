@@ -472,6 +472,22 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.sha || '' }}
+          # Typecheck and relay catalog validation read web/ and the shared
+          # relay catalog files. Keep every lockfile in the shared Bun cache key.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /scripts/ci/
+            /web/
+            /config/iroh/managed-relay-catalog.json
+            /workers/presence/src/generated/managedRelayCatalog.ts
+            /webviews/bun.lock
+            /cmux-tui/frontends/web/bun.lock
+            /scripts/react-doctor/bun.lock
+            /agent-chat/bun.lock
+            /backend/bun.lock
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
@@ -624,6 +640,27 @@ jobs:
           # The merge commit with its parents: a red is compared with the merge parent's.
           fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '1' }}
           persist-credentials: false
+          # Typecheck runs protocol codegen, string catalog postinstall, and vp/tsc
+          # under webviews/. Keep every lockfile in the shared Bun cache key.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /.node-version
+            /scripts/ci/
+            /webviews/
+            /schemas/
+            /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
+            /release-notes/next/highlights/
+            /cmux-tui/rust-toolchain.toml
+            /cmux-tui/crates/acpmux/spec/acpmux-protocol.json
+            /cmux-tui/crates/cmux-github-refs/
+            /web/bun.lock
+            /cmux-tui/frontends/web/bun.lock
+            /scripts/react-doctor/bun.lock
+            /agent-chat/bun.lock
+            /backend/bun.lock
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
@@ -758,6 +795,23 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
+          # Vercel production build reads web/, CHANGELOG.md, and the shared
+          # relay catalog files. Keep every lockfile in the shared Bun cache key.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /scripts/ci/
+            /web/
+            /CHANGELOG.md
+            /config/iroh/managed-relay-catalog.json
+            /workers/presence/src/generated/managedRelayCatalog.ts
+            /webviews/bun.lock
+            /cmux-tui/frontends/web/bun.lock
+            /scripts/react-doctor/bun.lock
+            /agent-chat/bun.lock
+            /backend/bun.lock
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
@@ -857,6 +911,23 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+          sparse-checkout: |
+            /*
+            !/cmux-next-ios/
+            !/webviews/
+            !/plans/
+            !/examples/
+            !/docs/
+            !/art/
+            !/Native/
+            !/ios/
+            !/first-party-apps/
+            !/Assets.xcassets/
+            !/design/
+            !/experiments/
+            /webviews/bun.lock
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
@@ -1143,6 +1214,23 @@ jobs:
         with:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
+          # Instant navigation E2E builds and serves web/. Keep CHANGELOG.md,
+          # relay catalog inputs, and every lockfile in the shared Bun cache key.
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.github/actions/
+            /scripts/ci/
+            /web/
+            /CHANGELOG.md
+            /config/iroh/managed-relay-catalog.json
+            /workers/presence/src/generated/managedRelayCatalog.ts
+            /webviews/bun.lock
+            /cmux-tui/frontends/web/bun.lock
+            /scripts/react-doctor/bun.lock
+            /agent-chat/bun.lock
+            /backend/bun.lock
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "hashFiles('scripts/ci/job-own-home.sh') != ''"
@@ -1710,7 +1798,7 @@ jobs:
             # 335 s, 11-26); 23 of 167 merged react-apps pull requests touched the test's own files. A push still runs
             # it in full, and no changed-files list runs it too. Inputs: the test and its helpers, webviews/test, scripts
             # and dev-server, gallery files (the fixture loads every entry), webviews' manifests and this workflow.
-            if [ -f "${CMUX_PR_CHANGED_FILES:-}" ] && ! grep -qE '^(scripts/tests/test_pr_scoped_webviews_checks\.py|tests/git_fixture_env\.py|scripts/ci/(unittest_results|guards_new_reds|shard1_background)\.(py|sh)|webviews/(test|scripts|dev-server)/.*|webviews/src/gallery/.*|webviews/src/.*\.gallery\.[^/]*|webviews/(package\.json|bun\.lock|tsconfig\.json)|\.github/workflows/ci-web\.yml)$' "$CMUX_PR_CHANGED_FILES"; then
+            if [ -f "${CMUX_PR_CHANGED_FILES:-}" ] && ! grep -qE '^(scripts/tests/test_pr_scoped_webviews_checks\.py|tests/git_fixture_env\.py|scripts/ci/(unittest_results|guards_new_reds|shard1_background)\.(py|sh)|webviews/(test/(support/.*|ui-rules[^/]*|gallery-coverage[^/]*)|scripts/.*|dev-server/.*)|webviews/src/gallery/.*|webviews/src/.*\.gallery\.[^/]*|webviews/(package\.json|bun\.lock|tsconfig\.json)|\.github/workflows/ci-web\.yml)$' "$CMUX_PR_CHANGED_FILES"; then
               echo "::notice title=PR-scoped webview rules::No input of $check changed in this pull request; a push runs it."
               exit 0
             fi
@@ -1835,7 +1923,18 @@ jobs:
             bun run check:compiler-bails > "$bails_log" 2>&1 &
             bails=$!
           fi
-          python3 ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. --base "$BASE_REF" --skip typecheck || status=1
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # react-apps-head-bundles already built all four web bundles on this exact commit (needs: above),
+            # so skip rebuilding them a second time inside check:bundle-matrix (~100 s). Still run the fast
+            # non-bundle matrix checks (~5 s); if any of them fail, fall back to base-compared check:bundle-matrix
+            # so base debt is never charged to the pull request.
+            python3 ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. --base "$BASE_REF" --skip typecheck --skip check:bundle-matrix || status=1
+            if ! bash ../scripts/ci/web-bundle-matrix.sh --no-install --skip typecheck --skip bundle:agent-pane --skip bundle:pages --skip bundle:webviews-app --skip bundle:agent-activity; then
+              python3 ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. --base "$BASE_REF" --only check:bundle-matrix || status=1
+            fi
+          else
+            python3 ../scripts/ci/fast_gate_webviews_checks.py --no-install --repo .. --base "$BASE_REF" --skip typecheck || status=1
+          fi
           # The warn-only checks below never fail a pull request into feat-cmux-next: they cost about 2.5 of shard 1's 19
           # minutes (1,660 shard 1 jobs a day) to print warnings. A feat-cmux-next push and the post-merge batch still
           # run them. Leo, 2026-11-24: "de facto, im asking for 99% fewer minutes of ci time, period."
@@ -2928,6 +3027,13 @@ jobs:
         if: ${{ steps.head.outputs.reds != '0' && steps.history.outputs.replay != '0' }}
         run: scripts/cmux-next/private-bun.sh
 
+      - name: Use the VM runner guest Bun cache
+        id: fsr-bun-cache
+        timeout-minutes: 2
+        if: ${{ steps.head.outputs.reds != '0' && startsWith(runner.name, 'fsr-') }}
+        working-directory: .
+        run: bash scripts/ci/fsr-bun-cache.sh check bun-webviews webviews/bun.lock
+
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
       - name: Is this runner's own Bun package cache warm
         id: bun-warm
@@ -2945,7 +3051,7 @@ jobs:
       - name: Cache Bun package cache
         timeout-minutes: 3
         continue-on-error: true
-        if: ${{ (steps.head.outputs.reds != '0') && github.ref == 'refs/heads/feat-cmux-next' }}
+        if: ${{ (steps.head.outputs.reds != '0') && github.ref == 'refs/heads/feat-cmux-next' && steps.fsr-bun-cache.outputs.hit != 'true' }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae
         with:
           path: ~/.bun/install/cache
@@ -2955,7 +3061,7 @@ jobs:
       - name: Cache Bun package cache (restore only off feat-cmux-next)
         timeout-minutes: 3
         continue-on-error: true
-        if: ${{ ((steps.head.outputs.reds != '0') && github.ref != 'refs/heads/feat-cmux-next') && steps.bun-warm.outputs.warm != 'true' }}
+        if: ${{ ((steps.head.outputs.reds != '0') && github.ref != 'refs/heads/feat-cmux-next') && steps.fsr-bun-cache.outputs.hit != 'true' && steps.bun-warm.outputs.warm != 'true' }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae
         with:
           path: ~/.bun/install/cache

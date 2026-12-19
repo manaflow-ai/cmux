@@ -43,47 +43,73 @@ WRAPPERS = re.compile(r"(performWithTheme|\.perform)\s*(\([^)]*\))?\s*\{")
 MARKER = "theme-scoped"
 
 
+_STRIP_TOK = re.compile(r'//|/\*|"""|"')
+_NON_NL = re.compile(r"[^\n]+")
+_BRACE_TOK = re.compile(r"[{}]")
+_PALETTE_RE = re.compile(r"\bPalette\.[a-zA-Z]+")
+_APPEARANCE_RE = re.compile(r"performAsCurrentDrawingAppearance")
+_THEME_STORE_RE = re.compile(r"ThemeStore\.shared\.(tokens|input|adopt\()")
+
+
+def _blank_span(chunk):
+    if "\n" not in chunk:
+        return " " * len(chunk)
+    return _NON_NL.sub(lambda m: " " * len(m.group(0)), chunk)
+
+
 def strip(text):
     """Blanks comments and string literals, keeping offsets and newlines."""
-    out = list(text)
+    if "//" not in text and "/*" not in text and '"' not in text:
+        return text
+    out = []
+    last = 0
     i, n = 0, len(text)
-    def blank(a, b):
-        for k in range(a, b):
-            if out[k] != "\n":
-                out[k] = " "
     while i < n:
-        if text.startswith("//", i):
-            j = text.find("\n", i)
+        m = _STRIP_TOK.search(text, i)
+        if m is None:
+            break
+        pos = m.start()
+        tok = m.group(0)
+        if pos > last:
+            out.append(text[last:pos])
+        if tok == "//":
+            j = text.find("\n", pos + 2)
             j = n if j < 0 else j
-            blank(i, j); i = j
-        elif text.startswith("/*", i):
-            j = text.find("*/", i + 2)
+            out.append(" " * (j - pos))
+            last = i = j
+        elif tok == "/*":
+            j = text.find("*/", pos + 2)
             j = n if j < 0 else j + 2
-            blank(i, j); i = j
-        elif text.startswith('"""', i):
-            j = text.find('"""', i + 3)
+            out.append(_blank_span(text[pos:j]))
+            last = i = j
+        elif tok == '"""':
+            j = text.find('"""', pos + 3)
             j = n if j < 0 else j + 3
-            blank(i, j); i = j
-        elif text[i] == '"':
-            j = i + 1
+            out.append(_blank_span(text[pos:j]))
+            last = i = j
+        else:
+            j = pos + 1
             while j < n and text[j] != '"' and text[j] != "\n":
                 j += 2 if text[j] == "\\" else 1
-            blank(i, min(j + 1, n)); i = j + 1
-        else:
-            i += 1
+            end = min(j + 1, n)
+            out.append(_blank_span(text[pos:end]))
+            last = i = end
+    if last == 0:
+        return text
+    if last < n:
+        out.append(text[last:])
     return "".join(out)
 
 
 def matching(code, open_index):
     depth = 0
-    for k in range(open_index, len(code)):
-        c = code[k]
-        if c == "{":
+    for m in _BRACE_TOK.finditer(code, open_index):
+        if m.group(0) == "{":
             depth += 1
-        elif c == "}":
+        else:
             depth -= 1
             if depth == 0:
-                return k
+                return m.start()
     return len(code)
 
 
@@ -119,18 +145,29 @@ for directory, _, files in os.walk(sources):
         rel = os.path.relpath(path, sources)
         if any(part in "/" + rel for part in APP_SCOPE):
             continue
-        text = open(path, encoding="utf-8").read()
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        if (
+            b"Palette." not in raw
+            and b"performAsCurrentDrawingAppearance" not in raw
+            and b"ThemeStore.shared." not in raw
+        ):
+            continue
+        text = raw.decode("utf-8")
         code = strip(text)
-        ranges = scoped_ranges(text, code)
         def line_of(offset):
             return code.count("\n", 0, offset) + 1
-        for m in re.finditer(r"\bPalette\.[a-zA-Z]+", code):
-            if not any(a < m.start() < b for a, b in ranges):
-                problems.append(f"{rel}:{line_of(m.start())}: {m.group(0)} outside performWithTheme (rule 1)")
-        for m in re.finditer(r"performAsCurrentDrawingAppearance", code):
-            problems.append(f"{rel}:{line_of(m.start())}: performAsCurrentDrawingAppearance resolves the app theme; use performWithTheme (rule 2)")
-        for m in re.finditer(r"ThemeStore\.shared\.(tokens|input|adopt\()", code):
-            problems.append(f"{rel}:{line_of(m.start())}: ThemeStore.shared.{m.group(1)} is the app theme; use the view's theme scope (rule 3)")
+        if "Palette." in code:
+            ranges = scoped_ranges(text, code)
+            for m in _PALETTE_RE.finditer(code):
+                if not any(a < m.start() < b for a, b in ranges):
+                    problems.append(f"{rel}:{line_of(m.start())}: {m.group(0)} outside performWithTheme (rule 1)")
+        if "performAsCurrentDrawingAppearance" in code:
+            for m in _APPEARANCE_RE.finditer(code):
+                problems.append(f"{rel}:{line_of(m.start())}: performAsCurrentDrawingAppearance resolves the app theme; use performWithTheme (rule 2)")
+        if "ThemeStore.shared." in code:
+            for m in _THEME_STORE_RE.finditer(code):
+                problems.append(f"{rel}:{line_of(m.start())}: ThemeStore.shared.{m.group(1)} is the app theme; use the view's theme scope (rule 3)")
 
 for problem in sorted(problems):
     print(problem)

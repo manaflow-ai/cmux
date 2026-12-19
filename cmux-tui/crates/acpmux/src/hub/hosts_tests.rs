@@ -1,10 +1,10 @@
 #![cfg(acpmux_tests_hub)]
-//! Adopting a host after a restart reads its chat's log (`open_work`, `last_host_seq`, the
-//! remote env check, the process table). Those reads parse only the records they fold: a long
-//! log is mostly closed turns' agent output (big-red, 2026-10-27: 84 hosted chats, 30 GB of
-//! logs, a full core for minutes after each restart).
+//! Host adoption reads only the log records it folds. Parsing closed turns in full used
+//! a core for minutes on 84 hosted chats with 30 GB of logs (2026-10-27).
 #[path = "hosts_checkpoint_tests.rs"]
 mod hosts_checkpoint_tests;
+#[path = "hosts_steering_tests.rs"]
+mod hosts_steering_tests;
 use super::*;
 use crate::config::{Config, StoreMode};
 use crate::store::{EventRecord, PARSED_LINES};
