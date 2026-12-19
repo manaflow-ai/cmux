@@ -84,7 +84,6 @@ final class ChatSendTransitionFramesUITests: XCTestCase {
                 XCTAssertEqual(counts["stb"], 0, "the send button is drawn inside the composer: \(said)")
                 XCTAssertEqual(counts["stba"], 0, "the send button stays at the composer's trailing end: \(said)")
                 XCTAssertEqual(counts["stj"], 0, "the older turns never jump: \(said)")
-                XCTAssertEqual(counts["stsj"], 0, "the sent message stays anchored through the inset transition: \(said)")
                 XCTAssertEqual(counts["stk"], 0, "the keyboard is never gone in one frame: \(said)")
                 XCTAssertGreaterThanOrEqual(counts["stkm"] ?? 0, 2 * (index + 1), "the keyboard goes down over more than one frame: \(said)")
             }

@@ -238,11 +238,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// row exists, and Core Animation scrolls to it (`startSendScroll`).
     private var sendTarget: CGFloat?
     private var sendTargetAt: CFTimeInterval = 0
-    private var lastSendAt: CFTimeInterval?
-    /// A keyboard/composer transition that begins immediately after a send keeps the sent row at
-    /// the offset already drawn. Without this short handoff hold, the generic bottom-follow pass
-    /// can apply the inset delta after the flight copy lands and move the real row twice.
-    private var sendInsetAnchor: (y: CGFloat, until: CFTimeInterval)?
     /// The rows that scroll away over the top during the send's scroll, as drawn at the tap: the
     /// list no longer draws them once the transcript is at its new offset.
     private var sendScrollSnapshot: UIView?
@@ -928,12 +923,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // top of the transcript is covered; room the follow holds and a running chase ride too.
             // A sent message resting at the top of the view, room under its turn, does not ride the
             // stack: the keyboard going down after the send moves the composer, not the message.
-            if let anchor = activeSendInsetAnchor, sendTarget == nil {
-                y = anchor
-            } else {
-                if !sendPins { y += bottomDelta }
-                y = follow(from: y)
-            }
+            if !sendPins { y += bottomDelta }
+            y = follow(from: y)
         } else if positionedInitially {
             // A reader scrolled up keeps what sits right above the stack right above it
             // (`ChatBottomPin`; I36, Aziz 2026-12-03: "no matter where the viewport is, the bottom
@@ -1153,28 +1144,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// A sent message resting at the top of the view (room under its turn), or on its way there:
     /// the transcript does not ride the stack then.
     private var sendPins: Bool {
-        sendFlight != nil || sendTarget != nil || sendScrollFrom != nil || chase?.mode == .send || list.layout.sendRoom > 0.5
-            || activeSendInsetAnchor != nil
-    }
-
-    /// Returns the send anchor while its keyboard transition is still active. A layout pass after
-    /// the transition naturally falls back to the normal follow chase.
-    private var activeSendInsetAnchor: CGFloat? {
-        guard let anchor = sendInsetAnchor else { return nil }
-        guard CACurrentMediaTime() < anchor.until else {
-            sendInsetAnchor = nil
-            return nil
-        }
-        return anchor.y
-    }
-
-    /// Starts a short anchor at the offset currently drawn when a keyboard frame change follows a
-    /// send. The send's own target remains authoritative until the row arrives.
-    private func armSendInsetAnchor(duration: TimeInterval) {
-        let now = CACurrentMediaTime()
-        guard let lastSendAt, now - lastSendAt < 2 else { return }
-        let y = sendTarget ?? drawnOffsetY
-        sendInsetAnchor = (y, now + max(duration, 0) + 0.08)
+        sendTarget != nil || sendScrollFrom != nil || chase?.mode == .send || list.layout.sendRoom > 0.5
     }
 
     func promptSent(_ sent: ChatSentPrompt) -> Bool {
@@ -1186,8 +1156,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if !surface.following { scrollTranscript(toTop: false, animated: true) }
             return true
         }
-        lastSendAt = sent.at
-        sendInsetAnchor = nil
         if !surface.following {
             // Newer turns wait on disk below the list's end: Jump to bottom brings them first.
             if list.endsBeforeNewest {
@@ -1472,17 +1440,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             let y = probe.onScreen(scrollView, in: window).minY + rowTop - drawnOffset
             if y > top - 4, y < bottom { olderY = y }
         }
-        let sentY: CGFloat?
-        if let copy = sendFlight?.copy {
-            sentY = copy.drawn.text.y
-        } else if let row = list.sentRowID, let cell = list.cell(for: row) {
-            sentY = cell.convert(cell.bounds, to: window).minY
-        } else {
-            sentY = nil
-        }
         return ChatSendTransitionReading(serial: traced.serial, sentAt: traced.at, hadTurns: traced.hadTurns,
-                                         messageShown: message, workingShown: working, olderShown: older, olderRowY: olderY,
-                                         sentMessageY: sentY)
+                                         messageShown: message, workingShown: working, olderShown: older, olderRowY: olderY)
     }
     #endif
 
@@ -1832,7 +1791,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         view.setNeedsLayout()
         let remaining = UIView.inheritedAnimationDuration
         let noted = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0
-        armSendInsetAnchor(duration: max(remaining, noted))
         keyboardMoved(up: top < view.bounds.maxY - 1, duration: max(remaining, noted))
         let layout = {
             self.view.layoutIfNeeded()

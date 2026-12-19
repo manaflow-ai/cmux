@@ -11,10 +11,9 @@ struct ChatSendTransitionMeterTests {
     private static let outsideButton = CGRect(x: 356, y: 806, width: 32, height: 32)
 
     private static func frame(_ index: Int, message: Bool = true, working: Bool = false, older: Bool = true,
-                              button: CGRect? = insideButton, olderY: CGFloat? = nil, sentY: CGFloat? = nil,
-                              keyboard: CGFloat = 874) -> ChatSendTransitionMeter.Frame {
+                              button: CGRect? = insideButton, olderY: CGFloat? = nil, keyboard: CGFloat = 874) -> ChatSendTransitionMeter.Frame {
         ChatSendTransitionMeter.Frame(time: Double(index) / 60, messageShown: message, workingShown: working, olderShown: older,
-                                      sendButton: button, composer: composer, olderRowY: olderY, sentMessageY: sentY, keyboardTop: keyboard)
+                                      sendButton: button, composer: composer, olderRowY: olderY, keyboardTop: keyboard)
     }
 
     /// The send's scroll: a critically damped spring of `ChatSendMotion.scrollResponse`.
@@ -40,7 +39,6 @@ struct ChatSendTransitionMeterTests {
         #expect(meter.buttonOutside == 0)
         #expect(meter.buttonAway == 0)
         #expect(meter.olderJumps == 0)
-        #expect(meter.sentJumps == 0)
         #expect(meter.keyboardDrops == 0)
         #expect(meter.buttonFrames == 60)
         #expect(meter.keyboardMoves >= 20)
@@ -116,27 +114,6 @@ struct ChatSendTransitionMeterTests {
         }
         #expect(meter.sends == 2)
         #expect(meter.olderJumps == 2)
-    }
-
-    @Test func aSentBubbleInsetHandoffIsCountedAsAJump() {
-        var meter = ChatSendTransitionMeter()
-        meter.begin(hadTurns: true)
-        meter.add(Self.frame(0, sentY: 420))
-        meter.add(Self.frame(1, sentY: 414))
-        // The recording's keyboard/inset race moved the real row by roughly a bubble in one
-        // display frame after the flight copy had landed.
-        meter.add(Self.frame(2, sentY: 470))
-        #expect(meter.sentJumps == 1)
-        #expect(meter.summary.contains("stsj=1"))
-    }
-
-    @Test func aFastInitialFlightFrameIsNotAJumpBeforeTheBubbleRises() {
-        var meter = ChatSendTransitionMeter()
-        meter.begin(hadTurns: true)
-        meter.add(Self.frame(0, sentY: 760))
-        meter.add(Self.frame(1, sentY: 690))
-        meter.add(Self.frame(2, sentY: 650))
-        #expect(meter.sentJumps == 0)
     }
 
     @Test func framesPastTheWindowAreNotJudged() {

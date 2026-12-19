@@ -80,6 +80,48 @@ final class ChiefTabUITests: XCTestCase {
         attach(app, "chief-root-reply")
     }
 
+    /// Regression for the Chief send-flight/inset race from the iPhone recording. The sent bubble
+    /// must stay at its drawn screen position while the keyboard/composer is dismissed and shown
+    /// again. The old controller-coordinate overlay dropped with the inset and then moved again
+    /// when the keyboard returned.
+    @MainActor
+    func testChiefSentBubbleStaysAnchoredDuringKeyboardInsetHandoff() {
+        for look in ["light", "dark"] {
+            let app = launch(["-cmux-mobile-tab", "chief"], look: look)
+            let field = app.textViews["conversation.composer.text"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): Chief composer\n\(app.debugDescription)")
+            field.tap()
+            field.typeText("keep this bubble anchored")
+            let send = app.buttons["conversation.composer.send"].firstMatch
+            XCTAssertTrue(send.waitForExistence(timeout: 5), "\(look): Chief Send\n\(app.debugDescription)")
+            send.tap()
+            let mine = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "conversation.message.", "keep this bubble anchored")).firstMatch
+            XCTAssertTrue(mine.waitForExistence(timeout: 10), "\(look): sent Chief bubble\n\(app.debugDescription)")
+            // Let the send flight land before changing the inset. This isolates the keyboard handoff.
+            pause(0.45)
+            let beforeDismiss = mine.frame.minY
+            attach(app, "chief-send-\(look)-before-dismiss")
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.40))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.995))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+            pause(0.35)
+            let afterDismiss = mine.frame.minY
+            attach(app, "chief-send-\(look)-after-dismiss")
+            XCTAssertLessThan(abs(afterDismiss - beforeDismiss), 24,
+                              "\(look): sent Chief bubble moved \(afterDismiss - beforeDismiss) pt when keyboard dismissed\n\(app.debugDescription)")
+
+            field.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "\(look): keyboard returns")
+            pause(0.35)
+            let afterReturn = mine.frame.minY
+            attach(app, "chief-send-\(look)-after-return")
+            XCTAssertLessThan(abs(afterReturn - afterDismiss), 24,
+                              "\(look): sent Chief bubble moved \(afterReturn - afterDismiss) pt when keyboard returned\n\(app.debugDescription)")
+            app.terminate()
+        }
+    }
+
     /// The root in light and in dark.
     @MainActor
     func testRootLightAndDark() {
