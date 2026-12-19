@@ -3,7 +3,7 @@
 // to that single reply, while multi-reply and excluded selections stay rejected.
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { selectionCandidate } from "./textAnchor";
+import { selectTripleClickTarget, selectionCandidate } from "./textAnchor";
 
 let dom: JSDOM | undefined;
 const scope = globalThis as Record<string, unknown>;
@@ -143,4 +143,13 @@ test("selection spanning an assistant reply and a user bubble stays rejected", (
   sel.addRange(range);
 
   expect(selectionCandidate(doc)).toBeUndefined();
+});
+
+test("accessibility triple-click creates a paragraph selection when WebKit left it collapsed", () => {
+  const doc = installTranscript();
+  const paragraph = doc.querySelector('[data-row-id="reply-1"] p')!;
+  const selection = doc.getSelection()!;
+  selection.removeAllRanges();
+  expect(selectTripleClickTarget(doc, paragraph)).toBe(true);
+  expect(selection.toString()).toBe("First reply paragraph.");
 });
