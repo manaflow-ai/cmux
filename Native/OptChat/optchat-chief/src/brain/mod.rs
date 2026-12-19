@@ -2475,7 +2475,7 @@ impl Brain {
                 let _ = reply.send(self.engine_control(request));
             }
             Input::Stop { reply } => {
-                let _ = reply.send(self.owner_stop());
+                self.stop_with_reply(Some(reply));
             }
             Input::Continue { reply } => {
                 let _ = reply.send(self.owner_continue());

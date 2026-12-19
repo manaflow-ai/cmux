@@ -72,6 +72,9 @@ impl Pending {
 
     pub(super) fn changes(self, session: &str, fold: &TurnFold) -> Vec<optchat_host::StateWrite> {
         let mut writes = Vec::new();
+        if fold.ended().is_some() && fold.retry_failure().is_some() {
+            writes.push((crate::state::pi_failed_key(session), Some("1".into())));
+        }
         if fold.profile_revision() > self.profile_revision {
             writes.push(fold.profile_write(session));
         }
@@ -300,6 +303,7 @@ fn recover(
             .map_err(|e| e.to_string())?
             .map(|s| s.parse::<u64>().map_err(|e| e.to_string()))
             .transpose()?;
+        let mut verified = None;
         if following.is_none() && moved.is_none() && background.is_some() {
             // A startup banner is also bracketed as a background turn.
             // Only the bracket AFTER the foreground end is a report.
@@ -319,6 +323,7 @@ fn recover(
                     ordinary: true,
                 })));
             }
+            verified = Some(check);
         }
         if let Some(after) = following.into_iter().chain(moved).min() {
             // A closed journal need not contain a final tool exit. There
@@ -384,12 +389,19 @@ fn recover(
         if was_running {
             return Ok(Adoption::Running);
         }
-        let mut check = TurnFold::new();
-        if check_work(agents, &orphan.session, &mut check, HistoryPass::Check)?
-            || check.seq() != revision
-        {
-            return Ok(Adoption::Running);
-        }
+        // Consume a completed paged read once. Starting a second full
+        // read here can permanently starve a slow legacy journal.
+        let check = if let Some(check) = verified {
+            check
+        } else {
+            let mut check = TurnFold::new();
+            if check_work(agents, &orphan.session, &mut check, HistoryPass::Check)?
+                || check.seq() != revision
+            {
+                return Ok(Adoption::Running);
+            }
+            check
+        };
         if check.ended().is_some() {
             // The foreground is over. Retain the cursor with the
             // preview so cleanup on a later link cannot replay it.
@@ -466,7 +478,11 @@ fn publish_saved(chat: &OptChat, session: &str, retain: Option<u64>) -> Result<(
             (crate::state::fold_key(session), Some(after.to_string())),
         ]
     } else {
-        crate::state::forget_fold(session).into()
+        let receipt = crate::state::pi_failed_key(session);
+        crate::state::forget_fold(session)
+            .into_iter()
+            .filter(|(key, _)| *key != receipt)
+            .collect()
     };
     let staged = chat
         .state(&crate::state::partial_key(session))

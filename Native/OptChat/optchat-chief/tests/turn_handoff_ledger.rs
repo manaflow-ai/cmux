@@ -682,6 +682,28 @@ fn an_older_cleanup_session_cannot_steal_stop_from_the_newest_reply() {
     let (reply, answer) = std::sync::mpsc::channel();
     h.brain.step(Input::Stop { reply });
     assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    let saved = h
+        .brain
+        .state()
+        .stopped_reply
+        .as_ref()
+        .unwrap()
+        .messages
+        .len();
+    assert!(saved > 0);
+    let (again, second) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply: again });
+    let _ = second.try_recv().unwrap();
+    assert_eq!(
+        h.brain
+            .state()
+            .stopped_reply
+            .as_ref()
+            .unwrap()
+            .messages
+            .len(),
+        saved
+    );
     let agents = h.agents.inner.lock().unwrap();
     assert_eq!(
         agents.cancels,

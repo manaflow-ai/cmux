@@ -506,6 +506,23 @@ impl Brain {
         caught_up: bool,
     ) {
         let mut fold = TurnFold::following(after);
+        let identity = self
+            .chat
+            .state(&crate::state::pi_key(session))
+            .map_err(|e| e.to_string())
+            .and_then(|value| {
+                if let Some(value) = value {
+                    fold.restore_profiles(&value)?;
+                }
+                Ok(())
+            });
+        if let Err(error) = identity {
+            (self.log)(&format!("reading the report's original adapter: {error}"));
+            if let Some(r) = self.state.moved_reports.get_mut(session) {
+                r.retry();
+            }
+            return;
+        }
         let mut started = None;
         let mut current = self.state.moved_reports.get(session).cloned();
         for event in events.iter().filter(|e| e.valid) {

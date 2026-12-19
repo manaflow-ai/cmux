@@ -191,7 +191,7 @@ pub struct TurnFold {
     /// started .. ended: a task notification, a scheduled wakeup, a hook)
     /// between two Chief turns of a kept session: its lines are not this
     /// turn's, and its words never join this turn's reply.
-    in_background_turn: bool,
+    in_background_turn: Option<u64>,
     /// A report can start after the foreground result but before
     /// the prompt waiter gives the session back to the brain.
     pub(crate) background_after: Option<u64>,
@@ -262,6 +262,9 @@ impl TurnFold {
     pub(crate) fn reply_after(&self) -> Option<u64> {
         self.talk_after
             .into_iter()
+            // An interrupt or a crash inside a startup banner must
+            // restore the open bracket before reading any more text.
+            .chain(self.in_background_turn)
             .chain(self.pi.as_ref().and_then(|s| s.after))
             .min()
     }
@@ -486,7 +489,9 @@ impl TurnFold {
     }
 
     pub(crate) fn next_background_turn(&mut self, after: u64) {
+        let routes = std::mem::take(&mut self.routes);
         self.next_history_turn(after);
+        self.restore_routes(routes);
         self.follow_background = true;
     }
 
@@ -558,10 +563,10 @@ impl TurnFold {
             // The move can cover more than one shell. Start following
             // before the first such process so we know whose reports
             // are still outstanding when the foreground reader leaves.
-            let after = *self
-                .background_after
+            self.background_after
                 .get_or_insert(event.seq.saturating_sub(1));
-            self.moved_after.get_or_insert(after);
+            // A startup bracket is not proof of an earlier move.
+            self.moved_after.get_or_insert(event.seq.saturating_sub(1));
             if let Some(id) = event
                 .msg
                 .get("process")
@@ -574,7 +579,7 @@ impl TurnFold {
         }
         if event.dir == "mux" && event.kind == "background_turn" {
             let started = event.msg.get("state").and_then(Value::as_str) == Some("started");
-            if self.follow_background && self.in_background_turn && !started {
+            if self.follow_background && self.in_background_turn.is_some() && !started {
                 // A followed turn ended: its words are the reply, and the
                 // fold stops here (a later bracket is the next follow's).
                 self.finish_talk(&mut out);
@@ -582,19 +587,19 @@ impl TurnFold {
                     self.answered.push(text);
                 }
                 self.ended = Some(Ended { error: None });
-                self.in_background_turn = false;
+                self.in_background_turn = None;
                 return out;
             }
             if started && !self.follow_background && self.ended.is_some() {
                 self.background_after
                     .get_or_insert(event.seq.saturating_sub(1));
             }
-            self.in_background_turn = started;
+            self.in_background_turn = started.then(|| event.seq.saturating_sub(1));
             return out;
         }
         // A Chief turn skips a turn Claude Code ran on its own; a followed
         // one reads only those.
-        if self.in_background_turn != self.follow_background {
+        if self.in_background_turn.is_some() != self.follow_background {
             return out;
         }
         // After a `turn_end`: its `turn_result` says whether Claude Code runs

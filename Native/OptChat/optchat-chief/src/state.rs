@@ -92,10 +92,18 @@ pub(crate) fn pi_key(session: &str) -> String {
     format!("fold-pi/{session}")
 }
 
-pub(crate) fn forget_fold(session: &str) -> [StateWrite; 11] {
+/// Written with the final journal page, consumed with the owner's
+/// failure message. A recovered tool must never be run again solely
+/// because the worker died between those two transactions.
+pub(crate) fn pi_failed_key(session: &str) -> String {
+    format!("fold-pi-failure/{session}")
+}
+
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 12] {
     [
         (fold_key(session), None),
         (pi_key(session), None),
+        (pi_failed_key(session), None),
         (terminal_key(session), None),
         (active_key(session), None),
         (observed_work_key(session), None),
@@ -111,7 +119,7 @@ pub(crate) fn forget_fold(session: &str) -> [StateWrite; 11] {
 /// A moved session lives until conditional close. Leave any staged
 /// output until then, including when the host is replaced.
 pub(crate) fn hand_off_fold(session: &str) -> Vec<StateWrite> {
-    let keep = [partial_key(session), draft_key(session)];
+    let keep = [partial_key(session), draft_key(session), pi_key(session)];
     forget_fold(session)
         .into_iter()
         .filter(|(key, _)| !keep.contains(key))

@@ -151,9 +151,13 @@ impl super::TurnFold {
     }
 
     pub(crate) fn restore_profiles(&mut self, value: &str) -> Result<(), String> {
-        self.routes = Routes::restore(value)?;
-        self.pi = self.routes.active(self.last_seq).then(Retry::default);
+        self.restore_routes(Routes::restore(value)?);
         Ok(())
+    }
+
+    pub(super) fn restore_routes(&mut self, routes: Routes) {
+        self.routes = routes;
+        self.pi = self.routes.active(self.last_seq).then(Retry::default);
     }
 
     pub(super) fn failover(&mut self, to: &str) {

@@ -409,6 +409,30 @@ impl Brain {
     /// control cancel stops one (2026-10-20: a Home stop while the Chief
     /// worked stopped every subagent).
     pub(super) fn owner_stop(&mut self) -> Value {
+        self.stop_with_reply(None)
+    }
+
+    pub(super) fn stop_with_reply(
+        &mut self,
+        reply: Option<std::sync::mpsc::Sender<Value>>,
+    ) -> Value {
+        let mut target = None;
+        let result = self.record_stop(&mut target);
+        // The owner waits for the durable decision. Journal reads and
+        // conditional closes can take longer than the client deadline.
+        if let Some(reply) = reply {
+            let _ = reply.send(result.clone());
+        }
+        if let Some(session) = target
+            && self.agents_up
+        {
+            self.adopt_after_stop(&session);
+            self.maybe_start_turn();
+        }
+        result
+    }
+
+    fn record_stop(&mut self, selected: &mut Option<String>) -> Value {
         let turn = self.phase == Phase::Running;
         // During an outage the foreground worker may already have
         // exited while the daemon has yet to report its status. Only
@@ -432,8 +456,9 @@ impl Brain {
                         .orphan_conversations
                         .get(&o.session)
                         .is_none_or(|id| Some(id) == self.state.conversation.as_ref());
-                    (here && self.state.orphan_replies.contains_key(&o.session))
-                        .then_some(&o.session)
+                    (here
+                        && (o.owner_stopped || self.state.orphan_replies.contains_key(&o.session)))
+                    .then_some(&o.session)
                 })
                 .or(self.adopted_turn.as_ref())
         };
@@ -443,6 +468,12 @@ impl Brain {
         {
             // Stop still belongs to this command while a replacement
             // host waits for it. Persist before attempting cancellation.
+            // The first click consumes the reply ledger. A repeated
+            // click during the drain must never fall through to an
+            // older command or replace the saved Continue messages.
+            if orphan.owner_stopped {
+                return json!({"stopped":true});
+            }
             orphan.owner_stopped = true;
             if let Some(stopped) = self.state.orphan_replies.remove(&session) {
                 self.state.stopped_reply = Some(crate::state::StoppedReply {
@@ -469,11 +500,12 @@ impl Brain {
             self.queue.retain(|q| {
                 q.conversation.is_some() || !matches!(q.source, super::Source::Resume { .. })
             });
-            self.save();
-            if self.agents_up {
-                self.adopt_orphans(false);
-                self.maybe_start_turn();
+            if let Err(e) = self.file.save_with(&self.state, Vec::new()) {
+                (self.log)(&format!("saving the Stop request failed: {e}"));
+                self.fatal = Some("could not persist Stop".to_owned());
+                return json!({"stopped":false,"error":"could not persist Stop"});
             }
+            *selected = Some(session);
             return json!({"stopped": true});
         }
         if turn {

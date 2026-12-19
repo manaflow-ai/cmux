@@ -943,7 +943,10 @@ pub fn run_with_drafts(
     // The session is on record before it can act: a host that stops from
     // here on folds what it did at the next start, even if the brain never
     // saved the id (it hears of it through `progress`, later).
-    let adapter = vec![fold.profile_write(&session)];
+    let adapter = vec![
+        fold.profile_write(&session),
+        (crate::state::pi_failed_key(&session), None),
+    ];
     if append_folded(chat, &session, &[], after, adapter, log).is_err() {
         let _ = agents.end_session(&session);
         return TurnOutcome {

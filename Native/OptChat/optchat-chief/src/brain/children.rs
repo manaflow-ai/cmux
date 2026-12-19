@@ -462,6 +462,14 @@ impl Brain {
     /// resume turn would do it again. A new owner message or the wait
     /// deadline can replace a text reply. A command must first finish.
     pub(super) fn adopt_orphans(&mut self, force: bool) {
+        self.adopt_in_order(force, None);
+    }
+
+    pub(super) fn adopt_after_stop(&mut self, session: &str) {
+        self.adopt_in_order(false, Some(session));
+    }
+
+    fn adopt_in_order(&mut self, force: bool, first: Option<&str>) {
         self.orphan_retry = None;
         let previously_active = self.adopted_turn.take();
         let mut prior_tools = std::mem::take(&mut self.adopted_tools);
@@ -482,7 +490,24 @@ impl Brain {
             || self.force_orphan_read
             || self.queue.iter().any(super::Queued::is_owner_message);
         self.force_orphan_read = false;
-        let orphans = std::mem::take(&mut self.state.orphans);
+        let mut orphans = std::mem::take(&mut self.state.orphans);
+        let latest = orphans
+            .iter()
+            .rev()
+            .find(|o| self.state.orphan_replies.contains_key(&o.session))
+            .map(|o| o.session.clone());
+        // A Stop should never queue behind cleanup RPCs for another
+        // session. Restore chronology before committing the survivors.
+        let order = first.map(|selected| {
+            let order = orphans
+                .iter()
+                .enumerate()
+                .map(|(i, o)| (o.session.clone(), i))
+                .collect::<std::collections::HashMap<_, _>>();
+            orphans.sort_by_key(|o| o.session != selected);
+            order
+        });
+        let mut failed_reply = false;
         let mut gone = Vec::new();
         let mut running = false;
         let mut follow = Vec::new();
@@ -588,14 +613,39 @@ impl Brain {
                 .moved_reports
                 .get(&orphan.session)
                 .map(|r| r.after);
-            match crate::turn::adopt_with_reports(
+            let adoption = crate::turn::adopt_with_reports(
                 &*self.agents,
                 &self.chat,
                 &orphan,
                 existing,
                 observed,
                 &*self.log,
-            ) {
+            );
+            if !orphan.owner_stopped
+                && current_conversation
+                && let Some(expected) = self.state.orphan_replies.get(&orphan.session)
+                && !expected.answers.is_empty()
+            {
+                let key = crate::state::pi_failed_key(&orphan.session);
+                match self.chat.state(&key) {
+                    Ok(Some(_)) => {
+                        // The terminal page can commit immediately before
+                        // host replacement, or arrive during adoption.
+                        failed_reply |= self.finish_pi_failure(
+                            &orphan.session,
+                            latest.as_ref() == Some(&orphan.session),
+                        );
+                        gone.push((key, None));
+                    }
+                    Err(error) => {
+                        self.fatal = Some(format!("reading interrupted turn result: {error}"));
+                        self.state.orphans.push(orphan);
+                        continue;
+                    }
+                    Ok(None) => {}
+                }
+            }
+            match adoption {
                 Ok(crate::turn::Adoption::Stopping(error)) => {
                     (self.log)(&format!("unconfirmed Stop for {}: {error}", orphan.session));
                     if current_conversation {
@@ -711,12 +761,20 @@ impl Brain {
                 }
             }
         }
+        if let Some(order) = order {
+            self.state
+                .orphans
+                .sort_by_key(|o| order.get(&o.session).copied());
+        }
         self.orphan_wait = match (running, self.orphan_wait) {
             (false, _) => None,
             (true, Some(at)) if at > std::time::Instant::now() => Some(at),
             (true, _) => Some(std::time::Instant::now() + super::ORPHAN_WAIT),
         };
         self.save_with(gone);
+        if failed_reply {
+            self.flush_outbox();
+        }
         for (session, after) in follow {
             self.check_moved(&session, after);
         }
@@ -725,6 +783,36 @@ impl Brain {
         if let Some(error) = self.chat.status().fatal {
             self.fatal = Some(format!("the memory stopped writing: {error}"));
         }
+    }
+
+    fn finish_pi_failure(&mut self, session: &str, latest: bool) -> bool {
+        let Some(conversation) = self.state.conversation.clone() else {
+            return false;
+        };
+        let Some(failed) = self.state.orphan_replies.remove(session) else {
+            return false;
+        };
+        let answers: Vec<_> = failed
+            .answers
+            .into_iter()
+            .filter(|id| self.state.awaiting.iter().any(|a| a.id == *id))
+            .collect();
+        if answers.is_empty() {
+            return false;
+        }
+        if latest {
+            self.state.resumes.retain(|r| r.conversation.is_some());
+            self.queue.retain(|q| {
+                q.conversation.is_some() || !matches!(q.source, super::Source::Resume { .. })
+            });
+        }
+        self.state.awaiting.retain(|a| !answers.contains(&a.id));
+        self.state.carry_answers.retain(|id| !answers.contains(id));
+        self.state.outbox.push(super::answer_entry(
+            conversation,&format!("pi-retry-failed-{session}"),
+            "Pi retried the request but returned no answer. Check any work already done before retrying.",
+            answers,Vec::new()));
+        true
     }
 
     /// After a reconnect: children whose turn ended while the host was away,
