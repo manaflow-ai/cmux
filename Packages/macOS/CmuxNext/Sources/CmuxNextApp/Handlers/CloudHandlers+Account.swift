@@ -4,6 +4,7 @@ import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextControl
 import CmuxNextDaemonService
+import CmuxNextDesign
 import Foundation
 
 // Account actions: sign in/out, team picker, and diagnostics.
@@ -33,33 +34,18 @@ extension CloudHandlers {
         registry.choiceState = { action, target in
             action == "openTeamPicker" ? cloud.auth.teamID : otherState?(action, target)
         }
-        bind("cloudDiagnostics", registry, reason: { nil }) { invocation in
-            let byPerson = invocation.origin == .user
-            let task: ActionResultWork = Task { @MainActor in
-                let report = await diagnostics(context)
-                if byPerson { CloudPresenter.show(CloudStrings.diagnosticsTitle, summary: report.summary, details: report.details, in: window(context)) }
-                return .success(["summary": .string(report.summary), "details": .string(report.details)])
-            }
-            context.services.registry.track(result: task)
+        let discovery = CloudMachineDiscovery(
+            restore: { if cloud.auth.isRestoring { await cloud.auth.awaitRestored() } },
+            scope: {
+                let account = CloudDiagnosticsReport.Account(
+                    backend: cloud.configuration.apiBaseURL.absoluteString, backendKind: String(describing: cloud.configuration.backend),
+                    signedIn: cloud.isSignedIn, email: cloud.auth.user?.primaryEmail, teamID: cloud.auth.teamID,
+                    teamName: cloud.auth.teams.first { $0.id == cloud.auth.teamID }?.displayName, unavailable: reason())
+                return .init(account: account, userID: cloud.auth.user?.id, released: context.design.releaseGate("cloudRelease"))
+            },
+            appOp: cloud.appOps, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
+        discovery.bind(into: registry, unavailable: reason, words: CloudHandlerRules.text) { summary, details in
+            CloudPresenter.show(CloudStrings.diagnosticsTitle, summary: summary, details: details, in: window(context))
         }
-    }
-
-    struct Diagnostics {
-        var summary: String
-        var details: String
-    }
-
-    static func diagnostics(_ context: AppActionContext) async -> Diagnostics {
-        let cloud = context.services.cloud
-        let read = await CloudMachineListReply.readRecords(signedIn: cloud.isSignedIn, available: cloud.unavailableReason == nil,
-                                                            appOp: cloud.appOps, errorText: CloudStrings.errorText)
-        let account = CloudDiagnosticsReport.Account(
-            backend: cloud.configuration.apiBaseURL.absoluteString, backendKind: String(describing: cloud.configuration.backend),
-            signedIn: cloud.isSignedIn, email: cloud.auth.user?.primaryEmail, teamID: cloud.auth.teamID,
-            teamName: cloud.auth.teams.first { $0.id == cloud.auth.teamID }?.displayName,
-            unavailable: cloud.unavailableReason, lastError: read.lastError)
-        let summary = CloudMachineListReply.diagnosticsSummary(unavailable: cloud.unavailableReason, signedIn: cloud.isSignedIn,
-                                                               accountLabel: CloudDiagnosticsReport.accountLabel(account), machines: read.machines)
-        return Diagnostics(summary: summary, details: CloudDiagnosticsReport.details(account, machines: CloudDiagnosticsReport.machineRows(read.machines)))
     }
 }

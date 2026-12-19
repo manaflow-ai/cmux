@@ -74,37 +74,3 @@ public extension JSONValue {
 /// One Cloud app op: `op`, JSON `args`, an idempotency key for a mutation
 /// (nil for a read), and the wire origin.
 public typealias CloudAppOp = @Sendable (_ op: String, _ args: JSONValue, _ key: String?, _ origin: AppsRunRequest.Origin) async throws -> JSONValue
-
-/// Reads the account-scoped Cloud v2 machine projection, including every page.
-/// A repeated or unbounded cursor is rejected so callers never present a partial inventory.
-public struct CloudMachineListReader: Sendable {
-    public var appOp: CloudAppOp
-
-    public init(appOp: @escaping CloudAppOp) { self.appOp = appOp }
-
-    public func read() async throws -> [CloudMachine] {
-        var records: [CloudMachine] = []
-        var cursor: String?
-        var seenCursors = Set<String>()
-        for _ in 0..<100 {
-            var args: [String: JSONValue] = ["limit": .number(100)]
-            if let cursor { args["cursor"] = .string(cursor) }
-            let page = try await appOp("cloud.machine.list", .object(args), nil, .script)
-            guard let rows = page["machines"]?.arrayValue else {
-                throw CloudAppOpFailure(code: "cmux.cloud.bad_response", message: "Cloud machine list returned no machines")
-            }
-            for row in rows {
-                guard let machine = CloudMachine(next: row) else {
-                    throw CloudAppOpFailure(code: "cmux.cloud.bad_response", message: "Cloud machine list returned an invalid machine")
-                }
-                records.append(machine)
-            }
-            guard let next = page["next_cursor"]?.stringValue, !next.isEmpty else { return records }
-            guard seenCursors.insert(next).inserted else {
-                throw CloudAppOpFailure(code: "cmux.cloud.bad_response", message: "Cloud machine list repeated its page cursor")
-            }
-            cursor = next
-        }
-        throw CloudAppOpFailure(code: "cmux.cloud.bad_response", message: "Cloud machine list exceeded its page limit")
-    }
-}

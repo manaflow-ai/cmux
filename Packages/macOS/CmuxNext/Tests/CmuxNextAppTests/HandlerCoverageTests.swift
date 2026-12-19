@@ -71,7 +71,8 @@ struct HandlerCoverageTests {
         services.registry.seed([ActionDescriptor(id: id, title: id.rawValue, category: .cloud)])
         AppActions.bind(services)
 
-        #expect(!services.registry.unboundActionIDs().contains(id))
-        #expect(services.registry.action(for: id) != nil)
+        let action = services.registry.action(for: id)
+        #expect(action != nil)
+        #expect(action?.unavailableReason?() == services.cloud.unavailableReason)
     }
 }

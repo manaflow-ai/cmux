@@ -6,16 +6,14 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 
-/// Account, Cloud machine discovery, SSH secret delivery, SSH chat move, and Hosted Chief
-/// computer-control actions. Any retired Cloud v1 actions in the Action Catalog fall through to
-/// `bindUnavailable`.
+/// Account, SSH secret delivery, SSH chat move, and Hosted Chief computer-control actions.
+/// Any retired Cloud v1 actions in the Action Catalog fall through to `bindUnavailable`.
 enum CloudHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let cloud = context.services.cloud
         let reason: @MainActor () -> String? = { cloud.unavailableReason }
         bindComputerControl(into: registry, context: context)
         bindAccount(into: registry, context: context, reason: reason)
-        CloudMachineListReply.bind(into: registry, unavailable: reason) { let cloud = context.services.cloud; return await CloudMachineListReply.read(signedIn: cloud.isSignedIn, appOp: cloud.appOps, userID: cloud.auth.user?.id, teamID: cloud.auth.teamID, errorText: CloudStrings.errorText) }
         bindMove(into: registry, context: context)
         bindOwnMachineSecrets(into: registry, context: context)
         PaletteVerbActions(host: context.services).bindSecretRemove(into: registry)
