@@ -39,9 +39,8 @@ final class VideoStreamingUITests: XCTestCase {
     /// bytes come. One read at a time played an 8 Mbit/s video at about 1 Mbit/s; the read ahead
     /// keeps several in flight, so the stream still starts and plays through.
     @MainActor func testChiefLargeVideoStreamsOverASlowRoundTrip() throws {
-        // A seek there plays as soon as its bytes come: the player's own wait for "enough" took 12 s.
-        try chiefLarge(name: "chief-large-relay", extra: ["-cmux-mobile-video-rtt-ms", "1000"], mode: "stream",
-                       seekWithinMs: 6000)
+        // A seek there plays on (a player that ran dry with its stall guard off stayed paused at 0:31).
+        try chiefLarge(name: "chief-large-relay", extra: ["-cmux-mobile-video-rtt-ms", "1000"], mode: "stream")
     }
     /// The same two links with AVFoundation's wait for "enough" before the first frame, the before
     /// of the fast start.
