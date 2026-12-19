@@ -331,10 +331,10 @@ export function tokenOnlyKind(property: string, value: string): string | undefin
 }
 
 /** A token-only file's findings: the ratchet's (no baseline) plus the stricter ones. */
-export function tokenOnlyFindings(rel: string, source: string): Finding[] {
+export function tokenOnlyFindings(rel: string, source: string, parsedBlocks?: ParsedBlock[]): Finding[] {
   const findings: Finding[] = [];
   if (rel.endsWith(".css")) {
-    for (const block of parse(source)) {
+    for (const block of parsedBlocks ?? parse(source)) {
       for (const declaration of block.declarations) {
         const why = tokenOnlyKind(declaration.property, declaration.value);
         if (why)
@@ -382,16 +382,18 @@ export function findTokenOnlyViolations(): Finding[] {
         },
       ];
     const source = readFileSync(path, "utf8");
-    const ratchet = rel.endsWith(".css") ? findingsForFile(path) : [];
-    return [...ratchet, ...tokenOnlyFindings(rel, source)];
+    if (rel.endsWith(".css")) {
+      const blocks = parse(source);
+      return [...findingsForFile(path, blocks), ...tokenOnlyFindings(rel, source, blocks)];
+    }
+    return tokenOnlyFindings(rel, source);
   });
 }
 
-function findingsForFile(file: string): Finding[] {
-  const text = readFileSync(file, "utf8");
+function findingsForFile(file: string, parsedBlocks?: ParsedBlock[]): Finding[] {
   const rel = relative(SRC, file);
   const tokenFile = TOKEN_FILES.has(rel.replaceAll("\\", "/"));
-  const blocks = parse(text);
+  const blocks = parsedBlocks ?? parse(readFileSync(file, "utf8"));
   const findings: Finding[] = [];
   for (const block of blocks) {
     if (block.selector.startsWith("@") || inReduce(block)) continue;
@@ -471,15 +473,63 @@ function glassFindings(): Finding[] {
   return findings;
 }
 
-function tsxFiles(): string[] {
-  const walk = (dir: string): string[] =>
-    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-      if (entry.isDirectory() && (entry.name === "node_modules" || entry.name === "generated")) return [];
-      const path = join(dir, entry.name);
-      if (entry.isDirectory()) return walk(path);
-      return entry.name.endsWith(".tsx") && !entry.name.includes(".test.") ? [path] : [];
-    });
-  return walk(SRC);
+// Sound raw-source pre-filters so files that cannot trigger a TS/TSX rule skip TypeScript AST parsing.
+// Escapes that can decode to an ASCII character (0x00–0x7F) or join tokens across a line continuation fall through
+// to the AST walk; non-ASCII UI escapes like \u2026 (…) or \u2014 (—) cannot synthesize ASCII tokens and stay skipped.
+const ASCII_UNICODE_ESCAPE = /\\u(?:00[0-7][0-9a-fA-F]|\{0*[0-7]?[0-9a-fA-F]\})/;
+const STRING_CHAR_ESCAPE = new RegExp(
+  `${ASCII_UNICODE_ESCAPE.source}|\\\\(?:x[0-7][0-9a-fA-F]|0?[1-7][0-7]|1[0-7][0-7]|\\r?\\n)`,
+);
+// Only `style={{ ... }}` (with optional parens/comments between `=` / `{` and the object literal `{`) matches.
+const INLINE_STYLE_HINT = new RegExp(
+  `\\bstyle\\s*(?:(?:\\/\\/[^\\n]*\\n|\\/\\*[\\s\\S]*?\\*\\/)\\s*)*=\\s*\\{(?:\\s|\\(|\\/\\/[^\\n]*\\n|\\/\\*[\\s\\S]*?\\*\\/)*\\{|${ASCII_UNICODE_ESCAPE.source}`,
+);
+const QUOTED_PX_MS = /["'`]\s*(?:\\[ntr]\s*)*(-?(?:\d+\.?\d*|\.\d+)(?:px|ms))\s*(?:\\[ntr]\s*)*["'`]/gi;
+const RAW_MOTION_TIME = /(\d*\.?\d+) ?(ms|s)\b/g;
+const SCRIPT_MOTION_NUM_NAME_HINT = /(?:MS|[a-z]Ms|\bms|[Dd]uration|DURATION)\b/;
+const NON_PLAIN_NUMERIC = /\b0[xXbBoO][0-9a-fA-F_]+|\d_\d|\d[eE][+-]?\d/;
+
+let tokenValueSetCache: Set<string> | undefined;
+function designTokenValueSet(): Set<string> {
+  tokenValueSetCache ??= new Set(designTokens().map((token) => token.value));
+  return tokenValueSetCache;
+}
+
+function mayHaveInlineStyle(source: string): boolean {
+  return INLINE_STYLE_HINT.test(source);
+}
+
+function mayHaveTsTokenCopy(source: string): boolean {
+  if (STRING_CHAR_ESCAPE.test(source)) return true;
+  const known = designTokenValueSet();
+  QUOTED_PX_MS.lastIndex = 0;
+  for (let match = QUOTED_PX_MS.exec(source); match; match = QUOTED_PX_MS.exec(source)) {
+    const normalized = normalizePxMs(match[1]!);
+    if (normalized && known.has(normalized)) return true;
+  }
+  return false;
+}
+
+let scaleDecimalNumberCache: RegExp | undefined;
+function scaleDecimalNumber(): RegExp {
+  scaleDecimalNumberCache ??= new RegExp(
+    `(?<!\\d)0*(?:${[...SCALE.ms].map((value) => String(value).replace(".", "\\.")).join("|")})(?!\\d)`,
+  );
+  return scaleDecimalNumberCache;
+}
+
+function mayHaveScriptMotion(source: string): boolean {
+  if (STRING_CHAR_ESCAPE.test(source)) return true;
+  if (source.includes("cubic-bezier(")) return true;
+  RAW_MOTION_TIME.lastIndex = 0;
+  for (let match = RAW_MOTION_TIME.exec(source); match; match = RAW_MOTION_TIME.exec(source)) {
+    const ms = Number(match[1]) * (match[2] === "s" ? 1000 : 1);
+    if (SCALE.ms.has(Math.round(ms * 1000) / 1000)) return true;
+  }
+  if (SCRIPT_MOTION_NUM_NAME_HINT.test(source)) {
+    return scaleDecimalNumber().test(source) || NON_PLAIN_NUMERIC.test(source);
+  }
+  return false;
 }
 
 /** React appends px to bare numbers on these properties. */
@@ -524,8 +574,9 @@ function styleValues(node: ts.Expression, property: string): string[] {
 }
 
 /** Literal design values in TSX inline `style={{ ... }}`, judged like the CSS declaration. */
-export function inlineStyleFindings(rel: string, source: string): Finding[] {
-  const ast = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+export function inlineStyleFindings(rel: string, source: string, sharedAst?: ts.SourceFile): Finding[] {
+  if (!mayHaveInlineStyle(source)) return [];
+  const ast = sharedAst ?? ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
   const findings: Finding[] = [];
   const visit = (node: ts.Node) => {
     const styleObject =
@@ -559,10 +610,6 @@ export function inlineStyleFindings(rel: string, source: string): Finding[] {
   };
   visit(ast);
   return findings;
-}
-
-function tsxFindings(): Finding[] {
-  return tsxFiles().flatMap((file) => inlineStyleFindings(relative(SRC, file), readFileSync(file, "utf8")));
 }
 
 /*
@@ -603,10 +650,10 @@ function onScale(family: TokenFamily, value: string, icon: boolean): boolean {
   return false;
 }
 
-function cssTokenCopies(file: string): Finding[] {
+function cssTokenCopies(file: string, parsedBlocks?: ParsedBlock[]): Finding[] {
   const rel = relative(SRC, file).replaceAll("\\", "/");
   const findings: Finding[] = [];
-  for (const block of parse(readFileSync(file, "utf8"))) {
+  for (const block of parsedBlocks ?? parse(readFileSync(file, "utf8"))) {
     if (block.selector.startsWith("@") || /^(?:from|to|\d+(?:\.\d+)?%)/.test(block.selector)) continue;
     const icon = isIconSelector(block.selector);
     for (const declaration of block.declarations) {
@@ -683,8 +730,9 @@ const COMPARISON = new Set([
 ]);
 
 /** Token copies in one test or gallery source (`rel` is under src/, `../test/...` for webviews/test). */
-export function tsTokenCopies(rel: string, source: string): Finding[] {
-  const ast = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+export function tsTokenCopies(rel: string, source: string, sharedAst?: ts.SourceFile): Finding[] {
+  if (!mayHaveTsTokenCopy(source)) return [];
+  const ast = sharedAst ?? ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const findings: Finding[] = [];
   const at = (node: ts.Node) => ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1;
   const visit = (node: ts.Node) => {
@@ -775,7 +823,7 @@ export function tsTokenCopies(rel: string, source: string): Finding[] {
 
 export function findTokenCopies(): Finding[] {
   return [
-    ...cssFiles().flatMap(cssTokenCopies),
+    ...cssFiles().flatMap((file) => cssTokenCopies(file)),
     ...testAndGalleryFiles().flatMap((file) =>
       tsTokenCopies(relative(SRC, file).replaceAll("\\", "/"), readFileSync(file, "utf8")),
     ),
@@ -826,19 +874,6 @@ const MOTION_ALLOW = /motion(?::\s*allow|-allow:)\s*\S/;
 /** Generated scales (motion/scale.generated.ts, ui/designTokens.generated.ts) are the source. */
 const SCRIPT_SKIP = /\.generated\.ts$|\.d\.ts$/;
 
-function scriptFiles(): string[] {
-  const walk = (dir: string): string[] =>
-    existsSync(dir)
-      ? readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-          if (entry.isDirectory() && (entry.name === "node_modules" || entry.name === "generated")) return [];
-          const path = join(dir, entry.name);
-          if (entry.isDirectory()) return walk(path);
-          return /\.tsx?$/.test(entry.name) ? [path] : [];
-        })
-      : [];
-  return [...walk(SRC), ...walk(join(ROOT, "test"))].filter((path) => !SCRIPT_SKIP.test(path.replaceAll("\\", "/")));
-}
-
 /** Scale-named durations and curves typed in `text` (a string's contents). */
 export function motionLiteralsInText(text: string, scale: MotionScaleMatchers = SCALE): string[] {
   const bare = text.replace(SCALE_FALLBACK, "§");
@@ -883,18 +918,22 @@ function bindingName(node: ts.Node): string | undefined {
 }
 
 /** Hand-typed motion-scale literals in one script (see header above `motionScaleMatchers`). */
-export function scriptMotionFindings(rel: string, source: string): Finding[] {
-  const ast = ts.createSourceFile(
-    rel,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    rel.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-  );
-  const lines = source.split("\n");
+export function scriptMotionFindings(rel: string, source: string, sharedAst?: ts.SourceFile): Finding[] {
+  if (!mayHaveScriptMotion(source)) return [];
+  const ast =
+    sharedAst ??
+    ts.createSourceFile(
+      rel,
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      rel.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    );
+  let lines: string[] | undefined;
   const findings: Finding[] = [];
   const push = (node: ts.Node, property: "string" | "number", value: string) => {
     const line = ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1;
+    lines ??= source.split("\n");
     if (MOTION_ALLOW.test(lines[line - 1] ?? "") || MOTION_ALLOW.test(lines[line - 2] ?? "")) return;
     findings.push({ file: rel, kind: "motion-literal", selector: "", property, value, line });
   };
@@ -918,21 +957,109 @@ export function scriptMotionFindings(rel: string, source: string): Finding[] {
   return findings;
 }
 
-function scriptFindings(): Finding[] {
-  return scriptFiles().flatMap((file) => {
-    const rel = relative(SRC, file).replaceAll("\\", "/");
-    return scriptMotionFindings(rel, readFileSync(file, "utf8"));
-  });
+function collectDesignTokenFiles(): {
+  css: string[];
+  tsx: string[];
+  testAndGallery: string[];
+  script: string[];
+} {
+  const css: string[] = [];
+  const tsx: string[] = [];
+  const testAndGallery: string[] = [];
+  const script: string[] = [];
+  const collectCss = CSS_ROOTS.length === 1 && CSS_ROOTS[0] === ".";
+  const walkDir = (dir: string, inSrc: boolean) => {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory() && (entry.name === "node_modules" || entry.name === "generated")) continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walkDir(path, inSrc);
+        continue;
+      }
+      if (inSrc && collectCss && entry.name.endsWith(".css")) css.push(path);
+      if (inSrc && entry.name.endsWith(".tsx") && !entry.name.includes(".test.")) tsx.push(path);
+      if (/\.(?:test|gallery)\.tsx?$/.test(entry.name) || /\.gallery\.[\w.]*tsx?$/.test(entry.name)) {
+        testAndGallery.push(path);
+      }
+      if (/\.tsx?$/.test(entry.name) && !SCRIPT_SKIP.test(path.replaceAll("\\", "/"))) {
+        script.push(path);
+      }
+    }
+  };
+  walkDir(SRC, true);
+  if (!collectCss) css.push(...cssFiles());
+  else for (const name of ROOT_FILES) css.push(join(SRC, name));
+  walkDir(join(ROOT, "test"), false);
+  return { css, tsx, testAndGallery, script };
 }
 
 export function findDesignTokenViolations(): Finding[] {
-  return [
-    ...cssFiles().flatMap(findingsForFile),
-    ...glassFindings(),
-    ...tsxFindings(),
-    ...findTokenCopies(),
-    ...scriptFindings(),
-  ];
+  const { css, tsx, testAndGallery, script } = collectDesignTokenFiles();
+  const sourceCache = new Map<string, string>();
+  const readSource = (file: string): string => {
+    let text = sourceCache.get(file);
+    if (text === undefined) {
+      text = readFileSync(file, "utf8");
+      sourceCache.set(file, text);
+    }
+    return text;
+  };
+  const cssBlocksCache = new Map<string, ParsedBlock[]>();
+  const parseCss = (file: string): ParsedBlock[] => {
+    let blocks = cssBlocksCache.get(file);
+    if (blocks === undefined) {
+      blocks = parse(readSource(file));
+      cssBlocksCache.set(file, blocks);
+    }
+    return blocks;
+  };
+  // Share TypeScript ASTs (keyed by ScriptKind + path) across passes when the same file needs >= 2 AST scans.
+  const tsAstCache = new Map<string, ts.SourceFile>();
+  const scriptSet = new Set(script);
+  const testAndGallerySet = new Set(testAndGallery);
+
+  const cssRatchet = css.flatMap((file) => findingsForFile(file, parseCss(file)));
+  const glass = glassFindings();
+  const tsxInline = tsx.flatMap((file) => {
+    const source = readSource(file);
+    if (!mayHaveInlineStyle(source)) return [];
+    const rel = relative(SRC, file);
+    const willReuse =
+      (testAndGallerySet.has(file) && mayHaveTsTokenCopy(source)) ||
+      (scriptSet.has(file) && mayHaveScriptMotion(source));
+    if (willReuse) {
+      const ast = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      tsAstCache.set(`${ts.ScriptKind.TSX}\0${file}`, ast);
+      return inlineStyleFindings(rel, source, ast);
+    }
+    return inlineStyleFindings(rel, source);
+  });
+  const cssCopies = css.flatMap((file) => cssTokenCopies(file, parseCss(file)));
+  const tsCopies = testAndGallery.flatMap((file) => {
+    const source = readSource(file);
+    if (!mayHaveTsTokenCopy(source)) return [];
+    const rel = relative(SRC, file).replaceAll("\\", "/");
+    const cacheKey = `${ts.ScriptKind.TSX}\0${file}`;
+    let ast = tsAstCache.get(cacheKey);
+    if (!ast) {
+      ast = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      if (file.endsWith(".tsx") && scriptSet.has(file) && mayHaveScriptMotion(source)) {
+        tsAstCache.set(cacheKey, ast);
+      }
+    }
+    return tsTokenCopies(rel, source, ast);
+  });
+  const scriptMotion = script.flatMap((file) => {
+    const source = readSource(file);
+    if (!mayHaveScriptMotion(source)) return [];
+    const rel = relative(SRC, file).replaceAll("\\", "/");
+    const kind = rel.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+    const ast = tsAstCache.get(`${kind}\0${file}`);
+    return scriptMotionFindings(rel, source, ast);
+  });
+
+  return [...cssRatchet, ...glass, ...tsxInline, ...cssCopies, ...tsCopies, ...scriptMotion];
 }
 
 function loadBaseline(): Map<string, number> {

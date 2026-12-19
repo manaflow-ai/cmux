@@ -259,7 +259,12 @@ import Testing
         }
         #expect(same(h.card.titleLabel.textColor, primary), "the title is \(String(describing: h.card.titleLabel.textColor)), not the theme's text \(primary)")
         #expect(same(h.card.artistLabel.textColor, secondary), "the artist is not the theme's secondary text \(secondary)")
-        #expect(h.card.subviews.first is CardSurfaceView, "the card is not on the sidebar cards' surface")
+        let surface = try #require(h.card.subviews.first as? CardSurfaceView, "the card is not on the sidebar cards' surface")
+        #expect(surface.takesThemeTint, "the Now Playing card surface is unthemed gray instead of taking the theme tint")
+        surface.updateLayer()
+        let tint = scope.perform { Palette.glassTint.withAlphaComponent(CardSurfaceView.style.look(isDark: surface.themeTokens.isDark).veil.alpha) }
+        let fill = surface.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))
+        #expect(same(fill, tint), "the Now Playing card surface fill \(String(describing: fill)) is not the theme's glass tint \(tint)")
     }
 
     @Test func nothingOnTheCardMovesUnderReduceMotion() throws {

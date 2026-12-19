@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -96,13 +97,21 @@ WORD_STEMS = ("connect", "attaching", "retrying", "restoring", "handshak", "gett
 KEY_TOKEN = re.compile(r"[A-Za-z0-9_.\-]+")
 
 
+_WORD_STEMS_B = tuple(s.encode("ascii") for s in WORD_STEMS)
+_DOTTED_KEY_TOKEN = re.compile(r"[A-Za-z0-9_.\-]*[.\-][A-Za-z0-9_.\-]*")
+_OPAQUE_IMPORT_RE = re.compile(r"""(?:\bfrom\s*|\b(?:import|require)\s*\(\s*)["']([^"']+)["']""")
+_TIME_GATE_STEMS = (
+    "Quiet", "QUIET", "Lasting", "LASTING", "Delay", "DELAY", "Retry", "Notice", "notice",
+    "DEADLINE", "host", "stillTrying", "LinkDown", "LINK_DOWN", "Hold", "connectionChip",
+)
+
+
 def may_say_words(text: str) -> bool:
-    """False only when CONNECTION_WORDS cannot match: ASCII text (where its case-blind read is `lower()`) holding
-    none of WORD_STEMS."""
+    """False only when CONNECTION_WORDS cannot match: ASCII text holding none of WORD_STEMS."""
     if not text.isascii():
         return True
     low = text.lower()
-    return any(stem in low for stem in WORD_STEMS)
+    return any(s in low for s in WORD_STEMS)
 
 
 # A string literal that is UI copy, not a state tag, an identifier or a log reason: it starts with a capital (or an
@@ -245,8 +254,12 @@ class Tree:
         # string tables, a deletion not yet staged): their units, and the strings other units read from them, are
         # unseen, so no verdict on this tree holds (a review read 19 listed rows as stale this way at dec7b89e9efc).
         self.missing: list[str] = []
+        self._files_cache: list[str] | None = None
+        self._text_cache: dict[str, str] = {}
 
     def files(self) -> list[str]:
+        if self._files_cache is not None:
+            return self._files_cache
         prefixes = [p for p, _ in SURFACES]
         try:
             out = subprocess.run(
@@ -258,11 +271,26 @@ class Tree:
             names = [str(p.relative_to(self.root)) for pre in prefixes for p in (self.root / pre).rglob("*")
                      if p.is_file()]
         checked = [n for n in names if is_checked_file(n)]
-        self.missing = sorted(n for n in checked if not (self.root / n).exists())
-        return sorted(n for n in checked if (self.root / n).is_file())
+        root_str = str(self.root)
+        missing: list[str] = []
+        present: list[str] = []
+        for n in checked:
+            full = os.path.join(root_str, n)
+            if os.path.isfile(full):
+                present.append(n)
+            elif not os.path.exists(full):
+                missing.append(n)
+        self.missing = sorted(missing)
+        self._files_cache = sorted(present)
+        return self._files_cache
 
     def read(self, path: str) -> str:
-        return (self.root / path).read_text(encoding="utf-8", errors="replace")
+        cached = self._text_cache.get(path)
+        if cached is not None:
+            return cached
+        text = (self.root / path).read_text(encoding="utf-8", errors="replace")
+        self._text_cache[path] = text
+        return text
 
 
 def surface_of(path: str) -> str | None:
@@ -310,11 +338,25 @@ def bound_drift(tree: Tree) -> list[str]:
 def connection_keys(tree: Tree, files: list[str]) -> set[str]:
     """Every string-table key whose English value says a connection state."""
     keys: set[str] = set()
+    fast_tree = type(tree) is Tree
+    root_str = str(tree.root) if fast_tree else ""
     for path in files:
         if not path.endswith(STRING_TABLE_SUFFIX):
             continue
         try:
-            table = json.loads(tree.read(path))
+            if fast_tree and path not in tree._text_cache:
+                with open(os.path.join(root_str, path), "rb") as handle:
+                    raw_b = handle.read()
+                if b"\\u" not in raw_b and raw_b.isascii():
+                    low_b = raw_b.lower()
+                    if not any(s in low_b for s in _WORD_STEMS_B):
+                        continue
+                raw = raw_b.decode("utf-8", errors="replace")
+            else:
+                raw = tree.read(path)
+                if "\\u" not in raw and not may_say_words(raw):
+                    continue
+            table = json.loads(raw)
         except (OSError, ValueError):
             continue
         strings = table.get("strings") if isinstance(table, dict) else None
@@ -331,9 +373,16 @@ def connection_keys(tree: Tree, files: list[str]) -> set[str]:
     return keys
 
 
+LINE_COMMENT_ML = re.compile(r"(^|[^:\"'\\\n])//[^\n]*", re.M)
+
+
 def strip_comments(source: str) -> str:
-    source = BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), source)
-    return "\n".join(LINE_COMMENT.sub(lambda m: m.group(1), line) for line in source.split("\n"))
+    if "/*" in source:
+        source = BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), source)
+    if "//" in source:
+        sub = LINE_COMMENT_ML.sub
+        source = "\n".join(sub(r"\1", line) if "//" in line else line for line in source.split("\n"))
+    return source
 
 
 def says_connection(text: str, keys: set[str]) -> bool:
@@ -359,9 +408,18 @@ def resolve_spec(importer: str, spec: str) -> str:
 def units_of(path: str, source: str) -> list[tuple[str, int, int]]:
     """(name, first line, last line) of each top-level declaration; Swift extensions merge into their type."""
     lines = source.split("\n")
-    top = SWIFT_TOP if path.endswith(".swift") else TS_TOP
+    is_swift = path.endswith(".swift")
+    top = SWIFT_TOP if is_swift else TS_TOP
     starts: list[tuple[int, str]] = []
     for i, line in enumerate(lines):
+        if not line:
+            continue
+        c0 = line[0]
+        if is_swift:
+            if c0 != "@" and not c0.isalpha():
+                continue
+        elif not c0.isalpha():
+            continue
         m = top.match(line)
         if m:
             name = next(g for g in m.groups() if g)
@@ -436,32 +494,33 @@ def scan(tree: Tree) -> list[Unit]:
         source = strip_comments(tree.read(path))
         lines = source.split("\n")
         file_words = may_say_words(source)
-        file_keys = bool(keys) and not keys.isdisjoint(KEY_TOKEN.findall(source))
+        file_keys = bool(keys) and ("." in source or "-" in source) and not keys.isdisjoint(_DOTTED_KEY_TOKEN.findall(source))
         if path.endswith((".ts", ".tsx")):
             imports[path] = []
-            for match in TS_IMPORT.finditer(source):
-                target = resolve_spec(path, match[2]) if match[2].startswith(".") else None
-                for binding in match[1].split(","):
-                    binding = binding.strip()
-                    if binding and binding != "type":
-                        exported, _, local = binding.partition(" as ")
-                        local = local.strip() or exported
-                        if target is None:
-                            # Bundler aliases or bare specifiers are not relative module paths. An
-                            # unresolved import of this export can hide another JSX consumer.
-                            unresolved_exports.add(exported.strip())
-                        else:
-                            imports[path].append((local, target))
-                            if not exported.startswith("type "):
-                                presenter_imports.setdefault(target, []).append((path, exported.strip(), local))
-            # A default, namespace, re-export or dynamic module edge cannot identify every drawing.
-            other_imports = TS_IMPORT.sub("", source)
-            for match in re.finditer(r"""(?:\bfrom\s*|\b(?:import|require)\s*\(\s*)["']([^"']+)["']""", other_imports):
-                if match[1].startswith("."):
-                    opaque_modules.add(resolve_spec(path, match[1]))
-                else:
-                    # Only the filename survives an unknown namespace/default/dynamic alias.
-                    opaque_modules.add(re.sub(r"\.(tsx?|js)$", "", match[1]).rsplit("/", 1)[-1])
+            if "import" in source or "from" in source or "require" in source:
+                for match in TS_IMPORT.finditer(source):
+                    target = resolve_spec(path, match[2]) if match[2].startswith(".") else None
+                    for binding in match[1].split(","):
+                        binding = binding.strip()
+                        if binding and binding != "type":
+                            exported, _, local = binding.partition(" as ")
+                            local = local.strip() or exported
+                            if target is None:
+                                # Bundler aliases or bare specifiers are not relative module paths. An
+                                # unresolved import of this export can hide another JSX consumer.
+                                unresolved_exports.add(exported.strip())
+                            else:
+                                imports[path].append((local, target))
+                                if not exported.startswith("type "):
+                                    presenter_imports.setdefault(target, []).append((path, exported.strip(), local))
+                # A default, namespace, re-export or dynamic module edge cannot identify every drawing.
+                other_imports = TS_IMPORT.sub("", source) if "import" in source else source
+                for match in _OPAQUE_IMPORT_RE.finditer(other_imports):
+                    if match[1].startswith("."):
+                        opaque_modules.add(resolve_spec(path, match[1]))
+                    else:
+                        # Only the filename survives an unknown namespace/default/dynamic alias.
+                        opaque_modules.add(re.sub(r"\.(tsx?|js)$", "", match[1]).rsplit("/", 1)[-1])
         for name, first, last in units_of(path, source):
             uid = f"{path}::{name}"
             unit = units.setdefault(uid, Unit(path, name, surface))
@@ -471,7 +530,7 @@ def scan(tree: Tree) -> list[Unit]:
             unit.numbers.extend(range(first + 1, last + 2))
             for offset, line in enumerate(body if file_words or file_keys else ()):
                 if not ((file_words and may_say_words(line) and CONNECTION_WORDS.search(line))
-                        or (file_keys and not keys.isdisjoint(KEY_TOKEN.findall(line)))):
+                        or (file_keys and ("." in line or "-" in line) and not keys.isdisjoint(_DOTTED_KEY_TOKEN.findall(line)))):
                     continue
                 if NOT_UI_LINE.search(line):
                     continue
@@ -483,14 +542,17 @@ def scan(tree: Tree) -> list[Unit]:
                 hit = next((s for s in said if says_connection(s, keys)), None)
                 if hit is not None:
                     unit.hits.append(Hit(first + offset + 1, hit, base + offset, 0, path))
+    person_action_stems_re = re.compile("|".join(re.escape(s) for s in PERSON_ACTION_STEMS))
     for unit in units.values():
         text = "\n".join(unit.lines)
-        unit.gated = bool(TIME_GATES.search(text))
-        unit.acted = any(stem in text for stem in PERSON_ACTION_STEMS) and bool(PERSON_ACTIONS.search(text))
-        unit.literal_grace = [m.group(0) for m in LITERAL_GRACE.finditer(text)
-                              if int(m.group(2).replace("_", "")) < bound]
-        unit.literal_grace += [m.group(0) + ")" for m in SWIFT_LITERAL_GRACE.finditer(text)
-                               if int(m.group(2).replace("_", "")) * (1000 if m.group(1) == "seconds" else 1) < bound]
+        unit.acted = any(s in text for s in PERSON_ACTION_STEMS) and bool(PERSON_ACTIONS.search(text))
+        unit.gated = any(stem in text for stem in _TIME_GATE_STEMS) and bool(TIME_GATES.search(text))
+        if "useLasting" in text or "useAfterDelay" in text:
+            unit.literal_grace = [m.group(0) for m in LITERAL_GRACE.finditer(text)
+                                  if int(m.group(2).replace("_", "")) < bound]
+        if "seconds" in text or "milliseconds" in text:
+            unit.literal_grace += [m.group(0) + ")" for m in SWIFT_LITERAL_GRACE.finditer(text)
+                                   if int(m.group(2).replace("_", "")) * (1000 if m.group(1) == "seconds" else 1) < bound]
     for unit in units.values():
         if outcome_unit(unit):
             # An error type's or failure helper's copy is the outcome of a request wherever it is drawn
@@ -572,19 +634,29 @@ def swift_drawn_actions(units: dict[str, Unit]) -> None:
         scope = [modules[module]] if module in modules else list(modules.values())
         return all(any(u.acted for u in group) for group in scope)
 
+    candidates: list[tuple[Unit, str, list[str]]] = []
+    for unit in swift:
+        if unit.acted:
+            continue
+        drawn: list[str] = []
+        for line in unit.lines:
+            if "Button" not in line and "Action" not in line:
+                continue
+            for m in SWIFT_DRAWN.finditer(line):
+                name = m[1]
+                if name != unit.name and DRAWN_ACTION.match(name) and not SWIFT_DECLARES.search(line[:m.start()]):
+                    drawn.append(name)
+        if drawn:
+            candidates.append((unit, module_of(unit.path), drawn))
+
     for _round in range(3):
         moved = False
-        for unit in swift:
+        for unit, module, drawn in candidates:
             if unit.acted:
                 continue
-            module = module_of(unit.path)
-            for line in unit.lines:
-                drawn = [m[1] for m in SWIFT_DRAWN.finditer(line)
-                         if m[1] != unit.name and not SWIFT_DECLARES.search(line[:m.start()])]
-                if any(DRAWN_ACTION.match(name) and lends(unit.surface, name, module) for name in drawn):
-                    unit.acted = True
-                    moved = True
-                    break
+            if any(lends(unit.surface, name, module) for name in drawn):
+                unit.acted = True
+                moved = True
         if not moved:
             break
 
@@ -809,8 +881,8 @@ def base_allowlist(root: Path, rev: str) -> dict[str, tuple[str, str, str]] | No
     return read_allowlist(proc.stdout.decode("utf-8", errors="replace"))
 
 
-def check(root: Path, base: str | None, *, list_all: bool = False, out=sys.stdout) -> int:
-    tree = Tree(root)
+def check(root: Path, base: str | None, *, list_all: bool = False, out=sys.stdout, tree: Tree | None = None) -> int:
+    tree = tree if tree is not None else Tree(root)
     units = scan(tree)
     if tree.missing:
         print(f"connection notices: cannot judge this tree: {len(tree.missing)} tracked file(s) are not on disk "
@@ -971,8 +1043,14 @@ def input_blocks(tree: Tree) -> list[InputBlock]:
             continue
         swift = path.endswith(".swift")
         blocks = SWIFT_BLOCKS if swift else WEB_BLOCKS
-        lines = strip_comments(tree.read(path)).split("\n")
-        for name, first, last in units_of(path, "\n".join(lines)):
+        raw = tree.read(path)
+        if not blocks.search(raw) or not LINK_CONDITION.search(raw):
+            continue
+        stripped = strip_comments(raw)
+        if not blocks.search(stripped) or not LINK_CONDITION.search(stripped):
+            continue
+        lines = stripped.split("\n")
+        for name, first, last in units_of(path, stripped):
             body = lines[first:last + 1]
             derived: set[str] = set()
             for _round in range(2):
@@ -1007,8 +1085,8 @@ def input_blocks(tree: Tree) -> list[InputBlock]:
     return found
 
 
-def report_input_blocks(root: Path, *, as_json: bool = False, out=sys.stdout) -> int:
-    tree = Tree(root)
+def report_input_blocks(root: Path, *, as_json: bool = False, out=sys.stdout, tree: Tree | None = None) -> int:
+    tree = tree if tree is not None else Tree(root)
     found = input_blocks(tree)
     if as_json:
         print(json.dumps({"schema": "cmux.input-blocked-while-connecting.v1", "missing": len(tree.missing),
@@ -1036,6 +1114,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--input-block", action="store_true",
                         help="report each view disabled or dimmed while the link connects (exits 0: a report)")
+    parser.add_argument("--with-input-block", action="store_true",
+                        help="run the non-blocking --input-block report before the check, sharing one tree read")
     parser.add_argument("--json", action="store_true", help="with --input-block, the findings as JSON")
     args = parser.parse_args(argv)
     if args.input_block:
@@ -1051,7 +1131,15 @@ def main(argv: list[str] | None = None) -> int:
         write_allowlist(path, rows)
         print(f"wrote {len(rows)} rows to {ALLOWLIST}")
         return 0
-    return check(args.root, args.base, list_all=args.list)
+    shared = Tree(args.root)
+    if args.with_input_block:
+        try:
+            rc = report_input_blocks(args.root, tree=shared)
+            if rc != 0:
+                print(f"input-block report did not run (exit {rc})")
+        except Exception:
+            print("input-block report did not run (exit 1)")
+    return check(args.root, args.base, list_all=args.list, tree=shared)
 
 
 if __name__ == "__main__":

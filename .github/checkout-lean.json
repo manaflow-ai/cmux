@@ -15,7 +15,8 @@
       "analyze": "main_compile_attribution.py reads git objects (rev-list, diff-tree, show), never the worktree"
     },
     "ci-web.yml": {
-      "web-subarea-scope": "routes from git trees, web/tests/, cmux-tui/ and webviews/. Skip cmux-next-ios, Packages, plans, docs, examples, backend, art, workers, Native, ios, first-party-apps, Assets.xcassets, design, experiments, web except the web inputs below. Restore the standard tree before hashing early base bundles."
+      "web-subarea-scope": "routes from git trees, web/tests/, cmux-tui/ and webviews/. Skip cmux-next-ios, Packages, plans, docs, examples, backend, art, workers, Native, ios, first-party-apps, Assets.xcassets, design, experiments, web except the web inputs below. Restore the standard tree before hashing early base bundles.",
+      "web-tests": "runs bun test under web/; cross-area tests read .github/workflows/, images/cmux-vm/, backend/chief-cc/bake.sh, schemas/, workers/, config/, Packages/, and cmux-tui/, never cmux-next-ios, webviews (except webviews/bun.lock for the shared Bun cache key), plans, examples, docs, art, Native, ios, first-party-apps, Assets.xcassets, design, or experiments."
     },
     "ci.yml": {
       "changes": "routing opens the worktree only under scripts/, tests/, .github/, config/, schemas/, webviews/, release-notes/, Resources/, clients/ts/cloud, examples/gallery, the Xcode project, every Package.swift and web/data/model-catalog (own_patterns drops the rest; Package.swift and the catalog are re-included); names, trees and the base's files come from git objects (ls-tree, diff, show, archive; build_input_fingerprint.py hashes `git ls-tree -r`); the change-area walk's `git grep` (ci_helper_areas) widens the checkout to `sparse_checkout` above before it searches, so it sees the same tree as the full lean checkout, verify/ files excepted as before. Measured 2026-11-23: checkout 78-80 s cold, 0-2 s warm"
@@ -134,6 +135,22 @@
         "/web/tests/",
         "/web/data/model-catalog/",
         "/web/services/upstreamError.ts"
+      ],
+      "web-tests": [
+        "/*",
+        "!/cmux-next-ios/",
+        "!/webviews/",
+        "!/plans/",
+        "!/examples/",
+        "!/docs/",
+        "!/art/",
+        "!/Native/",
+        "!/ios/",
+        "!/first-party-apps/",
+        "!/Assets.xcassets/",
+        "!/design/",
+        "!/experiments/",
+        "/webviews/bun.lock"
       ]
     }
   }

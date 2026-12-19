@@ -12,6 +12,10 @@ import LocalAuthentication
 public protocol OnboardingServices: AnyObject {
     // Import
     func detectBrowsers() async -> [BrowserSource]
+    /// The staged, verified helper that answered the Safari import probe.
+    var safariImportHelperURL: URL? { get }
+    /// Check only the helper's access while macOS processes a drop in Settings.
+    func canReadSafari(at directory: URL) async -> Bool
     func runImport(_ plan: ImportPlan, progress: @escaping @MainActor (ImportProgress) -> Void) async throws -> ImportSummary
     /// Whether this build can save imported passwords (the browser engine has the store).
     func canImportPasswords() async -> Bool
@@ -66,6 +70,8 @@ public protocol OnboardingServices: AnyObject {
 }
 
 public extension OnboardingServices {
+    var safariImportHelperURL: URL? { nil }
+    func canReadSafari(at directory: URL) async -> Bool { false }
     var computerUsePermissions: (any ComputerUsePermissionSource)? { nil }
     var agentSignIns: (any AgentSignInSource)? { nil }
     var firstRunChoices: (any FirstRunChoicesSource)? { nil }

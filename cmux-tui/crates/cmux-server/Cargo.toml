@@ -25,7 +25,7 @@ cmux-signed-envelope.workspace = true
 # Shared elapsed authority budgets; cmux-link has no server dependency.
 cmux-link.workspace = true
 # Patience: bounded waits for a transient refusal (another apply's lock).
-cmux-tui-util.workspace = true
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
 futures-util.workspace = true
 flate2.workspace = true
 getrandom.workspace = true

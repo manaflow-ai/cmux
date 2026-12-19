@@ -344,6 +344,10 @@ const LEADER_DRAIN: std::time::Duration = std::time::Duration::from_secs(2);
 const STDERR_DRAIN: std::time::Duration = std::time::Duration::from_secs(1);
 
 struct Pending {
+    /// Wire id of the latest ordinary prompt. Check membership in map
+    /// under the same lock that receives its response: an idle OpenCode
+    /// session may accept a steer but never read it.
+    prompt: Option<String>,
     map: HashMap<String, oneshot::Sender<Result<Value, RpcError>>>,
     /// Answers that arrived with nobody waiting (a previous daemon's request); see `orphans.rs`.
     orphans: orphans::Orphans,
@@ -995,6 +999,7 @@ impl ChildAgent {
 
         let (stdin_tx, stdin_rx) = mpsc::channel::<(String, Option<Fence>)>(256);
         let pending = Arc::new(Mutex::new(Pending {
+            prompt: None,
             map: HashMap::new(),
             orphans: Default::default(),
             cancelled: Default::default(),

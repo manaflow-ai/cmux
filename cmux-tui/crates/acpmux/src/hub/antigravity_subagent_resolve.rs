@@ -24,11 +24,74 @@ impl Hub {
     /// Returns any `(call_id, conversation_id)` pairs that were newly bound for updates that do
     /// not themselves emit a `subagents` lifecycle event (so callers can record `agentId` +
     /// `background: true` via [`Self::emit_antigravity_bound`]).
+    /// Resolves and binds unlinked Antigravity child `conversationId`s ahead of
+    /// `SubagentTree::annotate_live`, checking `session`'s isolated `HOME` store (when configured)
+    /// before the default store.
+    pub(in crate::hub) fn resolve_antigravity_before_annotate_for_session(
+        &self,
+        session: &Session,
+        tree: &mut crate::subagents::SubagentTree,
+        parent_cid: Option<&str>,
+        update: &Value,
+    ) -> Vec<(String, String)> {
+        let dirs = self.antigravity_brain_dirs_for_session(session);
+        self.resolve_antigravity_before_annotate_in(tree, parent_cid, update, &dirs)
+    }
+
+    #[cfg(test)]
     pub(in crate::hub) fn resolve_antigravity_before_annotate(
         &self,
         tree: &mut crate::subagents::SubagentTree,
         parent_cid: Option<&str>,
         update: &Value,
+    ) -> Vec<(String, String)> {
+        let dirs = self.antigravity_brain_dirs();
+        self.resolve_antigravity_before_annotate_in(tree, parent_cid, update, &dirs)
+    }
+
+    fn antigravity_brain_dirs_for_session(&self, session: &Session) -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
+        let meta = session.meta();
+        let env_brain = |env: &std::collections::BTreeMap<String, String>| {
+            env.get("HOME")
+                .filter(|v| !v.contains('$'))
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join(".gemini/antigravity-cli/brain"))
+        };
+        if let Ok(cfg) = self.config.try_read()
+            && let Ok(profile) = super::super::super::resolve::session_profile(
+                &cfg,
+                &meta.harness,
+                &meta.cwd,
+                meta.remote_origin,
+            )
+        {
+            if let Some(brain) = env_brain(&profile.env) {
+                dirs.push(brain);
+            } else if let Some(brain) = env_brain(&cfg.defaults_for(&meta.harness).env) {
+                dirs.push(brain);
+            }
+        }
+        if let Some(brain) = env_brain(&meta.session_env)
+            && !dirs.contains(&brain)
+        {
+            dirs.push(brain);
+        }
+        for d in self.antigravity_brain_dirs() {
+            if !dirs.contains(&d) {
+                dirs.push(d);
+            }
+        }
+        dirs
+    }
+
+    fn resolve_antigravity_before_annotate_in(
+        &self,
+        tree: &mut crate::subagents::SubagentTree,
+        parent_cid: Option<&str>,
+        update: &Value,
+        dirs: &[PathBuf],
     ) -> Vec<(String, String)> {
         let name = update.get("name").and_then(Value::as_str);
         let status = update.get("status").and_then(Value::as_str);
@@ -45,11 +108,10 @@ impl Hub {
             if unlinked.is_empty() {
                 return Vec::new();
             }
-            let dirs = self.antigravity_brain_dirs();
             let bound_before = tree.antigravity_bound_conversations();
             let current_call = update.get("toolCallId").and_then(Value::as_str);
             let discovered = discover_unlinked_from_parent_transcript(
-                &dirs,
+                dirs,
                 parent_cid,
                 &unlinked,
                 &bound_before,
@@ -73,9 +135,8 @@ impl Hub {
         {
             let unlinked = tree.antigravity_unlinked_running();
             if !unlinked.is_empty() {
-                let dirs = self.antigravity_brain_dirs();
                 if let Some(call_id) =
-                    match_child_conversation(&dirs, parent_cid, child_cid, &unlinked)
+                    match_child_conversation(dirs, parent_cid, child_cid, &unlinked)
                     && tree.bind_antigravity_conversation(&call_id, child_cid)
                 {
                     return vec![(call_id, child_cid.to_owned())];
@@ -83,7 +144,7 @@ impl Hub {
                 if let Some(parent_cid) = parent_cid {
                     let bound_before = tree.antigravity_bound_conversations();
                     let discovered = discover_unlinked_from_parent_transcript(
-                        &dirs,
+                        dirs,
                         parent_cid,
                         &unlinked,
                         &bound_before,
@@ -135,14 +196,13 @@ impl Hub {
                     .map(str::to_owned)
                     .collect();
                 if !cids.is_empty() {
-                    let dirs = self.antigravity_brain_dirs();
                     for cid in cids {
                         let unlinked = tree.antigravity_unlinked_running();
                         if unlinked.is_empty() {
                             break;
                         }
                         if let Some(call_id) =
-                            match_child_conversation(&dirs, parent_cid, &cid, &unlinked)
+                            match_child_conversation(dirs, parent_cid, &cid, &unlinked)
                         {
                             tree.bind_antigravity_conversation(&call_id, &cid);
                         }
@@ -441,4 +501,124 @@ pub(super) fn discover_unlinked_from_parent_transcript(
     }
 
     matched
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod resolve_isolated_home_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_for_session_finds_omitted_conversation_id_in_isolated_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let isolated_home = dir.path().join("acct-home");
+        let default_store = dir.path().join("default-agy");
+        let parent_cid = "f7e3c3e6-c5ce-40f0-99b6-916dd8839f1d";
+        let child_cid = "0212018e-7492-4995-b3ac-af130de144c4";
+        let prompt = "Check isolated HOME resolution.";
+
+        let brain = isolated_home.join(".gemini/antigravity-cli/brain");
+        let parent_logs = brain.join(parent_cid).join(".system_generated/logs");
+        let child_logs = brain.join(child_cid).join(".system_generated/logs");
+        std::fs::create_dir_all(&parent_logs).unwrap();
+        std::fs::create_dir_all(&child_logs).unwrap();
+        std::fs::create_dir_all(default_store.join("brain")).unwrap();
+
+        let parent_jsonl = format!(
+            "{}\n{}\n",
+            json!({
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "tool_calls": [{"name": "invoke_subagent", "args": {"Role": "\"Isolated Scout\""}}]
+            }),
+            json!({
+                "step_index": 2,
+                "type": "GENERIC",
+                "status": "DONE",
+                "content": format!("Created the following subagent:\n{{\"conversationId\":\"{child_cid}\"}}")
+            })
+        );
+        let child_jsonl = format!(
+            "{}\n",
+            json!({
+                "step_index": 0,
+                "type": "SYSTEM_MESSAGE",
+                "status": "DONE",
+                "content": format!("<SYSTEM_MESSAGE>\n[Message] sender={parent_cid} content={prompt}\n</SYSTEM_MESSAGE>")
+            })
+        );
+        std::fs::write(parent_logs.join("transcript.jsonl"), parent_jsonl).unwrap();
+        std::fs::write(child_logs.join("transcript.jsonl"), child_jsonl).unwrap();
+
+        let cfg: crate::config::Config = serde_json::from_value(json!({
+            "harnesses": {
+                "antigravity": {
+                    "kind": "acp",
+                    "argv": ["agy", "acp"],
+                    "env": {"HOME": isolated_home}
+                }
+            },
+            "defaultHarness": "antigravity",
+            "store": {"mode": "memory"}
+        }))
+        .unwrap();
+        let store = Box::new(crate::store::MemoryStore::default());
+        let hub = Hub::new(cfg, store);
+        let mut homes = hub.harness_homes();
+        homes.antigravity = default_store;
+        hub.set_harness_homes(homes);
+
+        let meta: crate::store::SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA,
+            "id": "chat-iso-resolve",
+            "name": "chat-iso-resolve",
+            "harness": "antigravity",
+            "family": "antigravity",
+            "cwd": dir.path(),
+            "status": "running",
+            "createdAt": 1,
+            "updatedAt": 1,
+            "agentSessionId": parent_cid
+        }))
+        .unwrap();
+        let session = hub.make_session(meta);
+        let mut tree = crate::subagents::SubagentTree::default();
+        tree.set_own(Some(parent_cid));
+        let mut start = json!({
+            "sessionId": parent_cid,
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call_iso_1",
+                "name": "invoke_subagent",
+                "status": "in_progress",
+                "rawInput": {"Role": "Isolated Scout", "TypeName": "research", "Prompt": prompt}
+            }
+        });
+        tree.annotate_live(&mut start, true);
+
+        let mut done = json!({
+            "sessionId": parent_cid,
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call_iso_1",
+                "name": "invoke_subagent",
+                "status": "completed",
+                "rawInput": {"Role": "Isolated Scout", "TypeName": "research", "Prompt": prompt}
+            }
+        });
+        hub.resolve_antigravity_before_annotate_for_session(
+            &session,
+            &mut tree,
+            Some(parent_cid),
+            &done["update"],
+        );
+        tree.annotate_live(&mut done, true);
+
+        assert_eq!(
+            done.pointer("/_meta/acpmux/subagents/0/agentId"),
+            Some(&json!(child_cid)),
+            "isolated-HOME brain lookup must bind conversationId: {done}"
+        );
+        assert_eq!(done.pointer("/_meta/acpmux/subagents/0/background"), Some(&json!(true)));
+    }
 }

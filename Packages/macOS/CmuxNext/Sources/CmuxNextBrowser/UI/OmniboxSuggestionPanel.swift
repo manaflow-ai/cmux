@@ -20,7 +20,11 @@ final class OmniboxSuggestionPanel {
 
     private lazy var content = SuggestionCardView()
     private var rows: [SuggestionRowView] = []
-    private(set) var overlay: OverlayHandle?
+    /// Preview favicon for the bar's leading chip (``PageInfoChipButton``): the highlighted row's loaded site icon, or nil.
+    var onPreviewFavicon: ((NSImage?) -> Void)?
+    private(set) var overlay: OverlayHandle? {
+        didSet { if overlay == nil { onPreviewFavicon?(nil) } }
+    }
     /// The bar's window rect the card was last placed at, and on which side,
     /// so a later layout can tell whether the card must move (`follow`).
     private var placedAnchor: NSRect?
@@ -37,7 +41,7 @@ final class OmniboxSuggestionPanel {
     private(set) var rowViewsMade = 0
 
     /// Site icons for page rows (`AddressBarView.rowFavicon`).
-    var faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? {
+    var faviconSource: ((_ url: URL, _ fetching: Bool, _ onUpdate: @escaping @MainActor (NSImage) -> Void) async -> NSImage?)? {
         didSet { rows.forEach { $0.faviconSource = faviconSource } }
     }
 
@@ -56,9 +60,9 @@ final class OmniboxSuggestionPanel {
             if index < rows.count {
                 rows[index].show(suggestion, detail: details[index])
             } else {
-                let row = SuggestionRowView(suggestion: suggestion, faviconSource: faviconSource)
-                row.show(suggestion, detail: details[index])
+                let row = SuggestionRowView(suggestion: suggestion, detail: details[index], faviconSource: faviconSource)
                 rowViewsMade += 1
+                row.onFaviconLoaded = { [weak self] in self?.updatePreview() }
                 row.onClick = { [weak self] disposition in self?.onPick?(index, disposition) }
                 row.onPointer = { [weak self] inside, pointer in
                     guard let self else { return }
@@ -76,6 +80,13 @@ final class OmniboxSuggestionPanel {
         if rows.count != count { content.setAccessibilityRows(rows) }
         overlay?.startTakingMouse() // a kept card (`keep`) is the bar's own again
         place(at: anchor, upward: upward, pane: pane, in: window)
+        updatePreview()
+    }
+
+    /// Reads the current highlight even when a previous row's icon finishes loading.
+    private func updatePreview() {
+        let row = isVisible ? rows.first(where: { $0.isHighlighted }) : nil
+        onPreviewFavicon?(row?.showsFavicon == true ? row?.icon.image : nil)
     }
 
     /// Leaves the card where it is for a bar that keeps it over its tab's close (`OmnibarKeptCard`): its rows are the
@@ -179,6 +190,7 @@ final class OmniboxSuggestionPanel {
             row.isHighlighted = offset == index
         }
         if changed {
+            updatePreview()
             NSAccessibility.post(element: content.card, notification: .selectedChildrenChanged)
         }
     }

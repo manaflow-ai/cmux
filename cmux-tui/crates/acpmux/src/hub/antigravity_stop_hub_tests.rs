@@ -347,6 +347,108 @@ async fn antigravity_steers_mid_turn_across_two_handoffs_without_closing_early()
     assert!(s.turn().is_none(), "turn must close once final steer completes");
 }
 
+/// On an Antigravity mid-turn steer handoff (`agy acp` resolves the earlier prompt `end_turn`
+/// immediately and streams chunks without `messageId`), acpmux must cut the open reply segment and
+/// emit `steer_read` before the post-steer `agent_message_chunk` is stamped, so each reply after a
+/// steer starts a fresh bubble below the steer instead of gluing onto the pre-steer bubble and
+/// letting `lateSteersLast` shoot the steer above the existing assistant message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_steer_handoff_emits_steer_read_and_splits_reply_segment() {
+    let (hub, s, dir) = chat_with_steer(true, true).await;
+    let base_task = running(&hub, &s).await;
+
+    let steer1_opts =
+        PromptOptions { prompt_id: Some("steer-1".into()), ..PromptOptions::default() };
+    let steer1_task = {
+        let (hub, s) = (hub.clone(), s.clone());
+        tokio::spawn(async move {
+            hub.prompt_with(
+                &s,
+                vec![json!({"type": "text", "text": "steer-one"})],
+                "test",
+                true,
+                steer1_opts,
+            )
+            .await
+        })
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if cancels(&dir).iter().any(|l| l == "steer steer-one") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("first steer reached fake_agy");
+
+    let steer2_opts =
+        PromptOptions { prompt_id: Some("steer-2".into()), ..PromptOptions::default() };
+    let steer2_res = tokio::time::timeout(
+        WAIT,
+        hub.prompt_with(
+            &s,
+            vec![json!({"type": "text", "text": "steer-two FINISH"})],
+            "test",
+            true,
+            steer2_opts,
+        ),
+    )
+    .await
+    .expect("second steer finished")
+    .unwrap();
+    assert_eq!(steer2_res["stopReason"], "end_turn");
+    tokio::time::timeout(WAIT, base_task).await.expect("base settled").unwrap().unwrap();
+    tokio::time::timeout(WAIT, steer1_task).await.expect("steer1 settled").unwrap().unwrap();
+
+    let records = hub.events(&s.id, 0, 100_000).unwrap();
+    let steer_reads: Vec<(u64, String)> = records
+        .iter()
+        .filter(|r| r.dir == "mux" && r.kind == "steer_read")
+        .map(|r| (r.seq, r.msg["promptId"].as_str().unwrap_or("").to_owned()))
+        .collect();
+    assert_eq!(
+        steer_reads.iter().map(|(_, id)| id.as_str()).collect::<Vec<_>>(),
+        vec!["steer-1", "steer-2"],
+        "each Antigravity steer handoff must emit steer_read exactly once: {steer_reads:?}",
+    );
+
+    let chunks: Vec<(u64, String, String)> = records
+        .iter()
+        .filter(|r| r.dir == "in" && r.kind == "agent_message_chunk")
+        .map(|r| {
+            let seg = r
+                .msg
+                .pointer("/params/_meta/acpmux/segment")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let text = r
+                .msg
+                .pointer("/params/update/content/text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            (r.seq, seg, text)
+        })
+        .collect();
+    assert_eq!(chunks.len(), 3, "expected pre-steer + two post-steer chunks: {chunks:?}");
+    assert!(!chunks[0].1.is_empty() && !chunks[1].1.is_empty() && !chunks[2].1.is_empty());
+    assert_ne!(chunks[0].1, chunks[1].1, "first steer handoff must start a new reply segment");
+    assert_ne!(chunks[1].1, chunks[2].1, "second steer handoff must start a new reply segment");
+    assert_ne!(chunks[0].1, chunks[2].1, "all three reply segments must be distinct");
+
+    assert!(
+        chunks[0].0 < steer_reads[0].0 && steer_reads[0].0 < chunks[1].0,
+        "steer-1 steer_read must land between pre-steer chunk and steer-1 reply: {chunks:?} {steer_reads:?}",
+    );
+    assert!(
+        chunks[1].0 < steer_reads[1].0 && steer_reads[1].0 < chunks[2].0,
+        "steer-2 steer_read must land between steer-1 reply and steer-2 reply: {chunks:?} {steer_reads:?}",
+    );
+}
+
 /// Stopping an Antigravity turn after a mid-turn steer handoff still settles both the original
 /// prompt and the active steer cleanly without hanging.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
