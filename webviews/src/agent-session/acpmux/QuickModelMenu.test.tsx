@@ -1572,7 +1572,15 @@ test("QuickModelMenu deduplicates duplicate-email accounts, enables family-scope
                 family: "codex",
                 active: "work-sub",
                 scope: "family",
-                builtins: { codex: { email: "lucas@cmux.dev", signedIn: true } },
+                // As acpmux writes them (account_merge.rs).
+                builtins: {
+                  codex: {
+                    email: "lucas@cmux.dev",
+                    signedIn: true,
+                    mergeKey: "lucas@cmux.dev\u0000personal",
+                    mergeRank: 20608,
+                  },
+                },
                 accounts: [
                   {
                     id: "chatgpt-dup",
@@ -1580,6 +1588,8 @@ test("QuickModelMenu deduplicates duplicate-email accounts, enables family-scope
                     kind: "direct-subscription",
                     email: "lucas@cmux.dev",
                     signedIn: false,
+                    mergeKey: "lucas@cmux.dev\u0000personal",
+                    mergeRank: 4096,
                   },
                   {
                     id: "work-sub",
@@ -1587,6 +1597,8 @@ test("QuickModelMenu deduplicates duplicate-email accounts, enables family-scope
                     kind: "direct-subscription",
                     email: "work@acme.com",
                     signedIn: true,
+                    mergeKey: "work@acme.com\u0000personal",
+                    mergeRank: 22528,
                   },
                 ],
               }),

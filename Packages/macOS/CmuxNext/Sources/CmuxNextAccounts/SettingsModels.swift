@@ -313,6 +313,10 @@ public final class SettingsModels {
             "launchHarness": text("launch_harness"),
             "expiresAt": value["expires_at"] ?? .null,
         ]
+        // Which rows are one account (acpmux `account_merge`): the page groups by the key, nothing more.
+        for (from, to) in [("merge_key", "mergeKey"), ("merge_rank", "mergeRank"), ("plan_rank", "planRank")] {
+            if let merge = value[from], merge != .null { row[to] = merge }
+        }
         if value["particle"]?.boolValue == true { row["particle"] = .bool(true) }
         return .object(row)
     }

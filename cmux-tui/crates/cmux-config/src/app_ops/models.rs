@@ -168,6 +168,14 @@ pub fn connection(value: &Value) -> Option<Value> {
     row.insert("endpoint".into(), value.get("endpoint").cloned().unwrap_or(Value::Null));
     row.insert("launchHarness".into(), text("launch_harness"));
     row.insert("expiresAt".into(), value.get("expires_at").cloned().unwrap_or(Value::Null));
+    // Which rows are one account (acpmux `account_merge`): the page groups by the key, nothing more.
+    for (from, to) in
+        [("merge_key", "mergeKey"), ("merge_rank", "mergeRank"), ("plan_rank", "planRank")]
+    {
+        if let Some(v) = value.get(from).filter(|v| !v.is_null()) {
+            row.insert(to.into(), v.clone());
+        }
+    }
     // Particle's inference (acpmux `byo_endpoint::is_particle`): the page hides it while its release gate is closed.
     if flag("particle") == Some(true) {
         row.insert("particle".into(), json!(true));

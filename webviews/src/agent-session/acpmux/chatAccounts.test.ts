@@ -140,7 +140,15 @@ describe("mergePickerAccounts", () => {
       list: {
         family: "codex",
         active: "work-other",
-        builtins: { codex: { email: "lucas@cmux.dev", signedIn: true } },
+        // As acpmux writes them (account_merge.rs): one key per account, the healthiest ranked highest.
+        builtins: {
+          codex: {
+            email: "lucas@cmux.dev",
+            signedIn: true,
+            mergeKey: "lucas@cmux.dev\u0000personal",
+            mergeRank: 20608,
+          },
+        },
         accounts: [
           {
             id: "chatgpt-broken",
@@ -149,6 +157,8 @@ describe("mergePickerAccounts", () => {
             email: "LUCAS@cmux.dev",
             signedIn: false,
             enabled: true,
+            mergeKey: "lucas@cmux.dev\u0000personal",
+            mergeRank: 4096,
           },
           {
             id: "work-other",
@@ -157,6 +167,8 @@ describe("mergePickerAccounts", () => {
             email: "work@acme.com",
             signedIn: true,
             enabled: true,
+            mergeKey: "work@acme.com\u0000personal",
+            mergeRank: 22528,
           },
           {
             id: "api-key-same-email",
@@ -165,11 +177,11 @@ describe("mergePickerAccounts", () => {
             email: "lucas@cmux.dev",
             signedIn: true,
             enabled: true,
+            mergeKey: null,
           },
         ],
       },
       scope: "codex",
-      accountEmails: {},
       builtinSignedIn: true,
       includeBuiltin: true,
     });
@@ -187,12 +199,35 @@ describe("mergePickerAccounts", () => {
     expect(apiGroup.members).toHaveLength(1);
   });
 
+  // Which rows are one account is acpmux's (account_merge.rs); the picker keeps no email store.
+  test("rows acpmux gives no key stay their own row, whatever email they show", () => {
+    const accounts = [
+      { id: "claude-token", name: "Claude Code token", kind: "claude-token", email: "a@cmux.dev", signedIn: true },
+      { id: "claude-2", name: "Claude 2", kind: "direct-subscription", email: "a@cmux.dev", signedIn: true },
+    ];
+    const groups = mergePickerAccounts({
+      list: { family: "claude", active: "claude-token", accounts },
+      scope: "claude",
+      builtinSignedIn: false,
+      includeBuiltin: false,
+    });
+    expect(groups.map((g) => g.members.length)).toEqual([1, 1]);
+    expect(groups[1]!.primary.email).toBe("a@cmux.dev");
+  });
+
   test("picks signed-in subscription over signed-out built-in when sharing an email", () => {
     const groups = mergePickerAccounts({
       list: {
         family: "codex",
         active: "work-other",
-        builtins: { codex: { email: "lucas@cmux.dev", signedIn: false } },
+        builtins: {
+          codex: {
+            email: "lucas@cmux.dev",
+            signedIn: false,
+            mergeKey: "lucas@cmux.dev\u0000personal",
+            mergeRank: 4224,
+          },
+        },
         accounts: [
           {
             id: "chatgpt-ok",
@@ -201,6 +236,8 @@ describe("mergePickerAccounts", () => {
             email: "lucas@cmux.dev",
             signedIn: true,
             enabled: true,
+            mergeKey: "lucas@cmux.dev\u0000personal",
+            mergeRank: 20480,
           },
           {
             id: "work-other",
@@ -209,11 +246,12 @@ describe("mergePickerAccounts", () => {
             email: "work@acme.com",
             signedIn: true,
             enabled: true,
+            mergeKey: "work@acme.com\u0000personal",
+            mergeRank: 22528,
           },
         ],
       },
       scope: "codex",
-      accountEmails: {},
       builtinSignedIn: false,
       includeBuiltin: true,
     });

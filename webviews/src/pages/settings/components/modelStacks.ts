@@ -425,19 +425,15 @@ export function buildProviderStacks(
       stack.items.map((item) => {
         if (item.kind === "connection") {
           const { connection, harnessAccount } = item;
-          const mergeable =
-            connection.kind !== "api-key" && connection.kind !== "endpoint" && connection.kind !== "claude-token";
           return {
             item,
             scope: stack.id,
-            mergeable,
-            email: connection.email ?? harnessAccount?.email ?? null,
+            mergeKey: connection.mergeKey,
+            mergeRank: connection.mergeRank,
+            planRank: harnessAccount?.plan ? harnessAccount.planRank : connection.planRank,
             signedIn: connection.signedIn || connection.kind === "endpoint",
             enabled: connection.enabled,
-            healthy: connection.signedIn && connection.signInReason !== "keychain_other_build",
             active: Boolean(harnessAccount?.default || connection.defaultFor.length > 0),
-            builtin: connection.kind === "claude-login" || connection.kind === "codex-login",
-            richness: harnessAccount ? 2 : 1,
             plan: harnessAccount?.plan ?? connection.plan,
           };
         }
@@ -445,14 +441,12 @@ export function buildProviderStacks(
         return {
           item,
           scope: stack.id,
-          mergeable: account.key !== true,
-          email: account.email ?? null,
+          mergeKey: account.mergeKey,
+          mergeRank: account.mergeRank,
+          planRank: account.planRank,
           signedIn: account.signedIn,
           enabled: account.enabled,
-          healthy: account.signedIn,
           active: Boolean(account.default),
-          builtin: account.builtin,
-          richness: 0,
           plan: account.plan,
         };
       }),
