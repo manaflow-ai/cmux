@@ -100,7 +100,7 @@ extension AgentTabStore {
         let model = chosenModel ?? (harness == seed?.harness ? seed?.model : nil)
         do {
             result = .success(try await client.start(cwd: fallback, harness: harness, homeConfirmed: home, personKey: personKey,
-                                                     ownerLink: ownerLink, model: model, permissionMode: startPermissionMode()))
+                                                     ownerLink: ownerLink, model: model, permissionMode: startPermissionMode(), startMode: seed?.mode))
         } catch { result = .failure(error) }
         let phases = await client.startPhases
         await client.close()

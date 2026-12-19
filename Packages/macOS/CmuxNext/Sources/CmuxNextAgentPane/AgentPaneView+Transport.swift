@@ -137,6 +137,7 @@ extension AgentPaneView {
         model.transport.onOtherInstall = { [weak self] other in self?.showOtherInstallNotice(other) }
         model.transport.recoverPersonProof = { [weak self] in await self?.recoverPersonProof() ?? false }
         model.transport.onRemoteApprovalsOff = { [weak self] approvals in self?.showRemoteApprovalsOff(approvals) }
+        model.transport.remoteFullAccess.onNeeded = { [weak self] approvals in self?.showRemoteFullAccessGrant(approvals) }
         model.transport.onPeerApprovalsOff = { [weak self] reason in self?.showPeerApprovalsOff(reason) }
         model.transport.onQuestionStateChanged = { [weak self] in
             self?.refreshQuestionKeyBinding()

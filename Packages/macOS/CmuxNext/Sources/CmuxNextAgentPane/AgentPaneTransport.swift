@@ -115,7 +115,7 @@ import CmuxPagePushBound
     /// Captured Return requests not yet answered to the page, including admission races.
     var capturedQuestionKeyReplies: [String: CapturedQuestionKeyReply] = [:]
     /// The keyed restart the chat's machine offers, when it runs on another machine.
-    private(set) var remoteApprovals: AgentPaneRemoteApprovals?
+    private(set) var remoteApprovals: AgentPaneRemoteApprovals?; public let remoteFullAccess = AgentPaneRemoteFullAccess()
     /// The canonical host key of the current remote chat, when its tab record supplied one.
     private(set) var remoteHostID: String?
     /// The current connection is a chat on another machine (``RemoteAcpmuxWire``): its folders are
@@ -155,8 +155,7 @@ import CmuxPagePushBound
     public internal(set) var lastPromptSentMs: UInt64?
     /// How long a start's gesture waits for its first prompt (the start may take 75 s).
     static let startCreditLifetime: TimeInterval = 120
-    /// Told when an allow went to another daemon run without the person's proof: that daemon
-    /// holds no key of this app for that run, so it refuses the allow.
+    /// Told when an allow went to another daemon run without the person's proof: that daemon holds no key of this app for that run, so it refuses the allow.
     public var onRemoteApprovalsOff: (@MainActor (AgentPaneRemoteApprovals?) -> Void)?
     /// Told when a peer of this Mac's daemon did not count an allow signed by this Mac
     /// (peer-route approvals, ``AcpmuxMacApprover``): it has not enrolled this Mac, or the allow

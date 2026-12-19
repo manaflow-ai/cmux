@@ -36,14 +36,21 @@ public nonisolated struct AgentRemoteStartCoordinator: Sendable {
             try await proceed(); _ = await prepare(.checkStatus)
             return try await start(cwd, harness, model, nil)
         }
-        let key = AgentSessionAttachClient.PersonKey(instance: AcpmuxRemotePersonKeys.shared.instance(machine: approvals.machineID))
+        let key = AgentSessionAttachClient.PersonKey(
+            instance: AcpmuxRemotePersonKeys.shared.instance(machine: approvals.machineID),
+            fullAccess: AcpmuxRemotePersonKeys.shared.fullAccess(machine: approvals.machineID))
         do { return try await start(cwd, harness, model, key) }
         catch let refusal as AgentRemoteStartRefusal where refusal.code == AgentSessionAttachError.needsKeyedStart {
             let current = AcpmuxRemotePersonKeys.shared.instance(machine: approvals.machineID)
-            if restartsInStart, refusal.keyedRestartSafe == true, current == nil || current == key.instance {
+            if restartsInStart, refusal.keyedRestartSafe == true, (current == nil || current == key.instance) {
                 try await proceed(); _ = await prepare(.daemonSaidSafe)
             }
-            return try await start(cwd, harness, model, nil)
+            // The keyed restart binds a new run and a new key. Carry that freshly verified
+            // identity into the retry instead of silently dropping to an unkeyed start.
+            let refreshed = AgentSessionAttachClient.PersonKey(
+                instance: AcpmuxRemotePersonKeys.shared.instance(machine: approvals.machineID),
+                fullAccess: AcpmuxRemotePersonKeys.shared.fullAccess(machine: approvals.machineID))
+            return try await start(cwd, harness, model, refreshed.instance == nil ? nil : refreshed)
         }
     }
 }
