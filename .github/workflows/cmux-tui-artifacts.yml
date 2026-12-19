@@ -451,8 +451,10 @@ jobs:
             fi
           fi
 
+      # Every event: steps below read scripts/ci on every event this job runs, and the tree's copy lags cmux-infra's
+      # (cmux#81231 run 49503642417 judged a base red new with feat-cmux-next's stale ts-check).
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.repository == 'manaflow-ai/cmux' && github.event_name == 'push'"
+        if: "github.repository == 'manaflow-ai/cmux'"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
@@ -2773,8 +2775,9 @@ jobs:
             fi
           fi
 
+      # Every event: steps below read scripts/ci on every event this job runs, and the tree's copy lags cmux-infra's
+      # (cmux#81231 run 49503642417 judged a base red new with feat-cmux-next's stale ts-check).
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'push'"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci

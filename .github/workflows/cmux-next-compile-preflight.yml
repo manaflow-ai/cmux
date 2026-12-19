@@ -268,8 +268,9 @@ jobs:
           python3 -I "$preflight" merge-live-base . "$BASE_REF" "$PR_NUMBER"
 
       # The root is clean after merge-live-base. Restore the stable helper for the remaining steps that read scripts/ci.
+      # Every event: steps below read scripts/ci on every event this job runs, and the tree's copy lags cmux-infra's
+      # (cmux#81231 run 49503642417 judged a base red new with feat-cmux-next's stale ts-check).
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web && steps.touched-early.outputs.web != 'false'"
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
