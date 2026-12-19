@@ -92,7 +92,6 @@ internal fun ChiefThread(
             if (!embedded || composition?.primary != true) {
                 ChiefTranscriptPane(ui, title, embedded, menu, open, reconnect, composition?.primary)
             }
-            if (!embedded && ui.reply == null) ChiefFailureBanner(ui)
         }
         if (ui.selecting) {
             ChiefSelectionToolbar(

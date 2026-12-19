@@ -229,10 +229,8 @@ class ChiefGestureDeviceTest {
             ui.onNodeWithText("Chief couldn't finish this reply.").assertIsDisplayed()
             ui.onNodeWithText("Chief didn't finish").assertIsDisplayed()
             ui.onNodeWithTag("chief.composer", useUnmergedTree = true).assertIsFocused()
-            val banner = ui.onNodeWithTag("chief.failure").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            val header = ui.onNodeWithTag("chief.header").fetchSemanticsNode().boundsInRoot
-            val controls = ui.onNodeWithTag("chief.controls").fetchSemanticsNode().boundsInRoot
-            assertTrue(banner.top > header.bottom && banner.bottom < controls.top)
+            // iOS keeps failed replies inline with the row retry action and does not show a floating failure toast.
+            ui.onNodeWithTag("chief.failure").assertDoesNotExist()
             ui.onNodeWithText("Send your last message again.").assertIsDisplayed()
             ui.onNodeWithText(prompt).assertIsDisplayed()
             val composer = ui.onNodeWithTag("chief.composer", useUnmergedTree = true)
