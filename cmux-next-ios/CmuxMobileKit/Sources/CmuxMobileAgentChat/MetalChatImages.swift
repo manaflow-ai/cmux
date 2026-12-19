@@ -42,7 +42,7 @@ struct MetalChatImages {
                     var data = attachment.data
                     if data == nil { data = await source.attachmentData(attachment) }
                     guard let data else { return }
-                    let image = await Task.detached(priority: .userInitiated) { Self.decode(data) }.value
+                    let image = await Task.detached(priority: .userInitiated) { DecodedImage(image: Self.decode(data)) }.value.image
                     guard let image, let view else { return }
                     view.surface.setImage(image, forItemID: id)
                     view.setNeedsRedraw()
@@ -50,5 +50,9 @@ struct MetalChatImages {
             }
         }
     }
+}
+/// A decoded image handed from the decoding task to the main actor (CGImage is immutable).
+private struct DecodedImage: @unchecked Sendable {
+    let image: CGImage?
 }
 #endif

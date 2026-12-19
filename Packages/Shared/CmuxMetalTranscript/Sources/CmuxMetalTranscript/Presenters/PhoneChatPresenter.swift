@@ -141,7 +141,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
     public func estimate(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> Double {
         let row = PhoneChatRowID(item)
         let first = block.flags.contains(.firstInItem)
-        let gap = first ? row.gap : 0
+        let gap: Double = first ? Double(row.gap) : 0
         let width = Double(context.width - 40)
         let bytes = Double(max(0, Int(block.end) - Int(block.start)))
         switch row.style {
@@ -231,7 +231,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         return builder
     }
 
-    private func width(_ text: String, _ font: CTFont) -> CGFloat {
+    private func measure(_ text: String, _ font: CTFont) -> CGFloat {
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
         ]) as CFAttributedString)
@@ -241,12 +241,12 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
     /// `text` cut at the tail with an ellipsis to fit `maxWidth` in `font`.
     private func truncated(_ text: String, _ font: CTFont, _ maxWidth: CGFloat) -> String {
         guard maxWidth > 0 else { return "" }
-        if width(text, font) <= maxWidth { return text }
+        if measure(text, font) <= maxWidth { return text }
         let characters = Array(text)
         var low = 0, high = characters.count
         while low < high {
             let mid = (low + high + 1) / 2
-            if width(String(characters[0..<mid]) + "\u{2026}", font) <= maxWidth { low = mid } else { high = mid - 1 }
+            if measure(String(characters[0..<mid]) + "\u{2026}", font) <= maxWidth { low = mid } else { high = mid - 1 }
         }
         return String(characters[0..<low]) + "\u{2026}"
     }
@@ -362,8 +362,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
                 let lift: CGFloat = level <= 2 ? 6 : 2
                 var b = DisplayBuilder()
                 InlineMarkdown.append(bytes, start..<range.upperBound, style: style(base: font), base: font, color: Color.label, into: &b)
-                let lineHeight = (UIFont(name: CTFontCopyPostScriptName(font) as String, size: CTFontGetSize(font))?.lineHeight
-                    ?? CTFontGetSize(font) * 1.2) + 5
+                let lineHeight = ceil(CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)) + 5
                 let layout = TextLayoutEngine.layout(b, fonts: fonts, left: out.left, top: gapAbove + lift, width: out.width,
                                                      lineHeight: .fixed(lineHeight), inlineCode: Self.inlineCode)
                 out.add(layout)
@@ -391,7 +390,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
                     : (depth == 0 ? "\u{2022}" : "\u{25E6}")
                 let lead = depth * 20 + 4
                 let markerFont = ordered ? (UIFont.monospacedDigitSystemFont(ofSize: CTFontGetSize(body), weight: .regular) as CTFont) : body
-                let markerWidth = max(14, width(marker, markerFont))
+                let markerWidth = max(14, measure(marker, markerFont))
                 let textX = out.left + lead + markerWidth + 8
                 var b = DisplayBuilder()
                 InlineMarkdown.append(bytes, textStart..<range.upperBound, style: bodyStyle, color: Color.label, into: &b)
@@ -469,7 +468,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         var widths = [CGFloat](repeating: 72, count: columns)
         for (r, row) in rows.enumerated() {
             for (c, cell) in row.enumerated() {
-                widths[c] = min(236, max(widths[c], ceil(width(cell, r == 0 ? subheadlineSemibold : subheadline)) + 24))
+                widths[c] = min(236, max(widths[c], ceil(measure(cell, r == 0 ? subheadlineSemibold : subheadline)) + 24))
             }
         }
         var y = top
@@ -610,7 +609,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         var b = DisplayBuilder()
         b.append(verbText, font: verbFont, color: verbColor, kern: object == nil ? nil : 8)
         if let object, !object.isEmpty {
-            let left = available - width(verbText, verbFont) - 8
+            let left = available - measure(verbText, verbFont) - 8
             let cut = truncated(object, mono15, left)
             if !cut.isEmpty { b.append(cut, font: mono15, color: Color.secondary) }
         }
@@ -740,7 +739,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
             b.append(parts.first ?? "Edited", font: footnoteMedium, color: Color.secondary, kern: 6)
             let name = parts.count > 1 ? (parts[1] as NSString).lastPathComponent : ""
             let countsWidth: CGFloat = 80
-            let nameRoom = width - 16 - 20 - width(parts.first ?? "Edited", footnoteMedium) - 6 - countsWidth - 34
+            let nameRoom = width - 16 - 20 - measure(parts.first ?? "Edited", footnoteMedium) - 6 - countsWidth - 34
             b.append(truncated(name, monoMedium, nameRoom), font: monoMedium, color: Color.label, kern: 6)
             if parts.count > 2, !parts[2].isEmpty { b.append(parts[2], font: footnoteMedium, color: Color.added, kern: 4) }
             if parts.count > 3, !parts[3].isEmpty { b.append(parts[3], font: footnoteMedium, color: Color.removed) }

@@ -1,5 +1,6 @@
 // DEBUG and Demo builds only: the Metal transcript prototype (CmuxMetalTranscript) behind `chat.metal`.
 #if DEBUG && os(iOS)
+import CmuxAgentQuestion
 import CmuxMetalTranscript
 import CmuxMobileDiff
 import Foundation
