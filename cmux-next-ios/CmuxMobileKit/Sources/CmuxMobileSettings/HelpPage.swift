@@ -12,8 +12,8 @@ private let theme = CmuxMobileTheme.standard
 /// here (it was a row of the main list), next to the diagnostic code and the Share diagnostics
 /// switch (docs/OBSERVABILITY.md, "Who sends").
 struct HelpPage: View {
-    /// How diagnostics sharing is decided on this build, for the row and its footer: the rule setup's
-    /// diagnostics page uses too (``DiagnosticsSharingMode``).
+    /// What this build does before the person chooses, for the row and its footer: the rule setup's
+    /// diagnostics page uses too (``DiagnosticsSharingMode``). Every build has the switch.
     typealias Sharing = DiagnosticsSharingMode
 
     /// The build's rule. `bundleID` is the app's, `audience` the signed-in account's.
@@ -22,7 +22,6 @@ struct HelpPage: View {
     }
 
     static var currentSharing: Sharing {
-        // A DEBUG simulator launched with CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE=1 gets the release switch for UI tests.
         DiagnosticsSharingMode.current(isTeam: ConnectivityTelemetry.shared.audience == .team)
     }
 
@@ -72,39 +71,30 @@ struct HelpPage: View {
 
 /// Settings and Help both stay in sync through AppStorage. Use the preference writer for immediate
 /// changes to telemetry collection as well as the UserDefaults notification observed by crash reporting.
+/// Every build and account has the switch; until the person flips it, it shows the build's default.
 struct DiagnosticsSharingRow: View {
-    @AppStorage(TelemetryPreference.key) private var shares = TelemetryPreference.appStoreDefaultOn
+    @AppStorage(TelemetryPreference.key) private var choice: Bool?
 
     var body: some View {
         let title = String(localized: "mobile.diagnostics.share", defaultValue: "Share diagnostics", bundle: .module)
-        switch HelpPage.currentSharing {
-        case .choice:
-            Toggle(isOn: Binding(get: { shares }, set: { TelemetryPreference.setUserChoice($0) })) {
-                SettingsLabel(verbatim: title)
-            }
-            .accessibilityIdentifier("settings.diagnostics.share")
-        case .always:
-            SettingsLabel(verbatim: title, value: String(localized: "On"))
-                .accessibilityIdentifier("settings.diagnostics.share")
-        case .none:
-            EmptyView()
+        let shares = choice ?? (HelpPage.currentSharing == .onByDefault)
+        Toggle(isOn: Binding(get: { shares }, set: { TelemetryPreference.setUserChoice($0) })) {
+            SettingsLabel(verbatim: title)
         }
+        .accessibilityIdentifier("settings.diagnostics.share")
     }
 }
 
 struct DiagnosticsSharingNotice: View {
     var body: some View {
-        let sharing = HelpPage.currentSharing
-        if sharing != .none {
-            VStack(alignment: .leading, spacing: 6) {
-                if sharing == .always {
-                    Text("Always on for cmux team accounts and cmux INTERNAL. Reports from cmux team accounts include the account ID.")
-                }
-                Text(String(localized: "mobile.diagnostics.notice", defaultValue: "cmux keeps connection, performance and feature usage reports for 30 days under a random installation ID. Our crash reporting provider may retain your IP address and use it to estimate your location. Reports exclude terminal content, messages and files.", bundle: .module))
-                DiagnosticsSharingPolicyLink()
+        VStack(alignment: .leading, spacing: 6) {
+            if HelpPage.currentSharing == .onByDefault {
+                Text(String(localized: "mobile.diagnostics.onByDefault", defaultValue: "On by default for cmux team accounts and cmux INTERNAL until you turn it off. Reports from cmux team accounts include the account ID.", bundle: .module))
             }
-            .accessibilityIdentifier("settings.diagnostics.notice")
+            Text(String(localized: "mobile.diagnostics.notice", defaultValue: "cmux keeps connection, performance and feature usage reports for 30 days under a random installation ID. Our crash reporting provider may retain your IP address and use it to estimate your location. Reports exclude terminal content, messages and files.", bundle: .module))
+            DiagnosticsSharingPolicyLink()
         }
+        .accessibilityIdentifier("settings.diagnostics.notice")
     }
 }
 

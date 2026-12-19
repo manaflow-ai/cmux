@@ -437,13 +437,10 @@ public struct RootView: View {
                                            permissions: PermissionsOnboardingVariant.current(), offersDiagnostics: offersDiagnostics)
     }
 
-    /// Setup's optional Share diagnostics page: an App Store build's own account (never the cmux team's, whose
-    /// builds and accounts always send), only while no choice is stored. The audience comes from the signed-in
-    /// email directly, so a team account is never asked even before the telemetry recorder has heard of it.
+    /// Setup's optional Share diagnostics page: every build and account, cmux team included, while no choice is stored
+    /// (``DiagnosticsSharingMode/offersOnboardingChoice(defaults:environment:)``).
     private var offersDiagnostics: Bool {
-        let isTeam = ConnectivityAudience(email: auth.user?.email) == .team
-            || ConnectivityTelemetry.shared.audience == .team
-        return DiagnosticsSharingMode.offersOnboardingChoice(isTeam: isTeam)
+        DiagnosticsSharingMode.offersOnboardingChoice()
     }
 
     /// Setup's plans page over this account's billing model; none (and no page) without one

@@ -15,6 +15,20 @@
         "ja": {"stringUnit": {"state": "translated", "value": "診断情報を共有"}}
       }
     },
+    "mobile.diagnostics.onByDefault": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "On by default for cmux team accounts and cmux INTERNAL until you turn it off. Reports from cmux team accounts include the account ID."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Für cmux-Teamkonten und cmux INTERNAL standardmäßig aktiviert, bis du es ausschaltest. Berichte von cmux-Teamkonten enthalten die Konto-ID."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Activé par défaut pour les comptes de l’équipe cmux et cmux INTERNAL jusqu’à ce que vous le désactiviez. Les rapports des comptes de l’équipe cmux incluent l’identifiant du compte."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مُفعّل افتراضيًا لحسابات فريق cmux وcmux INTERNAL حتى توقفه. تتضمن التقارير من حسابات فريق cmux معرّف الحساب."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Activado de forma predeterminada en las cuentas del equipo de cmux y en cmux INTERNAL hasta que lo desactives. Los informes de las cuentas del equipo de cmux incluyen el ID de la cuenta."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "cmux 團隊帳號和 cmux INTERNAL 預設開啟，直到你將其關閉。來自 cmux 團隊帳號的報告包含帳號 ID。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "cmux 团队账号和 cmux INTERNAL 默认开启，直到你将其关闭。来自 cmux 团队账号的报告包含账号 ID。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux 팀 계정과 cmux INTERNAL에서는 끌 때까지 기본적으로 켜져 있습니다. cmux 팀 계정의 보고서에는 계정 ID가 포함됩니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux チームのアカウントと cmux INTERNAL では、オフにするまでデフォルトでオンです。cmux チームのアカウントからのレポートにはアカウント ID が含まれます。"}}
+      }
+    },
     "mobile.diagnostics.policy": {
       "extractionState": "manual",
       "localizations": {

@@ -20,7 +20,7 @@ public struct SetupFlow: View {
     /// ask; the last planned page ends it with the finale, then Home.
     /// `permissions` (T14 prototype) only with `devswitch.onboarding.permissions` on.
     /// `diagnostics`: the optional Share diagnostics choice, only where the person has one and has not made it
-    /// (``DiagnosticsSharingMode/offersOnboardingChoice(isTeam:defaults:)``).
+    /// (``DiagnosticsSharingMode/offersOnboardingChoice(defaults:environment:)``).
     public enum Step: String, Hashable, Sendable, CaseIterable {
         case intro, team, pairMac, notifications, plan, createTeam, permissions, diagnostics
     }
@@ -315,7 +315,7 @@ public struct SetupFlow: View {
     /// off): after Connect your Mac, in place of the notifications page when the
     /// variant asks for notifications itself; never on its own either, so a
     /// returning account still sees no setup. `offersDiagnostics`: the optional
-    /// Share diagnostics page (``DiagnosticsSharingMode/offersOnboardingChoice(isTeam:defaults:)``),
+    /// Share diagnostics page (``DiagnosticsSharingMode/offersOnboardingChoice(defaults:environment:)``),
     /// after the other questions and before the plans page; never on its own, so
     /// an install that already finished setup (an upgrade) is never asked.
     public nonisolated static func plan(teamCount: Int, macReady: Bool, asksNotifications: Bool, sellsPlans: Bool = false,

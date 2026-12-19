@@ -1,9 +1,9 @@
 import XCTest
 
-/// Setup's optional Share diagnostics page, on mock data with the App Store switch
-/// (`CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE=1`; a DEBUG simulator build otherwise sends nothing and is never asked).
-/// The page's switch (off) is stored on Continue as Settings' own switch, a saved choice is never asked about again, and a cmux team account
-/// is never asked.
+/// Setup's optional Share diagnostics page, on mock data (`CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE=1`: a simulator asks
+/// only with it, so the other suites' setup walks are unchanged; a phone asks on every build).
+/// The page's switch (off) is stored on Continue as Settings' own switch, a saved choice is never asked about again,
+/// and a cmux team account is asked too.
 final class OnboardingDiagnosticsUITests: XCTestCase {
     /// A fresh first run that never answered: setup not done, nothing restored, no stored choice.
     private static let freshFirstRun = ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO",
@@ -161,15 +161,21 @@ final class OnboardingDiagnosticsUITests: XCTestCase {
         settings.terminate()
     }
 
-    /// A cmux team account is never asked, on a first run with no stored choice.
+    /// A cmux team account is asked too, on a first run with no stored choice, and its answer is Settings' switch.
     @MainActor
-    func testTeamAccountIsNotAsked() {
+    func testTeamAccountIsAskedToo() {
         let app = launch(Self.freshFirstRun, email: "agent@manaflow.ai")
-        let seen = walkSetup(app)
-        XCTAssertFalse(seen.contains(.diagnostics), "staff are never asked (pages: \(seen))")
-        XCTAssertTrue(app.shellMarker.waitForExistence(timeout: 15))
-        capture(app, "team-account-no-page")
+        let seen = walkSetup(app, stopAt: .diagnostics)
+        XCTAssertEqual(seen.last, .diagnostics, "staff are asked as well (pages: \(seen))")
+        capture(app, "team-account-page")
+        app.buttons["setup.diagnostics.continue"].tap()
+        XCTAssertTrue(app.shellMarker.waitForExistence(timeout: 15), app.debugDescription)
         app.terminate()
+
+        let (settings, choice) = settingsSwitch()
+        XCTAssertEqual(choice.value as? String, "0", "a team account that declined has Settings' switch off")
+        capture(settings, "team-settings-after-decline")
+        settings.terminate()
     }
 
     /// The page at accessibility text size and in Arabic (right to left), for the review's screenshots.

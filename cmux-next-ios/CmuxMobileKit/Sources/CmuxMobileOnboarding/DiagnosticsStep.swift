@@ -5,13 +5,14 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
-/// Setup's optional Share diagnostics page: only for an App Store account that is not the cmux team's and has no
-/// stored choice (``DiagnosticsSharingMode/offersOnboardingChoice(isTeam:defaults:)``).
+/// Setup's optional Share diagnostics page: on every build and for every account, cmux team included, while no
+/// choice is stored (``DiagnosticsSharingMode/offersOnboardingChoice(defaults:environment:)``).
 ///
 /// Shaped like the analytics page popular apps put in onboarding (Brave's "Make Brave Better") and like the
 /// permissions page before it: a header that answers the switch, one switch in a grouped row, off, a one-line
-/// footnote under it with the policy link inline (iOS Settings' group footer), then the page's usual Continue. Declining is doing nothing: Continue with the switch off. Nothing is sent before the person turns the
-/// switch on and taps Continue: the build's default is off (``TelemetryPreference/appStoreDefaultOn``), and Continue
+/// footnote under it with the policy link inline (iOS Settings' group footer), then the page's usual Continue. Declining is doing nothing: Continue with the switch off. An App Store account sends nothing before the
+/// person turns the switch on and taps Continue: that build's default is off (``TelemetryPreference/appStoreDefaultOn``;
+/// cmux team accounts and cmux INTERNAL send by default until they answer, and the switch off stops them). Continue
 /// stores the switch through ``TelemetryPreference/setUserChoice(_:defaults:)``, the writer Settings' switch uses, so
 /// the uplink and Sentry follow it at once and setup never asks again. Leaving another way (Back) stores nothing.
 struct DiagnosticsStep: View {

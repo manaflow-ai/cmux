@@ -3,9 +3,9 @@ import Foundation
 import Testing
 @testable import CmuxMobileModel
 
-/// Who setup asks about Share diagnostics: only an App Store account that is not the cmux team's, and only while
+/// Who setup asks about Share diagnostics: every build and every account, cmux team and cmux INTERNAL included, while
 /// no choice is stored (a fresh install). A saved choice, from this install, an earlier version or another account
-/// on this phone, is never asked about again; the team and cmux INTERNAL are never asked.
+/// on this phone, is never asked about again, and it decides on every build.
 @Suite struct DiagnosticsSharingModeTests {
     private func defaults() -> UserDefaults {
         let suite = "DiagnosticsSharingModeTests.\(UUID().uuidString)"
@@ -14,45 +14,45 @@ import Testing
         return defaults
     }
 
-    @Test func theRuleMatchesSettings() {
-        #expect(DiagnosticsSharingMode.rule(bundleID: "com.cmux.app", isTeam: false) == .choice)
-        #expect(DiagnosticsSharingMode.rule(bundleID: "com.cmux.app", isTeam: true) == .always)
-        #expect(DiagnosticsSharingMode.rule(bundleID: "dev.cmux.app.internal", isTeam: false) == .always)
-        #expect(DiagnosticsSharingMode.rule(bundleID: "dev.cmux.app.internal", isTeam: true) == .always)
-        #expect(DiagnosticsSharingMode.rule(bundleID: "dev.cmux.mobile.tag", isTeam: false) == .none)
-        #expect(DiagnosticsSharingMode.rule(bundleID: "com.cmux.app.beta", isTeam: false) == .none)
-        #expect(DiagnosticsSharingMode.rule(bundleID: nil, isTeam: false) == .none)
+    @Test func theDefaultMatchesSettings() {
+        #expect(DiagnosticsSharingMode.rule(bundleID: "com.cmux.app", isTeam: false) == .offByDefault)
+        #expect(DiagnosticsSharingMode.rule(bundleID: "com.cmux.app", isTeam: true) == .onByDefault)
+        #expect(DiagnosticsSharingMode.rule(bundleID: "dev.cmux.app.internal", isTeam: false) == .onByDefault)
+        #expect(DiagnosticsSharingMode.rule(bundleID: "dev.cmux.app.internal", isTeam: true) == .onByDefault)
+        #expect(DiagnosticsSharingMode.rule(bundleID: "dev.cmux.mobile.tag", isTeam: false) == .offByDefault)
+        #expect(DiagnosticsSharingMode.rule(bundleID: "dev.cmux.mobile.tag", isTeam: true) == .offByDefault)
+        #expect(DiagnosticsSharingMode.rule(bundleID: "com.cmux.app.beta", isTeam: false) == .offByDefault)
+        #expect(DiagnosticsSharingMode.rule(bundleID: nil, isTeam: false) == .offByDefault)
     }
 
-    @Test func anOrdinaryAppStoreAccountWithNoChoiceIsOffered() {
-        #expect(DiagnosticsSharingMode.offersOnboardingChoice(mode: .choice, isTeam: false, storedChoice: nil))
+    @Test func everyoneIsAskedWhileNoChoiceIsStored() {
+        #expect(DiagnosticsSharingMode.offersOnboardingChoice(storedChoice: nil))
     }
 
-    @Test func aSavedChoiceIsNeverAskedAgain() {
-        #expect(!DiagnosticsSharingMode.offersOnboardingChoice(mode: .choice, isTeam: false, storedChoice: true))
-        #expect(!DiagnosticsSharingMode.offersOnboardingChoice(mode: .choice, isTeam: false, storedChoice: false))
+    @Test func aStoredChoiceIsNeverAskedAgain() {
+        #expect(!DiagnosticsSharingMode.offersOnboardingChoice(storedChoice: true))
+        #expect(!DiagnosticsSharingMode.offersOnboardingChoice(storedChoice: false))
     }
 
-    @Test func staffAndInternalAreNeverAsked() {
-        // A team account on the App Store build, cmux INTERNAL, and a team account even where the build gives a choice.
-        #expect(!DiagnosticsSharingMode.offersOnboardingChoice(mode: .always, isTeam: true, storedChoice: nil))
-        #expect(!DiagnosticsSharingMode.offersOnboardingChoice(mode: .always, isTeam: false, storedChoice: nil))
-        #expect(!DiagnosticsSharingMode.offersOnboardingChoice(mode: .choice, isTeam: true, storedChoice: nil))
+    /// The stored choice wins over every build's default, both ways.
+    @Test func aStoredChoiceDecidesOnEveryBuild() {
+        for bundle in ["com.cmux.app", "dev.cmux.app.internal", "dev.cmux.mobile.tag"] {
+            for isTeam in [false, true] {
+                #expect(DiagnosticsSharingMode.shares(isTeam: isTeam, storedChoice: true, bundleID: bundle))
+                #expect(!DiagnosticsSharingMode.shares(isTeam: isTeam, storedChoice: false, bundleID: bundle))
+            }
+        }
+        #expect(DiagnosticsSharingMode.shares(isTeam: true, storedChoice: nil, bundleID: "com.cmux.app"))
+        #expect(DiagnosticsSharingMode.shares(isTeam: false, storedChoice: nil, bundleID: "dev.cmux.app.internal"))
+        #expect(!DiagnosticsSharingMode.shares(isTeam: false, storedChoice: nil, bundleID: "com.cmux.app"))
+        #expect(!DiagnosticsSharingMode.shares(isTeam: true, storedChoice: nil, bundleID: "dev.cmux.mobile.tag"))
     }
 
-    @Test func buildsThatSendNothingAreNeverAsked() {
-        #expect(!DiagnosticsSharingMode.offersOnboardingChoice(mode: .none, isTeam: false, storedChoice: nil))
-    }
-
-    /// The App Store build with a non-team account, against the stored preference itself: offered until the person
-    /// answers either way, and the answer is what the uplink and Sentry read (default off until then).
+    /// Against the stored preference itself: offered until the person answers either way, and the answer is what the
+    /// uplink and Sentry read (default off on the App Store until then).
     @Test func theStoredPreferenceDecides() {
         let defaults = defaults()
-        let offered = {
-            DiagnosticsSharingMode.offersOnboardingChoice(
-                mode: DiagnosticsSharingMode.rule(bundleID: "com.cmux.app", isTeam: false),
-                isTeam: false, storedChoice: TelemetryPreference.userChoice(defaults))
-        }
+        let offered = { DiagnosticsSharingMode.offersOnboardingChoice(storedChoice: TelemetryPreference.userChoice(defaults)) }
         #expect(offered())
         #expect(TelemetryPreference.appStoreShares(defaults) == false)
         TelemetryPreference.setUserChoice(false, defaults: defaults)
@@ -67,9 +67,17 @@ import Testing
         #endif
     }
 
-    @Test func currentIgnoresTheTestSwitchOutsideASimulatorDebugBuildOrWithoutIt() {
-        #expect(DiagnosticsSharingMode.current(isTeam: false, bundleID: "com.cmux.app", environment: [:]) == .choice)
-        #expect(DiagnosticsSharingMode.current(isTeam: true, bundleID: "com.cmux.app", environment: [:]) == .always)
-        #expect(DiagnosticsSharingMode.current(isTeam: false, bundleID: "dev.cmux.mobile", environment: [:]) == .none)
+    /// A simulator asks only with the UI test switch, so the other UI suites' setup walks stay as they are; a phone
+    /// asks without it.
+    @Test func simulatorsAskOnlyWithTheTestSwitch() {
+        let defaults = defaults()
+        #if targetEnvironment(simulator)
+        #expect(!DiagnosticsSharingMode.offersOnboardingChoice(defaults: defaults, environment: [:]))
+        #else
+        #expect(DiagnosticsSharingMode.offersOnboardingChoice(defaults: defaults, environment: [:]))
+        #endif
+        #expect(DiagnosticsSharingMode.offersOnboardingChoice(defaults: defaults, environment: ["CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE": "1"]))
+        TelemetryPreference.setUserChoice(false, defaults: defaults)
+        #expect(!DiagnosticsSharingMode.offersOnboardingChoice(defaults: defaults, environment: ["CMUX_MOBILE_TEST_DIAGNOSTICS_CHOICE": "1"]))
     }
 }

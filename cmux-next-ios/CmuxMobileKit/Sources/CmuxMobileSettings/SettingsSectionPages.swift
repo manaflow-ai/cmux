@@ -111,12 +111,10 @@ struct PrivacyPage: View {
             } header: {
                 Text("This iPhone")
             }
-            if HelpPage.currentSharing == .choice {
-                Section {
-                    DiagnosticsSharingRow()
-                } footer: {
-                    DiagnosticsSharingPolicyLink()
-                }
+            Section {
+                DiagnosticsSharingRow()
+            } footer: {
+                DiagnosticsSharingPolicyLink()
             }
         }
         .settingsPage("Privacy & Security")
