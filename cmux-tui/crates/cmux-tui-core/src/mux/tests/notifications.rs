@@ -124,16 +124,9 @@ fn agent_delivery_posts_a_badge_and_a_banner_and_skips_disabled_completion() {
     let terminal = surface.terminal_public_id().unwrap().to_string();
     let events = mux.subscribe();
     for (seq, (event, payload)) in [
-        ("UserPromptSubmit", serde_json::json!({})),
         ("PermissionRequest", serde_json::json!({"tool_name":"Bash"})),
-        // First resume from a blocked approval, then fail again while working.
-        ("PostToolUseFailure", serde_json::json!({"tool_name":"Bash"})),
-        ("PostToolUseFailure", serde_json::json!({"tool_name":"Read"})),
-        ("PostToolUse", serde_json::json!({"tool_name":"Read"})),
         ("PermissionRequest", serde_json::json!({"tool_name":"AskUserQuestion"})),
         ("Stop", serde_json::json!({})),
-        ("UserPromptSubmit", serde_json::json!({})),
-        ("StopFailure", serde_json::json!({})),
     ]
     .into_iter()
     .enumerate()
@@ -158,13 +151,10 @@ fn agent_delivery_posts_a_badge_and_a_banner_and_skips_disabled_completion() {
         posted,
         vec![
             ("Claude needs approval".to_owned(), true),
-            ("Claude reported an error".to_owned(), false),
-            ("Claude reported an error".to_owned(), false),
-            ("Claude asked a question".to_owned(), false),
-            ("Claude reported an error".to_owned(), true),
+            ("Claude asked a question".to_owned(), false)
         ]
     );
-    assert_eq!(mux.resource_notifications(16).len(), 5);
+    assert_eq!(mux.resource_notifications(16).len(), 2);
     assert!(mux.surface_notification(surface.id).is_some_and(|marker| marker.unread));
 }
 

@@ -298,11 +298,7 @@ impl Mux {
         let held = matches!(gate, agent_hook_children::FinishGate::Hold);
         let delivery = self.agent_notification_delivery(AgentEvent::from_hook(&ingress.kind));
         let notice = notification.filter(|_| !held && delivery != Delivery::Off);
-        // A tool failure can be followed by a retry in the same turn. Keep it
-        // in the feed without a banner. StopFailure shares the kind and still alerts.
-        let tool_failure = ingress.kind == "agent.error.reported"
-            && crate::agent_hooks::is_tool_completion(native_event);
-        let desktop = delivery == Delivery::Banner && !tool_failure;
+        let desktop = delivery == Delivery::Banner;
         // A notification that leaves the roster state as it is reports
         // nothing and leaves the fence where the last report stored it.
         let Some(state) = state else {
