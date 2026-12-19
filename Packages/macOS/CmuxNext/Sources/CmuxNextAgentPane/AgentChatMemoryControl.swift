@@ -10,8 +10,10 @@ import Foundation
 public struct AgentChatMemoryControl: Sendable {
     public nonisolated static let method = "agent.chat.memory"
 
-    /// One open chat page: its machine and tab, the page, and whether it is a New Tab page (a chat with nothing in it).
-    public typealias Chat = (machine: String, tab: String, view: AgentPaneView, newTab: Bool)
+    /// One open chat page: its machine and tab, the page, whether it is a New Tab page (a chat with nothing in it), and
+    /// why the hidden-page planner keeps or will let go of its page (`shown`, `agent_busy`, `not_releasable`, `warm`, ...; nil
+    /// when the App has no planner), so the doctor can count which reason holds the renderers (RFD 0242).
+    public typealias Chat = (machine: String, tab: String, view: AgentPaneView, newTab: Bool, state: String?)
 
     /// The app's chat pages.
     let chats: @MainActor @Sendable () -> [Chat]
@@ -43,6 +45,7 @@ public struct AgentChatMemoryControl: Sendable {
                 "pid": pid > 0 ? .number(Double(pid)) : .null,
                 "new_tab": .bool(chat.newTab),
                 "frozen": .bool(chat.view.pageIsFrozen),
+                "state": chat.state.map(JSONValue.string) ?? .null,
             ])
         }
         return .object([

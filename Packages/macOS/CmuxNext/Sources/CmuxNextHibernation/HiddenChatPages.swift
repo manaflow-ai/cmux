@@ -125,6 +125,8 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     /// Hidden pages whose workspace hibernates (``releaseForWorkspace(_:)``): they go without
     /// `browser.hibernation`, still only when nothing else keeps them; cleared when shown or closed.
     private var workspaceDue: Set<String> = []
+    /// The warm set at the last plan (``pageState(_:)`` reads it; nothing decides on it).
+    private var lastWarm: Set<String> = []
     /// The one deadline for the next page to be let go; cancelled when none is due.
     private let deadline: any WorkspaceHibernationDeadline
     package private(set) var releasedCount = 0
@@ -311,6 +313,7 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         // The warm set (``warmHidden(_:)``): a chat its release kept, one due at once and an excess New Tab take no place.
         let warm = Set(due.map(\.key).filter { key in retryAt[key] == nil && !workspaceDue.contains(key) && !host.pageArchived(key)
             && !(excessNewTabs.contains(key) && host.pageIsUntouchedNewTab(key)) }.suffix(Self.warmHidden(pressure)))
+        lastWarm = warm
         for (key, at) in due {
             // Its release kept it a moment ago: it is asked again once its recheck comes.
             if let retry = retryAt[key] {
@@ -359,6 +362,23 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         // Working (its turn, a permission or question, a subagent or background command): it keeps its page.
         if host.pageTurnBusy(key) { return .agentBusy }
         return nil
+    }
+
+    /// Why each live chat page is kept or let go, by its page, for `agent.chat.memory` and `cmux app perf doctor`
+    /// (RFD 0242: one report path). Reads only: `shown`, `releasing`, an exemption (`agent_busy`, `pinned`,
+    /// `paired_face`, `agent_turns_unknown`, ...; `not_releasable` when the host's `pageMayRelease` says no: another
+    /// machine's chat, a New Tab page, a crash notice, shell runs, a starting chat), `kept` (a failed release
+    /// waiting its retry), `warm` (the recent hidden set) or `waiting` (due to go).
+    package func pageStates() -> [ObjectIdentifier: String] {
+        (host?.hibernationPages() ?? [:]).reduce(into: [:]) { $0[ObjectIdentifier($1.value)] = pageState($1.key) }
+    }
+
+    package func pageState(_ key: String) -> String {
+        guard hiddenAt[key] != nil else { return "shown" }
+        if releasing.contains(key) { return "releasing" }
+        if let keep = keepsPage(key, onScreen: false) { return keep == .unsupported ? "not_releasable" : keep.rawValue }
+        if retryAt[key] != nil { return "kept" }
+        return lastWarm.contains(key) ? "warm" : "waiting"
     }
 
     /// A release of tab `key`'s page starts (``HiddenChatPagesHost/releasePage(_:)``): nil when one already

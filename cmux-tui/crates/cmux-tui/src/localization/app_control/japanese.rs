@@ -94,7 +94,7 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
         unhealthy: "異常: 失敗した確認があります",
     },
     perf_doctor: PerfDoctorMessages {
-        usage: "使い方: cmux app perf doctor [--seconds <1-120> | --record <1-120>s] [--top <1-50>] [--log | --log-file <パス>] [--probe [--probe-samples <1-500>]] [--gpu] [--json]\n動作中のアプリのフレーム、CPU、メモリが --seconds (既定 10) の間にどこへ使われたかを表示します: フレーム時間と\nフレームごとのメインスレッドの処理、その間に入力されたキーのフレームまでの遅延、メインスレッドの停止、レイアウト処理\n(レイアウトパス、ペインのスナップショット、ターミナルのグリッド報告、それぞれフレームあたり) と最も多く呼び出した箇所\n(--top、既定 10)、行き来したペイン数、アプリ・デーモン・各チャットページのプロセスの CPU とメモリ。\n計測の間だけアプリの perf プローブをオンにし、後でオフにします (元からオンなら残します)。--record 60s は\n60 秒間計測し、メインスレッドの使い道を加えます: サインポストの各パス (サイドバーの行、所有者ごとのメインスレッドの\nタスク) とその区間に占める割合、100 ms 以上の各停止とアプリ内で名前を解決したスタック (dSYM 不要)。--log はレポートを\n~/Library/Logs/cmux-next/perf-doctor.jsonl に JSON 1 行で追記します。--log-file は別のファイルに追記します。\n--probe は計測中にタブ、ワークスペース、サイドバー、パレット、入力を操作してそれぞれの時間 (p50、p95、16.7 ms\nに対して) を計ります。--gpu はホストの GPU 使用率を毎秒計測して加えます (macOS)。cmux app perf compare|ab|sim:\ncmux app perf --help を参照してください。",
+        usage: "使い方: cmux app perf doctor [--seconds <1-120> | --record <1-120>s] [--top <1-50>] [--log | --log-file <パス>] [--probe [--probe-samples <1-500>]] [--gpu] [--json]\n動作中のアプリのフレーム、CPU、メモリが --seconds (既定 10) の間にどこへ使われたかを表示します: フレーム時間と\nフレームごとのメインスレッドの処理、その間に入力されたキーのフレームまでの遅延、メインスレッドの停止、レイアウト処理\n(レイアウトパス、ペインのスナップショット、ターミナルのグリッド報告、それぞれフレームあたり) と最も多く呼び出した箇所\n(--top、既定 10)、行き来したペイン数、アプリ・デーモン・各チャットページのプロセスの CPU とメモリ、開いているチャットページをページを保持する理由ごとに数えた値 (shown、agent_busy、not_releasable、warm など)。\n計測の間だけアプリの perf プローブをオンにし、後でオフにします (元からオンなら残します)。--record 60s は\n60 秒間計測し、メインスレッドの使い道を加えます: サインポストの各パス (サイドバーの行、所有者ごとのメインスレッドの\nタスク) とその区間に占める割合、100 ms 以上の各停止とアプリ内で名前を解決したスタック (dSYM 不要)。--log はレポートを\n~/Library/Logs/cmux-next/perf-doctor.jsonl に JSON 1 行で追記します。--log-file は別のファイルに追記します。\n--probe は計測中にタブ、ワークスペース、サイドバー、パレット、入力を操作してそれぞれの時間 (p50、p95、16.7 ms\nに対して) を計ります。--gpu はホストの GPU 使用率を毎秒計測して加えます (macOS)。cmux app perf compare|ab|sim:\ncmux app perf --help を参照してください。",
         title: "perf doctor",
         frames: "フレーム",
         input: "入力",
@@ -109,6 +109,8 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
         log_failed: "{path} に記録できませんでした: {error}",
         passes: "パス",
         recorded_stalls: "100 ms 以上の停止",
+        chat_pages: "チャットページ",
+        page_processes: "ページのプロセス",
     },
     launch_times: LaunchTimesMessages {
         usage: "使い方: cmux app launch-times [--limit <n>] [--file <パス>] [--phases]\nアプリの直近の起動 (最大 50 件) を古い順に表示します: ビルド、コミット、main までの ms (プロセス開始から main)、\nmain から最初のウィンドウフレームまでの ms、最初のウィンドウフレームの ms、Home の最初のページの ms、\nHome の表示の ms、Home がページと期限のどちらで表示されたか、\nウィンドウがキー入力を受け付けるまで (Home のメッセージ欄) の ms、最初のシェル出力までの ms、保存されたスナップショットがなかったか、\nアップデーターがそのビルドを事前起動したか、そのビルドの初回起動か。\n--phases を付けると、各起動の下にその起動フェーズ (プロセス開始からの ms、発生順、直前からの差分付き) を 1 行で表示します。\n~/Library/Application Support/<バンドル ID>/launch-times.jsonl から読み取ります。アプリが動作している必要はありません。",
