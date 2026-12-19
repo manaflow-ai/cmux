@@ -52,7 +52,7 @@ The active group header gets a faint `primary` 8% fill in the sidebar only.
   the system reports regular width. The one width rule: the picker moves to the leading edge when
   the bar is narrower than 375 pt. With the sidebar hidden, the detail bar sits in the system's top
   bar region (UIKit `.bar(onEdge: .top, extent:)`, iOS 27.1): centred on the status items' line and
-  ending where they begin. Builds with an SDK older than iOS 27.2's keep the corner fallback. The
+  ending where they begin. Builds with an SDK older than iOS 27.1's keep the corner fallback. The
   empty detail keeps the sidebar toggle while the sidebar is hidden. Folding carries the open
   workspace into the stack, or stays on the list when none was picked yet; unfolding reopens the
   split the way a launch does, with the remembered sidebar state and both columns side by side.

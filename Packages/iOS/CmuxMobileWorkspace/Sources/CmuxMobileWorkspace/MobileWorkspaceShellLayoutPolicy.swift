@@ -130,8 +130,8 @@ public struct MobileWorkspaceShellLayoutPolicy {
         isCompact: Bool,
         carriedWorkspaceID: ID?
     ) -> [ID]? {
-        guard isCompact, let carriedWorkspaceID else { return nil }
-        return [carriedWorkspaceID]
+        guard isCompact, !wasCompact else { return nil }
+        return carriedWorkspaceID.map { [$0] } ?? []
     }
 
     /// Whether the store's selection ends the launch's wait for a pick
@@ -149,7 +149,8 @@ public struct MobileWorkspaceShellLayoutPolicy {
         selectedWorkspaceID: ID?,
         workspaceIDsBeforeCreate: Set<ID>?
     ) -> Bool {
-        workspaceIDsBeforeCreate != nil
+        guard let workspaceIDsBeforeCreate, let selectedWorkspaceID else { return false }
+        return !workspaceIDsBeforeCreate.contains(selectedWorkspaceID)
     }
 
     /// The scene-storage key holding the workspace open when the scene was

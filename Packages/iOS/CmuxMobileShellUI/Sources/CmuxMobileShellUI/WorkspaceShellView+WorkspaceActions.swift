@@ -457,8 +457,8 @@ extension WorkspaceShellView {
     }
 
     func createWorkspaceInCompactStack(inGroup groupID: MobileWorkspaceGroupPreview.ID?) {
-        noteWorkspacePicked()
         guard canCreateWorkspaceForMacSelection else { return }
+        noteWorkspaceCreationStarted()
         if let hostID = sshCreateHostID {
             createSSHWorkspace(hostID: hostID)
             return
@@ -475,6 +475,7 @@ extension WorkspaceShellView {
         }
         Task { @MainActor in
             let result = await store.createWorkspaceRequest(inGroup: groupID)
+            if case .failure = result { noteWorkspaceCreationFailed() }
             handleWorkspaceActionResult(
                 result,
                 action: groupID == nil ? .createWorkspace : .createWorkspaceInGroup
@@ -491,8 +492,8 @@ extension WorkspaceShellView {
     }
 
     func createWorkspaceIfConnected(inGroup groupID: MobileWorkspaceGroupPreview.ID?) {
-        noteWorkspacePicked()
         guard canCreateWorkspaceForMacSelection else { return }
+        noteWorkspaceCreationStarted()
         if let hostID = sshCreateHostID {
             createSSHWorkspace(hostID: hostID)
             return
@@ -503,6 +504,7 @@ extension WorkspaceShellView {
         }
         Task { @MainActor in
             let result = await store.createWorkspaceRequest(inGroup: groupID)
+            if case .failure = result { noteWorkspaceCreationFailed() }
             handleWorkspaceActionResult(
                 result,
                 action: groupID == nil ? .createWorkspace : .createWorkspaceInGroup
@@ -513,7 +515,7 @@ extension WorkspaceShellView {
     /// New Workspace from a Cloud machine's workspace: made on that machine,
     /// then opened through the same navigation a Mac-side create takes.
     func createWorkspaceOnExternalHost(beside workspaceID: MobileWorkspacePreview.ID) {
-        noteWorkspacePicked()
+        noteWorkspaceCreationStarted()
         runExternalHostWorkspaceCreate { store in
             await store.createExternalHostWorkspace(beside: workspaceID)
         }
@@ -522,7 +524,7 @@ extension WorkspaceShellView {
     /// New Workspace targeting a Cloud machine from the list's menu, or from
     /// a computers scope naming one.
     func createWorkspaceOnExternalHost(onHost hostID: String) {
-        noteWorkspacePicked()
+        noteWorkspaceCreationStarted()
         runExternalHostWorkspaceCreate { store in
             await store.createExternalHostWorkspace(onHost: hostID)
         }
@@ -538,6 +540,7 @@ extension WorkspaceShellView {
         }
         Task { @MainActor in
             let result = await create(store)
+            if case .failure = result { noteWorkspaceCreationFailed() }
             handleWorkspaceActionResult(result, action: .createWorkspace)
             if settlesCompactNavigation {
                 settlePendingCompactCreateNavigation(
@@ -565,12 +568,15 @@ extension WorkspaceShellView {
     /// kind of the workspace on screen when it is on this computer, else
     /// the first kind the computer can create (cmux-tui, tmux, shell).
     func createSSHWorkspace(hostID: UUID, kind: MobileSSHWorkspaceKind? = nil) {
-        noteWorkspacePicked()
+        noteWorkspaceCreationStarted()
         let store = store
         let compact = usesCompactStack
         let resolved = kind ?? defaultSSHWorkspaceKind(hostID: hostID)
         Task { @MainActor in
-            guard let id = await store.createSSHWorkspace(hostID: hostID, kind: resolved) else { return }
+            guard let id = await store.createSSHWorkspace(hostID: hostID, kind: resolved) else {
+                noteWorkspaceCreationFailed()
+                return
+            }
             store.selectedWorkspaceID = id
             if compact {
                 compactNavigationPath = [id]

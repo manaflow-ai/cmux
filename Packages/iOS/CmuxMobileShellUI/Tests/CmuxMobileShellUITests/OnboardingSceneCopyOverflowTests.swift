@@ -50,6 +50,32 @@ import UIKit
         )
     }
 
+    /// Short copy still claims its reserved lines, so switching between
+    /// pages with shorter and longer copy keeps the visual still.
+    @Test func shortBodyKeepsItsReservedLines() async throws {
+        let message = "Your Mac connects automatically."
+        let width: CGFloat = 390
+        let host = UIHostingController(rootView: OnboardingSceneCopy(
+            title: "Your Mac connects automatically",
+            message: message,
+            alignment: .leading,
+            bodyLineReservation: 3
+        )
+        .frame(width: width))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 800))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        for _ in 0..<20 {
+            await Task.yield()
+        }
+        window.layoutIfNeeded()
+
+        let label = try #require(Self.label(showing: message, in: window))
+        #expect(label.bounds.height >= ceil(label.font.lineHeight * 3))
+    }
+
     private static func label(showing text: String, in view: UIView) -> UILabel? {
         if let label = view as? UILabel, label.text == text {
             return label

@@ -21,7 +21,7 @@ struct WorkspaceOwnedBarRegionReading: Equatable {
 /// query, so a zero-size-content UIKit view reads it from behind the detail.
 ///
 /// Reports `nil` on earlier systems, and when the app is built with an SDK
-/// older than iOS 27.2's (UIKit 9127.1.13), whose headers may lack the API.
+/// older than iOS 27.1's (UIKit 9127.0.85), the first to declare the API.
 struct WorkspaceOwnedBarRegionReader: UIViewRepresentable {
     /// The height of the controls the region must hold.
     let extent: CGFloat
@@ -72,7 +72,7 @@ struct WorkspaceOwnedBarRegionReader: UIViewRepresentable {
         }
 
         private func currentReading() -> WorkspaceOwnedBarRegionReading? {
-            #if canImport(UIKit, _version: 9127.1.13)
+            #if canImport(UIKit, _version: 9127.0.85)
             if #available(iOS 27.1, *), extent > 0 {
                 let insets = edgeInsets(for: .bar(onEdge: UIRectEdge.top, extent: extent))
                 let region = bounds.inset(by: insets)

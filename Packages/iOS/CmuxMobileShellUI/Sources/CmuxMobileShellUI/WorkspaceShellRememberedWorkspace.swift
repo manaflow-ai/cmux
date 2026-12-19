@@ -3,7 +3,8 @@ import CmuxMobileShellModel
 
 extension WorkspaceShellView {
     /// The workspace scene storage remembers, so a relaunch after iOS ended
-    /// the suspended app reopens it.
+    /// the suspended app reopens it: the one on screen in the current tab.
+    /// Tabs that show no workspace keep the workspace list's.
     static func rememberedOpenWorkspaceID(
         selectedPrimaryTab: MobilePrimaryTab,
         searchScope: MobilePrimarySearchScope,
@@ -15,7 +16,18 @@ extension WorkspaceShellView {
         notificationSearchNavigationPath: [MobileWorkspacePreview.ID],
         feedNavigationPath: [MobileWorkspacePreview.ID]
     ) -> MobileWorkspacePreview.ID? {
-        usesCompactStack ? compactNavigationPath.last : splitDetailWorkspaceID
+        guard usesCompactStack else { return splitDetailWorkspaceID }
+        return visibleSimulatorStreamWorkspaceID(
+            selectedPrimaryTab: selectedPrimaryTab,
+            searchScope: searchScope,
+            usesCompactStack: true,
+            selectedWorkspaceID: splitDetailWorkspaceID,
+            compactNavigationPath: compactNavigationPath,
+            notificationNavigationPath: notificationNavigationPath,
+            workspaceSearchNavigationPath: workspaceSearchNavigationPath,
+            notificationSearchNavigationPath: notificationSearchNavigationPath,
+            feedNavigationPath: feedNavigationPath
+        ) ?? compactNavigationPath.last
     }
 }
 #endif

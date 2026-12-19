@@ -370,8 +370,13 @@ struct WorkspaceShellView: View {
     /// Set while a launch shows the hidden-by-choice sidebar only because no
     /// workspace is picked yet, so that showing is not remembered.
     @State private var splitSidebarShownUntilWorkspacePicked = false
-    /// Once per process, so a later fold or unfold keeps the user's pick.
-    @MainActor private static var launchSelectionHandled = false
+    /// Once per shell, so a later fold or unfold keeps the user's pick. A
+    /// new shell (after signing back in) starts with fresh state and runs
+    /// its own launch.
+    @State private var launchSelectionHandled = false
+    /// The workspaces when a create started during the launch's wait, until
+    /// the store selects the created one or the create fails.
+    @State private var workspaceIDsBeforeLaunchCreate: Set<MobileWorkspacePreview.ID>?
     /// Set from launch until the user picks, creates or deep-links into a
     /// workspace; the phone split detail stays empty meanwhile.
     @State var splitDetailAwaitsWorkspacePick = false
@@ -540,6 +545,13 @@ struct WorkspaceShellView: View {
             }
             .onChange(of: openWorkspaceID) { _, id in
                 rememberOpenWorkspace(id)
+            }
+            .onChange(of: store.selectedWorkspaceID) { _, selectedWorkspaceID in
+                guard MobileWorkspaceShellLayoutPolicy.selectionEndsLaunchWaitForCreate(
+                    selectedWorkspaceID: selectedWorkspaceID,
+                    workspaceIDsBeforeCreate: workspaceIDsBeforeLaunchCreate
+                ) else { return }
+                noteWorkspacePicked()
             }
             .onAppear {
                 store.recordAppEvent(
@@ -797,7 +809,7 @@ struct WorkspaceShellView: View {
         }
         // `initial` gives the coordinator the launch layout before any
         // scaffold callback can arrive.
-        .onChange(of: usesCompactStack, initial: true) { _, isCompact in
+        .onChange(of: usesCompactStack, initial: true) { wasCompact, isCompact in
             let carriedWorkspaceID = isCompact
                 ? MobileWorkspaceShellLayoutPolicy.workspaceCarriedIntoCompactStack(
                     hasPresentedSplitDetail: hasPresentedSplitDetail,
@@ -818,8 +830,13 @@ struct WorkspaceShellView: View {
                 )
             }
             #endif
-            guard let carriedWorkspaceID else { return }
-            compactNavigationPath = [carriedWorkspaceID]
+            if let path = MobileWorkspaceShellLayoutPolicy.compactStackPathAfterLayoutChange(
+                wasCompact: wasCompact,
+                isCompact: isCompact,
+                carriedWorkspaceID: carriedWorkspaceID
+            ) {
+                compactNavigationPath = path
+            }
         }
         #if os(iOS)
         .taskComposerPresentation(
@@ -1471,10 +1488,10 @@ struct WorkspaceShellView: View {
     }
 
     /// Starts a phone launch on the workspace list. Runs from whichever
-    /// launch `onAppear` fires first, once per process.
+    /// launch `onAppear` fires first, once per shell.
     private func beginLaunchWorkspacePickIfNeeded() {
-        guard !Self.launchSelectionHandled else { return }
-        Self.launchSelectionHandled = true
+        guard !launchSelectionHandled else { return }
+        launchSelectionHandled = true
         #if os(iOS)
         let hasPendingDeeplink = store.deeplinkWorkspaceNavigationRequest != nil
         splitDetailAwaitsWorkspacePick = MobileWorkspaceShellLayoutPolicy.launchAwaitsWorkspacePick(
@@ -1491,7 +1508,17 @@ struct WorkspaceShellView: View {
 
     /// The workspace the shell shows, which scene storage remembers.
     private var openWorkspaceID: MobileWorkspacePreview.ID? {
-        usesCompactStack ? compactNavigationPath.last : splitDetailWorkspaceID
+        Self.rememberedOpenWorkspaceID(
+            selectedPrimaryTab: selectedPrimaryTab,
+            searchScope: primarySearchCoordinator.scope,
+            usesCompactStack: usesCompactStack,
+            splitDetailWorkspaceID: splitDetailWorkspaceID,
+            compactNavigationPath: compactNavigationPath,
+            notificationNavigationPath: notificationNavigationPath,
+            workspaceSearchNavigationPath: workspaceSearchNavigationPath,
+            notificationSearchNavigationPath: notificationSearchNavigationPath,
+            feedNavigationPath: feedNavigationPath
+        )
     }
 
     private var pendingRestoredWorkspaceIsListed: Bool {
@@ -1523,6 +1550,7 @@ struct WorkspaceShellView: View {
     /// create or deep link), and brings back a sidebar the user had hidden.
     func noteWorkspacePicked() {
         pendingRestoredWorkspaceID = nil
+        workspaceIDsBeforeLaunchCreate = nil
         guard splitDetailAwaitsWorkspacePick else { return }
         splitDetailAwaitsWorkspacePick = false
         guard splitSidebarShownUntilWorkspacePicked else { return }
@@ -1530,6 +1558,20 @@ struct WorkspaceShellView: View {
         splitColumnVisibility = MobileWorkspaceShellLayoutPolicy.restoredSplitColumnVisibility(
             sidebarWasHidden: splitSidebarHidden
         )
+    }
+
+    /// A create during the launch's wait counts as the pick only once the
+    /// store selects the created workspace, so the detail never shows the
+    /// store's earlier selection meanwhile.
+    func noteWorkspaceCreationStarted() {
+        pendingRestoredWorkspaceID = nil
+        guard splitDetailAwaitsWorkspacePick else { return }
+        workspaceIDsBeforeLaunchCreate = Set(store.workspaces.map(\.id))
+    }
+
+    /// A failed create leaves the launch's wait, and the list, as they were.
+    func noteWorkspaceCreationFailed() {
+        workspaceIDsBeforeLaunchCreate = nil
     }
 
     private func toggleSplitSidebar() {
