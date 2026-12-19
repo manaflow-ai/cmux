@@ -91,6 +91,9 @@ final class ChatLongTurnOlderPageUITests: XCTestCase {
         var offlineShot = false
         var landed: TimeInterval?
         var reachedPrompt: TimeInterval?
+        // The link's own line on screen, first and last seen: `back_seconds` is the page's time after it went.
+        var downSeen: TimeInterval?
+        var downLast: TimeInterval?
         let deadline = asked.addingTimeInterval(Self.window + (downFor ?? 0))
         while Date() < deadline {
             let now = Date().timeIntervalSince(asked)
@@ -108,18 +111,24 @@ final class ChatLongTurnOlderPageUITests: XCTestCase {
                 loadingShot = true
                 attach(app, "\(name)-2-loading")
             }
-            if downFor != nil, !offlineShot,
+            if downFor != nil, landed == nil,
                app.descendants(matching: .any)["agentChat.olderNeedsMac"].exists
                || app.descendants(matching: .any)["agentChat.connectionLine"].exists {
-                offlineShot = true
-                attach(app, "\(name)-2b-link-down")
+                if downSeen == nil { downSeen = now }
+                downLast = now
+                if !offlineShot {
+                    offlineShot = true
+                    attach(app, "\(name)-2b-link-down")
+                }
             }
             Thread.sleep(forTimeInterval: 0.25)
         }
         if landed == nil { attach(app, "\(name)-3-never-landed") }
         let seconds = landed.map { String(format: "%.2f", $0) } ?? "-1"
         let promptSeconds = reachedPrompt.map { String(format: "%.2f", $0) } ?? "-1"
-        timing(name, "seconds=\(seconds) prompt_seconds=\(promptSeconds) landed=\(landed == nil ? 0 : 1)")
+        let down = downSeen.map { String(format: " down_seen=%.2f down_last=%.2f", $0, downLast ?? $0) } ?? ""
+        let back = landed.flatMap { at in downLast.map { String(format: " back_seconds=%.2f", at - $0) } } ?? ""
+        timing(name, "seconds=\(seconds) prompt_seconds=\(promptSeconds) landed=\(landed == nil ? 0 : 1)\(down)\(back)")
         let allowed = Self.budget + (downFor ?? 0)
         XCTAssertNotNil(landed, "the older page above the long turn never landed in \(Int(Self.window)) s\n\(app.debugDescription)")
         if let landed {
