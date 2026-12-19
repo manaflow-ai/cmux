@@ -3,6 +3,7 @@
 // Hand-written declarations of the few Xcode CoreDevice symbols the iPhone cable shim calls (see
 // CoreDeviceProtocols.swiftinterface). Types are declared resilient (not frozen), as the real ones are.
 import CoreDeviceProtocols
+import CoreDeviceUtilities
 import CoreGraphics
 import Foundation
 import Swift
@@ -42,6 +43,14 @@ public struct KeyboardHIDCapability : CoreDevice.DeviceCapability {
 }
 public struct PointerHIDCapability : CoreDevice.DeviceCapability {
   public typealias ProtocolType = any CoreDevice.HIDPointer
+}
+
+public struct CaptureScreenshotCapability : CoreDevice.DeviceCapability {
+  public typealias ProtocolType = any CoreDevice.CaptureScreenshotProtocol
+}
+
+extension CoreDevice.CapabilityStaticMember where A : CoreDevice.DeviceCapability {
+  public static var captureScreenshot: CoreDevice.CapabilityStaticMember<CoreDevice.CaptureScreenshotCapability> { get }
 }
 
 extension CoreDevice.CapabilityStaticMember where A == CoreDevice.HIDDeviceCapability {
@@ -100,4 +109,7 @@ public protocol HIDPointer {
   func send(button: Swift.Int, phase: CoreDevice.HIDPointerButtonPhase, clicks: Swift.Int, at: CoreGraphics.CGPoint) async throws
   func send(movedTo: CoreGraphics.CGPoint) async throws
   func sendBarrier()
+}
+public protocol CaptureScreenshotProtocol {
+  func takeScreenshot(displayUniqueID: Swift.String?, format: CoreDeviceUtilities.ScreenshotImageFormat) async throws -> CoreDeviceUtilities.CaptureScreenshotOutput
 }

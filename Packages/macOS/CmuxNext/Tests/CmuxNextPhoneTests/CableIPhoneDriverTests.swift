@@ -46,8 +46,8 @@ struct FixedCableScreen: IPhoneCableScreen {
         CableIPhoneDriver(helper: helper, runner: runner, screen: FixedCableScreen(), lockdown: { _ in nil })
     }
 
-    static let loaded: [String: Any] = ["ok": true, "protocol": 1, "loaded": true, "core_device": "699.4", "shim_abi": 2,
-                                        "expected_shim_abi": 2]
+    static let loaded: [String: Any] = ["ok": true, "protocol": 1, "loaded": true, "core_device": "699.4", "shim_abi": 3,
+                                        "expected_shim_abi": 3]
 
     static func isUnavailable(_ readiness: IPhoneDriverReadiness) -> Bool {
         if case .unavailable = readiness { return true }
@@ -57,12 +57,12 @@ struct FixedCableScreen: IPhoneCableScreen {
     /// The helper loaded a shim of another ABI (or refused it): unavailable, and nothing is sent to the phone. Whether
     /// the rules answer (incompatible) or not (an app FFI from before them), the driver is never ready.
     @Test func anABIMismatchFailsSoft() async {
-        let refused = FakeCableHelper(["hello": ["ok": true, "protocol": 1, "loaded": false, "stage": "abi", "shim_abi": 1,
-                                                 "expected_shim_abi": 2, "error": "shim ABI 1, helper wants 2"]])
+        let refused = FakeCableHelper(["hello": ["ok": true, "protocol": 1, "loaded": false, "stage": "abi", "shim_abi": 2,
+                                                 "expected_shim_abi": 3, "error": "shim ABI 2, helper wants 3"]])
         #expect(Self.isUnavailable(await Self.driver(refused).readiness(Self.udid)))
         #expect(refused.ops == ["hello"], "a helper that did not load is asked nothing else")
         var loadedWrong = Self.loaded
-        loadedWrong["shim_abi"] = 1
+        loadedWrong["shim_abi"] = 2
         let wrong = FakeCableHelper(["hello": loadedWrong, "devices": ["ok": true, "devices": [["udid": Self.udid]]],
                                      "open": ["ok": true]])
         #expect(Self.isUnavailable(await Self.driver(wrong).readiness(Self.udid)))
@@ -145,6 +145,39 @@ struct FixedCableScreen: IPhoneCableScreen {
         let helper = FakeCableHelper(["run": ["ok": false, "step": 0, "error": "tunnel closed"]])
         let step = CableIPhoneDriver.Plan.Step(key: .init(usage: 4, down: true), afterMS: 0)
         await #expect(throws: PhoneError.self) { try await Self.driver(helper).run([step], on: Self.udid) }
+    }
+
+    /// Stills come through the helper's open session; anything it can't (an older helper, a dropped session, no file
+    /// written) takes the still from devicectl, so a screenshot never fails because of the helper.
+    @Test func screenshotsUseTheSessionThenDevicectl() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("cable-screen-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let displays = BluetoothIPhoneDriverOpenTests.displays
+
+        // The helper wrote the still: devicectl takes none.
+        let written = dir.appendingPathComponent("session.png")
+        FileManager.default.createFile(atPath: written.path, contents: Data("png".utf8))
+        let runner = FakePhoneRunner()
+        runner.answer(["devicectl", "device", "info", "displays"], PhoneCommandResult(status: 0, stdout: Data(displays.utf8)))
+        let helper = FakeCableHelper(["screenshot": ["ok": true, "ms": 180]])
+        let screen = CableSessionScreen(helper: helper, fallback: DevicectlStillScreen(runner: runner))
+        try await screen.screenshot(Self.udid, to: written)
+        #expect(helper.requests.first?["path"] as? String == written.path)
+        #expect(!runner.runs.contains { $0.contains("screenshot") })
+
+        // An older helper (unknown op), a capture that failed, or an answer with no file: devicectl's still.
+        for answer: [String: Any] in [["ok": false, "error": "unknown_op"], ["ok": false, "error": "tunnel closed"],
+                                      ["ok": true]] {
+            let file = dir.appendingPathComponent("\(UUID().uuidString).png")
+            let runner = FakePhoneRunner()
+            runner.answer(["devicectl", "device", "info", "displays"], PhoneCommandResult(status: 0, stdout: Data(displays.utf8)))
+            let screen = CableSessionScreen(helper: FakeCableHelper(["screenshot": answer]),
+                                            fallback: DevicectlStillScreen(runner: runner))
+            try await screen.screenshot(Self.udid, to: file)
+            #expect(runner.runs.contains { $0.starts(with: ["devicectl", "device", "capture", "screenshot"]) }, "\(answer)")
+            #expect(FileManager.default.fileExists(atPath: file.path))
+        }
     }
 
     @Test func eachStepIsOneSentence() {

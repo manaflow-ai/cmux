@@ -12,14 +12,15 @@
 //
 // Requests (`id` is echoed):
 //   {"id":1,"op":"hello"}  -> {"id":1,"ok":true,"protocol":1,"loaded":true,"core_device":"699.4","shim_abi":2,
-//                              "expected_shim_abi":2}  (loaded false: "stage" core_device|frameworks|shim|abi, "error")
+//                              "expected_shim_abi":3}  (loaded false: "stage" core_device|frameworks|shim|abi, "error")
 //   {"id":2,"op":"devices"} -> {"id":2,"ok":true,"devices":[{"udid":..,"name":..,"identifier":..}]}
 //   {"id":3,"op":"open","udid":U} -> {"id":3,"ok":true,"reused":false,"ms":..}
 //   {"id":4,"op":"run","udid":U,"steps":[{"touch":{"x":0.5,"y":1,"phase":"down","edge":"bottom"},"after_ms":16},
 //            {"key":{"usage":11,"down":true},"after_ms":8},{"button":{"page":12,"usage":64,"down":true},"after_ms":80}]}
 //        -> {"id":4,"ok":true,"sent":3,"ms":..,"first_ms":..}  (failed: "step" index, "error")
-//   {"id":5,"op":"close","udid":U}
-// The screen is not this helper's yet (devicectl stills); a live-video path adds its own ops and bumps the protocol.
+//   {"id":5,"op":"screenshot","udid":U,"path":P,"display":D?} -> {"id":5,"ok":true,"ms":..,"capture_ms":..,"width":..,
+//        "height":..}  (a PNG at P, through the open session; the app falls back to devicectl when this fails)
+//   {"id":6,"op":"close","udid":U}
 
 import Darwin
 import Foundation
@@ -27,7 +28,7 @@ import Foundation
 /// The protocol this helper speaks (cmux-phone-core cable.rs `HELPER_PROTOCOL`).
 let helperProtocol = 1
 /// The shim ABI this helper calls (the shim's `iu_cd_abi_version`).
-let expectedShimABI: Int32 = 2
+let expectedShimABI: Int32 = 3
 
 let coreDevicePath = "/Library/Developer/PrivateFrameworks/CoreDevice.framework"
 let frameworks = [
@@ -40,6 +41,7 @@ typealias OpenFn = @convention(c) (UnsafePointer<CChar>) -> UnsafeMutablePointer
 typealias TouchFn = @convention(c) (Int32, Double, Double, Int32, Int32) -> UnsafeMutablePointer<CChar>?
 typealias ButtonFn = @convention(c) (Int32, Int32, Int32, Int32) -> UnsafeMutablePointer<CChar>?
 typealias KeyFn = @convention(c) (Int32, Int32, Int32) -> UnsafeMutablePointer<CChar>?
+typealias ScreenshotFn = @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 typealias ABIFn = @convention(c) () -> Int32
 typealias FreeFn = @convention(c) (UnsafeMutablePointer<CChar>?) -> Void
 typealias CloseFn = @convention(c) (Int32) -> Void
@@ -50,6 +52,7 @@ struct Shim {
     let touch: TouchFn
     let button: ButtonFn
     let key: KeyFn
+    let screenshot: ScreenshotFn
     let free: FreeFn
     let close: CloseFn
 
@@ -102,11 +105,13 @@ func load() -> Loaded {
     guard shimABI == expectedShimABI else { return stop("abi", "shim ABI \(shimABI), helper wants \(expectedShimABI)") }
     guard let list = symbol("iu_cd_list", StringFn.self), let open = symbol("iu_cd_open", OpenFn.self),
           let touch = symbol("iu_cd_touch", TouchFn.self), let button = symbol("iu_cd_button", ButtonFn.self),
-          let key = symbol("iu_cd_key", KeyFn.self), let free = symbol("iu_cd_free", FreeFn.self),
+          let key = symbol("iu_cd_key", KeyFn.self), let screenshot = symbol("iu_cd_screenshot", ScreenshotFn.self),
+          let free = symbol("iu_cd_free", FreeFn.self),
           let close = symbol("iu_cd_close", CloseFn.self)
     else { return stop("abi", "the shim lacks a function of ABI \(expectedShimABI)") }
     hello["loaded"] = true
-    return Loaded(shim: Shim(list: list, open: open, touch: touch, button: button, key: key, free: free, close: close), hello: hello)
+    return Loaded(shim: Shim(list: list, open: open, touch: touch, button: button, key: key, screenshot: screenshot,
+                                     free: free, close: close), hello: hello)
 }
 
 func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000 }
@@ -137,6 +142,11 @@ final class Helper {
                 return ["ok": false, "error": "bad_request"]
             }
             return run(shim, udid, steps)
+        case "screenshot":
+            guard let udid = request["udid"] as? String, let path = request["path"] as? String else {
+                return ["ok": false, "error": "bad_request"]
+            }
+            return screenshot(shim, udid, path, request["display"] as? String)
         case "close":
             if let udid = request["udid"] as? String, let session = sessions.removeValue(forKey: udid) { shim.close(session) }
             return ["ok": true]
@@ -160,6 +170,25 @@ final class Helper {
         // A session that went stale (the phone slept, its tunnel dropped) fails its first event: open again once.
         guard first["ok"] as? Bool != true, first["step"] as? Int == 0, first["reused"] as? Bool == true else { return first }
         return send(shim, udid, steps)
+    }
+
+    func screenshot(_ shim: Shim, _ udid: String, _ path: String, _ display: String?) -> [String: Any] {
+        var answer: [String: Any] = [:]
+        // A stale session fails the capture: open again once, as `run` does.
+        for attempt in 0..<2 {
+            let reused = sessions[udid] != nil
+            let opened = open(shim, udid)
+            guard opened["ok"] as? Bool == true, let session = sessions[udid] else { return opened }
+            answer = path.withCString { pathC in
+                if let display { return display.withCString { shim.answer(shim.screenshot(session, $0, pathC)) } }
+                return shim.answer(shim.screenshot(session, nil, pathC))
+            }
+            answer["reused"] = reused
+            guard answer["ok"] as? Bool != true, reused, attempt == 0 else { return answer }
+            sessions.removeValue(forKey: udid)
+            shim.close(session)
+        }
+        return answer
     }
 
     func send(_ shim: Shim, _ udid: String, _ steps: [[String: Any]]) -> [String: Any] {

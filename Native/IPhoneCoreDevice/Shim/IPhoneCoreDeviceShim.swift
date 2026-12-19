@@ -5,16 +5,19 @@
 // Automatic uses Bluetooth. Nothing here is exported but the C functions below; each takes and returns plain C values
 // or JSON (UTF-8, malloc'd, freed with iu_cd_free).
 //
-// Input only: the screen stays devicectl's stills until a live-video path lands (plans/cmux-next/iphone-wired-stream.md),
-// which adds its own functions here and bumps the ABI.
+// Input, and the screen as stills over the open session (`iu_cd_screenshot`): no live video, whose receiver needs an
+// entitlement only Apple's own apps hold (plans/cmux-next/iphone-wired-stream.md).
 
 import CoreDevice
 import CoreDeviceProtocols
+import CoreDeviceUtilities
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// Bumped when a C signature or a JSON shape changes; the helper refuses a shim whose version it does not know.
-/// 2: `iu_cd_touch` takes the edge; the stream and image functions are gone.
-private let shimABIVersion: Int32 = 2
+/// 2: `iu_cd_touch` takes the edge; the stream and image functions are gone. 3: `iu_cd_screenshot`.
+private let shimABIVersion: Int32 = 3
 
 // MARK: - Plumbing
 
@@ -79,6 +82,7 @@ private final class Session: @unchecked Sendable {
     var digitizer: (any HIDDigitizer)?
     var button: (any HIDButton)?
     var keyboard: (any HIDKeyboard)?
+    var screenshot: (any CaptureScreenshotProtocol)?
 
     init(device: RemoteDevice) { self.device = device }
 }
@@ -214,6 +218,35 @@ public func iu_cd_key(_ handle: Int32, _ usage: Int32, _ down: Int32) -> UnsafeM
         try keyboard.send(key: HIDKeyboardUsageCode(rawValue: UInt16(usage)), state: down != 0 ? .down : .up)
         keyboard.sendBarrier()
         return json(["ok": true, "ms": nowMs() - start])
+    } catch {
+        return failure(error, ["ms": nowMs() - start])
+    }
+}
+
+/// A still of the screen as a PNG at `path`, through the session's open connection (no devicectl process).
+/// `display` names the display (NULL or empty: the main one).
+/// `{"ok":true,"ms":..,"capture_ms":..,"width":..,"height":..}` (ms includes fetching the capability once per session).
+@_cdecl("iu_cd_screenshot")
+public func iu_cd_screenshot(_ handle: Int32, _ displayC: UnsafePointer<CChar>?, _ pathC: UnsafePointer<CChar>)
+    -> UnsafeMutablePointer<CChar> {
+    let start = nowMs()
+    let path = String(cString: pathC)
+    let display = displayC.map { String(cString: $0) }.flatMap { $0.isEmpty ? nil : $0 }
+    do {
+        let session = try session(handle)
+        let capture = try implementation(session, \.screenshot, stage: "getImplementation(captureScreenshot)") {
+            try await session.device.getImplementation(for: CapabilityStaticMember<CaptureScreenshotCapability>.captureScreenshot)
+        }
+        let captureStart = nowMs()
+        let image = try blocking { try await capture.takeScreenshot(displayUniqueID: display, format: .png).image }.get()
+        let captureMs = nowMs() - captureStart
+        let url = URL(fileURLWithPath: path) as CFURL
+        guard let destination = CGImageDestinationCreateWithURL(url, UTType.png.identifier as CFString, 1, nil) else {
+            throw ShimError("cannot write \(path)")
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { throw ShimError("cannot write \(path)") }
+        return json(["ok": true, "ms": nowMs() - start, "capture_ms": captureMs, "width": image.width, "height": image.height])
     } catch {
         return failure(error, ["ms": nowMs() - start])
     }

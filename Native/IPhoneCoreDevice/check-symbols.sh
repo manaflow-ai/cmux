@@ -1,5 +1,5 @@
 #!/bin/bash
-# Lists every CoreDevice symbol the built shim needs that this Mac's Xcode CoreDevice does not export, and exits 1 when
+# Lists every CoreDevice (and CoreDeviceUtilities) symbol the built shim needs that this Mac's Xcode CoreDevice does not export, and exits 1 when
 # there is one: that Xcode can't load the shim, so Cable would say it is unavailable there. Reads binaries only; runs
 # nothing. Exits 0 with a note on a Mac without Xcode's CoreDevice (nothing to check against).
 #   check-symbols.sh SHIM_DYLIB
@@ -15,7 +15,7 @@ for bin in "$pf/CoreDevice.framework/Versions/A/CoreDevice" \
            "$pf/CoreDeviceUtilities.framework/Versions/A/CoreDeviceUtilities"; do
   nm -gU "$bin" | awk '{print $3}'
 done | sort -u > "$exports"
-nm -u "$shim" | grep -E '^_\$s(10CoreDevice|19CoreDeviceProtocols)' | sort -u | comm -23 - "$exports" > "$missing" || true
+nm -u "$shim" | grep -E '^_\$s(10CoreDevice|19CoreDevice(Protocols|Utilities))' | sort -u | comm -23 - "$exports" > "$missing" || true
 version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$pf/CoreDevice.framework/Resources/Info.plist" 2>/dev/null || echo unknown)"
 if [[ -s "$missing" ]]; then
   echo "check-symbols: CoreDevice $version lacks $(wc -l < "$missing" | tr -d ' ') symbol(s) the shim needs:" >&2

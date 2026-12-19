@@ -1,15 +1,48 @@
 import CmuxNextCompat
 public import Foundation
 
-/// Where the Cable driver's screen comes from: a still for each screenshot and the screen's size in points. Today that
-/// is `devicectl` (``DevicectlStillScreen``, about a second a still). A live video source (CoreDevice's media stream,
-/// plans/cmux-next/iphone-wired-stream.md) is another conformance, handed to ``CableIPhoneDriver`` in its place; input
-/// does not change with it.
+/// Where the Cable driver's screen comes from: a still for each screenshot and the screen's size in points. The driver
+/// uses ``CableSessionScreen`` (stills through the helper's open CoreDevice session, devicectl's when it can't). Live
+/// video would be another conformance, handed to ``CableIPhoneDriver`` in its place; input does not change with it
+/// (CoreDevice's media stream needs an entitlement only Apple's apps hold: plans/cmux-next/iphone-wired-stream.md).
 public protocol IPhoneCableScreen: Sendable {
     /// Writes a PNG of the screen to `file`.
     func screenshot(_ udid: String, to file: URL) async throws
     /// The lit screen in points, as turned.
     func screenPoints(_ udid: String) async throws -> PhonePoint
+}
+
+/// Stills through the helper's open CoreDevice session (its `screenshot` op): no process per still, and the session
+/// input already opened. Whatever fails there (a helper that is not loaded or predates the op, a dropped session) takes
+/// the still from devicectl instead. The size in points is devicectl's display read either way.
+public final class CableSessionScreen: IPhoneCableScreen, Sendable {
+    static let deadline: Duration = .seconds(10)
+    private let helper: any CableHelping
+    private let fallback: DevicectlStillScreen
+
+    public init(helper: any CableHelping, fallback: DevicectlStillScreen) {
+        self.helper = helper
+        self.fallback = fallback
+    }
+
+    public func screenshot(_ udid: String, to file: URL) async throws {
+        if await captured(udid, to: file) { return }
+        try await fallback.screenshot(udid, to: file)
+    }
+
+    public func screenPoints(_ udid: String) async throws -> PhonePoint {
+        try await fallback.screenPoints(udid)
+    }
+
+    /// Whether the helper wrote the still.
+    private func captured(_ udid: String, to file: URL) async -> Bool {
+        var request: [String: Any] = ["op": "screenshot", "udid": udid, "path": file.path]
+        request["display"] = try? await fallback.litDisplay(udid)
+        guard let data = try? JSONSerialization.data(withJSONObject: request),
+              let answer = try? await helper.call(data, deadline: Self.deadline),
+              let object = (try? JSONSerialization.jsonObject(with: answer)) as? [String: Any] else { return false }
+        return object["ok"] as? Bool == true && FileManager.checked.fileExists(atPath: file.path)
+    }
 }
 
 /// The phone's screen through `devicectl device capture screenshot` and `device info displays`. A display read is
@@ -44,6 +77,11 @@ public final class DevicectlStillScreen: IPhoneCableScreen, Sendable {
         guard result.status == 0 else {
             throw PhoneError.commandFailed(command: "devicectl screenshot", status: result.status, stderr: result.stderr)
         }
+    }
+
+    /// The lit display's id, when devicectl names one.
+    func litDisplay(_ udid: String) async throws -> String? {
+        try await display(udid).display
     }
 
     public func screenPoints(_ udid: String) async throws -> PhonePoint {

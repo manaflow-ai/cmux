@@ -7,7 +7,7 @@ private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "phone
 /// The `cable` real-iPhone driver (plans/cmux-next/iphone-wired-stream.md): touches, buttons and keys through Xcode's
 /// CoreDevice, which `cmux-iphone-cable` loads (``CableHelping``); no AssistiveTouch and no Bluetooth. The phone needs
 /// Xcode installed and opened once, Trust and Developer Mode; it is reached over the cable or, once paired, the local
-/// network. Screen: ``IPhoneCableScreen`` (devicectl stills today).
+/// network. Screen: ``IPhoneCableScreen`` (stills through the helper's session, devicectl's as the fallback).
 ///
 /// This side is thin: `cmux-phone-core` (cable.rs) reads the helper's answers into readiness (`cable_readiness`) and
 /// plans each input as timed events (`cable_plan`), with the phone's keyboard layout; the helper sends them. Anything
@@ -30,7 +30,8 @@ public final class CableIPhoneDriver: IPhoneDeviceDriver, Sendable {
     /// The helper's own answers (hello, devices, open) come at once or not at all; a run takes its plan's length.
     static let answerDeadline: Duration = .seconds(20)
 
-    /// `helper`: the bundled `cmux-iphone-cable`. `screen`: devicectl's stills unless a live source is given.
+    /// `helper`: the bundled `cmux-iphone-cable`. `screen`: the helper's stills (devicectl's as the fallback) unless
+    /// another source is given.
     public convenience init(helper: any CableHelping, runner: any PhoneCommandRunning, screen: (any IPhoneCableScreen)? = nil) {
         self.init(helper: helper, runner: runner, screen: screen, lockdown: { udid in
             await Task.detached(priority: .userInitiated) { LockdownValues.read(udid: udid) }.value
@@ -41,7 +42,7 @@ public final class CableIPhoneDriver: IPhoneDeviceDriver, Sendable {
          lockdown: @escaping @Sendable (String) async -> LockdownValues?) {
         self.helper = helper
         self.runner = runner
-        self.screen = screen ?? DevicectlStillScreen(runner: runner)
+        self.screen = screen ?? CableSessionScreen(helper: helper, fallback: DevicectlStillScreen(runner: runner))
         readLockdown = lockdown
     }
 
