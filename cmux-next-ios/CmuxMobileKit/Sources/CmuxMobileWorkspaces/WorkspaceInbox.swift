@@ -305,7 +305,8 @@ public struct WorkspaceInbox: Hashable, Sendable {
             let rowNeedsYou = unique ? matchingNeedsYou[at] : statuses[workspaces[offset].id] == .needsYou
             if rowNeedsYou {
                 needsYouAt.append(offset)
-            } else if workspaces[offset].isPinned {
+            } else if workspaces[offset].isPinnedAnywhere {
+                // Pinned as the Mac's `workspace list --pinned`: band tiles and members pinned in their group.
                 pinnedAt.append(offset)
             } else {
                 recentAt.append(offset)
@@ -490,7 +491,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
     }
 
     private static func place(_ ws: Workspace, _ status: WorkspaceStatus) -> Place {
-        status == .needsYou ? .needsYou : ws.isPinned ? .pinned : .recent
+        status == .needsYou ? .needsYou : ws.isPinnedAnywhere ? .pinned : .recent
     }
 
     private static func pinOrder(_ a: Workspace, _ b: Workspace, order: [String: Int]) -> Bool {
@@ -827,7 +828,11 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// their order (T45, Aziz: "Everything should be allowed by default."), else the
     /// unpinned rows of the workspace's Mac, in its order.
     public func macOrder(of workspace: Workspace) -> [Workspace] {
-        if workspace.isPinned { return pinned.filter { $0.macID == workspace.macID } }
+        // Band tiles move among band tiles; a member pinned in its group among its group's pinned members.
+        if workspace.isPinned { return pinned.filter { $0.macID == workspace.macID && $0.isPinned } }
+        if workspace.isPinnedInGroup {
+            return pinned.filter { $0.macID == workspace.macID && $0.isPinnedInGroup && $0.group?.id == workspace.group?.id }
+        }
         // Within its own group (or among the loose rows): Move Up / Down never changes the group.
         return recent.filter { $0.macID == workspace.macID && $0.group?.id == workspace.group?.id && status($0) != .needsYou }
     }
@@ -837,8 +842,8 @@ public struct WorkspaceInbox: Hashable, Sendable {
     public func macSidebar(_ macID: String) -> [Workspace] {
         (needsYou + pinned + recent).filter { $0.macID == macID && status($0) != .creating }
             .sorted { a, b in
-                if a.isPinned != b.isPinned { return a.isPinned }
-                if a.isPinned { return (a.pinIndex ?? .max) < (b.pinIndex ?? .max) }
+                if a.isPinnedAnywhere != b.isPinnedAnywhere { return a.isPinnedAnywhere }
+                if a.isPinnedAnywhere { return (a.pinIndex ?? .max) < (b.pinIndex ?? .max) }
                 return Self.isNewer(a, b, order: [:])
             }
     }
@@ -851,7 +856,7 @@ public struct WorkspaceInbox: Hashable, Sendable {
     /// Whether Move Workspace Up / Down apply (`macOrder(of:)` has another row
     /// before / after it), from the precomputed runs: O(1) per unpinned row.
     public func moves(of workspace: Workspace) -> (up: Bool, down: Bool) {
-        if workspace.isPinned {
+        if workspace.isPinnedAnywhere {
             // Pinned tiles are few: their run is read from the list.
             let order = macOrder(of: workspace)
             guard order.count > 1, order.contains(where: { $0.id == workspace.id }) else { return (false, false) }

@@ -54,14 +54,19 @@ public struct SidebarArrangement: Equatable, Sendable {
         }
     }
 
-    /// One pinned tile: its layout item id and its ref value (`<session>:<ws_…>`).
+    /// One pinned workspace: its layout item id and its ref value (`<session>:<ws_…>`). `inGroup`: a
+    /// member pinned inside its group (`extra.pinned`, pinning rule 3), not a tile of the Pinned band:
+    /// it lists in Pinned in the Mac's order (as `workspace list --pinned` does), but band moves never
+    /// anchor on it.
     public struct Pin: Equatable, Sendable {
         public var itemID: String
         public var value: String
+        public var inGroup: Bool
 
-        public init(itemID: String, value: String) {
+        public init(itemID: String, value: String, inGroup: Bool = false) {
             self.itemID = itemID
             self.value = value
+            self.inGroup = inGroup
         }
     }
 
@@ -265,7 +270,7 @@ public struct SidebarArrangement: Equatable, Sendable {
         var pinned: Set<String> = []
         func pin(_ node: Node) {
             guard let value = node.value, pinned.insert(value).inserted else { return }
-            pins.append(Pin(itemID: node.id, value: value))
+            pins.append(Pin(itemID: node.id, value: value, inGroup: node.parent != nil))
         }
         for section in sectionOrder {
             for top in children(section, nil) {
@@ -472,8 +477,8 @@ public struct SidebarArrangement: Equatable, Sendable {
     }
 
     private func applyArranged(to workspaces: inout [Workspace], registryID: String?, legacyPinned: Set<String>) {
-        let pinIndex: [String: (Int, String)] = Dictionary(
-            (pins ?? []).enumerated().map { ($1.value, ($0, $1.itemID)) }, uniquingKeysWith: { first, _ in first })
+        let pinIndex: [String: (index: Int, itemID: String, inGroup: Bool)] = Dictionary(
+            (pins ?? []).enumerated().map { ($1.value, ($0, $1.itemID, $1.inGroup)) }, uniquingKeysWith: { first, _ in first })
         // Every session's rows in personal order; this session's keys by place.
         let ordered = (rows ?? []).sorted { $0.index < $1.index }
         let place: [String: Int] = Dictionary(
@@ -487,9 +492,12 @@ public struct SidebarArrangement: Equatable, Sendable {
                 // A flagged workspace the Mac has not turned into its tile yet shows pinned too.
                 let pin = ref.flatMap { pinIndex[$0] }
                 let flagged = legacyPinned.contains(ws.id)
-                workspaces[i].isPinned = pin != nil || flagged
-                workspaces[i].pinIndex = pin?.0 ?? (flagged ? pins.count + i : nil)
-                workspaces[i].pinItemID = pin?.1
+                // A member pinned in its group is no band tile (`isPinned`); its place among the pins is
+                // the Mac's (`pinIndex`), and its mark (`isPinnedInGroup`) comes from `applyMarks`.
+                let tile = pin.map { !$0.inGroup } ?? false
+                workspaces[i].isPinned = tile || flagged
+                workspaces[i].pinIndex = pin?.index ?? (flagged ? pins.count + i : nil)
+                workspaces[i].pinItemID = tile ? pin?.itemID : nil
             } else {
                 workspaces[i].isPinned = legacyPinned.contains(ws.id)
                 workspaces[i].pinIndex = workspaces[i].isPinned ? i : nil

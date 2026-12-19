@@ -29,7 +29,7 @@ import Testing
             .compactMap { (($0["body"] as? [String: Any])?["ref"] as? [String: Any])?["workspace_id"] as? String })
         let members = phone.rows.filter { inPinnedGroups.contains($0.id) }
         #expect(!members.isEmpty)
-        #expect(members.allSatisfy { $0.group != nil && !$0.isPinned })
+        #expect(members.allSatisfy { $0.group != nil && !$0.isPinnedAnywhere })
     }
 
     // MARK: - Each permutation, on a small document
@@ -88,6 +88,24 @@ import Testing
 
     @Test func membersPinnedInsideTheirGroupArePinned() throws {
         #expect(try Self.phone(Self.sample()).pinned == ["appstore", "browser", "gmail", "composer"])
+    }
+
+    /// A member pinned in its group lists in Pinned but stays a member with its mark, and is no tile of the
+    /// band (band moves never anchor on it), as yesterday's marks (`SidebarDocumentMarksTests`) read it.
+    @Test func aGroupPinKeepsItsGroupAndMarkAndIsNoBandTile() throws {
+        let parsed = try #require(SidebarArrangement.document(Self.sample()))
+        #expect(parsed.pins.map(\.inGroup) == [false, false, true, true])
+        var list = Self.live.map { id in
+            var ws = Workspace(id: id, macID: "mac", title: id, directory: "~", tabs: [], lastActivityAt: Date(timeIntervalSince1970: 0))
+            ws.resourceID = id
+            return ws
+        }
+        SidebarArrangement(rows: [], pins: parsed.pins, documentItems: parsed.items, documentRows: parsed.rows,
+                           documentGroups: parsed.groups).apply(to: &list, registryID: "r", legacyPinned: [])
+        let gmail = try #require(list.first { $0.id == "gmail" })
+        #expect(gmail.isPinnedInGroup && !gmail.isPinned && gmail.pinItemID == nil && gmail.group?.id == "feedback")
+        let appstore = try #require(list.first { $0.id == "appstore" })
+        #expect(appstore.isPinned && !appstore.isPinnedInGroup && appstore.pinItemID == "itm_appstore")
     }
 
     @Test func unpinningAGroupMemberTakesItOutOfPinned() throws {
@@ -166,9 +184,10 @@ struct MacPinnedCapture: Sendable {
         }
         arrangement.apply(to: &list, registryID: registryID, legacyPinned: [])
         let daemon = Dictionary(uniqueKeysWithValues: live.enumerated().map { ($1, $0) })
-        let pinned = list.filter(\.isPinned)
+        // The Workspaces inbox's Pinned: band tiles and members pinned in their group (`isPinnedAnywhere`).
+        let pinned = list.filter(\.isPinnedAnywhere)
             .sorted { ($0.pinIndex ?? .max, daemon[$0.id] ?? 0) < ($1.pinIndex ?? .max, daemon[$1.id] ?? 0) }
-        let rows = list.filter { !$0.isPinned }
+        let rows = list.filter { !$0.isPinnedAnywhere }
             .sorted { ($0.sidebarIndex ?? .max, daemon[$0.id] ?? 0) < ($1.sidebarIndex ?? .max, daemon[$1.id] ?? 0) }
         return (pinned.map(\.id), rows)
     }
