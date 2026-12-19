@@ -224,7 +224,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 }
               }
             }
-            .searchable(text: $query, placement: .toolbar, prompt: Text("Search Settings"))
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search Settings"))
             // 20 pt from the search field to the first card (SPEC 2.3: the inset groups' 20 pt margin, on
             // the 4 pt grid). The margin adds to the list's own top inset, so it is the difference.
             .contentMargins(.top, SettingsRootMetrics.searchToFirstCard - SettingsRootMetrics.listTopInset,
