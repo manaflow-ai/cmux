@@ -205,7 +205,12 @@ test("the blank terminal action stays local and can retry after a refused open",
   }
   await act(async () => button()!.click());
   await act(async () => button()!.click());
-  expect(attempts).toBe(2);
+  // Acknowledging tab.open can also leave the page here if the daemon refuses later.
+  await act(async () => button()!.click());
+  await act(async () => {
+    button()!.dispatchEvent(new dom!.window.MouseEvent("click", { bubbles: true, detail: 2 }));
+  });
+  expect(attempts).toBe(3);
 });
 
 // Lucas 2026-11-20: a hovered row and the arrow keys' row lit up at once. The pointer moves the one selection.

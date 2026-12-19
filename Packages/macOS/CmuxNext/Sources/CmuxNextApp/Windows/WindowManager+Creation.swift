@@ -15,8 +15,8 @@ extension WindowManager {
     /// daemon), placed in window `windowID` when given (see `claimNew`).
     /// Returns its id.
     func createWorkspace(cwd: String? = nil, on daemon: DaemonService? = nil, into windowID: String? = nil,
-                         newTabPage: Bool = false) async -> String? {
-        await createAndLog(WorkspaceSpawn(cwd: cwd, newTabPage: newTabPage), on: daemon, into: windowID)
+                         frame: CGRect? = nil, newTabPage: Bool = false) async -> String? {
+        await createAndLog(WorkspaceSpawn(cwd: cwd, newTabPage: newTabPage), on: daemon, into: windowID, frame: frame)
     }
 
     func createAndLog(_ spawn: WorkspaceSpawn, on daemon: DaemonService? = nil, into windowID: String?, frame: CGRect? = nil) async -> String? {

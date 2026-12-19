@@ -123,10 +123,8 @@ extension PaneController {
                         placementOwner: Bool = false, whenMade: (@MainActor (SurfaceID) -> Void)? = nil,
                         then: (@MainActor (SurfaceID) -> Void)? = nil) {
         drawIfOnScreen("new terminal tab")
-        // Placement owns selection in Home: selecting its provisional or real tab here releases
-        // the outbound hold and flashes Home's strip before the move callback runs.
-        // A caller callback may only notify or close a source page; only a callback that owns
-        // placement suppresses the normal selection.
+        // Only placement owns selection in Home. Selecting here would release the hold and
+        // flash Home's strip before the move. A callback that just closes the source still selects here.
         let homePlacement = HomeDockOpens.opensBeside(pane, services: services)
         let ownsPlacement = placementOwner || (then == nil && homePlacement)
         let selectHere = !ownsPlacement
@@ -150,6 +148,7 @@ extension PaneController {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
             return
         }
+        if let page, !services.newTabTypeAhead.beginOpening(page) { return }
         let intent = self.workspace?.beginFocusIntent()
         // The window's keys wait until the new terminal has the keyboard (cx-wb5.76); a creation that types its own text first keeps the keys where they are.
         let window = self.workspace == nil || text != nil || page != nil ? nil : view.window
@@ -161,6 +160,7 @@ extension PaneController {
         }
         let keys = services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent, machine: daemon.machineID, newTerminal: true)
         services.registry.track(Task { [services, daemon] in
+            defer { if let page { services.newTabTypeAhead.endOpening(page) } }
             var made: SurfaceID? // nil: refused, and the keys typed for the tab go with it
             defer { services.keyRouter.creationInputCoordinator.resolve(keys, landed: made != nil, in: window, madeTab: { [made] in made.flatMap { daemon.store.locatedTab(surface: $0)?.tab.id } }, madeSurface: made?.rawValue) } // a read that hears the tab list: the hold's wake-up
             do {

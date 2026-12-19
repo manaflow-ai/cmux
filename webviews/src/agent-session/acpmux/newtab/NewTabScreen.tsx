@@ -1971,7 +1971,7 @@ export function NewTabScreen(props: Props) {
       case "ask":
         return askChat(row.harness, row.text, project, row.harness === harness ? chipModel : undefined);
       case "create":
-        return row.kind === "chat" ? startChat() : create(row.kind);
+        return row.kind === "chat" ? startChat() : void create(row.kind);
       case "action":
         return props.onAction?.(row.id);
       case "inProfile":
@@ -2132,16 +2132,19 @@ export function NewTabScreen(props: Props) {
     }
     askChat(harness, prompt, project, chipModel);
   };
-  // One create per page: a double click or click during terminal spawn opens one tab.
   const created = useRef(false);
-  const create = (kind: "terminal" | "browser", folder?: string) => {
+  const create = async (kind: "terminal" | "browser", blankPage = false) => {
     touch();
     if (created.current) return;
     created.current = true;
-    void Promise.resolve(props.onCreate?.(kind, folder)).catch(() => {
-      // The host refused the open. The page is still here and can be used again.
+    try {
+      await props.onCreate?.(kind, blankPage ? chatFolder : undefined);
+      // tab.open acknowledges dispatch. If the daemon later refuses the shell, this page
+      // stays open. The host guards duplicate replacements until the daemon answers.
+      if (blankPage) created.current = false;
+    } catch {
       created.current = false;
-    });
+    }
   };
   // New chat starts an empty chat with the selected model and environment.
   const startChat = () => {
@@ -2851,7 +2854,9 @@ export function NewTabScreen(props: Props) {
               type="button"
               aria-label={nt("create.terminal")}
               title={nt("create.terminal")}
-              onClick={() => create("terminal", chatFolder)}
+              onClick={(event) => {
+                if (event.detail < 2) void create("terminal", true);
+              }}
             >
               <Icon name="terminal" size={14} className="ui-ghost-icon" />
               <span>{nt("create.terminal")}</span>
