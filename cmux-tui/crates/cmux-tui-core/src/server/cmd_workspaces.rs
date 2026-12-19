@@ -354,6 +354,18 @@ pub(super) fn move_workspace(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// `set-workspace-label`: the sidebar row's name of one workspace
+/// (`workspace-label-v1`, [`Mux::set_workspace_label`]).
+pub(super) fn set_workspace_label(
+    mux: &Arc<Mux>,
+    workspace: Option<WorkspaceId>,
+    key: Option<String>,
+    label: Option<String>,
+) -> anyhow::Result<Value> {
+    let (key, changed) = mux.set_workspace_label(workspace, key.as_deref(), label.as_deref())?;
+    Ok(json!({ "key": key, "label": mux.workspace_label(&key), "changed": changed }))
+}
+
 pub(super) fn set_workspace_metadata(
     mux: &Arc<Mux>,
     client: u64,

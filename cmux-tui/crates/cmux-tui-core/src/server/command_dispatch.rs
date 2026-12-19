@@ -733,6 +733,9 @@ fn dispatch_command(
             keep_awake,
             mutation,
         ),
+        Command::SetWorkspaceLabel { workspace, key, label } => {
+            cmd_workspaces::set_workspace_label(mux, workspace, key, label)
+        }
         Command::ListPersonal(params) => cmd_profiles::list_personal(mux, params.known.as_ref()),
         Command::CreateBrowserProfile(params) => browser_profiles::create(mux, params),
         Command::UpdateBrowserProfile(params) => browser_profiles::update(mux, params),

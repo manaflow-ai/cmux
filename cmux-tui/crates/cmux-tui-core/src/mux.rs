@@ -243,6 +243,7 @@ mod pty_reclaim;
 mod shell_state_save;
 mod tree_revision;
 mod viewport_scroll;
+pub(crate) mod workspace_label;
 mod workspace_name;
 use kitty_reservation::kitty_image_limits_exceed;
 mod agent_presence;
@@ -797,6 +798,10 @@ pub struct Mux {
     /// Shared presentation metadata (workspace groups and workspace
     /// presentation fields), replaced after each registry commit.
     presentation: Mutex<Arc<crate::workspace_registry::PresentationSnapshot>>,
+    /// The name each workspace's sidebar row shows, by workspace key, as its
+    /// frontend publishes it (`workspace-label-v1`, mux/workspace_label.rs).
+    /// In memory only. A leaf lock: taken last, held for a clone.
+    workspace_labels: Mutex<Arc<HashMap<String, workspace_label::PublishedWorkspaceLabel>>>,
     /// Git HEAD lookups keyed by directory, with their background refresh.
     git_heads: Arc<presentation::GitHeadCache>,
     /// One revision of everything `list-workspaces` shows (mux/tree_revision.rs).
