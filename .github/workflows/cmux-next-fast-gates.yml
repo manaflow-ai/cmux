@@ -1438,6 +1438,18 @@ jobs:
             /scripts/ci/
             /cmux-tui/
             /schemas/
+            /Resources/sidebar-looks/
+            /Resources/theme-files/
+            /Resources/cmux-themes/
+            /Resources/ghostty/themes/
+            /docs/mdm/
+            /plans/cmux-next/spec-proposals/visuals/design-tokens.json
+            /examples/**/themes/*.json
+            /webviews/src/agent-session/shared/styles.css
+            /webviews/src/agent-session/acpmux/conversation/conversation.css
+            /webviews/src/pages/shared/desktop.css
+            /Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d/
+            /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropShader.swift
             /workers/cmux-vm/cli/
             /first-party-apps/cloud/server/
             /scripts/cmux-next/cmux-config-schema-tests.sh
