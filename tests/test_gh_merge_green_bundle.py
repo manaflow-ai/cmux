@@ -31,16 +31,61 @@ exit 97
 """
 
 # `gh release download TAG -R REPO -p A -p B -D DIR`: copies A and B from the release directory next to it.
-FAKE_GH = """#!/bin/sh
-here=$(dirname "$0")
-echo "$*" >> "$here/gh-calls"
-[ "$1 $2" = "release download" ] || exit 1
-dest=""; pats=""
-while [ $# -gt 0 ]; do
-  case "$1" in -D) dest="$2"; shift 2 ;; -p) pats="$pats $2"; shift 2 ;; *) shift ;; esac
-done
-for p in $pats; do cp "$here/release/$p" "$dest/$p" || exit 1; done
+# `gh api PATH`: GitHub's git data for the commit a release names, from git-tree.json next to it (what main holds,
+# written by an honest publish only) and compare-status (main against that commit, default "ahead").
+FAKE_GH = """#!/usr/bin/env python3
+import json, os, shutil, sys
+here = os.path.dirname(os.path.abspath(__file__))
+args = sys.argv[1:]
+with open(os.path.join(here, "gh-calls"), "a") as f:
+    f.write(" ".join(args) + "\\n")
+if args[:2] == ["release", "download"]:
+    dest, pats, i = "", [], 2
+    while i < len(args):
+        if args[i] == "-D": dest = args[i + 1]; i += 2
+        elif args[i] == "-p": pats.append(args[i + 1]); i += 2
+        else: i += 1
+    for p in pats:
+        shutil.copy(os.path.join(here, "release", p), os.path.join(dest, p))
+    sys.exit(0)
+if args[:1] != ["api"]:
+    sys.exit(1)
+path = args[1].split("?")[0]
+parts = path.split("/")
+def read(name, default=None):
+    try:
+        return open(os.path.join(here, name)).read().strip()
+    except OSError:
+        return default
+if "/compare/" in path:
+    print(json.dumps({"status": read("compare-status", "ahead")}))
+elif "/git/commits/" in path:
+    print(json.dumps({"sha": parts[-1], "tree": {"sha": "root-tree"}}))
+elif path.endswith("/git/trees/root-tree"):
+    print(json.dumps({"truncated": False, "tree": [{"path": "scripts", "type": "tree", "mode": "040000", "sha": "scripts-tree"}]}))
+elif path.endswith("/git/trees/scripts-tree"):
+    tree = json.loads(read("git-tree.json", "[]"))
+    print(json.dumps({"truncated": False, "tree": tree}))
+else:
+    sys.exit(1)
 """
+
+
+def git_tree(root):
+    """GitHub's recursive tree of scripts/ for the files a bundle pins: what main really holds."""
+    import hashlib
+    entries = []
+    for rel in PINNED:
+        base = root / rel
+        paths = [base] if base.is_file() else sorted(p for p in base.rglob("*") if p.is_file())
+        for path in paths:
+            if "__pycache__" in path.parts or path.name.endswith(".pyc"):
+                continue
+            data = path.read_bytes()
+            entries.append({"path": path.relative_to(root / "scripts").as_posix(), "type": "blob",
+                            "mode": "100755" if os.access(path, os.X_OK) else "100644",
+                            "sha": hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()})
+    return entries
 
 
 class BundleInstallTest(unittest.TestCase):
@@ -72,7 +117,11 @@ class BundleInstallTest(unittest.TestCase):
                 pass
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def publish(self, sha):
+    def publish(self, sha, honest=True):
+        """Publish a release for sha. honest: main holds what it ships (git-tree.json follows it); a dishonest
+        publish rewrites both release files, the way anyone who can write to the release could."""
+        if honest:
+            (self.fake / "git-tree.json").write_text(json.dumps(git_tree(self.root)))
         out = self.fake / "release"
         shutil.rmtree(out, ignore_errors=True)
         r = subprocess.run([sys.executable, "-I", str(self.root / "scripts/ci/gh_merge_green_bundle.py"), "build",
@@ -150,6 +199,61 @@ class BundleInstallTest(unittest.TestCase):
         verify[-1] = str(fresh)
         self.assertEqual(subprocess.run(verify, capture_output=True).returncode, 0)
         self.assertEqual(self.git_calls(), "")
+
+
+    def test_a_release_rewritten_whole_is_refused(self):
+        # F1 (cmux#81933): release.json and the archive share one trust root, so a writer of the release who
+        # replaces both passes every hash check. The commit's own files on GitHub are the second root.
+        self.assertEqual(self.run_installer("install", "--bin", str(self.bin)).returncode, 0)
+        first = self.current()
+        target = self.root / "scripts/gh-merge-green"
+        target.write_text(target.read_text() + "\nprint('tampered')\n")
+        self.publish("4" * 40, honest=False)
+        r = self.run_installer("install", "--force")
+        self.assertNotEqual(r.returncode, 0, "a release rewritten whole was installed")
+        self.assertIn("scripts/gh-merge-green", r.stderr)
+        self.assertEqual(self.current(), first)
+        self.assertNotIn("tampered", (self.current() / "scripts/gh-merge-green").read_text())
+        self.assertEqual(self.git_calls(), "")
+
+    def test_a_release_naming_a_commit_off_main_is_refused(self):
+        self.assertEqual(self.run_installer("install", "--bin", str(self.bin)).returncode, 0)
+        first = self.current()
+        self.publish("5" * 40)
+        (self.fake / "compare-status").write_text("diverged\n")
+        r = self.run_installer("install", "--force")
+        self.assertNotEqual(r.returncode, 0, "a commit that is not on main was installed")
+        self.assertIn("not on main", r.stderr)
+        self.assertEqual(self.current(), first)
+
+    def test_a_repair_that_cannot_install_fails_instead_of_running_the_edit(self):
+        # F2: with another install holding the lock, repair installed nothing and returned 0, and the pinned
+        # wrapper then ran current, still the edited snapshot.
+        self.assertEqual(self.run_installer("install", "--bin", str(self.bin)).returncode, 0)
+        snap = self.current()
+        target = snap / "scripts/gh-merge-green"
+        target.chmod(0o755)
+        target.write_text(target.read_text() + "\n# edited in place\n")
+        (self.home / "lock").mkdir()
+        (self.home / "lock/pid").write_text(f"{os.getpid()}\n")
+        r = self.run_installer("repair", str(snap), installer=snap / "scripts/install-gh-merge-green.sh")
+        self.assertNotEqual(r.returncode, 0, "repair said it restored a snapshot it did not")
+        self.assertEqual(self.current(), snap)
+
+    def test_pruning_a_snapshot_without_a_manifest_runs_no_git(self):
+        # F3: a leftover unpack (*.part) or an old git snapshot has no manifest; pruning it called git.
+        self.assertEqual(self.run_installer("install", "--bin", str(self.bin)).returncode, 0)
+        old = []
+        for i, name in enumerate(("a" * 40 + "-1", "b" * 40 + "-2", "c" * 40 + "-3.part")):
+            path = self.home / "snapshots" / name
+            (path / "scripts").mkdir(parents=True)
+            os.utime(path, (1_000_000 + i, 1_000_000 + i))
+            old.append(path)
+        self.publish("6" * 40)
+        r = self.run_installer("install", "--force")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.git_calls(), "", "pruning ran git on a bundle Mac")
+        self.assertFalse(old[0].exists(), "the oldest manifest-less snapshot was not pruned")
 
 
 class UnpackRefusesTest(unittest.TestCase):
