@@ -1140,7 +1140,7 @@ export default componentEntry<Props>({
     },
     "chat-navigation": {
       note: "Home chat navigation: the shown scrollbar remains available, scrolling up reveals Jump to latest, and End returns to the newest message.",
-      props: { select: "c-chief" },
+      props: { select: "c-chief", pane: "conversation" },
     },
   },
 });
