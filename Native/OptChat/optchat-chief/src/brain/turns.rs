@@ -386,6 +386,7 @@ impl Brain {
     /// conversation (G9: the others wait their turn), render the view BEFORE
     /// logging them, then log each as `user`.
     fn take_turn(&mut self) -> Option<TurnStart> {
+        self.hand_off_busy_kept();
         // The conversation of the first item that wakes (a quiet report waits).
         let head = self.queue.iter().find(|q| q.wakes());
         let side = head.or(self.queue.front())?.conversation.clone();
@@ -2090,14 +2091,9 @@ impl Brain {
         });
         self.stop_wanted = false;
         self.save_with(extra);
-        // Notifications for the tail of the last page may have reached
-        // us before this session was registered as a kept session.
-        if let Some(session) = self
-            .kept
-            .as_ref()
-            .filter(|k| k.asks_after.is_some())
-            .map(|k| k.kept.session.clone())
-        {
+        // Even a clean last page can race a whole Claude report. The
+        // foreground may have consumed its only wake after that read.
+        if let Some(session) = self.kept.as_ref().map(|k| k.kept.session.clone()) {
             self.read_background(&session);
         }
         if needs_adoption {

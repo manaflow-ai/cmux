@@ -175,7 +175,7 @@ pub struct TurnFold {
     in_background_turn: bool,
     /// A report can start after the foreground result but before
     /// the prompt waiter gives the session back to the brain.
-    background_after: Option<u64>,
+    pub(crate) background_after: Option<u64>,
     /// Only a process record proves a move. A generic scheduled turn
     /// can also set background_after.
     pub(crate) moved_after: Option<u64>,
@@ -270,6 +270,16 @@ impl TurnFold {
     /// images, draft segments or telemetry. Release those as we advance
     /// rather than accumulating copies from every preceding page.
     pub(crate) fn apply_history(&mut self, event: &AcpmuxEvent) -> Vec<Entry> {
+        // During adoption the foreground end can already be behind the
+        // durable cursor. Its next bracket still belongs to the follower.
+        if event.valid
+            && event.dir == "mux"
+            && event.kind == "background_turn"
+            && event.msg.get("state").and_then(Value::as_str) == Some("started")
+        {
+            self.background_after
+                .get_or_insert(event.seq.saturating_sub(1));
+        }
         let entries = self.apply(event);
         self.run = Default::default();
         self.closed.clear();

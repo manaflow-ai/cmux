@@ -1793,3 +1793,120 @@ fn kept_reporting_retries_its_last_notification_without_another_reconnect() {
     h.settle_posts();
     assert_eq!(posted(&h, "Retried report."), 1);
 }
+
+#[test]
+fn a_kept_report_entirely_between_fetch_and_registration_is_caught_once() {
+    let mut h = harness(default_script());
+    h.connect();
+    h.say("user_local", "remember to report back");
+    let foreground = loop {
+        let input = h.rx.recv_timeout(WAIT).unwrap();
+        if matches!(input, Input::TurnEnded { .. }) {
+            break input;
+        }
+        h.brain.step(input);
+    };
+    report(&h, "task_notification", Value::Null, "During the switch.");
+    report_ended(&mut h);
+    h.brain.step(foreground);
+    h.settle_posts();
+    assert_eq!(posted(&h, "During the switch."), 1);
+    report_ended(&mut h);
+    h.settle_posts();
+    assert_eq!(posted(&h, "During the switch."), 1);
+}
+
+#[test]
+fn a_kept_report_read_failure_survives_the_next_question_before_its_retry() {
+    let mut h = harness(default_script());
+    h.connect();
+    h.say("user_local", "notify me");
+    h.settle_posts();
+    report(&h, "scheduled", Value::Null, "Forgotten reminder.");
+    h.agents.inner.lock().unwrap().events_error = Some("transient disconnect".into());
+    report_ended(&mut h);
+    h.agents.inner.lock().unwrap().events_error = None;
+    h.say("user_local", "what is two plus two?");
+    h.settle_posts();
+    reported(&mut h, "Forgotten reminder.");
+    report_ended(&mut h);
+    h.settle_posts();
+    assert_eq!(posted(&h, "Forgotten reminder."), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 2);
+}
+
+fn kept_report_on_final_page(restart_before_registration: bool) {
+    use serde_json::json;
+    let base = default_script();
+    let mut h = harness(Box::new(move |turn, blocks| {
+        let mut page = base(turn, blocks);
+        if turn == 0 {
+            page.extend([
+                json!({"dir":"mux","kind":"turn_result","msg":{"status":"completed"}}),
+                json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"early","trigger":"scheduled"}}),
+                update("agent_message_chunk",json!({"content":{"type":"text","text":"One early report."}})),
+                json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"early","trigger":"scheduled","quiet":false,"reason":"result"}})
+            ]);
+        }
+        page
+    }));
+    h.connect();
+    h.say("user_local", "let me know");
+    let foreground = loop {
+        let input = h.rx.recv_timeout(WAIT).unwrap();
+        if matches!(input, Input::TurnEnded { .. }) {
+            break input;
+        }
+        h.brain.step(input);
+    };
+    let log = h.agents.inner.lock().unwrap().events.clone();
+    if restart_before_registration {
+        assert!(
+            h.chat.state("fold-background/s1").unwrap().is_some(),
+            "the foreground checkpoint must include the ordinary report cursor"
+        );
+    } else {
+        h.brain.step(foreground);
+        let saved: Value =
+            serde_json::from_str(&h.chat.state("host/kept_turn").unwrap().unwrap()).unwrap();
+        assert_eq!(
+            saved["after"].as_u64(),
+            Some(log["s1"].last().unwrap().seq),
+            "cursor and outbox must commit together"
+        );
+    }
+    let Harness {
+        dir,
+        chat,
+        owner,
+        brain,
+        ..
+    } = h;
+    drop(brain);
+    let mut cfg = settings(dir.path());
+    cfg.keep_turn_session = true;
+    let mut next = Harness::over_chat(
+        dir,
+        default_script(),
+        owner,
+        cfg,
+        Arc::new(|_: &str| {}),
+        chat,
+    );
+    next.agents.inner.lock().unwrap().events = log;
+    next.connect();
+    reported(&mut next, "One early report.");
+    next.settle_posts();
+    assert_eq!(posted(&next, "One early report."), 1);
+    assert_eq!(logged(&next, "talk", "One early report.").len(), 0);
+}
+
+#[test]
+fn an_ordinary_background_receipt_survives_a_crash_before_registration() {
+    kept_report_on_final_page(true);
+}
+
+#[test]
+fn an_ordinary_background_receipt_commits_before_its_outbox_flush() {
+    kept_report_on_final_page(false);
+}

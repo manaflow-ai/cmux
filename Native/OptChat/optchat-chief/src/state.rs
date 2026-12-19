@@ -59,7 +59,11 @@ pub(crate) fn moved_key(session: &str) -> String {
     format!("fold-moved/{session}")
 }
 
-pub(crate) fn forget_fold(session: &str) -> [StateWrite; 6] {
+pub(crate) fn background_key(session: &str) -> String {
+    format!("fold-background/{session}")
+}
+
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 7] {
     [
         (fold_key(session), None),
         (terminal_key(session), None),
@@ -67,6 +71,7 @@ pub(crate) fn forget_fold(session: &str) -> [StateWrite; 6] {
         (reply_key(session), None),
         (partial_key(session), None),
         (moved_key(session), None),
+        (background_key(session), None),
     ]
 }
 

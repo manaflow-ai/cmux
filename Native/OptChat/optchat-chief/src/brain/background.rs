@@ -52,6 +52,9 @@ pub struct Reports {
     notified: BTreeSet<String>,
     stopped: BTreeSet<u64>,
     reported: bool,
+    /// A retired kept session owes its outstanding brackets only. Unlike
+    /// a moved command, it need not produce a task_notification.
+    pub(super) drain_idle: bool,
     #[serde(skip)]
     pub(super) reading: bool,
     #[serde(skip)]
@@ -191,6 +194,32 @@ impl Brain {
             self.background_live = None;
         }
         self.read_background(session);
+    }
+
+    /// A new prompt must neither consume an outstanding report as history
+    /// nor wait for its read to succeed. Give it an independent follower.
+    pub(super) fn hand_off_busy_kept(&mut self) {
+        let Some(k) = self.kept.as_ref() else { return };
+        if k.retry_read.is_none()
+            && k.asks_after.is_none()
+            && !self
+                .background_live
+                .as_ref()
+                .is_some_and(|(s, _)| s == &k.kept.session)
+        {
+            return;
+        }
+        let Some(k) = self.kept.take() else { return };
+        let session = k.kept.session;
+        let after = k.kept.after;
+        let mut reports = Reports::new(after, k.conversation);
+        reports.drain_idle = true;
+        reports.asks_after = k.asks_after;
+        self.state.kept_session = None;
+        self.state.kept_turn = None;
+        self.state.moved_reports.insert(session.clone(), reports);
+        self.save();
+        self.check_moved(&session, after);
     }
 
     pub(super) fn read_background(&mut self, session: &str) {
@@ -441,6 +470,14 @@ impl Brain {
                     .moved_reports
                     .insert(session.to_owned(), r.clone());
             }
+            // post_background can coalesce the report with a foreground
+            // reply and flush it immediately. The saved cursor must cover
+            // this bracket even if the host dies during that flush.
+            if let Some(k) = self.kept.as_mut().filter(|k| k.kept.session == session) {
+                k.kept.after = after;
+                k.asks_after = fold.asks_after();
+                self.state.kept_turn = Some(k.to_state());
+            }
             if !stopped {
                 self.post_background(session, seq.saturating_sub(1), conversation.clone(), &fold);
             } else {
@@ -474,7 +511,7 @@ impl Brain {
         let finished = started.is_none()
             && current.retry_at.is_none()
             && !current.again
-            && current.reported
+            && (current.reported || current.drain_idle)
             && current.pending.is_empty();
         if started.is_none() {
             current.after = fold.seq();

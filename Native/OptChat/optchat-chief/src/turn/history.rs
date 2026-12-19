@@ -12,6 +12,7 @@ use cmux_chief::acp::SessionStatus;
 pub(super) struct Pending {
     terminal: Option<u64>,
     moved: Option<u64>,
+    background: Option<u64>,
     completed: Option<u64>,
     reply: Option<u64>,
 }
@@ -21,6 +22,7 @@ impl Pending {
         Self {
             terminal: fold.terminal_after(),
             moved: fold.moved_after,
+            background: fold.background_after(),
             completed: fold.completed_after,
             reply: fold.reply_after(),
         }
@@ -41,6 +43,7 @@ impl Pending {
         Ok(Self {
             terminal: read(crate::state::terminal_key(session))?,
             moved: read(crate::state::moved_key(session))?,
+            background: read(crate::state::background_key(session))?,
             completed: read(crate::state::completed_key(session))?,
             reply: read(crate::state::reply_key(session))?,
         })
@@ -52,6 +55,18 @@ impl Pending {
             && let Some(after) = fold.moved_after
         {
             writes.push((crate::state::moved_key(session), Some(after.to_string())));
+        }
+        // A completed foreground page may also contain the beginning
+        // of a report belonging to the kept session. Save its cursor in
+        // the same transaction, before the host acknowledges this page.
+        if self.background.is_none()
+            && fold.moved_after.is_none()
+            && let Some(after) = fold.background_after()
+        {
+            writes.push((
+                crate::state::background_key(session),
+                Some(after.to_string()),
+            ));
         }
         if self.terminal != fold.terminal_after() {
             writes.push((
@@ -153,8 +168,13 @@ pub fn adopt_orphan(
     }
 }
 
+pub(crate) struct Follow {
+    pub after: u64,
+    pub ordinary: bool,
+}
+
 pub(crate) enum Adoption {
-    Done(Option<u64>),
+    Done(Option<Follow>),
     Deferred,
     Running,
 }
@@ -222,13 +242,35 @@ pub(crate) fn adopt_with_reports(
             .map_err(|e| e.to_string())?
             .map(|s| s.parse::<u64>().map_err(|e| e.to_string()))
             .transpose()?;
-        if let Some(after) = following.into_iter().chain(moved).min() {
+        let background = chat
+            .state(&crate::state::background_key(&orphan.session))
+            .map_err(|e| e.to_string())?
+            .map(|s| s.parse::<u64>().map_err(|e| e.to_string()))
+            .transpose()?;
+        if following.is_none()
+            && moved.is_none()
+            && let Some(after) = background
+        {
+            // Claude may already be answering in this bracket. A cooperative
+            // interrupt here would cut the very reply we need to recover.
+            if observed == Some(SessionStatus::Closed) {
+                publish_saved(chat, &orphan.session, Some(revision))?;
+            }
+            return Ok(Adoption::Done(Some(Follow {
+                after,
+                ordinary: true,
+            })));
+        }
+        if let Some(after) = following.into_iter().chain(moved).chain(background).min() {
             // A closed journal need not contain a final tool exit. There
             // is no foreground left to wait for. Keep the report cursor
             // until its own reader has consumed the durable brackets.
             if observed == Some(SessionStatus::Closed) {
                 publish_saved(chat, &orphan.session, Some(revision))?;
-                return Ok(Adoption::Done(Some(after)));
+                return Ok(Adoption::Done(Some(Follow {
+                    after,
+                    ordinary: false,
+                })));
             }
             // A move receipt says the shell runs in the background.
             // Claude can still issue foreground work after that receipt.
@@ -249,7 +291,10 @@ pub(crate) fn adopt_with_reports(
             }
             // The brain saves the follower and removes the foreground
             // cursor together, before starting the first history read.
-            return Ok(Adoption::Done(Some(after)));
+            return Ok(Adoption::Done(Some(Follow {
+                after,
+                ordinary: false,
+            })));
         }
         // An idle-only close necessarily refuses a text turn too.
         // Only the daemon can fence a correction against a command
@@ -365,12 +410,14 @@ fn fold_orphan(
     let mut fold = TurnFold::after(after);
     let pending = Pending::read(chat, &orphan.session, after)?;
     fold.moved_after = pending.moved;
+    fold.background_after = pending.background;
     let replay = pending
         .terminal
         .into_iter()
         .chain(pending.reply)
         .chain(pending.completed)
         .chain(pending.moved)
+        .chain(pending.background)
         .chain(following.filter(|v| *v <= after))
         .min();
     let mut prefix = replay.map(TurnFold::after);

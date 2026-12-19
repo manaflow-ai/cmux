@@ -566,13 +566,15 @@ impl Brain {
                 Ok(crate::turn::Adoption::Done(cursor)) => {
                     self.state.orphan_replies.remove(&orphan.session);
                     let conversation = self.state.orphan_conversations.remove(&orphan.session);
-                    if let Some(after) = cursor {
+                    if let Some(cursor) = cursor {
+                        let after = cursor.after;
                         let reports = self
                             .state
                             .moved_reports
                             .entry(orphan.session.clone())
                             .or_insert_with(|| super::MovedReports::new(after, conversation));
                         reports.after = reports.after.min(after);
+                        reports.drain_idle |= cursor.ordinary;
                         follow.push((orphan.session.clone(), reports.after));
                         gone.extend(crate::state::hand_off_fold(&orphan.session));
                     } else {
