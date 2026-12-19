@@ -21,6 +21,7 @@ import CmuxNextFocus
 @MainActor
 @Observable
 final class NotificationCenterService {
+    func postKeyRequestBanners(_ requests: KeyRequests) -> KeyRequests { requests.postBanners(on: desktop) }
     /// `notifications.*` from cmux.json (the mute action updates it at once).
     var preferences = NotificationPreferences() {
         didSet { CmuxToastCenter.shared.styles.configure(preferences.toastStyle); soundGate.apply(preferences.sounds); mutedCells.set(preferences.mutedWorkspaces) }
