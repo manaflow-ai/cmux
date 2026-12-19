@@ -157,7 +157,12 @@ impl State {
         {
             self.max_out_id = self.max_out_id.max(n);
         }
-        if matches!(&message, Message::Request { method, .. } if method == crate::rpc::method::SESSION_PROMPT)
+        // Keep the same boundary as the agent's pending prompt. A
+        // session/prompt steer is another message to the live step.
+        if let Message::Request { method, params, .. } = &message
+            && method == crate::rpc::method::SESSION_PROMPT
+            && params.as_ref().and_then(|p| p.pointer("/_meta/steer")).and_then(Value::as_bool)
+                != Some(true)
         {
             self.uncertain_output = false;
         }

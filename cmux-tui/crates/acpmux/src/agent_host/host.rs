@@ -879,7 +879,9 @@ impl Started {
             interrupt_reader,
             codex_turns: Default::default(),
             yielded_turn: None,
-            uncertain_output: false,
+            // A replacement inherits a live pipe and only its unread
+            // suffix. A preceding yield or dropped tool is unknowable.
+            uncertain_output: resumed_at.is_some(),
             translator,
             codex,
             pgid,
