@@ -2330,8 +2330,8 @@ impl Brain {
         // sessions have been adopted. Check the durable list both before
         // settling and when consuming the queue, including across retries.
         self.fatal.is_none()
-            && (matches!(self.settings.engine, Engine::Native(_))
-                || (self.agents_up && self.state.orphans.is_empty()))
+            && self.state.orphans.is_empty()
+            && (matches!(self.settings.engine, Engine::Native(_)) || self.agents_up)
     }
 
     /// Posts a notice once, now or as soon as the conversation is known.

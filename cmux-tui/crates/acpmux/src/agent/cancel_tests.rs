@@ -4,6 +4,7 @@ use serde_json::json;
 
 fn pending() -> Arc<Mutex<Pending>> {
     Arc::new(Mutex::new(Pending {
+        prompt: None,
         map: HashMap::new(),
         orphans: Default::default(),
         cancelled: Default::default(),

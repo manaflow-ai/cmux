@@ -295,17 +295,15 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     held: Option<&(dyn Fn() -> bool + Send + Sync)>,
     on_sent: F,
 ) -> Result<Value, RpcError> {
-    let extension_steer = if steer {
-        match session.read_meta(|m| steer_wire(m.agent_info.as_ref())) {
-            SteerWire::Queue => {
-                return Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
-            }
-            SteerWire::Extension => true,
-            SteerWire::Prompt => false,
-        }
+    let wire = if steer {
+        session.read_meta(|m| steer_wire(m.agent_info.as_ref()))
     } else {
-        false
+        SteerWire::Prompt
     };
+    if wire == SteerWire::Queue {
+        return Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
+    }
+    let extension_steer = matches!(wire, SteerWire::Extension | SteerWire::OpenCode);
     let mut ended = session.steer_end.subscribe();
     let handoff_steer = child.translator.is_none()
         && session.read_meta(|m| answers_earlier_prompt_early(m.agent_info.as_ref()));
@@ -426,12 +424,24 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
         }
         // timeout: this receipt only acknowledges injection. A broken adapter can leave the
         // queue waiting forever. An unknown receipt must never trigger a duplicate prompt.
-        tokio::time::timeout(std::time::Duration::from_secs(15), send)
+        let receipt = tokio::time::timeout(std::time::Duration::from_secs(15), send)
             .await
             .map_err(|_| {
                 RpcError::internal("steer.receipt_unknown: agent did not acknowledge steering")
             })?
-            .and_then(extension_result)
+            .and_then(extension_result)?;
+        // OpenCode checks activity before it prepares the steer. If the
+        // prompt ends meanwhile, it can reply "injected" to an idle queue
+        // without resuming it. Never mark that as read or replay it.
+        if wire == SteerWire::OpenCode
+            && (!child.prompt_pending().await
+                || session.turn().is_none_or(|t| t.turn_id != turn_id))
+        {
+            return Err(RpcError::internal(
+                "steer.receipt_unknown: OpenCode completed before confirming the correction",
+            ));
+        }
+        Ok(receipt)
     };
     tokio::pin!(request);
     loop {
@@ -897,7 +907,10 @@ impl Hub {
                         || waits
                         || inbox_notice
                         || session.read_meta(|m| {
-                            steer_wire(m.agent_info.as_ref()) == SteerWire::Extension
+                            matches!(
+                                steer_wire(m.agent_info.as_ref()),
+                                SteerWire::Extension | SteerWire::OpenCode
+                            )
                         })
                     {
                         let msg = json!({"promptId": prompt_id, "turnId": turn_id});

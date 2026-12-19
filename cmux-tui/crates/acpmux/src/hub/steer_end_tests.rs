@@ -65,5 +65,5 @@ fn opencode_uses_its_advertised_steering_extension_on_v2() {
     assert!(!init_supports_steering(&current));
     current["_meta"] = json!({"steering":{"supported":true}});
     assert!(init_supports_steering(&current));
-    assert_eq!(steer_wire(current.get("agentInfo")), SteerWire::Extension);
+    assert_eq!(steer_wire(current.get("agentInfo")), SteerWire::OpenCode);
 }

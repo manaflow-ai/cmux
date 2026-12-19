@@ -55,7 +55,13 @@ impl ChildAgent {
             if self.is_broken() {
                 return Err(RpcError::internal(LINK_UNLOGGED));
             }
-            p.map.insert(key(&Value::from(id)), tx);
+            let wire = key(&Value::from(id));
+            if method == crate::rpc::method::SESSION_PROMPT
+                && params.pointer("/_meta/steer").and_then(Value::as_bool) != Some(true)
+            {
+                p.prompt = Some(wire.clone());
+            }
+            p.map.insert(wire, tx);
         }
         let mut abandoned = Abandoned {
             pending: self.pending.clone(),
@@ -206,6 +212,19 @@ impl ChildAgent {
             Err(e) => Message::err(id, e),
         };
         self.write_fenced(&msg, fence).await
+    }
+
+    pub(crate) async fn prompt_pending(&self) -> bool {
+        let p = self.pending.lock().await;
+        p.prompt.as_ref().is_some_and(|wire| p.map.contains_key(wire))
+    }
+
+    pub(crate) async fn await_prompt_response(
+        &self,
+        id: Id,
+    ) -> oneshot::Receiver<Result<Value, RpcError>> {
+        self.pending.lock().await.prompt = Some(key(&id));
+        self.await_response(id).await
     }
 
     /// Register interest in the response to a request a previous controller

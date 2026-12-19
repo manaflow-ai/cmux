@@ -3377,6 +3377,14 @@ def main():
                     held_steering[params["sessionId"]] = rid
                     update(params["sessionId"], {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "waiting for stop"}})
                     continue
+                if prompt_text(params) == "late injection":
+                    # OpenCode can go idle while preparing the steer and acknowledge
+                    # insertion into the idle session without resuming it.
+                    with lock:
+                        original = codex_turns.pop(params["sessionId"])[0]
+                    send({"jsonrpc": "2.0", "id": original, "result": {"stopReason": "end_turn"}})
+                    send({"jsonrpc": "2.0", "id": rid, "result": {"outcome": "injected"}})
+                    continue
                 if prompt_text(params) == "ordinary follow-up":
                     with lock:
                         original = codex_turns.pop(params["sessionId"])[0]

@@ -258,3 +258,38 @@ async fn external_codex_refusal_after_stop_does_not_start_a_fallback_turn() {
     assert!(records.iter().any(|r| r.kind == "steer_withdrawn"));
     assert!(corrected.is_err() || corrected.unwrap()["stopReason"] == "cancelled");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn opencode_acknowledging_after_prompt_completion_does_not_confirm_consumption() {
+    let (hub, session) = codex_session("OpenCode", "2.4.3").await;
+    let mut events = hub.subscribe();
+    let prompt = |text: &str| vec![json!({"type":"text", "text": text})];
+    let running = {
+        let (hub, session) = (hub.clone(), session.clone());
+        tokio::spawn(
+            async move { hub.prompt(&session, prompt("external codex"), "test", false).await },
+        )
+    };
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.recv().await.unwrap();
+            if event.record.msg["params"]["update"]["content"]["text"] == "turn: external codex" {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let opts = PromptOptions { steer_only: true, ..Default::default() };
+    let got = tokio::time::timeout(
+        WAIT,
+        hub.prompt_with(&session, prompt("late injection"), "test", true, opts),
+    )
+    .await
+    .unwrap();
+    assert!(got.unwrap_err().message.starts_with("steer.receipt_unknown"));
+    tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
+    let records = hub.events(&session.id, 0, 1_000_000).unwrap();
+    assert!(!records.iter().any(|e| matches!(e.kind.as_str(), "steer_read" | "queued")));
+    assert_eq!(records.iter().filter(|e| e.dir == "out" && e.kind == "session/prompt").count(), 1);
+}

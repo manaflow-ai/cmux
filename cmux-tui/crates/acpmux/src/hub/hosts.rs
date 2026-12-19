@@ -90,12 +90,12 @@ pub(super) struct OpenWork {
     /// (`unread_steer.rs`).
     steer_prompts: HashMap<String, String>,
     /// Extension replies acknowledge an injection and can never end the turn.
-    #[serde(default)]
+    #[serde(default, alias = "codex_steers")]
     extension_steers: std::collections::HashSet<String>,
     /// An extension can refuse delivery after its original turn has closed.
     /// Retain its wire id, prompt id and authoritative refusal until the
     /// fallback is queued (or the sender withdraws it).
-    #[serde(default)]
+    #[serde(default, alias = "late_codex")]
     late_extensions: std::collections::BTreeMap<String, (Value, String, Option<Value>)>,
     /// Agent requests to this host with no logged answer: (id, method,
     /// params, hostSeq).
@@ -1156,7 +1156,7 @@ impl Hub {
                         Some(_) => None,
                         None => match &work.prompt_response {
                             Some(logged) => Some(logged_response(logged)),
-                            None => Some(child.await_response(request_id).await),
+                            None => Some(child.await_prompt_response(request_id).await),
                         },
                     };
                     // The steers still unanswered: one of them may end the turn. One its agent

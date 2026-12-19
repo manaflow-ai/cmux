@@ -42,6 +42,7 @@ pub(in crate::hub) fn answers_earlier_prompt_early(info: Option<&Value>) -> bool
 pub(in crate::hub) enum SteerWire {
     Prompt,
     Extension,
+    OpenCode,
     Queue,
 }
 
@@ -59,7 +60,7 @@ pub(in crate::hub) fn steer_wire(info: Option<&Value>) -> SteerWire {
                 .and_then(Value::as_str)
                 .and_then(|v| v.split('.').next()?.parse::<u32>().ok());
             return if major.is_some_and(|n| n >= 2) {
-                SteerWire::Extension
+                SteerWire::OpenCode
             } else {
                 SteerWire::Prompt
             };

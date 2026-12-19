@@ -127,3 +127,21 @@ async fn codex_recovery_keeps_an_unread_agent_message_held_on_stop() {
         assert!(session.queue().iter().any(|q| q.prompt_id == "p-1" && q.held));
     }
 }
+
+#[tokio::test]
+async fn a_live_restore_checks_the_stop_hold_even_when_the_scan_saw_no_pause() {
+    let (hub, session) = hub_with_a_steer();
+    hub.append(
+        &session,
+        "mux",
+        "queued",
+        json!({"promptId":"p-1", "turnId":"t-new", "text":"task",
+        "control":"local", "fromAgent":"other", "trustGate":false,
+        "_meta":{"provenance":{"kind":"session_message","from":"other"}}}),
+    );
+    hub.hold_agent_messages(&session, "t-1");
+    hub.restore_queue_only(&session, Some("p-1"));
+    assert!(session.queue().iter().any(|q| q.prompt_id == "p-1" && q.held));
+    let records = hub.events(&session.id, 0, 1_000_000).unwrap();
+    assert!(records.iter().any(|e| e.kind == "queue_paused" && e.msg["held"] == json!(["p-1"])));
+}
