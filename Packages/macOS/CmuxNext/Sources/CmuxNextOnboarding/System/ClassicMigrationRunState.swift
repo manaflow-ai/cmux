@@ -113,6 +113,8 @@ public final class ClassicMigrationRunState {
     public let hosts: [String: DaemonService]
     /// The window each classic window's workspaces go to, by index.
     public let targets: [String]
+    /// Every item the run handles, including per-window Docks.
+    private let totalHandled: Int
     public var unreachable = Set<String>()
     public var lastError: (any Error)?
     public var reveal: String?
@@ -133,14 +135,15 @@ public final class ClassicMigrationRunState {
         self.groups = groups
         self.hosts = hosts
         self.targets = targets
+        self.totalHandled = plan.windows.reduce(0) { $0 + $1.workspaces.count + ($1.dock == nil ? 0 : 1) }
         self.progress = progress
     }
 
     /// One more of the plan's workspaces was handled: opened, left in classic or failed.
     public func handled() {
         handledCount += 1
-        progress?(ClassicImportProgress(fraction: Double(handledCount) / Double(max(plan.workspaces.count, 1)),
-                                       handled: handledCount, total: plan.workspaces.count))
+        progress?(ClassicImportProgress(fraction: Double(handledCount) / Double(max(totalHandled, 1)),
+                                       handled: handledCount, total: totalHandled))
     }
 }
 
