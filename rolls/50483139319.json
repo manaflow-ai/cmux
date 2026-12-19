@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50483139319",
+  "recorded_at": "2026-12-19T12:00:08Z",
+  "reason": "cmux-tui c0c3c6d3f49e changes the image's cmux-tui (pinned c684c15571cf)",
+  "dry_run": false,
+  "cmux_tui": "c0c3c6d3f49ee3baab008d8fbc8095669159daf5",
+  "fixes": [
+    {
+      "sha": "c0c3c6d3f49ee3baab008d8fbc8095669159daf5",
+      "mergedAt": "2026-12-19T11:27:30Z",
+      "subject": "build(cmux-computer-use): gate zbus, wayland, objc2, block2, and cmux-process behind desktop feature (#86907)"
+    },
+    {
+      "sha": "dcdf3d966afd4ea2960b2a78de0018f353e97b53",
+      "mergedAt": "2026-12-19T11:27:04Z",
+      "subject": "build(acpmux): split pure cmux-wallpaper-signature crate to remove naga from acpmux (#86885)"
+    },
+    {
+      "sha": "6619afec7fda32ed38ecce7c9caf534df833ac83",
+      "mergedAt": "2026-12-19T11:25:09Z",
+      "subject": "chore(next): base autofix at 3ffc9e650f00"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T12:00:08Z",
+    "snapshot_id": "sh-1d38bf8b78e941dd92541accc16ba541",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50483139319): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2f1238808a62f67865f26b72a24f4f48803b27c9",
+    "image": "cloud-native-auto-c0c3c6d3-50483139319-1",
+    "revision": "ci-50483139319-1",
+    "at": "2026-12-19T12:00:08Z"
+  },
+  "rolled_back": false
+}
