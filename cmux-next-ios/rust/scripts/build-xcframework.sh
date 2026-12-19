@@ -100,7 +100,7 @@ fi
 cd "$rust_dir"
 installed="$(rustup target list --installed)"
 for target in "${targets[@]}"; do
-  grep -qx "$target" <<<"$installed" || rustup target add "$target"
+  grep -qx "$target" < <(printf '%s\n' "$installed") || rustup target add "$target"
 done
 
 # webrtc-util depends on nix 0.26, whose Apple system-control socket code

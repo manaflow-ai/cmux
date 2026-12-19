@@ -120,9 +120,10 @@ set -euo pipefail
 echo "ditto $*" >> "${TEST_CALLS:?}"
 dest_lib="$4"
 app="$dest_lib/cmux Files (dev).app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/_CodeSignature"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/_CodeSignature"
 printf '<plist/>\n' > "$app/Contents/Info.plist"
 printf '<plist/>\n' > "$app/Contents/_CodeSignature/CodeResources"
+printf 'res-v1\n' > "$app/Contents/Resources/config.txt"
 printf '#!/bin/sh\necho files-host\n' > "$app/Contents/MacOS/cmux-files-host"
 chmod 755 "$app/Contents/MacOS/cmux-files-host"
 STUB
@@ -186,6 +187,21 @@ EOF
   out5="$(run_embed "$bin" 2>&1)"
   grep -q "embedded cmux Files (dev) sha256 $sha" < <(printf '%s\n' "$out5") || fail "tamper did not re-embed: $out5"
   grep -q "^ditto " "$calls" || fail "tamper did not re-extract"
+
+  # Tampering with Contents/Resources/ (or adding an unsealed file under Contents/) must also invalidate.
+  printf 'tampered-resource\n' >> "$build/cmux DEV.app/Contents/Library/cmux Files (dev).app/Contents/Resources/config.txt"
+  : > "$calls"
+  local out6
+  out6="$(run_embed "$bin" 2>&1)"
+  grep -q "embedded cmux Files (dev) sha256 $sha" < <(printf '%s\n' "$out6") || fail "resource tamper did not re-embed: $out6"
+  grep -q "^ditto " "$calls" || fail "resource tamper did not re-extract"
+
+  printf 'stray\n' > "$build/cmux DEV.app/Contents/Library/cmux Files (dev).app/Contents/stray.txt"
+  : > "$calls"
+  local out7
+  out7="$(run_embed "$bin" 2>&1)"
+  grep -q "embedded cmux Files (dev) sha256 $sha" < <(printf '%s\n' "$out7") || fail "stray Contents file did not re-embed: $out7"
+  grep -q "^ditto " "$calls" || fail "stray Contents file did not re-extract"
 }
 
 # =============================================================================
@@ -208,13 +224,22 @@ test_cef_credits_and_license() {
   "$ROOT/scripts/cmux-next/install-cef-license.sh" "$dist" "$res"
   [[ -f "$res/LICENSE.txt" ]] || fail "missing LICENSE.txt"
 
-  # 2nd run must hit credits cache without gzip/gunzip AND preserve both mtimes.
-  cat > "$nogzip/gzip" <<'STUB'
+  # 2nd run must hit credits cache without re-compressing (only gzip -t verification allowed) AND preserve both mtimes.
+  local real_gzip
+  real_gzip="$(command -v gzip)"
+  cat > "$nogzip/gzip" <<STUB
 #!/bin/sh
-echo "gzip must not run on warm credits cache hit" >&2
+if [ "\${1:-}" = "-t" ]; then
+  exec "$real_gzip" "\$@"
+fi
+echo "gzip compression must not run on warm credits cache hit: \$*" >&2
 exit 96
 STUB
-  cp "$nogzip/gzip" "$nogzip/gunzip"
+  cat > "$nogzip/gunzip" <<'STUB'
+#!/bin/sh
+echo "gunzip must not run on warm credits cache hit" >&2
+exit 96
+STUB
   chmod 755 "$nogzip/gzip" "$nogzip/gunzip"
 
   local m_cred_before m_lic_before m_cred_after m_lic_after
@@ -229,6 +254,17 @@ STUB
   m_lic_after="$(file_mtime_ns "$res/LICENSE.txt")"
   [[ "$m_cred_before" == "$m_cred_after" ]] || fail "warm install-cef-credits.sh clobbered mtime"
   [[ "$m_lic_before" == "$m_lic_after" ]] || fail "warm install-cef-license.sh clobbered mtime"
+
+  # Corrupt cached .gz must be detected via gzip -t, removed, and self-healed.
+  local cached_gz
+  for cached_gz in "$cache"/*.gz; do
+    printf 'not-valid-gzip-data' > "$cached_gz"
+  done
+  rm -f "$res/CREDITS.html.gz"
+  CMUX_CEF_CREDITS_CACHE_DIR="$cache" \
+    "$ROOT/scripts/cmux-next/install-cef-credits.sh" "$dist" "$res" 154.0.8037.58
+  gzip -t "$res/CREDITS.html.gz" || fail "corrupt cache self-heal did not produce valid gzip"
+  grep -q "credits v1" < <(gunzip -c "$res/CREDITS.html.gz") || fail "self-healed credits content mismatch"
 }
 
 test_ensure_signed_pinned_asset

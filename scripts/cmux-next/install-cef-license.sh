@@ -20,6 +20,9 @@ sha256_of() {
   fi
 }
 
+tmp=""
+trap '[[ -z "$tmp" ]] || rm -f "$tmp"' EXIT
+
 deliver_license() {
   local src="$1"
   if [[ "$src" -ef "$out" ]]; then
@@ -28,9 +31,10 @@ deliver_license() {
   if [[ -f "$out" && ! -L "$out" ]] && cmp -s "$src" "$out"; then
     return 0
   fi
-  local tmp="$out.tmp.$$"
+  tmp="$out.tmp.$$"
   cp "$src" "$tmp"
   mv -f "$tmp" "$out"
+  tmp=""
 }
 
 for candidate in "$dist/LICENSE.txt" "$dist/$fw/Resources/LICENSE.txt"; do

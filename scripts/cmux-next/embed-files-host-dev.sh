@@ -44,47 +44,50 @@ embed_dest_sig() {
   /usr/bin/python3 -I - "$dest" <<'PY'
 import hashlib, os, stat, sys
 dest = sys.argv[1]
-required = [
-    os.path.join(dest, "Contents", "Info.plist"),
-    os.path.join(dest, "Contents", "_CodeSignature", "CodeResources"),
-]
+try:
+    dst_st = os.lstat(dest)
+except OSError:
+    sys.exit(0)
+if not stat.S_ISDIR(dst_st.st_mode):
+    sys.exit(0)
+required = {
+    os.path.join("Contents", "Info.plist"),
+    os.path.join("Contents", "_CodeSignature", "CodeResources"),
+}
+macos_prefix = os.path.join("Contents", "MacOS") + os.sep
 entries = []
-for req in required:
-    try:
-        st = os.lstat(req)
-    except OSError:
-        sys.exit(0)
-    if not stat.S_ISREG(st.st_mode):
-        sys.exit(0)
-    entries.append((os.path.relpath(req, dest), st.st_size, st.st_mtime_ns))
-macos_dir = os.path.join(dest, "Contents", "MacOS")
+seen = set()
 macos_count = 0
-for sub in ("MacOS", "Frameworks"):
-    base = os.path.join(dest, "Contents", sub)
-    if not os.path.isdir(base):
-        continue
-    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
-        dirnames.sort()
-        for dn in dirnames:
-            if os.path.islink(os.path.join(dirpath, dn)):
-                sys.exit(0)
-        filenames.sort()
-        for fn in filenames:
-            fp = os.path.join(dirpath, fn)
-            try:
-                st = os.lstat(fp)
-            except OSError:
-                sys.exit(0)
-            if not stat.S_ISREG(st.st_mode):
-                sys.exit(0)
-            if dirpath == macos_dir or dirpath.startswith(macos_dir + os.sep):
-                macos_count += 1
-            entries.append((os.path.relpath(fp, dest), st.st_size, st.st_mtime_ns))
-if macos_count == 0:
+for dirpath, dirnames, filenames in os.walk(dest, followlinks=False):
+    dirnames.sort()
+    for dn in dirnames:
+        dp = os.path.join(dirpath, dn)
+        try:
+            st = os.lstat(dp)
+        except OSError:
+            sys.exit(0)
+        if not stat.S_ISDIR(st.st_mode):
+            sys.exit(0)
+        entries.append(("D", os.path.relpath(dp, dest), 0, 0))
+    filenames.sort()
+    for fn in filenames:
+        fp = os.path.join(dirpath, fn)
+        try:
+            st = os.lstat(fp)
+        except OSError:
+            sys.exit(0)
+        if not stat.S_ISREG(st.st_mode):
+            sys.exit(0)
+        rel = os.path.relpath(fp, dest)
+        seen.add(rel)
+        if rel.startswith(macos_prefix):
+            macos_count += 1
+        entries.append(("F", rel, st.st_size, st.st_mtime_ns))
+if not required.issubset(seen) or macos_count == 0:
     sys.exit(0)
 h = hashlib.sha256()
-for rel, size, mtime_ns in sorted(entries):
-    h.update(f"{rel}\0{size}\0{mtime_ns}\n".encode("utf-8"))
+for kind, rel, size, mtime_ns in sorted(entries):
+    h.update(f"{kind}\0{rel}\0{size}\0{mtime_ns}\n".encode("utf-8"))
 print(h.hexdigest())
 PY
 }
@@ -116,47 +119,50 @@ if not want:
     want = h.hexdigest()
 
 def calc_dest_sig():
-    required = [
-        os.path.join(dest, "Contents", "Info.plist"),
-        os.path.join(dest, "Contents", "_CodeSignature", "CodeResources"),
-    ]
+    try:
+        dst_st = os.lstat(dest)
+    except OSError:
+        return ""
+    if not stat.S_ISDIR(dst_st.st_mode):
+        return ""
+    required = {
+        os.path.join("Contents", "Info.plist"),
+        os.path.join("Contents", "_CodeSignature", "CodeResources"),
+    }
+    macos_prefix = os.path.join("Contents", "MacOS") + os.sep
     entries = []
-    for req in required:
-        try:
-            st = os.lstat(req)
-        except OSError:
-            return ""
-        if not stat.S_ISREG(st.st_mode):
-            return ""
-        entries.append((os.path.relpath(req, dest), st.st_size, st.st_mtime_ns))
-    macos_dir = os.path.join(dest, "Contents", "MacOS")
+    seen = set()
     macos_count = 0
-    for sub in ("MacOS", "Frameworks"):
-        base = os.path.join(dest, "Contents", sub)
-        if not os.path.isdir(base):
-            continue
-        for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
-            dirnames.sort()
-            for dn in dirnames:
-                if os.path.islink(os.path.join(dirpath, dn)):
-                    return ""
-            filenames.sort()
-            for fn in filenames:
-                fp = os.path.join(dirpath, fn)
-                try:
-                    st = os.lstat(fp)
-                except OSError:
-                    return ""
-                if not stat.S_ISREG(st.st_mode):
-                    return ""
-                if dirpath == macos_dir or dirpath.startswith(macos_dir + os.sep):
-                    macos_count += 1
-                entries.append((os.path.relpath(fp, dest), st.st_size, st.st_mtime_ns))
-    if macos_count == 0:
+    for dirpath, dirnames, filenames in os.walk(dest, followlinks=False):
+        dirnames.sort()
+        for dn in dirnames:
+            dp = os.path.join(dirpath, dn)
+            try:
+                st = os.lstat(dp)
+            except OSError:
+                return ""
+            if not stat.S_ISDIR(st.st_mode):
+                return ""
+            entries.append(("D", os.path.relpath(dp, dest), 0, 0))
+        filenames.sort()
+        for fn in filenames:
+            fp = os.path.join(dirpath, fn)
+            try:
+                st = os.lstat(fp)
+            except OSError:
+                return ""
+            if not stat.S_ISREG(st.st_mode):
+                return ""
+            rel = os.path.relpath(fp, dest)
+            seen.add(rel)
+            if rel.startswith(macos_prefix):
+                macos_count += 1
+            entries.append(("F", rel, st.st_size, st.st_mtime_ns))
+    if not required.issubset(seen) or macos_count == 0:
         return ""
     dh = hashlib.sha256()
-    for rel, size, mtime_ns in sorted(entries):
-        dh.update(f"{rel}\0{size}\0{mtime_ns}\n".encode("utf-8"))
+    for kind, rel, size, mtime_ns in sorted(entries):
+        dh.update(f"{kind}\0{rel}\0{size}\0{mtime_ns}\n".encode("utf-8"))
     return dh.hexdigest()
 
 dest_sig = calc_dest_sig()

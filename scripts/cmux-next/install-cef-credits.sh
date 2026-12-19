@@ -19,9 +19,9 @@ plain="$resources/CREDITS.html"
 cache_dir="${CMUX_CEF_CREDITS_CACHE_DIR:-}"
 if [[ -z "$cache_dir" && -n "${HOME:-}" ]]; then
   if [[ "$(uname -s)" == Darwin ]]; then
-    cache_dir="$HOME/Library/Caches/cmux/cef-credits"
+    cache_dir="$HOME/Library/Caches/cmux-next/cef-credits"
   else
-    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/cef-credits"
+    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/cmux-next/cef-credits"
   fi
 fi
 
@@ -33,26 +33,37 @@ sha256_of() {
   fi
 }
 
+tmp=""
+trap '[[ -z "$tmp" ]] || rm -f "$tmp"' EXIT
+
 deliver_gz() {
   local src_gz="$1"
   rm -f "$plain"
   if [[ -f "$out" && ! -L "$out" ]] && cmp -s "$src_gz" "$out"; then
     return 0
   fi
-  local tmp="$out.tmp.$$"
+  tmp="$out.tmp.$$"
   cp "$src_gz" "$tmp"
   mv -f "$tmp" "$out"
+  tmp=""
 }
 
-tmp=""
-trap '[[ -z "$tmp" ]] || rm -f "$tmp"' EXIT
+try_cached_gz() {
+  local cached_gz="$1"
+  [[ -n "$cached_gz" && -f "$cached_gz" && ! -L "$cached_gz" ]] || return 1
+  if [[ -s "$cached_gz" ]] && gzip -t "$cached_gz" 2>/dev/null; then
+    deliver_gz "$cached_gz"
+    return 0
+  fi
+  rm -f "$cached_gz" 2>/dev/null || true
+  return 1
+}
 
 for candidate in "$dist/$fw/Resources/CREDITS.html" "$dist/CREDITS.html"; do
   if [[ -f "$candidate" ]]; then
     key="cand-$(sha256_of "$candidate")"
     cached="${cache_dir:+$cache_dir/$key.gz}"
-    if [[ -n "$cached" && -f "$cached" && ! -L "$cached" ]]; then
-      deliver_gz "$cached"
+    if try_cached_gz "$cached"; then
       exit 0
     fi
     tmp="$out.tmp.$$"
@@ -77,8 +88,7 @@ if [[ ! "$chromium" =~ ^[0-9]+(\.[0-9]+){3}$ || ! -f "$stock" ]]; then
 fi
 key="stock-${chromium}-$(sha256_of "$stock")"
 cached="${cache_dir:+$cache_dir/$key.gz}"
-if [[ -n "$cached" && -f "$cached" && ! -L "$cached" ]]; then
-  deliver_gz "$cached"
+if try_cached_gz "$cached"; then
   exit 0
 fi
 tmp="$out.tmp.$$"
