@@ -318,12 +318,37 @@ impl EventFilter {
         let Some(kinds) = &self.kinds else { return true };
         kinds.iter().any(|k| match k.as_str() {
             "all" => true,
-            "transcript" => is_transcript(rec),
+            "transcript" => {
+                is_transcript(rec)
+                    && !(self.subagent.is_none() && is_ignored_antigravity_child_tool(rec))
+            }
             "mux" => rec.dir == "mux",
             "wire" => is_wire(rec),
             exact => rec.kind == exact,
         })
     }
+}
+
+/// Whether `rec` is an Antigravity child-scoped bare tool update (`tool_call` / `tool_call_update`
+/// with `<child_uuid>:<call_id>` tagged onto `_meta.acpmux.subagent` without any lifecycle change
+/// in `_meta.acpmux.subagents`): the parent transcript ignores it and the child's own drawer pulls
+/// its full transcript from `_acpmux/subagent_transcript`, so omitting it from parent `transcript`
+/// pages keeps byte-bounded pages from filling with invisible child tool traffic.
+fn is_ignored_antigravity_child_tool(rec: &EventRecord) -> bool {
+    if !is_agent_update(rec) || !matches!(rec.kind.as_str(), "tool_call" | "tool_call_update") {
+        return false;
+    }
+    let Some(params) = rec.msg.get("params") else { return false };
+    let Some(mux) = params.pointer("/_meta/acpmux") else { return false };
+    if mux.get("subagent").and_then(Value::as_str).is_none() {
+        return false;
+    }
+    if mux.get("subagents").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
+        return false;
+    }
+    let Some(update) = params.get("update") else { return false };
+    let sid = params.get("sessionId").and_then(Value::as_str);
+    crate::subagents::antigravity::is_antigravity_child_tool_call(update, sid)
 }
 
 /// Whether `rec` is one of subagent `id`'s own records: an agent update acpmux tagged with it, or
@@ -865,7 +890,7 @@ impl Hub {
             }
             // Its bytes, once its superseded content is out: whether it goes out whole.
             let mut sized = None;
-            let moot = match superseded.as_mut() {
+            let verdict = match superseded.as_mut() {
                 Some(superseded)
                     if matches
                         || crate::store::starts_prompt(rec.dir.as_bytes(), rec.kind.as_bytes()) =>
@@ -876,11 +901,16 @@ impl Hub {
                         over.is_none_or(|max| bytes <= max)
                     })
                 }
-                _ => None,
+                _ => crate::store::SupersededVerdict::Keep,
             };
-            if !matches {
+            if !matches || verdict == crate::store::SupersededVerdict::DropCurrent {
                 return true;
             }
+            let moot = match verdict {
+                crate::store::SupersededVerdict::DropSlot(slot) => Some(slot),
+                crate::store::SupersededVerdict::Keep
+                | crate::store::SupersededVerdict::DropCurrent => None,
+            };
             let (mut rec, rec_bytes) = filter.shape(rec, sized, over);
             // A chunk of the stream the record after it goes on with joins it, within what the
             // page and one record may still hold (`chunk_join.rs`); it takes no slot of `limit`.
