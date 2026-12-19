@@ -1828,6 +1828,21 @@ pub const EXIT_BUDGET: Duration = SHUTDOWN_BUDGET
     .saturating_add(crate::hub::AGENT_END_BUDGET)
     .saturating_add(Duration::from_secs(8));
 
+/// The pid recorded in the lock at `path` while that lock is held, or the recorded pid when a
+/// process still runs but the lock file was not readable as held (a failed stop's report).
+pub(crate) fn lock_holder_pid(path: &std::path::Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        lock::live_holder_pid(path)
+            .or_else(|| std::fs::read_to_string(path).ok()?.lines().next()?.trim().parse().ok())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Wait until no daemon holds this home's lock (the running one exited),
 /// at most [`EXIT_BUDGET`]. True when it was released.
 pub async fn wait_for_exit() -> bool {
