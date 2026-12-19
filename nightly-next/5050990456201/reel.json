@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "build": "5050990456201",
+  "notes": "notes/5050990456201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 87030,
+      "title": "perf(webviews): parallelize React Compiler transforms during dev server and cache warming",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87030/hv-185643f51a27-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 87025,
+      "title": "ci: fix base-red nightly-pr-build sparse-checkout and network allowlist",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87028,
+      "title": "fix(cmux-next-loop): gate keep-warm on macOS kernel memory pressure and swap GB, not dynamic swap ratio",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86988,
+      "title": "Show how to start a Linux session without a systemd user manager",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87019,
+      "title": "perf(webviews): fast-skip clean files in check-key-hints and check-glass-levels",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/87019/hv-f136f3debf85-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87022,
+      "title": "perf(webviews): default shared React Compiler transform cache in chief-web and guest-page builders",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86842,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-9f7ec1835d11aa70ecdbc25c92982aafd6922b29",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
