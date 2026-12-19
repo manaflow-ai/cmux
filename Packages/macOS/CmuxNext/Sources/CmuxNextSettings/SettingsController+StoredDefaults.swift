@@ -56,9 +56,9 @@ extension SettingsController {
     }
 
     /// Import values that Classic kept outside its config file, after the person accepts the import.
-    public func importClassicDefaults(marker: UserDefaults) async throws {
-        try await importClassicShortcuts(marker: marker)
-        try await importClassicPreferences(marker: marker)
+    public func importClassicDefaults(marker: UserDefaults, retry: Bool = false) async throws {
+        try await importClassicShortcuts(marker: marker, retry: retry)
+        try await importClassicPreferences(marker: marker, retry: retry)
     }
 
     /// The record `restoreWronglyForgottenDefaults` keeps beside the file; it also marks that it ran.
@@ -231,18 +231,22 @@ extension SettingsController {
 }
 
 extension SettingsController {
-    /// Imports Classic's config after the person confirms. The marker makes this a durable
-    /// one-time action while a nonempty NEXT file keeps its values and receives only missing
-    /// Classic keys. The copied document then goes through the normal Classic key migration.
+    /// Launch imports once. An explicit retry after consent checks for missing keys again,
+    /// even if the previous run had no source. The owner checks each key at publish time.
     public func importClassicConfig(
         marker: UserDefaults,
         classicURL: URL? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        preserveNextSidebarRowDefaults: Bool = false
+        preserveNextSidebarRowDefaults: Bool = false,
+        retry: Bool = false,
+        terminalPoints: Double? = nil,
+        chromePoints: Double = 13
     ) async throws {
-        guard !marker.bool(forKey: Self.classicConfigImportedKey) else { return }
+        guard retry || !marker.bool(forKey: Self.classicConfigImportedKey) else { return }
         let classic = classicURL ?? CmuxConfigFile.classicURL(environment: environment)
-        let allEdits = try await file.missingClassicSettings(from: classic)
+        let allEdits = try await file.missingClassicSettings(
+            from: classic, terminalPoints: terminalPoints, chromePoints: chromePoints,
+            magnification: marker.object(forKey: "globalFontMagnificationPercent").flatMap(ClassicPreferenceImport.json))
         let edits = preserveNextSidebarRowDefaults ? allEdits.filter { edit in
             let p = edit.path
             if p == ["sidebar", "showWorkspaceDirectory"] { return false }
@@ -253,7 +257,6 @@ extension SettingsController {
             _ = try await file.setUnset(edits)
             await reloadAfterWrite()
         }
-        _ = try await migrateClassicSettings()
         marker.set(true, forKey: Self.classicConfigImportedKey)
     }
 
