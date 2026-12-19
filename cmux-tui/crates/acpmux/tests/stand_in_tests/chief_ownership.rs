@@ -144,3 +144,44 @@ async fn a_restart_keeps_standalone_socket_pins_out_of_app_handoffs() {
     assert!(!foreign.is_finished(), "a Chief launch contacted the unrelated TUI");
     foreign.abort();
 }
+
+pub(super) fn drop_home(home: &Path, name: &str) {
+    let config = home.join("config.json");
+    let mut data: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    let env = data["presets"][name]["env"].as_object_mut().unwrap();
+    assert!(env.remove("MUX_HOME").is_some());
+    std::fs::write(config, data.to_string()).unwrap();
+}
+
+pub(super) async fn check_saved(
+    client: &mut Rpc,
+    user: &Path,
+    name: &str,
+    mux: &Path,
+    daemon: &Path,
+    owner: bool,
+) {
+    let made = client
+        .call(
+            "session/new",
+            json!({"cwd":user,"mcpServers":[],"_meta":{"acpmux":{"harness":"fcodex","preset":name}}}),
+        )
+        .await;
+    if owner {
+        let sid = made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
+        for (key, path) in [("CMUX_TUI_SOCKET", daemon), ("MUX_HOME", mux)] {
+            assert_eq!(
+                client.prompt_text(sid, &format!("env: {key}")).await,
+                format!("{key}={}", path.display())
+            );
+        }
+        client.call("_acpmux/kill", json!({"sessionId":sid})).await;
+    } else {
+        assert!(
+            made["error"]["message"]
+                .as_str()
+                .is_some_and(|s| s.contains("Chief home") || s.contains("not installed")),
+            "saved turn without an owner: {made}"
+        );
+    }
+}

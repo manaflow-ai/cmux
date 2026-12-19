@@ -1025,3 +1025,35 @@ async fn set_chat_route_rejects_disabled_routes() {
     );
     hub.shutdown_all().await;
 }
+
+/// A saved session can outlive its preset. Rebuilding the harness
+/// without the owner's restrictions must fail before it can launch.
+#[tokio::test]
+async fn a_missing_chief_preset_is_refused_at_respawn() {
+    let root = tempfile::tempdir().unwrap();
+    let (hub, profile) = fixture(root.path());
+    let mut meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA,
+        "id": "saved-chief",
+        "name": "saved-chief",
+        "harness": "route-fake",
+        "cwd": root.path(),
+        "status": "idle",
+        "createdAt": 1,
+        "updatedAt": 1
+    }))
+    .unwrap();
+    for name in [
+        "optchat-chief-codex-2e448bc2",
+        "optchat-chief-other-2e448bc2",
+        "optchat-sub-2e448bc2-codex",
+        "optchat-compact-2e448bc2-slot-1",
+    ] {
+        meta.preset = Some(name.to_owned());
+        let result = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await;
+        assert!(
+            result.is_err_and(|e| e.message.contains(name) && e.message.contains("not installed")),
+            "a missing Chief preset can lose its launch environment: {name}"
+        );
+    }
+}

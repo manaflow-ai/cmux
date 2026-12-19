@@ -221,6 +221,17 @@ impl Hub {
             ) {
                 crate::provider_settings::Launch::current(provider).apply(&mut p, provider);
             }
+            // A local saved Chief can outlive its preset. Never launch
+            // it without the approved homes, tool scope and arguments.
+            if let Some(name) = &meta.preset
+                && !meta.remote_origin
+                && !cfg.presets.contains_key(name)
+                && crate::config::chief_builtins::parse(name).is_some()
+            {
+                return Err(RpcError::invalid_params(format!(
+                    "the acpmux preset {name} is not installed"
+                )));
+            }
             if let Some(name) = &meta.preset
                 && let Some(preset) = cfg.presets.get(name)
             {

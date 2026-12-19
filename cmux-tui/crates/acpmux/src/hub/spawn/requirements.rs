@@ -59,6 +59,20 @@ pub(super) fn restore_chief(
                     p.env.insert(key.into(), expand(value));
                 }
             }
+            // An explicit endpoint and credential also own the build
+            // space. Absence means unscoped. Neither an unknown owner
+            // sentinel nor a valid but unrelated app space may win.
+            let configured = |key: &str| p.env.get(key).is_some_and(|v| !v.trim().is_empty());
+            if configured("CMUX_CLOUD_V2_URL")
+                && (configured("CMUX_CLOUD_V2_TOKEN") || configured("CMUX_CLOUD_V2_TOKEN_COMMAND"))
+            {
+                for key in [cmux_build_space::ENV, cmux_build_space::MOBILE_ENV] {
+                    p.env.remove(key);
+                    if let Some(value) = profile.env.get(key) {
+                        p.env.insert(key.into(), expand(value));
+                    }
+                }
+            }
         }
         // A built-in subagent preset snapshots the launching
         // daemon's PATH. The live app's CLI goes first at exec.

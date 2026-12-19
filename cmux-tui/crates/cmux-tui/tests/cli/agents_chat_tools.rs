@@ -1030,32 +1030,38 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     // cannot fall through to a different build. A real explicit socket
     // must still win over a session's inherited owner daemon.
     let home = shell.dir.join("chief");
-    let control = home.join("state/app.sock");
-    for internal in [false, true] {
-        let mut cmd = cmux_with_home(&shell, Some(&owner_chat));
-        cmd.env("CMUX_CHIEF_HOME", &home)
-            .env("CMUX_CHIEF_OWNER_SOCKET", &shell.socket)
-            .env("CMUX_APP_DAEMON_SOCKET", home.join("state/app-daemon.sock"))
-            .env("CMUX_TUI_SOCKET", home.join("state/app-daemon.sock"))
-            .env("CMUX_SOCKET_PATH", &control)
-            .env_remove("CMUX_CHIEF_MCP_APP_PIN")
-            .arg("--app-socket")
-            .arg(&control);
-        if internal {
-            cmd.env("CMUX_CHIEF_MCP_APP_PIN", &control);
-        }
-        let (_, results) = mcp_command(cmd, &[("agents_chat_state", json!({"target":owner_chat}))]);
-        let result = &results[0];
-        if internal {
-            assert_eq!(result["isError"], false, "{result}");
-            assert_eq!(
-                result["structuredContent"]["result"]["chat"],
-                owner_chat.as_str(),
-                "{result}"
-            );
-        } else {
-            assert_eq!(result["isError"], true, "{result}");
-            assert!(result.to_string().contains("app.unreachable"), "{result}");
+    for control in [
+        home.join("state/app.sock"),
+        home.join("optchat/no-app.sock"),
+        shell.dir.join("standalone-control.sock"),
+    ] {
+        for internal in [false, true] {
+            let mut cmd = cmux_with_home(&shell, Some(&owner_chat));
+            cmd.env("CMUX_CHIEF_HOME", &home)
+                .env("CMUX_CHIEF_OWNER_SOCKET", &shell.socket)
+                .env("CMUX_APP_DAEMON_SOCKET", home.join("state/app-daemon.sock"))
+                .env("CMUX_TUI_SOCKET", home.join("state/app-daemon.sock"))
+                .env("CMUX_SOCKET_PATH", &control)
+                .env_remove("CMUX_CHIEF_MCP_APP_PIN")
+                .arg("--app-socket")
+                .arg(&control);
+            if internal {
+                cmd.env("CMUX_CHIEF_MCP_APP_PIN", &control);
+            }
+            let (_, results) =
+                mcp_command(cmd, &[("agents_chat_state", json!({"target":owner_chat}))]);
+            let result = &results[0];
+            if internal {
+                assert_eq!(result["isError"], false, "{result}");
+                assert_eq!(
+                    result["structuredContent"]["result"]["chat"],
+                    owner_chat.as_str(),
+                    "{result}"
+                );
+            } else {
+                assert_eq!(result["isError"], true, "{result}");
+                assert!(result.to_string().contains("app.unreachable"), "{result}");
+            }
         }
     }
 

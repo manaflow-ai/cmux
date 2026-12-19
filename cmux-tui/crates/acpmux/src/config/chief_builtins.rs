@@ -301,11 +301,21 @@ pub(crate) fn restore_app_route(
         return Ok(());
     }
     let ctx = Context::current();
-    let Some(root) = &ctx.chief_home else { return Ok(()) };
-    let Ok(home) = ctx.chief(&builtin.home_id) else { return Ok(()) };
-    if env.get("MUX_HOME").map(Path::new) != Some(home.as_path()) {
+    let Some(root) = &ctx.chief_home else {
+        // A standalone non-Codex preset can be installed without a
+        // home. A saved, home-bound one cannot run in that context.
+        if env.contains_key("MUX_HOME")
+            || matches!(builtin.role, Role::Turn(TurnKind::Codex | TurnKind::Brain))
+        {
+            return Err(format!("missing Chief home ({CHIEF_MUX_HOME_ENV}) for {name}"));
+        }
         return Ok(());
+    };
+    let home = ctx.chief(&builtin.home_id)?;
+    if env.get("MUX_HOME").is_some_and(|v| Path::new(v) != home) {
+        return Err("session belongs to another Chief home".to_owned());
     }
+    env.insert("MUX_HOME".into(), home.display().to_string());
     let links = cmux_home_rules::chief_home::acpmux::links(&root.to_string_lossy());
     handoff::check_owner()?;
     let restored = handoff::restored().is_some();
