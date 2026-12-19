@@ -274,3 +274,9 @@ private final class ClosedItemsBox {
     var items: [String]
     init(_ items: [String]) { self.items = items }
 }
+
+@MainActor
+private final class ClosedItemsBox {
+    var items: [String]
+    init(_ items: [String]) { self.items = items }
+}
