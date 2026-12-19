@@ -3,6 +3,7 @@ import { composerPickerEntries } from "./composerPickerEntries";
 import { useLiveSummary, useLiveSummaryValue } from "./liveSummary";
 import { acpmuxPerf } from "./perf";
 import { KeyHint } from "../../ui/KeyHint";
+import { MenuCheckGlyph } from "../../ui/MenuCheckGlyph";
 import React, {
   useCallback,
   useContext,
@@ -3047,7 +3048,11 @@ const PickerMenuItem = memo(function PickerMenuItem({
           <KeyHint keys="↩" />
         </span>
       )}
-      {current && <CheckIcon />}
+      {current && (
+        <span className="ui-menu-check" aria-hidden="true">
+          <MenuCheckGlyph />
+        </span>
+      )}
     </MenuItem>
   );
 }, samePickerRow);

@@ -33,7 +33,7 @@ import { chipFace as faceFor, harnessFace } from "./chipFace";
 import { agentDisplayName, picksOwnModel } from "./agents";
 import { agentKey } from "../shared/agentKey";
 import { isDefaultChoice, modelIdName } from "./defaultChoice";
-import { CheckIcon, ChevronIcon, SearchIcon } from "./ComposerPickers";
+import { ChevronIcon, SearchIcon } from "./ComposerPickers";
 import { PICKER_LABELS, carriedEffortForModel, readableShortName } from "./composerPickerModel";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { FORK_ICON } from "./icons/forkIcon";
@@ -105,6 +105,7 @@ import { focusRoute } from "../../ui/focusRoute";
 import { columnStatusNote, harnessStatus, railStatusNote } from "./harnessStatus";
 import { intl } from "../../ui/intl";
 import { Button } from "../../ui/Button";
+import { MenuCheckGlyph } from "../../ui/MenuCheckGlyph";
 type ModelChoice = {
   id: string;
   name: string;
@@ -577,8 +578,8 @@ const ModelRow = memo(function ModelRow({
           <StarGlyph filled={favorite} size={14} />
         </Button>
         {checked && (
-          <span className="grid size-6 place-items-center acpmux-mp-check">
-            <CheckIcon />
+          <span className="grid size-6 place-items-center ui-menu-check acpmux-mp-check" aria-hidden="true">
+            <MenuCheckGlyph />
           </span>
         )}
       </span>
