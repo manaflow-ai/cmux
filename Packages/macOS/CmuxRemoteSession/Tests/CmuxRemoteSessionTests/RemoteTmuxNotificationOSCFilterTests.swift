@@ -168,6 +168,55 @@ import Testing
         }
     }
 
+    @Test func conEmuProgressReportPassesVerbatim() {
+        // `OSC 9;4;<state>;<progress>` is a progress report, not a
+        // notification (#72445). Claude Code sends `9;4;0;0` after every turn.
+        for sequence in [
+            "\(ESC)]9;4;1;42\(BEL)",
+            "\(ESC)]9;4;0;0\(BEL)",
+            "\(ESC)]9;4;3;\(ST)",
+            "\(ESC)]9;4;2;100\(ST)",
+        ] {
+            let result = run("L\(sequence)R")
+            #expect(result.output == bytes("L\(sequence)R"))
+            #expect(result.notifications.isEmpty)
+        }
+    }
+
+    @Test func conEmuProgressReportSurvivesChunkSplits() {
+        for full in [
+            "L\(ESC)]9;4;1;42\(BEL)R",
+            "L\(ESC)]9;4;1;42\(ST)R",
+        ] {
+            let allBytes = Array(full.utf8)
+            for cut in 1..<allBytes.count {
+                var filter = RemoteTmuxNotificationOSCFilter()
+                var out = Data()
+                var notifications = 0
+                out.append(filter.filter(Data(allBytes[0..<cut])) { _, _ in notifications += 1 })
+                out.append(filter.filter(Data(allBytes[cut...])) { _, _ in notifications += 1 })
+                #expect(out == bytes(full), "split at \(cut)")
+                #expect(notifications == 0, "split at \(cut)")
+            }
+        }
+    }
+
+    @Test func osc9BodyStartingWithFourButNotProgressStillNotifies() {
+        // Only a `4;` right after `9;` marks a progress report.
+        let result = run("\(ESC)]9;42 tests passed\(BEL)\(ESC)]9;4 builds done\(BEL)")
+        #expect(result.output == bytes(""))
+        #expect(result.notifications.map { $0.body } == ["42 tests passed", "4 builds done"])
+    }
+
+    @Test func notificationAfterMalformedProgressTerminatorStillNotifies() {
+        // `ESC BEL` inside a progress report is malformed, but its BEL ends the
+        // OSC, so the notification that follows must still be reported.
+        let malformed = "\(ESC)]9;4;1;2\(ESC)\(BEL)"
+        let result = run("\(malformed)\(ESC)]9;hello\(BEL)R")
+        #expect(result.output == bytes("\(malformed)R"))
+        #expect(result.notifications.map { $0.body } == ["hello"])
+    }
+
     @Test func passThroughOscSurvivesChunkSplits() {
         let full = "L\(ESC)]0;title text\(BEL)R"
         let allBytes = Array(full.utf8)
