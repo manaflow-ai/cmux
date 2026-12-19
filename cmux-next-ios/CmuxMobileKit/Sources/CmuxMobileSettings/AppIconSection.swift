@@ -31,7 +31,7 @@ struct AppIconSection: View {
     }
 }
 
-/// The icon tiles: four to a row, or at accessibility text sizes one per row beside its name.
+/// The icon tiles: four to a row on an iPhone, or at accessibility text sizes one per row beside its name.
 private struct AppIconGrid: View {
     let choices: [AppIconChoice]
     let store: AppIconStore
@@ -44,7 +44,8 @@ private struct AppIconGrid: View {
                     ForEach(choices) { choice in tile(choice, stacked: true) }
                 }
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: 4), spacing: 16) {
+                // Columns from the width: four on every iPhone from 375 pt to 440 pt, more on a wider window.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 64, maximum: 96), spacing: 14, alignment: .top)], spacing: 16) {
                     ForEach(choices) { choice in tile(choice, stacked: false) }
                 }
             }
