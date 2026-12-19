@@ -168,18 +168,29 @@ pub fn harness_family(answer: &Value, harness: &str) -> Result<Family, String> {
 /// answer, as the link starts it), on a connection of its own.
 pub fn query_harnesses(socket: &std::path::Path, log: &dyn Fn(&str)) -> Result<Value, String> {
     let until = std::time::Instant::now() + crate::acpmux_daemon::startup_wait();
+    let mut restarting = crate::acpmux_daemon::has_keeper(socket);
     crate::acpmux_daemon::ensure(socket, log)?;
-    // A keeper can overlap both the old lock holder and its successor.
-    // A short probe is not the deadline for the replacement to arrive.
-    // Check the peer on every attempt. Only retry initialization.
+    // The keeper leaves before the successor publishes its fresh socket.
+    // Remember a handoff through that gap. A stale marker must not keep
+    // imposing a short timeout on a verified, slow but serving daemon.
     let remaining = || until.saturating_duration_since(std::time::Instant::now());
+    let mut first = true;
     let (client, init) = loop {
-        let probe = crate::acpmux_daemon::keeper_wait(socket);
-        let wait = probe.map_or(crate::rpc::CONTROL_DEADLINE, |t| t.min(remaining()));
+        let held = crate::acpmux_daemon::has_keeper(socket);
+        restarting |= held;
+        let wait = if first && held {
+            remaining().min(Duration::from_secs(2))
+        } else if held {
+            remaining()
+        } else {
+            crate::rpc::CONTROL_DEADLINE
+        };
         match connect_for_query(socket, wait) {
             Ok(link) => break link,
             Err(error) => {
-                if probe.is_none() || remaining().is_zero() {
+                first = false;
+                restarting |= crate::acpmux_daemon::has_keeper(socket);
+                if !restarting || remaining().is_zero() {
                     return Err(error);
                 }
                 // A refused or stale peer can fail immediately.
@@ -206,12 +217,15 @@ pub fn query_harnesses(socket: &std::path::Path, log: &dyn Fn(&str)) -> Result<V
     Ok(answer)
 }
 
-fn initialize(client: &RpcClient, wait: Duration) -> Result<Value, String> {
+fn initialize(client: &RpcClient, socket: &Path, wait: Duration) -> Result<Value, String> {
+    // The daemon may release its lock after we connect. Stop waiting
+    // for a queued response when only a listener keeper remains.
     client
-        .request_within(
+        .request_watching(
             "initialize",
             json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
             wait,
+            &mut |_| !crate::acpmux_daemon::keeper_only(socket),
         )
         .map_err(|e| format!("initialize: {e}"))
 }
@@ -219,7 +233,7 @@ fn initialize(client: &RpcClient, wait: Duration) -> Result<Value, String> {
 fn connect_for_query(socket: &Path, wait: Duration) -> Result<(Arc<RpcClient>, Value), String> {
     let client = crate::acpmux_peer::connect(socket, |_| {})
         .map_err(|e| format!("connect {}: {e}", socket.display()))?;
-    match initialize(&client, wait) {
+    match initialize(&client, socket, wait) {
         Ok(init) => Ok((client, init)),
         Err(error) => {
             client.close();
@@ -987,9 +1001,7 @@ impl Acpmux {
         })
         .map_err(|e| format!("connect {}: {e}", self.socket.display()))?;
         let result = (|| {
-            let wait = crate::acpmux_daemon::keeper_wait(&self.socket)
-                .unwrap_or(crate::rpc::CONTROL_DEADLINE);
-            let init = initialize(&client, wait)?;
+            let init = initialize(&client, &self.socket, crate::rpc::CONTROL_DEADLINE)?;
             // The watch answers with the session list: reading it again at once spent
             // the connection's second paced list (acpmux `hub/list_guard.rs`).
             let watched = whole_list(

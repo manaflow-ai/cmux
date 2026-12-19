@@ -84,15 +84,33 @@ fn a_kept_listener_is_not_a_daemon_even_while_its_old_pid_exists() {
 
 #[test]
 fn a_cold_harness_read_does_not_wait_out_a_stopping_daemons_lock() {
-    read_during_handoff(false);
+    read_during_handoff(Handoff::Overlap);
 }
 
 #[test]
 fn a_late_successor_has_time_to_take_the_listener_and_answer() {
-    read_during_handoff(true);
+    read_during_handoff(Handoff::Late);
 }
 
-fn read_during_handoff(late: bool) {
+#[test]
+fn a_stale_marker_does_not_cut_off_a_slow_healthy_peer() {
+    read_during_handoff(Handoff::Stale);
+}
+
+#[test]
+fn a_keeper_can_leave_before_the_new_listener_is_published() {
+    read_during_handoff(Handoff::Publishing);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Handoff {
+    Overlap,
+    Late,
+    Stale,
+    Publishing,
+}
+
+fn read_during_handoff(case: Handoff) {
     use std::io::{BufRead, BufReader, Write};
     use std::sync::mpsc::channel;
 
@@ -100,7 +118,10 @@ fn read_during_handoff(late: bool) {
     let socket = dir.path().join("acpmux.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let marker = dir.path().join("listeners-held.sock");
-    let _keeper = UnixListener::bind(&marker).unwrap();
+    let keeper = UnixListener::bind(&marker).unwrap();
+    if case == Handoff::Stale {
+        drop(keeper);
+    }
     let lock = std::fs::File::create(dir.path().join("daemon.lock")).unwrap();
     lock.try_lock().unwrap();
     let (tx, rx) = channel();
@@ -123,7 +144,7 @@ fn read_during_handoff(late: bool) {
                     // The first peer remains open without answering. The
                     // replacement accepts on a fresh connection.
                     queued = Some(stream);
-                    if late {
+                    if case == Handoff::Late {
                         // The previous process releases its lock after the
                         // host queued initialize. A service manager takes
                         // longer than two short attempts to restart it.
@@ -131,10 +152,17 @@ fn read_during_handoff(late: bool) {
                         std::thread::sleep(Duration::from_secs(5));
                         lock.lock().unwrap();
                         std::fs::remove_file(&marker).unwrap();
+                    } else if case == Handoff::Publishing {
+                        std::fs::remove_file(&marker).unwrap();
                     }
                     break;
                 }
-                if late && method == "initialize" {
+                if case == Handoff::Publishing && methods.len() == 2 {
+                    // The keeper gave up its descriptors, but a connect
+                    // still found the old peer on the way out.
+                    break;
+                }
+                if matches!(case, Handoff::Late | Handoff::Stale) && method == "initialize" {
                     // The successor must receive its ordinary deadline.
                     std::thread::sleep(Duration::from_millis(2500));
                 }
@@ -147,14 +175,14 @@ fn read_during_handoff(late: bool) {
         }
         unreachable!()
     });
-    let limit = if late { 15 } else { 7 };
+    let limit = if case == Handoff::Late { 15 } else { 8 };
     rx.recv_timeout(Duration::from_secs(limit))
         .unwrap()
         .unwrap();
-    assert_eq!(
-        serve.join().unwrap(),
-        ["initialize", "initialize", "_acpmux/harnesses"]
-    );
+    let attempts = if case == Handoff::Publishing { 3 } else { 2 };
+    let mut expected = vec!["initialize"; attempts];
+    expected.push("_acpmux/harnesses");
+    assert_eq!(serve.join().unwrap(), expected);
 }
 
 #[test]

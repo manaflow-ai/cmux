@@ -96,27 +96,25 @@ fn listener_home(socket: &Path) -> PathBuf {
 /// without ever accepting. Like acpmux's keeper_without_daemon, check the
 /// lock before dialing. A pid can be stale or a zombie. A marker can also
 /// outlive the keeper, so it must not hide a live lock holder.
-pub(crate) fn ready(socket: &Path) -> bool {
+pub(crate) fn keeper_only(socket: &Path) -> bool {
     let home = listener_home(socket);
-    if keeper_present(&home) {
-        let held = std::fs::File::open(home.join("daemon.lock")).is_ok_and(|file| {
-            matches!(
-                file.try_lock_shared(),
-                Err(std::fs::TryLockError::WouldBlock)
-            )
-        });
-        if !held {
-            return false;
-        }
+    if !keeper_present(&home) {
+        return false;
     }
-    reachable(socket)
+    !std::fs::File::open(home.join("daemon.lock")).is_ok_and(|file| {
+        matches!(
+            file.try_lock_shared(),
+            Err(std::fs::TryLockError::WouldBlock)
+        )
+    })
 }
 
-/// The stopping daemon can still own its lock at EOF. Bound a handshake
-/// caught in that race so a queued initialize cannot consume the keeper's
-/// entire lifetime. Ordinary startup keeps the normal control deadline.
-pub(crate) fn keeper_wait(socket: &Path) -> Option<Duration> {
-    keeper_present(&listener_home(socket)).then_some(Duration::from_secs(2))
+pub(crate) fn ready(socket: &Path) -> bool {
+    !keeper_only(socket) && reachable(socket)
+}
+
+pub(crate) fn has_keeper(socket: &Path) -> bool {
+    keeper_present(&listener_home(socket))
 }
 
 /// Env the daemon this process starts gets over its own (the host's pinned
