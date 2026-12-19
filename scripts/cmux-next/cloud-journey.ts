@@ -2710,11 +2710,41 @@ export async function createWithRoom<T>(create: (attempt: number) => Promise<T>,
 }
 
 /**
- * The machines that hold a team's quota, one short entry each (`id "name" status, age, idle`), newest first, for the
- * preflight's shortfall reason. Without them a full cap reads only as `used 5/5`: the production matrix's team sat at
- * 4/5 then 5/5 for a day (run 45973883832) while the sweep deleted 0 of 5, and nothing said which 5 machines or who made them.
+ * Who makes a machine on the shared production agent test account, from its name alone: one row per creator, the
+ * names it gives, and what ends its machine. The account's 20-machine cap (paused included) is shared by this journey,
+ * the cmuxterm-hq probes (tools/fleet-reconcilers/cloud_chat_app_probe.py SWEEP_SHAPES and UNSWEPT_LEFTOVERS), the
+ * cmux autocloud sync probe and the platform's own leases, so a full cap is a question of which creator holds it.
+ * Only a label for the shortfall reason: nothing here deletes or keeps a machine.
  */
-export function quotaHolders(rows: any[], nowMs: number, max = 8): string {
+export const HOLDER_CREATORS: ReadonlyArray<{ pattern: RegExp; creator: string }> = [
+  { pattern: /^(cloud journey (auto )?jr-|cloud start bench jr-|auto journey aj-|repro capsule )/, creator: "cmux cloud-journey (own sweep, ttl)" },
+  { pattern: /^autocloud sync probe$/, creator: "cmux autocloud-sync-probe (kept on purpose)" },
+  { pattern: /^probe-link-connect(-mac)?$/, creator: "hq link-connect-probe (kept on purpose)" },
+  { pattern: /^lease-lease_/, creator: "platform Scaler lease (ends 6 h idle)" },
+  { pattern: /^chat-[0-9a-f]{8,16}$/, creator: "start-chat default: hq app-chat, start matrices, ios-push, proofs, integrations (hq sweep)" },
+  { pattern: /^probe-matrix-/, creator: "hq start matrices, tool-call (hq sweep)" },
+  { pattern: /^probe-platform-[0-9a-f]{10}-/, creator: "hq platform_probe: vault-no-bypass, machine-secrets, paused-claim (hq sweep, stopped only)" },
+  { pattern: /^cmux-[0-9a-f]{40}$/, creator: "platform name for a lost create answer: hq platform probes, create-latency (hq sweep, stopped only)" },
+  { pattern: /^probe-prod-/, creator: "hq app-chat (hq sweep)" },
+  { pattern: /^(cloud-chats(-\d+)?|Cloud Machine( \d+)?)$/, creator: "hq GUI rows: start-matrix-gui, new-person (hq sweep)" },
+  { pattern: /^(probe-desktop|probe-click-canary|probe-share-customize|proof-prod|paused-proof)-/, creator: "hq desktop, canary, share, proof probes (hq sweep)" },
+];
+
+/** The creator HOLDER_CREATORS names for a machine name, or "unknown creator" when no row matches. */
+export function holderCreator(name: unknown): string {
+  const n = typeof name === "string" ? name : "";
+  return HOLDER_CREATORS.find((c) => c.pattern.test(n))?.creator ?? "unknown creator";
+}
+
+/**
+ * The machines that hold a team's quota, grouped by their creator (holderCreator), the largest group first, each
+ * with every one of its machines (`id "name" status, age, idle`), newest first, for the preflight's shortfall reason.
+ * Without them a full cap reads only as `used 5/5`: the production matrix's team sat at 4/5 then 5/5 for a day (run
+ * 45973883832) while the sweep deleted 0 of 5, and nothing said which 5 machines or who made them. Every holder is
+ * named: run 46403592974 (11-30 11:2xZ) showed the newest 8 of 19 and "+11 more", so the oldest, longest-held ones, the
+ * leaks, were the ones it hid.
+ */
+export function quotaHolders(rows: any[], nowMs: number): string {
   const live = rows.filter((r) => r && r.status !== "deleted" && r.status !== "deleting");
   const at = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" ? Date.parse(v) : NaN);
   const age = (ms: number) => (!Number.isFinite(ms) ? "?" : ms >= 3_600_000 ? `${Math.round(ms / 360_000) / 10} h` : `${Math.round(ms / 60_000)} min`);
@@ -2723,8 +2753,13 @@ export function quotaHolders(rows: any[], nowMs: number, max = 8): string {
     const idle = at(r.last_active_at);
     return `${String(r.id ?? r.machine_id ?? "?")} "${String(r.name ?? "").slice(0, 60)}" ${String(r.status ?? "?")}, age ${age(nowMs - at(r.created_at))}, ${Number.isFinite(idle) ? `idle ${age(nowMs - idle)}` : "no activity time"}`;
   };
-  const shown = live.slice(0, max).map(one);
-  return `${live.length} live: ${shown.join("; ")}${live.length > max ? `; +${live.length - max} more` : ""}`;
+  const groups = new Map<string, any[]>();
+  for (const r of live) {
+    const c = holderCreator(r.name);
+    groups.set(c, [...(groups.get(c) ?? []), r]);
+  }
+  const parts = [...groups.entries()].sort((a, b) => b[1].length - a[1].length).map(([c, rs]) => `[${c}: ${rs.length}] ${rs.map(one).join("; ")}`);
+  return `${live.length} live: ${parts.join(" ")}`;
 }
 
 /** The capacity preflight's step: read before the first create, so a full cap is named before any create is refused. */
