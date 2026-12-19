@@ -714,7 +714,7 @@ fn leave_out_unread<'a>(
     // A prompt's bodies, logged before the tap left them out (`leave_out_prompt_bodies`): the
     // transcript takes the prompt back from the harness's echo, so the copy here is unread.
     if line.len() > crate::claude_stdio::PROMPT_BODY_KEPT_UNDER
-        && matches!(kind, b"session/prompt" | b"claude.stdin")
+        && matches!(kind, b"session/prompt" | b"_session/steering" | b"claude.stdin")
         && record_dir(line) == Some(b"out")
         && let Ok(mut record) = serde_json::from_slice::<EventRecord>(line)
     {
