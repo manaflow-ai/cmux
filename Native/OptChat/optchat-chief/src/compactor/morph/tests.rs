@@ -365,6 +365,61 @@ fn nonstandard_harness_or_explicit_effort_stays_on_the_agent() {
 }
 
 #[test]
+fn an_explicit_profile_is_rechecked_before_parking_a_node() {
+    use optchat_host::CompactModel;
+    for harness in ["opencode", "pi"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut model, handle) = server_for(
+            dir.path(),
+            harness,
+            "direct:morph-ultra/morph-dsv41flash",
+            vec![("200 OK", response("keep this fact"))],
+        );
+        let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
+        let resolve = std::mem::replace(&mut route.resolve, Box::new(|_, _| unreachable!()));
+        let reads = AtomicU64::new(0);
+        route.resolve = Box::new(move |owner, name| {
+            if reads.fetch_add(1, Ordering::Relaxed) == 0 {
+                return Ok(None);
+            }
+            resolve(owner, name)
+        });
+        let request = CompactRequest {
+            imported: false,
+            node: NodeId::new(0, 2),
+            system: "summarize".into(),
+            context: "original".into(),
+            step: "keep this fact".into(),
+            cut: None,
+        };
+        let answer = model.call(&request, &[]).unwrap();
+        model.end(&request);
+        assert_eq!(answer.text, "keep this fact");
+        assert_eq!(handle.join().unwrap().len(), 1);
+
+        let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
+        route.resolve = Box::new(|_, _| Ok(None));
+        let missing = model.call(&request, &[]).unwrap_err();
+        assert!(missing.setup && missing.message.contains("cannot verify"));
+        model.end(&request);
+
+        let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
+        let reads = AtomicU64::new(0);
+        route.resolve = Box::new(move |owner, _| {
+            match reads.fetch_add(1, Ordering::Relaxed) {
+                0 => {}
+                1 => owner.route_changed(),
+                _ => panic!("old route checked after a switch"),
+            }
+            Ok(None)
+        });
+        let changed = model.call(&request, &[]).unwrap_err();
+        assert!(!changed.setup && changed.message.contains("route changed"));
+        model.end(&request);
+    }
+}
+
+#[test]
 fn an_inflight_reply_cannot_start_a_size_retry_on_the_previous_account() {
     use optchat_host::CompactModel;
 

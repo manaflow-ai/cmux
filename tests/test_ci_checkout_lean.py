@@ -224,7 +224,7 @@ class CheckoutLeanTest(unittest.TestCase):
         while retaining their declared inputs and local actions."""
         checks = {
             "backend.yml": {
-                job: ("/.gitmodules", "/.github/actions/", "/scripts/ci/", "/backend/", "/scripts/cmux-next/release/")
+                job: ("/.gitmodules", "/.github/actions/", "/scripts/ci/", "/backend/", "/schemas/link-token/", "/cmux-tui/crates/cmux-cloud-wire/src/generated/", "/Native/OptChat/chief-kernel/src/turn_checks.md", "/scripts/cmux-next/release/")
                 for job in (
                     "api-workerd",
                     "test",
@@ -238,7 +238,7 @@ class CheckoutLeanTest(unittest.TestCase):
                 )
             },
             "backend-migrations.yml": {
-                job: ("/.gitmodules", "/backend/", "/scripts/cmux-next/release/bun.lock")
+                job: ("/.gitmodules", "/backend/", "/clients/ts/", "/workers/cmux-vm/sdk/", "/scripts/cmux-next/release/bun.lock")
                 for job in ("apply-staging", "apply-production", "gate")
             },
             "cloudflare-relay.yml": {
@@ -273,6 +273,93 @@ class CheckoutLeanTest(unittest.TestCase):
                         step
                         for step in doc["jobs"][job_id]["steps"]
                         if str(step.get("uses", "")).startswith("actions/checkout@")
+                    )
+                    opts = checkout.get("with") or {}
+                    self.assertEqual(opts.get("filter"), "blob:none")
+                    self.assertIs(opts.get("sparse-checkout-cone-mode"), False)
+                    self.assertTrue(is_allow_list(opts), f"{wf_name} :: {job_id} should use an allow-list sparse checkout")
+                    entries = patterns(opts) or []
+                    for pattern in must_include:
+                        self.assertIn(pattern, entries)
+
+
+    def test_cloud_worker_and_maintenance_jobs_keep_sparse_allow_lists(self):
+        """Cloud worker and storage maintenance jobs avoid full-tree checkouts while
+        keeping their required cross-directory inputs and local actions."""
+        cmux_vm_req = (
+            "/.gitmodules",
+            "/.github/actions/",
+            "/.github/workflows/cmux-vm.yml",
+            "/.node-version",
+            "/scripts/ci/",
+            "/workers/cmux-vm/",
+            "/libs/svix-webhook/",
+            "/libs/vm-instance-identity/",
+            "/images/cmux-vm/",
+            "/web/scripts/cmux-vm-image/",
+            "/scripts/cmux-next/",
+            "/Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials/",
+            "/tests/fixtures/model-stub/",
+        )
+        checks = {
+            "cmux-vm.yml": {
+                job: cmux_vm_req
+                for job in (
+                    "check",
+                    "hyperdrive-ensure",
+                    "deploy-preview",
+                    "deploy-staging",
+                    "smoke-staging",
+                    "deploy-production",
+                    "smoke-production",
+                    "image-roll-settle",
+                    "tail-production",
+                    "sweep-orphans-production",
+                    "tail-staging",
+                    "journey-machines-staging",
+                    "db-connections-staging",
+                    "db-connections-production",
+                    "db-fault-staging",
+                    "migrate-staging",
+                )
+            },
+            "storage-maintenance.yml": {
+                job: ("/.gitmodules", "/.github/actions/", "/scripts/ci/")
+                for job in ("actions-artifacts", "r2-cache", "r2-census-binaries", "r2-census-cef", "r2-census-ci-cache")
+            },
+            "device-hub.yml": {
+                job: ("/.gitmodules", "/.node-version-22", "/workers/device-hub/")
+                for job in ("test", "deploy-dev", "deploy-prod")
+            },
+            "cloud-vm-migrate.yml": {
+                job: ("/.gitmodules", "/.github/actions/", "/scripts/ci/", "/web/")
+                for job in ("preflight", "migrate-staging", "migrate-production")
+            },
+            "mobile-worker-dev-deploy.yml": {
+                "dev-db": ("/.gitmodules", "/.github/actions/", "/scripts/ci/", "/backend/", "/clients/ts/", "/workers/cmux-vm/sdk/"),
+                "dev-db-after": ("/.gitmodules", "/.github/actions/", "/scripts/ci/", "/backend/", "/clients/ts/", "/workers/cmux-vm/sdk/"),
+                "deploy-dev": (
+                    "/.gitmodules",
+                    "/.github/actions/",
+                    "/.node-version-22",
+                    "/scripts/ci/",
+                    "/cmux-next-ios/backend/",
+                    "/cmux-next-ios/contract/",
+                    "/cmux-tui/crates/cmux-transport/tests/vectors/",
+                    "/Packages/Shared/CmuxTelemetryUplink/Sources/CmuxTelemetryUplink/",
+                ),
+            },
+        }
+        for wf_name, jobs in checks.items():
+            doc = yaml.safe_load((WORKFLOWS / wf_name).read_text(encoding="utf-8")) or {}
+            for job_id, must_include in jobs.items():
+                with self.subTest(workflow=wf_name, job=job_id):
+                    checkout = next(
+                        step
+                        for step in doc["jobs"][job_id]["steps"]
+                        if isinstance(step, dict)
+                        and str(step.get("uses", "")).startswith("actions/checkout@")
+                        and not (step.get("with") or {}).get("repository")
                     )
                     opts = checkout.get("with") or {}
                     self.assertEqual(opts.get("filter"), "blob:none")
