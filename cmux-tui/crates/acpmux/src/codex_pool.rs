@@ -733,7 +733,6 @@ use exec::exec_own;
 
 #[cfg(unix)]
 type Ws = tokio_tungstenite::WebSocketStream<tokio::net::UnixStream>;
-
 #[cfg(unix)]
 async fn connect(socket: &Path) -> Result<Ws> {
     let stream = tokio::net::UnixStream::connect(socket)
