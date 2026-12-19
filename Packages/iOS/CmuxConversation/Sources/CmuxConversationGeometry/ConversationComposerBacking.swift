@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 
 /// What lies behind the composer's field: the conversation's plain
 /// background, or messages.

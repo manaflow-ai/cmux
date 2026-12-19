@@ -1,5 +1,7 @@
 import CmuxConversationGeometry
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Testing
 
 /// The bottom soft scroll edge shows only while transcript content lies

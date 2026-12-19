@@ -1,5 +1,7 @@
 import CmuxConversationCore
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 import QuartzCore
 

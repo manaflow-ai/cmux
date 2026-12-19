@@ -1,4 +1,6 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import Foundation
 
 /// 16-bit mono PCM WAV encoding, the format audio messages travel in here
@@ -32,6 +34,7 @@ public enum ConversationWAV {
         return data
     }
 
+    #if canImport(AVFoundation)
     /// Decodes any file AVFoundation reads into mono samples at `sampleRate`.
     public static func decode(contentsOf url: URL, sampleRate: Int = sampleRate) throws -> [Float] {
         let file = try AVAudioFile(forReading: url)
@@ -58,6 +61,7 @@ public enum ConversationWAV {
         guard let channel = output.floatChannelData?[0] else { return [] }
         return Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
     }
+    #endif
 
     /// Peak level per `bucket` of samples, normalized so loud speech nears 1.
     public static func levels(_ samples: [Float], bucket: Int) -> [Float] {
@@ -131,7 +135,7 @@ public struct ConversationRecordedAudio: Sendable {
 
 // The iPhone app's Release builds link no recording API (I56: voice is removed from its v1), so the
 // recorder is compiled only into DEBUG iPhone builds. The Mac builds it as before.
-#if !os(iOS) || DEBUG
+#if canImport(AVFoundation) && (!os(iOS) || DEBUG)
 /// Records an audio message: live levels for the composer's meter, pause
 /// for review, continue recording, then one WAV. The microphone is the
 /// default input; `CMUX_CONVERSATION_AUDIO_INPUT=synthetic` or a file path
@@ -334,6 +338,7 @@ public final class ConversationAudioRecorder: NSObject {
 }
 #endif
 
+#if canImport(AVFoundation)
 /// Plays audio messages: one at a time, resumable per message, with
 /// scrubbing and auto-advance to the next consecutive incoming recording.
 @MainActor
@@ -526,3 +531,4 @@ public final class ConversationAudioPlayer: NSObject, AVAudioPlayerDelegate {
         }
     }
 }
+#endif
