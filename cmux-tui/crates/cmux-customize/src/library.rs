@@ -967,7 +967,7 @@ impl Customize {
     /// Runs `edit` on the library, then makes the new stack live: writes
     /// the keys and files whose stacked value changed and records one
     /// applied generation. Nothing is written when `edit` or a check fails.
-    pub(super) fn library_change(
+    fn library_change(
         &self,
         label: &str,
         origin: &str,
