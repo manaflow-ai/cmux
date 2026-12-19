@@ -86,7 +86,7 @@ extension WorkspaceTabsSource {
         let current = selectedTabID.flatMap { workspaceTab($0) }
         let shown: String? = switch current?.kind {
         case .terminal: current?.subtitle
-        case .agent: AgentSessionDirectory.shared.existingStore(id: current?.id ?? "", macID: workspace.macID)?.summary.cwd
+        case .agent: sessions.existingStore(id: current?.id ?? "", macID: workspace.macID)?.summary.cwd
         default: nil
         }
         // The shown tab's folder when it is one on this Mac, else the workspace's.
