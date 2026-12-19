@@ -2,7 +2,14 @@
 // off, an agent that steers or not, mid-turn or not. Leo, 2026-11-25: queuing and batching the
 // person's messages is awkward, "we need to improve them"; this is the table of what each key does.
 import { describe, expect, test } from "bun:test";
-import { type FollowUpFacts, type FollowUpMode, followUpSteers, returnQueues, type SendKey } from "./followUpMode";
+import {
+  commandReturnSteers,
+  type FollowUpFacts,
+  type FollowUpMode,
+  followUpSteers,
+  returnQueues,
+  type SendKey,
+} from "./followUpMode";
 
 type Situation = { working: boolean; agentSteers: boolean; queueing: boolean };
 
@@ -68,4 +75,36 @@ test("Follow-Up Messages on Queue holds Return only when Return would have steer
 test("an empty draft with nothing staged does not steer on Return", () => {
   const f: FollowUpFacts = { returnSteers: false, steersAlways: false, steersUnseen: false };
   for (const mode of MODES) expect(followUpSteers("return", mode, f)).toBe(false);
+});
+
+test("queuedAhead holds Return FIFO behind an existing queued prompt while keeping ⌘Return steer in queue mode", () => {
+  const runningQueued: FollowUpFacts = {
+    returnSteers: true,
+    steersAlways: false,
+    steersUnseen: false,
+    queuedAhead: true,
+  };
+  // Default steer mode: plain Return and ⌘Return both queue FIFO behind the existing queued follow-up.
+  expect(returnQueues("steer", runningQueued)).toBe(true);
+  expect(commandReturnSteers("steer", runningQueued)).toBe(false);
+  expect(followUpSteers("return", "steer", runningQueued)).toBe(false);
+  expect(followUpSteers("commandReturn", "steer", runningQueued)).toBe(false);
+  // Queue mode: plain Return queues FIFO, and ⌘Return stays an explicit steer escape hatch.
+  expect(returnQueues("queue", runningQueued)).toBe(true);
+  expect(commandReturnSteers("queue", runningQueued)).toBe(true);
+  expect(followUpSteers("return", "queue", runningQueued)).toBe(false);
+  expect(followUpSteers("commandReturn", "queue", runningQueued)).toBe(true);
+  // Queueing off still steers on every key even with queuedAhead.
+  const off: FollowUpFacts = { ...runningQueued, steersAlways: true };
+  expect(returnQueues("steer", off)).toBe(false);
+  expect(followUpSteers("return", "steer", off)).toBe(true);
+  expect(followUpSteers("commandReturn", "steer", off)).toBe(true);
+  // Turn handover (running while the queued prompt is starting): plain Return stays queued FIFO.
+  const handover: FollowUpFacts = {
+    returnSteers: false,
+    steersAlways: false,
+    steersUnseen: true,
+    queuedAhead: true,
+  };
+  expect(followUpSteers("return", "steer", handover)).toBe(false);
 });

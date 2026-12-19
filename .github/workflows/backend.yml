@@ -282,6 +282,28 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: &backend-sparse |
+            /.gitmodules
+            /.github/actions/
+            /.github/workflows/backend.yml
+            /.node-version
+            /scripts/ci/
+            /scripts/cmux-next/check-acpmux-guest-commands.ts
+            /scripts/cmux-next/release/
+            /backend/
+            /schemas/ownership-mirror/
+            /clients/ts/
+            /libs/
+            /workers/cmux-vm/sdk/
+            /workers/cmux-vm/src/
+            /cmux-next-ios/backend/src/
+            /cmux-tui/crates/cmux-transport/tests/vectors/
+            /web/services/vms/
+            /Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials/
+            /tests/fixtures/model-stub/
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -490,6 +512,10 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *backend-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -787,6 +813,10 @@ jobs:
         working-directory: backend/db
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *backend-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -842,6 +872,10 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *backend-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -904,6 +938,10 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *backend-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -978,6 +1016,9 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *backend-sparse
       # The guard compares the pushed tree with the previous head's: two commits and no ancestry. checkout's
       # fetch-depth 0 fetched every branch and tag (80,000+ refs) and died "bad pack header" on all three tries
       # (jobs 138141296796, 138140836520), and the production promote's G1 counts a staging run only when this
@@ -1675,6 +1716,9 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *backend-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -1941,6 +1985,9 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *backend-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:
@@ -2154,6 +2201,10 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 20
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *backend-sparse
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay
         with:

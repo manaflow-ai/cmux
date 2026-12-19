@@ -19,213 +19,10 @@ pub(super) use wire::{
     steers_unadvertised,
 };
 
-const NO_HANDOFF_SEQ: u64 = u64::MAX;
-
-enum HandoffOutcome {
-    Normal,
-    WaitForNewer,
-    PublishFinal(Value),
-    PublishFallback(Value),
-}
-
-/// One turn's prompt-to-steer handoffs on an agent that answers the earlier prompt at once
-/// ([`answers_earlier_prompt_early`]): the turn, the next prompt's number, the prompts not
-/// answered yet, and the earlier prompt's `end_turn` kept for a turn that fails after it.
-#[derive(Default)]
-struct HandoffSteer {
-    turn_id: String,
-    next_gen: u64,
-    live: std::collections::BTreeSet<u64>,
-    fallback: Option<Value>,
-}
-
-/// Each chat's handoffs, by its acpmux session id, kept beside the chat's `Session` (only agy
-/// chats ever hold one) and let go once no prompt of the turn waits and nothing is kept.
-static HANDOFFS: std::sync::LazyLock<
-    std::sync::Mutex<std::collections::HashMap<String, HandoffSteer>>,
-> = std::sync::LazyLock::new(Default::default);
-
-fn handoffs() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, HandoffSteer>> {
-    HANDOFFS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Lets go of chat `id`'s handoffs once no prompt waits and nothing is kept.
-fn release_idle(all: &mut std::collections::HashMap<String, HandoffSteer>, id: &str) {
-    if all.get(id).is_some_and(|h| h.live.is_empty() && h.fallback.is_none()) {
-        all.remove(id);
-    }
-}
-
-pub(super) struct HandoffSlot {
-    session_id: String,
-    ended: tokio::sync::watch::Sender<Option<(String, Value)>>,
-    turn_id: String,
-    seq: std::sync::atomic::AtomicU64,
-    previous: std::sync::OnceLock<Option<String>>,
-}
-
-impl HandoffSlot {
-    fn new(session: &Session, turn_id: &str) -> Self {
-        Self {
-            session_id: session.id.clone(),
-            ended: session.steer_end.clone(),
-            turn_id: turn_id.to_owned(),
-            seq: std::sync::atomic::AtomicU64::new(NO_HANDOFF_SEQ),
-            previous: std::sync::OnceLock::new(),
-        }
-    }
-
-    fn enter(&self, steer: bool) {
-        self.previous.get_or_init(|| self.ended.borrow().as_ref().map(|(id, _)| id.clone()));
-        let mut all = handoffs();
-        let g = if !steer {
-            let h = all.entry(self.session_id.clone()).or_default();
-            h.turn_id.clear();
-            h.turn_id.push_str(&self.turn_id);
-            h.next_gen = 1;
-            h.live.clear();
-            h.live.insert(0);
-            h.fallback = None;
-            0
-        } else if let Some(h) = all.get_mut(&self.session_id)
-            && h.turn_id == self.turn_id
-        {
-            let g = h.next_gen;
-            h.next_gen = g.saturating_add(1);
-            h.live.insert(g);
-            g
-        } else {
-            return;
-        };
-        self.seq.store(g, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    /// A forced Stop can wake both requests together. Dropping the newer one must
-    /// never replace that Stop with the earlier prompt's provisional end_turn.
-    fn publish(&self, value: Value) {
-        let Some(previous) = self.previous.get() else { return };
-        self.ended.send_if_modified(|current| {
-            // Compare and publish together. Even a stale callback from an
-            // older turn cannot replace a new turn's Stop.
-            if current
-                .as_ref()
-                .is_some_and(|(turn, _)| turn == &self.turn_id || previous.as_ref() != Some(turn))
-            {
-                return false;
-            }
-            *current = Some((self.turn_id.to_owned(), value));
-            true
-        });
-    }
-
-    fn finish(&self, answer: &Result<Value, RpcError>) -> HandoffOutcome {
-        let g = self.seq.swap(NO_HANDOFF_SEQ, std::sync::atomic::Ordering::SeqCst);
-        if g == NO_HANDOFF_SEQ {
-            return HandoffOutcome::Normal;
-        }
-        let mut all = handoffs();
-        let Some(h) = all.get_mut(&self.session_id).filter(|h| h.turn_id == self.turn_id) else {
-            return HandoffOutcome::Normal;
-        };
-        h.live.remove(&g);
-        let has_newer = h.live.iter().any(|&other| other > g);
-        let outcome = if has_newer
-            && let Ok(value) = answer
-            && value.get("stopReason").and_then(Value::as_str) == Some("end_turn")
-        {
-            h.fallback = Some(value.clone());
-            HandoffOutcome::WaitForNewer
-        } else if !has_newer && h.live.is_empty() {
-            if let Ok(value) = answer
-                && ends_turn(value)
-                && h.fallback.take().is_some()
-            {
-                HandoffOutcome::PublishFinal(value.clone())
-            } else if answer.is_err()
-                && let Some(fallback) = h.fallback.take()
-            {
-                HandoffOutcome::PublishFallback(fallback)
-            } else {
-                HandoffOutcome::Normal
-            }
-        } else {
-            HandoffOutcome::Normal
-        };
-        release_idle(&mut all, &self.session_id);
-        outcome
-    }
-}
-
-impl Drop for HandoffSlot {
-    fn drop(&mut self) {
-        let g = self.seq.swap(NO_HANDOFF_SEQ, std::sync::atomic::Ordering::SeqCst);
-        if g == NO_HANDOFF_SEQ {
-            return;
-        }
-        let fallback = {
-            let mut all = handoffs();
-            let Some(h) = all.get_mut(&self.session_id).filter(|h| h.turn_id == self.turn_id)
-            else {
-                return;
-            };
-            h.live.remove(&g);
-            let fallback = if h.live.is_empty() { h.fallback.take() } else { None };
-            release_idle(&mut all, &self.session_id);
-            fallback
-        };
-        if let Some(fallback) = fallback {
-            self.publish(fallback);
-        }
-    }
-}
-
-/// Replay handoffs in wire order before the restored turn accepts a new
-/// steer. An earlier end_turn is provisional while a later prompt runs.
-pub(super) fn adopt_handoffs(session: &Session, turn_id: &str, steers: usize) -> Vec<HandoffSlot> {
-    (0..=steers)
-        .map(|index| {
-            let slot = HandoffSlot::new(session, turn_id);
-            slot.enter(index != 0);
-            slot
-        })
-        .collect()
-}
-
-type PromptAnswer = tokio::sync::oneshot::Receiver<Result<Value, RpcError>>;
-
-pub(super) async fn adopted_handoff_answer(
-    slots: Vec<HandoffSlot>,
-    own: PromptAnswer,
-    steers: Vec<PromptAnswer>,
-) -> Result<Value, RpcError> {
-    use futures::StreamExt;
-    let mut pending = slots
-        .into_iter()
-        .zip(std::iter::once(own).chain(steers))
-        .enumerate()
-        .map(|(index, (slot, response))| async move {
-            let result = response
-                .await
-                .unwrap_or_else(|_| Err(RpcError::internal("agent response channel dropped")));
-            (index, slot, result)
-        })
-        .collect::<futures::stream::FuturesUnordered<_>>();
-    while let Some((index, slot, result)) = pending.next().await {
-        match slot.finish(&result) {
-            HandoffOutcome::WaitForNewer => continue,
-            HandoffOutcome::PublishFinal(value) | HandoffOutcome::PublishFallback(value) => {
-                return Ok(value);
-            }
-            HandoffOutcome::Normal if index == 0 || result.as_ref().is_ok_and(ends_turn) => {
-                return result;
-            }
-            HandoffOutcome::Normal => {}
-        }
-    }
-    // A new live steer took over while these replies were in flight. Its
-    // final answer (or a forced Stop) is published on session.steer_end.
-    std::future::pending().await
-}
+mod handoff;
+use handoff::HandoffOutcome;
+pub(super) use handoff::{HandoffSlot, adopt_handoffs, adopted_handoff_answer};
+pub(in crate::hub) use handoff::{clear_handoffs_for_handoff, mark_handoffs_for_handoff};
 
 /// Whether an agent's answer to a steer says that the turn ended.
 fn ends_turn(answer: &Value) -> bool {
@@ -380,7 +177,12 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
         }
         delivery_started.store(true, std::sync::atomic::Ordering::SeqCst);
         if handoff_steer {
-            handoff_slot.enter(steer);
+            let prompt_id = steer
+                .then(|| params.pointer("/_meta/promptId").and_then(Value::as_str))
+                .flatten()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+            handoff_slot.enter(steer, prompt_id);
         }
         // A turn acpmux ended on its own says why here, after the stop's text the harness wrote
         // as the person's (`cut_cause.rs`).

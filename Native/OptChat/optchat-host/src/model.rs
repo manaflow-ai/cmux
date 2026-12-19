@@ -124,6 +124,10 @@ pub trait CompactModel: Send + Sync {
         reply
     }
 
+    /// The host committed a new route. Release unsent work waiting on
+    /// provider capacity so it can be scheduled on the new route.
+    fn route_changed(&self) {}
+
     /// The node's conversation is over (built, or failed until its retry):
     /// a model that keeps a conversation open between calls (an acpmux
     /// session) closes it here. Called once per `run_node`.

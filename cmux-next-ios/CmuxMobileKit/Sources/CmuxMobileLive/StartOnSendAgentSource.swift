@@ -238,6 +238,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
             return
         }
         waiting.append(prompt)
+        TabLaunchTrace.shared.mark(summary.id, "send")
         startLog.info("first message: starting the chat on the Mac (\(self.waiting.count, privacy: .public) waiting)")
         if waiting.count == 1, phase == .idle { phase = .starting }
         emit(.batch(opened(prompt, at: waiting.count - 1)))

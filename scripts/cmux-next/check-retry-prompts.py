@@ -168,9 +168,15 @@ def retry_keys(root: Path, files: list[str]) -> set[str]:
     return keys
 
 
+LINE_COMMENT_ML = re.compile(r"(^|[^:\"'\\\n])//[^\n]*", re.M)
+
+
 def strip_comments(source: str) -> str:
-    source = BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), source)
-    return "\n".join(LINE_COMMENT.sub(lambda m: m.group(1), line) for line in source.split("\n"))
+    if "/*" in source:
+        source = BLOCK_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), source)
+    if "//" in source:
+        source = LINE_COMMENT_ML.sub(r"\1", source)
+    return source
 
 
 def rust_code_mask(source: str) -> str:
@@ -357,22 +363,36 @@ def has_default_value_after(lines: list[str], i: int) -> bool:
     return any(DEFAULT_VALUE.search(line) for line in lines[i:i + 1 + DEFAULT_VALUE_REACH])
 
 
-def sites_in(path: str, raw: str, keys: set[str]) -> tuple[list[Site], int]:
-    """The unmarked prompts in one file, and how many marked ones it has."""
-    raw_lines = raw.split("\n")
-    if path.endswith(".rs"):
-        raw_lines = rust_without_test_items(raw).split("\n")
-    lines = strip_comments("\n".join(raw_lines)).split("\n")
+_RETRY_STEMS = ("again", "retry", "re-try", "reload", "reconnect")
+# A dotted/hyphenated key can only match a string literal (quotes) or JSX text (>...<).
+_KEY_TOKEN = re.compile(r"""(?:["'`]|>\s*)([A-Za-z0-9_]+(?:[.\-][A-Za-z0-9_]+)+)(?:["'`]|\s*<)""")
+
+
+def _scan_lines(path: str, raw_text: str, keys: set[str], has_words: bool, has_keys: bool) -> tuple[list[Site], int]:
+    raw_lines = raw_text.split("\n")
+    lines = strip_comments(raw_text).split("\n")
+    is_rs = path.endswith(".rs")
+    is_tsx = path.endswith(".tsx")
     unmarked: list[Site] = []
     marked = 0
     for i, line in enumerate(lines):
+        if is_rs and '"' not in line:
+            continue
+        line_hit = False
+        if has_words:
+            low = line.lower()
+            line_hit = any(stem in low for stem in _RETRY_STEMS)
+        if not line_hit and has_keys and "." in line:
+            line_hit = not keys.isdisjoint(_KEY_TOKEN.findall(line))
+        if not line_hit:
+            continue
         if NOT_UI_LINE.search(line):
             continue
-        if path.endswith(".rs"):
+        if is_rs:
             said = [m.group(1) for m in RUST_STRING.finditer(line)]
         else:
             said = [g for m in STRING_LITERAL.finditer(line) for g in m.groups() if g is not None]
-            if path.endswith(".tsx"):
+            if is_tsx:
                 said += [m.group(1).strip() for m in JSX_TEXT.finditer(line)]
         hit = next((s for s in said if is_prompt(s, keys)), None)
         if hit is None:
@@ -386,6 +406,24 @@ def sites_in(path: str, raw: str, keys: set[str]) -> tuple[list[Site], int]:
         else:
             unmarked.append(Site(path, i + 1, hit))
     return unmarked, marked
+
+
+def sites_in(path: str, raw: str, keys: set[str]) -> tuple[list[Site], int]:
+    """The unmarked prompts in one file, and how many marked ones it has."""
+    low = raw.lower()
+    has_words = any(stem in low for stem in _RETRY_STEMS)
+    has_keys = bool(keys) and "." in raw and not keys.isdisjoint(_KEY_TOKEN.findall(raw))
+    if not has_words and not has_keys:
+        return [], 0
+    if path.endswith(".rs") and "cfg(" in raw and "test" in raw:
+        # rust_without_test_items only blanks #[cfg(test)] items; if the unmasked file has no prompt in any
+        # string literal at all, masking test items cannot create one.
+        unmasked_unmarked, unmasked_marked = _scan_lines(path, raw, keys, has_words, has_keys)
+        if not unmasked_unmarked and not unmasked_marked:
+            return [], 0
+        masked_raw = rust_without_test_items(raw)
+        return _scan_lines(path, masked_raw, keys, has_words, has_keys)
+    return _scan_lines(path, raw, keys, has_words, has_keys)
 
 
 def scan(root: Path) -> tuple[dict[str, list[Site]], int]:
