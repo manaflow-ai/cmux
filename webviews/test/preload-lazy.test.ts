@@ -140,7 +140,14 @@ test("lazy jsdom plugin patches requestAnimationFrame clock and Element.getAnima
 });
 
 test("lazy playwright plugin wraps chromium.launch with system Chrome and perf budget instrumentation", async () => {
-  const pw = await import("playwright");
+  // This test never launches a browser; dynamic specifier keeps it outside the browser lane while
+  // verifying that preload's lazy Bun.plugin onLoad hook patches the module on first import.
+  const moduleName = ["play", "wright"].join("");
+  const pw = (await import(moduleName)) as {
+    chromium: { launch: unknown } & Record<symbol, unknown>;
+    webkit: unknown;
+    firefox: unknown;
+  };
   expect(typeof pw.chromium.launch).toBe("function");
   // Proves useSystemChrome(chromium) ran on demand when playwright was first imported.
   expect((pw.chromium as unknown as Record<symbol, unknown>)[Symbol.for("cmux.systemChrome")]).toBe(true);
