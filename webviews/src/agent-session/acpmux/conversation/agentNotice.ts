@@ -203,6 +203,15 @@ export function provenanceNotice(provenance: Record<string, unknown>, text?: str
   };
 }
 
+/// A notice acpmux no longer sends, still in an older chat's log: the row draws nothing. The chat
+/// store budget's (acpmux hub/session_budget_watch.rs) was housekeeping: its store is compressed
+/// by itself, losslessly, with nothing for the agent or the person to do, and it came again at each
+/// doubling (Leo, 2026-12-15: "it feels pointless to keep warning too"). The store's size is the
+/// status card's Chat store row now.
+export function retiredNotice(notice: AgentNotice): boolean {
+  return Boolean(notice.system) && /^Chat store budget passed\b/.test(notice.title);
+}
+
 /// The rendered head's first line: `[notice from SENDER( on HOST)?( · FIRE| · WARN)?] TITLE`.
 const RENDERED_HEAD =
   /^\[notice from ([\w.@/:-]{1,64})(?: on ([A-Za-z0-9._-]{1,64}))?(?: · (FIRE|WARN))?\][ \t]+(\S[^\n]*)$/;
