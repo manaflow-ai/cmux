@@ -608,6 +608,16 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
 /// blank until the chat came (Leo, 2026-11-09: "flickered in and out").
 const SNAPSHOT_HOLD_MS = 40_000;
 
+/// True when the live page under the cached copy is already rendered, aligned within a pixel, and
+/// has not stepped back: a keydown can bridge straight to interactive without being swallowed.
+function canBridgeLiveDirectly(doc: Document): boolean {
+  if (typeof window === "undefined" || !liveSide().drawn) return false;
+  const host = doc.querySelector(SNAPSHOT_HOST_TAG);
+  const root = doc.getElementById("root");
+  if (!host?.shadowRoot || !root) return false;
+  return liveMatchesCopy(host.shadowRoot, root) && !liveStepsBack(doc);
+}
+
 /// Ends the drawn copy's input watch (``reportChatSnapshot``) while one runs.
 let stopCopyInput: (() => void) | undefined;
 
@@ -687,6 +697,22 @@ export function reportChatSnapshot(
       // A press or key in the copy's prompt field (skeleton.ts) is the person typing: it keeps the copy.
       const field = skeletonField(document);
       if (event && field && event.target instanceof Node && field.contains(event.target)) return;
+      // A wheel while the live transcript has not laid out yet scrolls the cached copy directly
+      // instead of removing it into a blank pane; once live is ready it bridges straight over.
+      if (event && event.type === "wheel" && showsChatSnapshot() && liveStepsBack(document)) {
+        const wheel = event as WheelEvent;
+        const copyScroller = document
+          .querySelector(SNAPSHOT_HOST_TAG)
+          ?.shadowRoot?.querySelector<HTMLElement>(SCROLLER_SELECTOR);
+        if (copyScroller) copyScroller.scrollTop += wheel.deltaY;
+        return;
+      }
+      // When the live page underneath is already rendered and aligned with the cached copy, bridge
+      // straight to interactive on keydown without swallowing the person's first keystroke.
+      if (event && event.type === "keydown" && canBridgeLiveDirectly(document)) {
+        removeChatSnapshot();
+        return stop();
+      }
       // Only a press on the copy is consumed: once it is gone, input reaches the page as usual.
       if (event && event.type !== "wheel" && showsChatSnapshot()) {
         event.preventDefault();
