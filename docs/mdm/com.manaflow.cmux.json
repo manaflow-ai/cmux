@@ -7346,8 +7346,8 @@
     },
     "sidebar.showSearchButton" : {
       "default" : true,
-      "description" : "A search button after the profile button. Off: search from the palette.",
-      "title" : "Show Search Button",
+      "description" : "Show the + menu in the sidebar footer.",
+      "title" : "Show Create Button",
       "type" : "boolean"
     },
     "sidebar.showSpaces" : {
