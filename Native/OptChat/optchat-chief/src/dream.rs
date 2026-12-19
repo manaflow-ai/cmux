@@ -79,6 +79,8 @@ pub struct Line {
     pub who: &'static str,
     pub date: String,
     pub text: String,
+    // Preserve ambiguity which would otherwise be lost when clip flattens text.
+    plain: bool,
 }
 
 /// Who wrote a logged message, for the review; None: not read (tool calls,
@@ -172,6 +174,7 @@ pub fn read_lines(
             id,
             who,
             date,
+            plain: !text.contains(['\n', '\r', '\t', '[', ']']) && !text.starts_with("    "),
             text: clip(&text, max),
         });
     }
@@ -333,11 +336,15 @@ pub fn parse(answer: &str) -> Result<Vec<Value>, String> {
 /// for notes and open work without treating them as a source of rules.
 fn rule_source(line: &Line) -> bool {
     line.who == "person"
-        && !line.text.starts_with('[')
         && !line.text.ends_with(" ...")
-        && !["[replying to #", "[file sha256:", "[image sha256:"]
-            .iter()
-            .any(|s| line.text.contains(s))
+        && ![
+            "[replying to #",
+            "[file sha256:",
+            "[image sha256:",
+            "[skill /",
+        ]
+        .iter()
+        .any(|s| line.text.contains(s))
 }
 
 fn bullet(text: &str) -> Option<&str> {
@@ -380,7 +387,7 @@ fn label_citation(line: &str, part: &[Line]) -> Option<String> {
         return None;
     }
     let person = part.iter().find(|l| l.id == number && rule_source(l))?;
-    if includes_quote(&person.text) {
+    if !person.plain || includes_quote(&person.text) {
         return None;
     }
     let date = chrono::DateTime::parse_from_rfc3339(&person.date).ok()?;
@@ -488,10 +495,11 @@ fn apply_part(
                     }
                     // A rejected rewrite may leave only a heading.
                     // Do not erase the rules that previous reviews kept.
-                    if !kept
-                        .lines()
-                        .map(str::trim)
-                        .any(|l| !l.is_empty() && l != "# Standing rules")
+                    if partial
+                        && !kept
+                            .lines()
+                            .map(str::trim)
+                            .any(|l| !l.is_empty() && l != "# Standing rules")
                     {
                         continue;
                     }
