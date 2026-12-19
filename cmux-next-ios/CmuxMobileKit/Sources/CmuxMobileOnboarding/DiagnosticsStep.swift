@@ -111,6 +111,8 @@ struct DiagnosticsArt: View {
         .overlay(card.strokeBorder(theme.colors.cardStroke.color, lineWidth: 1))
         .shadow(color: .black.opacity(0.12), radius: 14, y: 6)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.55), value: sharing)
+        // A chart climbs left to right in every language: right to left would mirror it into a falling line.
+        .environment(\.layoutDirection, .leftToRight)
         .accessibilityHidden(true)
         .accessibilityIdentifier("setup.diagnostics.art")
     }
