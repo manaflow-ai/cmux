@@ -76,12 +76,6 @@ A real wait keeps its indicator with `placeholder-ok: <why nothing cached can st
 |---|---|---|---|
 | `CmuxMobileWorkspaces/ScreensPage.swift:80` | spinner 'Loading screens from Mac…' until list arrives | none | persist last screens per workspace; draw it |
 
-### New task / agent chooser
-
-| Where | Shows | Owner | Stand-in |
-|---|---|---|---|
-| `CmuxMobileWorkspaces/AgentChooser.swift:50` | spinner 'Loading agents…' | none | draw last-known agents list |
-
 ### Cloud automations
 
 | Where | Shows | Owner | Stand-in |
