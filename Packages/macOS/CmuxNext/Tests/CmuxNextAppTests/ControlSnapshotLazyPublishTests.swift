@@ -91,4 +91,37 @@ struct ControlSnapshotLazyPublishTests {
         _ = await router.handle(ControlRequest(method: "system.ping"))
         #expect(publisher.builds == builds + 1)
     }
+
+    /// A key-window change (a notification, not an observed value) with no reader builds nothing either: it marks
+    /// the snapshot stale at once and again on its one frame, and the read after it builds the snapshot once. It
+    /// published on that frame, read or not.
+    @Test func aKeyWindowChangeWithNoReaderBuildsNothingAndOneReadBuildsOnce() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let router = ControlRouter(identity: ControlIdentity(version: "test", build: "1", bundleID: nil, tag: nil, processID: 0),
+                                   executor: Executor(), configuration: .init(requestDeadline: .seconds(30)), frameSource: SoonFrames())
+        let (frames, center) = (ControlSnapshotSequenceTests.ManualFrames(), NotificationCenter())
+        let publisher = ControlSnapshotPublisher(router: router, services: services, frames: frames, notifications: center)
+        publisher.start()
+        defer { publisher.stop() }
+        for _ in 0..<8 { await Task.yield() }
+        // A first read builds whatever the start left stale.
+        _ = await router.handle(ControlRequest(method: "system.ping"))
+        let (builds, asked) = (publisher.builds, frames.asked)
+
+        for _ in 0..<5 { center.post(name: NSWindow.didBecomeKeyNotification, object: nil) }
+        for _ in 0..<8 { await Task.yield() }
+        #expect(router.snapshots.isStale, "the key-window change left the snapshot fresh: the next read answers with the old key window")
+        #expect(frames.asked - asked == 1, "\(frames.asked - asked) frames asked for 5 key-window changes before a frame (want 1)")
+        // A read between the notification and its frame builds once and ends the mark.
+        _ = await router.handle(ControlRequest(method: "system.ping"))
+        #expect(publisher.builds - builds == 1, "\(publisher.builds - builds) builds for one read after the change (want 1)")
+        // The frame marks it again (what a notification announces can land after it) and builds nothing.
+        frames.fire()
+        for _ in 0..<8 { await Task.yield() }
+        #expect(publisher.builds - builds == 1, "the frame after a key-window change built the snapshot with no reader")
+        #expect(router.snapshots.isStale, "the frame after the change did not mark the snapshot again")
+        _ = await router.handle(ControlRequest(method: "system.ping"))
+        #expect(publisher.builds - builds == 2, "\(publisher.builds - builds) builds after the read that follows the frame (want 2)")
+    }
 }
