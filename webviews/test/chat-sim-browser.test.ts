@@ -14,6 +14,7 @@ import type { Browser, Page } from "playwright";
 import type { ViteDevServer } from "vite";
 import { summarize, type SimResult } from "../src/agent-session/acpmux/sim/run";
 import { SCENARIOS, scenarioNames } from "../src/agent-session/acpmux/sim/scenarios";
+import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { CHAT_SIM_PAGE, startChatSimServer } from "./support/chatSimServer";
 
@@ -74,6 +75,21 @@ await requireBrowserLane("chat-sim-browser.test.ts", async () => {
       console.log(summarize(result));
       expect([...new Set(broken(result, "b-"))]).toEqual([]);
       expect([...new Set(broken(result, "a-"))]).toEqual([]);
+    });
+
+  // Negative control: healthy model rows alone must never be enough to pass the browser run.
+  if (!dumpAt && names.includes("basic"))
+    test("chat simulator in Chrome: hidden transcript fails rendered-row verification", async () => {
+      const style = await page!.addStyleTag({ content: `${TRANSCRIPT_ROW} { display: none !important; }` });
+      try {
+        await expect(
+          page!.evaluate(
+            () => (window as unknown as { __chatSim: { run(name: string): Promise<unknown> } }).__chatSim.run("basic"),
+          ),
+        ).rejects.toThrow("no rendered transcript rows");
+      } finally {
+        await style.evaluate((element) => element.remove());
+      }
     });
 
   // The remount/reload detector: a long chat read again after reconnects must never remount the transcript,
