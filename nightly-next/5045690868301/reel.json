@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "build": "5045690868301",
+  "notes": "notes/5045690868301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86815,
+      "title": "hot-verify: keep flow captures in --record, retry startup theme timeouts, and pace chat history sends",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86298,
+      "title": "Support iOS 18 in cmux NEXT iPhone app",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86737,
+      "title": "feat(next): diagram zoom lightbox, nested Markdown emphasis, and thread-anchored annotations",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86737/hv-edfabc988bf6-flow-after.mp4",
+      "source": "manual",
+      "note": "9 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86792,
+      "title": "fix(agent-chat): keep inner/steered message hover copy unoccluded and preserve hover grace",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86792/hv-054fc6f76c96-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86615,
+      "title": "fix(acpmux): keep Chief’s built-in presets across a service restart",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86615/hv-b834e8ae90c0-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 84013,
+      "title": "window.record: release builds film their own windows and menus at display rate",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/84013/hv-ef5047b65378-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86804,
+      "title": "fix(chief): show the effective Codex model when a turn omits its name",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86804/hv-253535586996-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86802,
+      "title": "fix(chief): target the bundled CLI for terminal and workspace actions",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86802/hv-8383e36c9488-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86798,
+      "title": "Retire the temporary APNs sync and document how to restore a missing topic",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86800,
+      "title": "fix(chief): keep isolated Home conversations local by default",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86628,
+      "title": "test(chief): exercise profile grants and quiet channel turns with the live daemon",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86778,
+      "title": "fix(webviews): always pull Antigravity subagent transcripts even when child tool calls stream",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86778/hv-fdd53d6c8fbd-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 84012,
+      "title": "ui-proof look: the video is the copy filming itself at 120 Hz, menus included",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86746,
+      "title": "iPhone: App Icon previews without the extra rim, selection ring concentric with the real icon mask",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86762,
+      "title": "CmuxNext: unwrap the optional settings for the incognito policy (base red from #86739)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86762/hv-bdc026817438-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86535,
+      "title": "fix(acpmux,webviews): keep live Antigravity subagents running across turn end, restart, and reload",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86483,
+      "title": "fix(agent-chat): keep user and assistant hover copy bars reachable and unoccluded across gap",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86483/hv-fa717b98fd68-flow-after.mp4",
+      "source": "manual",
+      "note": "5 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86756,
+      "title": "fix(home): reuse iMessage bubble style in chief onboarding",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86718,
+      "title": "iOS: keep Chief's place and keyboard when the link comes back after the app was away",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86412,
+      "title": "iOS onboarding: new intro captions, above the screenshots",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86714,
+      "title": "feat(composer): make pasted tables editable in the ProseMirror field",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86714/hv-562e5a491c7b-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86739,
+      "title": "fix: complete v2.0.0 Chromium MDM browser policies",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    }
+  ]
+}
