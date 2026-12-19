@@ -173,7 +173,8 @@ import Testing
         #expect(Self.calls(shown) < steps, "an older page shows the turn's newest calls only")
 
         let closed = Self.rows(store, "t1", open: false)
-        #expect(!closed.contains(where: \.isMissingSteps), "a closed fold draws nothing of its work")
+        let closedHasRow = closed.contains { $0.isMissingSteps }
+        #expect(!closedHasRow, "a closed fold draws nothing of its work")
         let line = closed.compactMap { if case .worked(let line) = $0.kind { line } else { nil } }.first
         #expect(line?.label == "Worked for 1m 5s", "the fold's line is true without the middle: \(line?.label ?? "none")")
 
@@ -190,7 +191,8 @@ import Testing
         #expect(Self.calls(whole) == steps, "every call of the turn, once")
         let ids = whole.items.compactMap { if case .tool(let call) = $0 { call.id } else { nil } }
         #expect(ids == (0 ..< steps).map { "c\($0)" }, "in order")
-        #expect(!Self.rows(store, "t1", open: true).contains(where: \.isMissingSteps), "a whole turn draws no loading row")
+        let wholeHasRow = Self.rows(store, "t1", open: true).contains { $0.isMissingSteps }
+        #expect(!wholeHasRow, "a whole turn draws no loading row")
         let bytes = Self.middleBytes(log, missing)
         let bound = Int((Double(bytes) / Double(ChatPagePrefetcher.turnFillBytes)).rounded(.up)) + 2
         let reads = wire.middleReads
