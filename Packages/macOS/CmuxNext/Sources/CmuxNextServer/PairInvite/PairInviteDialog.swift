@@ -198,12 +198,18 @@ enum PairInviteCard {
 
     /// The words numbered, two to a line: `1 apple   2 river`.
     static func words(_ words: [String]) -> String {
-        let numbered = words.enumerated().map { "\($0.offset + 1) \($0.element)" }
-        let width = numbered.map(\.count).max() ?? 0
-        return stride(from: 0, to: numbered.count, by: 2).map { start in
-            numbered[start..<min(start + 2, numbered.count)].enumerated()
-                .map { $0.offset == 0 && start + 1 < numbered.count ? $0.element.padding(toLength: width + 3, withPad: " ", startingAt: 0) : $0.element }
-                .joined()
-        }.joined(separator: "\n")
+        let numbered: [String] = words.enumerated().map { "\($0.offset + 1) \($0.element)" }
+        let width: Int = numbered.map(\.count).max() ?? 0
+        var lines: [String] = []
+        lines.reserveCapacity((numbered.count + 1) / 2)
+        for start in stride(from: 0, to: numbered.count, by: 2) {
+            if start + 1 < numbered.count {
+                let left = numbered[start].padding(toLength: width + 3, withPad: " ", startingAt: 0)
+                lines.append(left + numbered[start + 1])
+            } else {
+                lines.append(numbered[start])
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 }
