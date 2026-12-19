@@ -3,7 +3,7 @@ public import Foundation
 /// The offer to turn on an agent CLI's hooks, so the agent resumes after a crash or restart: the
 /// daemon's `agent-resume-offer` (cmux-tui-core mux/agent_resume_offer.rs) names an agent CLI that
 /// just started in a terminal without cmux's hooks, and this asks the person once for it. The
-/// three answers: Turn On runs `agent hook install <id>` (what Settings > Agents > Agent
+/// three answers: Install runs `agent hook install <id>` (what Settings > Agents > Agent
 /// integrations runs), Never adds the agent to `sessions.agentResumeNeverAsk`, and Not Now (the
 /// close button) keeps nothing: the next start of that CLI asks again. One offer per agent shows at
 /// a time; "Don't ask for any agent" is `sessions.askAgentResume`, which the daemon reads.
@@ -40,7 +40,7 @@ public final class AgentResumeOffers {
 
     /// Shows `offer`; calls `answer` once with the person's choice.
     public typealias Present = @MainActor (_ offer: Offer, _ answer: @escaping @MainActor (Answer) -> Void) -> Void
-    /// Says what an answer did (Turn On's result; nothing for Not Now).
+    /// Says what an answer did (Install's result; nothing for Not Now).
     public typealias Report = @MainActor (_ offer: Offer, _ outcome: Outcome) -> Void
 
     /// The settings key Never writes.
