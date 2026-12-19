@@ -85,6 +85,7 @@ struct AgentSessionRecovery: Sendable {
             }
             return state.sessions.values.compactMap { record in
                 guard record.isRestorable != false,
+                      record.isSubagent != true,
                       record.launchCommand?.source?.lowercased() != "rejected",
                       Self.transcriptExists(record) else { return nil }
                 return AgentRecoveryLaunchRecord(

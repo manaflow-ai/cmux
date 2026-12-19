@@ -5851,4 +5851,552 @@ extension CLINotifyProcessIntegrationRegressionTests {
             )
         }
     }
+
+    func testAntigravityPreInvocationDoesNotInflatePromptDepthOrSuppressResumeBinding() throws {
+        let cliPath = try bundledCLIPath()
+        let socketPath = makeSocketPath("agy-preinv")
+        let listenerFD = try bindUnixSocket(at: socketPath)
+        let state = MockSocketServerState()
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-agy-preinv-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let workspaceId = UUID().uuidString
+        let surfaceId = UUID().uuidString
+        let sessionId = "agy-parent-\(UUID().uuidString.prefix(8))"
+
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            Darwin.close(listenerFD)
+            unlink(socketPath)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        startDetachedMockServer(listenerFD: listenerFD, state: state) { line in
+            guard let payload = self.jsonObject(line) else { return "OK" }
+            guard let id = payload["id"] as? String, let method = payload["method"] as? String else {
+                return self.malformedRequestResponse(id: payload["id"] as? String, raw: line)
+            }
+            switch method {
+            case "surface.list":
+                return self.surfaceListResponse(id: id, surfaceId: surfaceId)
+            case "surface.resume.set":
+                return self.v2Response(id: id, ok: true, result: ["ok": true])
+            case "feed.push":
+                return self.v2Response(id: id, ok: true, result: [:])
+            default:
+                return self.v2Response(id: id, ok: false, error: ["code": "unrecognized_method", "message": "unexpected method: \(method)"])
+            }
+        }
+
+        let environment: [String: String] = [
+            "HOME": root.path,
+            "CFFIXED_USER_HOME": root.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PWD": root.path,
+            "CMUX_SOCKET_PATH": socketPath,
+            "CMUX_WORKSPACE_ID": workspaceId,
+            "CMUX_SURFACE_ID": surfaceId,
+            "CMUX_AGENT_HOOK_STATE_DIR": root.path,
+            "CMUX_CLI_SENTRY_DISABLED": "1",
+            "CMUX_AGENT_LAUNCH_KIND": "antigravity",
+            "CMUX_AGENT_LAUNCH_EXECUTABLE": "/usr/local/bin/agy",
+            "CMUX_AGENT_LAUNCH_CWD": root.path,
+            "CMUX_AGENT_LAUNCH_ARGV_B64": base64NULSeparated(["/usr/local/bin/agy"]),
+        ]
+
+        func runAntigravityHook(_ subcommand: String, input: String) -> ProcessRunResult {
+            runProcess(
+                executablePath: cliPath,
+                arguments: ["hooks", "antigravity", subcommand],
+                environment: environment,
+                standardInput: input,
+                timeout: 5
+            )
+        }
+
+        let start = runAntigravityHook(
+            "session-start",
+            input: #"{"conversationId":"\#(sessionId)","cwd":"\#(root.path)","hookEventName":"SessionStart"}"#
+        )
+        XCTAssertFalse(start.timedOut, start.stderr)
+        XCTAssertEqual(start.status, 0, start.stderr)
+
+        // Multiple PreInvocation hooks fire within a single Antigravity turn without a turn_id.
+        for invocation in 1...3 {
+            let cmdStart = state.commands.count
+            let preInv = runAntigravityHook(
+                "prompt-submit",
+                input: #"{"conversationId":"\#(sessionId)","cwd":"\#(root.path)","hookEventName":"PreInvocation","invocationNum":\#(invocation)}"#
+            )
+            XCTAssertFalse(preInv.timedOut, preInv.stderr)
+            XCTAssertEqual(preInv.status, 0, preInv.stderr)
+
+            let resumeSets = Array(state.commands.dropFirst(cmdStart)).compactMap { line -> [String: Any]? in
+                guard let payload = self.jsonObject(line),
+                      payload["method"] as? String == "surface.resume.set",
+                      let params = payload["params"] as? [String: Any] else { return nil }
+                return params
+            }
+            XCTAssertEqual(
+                resumeSets.last?["checkpoint_id"] as? String,
+                sessionId,
+                "PreInvocation #\(invocation) must not be misclassified as nested and must keep publishing parent resume binding"
+            )
+        }
+
+        let storeURL = root.appendingPathComponent("antigravity-hook-sessions.json", isDirectory: false)
+        let midJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        let midSessions = try XCTUnwrap(midJSON["sessions"] as? [String: Any])
+        let midRecord = try XCTUnwrap(midSessions[sessionId] as? [String: Any])
+        XCTAssertEqual(
+            midRecord["activePromptDepth"] as? Int,
+            1,
+            "Repeated Antigravity PreInvocation calls in one turn must not inflate activePromptDepth"
+        )
+
+        let stopCommandStart = state.commands.count
+        let stop = runAntigravityHook(
+            "stop",
+            input: #"{"conversationId":"\#(sessionId)","cwd":"\#(root.path)","hookEventName":"Stop","fullyIdle":true,"terminationReason":"NO_TOOL_CALL"}"#
+        )
+        XCTAssertFalse(stop.timedOut, stop.stderr)
+        XCTAssertEqual(stop.status, 0, stop.stderr)
+
+        let stopCommands = Array(state.commands.dropFirst(stopCommandStart))
+        XCTAssertTrue(
+            stopCommands.contains { $0.contains("set_status antigravity Idle") },
+            "Antigravity Stop after multi-invocation turn must settle to Idle, saw \(stopCommands)"
+        )
+        XCTAssertTrue(
+            stopCommands.contains { $0.hasPrefix("notify_target_async ") },
+            "Antigravity Stop after multi-invocation turn must notify instead of being suppressed as nested, saw \(stopCommands)"
+        )
+
+        let endJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        let endSessions = try XCTUnwrap(endJSON["sessions"] as? [String: Any])
+        let endRecord = try XCTUnwrap(endSessions[sessionId] as? [String: Any])
+        XCTAssertEqual(endRecord["agentLifecycle"] as? String, "idle")
+        XCTAssertEqual(endRecord["turnSettled"] as? Bool, true)
+        XCTAssertNil(endRecord["activePromptDepth"])
+
+        // A turn-ID-bearing Stop must also reset prompt depth cleanly even if an older store
+        // carried stacked turn IDs / inflated depth.
+        var mutatedSessions = endSessions
+        var inflatedRecord = endRecord
+        inflatedRecord["activePromptDepth"] = 2
+        inflatedRecord["activePromptTurnId"] = "turn-1"
+        inflatedRecord["activePromptTurnIds"] = ["turn-1"]
+        inflatedRecord["agentLifecycle"] = "running"
+        inflatedRecord["turnSettled"] = false
+        mutatedSessions[sessionId] = inflatedRecord
+        var mutatedJSON = endJSON
+        mutatedJSON["sessions"] = mutatedSessions
+        try JSONSerialization.data(withJSONObject: mutatedJSON, options: [.sortedKeys]).write(to: storeURL)
+
+        let turnStopCommandStart = state.commands.count
+        let turnStop = runAntigravityHook(
+            "stop",
+            input: #"{"conversationId":"\#(sessionId)","turn_id":"turn-1","cwd":"\#(root.path)","hookEventName":"Stop","fullyIdle":true}"#
+        )
+        XCTAssertFalse(turnStop.timedOut, turnStop.stderr)
+        XCTAssertEqual(turnStop.status, 0, turnStop.stderr)
+        XCTAssertTrue(
+            Array(state.commands.dropFirst(turnStopCommandStart)).contains { $0.contains("set_status antigravity Idle") },
+            "Antigravity Stop with turn_id must reset stacked depth and settle to Idle"
+        )
+        let afterTurnStopJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        let afterTurnStopSessions = try XCTUnwrap(afterTurnStopJSON["sessions"] as? [String: Any])
+        let afterTurnStopRecord = try XCTUnwrap(afterTurnStopSessions[sessionId] as? [String: Any])
+        XCTAssertEqual(afterTurnStopRecord["agentLifecycle"] as? String, "idle")
+        XCTAssertEqual(afterTurnStopRecord["turnSettled"] as? Bool, true)
+        XCTAssertNil(afterTurnStopRecord["activePromptDepth"])
+        XCTAssertNil(afterTurnStopRecord["activePromptTurnIds"])
+    }
+
+    func testAntigravityInProcessSubagentDoesNotHijackParentResumeBinding() throws {
+        let cliPath = try bundledCLIPath()
+        let socketPath = makeSocketPath("agy-subagent")
+        let listenerFD = try bindUnixSocket(at: socketPath)
+        let state = MockSocketServerState()
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-agy-subagent-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let workspaceId = UUID().uuidString
+        let surfaceId = UUID().uuidString
+        let parentId = "agy-parent-\(UUID().uuidString.prefix(8))"
+        let subagentNoTranscriptId = "agy-sub-notx-\(UUID().uuidString.prefix(8))"
+        let subagentTranscriptId = "agy-sub-tx-\(UUID().uuidString.prefix(8))"
+        let nextTopLevelId = "agy-next-\(UUID().uuidString.prefix(8))"
+        let livePID = String(ProcessInfo.processInfo.processIdentifier)
+
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            Darwin.close(listenerFD)
+            unlink(socketPath)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        // Write a subagent-shaped transcript (step 0 SYSTEM_MESSAGE) for the second subagent.
+        let subTxDir = root
+            .appendingPathComponent("brain/\(subagentTranscriptId)/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: subTxDir, withIntermediateDirectories: true)
+        let subTranscriptURL = subTxDir.appendingPathComponent("transcript.jsonl")
+        let subFullTranscriptURL = subTxDir.appendingPathComponent("transcript_full.jsonl")
+        let longPromptPadding = String(repeating: "x", count: 5_000)
+        try (#"{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"The following is a <SYSTEM_MESSAGE>"}"# + "\n")
+            .write(to: subTranscriptURL, atomically: true, encoding: .utf8)
+        try (#"{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"The following is a <SYSTEM_MESSAGE> \#(longPromptPadding)"}"# + "\n")
+            .write(to: subFullTranscriptURL, atomically: true, encoding: .utf8)
+
+        startDetachedMockServer(listenerFD: listenerFD, state: state) { line in
+            guard let payload = self.jsonObject(line) else { return "OK" }
+            guard let id = payload["id"] as? String, let method = payload["method"] as? String else {
+                return self.malformedRequestResponse(id: payload["id"] as? String, raw: line)
+            }
+            switch method {
+            case "surface.list":
+                return self.surfaceListResponse(id: id, surfaceId: surfaceId)
+            case "surface.resume.set":
+                return self.v2Response(id: id, ok: true, result: ["ok": true])
+            case "feed.push":
+                return self.v2Response(id: id, ok: true, result: [:])
+            default:
+                return self.v2Response(id: id, ok: false, error: ["code": "unrecognized_method", "message": "unexpected method: \(method)"])
+            }
+        }
+
+        let environment: [String: String] = [
+            "HOME": root.path,
+            "CFFIXED_USER_HOME": root.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PWD": root.path,
+            "CMUX_SOCKET_PATH": socketPath,
+            "CMUX_WORKSPACE_ID": workspaceId,
+            "CMUX_SURFACE_ID": surfaceId,
+            "CMUX_ANTIGRAVITY_PID": livePID,
+            "CMUX_AGENT_HOOK_STATE_DIR": root.path,
+            "CMUX_CLI_SENTRY_DISABLED": "1",
+            "CMUX_AGENT_LAUNCH_KIND": "antigravity",
+            "CMUX_AGENT_LAUNCH_EXECUTABLE": "/usr/local/bin/agy",
+            "CMUX_AGENT_LAUNCH_CWD": root.path,
+            "CMUX_AGENT_LAUNCH_ARGV_B64": base64NULSeparated(["/usr/local/bin/agy"]),
+        ]
+
+        func runAntigravityHook(_ subcommand: String, input: String) -> ProcessRunResult {
+            runProcess(
+                executablePath: cliPath,
+                arguments: ["hooks", "antigravity", subcommand],
+                environment: environment,
+                standardInput: input,
+                timeout: 5
+            )
+        }
+
+        func resumeCheckpointIDs(since index: Int) -> [String] {
+            Array(state.commands.dropFirst(index)).compactMap { line in
+                guard let payload = self.jsonObject(line),
+                      payload["method"] as? String == "surface.resume.set",
+                      let params = payload["params"] as? [String: Any],
+                      let cid = params["checkpoint_id"] as? String else { return nil }
+                return cid
+            }
+        }
+
+        // 1. Parent starts and enters a running turn.
+        XCTAssertEqual(
+            runAntigravityHook(
+                "session-start",
+                input: #"{"conversationId":"\#(parentId)","cwd":"\#(root.path)","hookEventName":"SessionStart"}"#
+            ).status,
+            0
+        )
+        XCTAssertEqual(
+            runAntigravityHook(
+                "prompt-submit",
+                input: #"{"conversationId":"\#(parentId)","cwd":"\#(root.path)","hookEventName":"PreInvocation","invocationNum":1}"#
+            ).status,
+            0
+        )
+        XCTAssertEqual(resumeCheckpointIDs(since: 0).last, parentId)
+
+        // 2. In-process subagent (same PID + surface, no transcript yet) fires SessionStart, PreInvocation, Stop.
+        let subStartIndex = state.commands.count
+        XCTAssertEqual(
+            runAntigravityHook(
+                "session-start",
+                input: #"{"conversationId":"\#(subagentNoTranscriptId)","cwd":"\#(root.path)","hookEventName":"SessionStart"}"#
+            ).status,
+            0
+        )
+        XCTAssertEqual(
+            runAntigravityHook(
+                "prompt-submit",
+                input: #"{"conversationId":"\#(subagentNoTranscriptId)","cwd":"\#(root.path)","hookEventName":"PreInvocation","invocationNum":1}"#
+            ).status,
+            0
+        )
+        XCTAssertEqual(
+            runAntigravityHook(
+                "stop",
+                input: #"{"conversationId":"\#(subagentNoTranscriptId)","cwd":"\#(root.path)","hookEventName":"Stop","fullyIdle":true}"#
+            ).status,
+            0
+        )
+
+        XCTAssertTrue(
+            resumeCheckpointIDs(since: subStartIndex).isEmpty,
+            "In-process Antigravity subagent must not overwrite parent surface.resume.set, saw \(resumeCheckpointIDs(since: subStartIndex))"
+        )
+        let subCommands = Array(state.commands.dropFirst(subStartIndex))
+        XCTAssertFalse(
+            subCommands.contains { $0.contains("set_status antigravity Idle") },
+            "In-process Antigravity subagent Stop must not flip pane status to Idle, saw \(subCommands)"
+        )
+        XCTAssertFalse(
+            subCommands.contains { $0.hasPrefix("notify_target_async ") },
+            "In-process Antigravity subagent Stop must not fire turn-complete notification, saw \(subCommands)"
+        )
+
+        let storeURL = root.appendingPathComponent("antigravity-hook-sessions.json", isDirectory: false)
+        let storeJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        let sessions = try XCTUnwrap(storeJSON["sessions"] as? [String: Any])
+        let subRecord = try XCTUnwrap(sessions[subagentNoTranscriptId] as? [String: Any])
+        XCTAssertEqual(
+            subRecord["isRestorable"] as? Bool,
+            false,
+            "Subagent record must be marked non-restorable so RestorableAgentSessionIndex never picks it over parent"
+        )
+        XCTAssertEqual(subRecord["isSubagent"] as? Bool, true)
+
+        // 2b. Parent finishes foreground work while background subagent work is still active (fullyIdle: false).
+        // A late-arriving in-process subagent (no transcript yet) must still be caught and not hijack resume binding.
+        XCTAssertEqual(
+            runAntigravityHook(
+                "stop",
+                input: #"{"conversationId":"\#(parentId)","cwd":"\#(root.path)","hookEventName":"Stop","fullyIdle":false}"#
+            ).status,
+            0
+        )
+        let bgSubagentId = "agy-bg-sub-\(UUID().uuidString.prefix(8))"
+        let bgSubIndex = state.commands.count
+        XCTAssertEqual(
+            runAntigravityHook(
+                "session-start",
+                input: #"{"conversationId":"\#(bgSubagentId)","cwd":"\#(root.path)","hookEventName":"SessionStart"}"#
+            ).status,
+            0
+        )
+        XCTAssertTrue(
+            resumeCheckpointIDs(since: bgSubIndex).isEmpty,
+            "Subagent arriving while parent has active background work (fullyIdle:false) must not hijack resume binding"
+        )
+
+        // 3. Parent finishes cleanly -> Idle.
+        let parentStopIndex = state.commands.count
+        XCTAssertEqual(
+            runAntigravityHook(
+                "stop",
+                input: #"{"conversationId":"\#(parentId)","cwd":"\#(root.path)","hookEventName":"Stop","fullyIdle":true}"#
+            ).status,
+            0
+        )
+        XCTAssertTrue(
+            Array(state.commands.dropFirst(parentStopIndex)).contains { $0.contains("set_status antigravity Idle") },
+            "Parent Stop after subagent finishes must mark pane Idle"
+        )
+
+        // 4. Transcript-identified subagent (even if parent already idle, and even if previously
+        // persisted with sticky isRestorable: true) must not hijack resume binding and must flip to non-restorable.
+        var preTxStore = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        var preTxSessions = try XCTUnwrap(preTxStore["sessions"] as? [String: Any])
+        preTxSessions[subagentTranscriptId] = [
+            "sessionId": subagentTranscriptId,
+            "workspaceId": workspaceId,
+            "surfaceId": surfaceId,
+            "cwd": root.path,
+            "isRestorable": true,
+            "startedAt": Date().timeIntervalSince1970 - 10,
+            "updatedAt": Date().timeIntervalSince1970 - 5,
+        ]
+        preTxStore["sessions"] = preTxSessions
+        try JSONSerialization.data(withJSONObject: preTxStore, options: [.sortedKeys]).write(to: storeURL)
+
+        let txSubIndex = state.commands.count
+        XCTAssertEqual(
+            runAntigravityHook(
+                "session-start",
+                input: #"{"conversationId":"\#(subagentTranscriptId)","cwd":"\#(root.path)","transcriptPath":"\#(subFullTranscriptURL.path)","hookEventName":"SessionStart"}"#
+            ).status,
+            0
+        )
+        XCTAssertTrue(
+            resumeCheckpointIDs(since: txSubIndex).isEmpty,
+            "Antigravity subagent with SYSTEM_MESSAGE step-0 transcript must not overwrite resume binding"
+        )
+        let postTxStore = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        let postTxSessions = try XCTUnwrap(postTxStore["sessions"] as? [String: Any])
+        let postTxRecord = try XCTUnwrap(postTxSessions[subagentTranscriptId] as? [String: Any])
+        XCTAssertEqual(postTxRecord["isSubagent"] as? Bool, true)
+        XCTAssertEqual(
+            postTxRecord["isRestorable"] as? Bool,
+            false,
+            "Classifying a previously restorable record as a subagent must clear sticky isRestorable"
+        )
+
+        // 5. After parent is Idle, a real new top-level conversation (/new) on the same PID DOES take over resume binding.
+        let newTopLevelIndex = state.commands.count
+        XCTAssertEqual(
+            runAntigravityHook(
+                "session-start",
+                input: #"{"conversationId":"\#(nextTopLevelId)","cwd":"\#(root.path)","hookEventName":"SessionStart"}"#
+            ).status,
+            0
+        )
+        XCTAssertEqual(
+            resumeCheckpointIDs(since: newTopLevelIndex).last,
+            nextTopLevelId,
+            "A new top-level Antigravity conversation started after parent is Idle must update surface.resume.set"
+        )
+    }
+
+    func testAntigravityResumedConversationUpdatesStaleMappedPID() throws {
+        let cliPath = try bundledCLIPath()
+        let socketPath = makeSocketPath("agy-pid")
+        let listenerFD = try bindUnixSocket(at: socketPath)
+        let state = MockSocketServerState()
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-agy-pid-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let workspaceId = UUID().uuidString
+        let surfaceId = UUID().uuidString
+        let sessionId = "agy-resumed-\(UUID().uuidString.prefix(8))"
+        let livePID = Int(ProcessInfo.processInfo.processIdentifier)
+        let stalePID = 999_999
+
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            Darwin.close(listenerFD)
+            unlink(socketPath)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        // Seed store with a stale PID from an earlier run of the same conversation.
+        let storeURL = root.appendingPathComponent("antigravity-hook-sessions.json", isDirectory: false)
+        let now = Date().timeIntervalSince1970
+        let seeded: [String: Any] = [
+            "sessions": [
+                sessionId: [
+                    "sessionId": sessionId,
+                    "workspaceId": workspaceId,
+                    "surfaceId": surfaceId,
+                    "cwd": root.path,
+                    "pid": stalePID,
+                    "agentLifecycle": "idle",
+                    "runtimeStatus": "idle",
+                    "startedAt": now - 3600,
+                    "updatedAt": now - 60,
+                ]
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: seeded, options: [.sortedKeys]).write(to: storeURL)
+
+        startDetachedMockServer(listenerFD: listenerFD, state: state) { line in
+            guard let payload = self.jsonObject(line) else { return "OK" }
+            guard let id = payload["id"] as? String, let method = payload["method"] as? String else {
+                return self.malformedRequestResponse(id: payload["id"] as? String, raw: line)
+            }
+            switch method {
+            case "surface.list":
+                return self.surfaceListResponse(id: id, surfaceId: surfaceId)
+            case "surface.resume.set":
+                return self.v2Response(id: id, ok: true, result: ["ok": true])
+            case "feed.push":
+                return self.v2Response(id: id, ok: true, result: [:])
+            default:
+                return self.v2Response(id: id, ok: false, error: ["code": "unrecognized_method", "message": "unexpected method: \(method)"])
+            }
+        }
+
+        let environment: [String: String] = [
+            "HOME": root.path,
+            "CFFIXED_USER_HOME": root.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PWD": root.path,
+            "CMUX_SOCKET_PATH": socketPath,
+            "CMUX_WORKSPACE_ID": workspaceId,
+            "CMUX_SURFACE_ID": surfaceId,
+            "CMUX_ANTIGRAVITY_PID": String(livePID),
+            "CMUX_AGENT_HOOK_STATE_DIR": root.path,
+            "CMUX_CLI_SENTRY_DISABLED": "1",
+        ]
+
+        let result = runProcess(
+            executablePath: cliPath,
+            arguments: ["hooks", "antigravity", "prompt-submit"],
+            environment: environment,
+            standardInput: #"{"conversationId":"\#(sessionId)","cwd":"\#(root.path)","hookEventName":"PreInvocation","invocationNum":1}"#,
+            timeout: 5
+        )
+        XCTAssertFalse(result.timedOut, result.stderr)
+        XCTAssertEqual(result.status, 0, result.stderr)
+
+        let updatedJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        let updatedSessions = try XCTUnwrap(updatedJSON["sessions"] as? [String: Any])
+        let updatedRecord = try XCTUnwrap(updatedSessions[sessionId] as? [String: Any])
+        XCTAssertEqual(
+            updatedRecord["pid"] as? Int,
+            livePID,
+            "Resumed Antigravity session must update stale mapped PID to live inferred PID"
+        )
+
+        // When CMUX_ANTIGRAVITY_PID is absent and mappedPID is a live process (> 1), keep mappedPID
+        // instead of overwriting it with a generic ancestor PID.
+        let sleeper = Process()
+        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        sleeper.arguments = ["30"]
+        try sleeper.run()
+        defer {
+            if sleeper.isRunning {
+                sleeper.terminate()
+                sleeper.waitUntilExit()
+            }
+        }
+        let keptLivePID = Int(sleeper.processIdentifier)
+        XCTAssertGreaterThan(keptLivePID, 1)
+        XCTAssertNotEqual(keptLivePID, livePID)
+        let liveSeeded: [String: Any] = [
+            "sessions": [
+                sessionId: [
+                    "sessionId": sessionId,
+                    "workspaceId": workspaceId,
+                    "surfaceId": surfaceId,
+                    "cwd": root.path,
+                    "pid": keptLivePID,
+                    "agentLifecycle": "idle",
+                    "runtimeStatus": "idle",
+                    "startedAt": now - 60,
+                    "updatedAt": now - 10,
+                ]
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: liveSeeded, options: [.sortedKeys]).write(to: storeURL)
+
+        var envWithoutExplicitPID = environment
+        envWithoutExplicitPID.removeValue(forKey: "CMUX_ANTIGRAVITY_PID")
+        let genericResult = runProcess(
+            executablePath: cliPath,
+            arguments: ["hooks", "antigravity", "prompt-submit"],
+            environment: envWithoutExplicitPID,
+            standardInput: #"{"conversationId":"\#(sessionId)","cwd":"\#(root.path)","hookEventName":"PreInvocation","invocationNum":1}"#,
+            timeout: 5
+        )
+        XCTAssertFalse(genericResult.timedOut, genericResult.stderr)
+        XCTAssertEqual(genericResult.status, 0, genericResult.stderr)
+
+        let keptJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        let keptSessions = try XCTUnwrap(keptJSON["sessions"] as? [String: Any])
+        let keptRecord = try XCTUnwrap(keptSessions[sessionId] as? [String: Any])
+        XCTAssertEqual(
+            keptRecord["pid"] as? Int,
+            keptLivePID,
+            "Without CMUX_ANTIGRAVITY_PID, a live mappedPID must not be replaced by a generic ancestor PID"
+        )
+    }
 }
