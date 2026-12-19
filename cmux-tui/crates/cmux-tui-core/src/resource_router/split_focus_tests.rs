@@ -177,6 +177,13 @@ fn focused_workspace_id(mux: &Arc<Mux>) -> String {
     focused[0].clone()
 }
 
+fn home_workspace(mux: &Arc<Mux>) -> String {
+    send(mux, "workspace.ensure_home", json!({}), Some("split-focus-home"))["value"]["workspace_id"]
+        .as_str()
+        .expect("workspace.ensure_home returned no workspace")
+        .to_string()
+}
+
 /// `workspace.create` keeps the caller's focus like `pane.split` (agent
 /// evals: the last two `focus_stolen` runs, new-workspace-background).
 #[test]
@@ -218,6 +225,28 @@ fn workspace_create_with_focus_true_focuses_it() {
         let new_id = created["value"]["workspace_id"].as_str().unwrap();
         assert_eq!(focused_workspace_id(&mux), new_id);
     }
+}
+
+#[test]
+fn background_create_and_close_keep_home_focused() {
+    let mux = mux();
+    let home = home_workspace(&mux);
+    send(&mux, "workspace.focus", json!({"workspace":home}), Some("split-focus-home-focus"));
+    assert_eq!(focused_workspace_id(&mux), home);
+
+    let created = send(
+        &mux,
+        "workspace.create",
+        json!({"initial_content":"empty","name":"background"}),
+        Some("split-focus-home-create"),
+    )["value"]["workspace_id"]
+        .as_str()
+        .expect("workspace.create returned no workspace")
+        .to_string();
+    assert_eq!(focused_workspace_id(&mux), home, "background create moved focus away from Home");
+
+    send(&mux, "workspace.close", json!({"workspace":created}), Some("split-focus-home-close"));
+    assert_eq!(focused_workspace_id(&mux), home, "background close moved focus away from Home");
 }
 
 /// The screen `session.snapshot` reports as focused in the focused workspace.
