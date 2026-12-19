@@ -106,6 +106,7 @@ else
 fi
 
 /usr/bin/install_name_tool -id "@rpath/${LIB_NAME}" "${SOURCE_LIB}"
+"${ROOT}/scripts/verify-command-palette-nucleo-ffi-artifact.sh" "${SOURCE_LIB}" >/dev/null
 
 if [ -z "${TARGET_BUILD_DIR:-}" ]; then
   echo "built ${SOURCE_LIB}"
