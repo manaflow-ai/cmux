@@ -48,6 +48,20 @@ pub(crate) fn active_key(session: &str) -> String {
     format!("fold-active/{session}")
 }
 
+/// A live probe may see a command before the orphan reader can
+/// commit its page. Never use this as a replay or completion cursor.
+pub(crate) fn observed_work_key(session: &str) -> String {
+    format!("observed-work/{session}")
+}
+
+pub(crate) fn uncommitted_work(chat: &OptChat, session: &str) -> bool {
+    match chat.state(&observed_work_key(session)) {
+        Ok(Some(seq)) => seq.parse::<u64>().is_ok_and(|n| n > folded(chat, session)),
+        Ok(None) => false,
+        Err(_) => true,
+    }
+}
+
 pub(crate) fn completed_key(session: &str) -> String {
     format!("fold-completed/{session}")
 }
@@ -72,11 +86,12 @@ pub(crate) fn background_key(session: &str) -> String {
     format!("fold-background/{session}")
 }
 
-pub(crate) fn forget_fold(session: &str) -> [StateWrite; 9] {
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 10] {
     [
         (fold_key(session), None),
         (terminal_key(session), None),
         (active_key(session), None),
+        (observed_work_key(session), None),
         (completed_key(session), None),
         (reply_key(session), None),
         (partial_key(session), None),

@@ -261,6 +261,17 @@ fn recover(
             // crashed between a page commit and staging its preview.
             let session = &orphan.session;
             let through = revision.max(crate::state::folded(chat, session));
+            // A command can start and exit without a terminal stream.
+            // Its final result may be on the first unavailable page.
+            if crate::state::uncommitted_work(chat, session)
+                || chat
+                    .state(&crate::state::active_key(session))
+                    .map_err(|e| e.to_string())?
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .is_some_and(|n| n < through)
+            {
+                return Err(e);
+            }
             for (cursor, preview) in [
                 (
                     crate::state::terminal_key(session),
@@ -408,6 +419,7 @@ fn publish_saved(chat: &OptChat, session: &str, retain: Option<u64>) -> Result<(
             (crate::state::reply_key(session), None),
             (crate::state::terminal_key(session), None),
             (crate::state::active_key(session), None),
+            (crate::state::observed_work_key(session), None),
             (crate::state::fold_key(session), Some(after.to_string())),
         ]
     } else {
@@ -493,7 +505,9 @@ fn fold_orphan(
     let read = agents.visit_event_pages(
         &orphan.session,
         replay.unwrap_or(after),
-        None,
+        // This runs on the brain's event loop. Give all pages together
+        // one short budget. A later attempt starts at the committed page.
+        Some(std::time::Instant::now() + std::time::Duration::from_secs(2)),
         &|| true,
         &mut |page| {
             if write.is_err() {

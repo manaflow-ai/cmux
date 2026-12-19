@@ -520,6 +520,22 @@ impl Brain {
             });
             if still_runs {
                 if let Some(previous) = prior {
+                    // The probe never commits transcript entries. A restart
+                    // must still remember a command seen only by this reader,
+                    // including on a page before a failed successor.
+                    if let Some(before) = previous.active_after() {
+                        let key = crate::state::observed_work_key(&orphan.session);
+                        let seq = before.saturating_add(1);
+                        let saved = self.chat.state(&key).ok().flatten();
+                        if seq > crate::state::folded(&self.chat, &orphan.session)
+                            && saved
+                                .and_then(|v| v.parse::<u64>().ok())
+                                .is_none_or(|n| n < seq)
+                            && let Err(error) = self.chat.put_state(&[(key, Some(seq.to_string()))])
+                        {
+                            self.fatal = Some(format!("saving the adopted command: {error}"));
+                        }
+                    }
                     self.adopted_tools.insert(orphan.session.clone(), previous);
                 }
                 (self.log)(&format!(
@@ -615,12 +631,13 @@ impl Brain {
                     // command already observed on the previous link.
                     let active_command = observed != Some(SessionStatus::Closed)
                         && !orphan.owner_stopped
-                        && [
-                            crate::state::active_key(&orphan.session),
-                            crate::state::terminal_key(&orphan.session),
-                        ]
-                        .iter()
-                        .any(|key| !matches!(self.chat.state(key), Ok(None)));
+                        && (crate::state::uncommitted_work(&self.chat, &orphan.session)
+                            || [
+                                crate::state::active_key(&orphan.session),
+                                crate::state::terminal_key(&orphan.session),
+                            ]
+                            .iter()
+                            .any(|key| !matches!(self.chat.state(key), Ok(None))));
                     let preserve = was_running || was_active || active_command;
                     if preserve && current_conversation {
                         running = true;

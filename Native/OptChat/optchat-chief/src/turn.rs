@@ -1549,7 +1549,18 @@ pub fn run_with_drafts(
                     Some(at) => at.min(now + ANSWER_WAIT),
                     None => now + ANSWER_WAIT,
                 };
+                let already_stopped = interrupt.is_hard();
                 let mut fetched = fetch_before(&mut fold, by);
+                // Done can win the signal race before any notification.
+                // A Stop in the middle of that read interrupts pagination.
+                // Deliver it before draining the journal, with a fresh,
+                // bounded cleanup budget and no new prompt.
+                if fetched.is_err() && interrupt.is_hard() && !already_stopped {
+                    if let Err(e) = agents.cancel(&session) {
+                        log(&format!("stopping during final history: {e}"));
+                    }
+                    fetched = fetch_before(&mut fold, Instant::now() + LIVE_READ);
+                }
                 // Done may be the only notification. Keep the original
                 // receipt and retry just the unread tail, never the prompt.
                 // Bound the whole catch-up, even when a page stops replying.
@@ -1642,7 +1653,7 @@ pub fn run_with_drafts(
                     });
                     unconfirmed = !interrupt.is_hard() && !acknowledged_cancel;
                 }
-                if fetched.is_err() && !interrupt.is_hard() {
+                if fetched.is_err() {
                     // A live daemon can also fail an event read. The
                     // receipt may be the only copy of a command's output.
                     // Reconcile on this connection or its replacement.

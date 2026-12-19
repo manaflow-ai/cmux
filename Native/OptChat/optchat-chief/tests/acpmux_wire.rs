@@ -573,6 +573,14 @@ fn serve_with_history(
                                 send(reply(json!({"events":page})));
                                 continue;
                             }
+                            if prompt.is_some_and(|p| p == "exit-hard") {
+                                if after == 0 {
+                                    send(reply(json!({"events": &events[..6], "hasMore":true})));
+                                } else {
+                                    send(reply(json!({"events":&events[after as usize..]})));
+                                }
+                                continue;
+                            }
                             if prompt.is_some_and(|p| p == "stop-page") {
                                 if after < 7 {
                                     send(reply(
@@ -1596,6 +1604,11 @@ fn a_permanent_live_gap_is_bounded_without_cancelling_unseen_work() {
     check_exit_page("live-outage");
 }
 
+#[test]
+fn done_first_stop_cancels_before_draining_and_preserves_a_complete_exit_receipt() {
+    check_exit_page("exit-hard");
+}
+
 fn check_exit_page(prompt: &str) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
@@ -1631,6 +1644,9 @@ fn check_exit_page(prompt: &str) {
         &interrupt,
         &|_| {},
         &|_, seq| {
+            if prompt == "exit-hard" && seq == 6 {
+                interrupt.request_hard();
+            }
             if (matches!(prompt, "exit-steer" | "exit-cancelled") && seq == 6)
                 || (prompt == "live-slow" && seq == 0)
             {
@@ -1639,6 +1655,38 @@ fn check_exit_page(prompt: &str) {
         },
         &optchat_chief::trace::Trace::off(),
     );
+    if prompt == "exit-hard" {
+        if let Some(orphan) = outcome.orphan.as_ref() {
+            assert!(orphan.owner_stopped);
+            turn::adopt_orphan(&*port, &chat, orphan, &|_| {}).unwrap();
+        }
+        let calls = requests.lock().unwrap();
+        let kill = calls
+            .iter()
+            .position(|r| r["method"] == "_acpmux/kill")
+            .unwrap();
+        let read = calls[..kill]
+            .iter()
+            .position(|r| r["method"] == "_acpmux/events" && r["params"]["afterSeq"] == 6)
+            .expect("must collect command exit before purge");
+        assert!(
+            calls[..read]
+                .iter()
+                .any(|r| r["method"] == "session/cancel")
+        );
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|r| r["method"] == "session/prompt")
+                .count(),
+            1
+        );
+        let receipts = (0..chat.status().messages)
+            .filter(|i| chat.message(*i as u64).unwrap().1 == "receipt QZ-318")
+            .count();
+        assert_eq!(receipts, 1);
+        return;
+    }
     let requests = requests.lock().unwrap();
     assert_eq!(
         requests

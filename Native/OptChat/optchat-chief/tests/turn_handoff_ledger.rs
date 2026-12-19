@@ -452,3 +452,103 @@ fn check_unconfirmed_command(output: bool) {
     assert!(h.brain.state().orphans.is_empty());
     assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, ["s1", "s2"]);
 }
+
+#[test]
+fn a_command_first_seen_by_adoption_holds_the_queue_across_restart() {
+    check_after_restart(false);
+}
+
+#[test]
+fn stop_still_reaches_a_command_first_seen_by_adoption_before_restart() {
+    check_after_restart(true);
+}
+
+fn check_after_restart(stop: bool) {
+    let mut h = Harness::new(open_turn());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "Run the command once");
+    h.step_to_prompts(1);
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.session_status.insert("s1".into(), "running".into());
+        a.conditional_busy = true;
+        a.answer_error = Some(optchat_chief::acpmux::UNCONFIRMED.into());
+    }
+    h.agents.hold(false);
+    wait_for_outcome(&mut h);
+    assert_eq!(h.brain.state().orphans.len(), 1);
+    h.agents.append_events("s1",vec![update("tool_call",json!({"toolCallId":"one","title":"Bash","status":"in_progress","rawInput":{"command":"deploy"}}))]);
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    h.say("user_local", "Check the command before continuing");
+    for _ in 0..3 {
+        h.poll_step();
+        h.brain.on_timer();
+    }
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    let events = h.agents.inner.lock().unwrap().events.clone();
+    drop(h.brain);
+    h.chat.shutdown();
+    drop(h.chat);
+    let mut reopened = Harness::in_dir(h.dir, default_script(), h.owner);
+    {
+        let mut a = reopened.agents.inner.lock().unwrap();
+        a.events = events;
+        a.session_status.insert("s1".into(), "idle".into());
+        a.events_error = Some("journal still coming online".into());
+        a.conditional_busy = true;
+    }
+    reopened.connect();
+    // A reconnect clears misses. Wait for a second read on this link.
+    let deadline = Instant::now() + WAIT;
+    while reopened.agents.inner.lock().unwrap().failed_event_reads < 2 {
+        assert!(Instant::now() < deadline);
+        reopened.poll_step();
+        reopened.brain.on_timer();
+    }
+    if stop {
+        let (reply, answer) = std::sync::mpsc::channel();
+        reopened.brain.step(Input::Stop { reply });
+        let stopped = answer.try_recv().unwrap();
+        assert_eq!(stopped["stopped"], true, "{stopped}");
+        assert!(
+            reopened
+                .agents
+                .inner
+                .lock()
+                .unwrap()
+                .cancels
+                .iter()
+                .any(|s| s == "s1")
+        );
+        assert!(reopened.agents.inner.lock().unwrap().ended.is_empty());
+        return;
+    }
+    reopened.say("user_local", "Do not run a second command");
+    let until = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < until {
+        reopened.poll_step();
+        reopened.brain.on_timer();
+    }
+    {
+        let mut a = reopened.agents.inner.lock().unwrap();
+        assert!(a.failed_event_reads >= 2);
+        assert!(a.prompts.is_empty(), "replaced the still-running command");
+        a.events_error = None;
+        a.conditional_busy = false;
+    }
+    reopened.agents.append_events(
+        "s1",
+        vec![
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{}}),
+        ],
+    );
+    reopened.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    reopened.step_to_prompts(1);
+    reopened.settle_posts();
+    assert!(reopened.brain.state().orphans.is_empty());
+}

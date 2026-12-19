@@ -1325,6 +1325,36 @@ fn a_correction_waits_for_an_adopted_command_before_and_after_up() {
 }
 
 #[test]
+fn an_owner_stop_cannot_purge_an_active_command_while_the_exit_page_is_unavailable() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    let h = Harness::new(default_script());
+    let orphan = Orphan {
+        session: "pi-7".into(),
+        after: 1,
+        owner_stopped: true,
+    };
+    h.chat
+        .put_state(&[("fold-active/pi-7".into(), Some("0".into()))])
+        .unwrap();
+    h.agents.append_events(&orphan.session, still_writing());
+    h.agents.append_events(
+        &orphan.session,
+        vec![update(
+            "tool_call_update",
+            json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}}),
+        )],
+    );
+    h.agents.inner.lock().unwrap().events_error = Some("first page unavailable".into());
+    assert!(adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).is_err());
+    assert_eq!(h.agents.inner.lock().unwrap().cancels, ["pi-7"]);
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    h.agents.inner.lock().unwrap().events_error = None;
+    adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
+    assert_eq!(h.log().iter().filter(|(_, t)| t == "PUB-968").count(), 1);
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["pi-7"]);
+}
+
+#[test]
 fn an_owner_stop_with_a_failed_first_replay_read_retains_the_cursor() {
     use optchat_chief::turn::{Orphan, adopt_orphan};
     let h = Harness::new(default_script());
