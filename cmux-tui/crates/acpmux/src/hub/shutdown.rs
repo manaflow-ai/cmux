@@ -151,10 +151,15 @@ impl Hub {
     /// under (`start_retry.rs` `fail_unless_shutdown_settles`): that end is wholly before the
     /// shutdown began, or sees it. Returns the plan's `end_agents` and `keep`.
     fn start_shutdown(&self) -> (bool, std::collections::HashSet<String>) {
-        let _ends = self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
-        let mut plan = self.shutdown_plan.lock().unwrap();
-        plan.started = true;
-        (plan.end_agents, plan.keep.clone())
+        let (end_agents, keep) = {
+            let _ends = self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
+            let mut plan = self.shutdown_plan.lock().unwrap_or_else(|e| e.into_inner());
+            plan.started = true;
+            (plan.end_agents, plan.keep.clone())
+        };
+        let ids: Vec<String> = self.sessions().into_iter().map(|s| s.id.clone()).collect();
+        super::steer_end::clear_handoffs_for_handoff(&ids, end_agents, &keep);
+        (end_agents, keep)
     }
 
     /// Stop every agent at once and save. Each agent's process group gets

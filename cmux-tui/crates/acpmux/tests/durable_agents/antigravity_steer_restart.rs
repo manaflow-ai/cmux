@@ -8,7 +8,9 @@
 
 use super::*;
 
-const FAKE_AGY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agy.py");
+fn fake_agy() -> &'static str {
+    acpmux::manifest_path("/tests/fake_agy.py")
+}
 
 fn agy_daemon(tag: &str) -> Daemon {
     let mut daemon = Daemon::with_env(tag, "approve-all", &[]);
@@ -22,7 +24,7 @@ fn agy_daemon(tag: &str) -> Daemon {
         "FAKE_AGY_NO_LOG=1".to_owned(),
         "FAKE_AGY_STEER=1".to_owned(),
         "python3".to_owned(),
-        FAKE_AGY.to_owned(),
+        fake_agy().to_owned(),
     ];
     std::fs::write(
         daemon.home.join("config.json"),
@@ -95,6 +97,7 @@ async fn antigravity_restart_after_steer_handoff_keeps_turn_open() {
     daemon.start();
     daemon.wait_event(&session, "host_adopted", |e| e["kind"] == "host_adopted");
     assert!(alive(harness_pid), "the agent died with the restart");
+    until_turn_restored(&daemon, &session).await;
 
     // Allow recovery to settle and verify the turn did NOT end prematurely on adoption.
     tokio::time::sleep(Duration::from_millis(250)).await;
@@ -227,5 +230,77 @@ async fn antigravity_steer_after_restart_keeps_turn_open() {
     assert!(
         reply_seq < result_seq,
         "reply (seq {reply_seq}) must arrive before turn_result (seq {result_seq})"
+    );
+}
+
+/// Graceful daemon handoff (`--take-over` / SIGTERM) while an Antigravity steer is in flight after
+/// the earlier prompt's handoff `end_turn` must NOT publish the fallback `end_turn` during
+/// shutdown: the next daemon must adopt the open turn and stream the steer's reply inside it.
+#[tokio::test]
+async fn antigravity_graceful_takeover_after_steer_handoff_keeps_turn_open() {
+    let mut daemon = agy_daemon("agy-handoff-takeover");
+    let session = new_session(&daemon).await;
+
+    let mut base = daemon.rpc().await;
+    base.send(
+        "session/prompt",
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": "go"}]}),
+    )
+    .await;
+    daemon.wait_event(&session, "base prompt working", |e| chunk(e, "working"));
+
+    let mut steer1 = daemon.rpc().await;
+    steer1
+        .send(
+            "session/prompt",
+            json!({
+                "sessionId": session,
+                "prompt": [{"type": "text", "text": "steer-takeover"}],
+                "_meta": {"acpmux": {"steer": true, "promptId": "p-steer-to-1"}}
+            }),
+        )
+        .await;
+    daemon.wait_event(&session, "early handoff end_turn response", |e| {
+        e["dir"] == "in"
+            && e["kind"] == "response"
+            && e["msg"].pointer("/result/stopReason").and_then(Value::as_str) == Some("end_turn")
+    });
+
+    // Graceful takeover (how live daemon upgrades restart acpmux).
+    let harness_pid = daemon.host_record(&session)["harness_pid"].as_i64().unwrap();
+    drop((base, steer1));
+    daemon.take_over();
+    daemon.wait_event(&session, "host_adopted", |e| e["kind"] == "host_adopted");
+    assert!(alive(harness_pid), "the agent died across graceful takeover");
+    until_turn_restored(&daemon, &session).await;
+
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let early_ends = kind_events(&daemon, &session, "turn_end");
+    assert!(
+        early_ends.is_empty(),
+        "graceful takeover ended the Antigravity turn early while steer-takeover was in flight: {early_ends:#?}"
+    );
+
+    let mut steer2 = daemon.rpc().await;
+    steer2
+        .send(
+            "session/prompt",
+            json!({
+                "sessionId": session,
+                "prompt": [{"type": "text", "text": "steer-takeover-end FINISH"}],
+                "_meta": {"acpmux": {"steer": true, "promptId": "p-steer-to-2"}}
+            }),
+        )
+        .await;
+    daemon.wait_event(&session, "final reply chunk", |e| {
+        chunk(e, "done:go,steer-takeover,steer-takeover-end FINISH")
+    });
+    let ended = wait_turn_result(&daemon, &session);
+    assert_eq!(ended.len(), 1, "expected exactly one turn_result: {ended:#?}");
+    assert_eq!(ended[0]["msg"]["status"], "completed", "{:#?}", ended[0]);
+    let bg = kind_events(&daemon, &session, "background_turn");
+    assert!(
+        bg.is_empty(),
+        "reply after graceful takeover must stay inside the turn, not open background_turn: {bg:#?}"
     );
 }
