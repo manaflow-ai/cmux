@@ -768,11 +768,20 @@ final class GhosttyTerminalTabContent: TerminalTabContent {
         stopWatching(id)
         let indicator = indicator(id)
         feeds[id] = Task { [weak indicator, model] in
-            for await state in Observations({ model.connectionState }) {
+            // Polling is the iOS 18-compatible equivalent of Swift Observation's
+            // iOS 26 AsyncSequence adapter. It preserves the same visible state
+            // transitions on every supported OS.
+            while !Task.isCancelled {
                 guard let indicator else { return }
-                if case .offline = state { indicator.update(offline: true); continue }
-                indicator.update(offline: false)
-                if case .reattaching = state { indicator.update(reattaching: true) } else { indicator.update(reattaching: false) }
+                let state = model.connectionState
+                if case .offline = state { indicator.update(offline: true) }
+                else {
+                    indicator.update(offline: false)
+                    let reattaching: Bool
+                    if case .reattaching = state { reattaching = true } else { reattaching = false }
+                    indicator.update(reattaching: reattaching)
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
             }
         }
     }

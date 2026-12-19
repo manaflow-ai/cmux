@@ -203,12 +203,12 @@ def split_entries(inside: str) -> list[tuple[list[str], str]] | None:
     return None if comments else entries
 
 
-def unmarked_lists(text: str) -> list[tuple[str, int, int]]:
+def unmarked_lists(text: str, _code: str | None = None) -> list[tuple[str, int, int]]:
     """(target, index of `[`, index of `]`) for each target's `dependencies:` array with more than one entry that does
     not carry the marker and starts its own line, the ones mark_lists lays out one per line."""
-    code = without_comments(text)
+    code = without_comments(text) if _code is None else _code
     found = []
-    for name, (_, open_at, close_at) in target_spans(text).items():
+    for name, (_, open_at, close_at) in target_spans(text, _code=code).items():
         span = argument(code, open_at, close_at, "dependencies")
         if span is None:
             continue
@@ -284,81 +284,113 @@ def check(text: str, fix: bool) -> tuple[list[str], str]:
     return problems, "\n".join(out)
 
 
+_CLOSING_TOK = re.compile(r'["(\[\])]|//')
+_COMMENT_TOK = re.compile(r'"|//|/\*')
+_BLOCK_COMMENT_TOK = re.compile(r'/\*|\*/')
+_NON_NEWLINE = re.compile(r'[^\n]')
+_TARGET_CALL = re.compile(r'\.(target|testTarget|executableTarget)\(')
+_NAME_ARG = re.compile(r'name:\s*"([^"]+)"')
+_ARG_SCAN_CACHE: dict[str, re.Pattern[str]] = {}
+
+
 def closing(text: str, start: int) -> int:
     """Index of the bracket that closes the `(` or `[` at START, skipping string literals and `//` comments;
     -1 when it never closes."""
     pairs = {"(": ")", "[": "]"}
     stack = [pairs[text[start]]]
     i = start + 1
-    while i < len(text):
-        char = text[i]
-        if char == '"':
+    n = len(text)
+    while i < n:
+        match = _CLOSING_TOK.search(text, i)
+        if match is None:
+            return -1
+        tok = match.group(0)
+        i = match.start()
+        if tok == '"':
             i += 1
-            while i < len(text) and text[i] != '"':
+            while i < n and text[i] != '"':
                 i += 2 if text[i] == "\\" else 1
-        elif text.startswith("//", i):
+            i += 1
+        elif tok == "//":
             newline = text.find("\n", i)
-            i = len(text) if newline < 0 else newline
-            continue
-        elif char in pairs:
-            stack.append(pairs[char])
-        elif char in ")]":
-            if char != stack.pop():
+            i = n if newline < 0 else newline
+        elif tok in pairs:
+            stack.append(pairs[tok])
+            i += 1
+        else:
+            if tok != stack.pop():
                 return -1
             if not stack:
                 return i
-        i += 1
+            i += 1
     return -1
 
 
 def without_comments(text: str) -> str:
     """TEXT with its `//` and (nested) `/* */` comments blanked to spaces, newlines kept, so every index still points
     at the same character; string literals are left as they are."""
-    out = list(text)
+    if "//" not in text and "/*" not in text:
+        return text
+    parts: list[str] = []
+    last = 0
     i = 0
-    while i < len(text):
-        if text[i] == '"':
-            i += 1
-            while i < len(text) and text[i] != '"':
+    n = len(text)
+    while i < n:
+        match = _COMMENT_TOK.search(text, i)
+        if match is None:
+            break
+        tok = match.group(0)
+        pos = match.start()
+        if tok == '"':
+            i = pos + 1
+            while i < n and text[i] != '"':
                 i += 2 if text[i] == "\\" else 1
             i += 1
-        elif text.startswith("//", i):
-            end = text.find("\n", i)
-            end = len(text) if end < 0 else end
-            out[i:end] = " " * (end - i)
-            i = end
-        elif text.startswith("/*", i):
-            start, depth, i = i, 1, i + 2
-            while i < len(text) and depth:
-                if text.startswith("/*", i):
-                    depth, i = depth + 1, i + 2
-                elif text.startswith("*/", i):
-                    depth, i = depth - 1, i + 2
-                else:
-                    i += 1
-            out[start:i] = [c if c == "\n" else " " for c in text[start:i]]
+        elif tok == "//":
+            end = text.find("\n", pos)
+            end = n if end < 0 else end
+            parts.append(text[last:pos])
+            parts.append(" " * (end - pos))
+            last = i = end
         else:
-            i += 1
-    return "".join(out)
+            depth = 1
+            i = pos + 2
+            while i < n and depth:
+                bm = _BLOCK_COMMENT_TOK.search(text, i)
+                if bm is None:
+                    i = n
+                    break
+                if bm.group(0) == "/*":
+                    depth += 1
+                else:
+                    depth -= 1
+                i = bm.end()
+            parts.append(text[last:pos])
+            parts.append(_NON_NEWLINE.sub(" ", text[pos:i]))
+            last = i
+    if last == 0:
+        return text
+    parts.append(text[last:])
+    return "".join(parts)
 
 
-def target_spans(text: str) -> dict[str, tuple[str, int, int]]:
+def target_spans(text: str, _code: str | None = None) -> dict[str, tuple[str, int, int]]:
     """{name: (kind, the index of its `(`, the index of the `)` that closes it)} for each target the manifest
     declares (`.target(`, `.testTarget(`, `.executableTarget(`), its arguments on that line or on the next ones
     (review of 6e507c72: `.target(name: "CmuxNextMallocZone")` on one line was never read). A `.target(name:)`
     inside another target's call is a dependency, not a declaration; a `//` or `/* */` comment declares nothing
     (review of c9beb1af: a commented-out duplicate after the real one replaced its span)."""
-    text = without_comments(text)
+    text = without_comments(text) if _code is None else _code
     spans = {}
     inside = -1  # the end of the last target's call: a match before it is nested in that call
-    for match in re.finditer(r"\.(target|testTarget|executableTarget)\(", text):
+    for match in _TARGET_CALL.finditer(text):
         open_at = match.end() - 1
         if open_at < inside:
             continue
         close_at = closing(text, open_at)
         if close_at < 0:
             continue
-        name = re.search(r'name:\s*"([^"]+)"', text[open_at:close_at])
+        name = _NAME_ARG.search(text, open_at, close_at)
         if name:
             spans[name.group(1)] = (match.group(1), open_at, close_at)
             inside = close_at
@@ -368,30 +400,35 @@ def target_spans(text: str) -> dict[str, tuple[str, int, int]]:
 def argument(text: str, open_at: int, close_at: int, label: str) -> tuple[int, int] | None:
     """(index of the `[` after `LABEL:`, index of its closing `]`) for a top-level argument of the call whose
     parentheses are at OPEN_AT..CLOSE_AT, or None when the call has no such argument."""
+    scan = _ARG_SCAN_CACHE.get(label)
+    if scan is None:
+        scan = re.compile(rf'"|//|[(\[]|{re.escape(label)}:\s*\[')
+        _ARG_SCAN_CACHE[label] = scan
     i = open_at + 1
     while i < close_at:
-        char = text[i]
-        if char == '"':
-            i += 1
+        match = scan.search(text, i, close_at)
+        if match is None:
+            return None
+        tok = match.group(0)
+        pos = match.start()
+        if tok == '"':
+            i = pos + 1
             while i < close_at and text[i] != '"':
                 i += 2 if text[i] == "\\" else 1
             i += 1
-            continue
-        if text.startswith("//", i):
-            newline = text.find("\n", i)
+        elif tok == "//":
+            newline = text.find("\n", pos, close_at)
             i = close_at if newline < 0 else newline
-            continue
-        if char in "([":
-            i = closing(text, i) + 1
+        elif tok in ("(", "["):
+            i = closing(text, pos) + 1
             if i <= 0:
                 return None
-            continue
-        found = re.match(rf"{re.escape(label)}:\s*\[", text[i:close_at])
-        if found and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
-            bracket = i + found.end() - 1
+        elif pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] == "_"):
+            bracket = match.end() - 1
             end = closing(text, bracket)
             return (bracket, end) if end > 0 else None
-        i += 1
+        else:
+            i = match.end()
     return None
 
 
@@ -415,14 +452,17 @@ def top_level_strings(text: str, open_at: int, close_at: int) -> list[str]:
     return [name for name in found if re.fullmatch(r"[A-Za-z0-9_]+", name)]
 
 
-def manifest_targets(text: str) -> dict[str, tuple[str, set[str], str | None]]:
+def manifest_targets(text: str, _code: str | None = None,
+                     _spans: dict[str, tuple[str, int, int]] | None = None) -> dict[str, tuple[str, set[str], str | None]]:
     """{name: (kind, the local target names in its dependencies, its `path:` or None)} from the manifest text. The
     dependencies are the string entries of the target's own `dependencies:` array, matched bracket for bracket (a
     regex up to the next `]` read a following `resources:` list as dependencies). Comments are blanked first: a
     `/* dependencies: ["X"] */` declares nothing (review of 3f01de17)."""
-    text = without_comments(text)
+    code = without_comments(text) if _code is None else _code
+    spans = target_spans(code, _code=code) if _spans is None else _spans
     targets = {}
-    for name, (kind, open_at, close_at) in target_spans(text).items():
+    for name, (kind, open_at, close_at) in spans.items():
+        text = code
         span = argument(text, open_at, close_at, "dependencies")
         declared = set(top_level_strings(text, span[0], span[1])) if span else set()
         if span:
@@ -433,9 +473,10 @@ def manifest_targets(text: str) -> dict[str, tuple[str, set[str], str | None]]:
     return targets
 
 
-def undeclared_imports(text: str, package_root: Path) -> list[str]:
+def undeclared_imports(text: str, package_root: Path,
+                       _targets: dict[str, tuple[str, set[str], str | None]] | None = None) -> list[str]:
     """`Target: Module` for each local target a target's sources import without declaring it."""
-    targets = manifest_targets(text)
+    targets = manifest_targets(text) if _targets is None else _targets
     found = set()
     for name, (kind, declared, path) in targets.items():
         folder = package_root / (path or (("Tests" if kind == "testTarget" else "Sources") + "/" + name))
@@ -458,18 +499,21 @@ def undeclared_imports(text: str, package_root: Path) -> list[str]:
 PRODUCT = re.compile(r'\.product\(\s*name:\s*"([A-Za-z0-9_]+)",\s*package:\s*"([A-Za-z0-9_.-]+)"')
 
 
-def unlinked_products(text: str, package_root: Path) -> list[tuple[str, str, str]]:
+def unlinked_products(text: str, package_root: Path, _code: str | None = None,
+                      _spans: dict[str, tuple[str, int, int]] | None = None,
+                      _targets: dict[str, tuple[str, set[str], str | None]] | None = None) -> list[tuple[str, str, str]]:
     """(target, product, package) for each product of another package that a target's sources import while nothing
     in its dependency closure (its own `.product(...)` entries and those of the local targets it reaches) declares
     it. Unlike an undeclared local import, this one does not build: no target in the closure links the product, so
     the test bundle fails at link time with "Undefined symbols" (2026-11-30, #46277: CmuxNextAgentPaneTests
     imported CmuxVisibleRowsTesting; pr-pipeline-mac red on feat-cmux-next). Products are the ones some target of
     this manifest declares; a module no target declares is a system or toolchain module and is not judged."""
-    code = without_comments(text)
-    targets = manifest_targets(text)
+    code = without_comments(text) if _code is None else _code
+    spans = target_spans(code, _code=code) if _spans is None else _spans
+    targets = manifest_targets(code, _code=code, _spans=spans) if _targets is None else _targets
     packages: dict[str, str] = {}
     direct: dict[str, set[str]] = {}
-    for name, (kind, open_at, close_at) in target_spans(code).items():
+    for name, (kind, open_at, close_at) in spans.items():
         span = argument(code, open_at, close_at, "dependencies")
         pairs = PRODUCT.findall(code[span[0]:span[1]]) if span else []
         direct[name] = {product for product, _ in pairs}
@@ -514,7 +558,10 @@ def missing_imports(text: str, package_root: Path, found: list[str] | None = Non
 
 
 def import_problems(text: str, package_root: Path, found: list[str] | None = None) -> list[str]:
-    found = undeclared_imports(text, package_root) if found is None else found
+    code = without_comments(text)
+    spans = target_spans(code, _code=code)
+    targets = manifest_targets(code, _code=code, _spans=spans)
+    found = undeclared_imports(text, package_root, _targets=targets) if found is None else found
     problems = [f"{target}: imports {module} but does not declare it in its dependencies (an incremental build then "
                 f"keeps objects compiled against its old interface). Fix: add \"{module}\" to the dependencies of {target}, "
                 "or run scripts/cmux-next/check-package-dependency-lists.py --fix-imports"
@@ -524,7 +571,7 @@ def import_problems(text: str, package_root: Path, found: list[str] | None = Non
     problems += [f"{target}: imports {product} but nothing in its dependencies links it (the build fails with "
                  f"\"Undefined symbols\"). Fix: add .product(name: \"{product}\", package: \"{package}\") to the "
                  f"dependencies of {target}"
-                 for target, product, package in unlinked_products(text, package_root)]
+                 for target, product, package in unlinked_products(text, package_root, _code=code, _spans=spans, _targets=targets)]
     return problems
 
 

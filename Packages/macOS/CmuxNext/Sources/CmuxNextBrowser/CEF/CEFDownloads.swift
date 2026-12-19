@@ -57,6 +57,9 @@ final class CEFDownloads {
     var directory: () -> URL = { DownloadDestination.defaultDirectory }
     /// Names running downloads hold (shared with WebKit's downloads).
     var reservations: BrowserDownloadReservations = .shared
+    /// Organization-wide Chrome DownloadRestrictions=3, mirrored from the
+    /// shared site-settings registry for cmux-owned download starts.
+    var managedBlockAllDownloads: () -> Bool = { false }
     /// Whether a download page `browser` started may go ahead (the tab's
     /// `AutomaticDownloadGate`); calls `decide` once. Downloads cmux starts
     /// itself (`download`, `save`) never ask.
@@ -94,6 +97,7 @@ final class CEFDownloads {
 
     /// Downloads `url` with tab `browser`'s session into the Downloads folder.
     func download(_ url: String, browser: Int32) -> Bool {
+        guard !managedBlockAllDownloads() else { return false }
         guard Self.isDownloadable(url) else {
             logger.error("download refused: not a web URL")
             return false
@@ -111,6 +115,7 @@ final class CEFDownloads {
     /// Downloads `url` with tab `browser`'s session into `destination`, a
     /// file the person chose.
     func save(_ url: URL, to destination: URL, browser: Int32) -> Bool {
+        guard !managedBlockAllDownloads() else { return false }
         let address = url.absoluteString
         guard Self.isDownloadable(address), let shim = shim() else { return false }
         chosen.append((browser, address, destination))
@@ -263,6 +268,9 @@ extension CEFDownloads {
             )
         }
         let logger = downloads.logger
+        downloads.managedBlockAllDownloads = { [weak runtime] in
+            runtime?.stores.siteSettings.managedBlockAllDownloads == true
+        }
         // A page's download asks its tab (`AutomaticDownloadGate`); one
         // without a cmux tab is not in the downloads list and goes ahead.
         downloads.admit = { [weak runtime] (browser: Int32, decide: @escaping (AutomaticDownloadGate.Outcome, String?) -> Void) in

@@ -655,7 +655,7 @@ public final class HomeNativeTranscriptView: NSView {
             firstRun.applyColors(primary: Palette.textPrimary, secondary: Palette.textSecondary, tertiary: Palette.textTertiary, fill: Palette.elevatedBackground,
                                  hover: Palette.hoverFill, border: Palette.separator, attention: Palette.attention,
                                  danger: Palette.danger, done: Palette.highlight)
-            chiefOnboarding.applyColors(bubbles: active, primary: Palette.textPrimary, secondary: Palette.textSecondary, tertiary: Palette.textTertiary,
+            chiefOnboarding.applyColors(bubbles: active, measuredAccent: measured, primary: Palette.textPrimary, secondary: Palette.textSecondary, tertiary: Palette.textTertiary,
                                         fill: Palette.elevatedBackground, hover: Palette.hoverFill, selection: Palette.selectionFill, inset: Palette.groupFill,
                                         border: Palette.separator, lit: Palette.litGlyph, danger: Palette.danger)
             // The notice is part of the transcript surface, so use the same background-adjusted

@@ -356,9 +356,9 @@ struct TabOverview<Source: TabsDataSource>: View {
             // drawn band stopped at the top row and the bottom bar had none). The bars are the
             // bands the controls sit in, the top one holding only a stand-in element (`EdgeBand`): the
             // controls are drawn above the grid. At the top the system's soft scroll edge does it.
-            .safeAreaBar(edge: .top, spacing: 0) { EdgeBand(height: edges.top) }
-            .safeAreaBar(edge: .bottom, spacing: 0) { EdgeBand(height: edges.bottom, element: false) }
-            .scrollEdgeEffectStyle(.soft, for: .vertical)
+            .cmuxTabsSafeAreaBar(edge: .top, spacing: 0) { EdgeBand(height: edges.top) }
+            .cmuxTabsSafeAreaBar(edge: .bottom, spacing: 0) { EdgeBand(height: edges.bottom, element: false) }
+            .cmuxTabsScrollEdgeEffect(.soft, for: .vertical)
             .ignoresSafeArea()
             // At the bottom the grid fades into its own background under the controls
             // (`BottomEdgeFade`: iOS 27.2 draws no edge there).
@@ -686,7 +686,7 @@ struct TabOverview<Source: TabsDataSource>: View {
             }
             .foregroundStyle(theme.colors.label)
             .padding(.horizontal, 6)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
 
             // The row's title: a navigation title's size, as the workspace's it stands in for.
             // On iPad the count is the bottom bar's label instead (`bottomBar`).
@@ -706,7 +706,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                     .frame(width: d, height: d).contentShape(.circle)
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
+            .cmuxTabsGlassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
             .accessibilityLabel("Done")
             .accessibilityIdentifier("tabs.select.done")
         }
@@ -723,7 +723,7 @@ struct TabOverview<Source: TabsDataSource>: View {
         return ZStack(alignment: .topLeading) {
             OverviewMoreMenu(source: source, side: d, actions: menuActions)
                 .equatable()
-                .glassEffect(.regular.interactive(), in: .circle)
+                .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
                 .position(x: layout.bandMaxX - 20 - d / 2, y: y)
                 .accessibilityLabel("More")
                 .accessibilityIdentifier("tabs.overview.more")
@@ -756,7 +756,7 @@ struct TabOverview<Source: TabsDataSource>: View {
             if !selecting {
             // Several kinds: (+) asks which.
             newTabButton
-                .glassEffect(.regular.interactive(), in: .circle)
+                .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
                 .position(x: layout.bandMinX + 38 + 24, y: bar.midY)
                 .accessibilityIdentifier("tabs.overview.new")
             }
@@ -774,7 +774,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                 .foregroundStyle(theme.colors.label)
                 .padding(.horizontal, 22)
                 .frame(height: theme.metrics.overviewTopControl)
-                .glassEffect(.regular, in: .capsule)
+                .cmuxTabsGlassEffect(.regular, in: .capsule)
                 .position(x: layout.bandMidX, y: bar.midY)
                 // Safari swaps the count at once (no crossfade).
                 .contentTransition(.identity)
@@ -788,7 +788,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                     .frame(width: theme.metrics.overviewTopControl, height: theme.metrics.overviewTopControl).contentShape(.circle)
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
+            .cmuxTabsGlassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
             .position(x: layout.bandMaxX - 38 - 24, y: bar.midY)
             .accessibilityLabel("Done")
             .accessibilityIdentifier("tabs.overview.done")

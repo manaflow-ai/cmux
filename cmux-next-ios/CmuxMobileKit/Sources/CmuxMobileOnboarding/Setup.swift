@@ -184,9 +184,9 @@ public struct SetupFlow: View {
                     .truncationMode(.middle)
                 Text("·")
             }
-            Button("Sign out", role: .destructive) { signOutFrom = page }
+            Button("Sign out") { signOutFrom = page }
                 .fontWeight(.semibold)
-                .foregroundStyle(theme.colors.dangerText)
+                .foregroundStyle(theme.colors.label)
                 .accessibilityIdentifier("setup.sign-out")
                 // On the button, so the confirmation opens from it. Each page's footer
                 // presents only its own, or the root page's would also present under
@@ -221,12 +221,11 @@ public struct SetupFlow: View {
     private func framed(_ step: Step) -> some View {
         page(step)
             .toolbar {
-                ToolbarItem(placement: .principal) {
+                cmuxMobileToolbarItem(placement: .principal, hidden: true) {
                     if let progress = Self.progress(of: step, in: plan ?? steps) {
                         SetupProgressBar(count: progress.count, index: progress.index)
                     }
                 }
-                .sharedBackgroundVisibility(.hidden)
             }
     }
 

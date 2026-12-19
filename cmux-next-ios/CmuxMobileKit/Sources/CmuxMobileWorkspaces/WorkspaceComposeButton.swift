@@ -199,7 +199,7 @@ struct WorkspaceComposeButton: View, Equatable {
         }
         .frame(width: open ? panelWidth : Self.size, height: open ? panelHeight : Self.size, alignment: .bottomTrailing)
         .clipShape(shape)
-        .glassEffect(.regular.interactive(!open), in: shape)
+        .cmuxMobileGlassEffect(.regular.interactive(!open), in: shape)
         // Its touch area is its shape, said outright: on iOS 26.5 the dimmed pill (its opacity below)
         // lost its own, and the tap fell to the workspace row under it.
         .contentShape(shape)

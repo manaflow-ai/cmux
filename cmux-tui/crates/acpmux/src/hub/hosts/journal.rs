@@ -14,73 +14,9 @@ use std::collections::{HashMap, HashSet};
 #[path = "journal_fold.rs"]
 mod journal_fold;
 
-impl Hub {
-    pub(super) fn recovery_work(
-        &self,
-        session: &Session,
-        incarnation: &str,
-        resume_after: u64,
-    ) -> OpenWork {
-        // Every record through it is whole: no append was under way. Read (and the log's tail
-        // past the saved meta counted) before the permissions lock, which an append may hold
-        // the append lock to take.
-        self.catch_up(session);
-        let settled = self.settled_seq(session);
-        // The fold reads the log from the adoption checkpoint (the whole log when there is none)
-        // with no lock held. It ran under the chat's permissions lock, which every row of the
-        // chat reads (`Session::pending_permissions` in `waiting_cut`): after a restart every
-        // runtime worker parked on it, delivering rows, for as long as one log's fold took, and
-        // the fold itself waited on the store's shared lock behind a writer (four stall samples of
-        // a daemon with ~45 chats, 2026-12-07: 14 or 15 of 15 workers there, 5 to 7 s, no task).
-        // A withdrawal, a handler's end or a cancel of every pending ask that lands while the
-        // fold runs is kept by the lock's state (`PermissionState::recovering`) and applied below,
-        // under the lock, as it would have been had it waited for the lock: a withdrawal either
-        // precedes this snapshot in the log or is applied once its recovered request is admitted.
-        let epoch = session.permission_epoch.load(Ordering::SeqCst);
-        let recovering = RecoveryFold::begin(session);
-        let (mut work, checkpoint) =
-            self.fold_open_work(session, incarnation, Fold::Resume { settled: Some(settled) });
-        #[cfg(test)]
-        AFTER_RECOVERY_FOLD.with(|hook| hook.take().map(|hook| hook()));
-        // Requests after the resume point were replayed into the live
-        // inbound loop and are handled there; only earlier ones were the
-        // previous daemon's to answer.
-        work.requests.retain(|(_, _, _, h)| h.is_none_or(|h| h <= resume_after));
-        let mut state = recovering.end();
-        // A cancel of every pending ask (`cancel_pending_permissions`, which bumps the epoch)
-        // during the fold would have cleared these after they were admitted.
-        let cleared = session.permission_epoch.load(Ordering::SeqCst) != epoch;
-        for (id, kind, _, _) in &work.requests {
-            if !cleared
-                && (kind == method::SESSION_REQUEST_PERMISSION
-                    || kind == super::super::elicitation::METHOD)
-            {
-                let key =
-                    super::super::permission_groups::AgentRequestKey::new(Some(incarnation), id);
-                if state.unseen_finished.contains(&key) {
-                    continue;
-                }
-                if state.unseen_withdrawn.contains(&key) {
-                    state.cancelled_requests.insert(key.clone());
-                }
-                state.active_requests.insert(key);
-            }
-        }
-        if state.recovering == 0 {
-            state.unseen_withdrawn.clear();
-            state.unseen_finished.clear();
-        }
-        drop(state);
-        // The next adoption of this host reads only what follows it. The table it keeps is
-        // saved, then moved to the adoption's rebuild (`recover_work`), never copied: a long
-        // chat's is its every process (32 MB of a 4 GB chat's checkpoint), and each copy was
-        // the restart's peak (cmux#51494).
-        if let Some(checkpoint) = self.keep_processes(session, &mut work, checkpoint) {
-            work.processes = self.save_adoption_checkpoint(session, checkpoint);
-        }
-        work
-    }
+mod recovery;
 
+impl Hub {
     /// `checkpoint` with the chat's process table through its record, from the one the resumed
     /// checkpoint kept (taken from `work.processes`): no read covers more than the records after
     /// a checkpoint.
@@ -551,7 +487,24 @@ impl WorkFold {
         let work = &mut self.work;
         // A record the fold would leave as it is counts by its head's `hostSeq` alone.
         let last_turn_open = work.turn.as_ref().is_some_and(|t| t.0 >= last_turn);
-        if !reads(head, self.current, last_turn_open) {
+        // A Codex extension receipt can follow turn_result. Limit the
+        // extra journal work to its own responses and settlement records.
+        let extension = self.current
+            && ((head.dir == "out" && head.kind == crate::protocol::SESSION_STEERING)
+                || (!work.late_extensions.is_empty()
+                    && ((head.dir == "in" && head.kind == "response")
+                        || (head.dir == "mux"
+                            && matches!(
+                                head.kind,
+                                "queued"
+                                    | "steer_read"
+                                    | "steer_withdrawn"
+                                    | "steer_returned"
+                                    | "queue_removed"
+                                    | "prompt_refused"
+                                    | "user_message"
+                            )))));
+        if !extension && !reads(head, self.current, last_turn_open) {
             if self.current
                 && head.kind != "permission_withdrawn"
                 && let Some(h) = head.host_seq.filter(|&h| h > work.last_host_seq)
@@ -642,6 +595,9 @@ impl WorkFold {
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
+                work.steer_prompts.clear();
+                work.extension_steers.clear();
+                work.late_extensions.clear();
                 // A new harness runs no carried turn of the old one's.
                 work.carry_next = None;
                 work.turn_carried = false;
@@ -687,6 +643,8 @@ impl WorkFold {
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
+                work.steer_prompts.clear();
+                work.extension_steers.clear();
                 work.doing = Default::default();
             }
             ("mux", "turn_control") => {
@@ -707,7 +665,18 @@ impl WorkFold {
                     next.set("control", json!(Control::Web.as_str()));
                 }
             }
+            (
+                "mux",
+                "queued" | "steer_read" | "steer_withdrawn" | "steer_returned" | "queue_removed"
+                | "prompt_refused" | "user_message",
+            ) if current => {
+                if let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str) {
+                    work.late_extensions.retain(|_, (_, id, _)| id != prompt);
+                }
+            }
             ("mux", "turn_result") => {
+                // An unread delegated message survives Stop. The fallback
+                // checks its author and the matching turn's cancellation.
                 work.carry_next = e.msg.get("carriedTo").filter(|c| !c.is_null()).map(|c| {
                     let from = work.turn.as_ref().map(|t| t.1.clone());
                     let from = from
@@ -728,6 +697,8 @@ impl WorkFold {
                 work.prompt_request = None;
                 work.prompt_response = None;
                 work.steers.clear();
+                work.steer_prompts.clear();
+                work.extension_steers.clear();
                 work.doing = Default::default();
             }
             // A subagent's updates are not the turn's own (`permissions.rs` `on_update`).
@@ -803,16 +774,29 @@ impl WorkFold {
                     }
                 }
             }
-            ("out", method::SESSION_PROMPT) if current && work.turn.is_some() => {
+            ("out", method::SESSION_PROMPT | crate::protocol::SESSION_STEERING)
+                if current && work.turn.is_some() =>
+            {
                 let id = e.msg.get("id").cloned();
                 // A steer into the running turn is not the turn's prompt: its
                 // answer (Claude Code's `steered`) does not end the turn.
                 let steer =
                     e.msg.pointer("/params/_meta/steer").and_then(Value::as_bool) == Some(true);
-                if steer && (work.prompt_request.is_some() || work.turn_carried) {
+                if e.kind == crate::protocol::SESSION_STEERING
+                    || (steer && (work.prompt_request.is_some() || work.turn_carried))
+                {
+                    if e.kind == crate::protocol::SESSION_STEERING
+                        && let Some(id) = &id
+                    {
+                        work.extension_steers.insert(id.to_string());
+                    }
                     let prompt = e.msg.pointer("/params/_meta/promptId").and_then(Value::as_str);
                     if let (Some(id), Some(prompt)) = (&id, prompt) {
                         work.steer_prompts.insert(id.to_string(), prompt.to_owned());
+                        if e.kind == crate::protocol::SESSION_STEERING {
+                            work.late_extensions
+                                .insert(id.to_string(), (id.clone(), prompt.to_owned(), None));
+                        }
                     }
                     work.steers.extend(id.map(|id| (id, None)));
                 } else {
@@ -820,11 +804,25 @@ impl WorkFold {
                     // A carried turn's steers may go in before its prompt.
                     if !work.turn_carried {
                         work.steers.clear();
+                        work.steer_prompts.clear();
+                        work.extension_steers.clear();
                     }
                 }
             }
             ("in", "response") if current => {
                 let id = e.msg.get("id");
+                if !work.late_extensions.is_empty()
+                    && let Some(wire) = id
+                {
+                    let key = wire.to_string();
+                    if let Some((_, _, answer)) = work.late_extensions.get_mut(&key) {
+                        if super::super::unread_steer::refused(&e.msg, true) {
+                            *answer = Some(e.msg.clone());
+                        } else {
+                            work.late_extensions.remove(&key);
+                        }
+                    }
+                }
                 if work.prompt_request.is_some() && id == work.prompt_request.as_ref() {
                     work.prompt_response = Some(e.msg.clone());
                 } else if let Some(steer) =
@@ -956,7 +954,11 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
                 && (matches!(
                     head.kind,
                     "response" | agent_host::QUEUED_METHOD | agent_host::WRITTEN_METHOD
-                ) || (turn_open && head.kind == method::SESSION_PROMPT))
+                ) || (turn_open
+                    && matches!(
+                        head.kind,
+                        method::SESSION_PROMPT | crate::protocol::SESSION_STEERING
+                    )))
         }
         "in" => {
             // An open turn's records: the model's signs of work, its tools, steers' answers.
@@ -975,47 +977,6 @@ static ID_KEY: std::sync::LazyLock<crate::store::Needle> =
     std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"id\":"));
 static METHOD_KEY: std::sync::LazyLock<crate::store::Needle> =
     std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"method\":"));
-
-/// A recovery's fold of a chat's log under way with the permissions lock let go
-/// ([`Hub::recovery_work`]): while one runs, the lock's state keeps the withdrawals and handler
-/// ends of requests not yet active (`PermissionState::recovering`). Dropped without
-/// [`Self::end`] (a fold that panicked), it still lets go of its count.
-struct RecoveryFold<'a> {
-    session: &'a Session,
-    ended: bool,
-}
-
-impl<'a> RecoveryFold<'a> {
-    fn begin(session: &'a Session) -> Self {
-        session.permissions.lock().unwrap_or_else(|e| e.into_inner()).recovering += 1;
-        Self { session, ended: false }
-    }
-
-    /// The permissions lock, this fold no longer counted: what it kept is still there for the
-    /// caller to apply, and cleared by the caller once no fold runs.
-    fn end(
-        mut self,
-    ) -> std::sync::MutexGuard<'a, super::super::permission_groups::PermissionState> {
-        self.ended = true;
-        let mut state = self.session.permissions.lock().unwrap_or_else(|e| e.into_inner());
-        state.recovering = state.recovering.saturating_sub(1);
-        state
-    }
-}
-
-impl Drop for RecoveryFold<'_> {
-    fn drop(&mut self) {
-        if self.ended {
-            return;
-        }
-        let mut state = self.session.permissions.lock().unwrap_or_else(|e| e.into_inner());
-        state.recovering = state.recovering.saturating_sub(1);
-        if state.recovering == 0 {
-            state.unseen_withdrawn.clear();
-            state.unseen_finished.clear();
-        }
-    }
-}
 
 #[cfg(test)]
 thread_local! {

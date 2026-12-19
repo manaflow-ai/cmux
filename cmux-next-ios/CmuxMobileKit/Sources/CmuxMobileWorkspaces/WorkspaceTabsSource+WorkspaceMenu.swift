@@ -14,11 +14,12 @@ extension WorkspaceTabsSource {
         guard let workspace, let creator else { return nil }
         return WorkspaceGridMenu.Facts(
             title: workspace.title, canManage: creator.canManage(workspace), canArrange: creator.canArrange(workspace), canGroup: creator.canGroup(workspace),
-            canDuplicate: creator.canDuplicate(workspace), isPinned: workspace.isPinned, isGrouped: workspace.group != nil,
+            canDuplicate: creator.canDuplicate(workspace), isPinned: workspace.isPinnedAnywhere, isGrouped: workspace.group != nil,
             groupChoices: creator.groupChoices(for: workspace).map { .init(id: $0.id, name: $0.displayName) },
             newTabOptions: newTabOptions.map { .init(id: $0.id, title: $0.title, systemImage: $0.systemImage) },
             tabCount: workspace.tabs.count, color: WorkspaceColor(stored: workspace.colorHex), hasColor: workspace.colorHex != nil,
-            hasUnread: workspace.hasUnread, hasLink: workspace.copyLinkText != nil)
+            hasUnread: store.showsUnread(workspace), hasLink: workspace.copyLinkText != nil,
+            canArchive: creator.canArchive(workspace), isArchived: workspace.isArchived)
     }
 
     public func overviewMenu() -> [TabsKitMenuSection] { overviewMenu(gridMenuFacts) }
@@ -74,6 +75,9 @@ extension WorkspaceTabsSource {
         case let .setPinned(pinned):
             theme.haptics.selection()
             withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setPinned(workspace, pinned) }
+        case let .setArchived(archived):
+            theme.haptics.selection()
+            withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setArchived(workspace, archived) }
         case let .setUnread(unread):
             creator.setUnread(workspace, unread)
         case let .moveToGroup(id):

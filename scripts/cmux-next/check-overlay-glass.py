@@ -85,6 +85,21 @@ the theme stroke (Palette.separator, CardMaterial's rim, ThemeTokens) or the sha
                    `// one-material-allow: <reason>` on the line or in the comment block above it; those
                    are counted against EDGE_ALLOWED_MAX, a shrink-only pin.
 
+Themed glass, never unthemed neutral gray (Leo 2026-12-19 on the Now Playing media card: "our media
+player thingy is unthemed glass! this should've been warned/arguably blocked!"):
+  unthemed-glass   a floating or card glass surface that drops the theme tint:
+                   - disabling `takesThemeTint` (`takesThemeTint = false` or default `= false`);
+                   - raw `NSGlassEffectView(` or SwiftUI `.glassEffect(` outside CmuxNextDesign's
+                     glass builders (use `Glass.makeOverlayPanel` / `Glass.makeSurface` /
+                     `CardSurfaceView`);
+                   - painting a raw neutral gray veil from `.look(...).veil` instead of
+                     `Palette.veil(of:)` (reading `.veil.alpha` alone is allowed);
+                   - passing an unthemed neutral tone (`tone: .neutral` on `makeOverlayPanel`/
+                     `OverlaySurfaceView`, or `tone: .neutralGlass(.dialog|.agentTag)`);
+                   - constructing a `FloatingGlassStyle(...)` without `veilTakesThemeTint: true`.
+                   A deliberate unthemed glass site says `// glass-unthemed-allow: <reason>` (or
+                   `// glass-level-allow: <reason>` for a raw glass view) or is in ALLOWED below.
+
 A hit passes when the file and rule are in ALLOWED below (with the reason the surface stays solid),
 or the line, or the comment block right above it, says `// glass-opaque-allow: <reason>`. Reduce
 Transparency's solid paths are the usual reason.
@@ -225,7 +240,62 @@ def edge_escaped(lines: list[str], index: int) -> bool:
 
 
 ESCAPE = re.compile(r"//\s*glass-opaque-allow:\s*\S")
+UNTHEMED_ESCAPE = re.compile(r"//\s*glass-(?:unthemed|level)-allow:\s*\S")
 COMMENT = re.compile(r"^\s*(//|\*|/\*)")
+
+# Themed glass rule ([unthemed-glass], see docstring).
+UNTHEMED_CARD = re.compile(r"\btakesThemeTint\b(?:\s*:\s*Bool)?\s*=\s*false\b")
+RAW_GLASS_VIEW = re.compile(r"\bNSGlassEffectView\s*\(|\.\s*glassEffect\s*\(")
+RAW_NEUTRAL_VEIL = re.compile(r"\.look\([^)]*\)\.veil\b(?!\.alpha\b)")
+UNTHEMED_TONE = re.compile(
+    r"\b(?:makeOverlayPanel|OverlaySurfaceView)\([^)]*\btone:\s*\.neutral\b(?!Glass\()"
+    r"|\btone:\s*\.neutralGlass\(\s*\.(?:dialog|agentTag)\b"
+)
+FLOATING_STYLE_CALL = re.compile(r"\bFloatingGlassStyle\s*\(")
+STYLE_TAKES_THEME = re.compile(r"\bveilTakesThemeTint\s*:\s*true\b")
+RAW_GLASS_BUILDERS = {
+    SOURCES + "/CmuxNextDesign/GlassPanelView.swift",
+    SOURCES + "/CmuxNextDesign/Glass.swift",
+    SOURCES + "/CmuxNextDesign/OverlaySurface.swift",
+    SOURCES + "/CmuxNextDesign/WindowMaterialView.swift",
+}
+
+
+def unthemed_escaped(lines: list[str], index: int) -> bool:
+    """The line, or the comment block right above it, says `glass-unthemed-allow: <reason>` (or `glass-level-allow:`)."""
+    if UNTHEMED_ESCAPE.search(lines[index]):
+        return True
+    above = index - 1
+    while above >= 0 and COMMENT.match(lines[above]):
+        if UNTHEMED_ESCAPE.search(lines[above]):
+            return True
+        above -= 1
+    return False
+
+
+def unthemed_style_lines(stripped_lines: list[str]) -> list[int]:
+    """0-based line indices of `FloatingGlassStyle(...)` calls missing `veilTakesThemeTint: true`."""
+    joined = "\n".join(stripped_lines)
+    if "FloatingGlassStyle" not in joined:
+        return []
+    starts: list[int] = [0]
+    for line in stripped_lines:
+        starts.append(starts[-1] + len(line) + 1)
+    bad: list[int] = []
+    for match in FLOATING_STYLE_CALL.finditer(joined):
+        depth = 1
+        pos = match.end()
+        while pos < len(joined) and depth > 0:
+            ch = joined[pos]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            pos += 1
+        args = joined[match.end() : max(match.end(), pos - 1)]
+        if not STYLE_TAKES_THEME.search(args):
+            bad.append(bisect.bisect_right(starts, match.start()) - 1)
+    return bad
 
 P = SOURCES + "/"
 # path (repo-relative) -> {rule -> why it stays solid}
@@ -263,6 +333,19 @@ ALLOWED: dict[str, dict[str, str]] = {
     P + "CmuxNextTerminal/TextBox/TextBoxView.swift": {"system-solid": "an editable text box's field fill (85%)"},
     P + "CmuxNextLayout/Views/DockBackdropView.swift": {
         "dense-fill": "a dock column's backdrop: the person's docks background over the window color (R55), a pane, not an overlay",
+    },
+    # Pre-existing unthemed-glass exceptions (shrink-only baseline).
+    P + "CmuxNextDesign/FloatingGlass/Palette+GlassText.swift": {
+        "unthemed-glass": "defines Palette.veil(of:), reading style.look(isDark:).veil for neutral fallback",
+    },
+    P + "CmuxNextDesign/Dialog/CmuxDialogButtonLook.swift": {
+        "unthemed-glass": "contrast reference math over FloatingGlassStyle.dialog; nothing paints it",
+    },
+    P + "CmuxNextDesign/FloatingGlass/SurfaceRole.swift": {
+        "unthemed-glass": "group (tints with group color) and dialog (pre-existing neutral sheet veil; check-surface-roles.py pins the set)",
+    },
+    P + "CmuxNextDesign/FloatingGlass/FloatingGlassStyle.swift": {
+        "unthemed-glass": "pre-existing neutral agentTag style",
     },
 }
 
@@ -636,6 +719,17 @@ def scan(root: str) -> list[str]:
                     hits.append("dense-fill")
                 if builds_menu and PLAIN_HOSTING.search(code):
                     hits.append("menu-hosting")
+                unthemed = (
+                    bool(UNTHEMED_CARD.search(code))
+                    or (rel not in RAW_GLASS_BUILDERS and bool(RAW_GLASS_VIEW.search(code)))
+                    or bool(RAW_NEUTRAL_VEIL.search(code))
+                    or bool(UNTHEMED_TONE.search(code))
+                )
+                if unthemed:
+                    if "unthemed-glass" in allowed:
+                        used.add((rel, "unthemed-glass"))
+                    elif not unthemed_escaped(lines, index):
+                        findings.append(f"{rel}:{index + 1}: [unthemed-glass] {line.strip()}")
                 for rule in hits:
                     if rule in allowed:
                         used.add((rel, rule))
@@ -643,6 +737,12 @@ def scan(root: str) -> list[str]:
                     if escaped(lines, index):
                         continue
                     findings.append(f"{rel}:{index + 1}: [{rule}] {line.strip()}")
+            if any("FloatingGlassStyle" in line for line in lines):
+                for index in unthemed_style_lines(code_lines(path)):
+                    if "unthemed-glass" in allowed:
+                        used.add((rel, "unthemed-glass"))
+                    elif not unthemed_escaped(lines, index):
+                        findings.append(f"{rel}:{index + 1}: [unthemed-glass] {lines[index].strip()}")
     # The allowed hard edges only shrink: more than the pin fails; fewer in the whole repo asks for a lower pin.
     whole = os.path.exists(os.path.join(root, "scripts/cmux-next/check-overlay-glass.py"))
     if len(edge_allowed) > EDGE_ALLOWED_MAX:
@@ -712,6 +812,9 @@ def main() -> int:
         print("  [hard-edge]: a floating surface's edge is the theme's stroke (Palette.separator, CardMaterial's")
         print("  rim) or the shared material's rim, never a black, white or literal color (rule R6).")
         print("  [menu-hosting]: SwiftUI on a menu panel is hosted in ThemedHostingView, not NSHostingView.")
+        print("  [unthemed-glass]: glass surfaces take the theme tint (CardSurfaceView, Glass.makeOverlayPanel,")
+        print("  Palette.veil(of:), FloatingGlassStyle(..., veilTakesThemeTint: true)); never unthemed neutral")
+        print("  glass or raw NSGlassEffectView/.glassEffect without `// glass-unthemed-allow: <reason>`.")
         for finding in findings:
             print(finding)
         return 1
