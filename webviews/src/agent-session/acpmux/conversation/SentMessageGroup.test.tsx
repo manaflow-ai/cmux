@@ -16,6 +16,7 @@ import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { sendEntries, toolGroups } from "./toolGroups";
 import { ToolRows } from "./TurnRows";
 import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
+import { resetSentPageState } from "./sentMessageLineModel";
 import { turnView } from "./turns";
 import { settleReact } from "../../../../test/support/domTeardown";
 
@@ -54,6 +55,7 @@ afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
   resetTranscriptDisclosure();
+  resetSentPageState();
   await settleReact();
   dom?.window.close();
   dom = undefined;
