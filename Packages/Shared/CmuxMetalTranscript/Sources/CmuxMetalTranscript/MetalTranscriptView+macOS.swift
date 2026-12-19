@@ -177,7 +177,7 @@ public final class MetalTranscriptNSView: NSView {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
-    @objc public func selectAll(_ sender: Any?) {
+    override public func selectAll(_ sender: Any?) {
         let count = surface.document.blockCount
         guard count > 0 else { return }
         let last = surface.document.displayText(count - 1) as NSString
