@@ -151,16 +151,25 @@ final class TranscriptRenderer {
         let stats = stats
         let semaphore = inFlight
         let quadCount = instances.count
+        #if targetEnvironment(simulator)
+        // The simulator's drawables have no present callback: the GPU's end time stands in for the present time.
+        let recordsPresent = active
+        #endif
         commands.addCompletedHandler { buffer in
             let gpu = (buffer.gpuEndTime - buffer.gpuStartTime) * 1000
             stats.recordGPU(gpu)
+            #if targetEnvironment(simulator)
+            if recordsPresent { stats.recordPresented(buffer.gpuEndTime) }
+            #endif
             semaphore.signal()
         }
+        #if !targetEnvironment(simulator)
         if active {
             drawable.addPresentedHandler { drawable in
                 stats.recordPresented(drawable.presentedTime)
             }
         }
+        #endif
         commands.present(drawable)
         commands.commit()
         stats.recordFrame(cpuMs: (encoded - started) * 1000, layoutMs: (layoutDone - started) * 1000,
