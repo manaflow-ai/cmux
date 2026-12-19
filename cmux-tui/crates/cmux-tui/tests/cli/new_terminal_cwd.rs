@@ -214,10 +214,10 @@ fn workspace_create_keeps_command_exit_and_diagnoses_shell_path() {
         &server,
         &["--shell", "PATH=/usr/local/bin:/private/fixture; cmux_missing_path_fixture_command"],
         127,
-        "Missing from PATH: /opt/homebrew/bin",
+        "Missing from search path: /opt/homebrew/bin",
     );
     assert!(text.contains("cmux: Shell exited 127"), "{text}");
-    assert!(!text.contains("Missing from PATH: /usr/local/bin"), "{text}");
+    assert!(!text.contains("Missing from search path: /usr/local/bin"), "{text}");
     assert!(!text.contains("/private/fixture"), "{text}");
 }
 
@@ -237,7 +237,7 @@ fn workspace_create_respects_fish_syntax_and_path() {
         &server,
         &["--shell", "set -gx PATH /opt/homebrew/bin; cmux_missing_path_fixture_command"],
         127,
-        "Missing from PATH: /usr/local/bin",
+        "Missing from search path: /usr/local/bin",
     );
-    assert!(!text.contains("Missing from PATH: /opt/homebrew/bin"), "{text}");
+    assert!(!text.contains("Missing from search path: /opt/homebrew/bin"), "{text}");
 }

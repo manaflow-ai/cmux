@@ -269,11 +269,11 @@ pub(super) fn optional_effect_command(
 }
 
 const WORKSPACE_SH_EXIT: &str = r#"trap 'if [ "$?" = 127 ]; then
-    printf "\ncmux: Shell exited 127. Check the command name and PATH in your login profile.\n" >&2
+    printf "\ncmux: Shell exited 127. Check the command name and login shell search path.\n" >&2
     for cmux_dir in /opt/homebrew/bin /usr/local/bin; do
         case ":${PATH-}:" in
             *:"$cmux_dir":*) ;;
-            *) printf "Missing from PATH: %s\n" "$cmux_dir" >&2 ;;
+            *) printf "Missing from search path: %s\n" "$cmux_dir" >&2 ;;
         esac
     done
 fi' EXIT
@@ -281,9 +281,9 @@ fi' EXIT
 
 const WORKSPACE_FISH_EXIT: &str = r#"function __cmux_workspace_exit --on-event fish_exit
     if test $argv[1] = 127
-        printf "\ncmux: Shell exited 127. Check the command name and PATH in your login profile.\n" >&2
+        printf "\ncmux: Shell exited 127. Check the command name and login shell search path.\n" >&2
         for dir in /opt/homebrew/bin /usr/local/bin
-            contains -- $dir $PATH; or printf "Missing from PATH: %s\n" $dir >&2
+            contains -- $dir $PATH; or printf "Missing from search path: %s\n" $dir >&2
         end
     end
 end
