@@ -763,3 +763,82 @@ fn toggle_right_dock_default_shortcut_is_opt_cmd_b() {
     );
     assert_eq!(action.main_menu, Some("view"));
 }
+
+/// Context facts a focused terminal never has: a default whose `requires` or `when` needs one of
+/// them stays out of a terminal program's way.
+const NOT_IN_A_TERMINAL: &[&str] = &[
+    "codeEditorFocused",
+    "diffViewerFocused",
+    "paletteOpen",
+    "listFocus",
+    "browserFocused",
+    "agentPaneFocused",
+    "markdownFocused",
+    "markdownEditorFocused",
+    "markdownReadOnlyFocused",
+    "filePreviewFocused",
+    "fileExplorerFocused",
+    "simulatorFocused",
+    "omnibarFocused",
+];
+
+/// Whether a default key in `scope` can fire while a terminal has the keyboard.
+fn fires_in_a_terminal(scope: &Scope) -> bool {
+    let keys: Vec<String> = NOT_IN_A_TERMINAL.iter().map(|k| (*k).to_string()).collect();
+    match scope {
+        Scope::Everywhere => true,
+        Scope::Catalog { requires, home, .. } => {
+            !home && !requires.iter().any(|r| NOT_IN_A_TERMINAL.contains(r))
+        }
+        Scope::When(when) => {
+            !when.contains("surfaceKind != terminal")
+                && !when.contains("topPage == home")
+                && !when_requires(when, &keys)
+        }
+    }
+}
+
+/// A terminal program owns every plain Control chord: Ctrl-A … Ctrl-Z and Ctrl-[ \ ] ^ _ @ space /
+/// are the C0 control bytes shells, editors and TUI agents read (Ctrl-G is Claude Code's and
+/// Codex's "edit prompt in $EDITOR", Ctrl-R history search, Ctrl-D EOF). No cmux default may run
+/// on one while a terminal has the keyboard: a default on one must require a context a terminal
+/// never has (the code editor's Ctrl-G Go to Line, the palette's and lists' Ctrl-N / Ctrl-P).
+/// Reported on cmux 2.0.0 (build 117) as "Ctrl+G breaks the CLI and opens VS Code"; the audit
+/// found the key already reached the program (plans/cmux-next/terminal-shortcuts.md, "Control
+/// keys a terminal program reads"), and this keeps it so.
+#[test]
+fn plain_control_chords_reach_a_terminal_program() {
+    let control_byte_keys: BTreeSet<String> = ('a'..='z')
+        .map(String::from)
+        .chain(["[", "\\", "]", "^", "_", "@", " ", "/", "-"].map(String::from))
+        .collect();
+    let stolen: Vec<String> = default_keymap()
+        .into_iter()
+        .filter(|entry| entry.stroke.1 == CTRL && control_byte_keys.contains(&entry.stroke.0))
+        .filter(|entry| fires_in_a_terminal(&entry.scope))
+        .map(|entry| format!("{} = {} ({:?})", show(&entry.stroke), entry.command, entry.scope))
+        .collect();
+    assert!(
+        stolen.is_empty(),
+        "these defaults take a Control key from the terminal program:\n{}",
+        stolen.join("\n")
+    );
+}
+
+/// The scan sees the Control defaults it guards: Ctrl-G (Go to Line, code editor only) and the
+/// palette's and lists' Ctrl-N / Ctrl-P, all scoped out of a terminal.
+#[test]
+fn plain_control_chord_scan_reads_the_scoped_defaults() {
+    let keymap = default_keymap();
+    for (key, command) in [
+        ("ctrl+g", "fileEditorGotoLine"),
+        ("ctrl+n", "list.next"),
+        ("ctrl+p", "commandPalettePrevious"),
+    ] {
+        let entry = keymap
+            .iter()
+            .find(|e| e.stroke == parse(key) && e.command == command)
+            .unwrap_or_else(|| panic!("{key} = {command} not in the default keymap"));
+        assert!(!fires_in_a_terminal(&entry.scope), "{key} = {command} fires in a terminal");
+    }
+}
