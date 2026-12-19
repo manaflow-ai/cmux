@@ -1,0 +1,87 @@
+# What fuzz-sanitizer-daily.yml runs under Miri and ThreadSanitizer (scripts/fuzz/fuzzctl.py miri|tsan).
+#
+# Leo, 2026-12-15: "there's more wrt optimizing and good code and verification".
+#
+# [miri]: the crates whose fast paths use `unsafe` (SWAR, SIMD, raw pointer walks). Miri runs each crate's
+# tests/differential_*.rs and tests/fuzz_regression*.rs (found by name; a crate with none yet is skipped), plus
+# the in-crate tests whose name holds `lib_filter`. Miri is ~1000x slower than native, so proptest gets few cases.
+# ghostty-vt is left out: its fast paths call libghostty-vt (Zig) through FFI, which Miri cannot execute; the
+# ASan fuzz build covers it instead. cmux-terminal-projection is left out for the same reason: its ascii fast path
+# is checked against ghostty-vt's parser, and under Miri that one test ran past 50 minutes (run 49537435017).
+#
+# [tsan]: the crates with threads, atomics or locks in the code tonight's fast paths touch. `args` picks the
+# test binaries (default --lib) and `filter` the test-name substring. `skip` (here or per crate) drops tests by name:
+# wall-clock budget tests ("..._under_200ms") cannot hold at TSan's 5-15x slowdown, and they test speed, not races.
+# Thread leaks at exit are not reported: a test harness exits with worker threads parked, and the job hunts races.
+
+[miri]
+env = { PROPTEST_CASES = "16", MIRIFLAGS = "-Zmiri-disable-isolation -Zmiri-strict-provenance" }
+
+[[miri.crate]]
+name = "cmux-git"
+lib_filter = "swar"
+
+[[miri.crate]]
+name = "cmux-terminal-find"
+lib_filter = "simd"
+
+[[miri.crate]]
+name = "cmux-chat-markdown"
+lib_filter = "differential"
+
+[[miri.crate]]
+name = "acpmux"
+
+[tsan]
+env = { PROPTEST_CASES = "256", TSAN_OPTIONS = "halt_on_error=1 second_deadlock_stack=1 report_thread_leaks=0" }
+skip = ["_under_"]
+
+[[tsan.crate]]
+name = "cmux-git"
+filter = ""
+
+[[tsan.crate]]
+name = "acpmux-core"
+filter = ""
+
+[[tsan.crate]]
+name = "cmux-terminal-projection"
+filter = ""
+
+# [deep]: in-crate (#[cfg(test)]) differential tests the nightly runs at PROPTEST_CASES=100000 besides every
+# crate's tests/differential_*.rs (found by name).
+[[deep.crate]]
+name = "cmux-git"
+lib_filter = "differential"
+
+[[deep.crate]]
+name = "cmux-terminal-find"
+lib_filter = "differential"
+
+[[deep.crate]]
+name = "cmux-chat-markdown"
+lib_filter = "differential"
+
+[[deep.crate]]
+name = "cmux-terminal-projection"
+lib_filter = "differential"
+
+[[deep.crate]]
+name = "ghostty-vt"
+lib_filter = "differential"
+
+[[deep.crate]]
+name = "acpmux"
+lib_filter = "differential"
+
+# [swift]: CmuxNext suites the nightly runs on a fleet Mac under -sanitize=thread and -sanitize=address
+# (scripts/ci/package-test-lane.sh suite with CMUX_SWIFT_SANITIZE). A suite whose file is not in the tree is skipped,
+# so a helper adds its differential suite here in the same pull request as the suite.
+[swift]
+package = "Packages/macOS/CmuxNext"
+suites = [
+  "AnnexBStreamTests",
+  "AgentTurnStateRecordBoundTests",
+  "TurnStateFeedListReadTests",
+  "TurnStateFollowChangedRowsTests",
+]

@@ -18497,6 +18497,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "agent-brands.yml",
             # The Cloud VM image canary (#65993): bakes and boots a PR's image payload; a red is the image's own.
             "cloud-vm-image-canary.yml",
+            # Fuzz and sanitizers (Leo 2026-12-15): a pull request that changes the workflow or scripts/fuzz runs it at
+            # smoke size; a red is a fuzz finding or a sanitizer report in product crates.
+            "fuzz-sanitizer-daily.yml",
             # The browser-host release (cmux#65808): on PRs only its version job runs, generating the Linux
             # notices the build packages; a red reads the crate graph and its licenses.
             "cmux-browser-host-release.yml",

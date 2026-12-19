@@ -55,6 +55,8 @@ GATEWAY_CLIENTS = frozenset({
     # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet, so these fetch the client on
     # the gateway runner (a fleet-client job on the pool fails "runner NAME has no route to the controller").
     "bench-baselines-nightly.yml#record-mac-fleet",
+    # Leo 2026-12-15: the daily fuzz + sanitizer job runs CmuxNext suites under -sanitize=thread/address on a fleet Mac.
+    "fuzz-sanitizer-daily.yml#swift-sanitizers-fleet",
     "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
     # #74952: a signed-in Cloud move matrix, one fleet step and a wait, the same shape as readback-fleet.
     "cloud-move-matrix.yml#matrix-fleet",

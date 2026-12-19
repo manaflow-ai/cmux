@@ -67,6 +67,10 @@ jobs:
           cmds = [c for a in doc.get("areas", []) for c in (a.get("run") or []) + (a.get("checks") or [])]
           print("true" if any(" bun " in f" {c} " for c in cmds) else "false")
           ')" || bun=false
+          # A worst-case input row (scripts/measure/worst-case-inputs.md) whose bench is a bun command needs bun too.
+          if [ "$(python3 -I scripts/measure/worst-case-bench.py --base-ref HEAD^1 --paths-file "$paths" --needs-bun 2>/dev/null)" = true ]; then
+            bun=true
+          fi
           echo "bun=$bun" | tee -a "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -128,3 +132,16 @@ jobs:
           elif [ "$code" -ne 0 ]; then
             echo "::warning title=Bench baselines::for-paths --run exited $code; fail open"
           fi
+
+      # Leo, 2026-12-15: "there's more wrt optimizing and good code and verification". The worst-case inputs of the
+      # fast paths (scripts/measure/worst-case-inputs.md) at the merge commit and at HEAD^1 on this runner: red when
+      # head > 2x base, the #84160 class (a full rewrite went 3.5 -> 205 ms). A bench new in this change is a notice.
+      - name: Run the worst-case inputs (red when head > 2x base)
+        if: steps.plan.outputs.run == 'true'
+        timeout-minutes: 15
+        env:
+          PATHS: ${{ steps.plan.outputs.paths }}
+        run: |
+          set -uo pipefail
+          python3 -I scripts/measure/worst-case-bench.py --base-ref HEAD^1 --paths-file "$PATHS" | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
