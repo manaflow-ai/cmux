@@ -126,8 +126,6 @@ final class SidebarUpdateCardView: NSView {
         wantsLayer = true
         surface.takesThemeTint = true
         addSubview(surface)
-        titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.maximumNumberOfLines = 1
         detailLabel.lineBreakMode = .byTruncatingTail
         detailLabel.maximumNumberOfLines = 1
         workflowLabel.maximumNumberOfLines = 0
@@ -178,6 +176,8 @@ final class SidebarUpdateCardView: NSView {
             || previous.buttonTitle != card.buttonTitle || previous.isEnabled != card.isEnabled {
             presence.transition.crossfade(layer)
         }
+        titleLabel.lineBreakMode = card.workflowNotice == nil ? .byTruncatingTail : .byWordWrapping
+        titleLabel.maximumNumberOfLines = card.workflowNotice == nil ? 1 : 0
         titleLabel.stringValue = card.title
         detailLabel.stringValue = card.detail ?? ""
         detailLabel.isHidden = card.detail == nil
@@ -209,6 +209,16 @@ final class SidebarUpdateCardView: NSView {
 
     var layoutStyle: SidebarUpdateCardLayout { layoutOverride ?? SidebarTunables.updateCardLayout.value }
 
+    /// A translated major upgrade title can need a second line next to Hide.
+    private func titleSize(width: CGFloat) -> NSSize {
+        titleLabel.font = Self.titleFont
+        let room = closeButton.isHidden ? 0 : closeButton.fittingWidth + Metrics.space1
+        let available = max(0, width - room)
+        let line = ceil(Self.titleFont.boundingRectForFont.height)
+        let wrapped = card?.workflowNotice == nil ? line : ceil(titleLabel.size(forWidth: available).height)
+        return NSSize(width: available, height: max(line, wrapped))
+    }
+
     /// The slot and layout measure the same wrapped label, including when the sidebar or type size changes.
     private func workflowHeight(width: CGFloat) -> CGFloat {
         guard card?.workflowNotice != nil else { return 0 }
@@ -218,8 +228,10 @@ final class SidebarUpdateCardView: NSView {
 
     func height(width: CGFloat) -> CGFloat {
         guard let card else { return 0 }
-        let extra = workflowHeight(width: max(0, width - 2 * Self.padding))
-        return Self.height(for: card, layout: layoutStyle) + (extra > 0 ? Self.rowGap + extra : 0)
+        let contentWidth = max(0, width - 2 * Self.padding)
+        let extra = workflowHeight(width: contentWidth)
+        let rows = Self.height(for: card, layout: layoutStyle, measuredTitle: titleSize(width: contentWidth).height)
+        return rows + (extra > 0 ? Self.rowGap + extra : 0)
     }
 
     static func height(for card: SidebarUpdateCard) -> CGFloat {
@@ -227,8 +239,8 @@ final class SidebarUpdateCardView: NSView {
     }
 
     /// Fixed rows. In either small layout a major upgrade still needs a title and a full-width version.
-    static func height(for card: SidebarUpdateCard, layout: SidebarUpdateCardLayout) -> CGFloat {
-        let titleHeight = ceil(titleFont.boundingRectForFont.height)
+    static func height(for card: SidebarUpdateCard, layout: SidebarUpdateCardLayout, measuredTitle: CGFloat? = nil) -> CGFloat {
+        let titleHeight = measuredTitle ?? ceil(titleFont.boundingRectForFont.height)
         let title = card.closeTitle != nil && card.closeAction != nil ? max(titleHeight, SidebarCardTextButton.height) : titleHeight
         let detail = card.detail == nil ? 0 : Metrics.cardTextGap + captionHeight
         let base = padding * 2 + SidebarUpdateButton.height
@@ -243,7 +255,6 @@ final class SidebarUpdateCardView: NSView {
         let pad = Self.padding, width = max(0, bounds.width - 2 * pad)
         surface.frame = bounds
         surface.cornerRadius = Self.cardCornerRadius
-        titleLabel.font = Self.titleFont
         detailLabel.font = Typography.cardBody
         let style = layoutStyle, buttonOnly = style == .button && card?.workflowNotice == nil
         titleLabel.isHidden = buttonOnly
@@ -257,12 +268,11 @@ final class SidebarUpdateCardView: NSView {
             detailLabel.frame = NSRect(x: pad, y: button.frame.maxY + Metrics.cardTextGap, width: width, height: Self.captionHeight)
             return
         }
-        let th = ceil(Self.titleFont.boundingRectForFont.height)
+        let title = titleSize(width: width)
         let closeWidth = closeButton.fittingWidth, closeHeight = SidebarCardTextButton.height
-        let closeRoom = closeButton.isHidden ? 0 : closeWidth + Metrics.space1
         closeButton.frame = NSRect(x: bounds.width - pad + Metrics.space1 - closeWidth, y: pad, width: closeWidth, height: closeHeight) // concentric-allow: Hide sits at the card padding
-        let titleY = closeButton.isHidden ? pad : pad + max(0, (closeHeight - th) / 2)
-        titleLabel.frame = NSRect(x: pad, y: titleY, width: max(0, width - closeRoom), height: th)
+        let titleY = closeButton.isHidden ? pad : pad + max(0, (closeHeight - title.height) / 2)
+        titleLabel.frame = NSRect(origin: NSPoint(x: pad, y: titleY), size: title)
         var y = max(titleLabel.frame.maxY, closeButton.isHidden ? 0 : closeButton.frame.maxY)
         if style == .compact, card?.workflowNotice == nil {
             let buttonWidth = min(width, button.fittingWidth)

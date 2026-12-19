@@ -52,8 +52,10 @@ import Testing
         _ = NSApplication.shared
         let updater = UpdateCardHideTests.updater(defaults: UpdateCardHideTests.defaults())
         updater.debugStage(version: "2.0.0", notes: .debugFake(version: "2.0.0", changes: 7))
-        let card = try #require(SidebarCardFeed.updateCard(updater))
+        var card = try #require(SidebarCardFeed.updateCard(updater))
         #expect(!card.notes.changes.isEmpty)
+        card.title = "Mise à niveau majeure"
+        card.closeTitle = "Masquer"
         let view = SidebarUpdateCardView(frame: .zero)
         view.configure(card)
         for layout in SidebarUpdateCardLayout.allCases {
@@ -62,6 +64,11 @@ import Testing
                 view.frame = NSRect(x: 0, y: 0, width: width, height: view.height(width: width))
                 view.needsLayout = true
                 view.layoutSubtreeIfNeeded()
+                let heading = view.titleLabel
+                #expect(heading.frame.height >= heading.size(forWidth: heading.frame.width).height)
+                if width == 180 { #expect(heading.frame.height > heading.naturalSize.height) }
+                #expect(heading.frame.maxY <= view.detailLabel.frame.minY)
+                #expect(!heading.frame.intersects(view.closeButton.frame))
                 let label = view.workflowLabel
                 #expect(!label.isHidden && label.stringValue == UpdaterStrings.majorUpgradeDetail)
                 #expect(label.frame.height >= label.size(forWidth: label.frame.width).height)
