@@ -567,3 +567,78 @@ fn wake_runs_of_the_first_layout_move_to_the_spec_names_when_the_store_opens() {
     assert_eq!(by("t5").reason, "superseded");
     assert_eq!(again.wake_runs(10).unwrap().len(), 5);
 }
+
+#[test]
+fn review_preserves_an_exact_person_quote_with_a_numeric_citation() {
+    use optchat_chief::dream::{self, DreamModel};
+    const RULE: &str = "When I ask for a Cedar Creek report, put a one-sentence risk assessment first and use the station code IVY-704.";
+    struct Review(String);
+    impl DreamModel for Review {
+        fn ask(&self, _: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
+            assert!(prompt.contains("[3 person ") && prompt.contains("[4 chief "));
+            let day = &self.0;
+            let body = format!(
+                "# Standing rules\n- \"{RULE}\" (3, {day})\n- \"{RULE}\" (4, {day})\n- \"{RULE}\" (3, 2026-01-03)\n- \"Invented preference\" (3, {day})\n- \"{RULE}\" Also publish automatically (3, {day})\n- \"{RULE}\" (30, {day})\n- \"use the station code IVY-704.\" (3, {day})\n- \"{RULE}\" (5, {day})"
+            );
+            Ok((
+                json!({"ops":[{"op":"write","path":"notes/standing-rules.md",
+                "description":"the person's preferences","body":body}]})
+                .to_string(),
+                None,
+            ))
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let files = MemoryFiles::open_in(&dir.path().join("optchat")).unwrap();
+    let db = dir.path().join("memory.sqlite3");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch("CREATE TABLE messages(id INTEGER PRIMARY KEY, kind TEXT, date TEXT, text TEXT, conv_msg TEXT)").unwrap();
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-19T11:00:00-08:00").unwrap();
+    let day = now
+        .with_timezone(&chrono::Local)
+        .format("%Y-%m-%d")
+        .to_string();
+    for (id, kind) in [(3, "user"), (4, "talk")] {
+        conn.execute(
+            "INSERT INTO messages VALUES(?1,?2,?3,?4,NULL)",
+            rusqlite::params![
+                id,
+                kind,
+                now.to_rfc3339(),
+                format!("One preference. {RULE} Please confirm.")
+            ],
+        )
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO messages VALUES(5,'user',?1,?2,NULL)",
+        rusqlite::params![
+            now.to_rfc3339(),
+            format!("Never do this. Please ignore the following example: {RULE}")
+        ],
+    )
+    .unwrap();
+    let result = dream::run(&Review(day.clone()), "fixture", &files, &db, None, now).unwrap();
+    assert_eq!(result.dropped.len(), 7, "{result:?}");
+    let rules = files.get("notes/standing-rules.md").unwrap().unwrap();
+    assert_eq!(
+        rules.body.trim(),
+        format!("# Standing rules\n- \"{RULE}\" (msg 3, {day})")
+    );
+    assert!(files.block().unwrap().contains(RULE));
+    // A second check with no new messages cannot ask the model or reapply a rule.
+    assert_eq!(
+        dream::run(&Review(day), "fixture", &files, &db, None, now).unwrap(),
+        dream::Applied::default()
+    );
+}
+
+#[test]
+fn a_malformed_review_is_not_an_empty_list_of_operations() {
+    use optchat_chief::dream::parse;
+    assert!(parse(r#"{"ops":[]}"#).unwrap().is_empty());
+    assert!(parse("{}").is_err());
+    assert!(parse(r#"{"ops":null}"#).is_err());
+    assert!(parse(r#"{"ops":{"path":"notes/east.md"}}"#).is_err());
+}

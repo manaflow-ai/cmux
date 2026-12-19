@@ -51,7 +51,7 @@ Read the files and the conversation, then answer with ONLY a JSON object:
 When nothing needs a change, answer {"ops":[]}.
 
 Files:
-- notes/standing-rules.md: every lasting rule the PERSON gave about how Chief should work ("whenever I ...", "always", "never", "from now on", "by default", "next time", "stop doing", "u should lmk ..."), quoted in the person's own words, one bullet each, ending with (msg ID, YYYY-MM-DD). Only rules about how Chief and its agents work for the person, not product feature requests for the software they build ("the sidebar should by default show X" is a feature request, not a rule). Skip a rule the person's profile already holds. Keep every rule unless the person later revoked or replaced it; then replace it.
+- notes/standing-rules.md: every lasting rule the PERSON gave about how Chief should work ("whenever I ...", "always", "never", "from now on", "by default", "next time", "stop doing", "u should lmk ..."), quoted in the person's own words, one bullet each, ending with (msg ID, YYYY-MM-DD). Include the literal word "msg" before the number and use the date printed on that message. Only rules about how Chief and its agents work for the person, not product feature requests for the software they build ("the sidebar should by default show X" is a feature request, not a rule). Skip a rule the person's profile already holds. Keep every rule unless the person later revoked or replaced it; then replace it.
 - notes/<topic>.md: facts about the person and their world that cannot be looked up again and will matter later: people and who they are, machines and accounts, decisions and defaults they chose, dates and deadlines, numbers, names of things. One topic per file (people, machines, accounts, decisions, schedule, ...). Each fact is one bullet with its date and (msg ID). A later message that contradicts a fact wins: replace the fact and keep "(was: old value until YYYY-MM-DD)".
 - loops/<task>.md: one file per OPEN loop: something the person asked for, or Chief promised, that no later report or message shows as done or dropped. Body: "Asked (YYYY-MM-DD, msg ID): ...", "Done: ...", "Left: ...", "Due: ..." when there is a date, "Pointers: ..." (agent ids, PRs, links), and a last line "Closes when: ..." when the end can be checked by the host: "agent aN done" (the agent doing it reports), "pr OWNER/REPO#N merged", or "follow-up sent". Delete a loop whose work ended (a report says landed, done, answered) or that the person dropped. A routine status question or a task finished in the same exchange is not a loop.
 
@@ -311,7 +311,57 @@ pub fn parse(answer: &str) -> Result<Vec<Value>, String> {
         .get(start..=end)
         .ok_or("dream: no JSON object in the answer")?;
     let v: Value = serde_json::from_str(json).map_err(|e| format!("dream: bad JSON: {e}"))?;
-    Ok(v["ops"].as_array().cloned().unwrap_or_default())
+    v["ops"]
+        .as_array()
+        .cloned()
+        .ok_or_else(|| "dream: expected an ops array".into())
+}
+
+/// Some reviewers return (3, 2026-12-19) for the requested
+/// (msg 3, 2026-12-19). Supply the missing label only for an exact
+/// quote of a complete sentence from that person's line in this part.
+/// A number by itself never grants standing-rule authority.
+fn label_citation(line: &str, part: &[Line]) -> Option<String> {
+    let (quote, source) = line.trim().strip_prefix("- \"")?.rsplit_once("\" (")?;
+    let (id, day) = source.strip_suffix(')')?.split_once(", ")?;
+    let number = id.parse::<u64>().ok()?;
+    if id != number.to_string() || quote.trim().is_empty() {
+        return None;
+    }
+    let person = part.iter().find(|l| l.id == number && l.who == "person")?;
+    let date = chrono::DateTime::parse_from_rfc3339(&person.date).ok()?;
+    if date
+        .with_timezone(&chrono::Local)
+        .format("%Y-%m-%d")
+        .to_string()
+        != day
+    {
+        return None;
+    }
+    let complete = person.text.match_indices(quote).any(|(start, _)| {
+        let before = person.text[..start].trim_end();
+        let after = &person.text[start + quote.len()..];
+        (start == 0 || (person.text[..start].ends_with(' ') && before.ends_with(['.', '?', '!'])))
+            && (after.is_empty() || (quote.ends_with(['.', '?', '!']) && after.starts_with(' ')))
+    });
+    complete.then(|| format!("- \"{quote}\" (msg {id}, {day})"))
+}
+
+fn label_rules(ops: &mut [Value], part: &[Line]) {
+    for op in ops {
+        if op["op"] != "write" || op["path"] != crate::memory_files::RULES {
+            continue;
+        }
+        let Some(body) = op["body"].as_str() else {
+            continue;
+        };
+        op["body"] = Value::String(
+            body.split('\n')
+                .map(|line| label_citation(line, part).unwrap_or_else(|| line.to_owned()))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
+    }
 }
 
 /// What one review changed.
@@ -554,7 +604,8 @@ pub fn run(
         }
         let last = part.last().map_or(up_to, |l| l.id);
         match ops {
-            Some(ops) => {
+            Some(mut ops) => {
+                label_rules(&mut ops, part);
                 let applied = apply(
                     files,
                     &ops,
