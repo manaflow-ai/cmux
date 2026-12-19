@@ -459,6 +459,31 @@ impl Hub {
                         .append_logged(&tap_session, "out", "claude.stdin", line, host_seq)
                         .1;
                 }
+                (Direction::Out, Message::Notification { method, params })
+                    if method == crate::rpc::method::SESSION_CANCEL =>
+                {
+                    // This marker exists only in the hosted tap, in the same
+                    // stream as the response. Never attribute it to the next
+                    // prompt when replaying an interrupted connection.
+                    if host_seq.is_some()
+                        && let Some(turn) = params
+                            .as_ref()
+                            .and_then(|p| p.pointer("/_meta/acpmux/yieldedTurn"))
+                            .and_then(Value::as_str)
+                        && tap_session.turn().is_some_and(|t| t.turn_id == turn)
+                    {
+                        let mut slot = tap_session
+                            .stop_cause
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        *slot = Some(super::stop_cause::noted(
+                            slot.take(),
+                            turn,
+                            super::stop_cause::StopCause::Requested,
+                        ));
+                    }
+                    ("out", method.clone())
+                }
                 (Direction::Out, Message::Notification { method, .. }) => ("out", method.clone()),
                 (Direction::Out, Message::Response { .. }) => ("out", "response".to_owned()),
             };

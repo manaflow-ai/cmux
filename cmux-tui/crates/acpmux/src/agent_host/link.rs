@@ -948,10 +948,11 @@ impl Link {
     pub async fn interrupt_text(
         &self,
         session_id: String,
+        turn_id: String,
         through: u64,
         budget: std::time::Duration,
     ) -> Result<bool> {
-        let check = TextInterrupt { session_id, through };
+        let check = TextInterrupt { session_id, turn_id, through };
         Ok(self.conditional_query(Some(check), budget).await?.interrupted == Some(true))
     }
 

@@ -352,11 +352,11 @@ fn the_condition_reads_from_the_request() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_text_interrupt_is_revision_guarded_and_never_closes_the_session() {
+async fn a_text_interrupt_without_a_host_ordering_fence_fails_closed() {
     let (hub, s) = chat().await;
     let before = Hub::revision(&s);
     let epoch = s.cancels.load(std::sync::atomic::Ordering::SeqCst);
-    let run = prompt(&hub, &s, "ticking:30:250");
+    let run = prompt(&hub, &s, "ticking:10:70");
     tokio::time::timeout(WAIT, async {
         while s.turn().is_none() || Hub::revision(&s) <= before + 1 {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -366,13 +366,9 @@ async fn a_text_interrupt_is_revision_guarded_and_never_closes_the_session() {
     .unwrap();
     assert!(hub.interrupt_text(&s, before).await.is_err());
     assert!(!run.is_finished());
-    let start = std::time::Instant::now();
-    while hub.interrupt_text(&s, Hub::revision(&s)).await.is_err() {
-        assert!(start.elapsed() < Duration::from_secs(3));
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    assert!(hub.interrupt_text(&s, Hub::revision(&s)).await.is_err());
     let answer = tokio::time::timeout(WAIT, run).await.unwrap().unwrap().unwrap();
-    assert_eq!(answer["stopReason"], "cancelled", "{answer}");
+    assert_eq!(answer["stopReason"], "end_turn", "{answer}");
     assert!(!closed(&s));
     assert_eq!(
         s.cancels.load(std::sync::atomic::Ordering::SeqCst),
@@ -465,35 +461,4 @@ async fn text_takeover_refuses_incomplete_replay_and_a_tool_waiting_for_publicat
     assert!(s.stop_cause.lock().unwrap().is_none());
     hub.kill(&s, true).await.unwrap();
     let _ = tokio::time::timeout(WAIT, run).await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_command_with_a_published_exit_can_yield_during_the_following_text() {
-    let (hub, s) = chat().await;
-    let scratch = tempfile::tempdir().unwrap();
-    let gate = scratch.path().join("after-tool");
-    assert!(std::process::Command::new("mkfifo").arg(&gate).status().unwrap().success());
-    let run = prompt(&hub, &s, &format!("tool-then-cancel: {}", gate.display()));
-    let open = || s.turn().is_some_and(|t| t.doing.tool_in_flight());
-    tokio::time::timeout(WAIT, async {
-        while !open() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        let busy = Hub::revision(&s);
-        assert!(hub.interrupt_text(&s, busy).await.is_err());
-        tokio::fs::write(&gate, b"finish").await.unwrap();
-        while open() || Hub::revision(&s) < busy + 2 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(Hub::revision(&s) > busy);
-        assert!(hub.interrupt_text(&s, busy).await.is_err());
-        while hub.interrupt_text(&s, Hub::revision(&s)).await.is_err() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-    let answer = tokio::time::timeout(WAIT, run).await.unwrap().unwrap().unwrap();
-    assert_eq!(answer["stopReason"], "cancelled", "{answer}");
-    hub.kill(&s, true).await.unwrap();
 }

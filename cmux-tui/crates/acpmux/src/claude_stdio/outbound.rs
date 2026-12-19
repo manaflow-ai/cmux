@@ -650,6 +650,23 @@ impl Translator {
         self.subagents.lock().await.keys().any(|tool| !background.contains(tool))
     }
 
+    /// Yield a single live step for a correction. Stop's sticky
+    /// cancellation would also withdraw a steer already sent to Claude.
+    pub(crate) async fn yield_text_step(&self) -> Option<Value> {
+        if !self.in_turn.load(Ordering::SeqCst)
+            || self.prompt_queued.load(Ordering::SeqCst)
+            || self.holding().is_some()
+            || self.cancelled.load(Ordering::SeqCst)
+            || self.step_stopped.load(Ordering::SeqCst)
+            || self.is_compacting()
+            || self.interrupt_ends_work().await
+            || self.open_call().await
+        {
+            return None;
+        }
+        Some(self.step_interrupt(None))
+    }
+
     /// The interrupt that stops Claude Code's current step for a steer sent now: unlike a Stop
     /// it leaves `cancelled` unset, and the stopped step's result ends the turn and carries the
     /// steer, which runs as a turn of its own (`carry.rs`). Its ack answers `answer`

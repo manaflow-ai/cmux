@@ -206,3 +206,39 @@ async fn a_foreground_child_still_executing_after_adoption_prevents_text_takeove
     );
     ends_its_turn(&daemon, &session, &gate);
 }
+
+#[tokio::test]
+async fn a_command_with_a_published_exit_can_yield_during_the_following_text() {
+    let (daemon, session, gate, _) =
+        adopted_after("it-tool", "tool-then-cancel", |e| e["kind"] == "tool_call").await;
+    let mut client = daemon.rpc().await;
+    let interrupt = |revision| json!({"sessionId": session, "_meta": {"acpmux": {"ifTextAtRevision": revision}}});
+    let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+    let busy = info["lastSeq"].as_u64().unwrap();
+    let denial = client.reply("session/cancel", interrupt(busy)).await;
+    assert_eq!(denial["error"]["code"], -32030, "{denial}");
+    std::fs::write(gate, b"finish").unwrap();
+    daemon.wait_event(&session, "published command result", |e| {
+        e["kind"] == "tool_call_update" && e["msg"]["params"]["update"]["status"] == "completed"
+    });
+    daemon.wait_event(&session, "following text", |e| chunk(e, "running"));
+    let stale = client.reply("session/cancel", interrupt(busy)).await;
+    assert_eq!(stale["error"]["code"], -32030, "{stale}");
+    let start = std::time::Instant::now();
+    loop {
+        let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+        let rev = info["lastSeq"].as_u64().unwrap();
+        assert!(rev > busy);
+        let reply = client.reply("session/cancel", interrupt(rev)).await;
+        if reply["result"]["accepted"] == true {
+            break;
+        }
+        assert_eq!(reply["error"]["code"], -32030, "{reply}");
+        assert!(start.elapsed() < Duration::from_secs(6), "no yield {info} {reply}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let result = daemon.wait_event(&session, "turn result", |e| e["kind"] == "turn_result");
+    assert!(result.to_string().contains("cancelled"), "{result}");
+    assert_eq!(result["msg"]["stopCause"], "requested", "{result}");
+    client.call("_acpmux/kill", json!({"sessionId":session})).await;
+}

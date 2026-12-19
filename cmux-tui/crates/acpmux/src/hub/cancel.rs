@@ -702,6 +702,7 @@ impl Hub {
                     child.is_alive().await
                         && Self::drain_inbound(session).await
                         && child.is_alive().await
+                        && child.prompt_pending().await
                 })
                 .await,
                 Ok(true)
@@ -765,23 +766,14 @@ impl Hub {
         // Unlike Stop, yielding must never advance the session's cancel
         // epoch. A newer concurrent steer still belongs to its sender.
         if !child
-            .interrupt_text(sid, logged, std::time::Duration::from_millis(500))
+            .interrupt_text(sid, target, logged, std::time::Duration::from_millis(500))
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?
         {
             return Err(changed_text());
         }
-        // Attribute only the accepted turn. A fast reply can already
-        // have ended it, or the person may have sent an explicit Stop.
-        if let Ok(mut cause) = session.stop_cause.try_lock()
-            && session
-                .turn
-                .try_lock()
-                .is_ok_and(|live| live.as_ref().is_some_and(|t| t.turn_id == target))
-            && cause.as_ref().is_none_or(|(id, _)| *id != target)
-        {
-            *cause = Some((target, super::stop_cause::StopCause::Requested));
-        }
+        // The ordered outbound tap records the cause before even an
+        // immediate response. There is no state to mutate after the ack.
         Ok(())
     }
 

@@ -1559,8 +1559,35 @@ impl State {
         let _ = self.stdin_tx.send(Stdin::Line(s));
     }
 
+    // Only the controller's exact observed prefix is eligible. The
+    // outbound tap advances that prefix before another frame can run.
+    async fn interrupt_text(&mut self, check: TextInterrupt) -> bool {
+        if check.through != self.next_h {
+            return false;
+        }
+        let cancel = Message::notification(
+            crate::rpc::method::SESSION_CANCEL,
+            serde_json::json!({"sessionId": check.session_id}),
+        );
+        let mut tap = cancel.to_value();
+        tap["params"]["_meta"] = serde_json::json!({"acpmux":{"yieldedTurn":check.turn_id}});
+        if let Some(tr) = self.translator.clone() {
+            let Some(line) = tr.yield_text_step().await else { return false };
+            self.push(Entry::Tap { dir: TapDir::Out, msg: tap });
+            self.write_claude_line(line);
+        } else {
+            self.forward_line(cancel, tap).await;
+        }
+        true
+    }
+
     async fn on_line(&mut self, msg: Value) {
         let Ok(message) = Message::from_value(msg) else { return };
+        let tap = message.to_value();
+        self.forward_line(message, tap).await;
+    }
+
+    async fn forward_line(&mut self, message: Message, tap: Value) {
         if let Message::Request { id, .. } = &message
             && let Some(n) = id.as_i64()
         {
@@ -1568,10 +1595,7 @@ impl State {
         }
         self.orphan.note_request(&message);
         if let Some(cx) = self.codex.clone() {
-            self.push(Entry::Tap {
-                dir: TapDir::Out,
-                msg: crate::codex_app_server::redact(&message.to_value()),
-            });
+            self.push(Entry::Tap { dir: TapDir::Out, msg: crate::codex_app_server::redact(&tap) });
             // Answers and updates the translator gives itself go out as if Codex sent them.
             match contained_sync(|| cx.from_client(&message.to_value())) {
                 Ok(outs) => self.codex_out(outs),
@@ -1583,11 +1607,11 @@ impl State {
             return;
         }
         let Some(tr) = self.translator.clone() else {
-            self.push(Entry::Tap { dir: TapDir::Out, msg: message.to_value() });
+            self.push(Entry::Tap { dir: TapDir::Out, msg: tap });
             let _ = self.stdin_tx.send(Stdin::Line(message.to_line()));
             return;
         };
-        self.push(Entry::Tap { dir: TapDir::Out, msg: message.to_value() });
+        self.push(Entry::Tap { dir: TapDir::Out, msg: tap });
         let outbound = match contained(tr.outbound(&message)).await {
             Ok(outbound) => outbound,
             Err(why) => {
@@ -1745,17 +1769,7 @@ impl State {
             }
             ControllerFrame::Query { .. } if claim_query_stall(&self.spec.env) => {}
             ControllerFrame::Query { id, interrupt_text: Some(check) } => {
-                // No entry, including an earlier cancel, may have been
-                // numbered since the controller read this exact prefix.
-                // on_line numbers the outbound tap before yielding.
-                let accepted = check.through == self.next_h;
-                if accepted {
-                    let cancel = Message::notification(
-                        crate::rpc::method::SESSION_CANCEL,
-                        serde_json::json!({"sessionId": check.session_id}),
-                    );
-                    self.on_line(cancel.to_value()).await;
-                }
+                let accepted = self.interrupt_text(check).await;
                 if let Some(c) = self.controller.as_ref() {
                     let _ = c.tx.send(HostFrame::QueryReply {
                         id,

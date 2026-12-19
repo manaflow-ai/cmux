@@ -1285,7 +1285,7 @@ async fn a_text_interrupt_compares_the_hosts_latest_entry_even_when_the_reader_i
     })
     .await
     .unwrap();
-    assert!(!first.interrupt_text(sid.clone(), logged, budget).await.unwrap());
+    assert!(!first.interrupt_text(sid.clone(), "test-turn".into(), logged, budget).await.unwrap());
     read_until(
         &first,
         &mut logged,
@@ -1294,13 +1294,13 @@ async fn a_text_interrupt_compares_the_hosts_latest_entry_even_when_the_reader_i
     .await;
     tokio::fs::write(&gate, b"done").await.unwrap();
     read_until(&first, &mut logged, |e| chunk_text(e).as_deref() == Some("running")).await;
-    assert!(first.interrupt_text(sid.clone(), logged, budget).await.unwrap());
+    assert!(first.interrupt_text(sid.clone(), "test-turn".into(), logged, budget).await.unwrap());
     // Do not read the echo back before retrying the same observation.
-    assert!(!first.interrupt_text(sid, logged, budget).await.unwrap());
+    assert!(!first.interrupt_text(sid, "test-turn".into(), logged, budget).await.unwrap());
     let end = read_until(&first, &mut logged, |e| is_response(e, 3)).await;
     assert_eq!(
         end.iter()
-            .filter(|(_, e)| matches!(e, Entry::Tap{msg,..} if msg["method"]=="session/cancel"))
+            .filter(|(_, e)| matches!(e, Entry::Tap{msg,..} if msg["method"]=="session/cancel" && msg["params"]["_meta"]["acpmux"]["yieldedTurn"]=="test-turn"))
             .count(),
         1
     );

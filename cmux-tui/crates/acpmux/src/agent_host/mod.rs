@@ -166,6 +166,7 @@ impl std::fmt::Debug for LaunchCredential {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TextInterrupt {
     pub session_id: String,
+    pub turn_id: String,
     pub through: u64,
 }
 
