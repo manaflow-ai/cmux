@@ -2012,7 +2012,6 @@ CmuxNextApp	enum	ControlSessions	0	MIXED	45	55	Packages/macOS/CmuxNext/Sources/C
 CmuxNextApp	enum	CrashStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Crash/CrashStrings.swift	localized string table (bundle resources)
 CmuxNextApp	enum	CreatedMachine	0	MIXED	20	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+Results.swift	from struct CloudAnswer:10: CloudAnswer result shaping for action replies
 CmuxNextApp	enum	DaemonClosedHistory	0	MIXED	50	30	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/DaemonClosedHistory.swift	from enum DaemonClosedHistory:18: closed items across daemons: newestOnce dedupe, window ownership, reopen plan (:53-262)
-CmuxNextApp	enum	DaemonLauncherBinary	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/RemoteConfirmation.swift	from enum RemoteConfirmation:8: Install confirmation dialog
 CmuxNextApp	enum	DaemonPairingStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pairing/DaemonPairingStrings.swift	localized string table
 CmuxNextApp	enum	DebugAXFrame	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugAXFrame.swift	DEBUG-only probe over AppKit/Core Animation/window state or bench harness
 CmuxNextApp	enum	DebugAddDevice	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/DebugAddDevice.swift	from enum DebugAddDevice:14: DEBUG capture fixture
@@ -2279,7 +2278,6 @@ CmuxNextApp	enum	QuitStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/Cmux
 CmuxNextApp	enum	QuitUnsavedStep	0	MIXED	56	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Quit/QuitUnsavedStep.swift	from enum QuitUnsavedStep:12: Unsaved-changes dialog 50; save/dont-save race, unattended cap 3 s, refusal rule 64
 CmuxNextApp	enum	RecoveryNotice	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Quit/RecoveryNotice.swift	from enum RecoveryNotice:12: Recovery toast
 CmuxNextApp	enum	RemoteBrowserPages	0	MIXED	63	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/RemoteView/RemoteBrowserPages.swift	remote browser page sessions and local host start (logic ~250); page view creation platform
-CmuxNextApp	enum	RemoteConfirmation	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/RemoteConfirmation.swift	Install confirmation dialog
 CmuxNextApp	enum	RemoteForgetUndo	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/RemoteForgetUndo.swift	from enum RemoteForgetUndo:13: Forget undo toast
 CmuxNextApp	enum	RemoteGroupHandlers	0	MIXED	30	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/RemoteGroupHandlers.swift	from enum RemoteGroupHandlers:17: SSH group binder; marking/interactive-flow decisions
 CmuxNextApp	enum	RemoteHandlers	0	MIXED	30	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/RemoteHandlers.swift	remote binder; connection-attempt staleness rules (:15-30)
