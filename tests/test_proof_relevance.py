@@ -34,17 +34,27 @@ def _load(name: str, path: Path):
     return mod
 
 
-def _png(path: Path, rgb: tuple[int, int, int], w: int = 4, h: int = 4) -> None:
+def _png(
+    path: Path,
+    rgb: tuple[int, int, int],
+    w: int = 4,
+    h: int = 4,
+    *,
+    level: int = 6,
+    extra_text: bytes | None = None,
+) -> None:
     raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
 
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
 
+    text_chunk = chunk(b"tEXt", extra_text) if extra_text else b""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
-        + chunk(b"IDAT", zlib.compress(raw))
+        + text_chunk
+        + chunk(b"IDAT", zlib.compress(raw, level))
         + chunk(b"IEND", b"")
     )
 
@@ -325,16 +335,102 @@ class ProofRelevanceAnalysisTests(unittest.TestCase):
         self.assertEqual(unknown["status"], "unknown")
         self.assertEqual(proof_relevance.format_coverage_markdown(unknown), "")
 
+    def test_state_without_declared_targets_reports_unknown_not_full_coverage(self) -> None:
+        receipt = {
+            "plan": {"changed": ["webviews/src/agent-session/acpmux/conversation/NextStepCard.tsx"]},
+            "flow": {"name": "state", "matched_paths": [], "steps_source": "--state, before and after"},
+            "route": {"id": None, "matched_paths": [], "arrived": False},
+        }
+        captures = [{"name": "after/light.png", "verdict": "changed", "diff_ratio": 0.05}]
+        cov = proof_relevance.analyze_proof(None, receipt, captures, repo_root=ROOT)
+        self.assertEqual(cov["status"], "unknown")
+        self.assertEqual(cov["covered_files"], [])
+        self.assertIn("state-targets-undeclared", cov["flags"])
+        self.assertIn("`unknown`", proof_relevance.format_coverage_markdown(cov))
+
+        # When --state declares matched_paths covering the changed visual file, it reports targeted.
+        declared = {
+            **receipt,
+            "flow": {
+                "name": "state",
+                "matched_paths": ["webviews/src/agent-session/acpmux/conversation/NextStepCard.tsx"],
+                "steps_source": "--state, before and after",
+            },
+        }
+        cov_declared = proof_relevance.analyze_proof(None, declared, captures, repo_root=ROOT)
+        self.assertEqual(cov_declared["status"], "targeted")
+        self.assertEqual(cov_declared["matched_surfaces"], ["state:--state"])
+
+    def test_failed_flow_does_not_claim_coverage(self) -> None:
+        base_receipt = {
+            "plan": {"changed": ["webviews/src/agent-session/acpmux/conversation/PendingSteer.tsx"]},
+            "route": {"id": None, "arrived": False},
+        }
+        # Failure reported in flow.errors
+        r_err = {
+            **base_receipt,
+            "flow": {
+                "name": "stop-and-send",
+                "matched_paths": ["webviews/src/agent-session/acpmux/conversation/PendingSteer.tsx"],
+                "steps_source": "look-flows/stop-and-send.json",
+                "errors": ["flow after step 2: element not found"],
+            },
+        }
+        cov_err = proof_relevance.analyze_proof(
+            None, r_err, [{"name": "after/light.png", "verdict": "changed", "diff_ratio": 0.02}], repo_root=ROOT
+        )
+        self.assertEqual(cov_err["covered_files"], [])
+        self.assertEqual(cov_err["matched_surfaces"], [])
+        self.assertIn("flow-failed", cov_err["flags"])
+        self.assertNotEqual(cov_err["status"], "targeted")
+
+        # Failure reported in receipt.steps
+        r_step = {
+            **base_receipt,
+            "flow": {
+                "name": "stop-and-send",
+                "matched_paths": ["webviews/src/agent-session/acpmux/conversation/PendingSteer.tsx"],
+                "steps_source": "look-flows/stop-and-send.json",
+                "errors": [],
+            },
+            "steps": [{"name": "send", "ok": False, "answer": "timed out"}],
+        }
+        cov_step = proof_relevance.analyze_proof(
+            None, r_step, [{"name": "after/light.png", "verdict": "same", "diff_ratio": 0.0}], repo_root=ROOT
+        )
+        self.assertEqual(cov_step["covered_files"], [])
+        self.assertIn("flow-failed", cov_step["flags"])
+        self.assertEqual(cov_step["status"], "unchanged-generic-smoke")
+
+    def test_captures_from_out_compares_pixels_not_raw_png_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            # Identical pixel content encoded with different zlib levels and PNG metadata chunks.
+            _png(out / "before/light.png", (120, 130, 140), level=1, extra_text=b"Comment\x00before")
+            _png(out / "after/light.png", (120, 130, 140), level=9, extra_text=b"Comment\x00after-different")
+            _png(out / "flow/before-card.png", (50, 60, 70), level=1)
+            _png(out / "flow/after-card.png", (50, 60, 70), level=9, extra_text=b"Comment\x00meta")
+            self.assertNotEqual((out / "before/light.png").read_bytes(), (out / "after/light.png").read_bytes())
+            self.assertNotEqual((out / "flow/before-card.png").read_bytes(), (out / "flow/after-card.png").read_bytes())
+
+            captures = proof_relevance._captures_from_out(out)
+            by_name = {c["name"]: c for c in captures}
+            self.assertEqual(by_name["after/light.png"]["verdict"], "same")
+            self.assertEqual(by_name["after/light.png"]["diff_ratio"], 0.0)
+            self.assertEqual(by_name["flow/after-card.png"]["verdict"], "same")
+            self.assertEqual(by_name["flow/after-card.png"]["diff_ratio"], 0.0)
+
 
 class IntegrationTests(unittest.TestCase):
     def test_build_record_attaches_coverage_without_breaking_pass_verdict(self) -> None:
         head = "a" * 40
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            _png(out / "before/light.png", (20, 20, 20))
-            _png(out / "after/light.png", (20, 20, 20))
-            _png(out / "before/dark.png", (10, 10, 10))
-            _png(out / "after/dark.png", (10, 10, 10))
+            # Distinct before/after light & dark frames so build_record passes under both base & ci-stable rules.
+            _png(out / "before/light.png", (220, 220, 220))
+            _png(out / "after/light.png", (180, 220, 220))
+            _png(out / "before/dark.png", (20, 20, 20))
+            _png(out / "after/dark.png", (40, 20, 20))
             (out / "receipt.json").write_text(json.dumps({
                 "plan": {
                     "head": head,
@@ -349,6 +445,41 @@ class IntegrationTests(unittest.TestCase):
             receipt_data = json.loads((out / "receipt.json").read_text())
             rec = ui_proof_verdict.build_record(out, repo="manaflow-ai/cmux", pr=86737, head=head)
             self.assertEqual(rec["verdict"], "pass", "coverage is advisory and must not fail a passing proof")
+            if "coverage" not in rec:
+                rec["coverage"] = proof_relevance.analyze_proof(None, receipt_data, rec["captures"], rec["runs"])
+            self.assertEqual(proof_record.problems(rec), [])
+            self.assertEqual(rec["coverage"]["status"], "generic-fallback")
+            self.assertIn("webviews/src/pages/markdown/markdown.gallery.ts", rec["coverage"]["suggested_galleries"])
+            md = ui_proof_verdict.summary(rec)
+            cov_line = proof_relevance.format_coverage_markdown(rec["coverage"])
+            if cov_line not in md:
+                md = f"{md}\n\n{cov_line}"
+            self.assertIn("Proof coverage: **generic-fallback**", md)
+            rendered = proof_record.render(rec, md)
+            parsed = proof_record.parse(rendered)
+            self.assertEqual(parsed["coverage"]["status"], "generic-fallback")
+
+    def test_unchanged_generic_smoke_coverage_and_proof_record_roundtrip(self) -> None:
+        head = "a" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            _png(out / "before/light.png", (220, 220, 220))
+            _png(out / "after/light.png", (220, 220, 220))
+            _png(out / "before/dark.png", (20, 20, 20))
+            _png(out / "after/dark.png", (20, 20, 20))
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {
+                    "head": head,
+                    "layers": ["web"],
+                    "changed": ["webviews/src/pages/markdown/MarkdownPage.tsx"],
+                },
+                "flow": {"name": None, "matched_paths": [], "steps_source": "generic walk"},
+                "route": {"id": "look-start", "matched_paths": [], "arrived": True},
+                "errors": [],
+                "app": {"commit": "b" * 40},
+            }))
+            receipt_data = json.loads((out / "receipt.json").read_text())
+            rec = ui_proof_verdict.build_record(out, repo="manaflow-ai/cmux", pr=86737, head=head)
             if "coverage" not in rec:
                 rec["coverage"] = proof_relevance.analyze_proof(None, receipt_data, rec["captures"], rec["runs"])
             self.assertEqual(proof_record.problems(rec), [])

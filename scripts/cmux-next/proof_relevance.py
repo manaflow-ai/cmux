@@ -22,7 +22,9 @@ import importlib.util
 import json
 import posixpath
 import re
+import struct
 import sys
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -506,6 +508,28 @@ def _extract_preplanned_galleries(receipt: dict[str, Any]) -> list[str]:
     return out[:MAX_GALLERIES_LISTED]
 
 
+def _flow_succeeded(
+    receipt: dict[str, Any],
+    flow_info: dict[str, Any],
+    runs: list[dict[str, Any]],
+) -> bool:
+    """Whether an executed flow completed without errors or failed steps."""
+    if flow_info.get("errors"):
+        return False
+    steps = receipt.get("steps")
+    if isinstance(steps, dict):
+        steps = steps.get("steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if isinstance(step, dict) and (step.get("ok") is False or step.get("error")):
+                return False
+    for run in runs:
+        name = str(run.get("name") or "")
+        if (name == "look" or name.startswith("step ")) and run.get("result") in ("fail", "error"):
+            return False
+    return True
+
+
 def analyze_proof(
     changed: list[str] | None,
     receipt: dict[str, Any] | None,
@@ -591,8 +615,17 @@ def analyze_proof(
     flags: set[str] = set()
 
     if mode == "state":
-        covered.update(visual_files)
-        matched_surfaces.append("state:--state")
+        raw_state_targets = flow_info.get("matched_paths") or route_info.get("matched_paths")
+        state_targets = (
+            [_norm(p) for p in raw_state_targets if _norm(p) in visual_set]
+            if isinstance(raw_state_targets, list)
+            else []
+        )
+        if state_targets:
+            covered.update(state_targets)
+            matched_surfaces.append("state:--state")
+        else:
+            flags.add("state-targets-undeclared")
     elif mode == "flow" and executed_flow:
         # Prefer the current manifest globs when available so an older over-broad flow run
         # (like blanket transcript-streaming on NextStepCard.tsx) is accurately scored.
@@ -602,8 +635,10 @@ def analyze_proof(
         else:
             raw_matched = flow_info.get("matched_paths")
             flow_covered = [_norm(p) for p in raw_matched if _norm(p) in visual_set] if isinstance(raw_matched, list) else []
-        covered.update(flow_covered)
-        if flow_covered:
+        if not _flow_succeeded(receipt, flow_info, runs):
+            flags.add("flow-failed")
+        elif flow_covered:
+            covered.update(flow_covered)
             matched_surfaces.append(f"flow:{executed_flow}")
     elif mode == "route" and executed_route:
         raw_matched = route_info.get("matched_paths")
@@ -654,7 +689,9 @@ def analyze_proof(
         flags.add("coarse-route-unchanged")
 
     unchanged_all = baselined > 0 and captures_changed == 0
-    if unchanged_all and (mode == "generic-walk" or not covered_list or coarse_unchanged):
+    if "state-targets-undeclared" in flags:
+        status = "unknown"
+    elif unchanged_all and (mode == "generic-walk" or not covered_list or coarse_unchanged):
         status = "unchanged-generic-smoke"
         flags.add("unchanged-generic-smoke")
     elif mode == "generic-walk" or (not covered_list and uncovered):
@@ -726,7 +763,19 @@ def _build_summary(
     if len(uncovered) > 3:
         uncovered_preview += f" (+{len(uncovered) - 3} more)"
 
-    if status == "unchanged-generic-smoke":
+    if "state-targets-undeclared" in flags:
+        msg = (
+            f"`--state` ran without declared target paths "
+            f"(cannot verify coverage of {visual_count} visual file{'s' if visual_count != 1 else ''})"
+        )
+        if baselined > 0 and captures_changed == 0:
+            msg += f"; 0/{baselined} captures changed pixels"
+    elif "flow-failed" in flags:
+        msg = (
+            f"{surface_label} failed before completing "
+            f"(0/{visual_count} visual files verified: {uncovered_preview})"
+        )
+    elif status == "unchanged-generic-smoke":
         if "coarse-route-unchanged" in flags:
             msg = (
                 f"0/{baselined} captures changed on coarse {surface_label}; "
@@ -777,7 +826,8 @@ def format_coverage_markdown(coverage: dict[str, Any] | None) -> str:
     if not isinstance(coverage, dict):
         return ""
     status = str(coverage.get("status") or "")
-    if status in ("", "unknown", "no-visual-changes"):
+    flags = set(coverage.get("flags") or [])
+    if status in ("", "no-visual-changes") or (status == "unknown" and "state-targets-undeclared" not in flags):
         return ""
     summary = str(coverage.get("summary") or "").strip()
     if status == "unchanged-generic-smoke":
@@ -789,8 +839,59 @@ def format_coverage_markdown(coverage: dict[str, Any] | None) -> str:
     return f"Proof coverage: {badge} — {summary}" if summary else f"Proof coverage: {badge}"
 
 
+def _decode_png_payload(data: bytes) -> tuple[bytes, bytes] | None:
+    """Decode PNG IHDR metadata and decompressed IDAT scanlines (ignoring non-pixel chunks & zlib level)."""
+    if len(data) < 8 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    ihdr = None
+    idat = bytearray()
+    pos = 8
+    while pos + 12 <= len(data):
+        length = struct.unpack(">I", data[pos : pos + 4])[0]
+        kind = data[pos + 4 : pos + 8]
+        end = pos + 8 + length
+        if end + 4 > len(data):
+            return None
+        chunk_data = data[pos + 8 : end]
+        if kind == b"IHDR":
+            ihdr = chunk_data
+        elif kind == b"IDAT":
+            idat.extend(chunk_data)
+        elif kind == b"IEND":
+            break
+        pos = end + 4
+    if ihdr is None or not idat:
+        return None
+    try:
+        raw = zlib.decompress(bytes(idat))
+    except zlib.error:
+        return None
+    return (ihdr, raw)
+
+
+def _compare_images(before_bytes: bytes, after_bytes: bytes) -> tuple[bool, float | None]:
+    """Compare two PNG images by pixel content using ui_proof_verdict.diff_ratio when available,
+    falling back to PNG IHDR+IDAT decoded scanline comparison so encoding/metadata differences
+    never falsely report unchanged pixels as changed."""
+    verdict_mod = _load_sibling_module("proof_relevance_ui_proof_verdict", REPO_ROOT / "scripts/ci/ui_proof_verdict.py")
+    if verdict_mod is not None and hasattr(verdict_mod, "diff_ratio"):
+        try:
+            ratio = verdict_mod.diff_ratio(before_bytes, after_bytes)
+            if ratio is not None:
+                return (ratio == 0.0, ratio)
+        except Exception:  # noqa: BLE001
+            pass
+    before_dec = _decode_png_payload(before_bytes)
+    after_dec = _decode_png_payload(after_bytes)
+    if before_dec is not None and after_dec is not None:
+        same = before_dec == after_dec
+        return (same, 0.0 if same else None)
+    same = before_bytes == after_bytes
+    return (same, 0.0 if same else None)
+
+
 def _captures_from_out(out: Path) -> list[dict[str, Any]]:
-    """Best-effort capture list directly from a look output directory (for CLI analyze)."""
+    """Best-effort capture list directly from a look output directory (for CLI analyze / hot-verify-ci)."""
     captures: list[dict[str, Any]] = []
     after_dir = out / "after"
     before_dir = out / "before"
@@ -798,11 +899,11 @@ def _captures_from_out(out: Path) -> list[dict[str, Any]]:
         for png in sorted(after_dir.glob("*.png")):
             before = before_dir / png.name
             if before.is_file():
-                same = before.read_bytes() == png.read_bytes()
+                same, ratio = _compare_images(before.read_bytes(), png.read_bytes())
                 captures.append({
                     "name": f"after/{png.name}",
                     "verdict": "same" if same else "changed",
-                    "diff_ratio": 0.0 if same else None,
+                    "diff_ratio": ratio,
                 })
             else:
                 captures.append({"name": f"after/{png.name}", "verdict": "new", "diff_ratio": None})
@@ -812,11 +913,11 @@ def _captures_from_out(out: Path) -> list[dict[str, Any]]:
             stem = png.name[len("after-"):]
             before = flow_dir / f"before-{stem}"
             if before.is_file():
-                same = before.read_bytes() == png.read_bytes()
+                same, ratio = _compare_images(before.read_bytes(), png.read_bytes())
                 captures.append({
                     "name": f"flow/{png.name}",
                     "verdict": "same" if same else "changed",
-                    "diff_ratio": 0.0 if same else None,
+                    "diff_ratio": ratio,
                 })
             else:
                 captures.append({"name": f"flow/{png.name}", "verdict": "unbaselined", "diff_ratio": None})
