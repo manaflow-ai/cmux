@@ -155,6 +155,9 @@ def check_workflow(failures: list[str]) -> None:
 
 
 def check_script(failures: list[str]) -> None:
+    lane_text = (ROOT / "scripts/ci/package-test-lane.sh").read_text()
+    if 'git config --global --add safe.directory "$(pwd -P)"' not in lane_text:
+        failures.append("package-test-lane.sh must trust its exact checkout path before running git")
     scratch = Path(tempfile.mkdtemp(prefix="swift-linux-packages-"))
     try:
         repo = scratch / "cmux"
