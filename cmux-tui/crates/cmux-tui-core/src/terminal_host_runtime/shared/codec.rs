@@ -6,6 +6,14 @@
 use std::io::Read;
 
 use cmux_pty::PtyOpenError;
+use cmux_terminal_host_protocol::snapshot_wire::{
+    BaseSnapshotRef, DEFAULT_CELL_PIXELS, decode_base_snapshot_prefix, encode_base_snapshot_into,
+};
+pub(crate) use cmux_terminal_host_protocol::snapshot_wire::{
+    PayloadDecoder, decode_kitty_graphics_limits, decode_kitty_image_aliases,
+    decode_kitty_replay_state, encode_kitty_graphics_limits, encode_kitty_image_aliases,
+    encode_kitty_replay_state, put_blob, put_bytes, put_optional_string, put_string,
+};
 use ghostty_vt::CursorShape;
 
 use super::super::*;
@@ -30,28 +38,21 @@ pub(crate) fn encode_snapshot_for_version(
     {
         anyhow::bail!("terminal-host OSC progress is out of range");
     }
-    let (cols, rows) = normalize_terminal_geometry(snapshot.cols, snapshot.rows)?;
-    snapshot
-        .kitty_state
-        .validate_for_replay(snapshot.replay.len())
-        .map_err(|_| anyhow::anyhow!("terminal-host Kitty replay offset is invalid"))?;
     let mut output = Vec::new();
-    output.extend_from_slice(&cols.to_le_bytes());
-    output.extend_from_slice(&rows.to_le_bytes());
-    output.extend_from_slice(&snapshot.pid.unwrap_or(0).to_le_bytes());
-    put_blob(&mut output, &snapshot.replay)?;
-    put_optional_string(&mut output, snapshot.cwd.as_deref())?;
-    if snapshot.command.len() > MAX_ARGV {
-        anyhow::bail!("terminal-host snapshot command count is too large");
-    }
-    output.extend_from_slice(&(snapshot.command.len() as u16).to_le_bytes());
-    for argument in &snapshot.command {
-        put_string(&mut output, argument)?;
-    }
-    encode_kitty_image_aliases(&mut output, &snapshot.kitty_image_aliases)?;
-    output.extend_from_slice(&snapshot.cell_pixels.0.max(1).to_le_bytes());
-    output.extend_from_slice(&snapshot.cell_pixels.1.max(1).to_le_bytes());
-    encode_kitty_replay_state(&mut output, snapshot.kitty_state)?;
+    encode_base_snapshot_into(
+        &mut output,
+        &BaseSnapshotRef {
+            cols: snapshot.cols,
+            rows: snapshot.rows,
+            cell_pixels: snapshot.cell_pixels,
+            replay: &snapshot.replay,
+            kitty_image_aliases: &snapshot.kitty_image_aliases,
+            kitty_state: snapshot.kitty_state,
+            pid: snapshot.pid,
+            command: &snapshot.command,
+            cwd: snapshot.cwd.as_deref(),
+        },
+    )?;
     if include_terminal_metadata {
         put_string(&mut output, &snapshot.osc_progress)?;
     }
@@ -139,35 +140,7 @@ pub(crate) fn decode_snapshot_with_program_status(
         anyhow::bail!("terminal metadata requires the snapshot protocol that carries it");
     }
     let mut decoder = PayloadDecoder::new(payload);
-    let (cols, rows) = normalize_terminal_geometry(decoder.u16()?, decoder.u16()?)?;
-    let pid = match decoder.u32()? {
-        0 => None,
-        pid => Some(pid),
-    };
-    let replay = decoder.blob()?.to_vec();
-    let cwd = decoder.optional_string()?;
-    let argc = decoder.u16()? as usize;
-    if argc > MAX_ARGV {
-        anyhow::bail!("terminal-host snapshot command count is too large");
-    }
-    let mut command = Vec::with_capacity(argc);
-    for _ in 0..argc {
-        command.push(decoder.string()?);
-    }
-    let kitty_image_aliases =
-        if protocol_version >= 2 { decode_kitty_image_aliases(&mut decoder)? } else { Vec::new() };
-    let cell_pixels = if protocol_version >= 2 {
-        (decoder.u16()?.max(1), decoder.u16()?.max(1))
-    } else {
-        DEFAULT_CELL_PIXELS
-    };
-    let kitty_state = if protocol_version >= 3 {
-        decode_kitty_replay_state(&mut decoder)?
-            .validate_for_replay(replay.len())
-            .map_err(|_| anyhow::anyhow!("terminal-host Kitty replay offset is invalid"))?
-    } else {
-        KittyReplayState::disabled()
-    };
+    let base = decode_base_snapshot_prefix(&mut decoder, protocol_version)?;
     let osc_progress = if include_terminal_metadata {
         if !decoder.has_remaining() {
             anyhow::bail!("terminal-host snapshot omitted negotiated metadata");
@@ -191,17 +164,17 @@ pub(crate) fn decode_snapshot_with_program_status(
     };
     decoder.finish()?;
     Ok(HostSnapshot {
-        cols,
-        rows,
-        cell_pixels,
-        replay,
-        kitty_image_aliases,
-        kitty_state,
+        cols: base.cols,
+        rows: base.rows,
+        cell_pixels: base.cell_pixels,
+        replay: base.replay,
+        kitty_image_aliases: base.kitty_image_aliases,
+        kitty_state: base.kitty_state,
         sequence_boundary: 0,
         colors: TerminalColorOverrides::default(),
-        pid,
-        command,
-        cwd,
+        pid: base.pid,
+        command: base.command,
+        cwd: base.cwd,
         osc_progress,
         program_status,
         shell_activity,
@@ -255,61 +228,6 @@ fn decode_shell_activity(
     })
 }
 
-pub(crate) fn encode_kitty_image_aliases(
-    output: &mut Vec<u8>,
-    aliases: &[KittyImageAlias],
-) -> anyhow::Result<()> {
-    validate_kitty_image_aliases(aliases)?;
-    output.extend_from_slice(&(aliases.len() as u16).to_le_bytes());
-    for alias in aliases {
-        output.extend_from_slice(&alias.image_id.to_le_bytes());
-        output.extend_from_slice(&alias.image_number.to_le_bytes());
-    }
-    Ok(())
-}
-
-pub(crate) fn decode_kitty_image_aliases(
-    decoder: &mut PayloadDecoder<'_>,
-) -> anyhow::Result<Vec<KittyImageAlias>> {
-    let count = decoder.u16()? as usize;
-    if count > MAX_KITTY_IMAGE_ALIASES {
-        anyhow::bail!("terminal-host Kitty image alias count is too large");
-    }
-    let mut aliases = Vec::with_capacity(count);
-    for _ in 0..count {
-        aliases.push(KittyImageAlias { image_id: decoder.u32()?, image_number: decoder.u32()? });
-    }
-    validate_kitty_image_aliases(&aliases)?;
-    Ok(aliases)
-}
-
-pub(crate) fn encode_kitty_graphics_limits(
-    output: &mut Vec<u8>,
-    limits: KittyGraphicsLimits,
-) -> anyhow::Result<()> {
-    let limits = limits
-        .validate()
-        .map_err(|_| anyhow::anyhow!("terminal-host Kitty graphics limits are out of range"))?;
-    output.extend_from_slice(&limits.image_bytes.to_le_bytes());
-    output.extend_from_slice(&limits.inflight_bytes.to_le_bytes());
-    output.extend_from_slice(&limits.images.to_le_bytes());
-    output.extend_from_slice(&limits.placements.to_le_bytes());
-    Ok(())
-}
-
-pub(crate) fn decode_kitty_graphics_limits(
-    decoder: &mut PayloadDecoder<'_>,
-) -> anyhow::Result<KittyGraphicsLimits> {
-    KittyGraphicsLimits {
-        image_bytes: decoder.u64()?,
-        inflight_bytes: decoder.u64()?,
-        images: decoder.u64()?,
-        placements: decoder.u64()?,
-    }
-    .validate()
-    .map_err(|_| anyhow::anyhow!("terminal-host Kitty graphics limits are out of range"))
-}
-
 /// The Kitty limits a smart host's `ResyncRequired` carries when a quota
 /// change evicted nothing (nx-scale 1b); `None` for an empty or attach-gap
 /// payload, which still requires a reconnect.
@@ -321,47 +239,6 @@ pub(crate) fn decode_resync_kitty_graphics_limits(payload: &[u8]) -> Option<Kitt
     let limits = decode_kitty_graphics_limits(&mut decoder).ok()?;
     decoder.finish().ok()?;
     Some(limits)
-}
-
-pub(crate) fn encode_kitty_replay_state(
-    output: &mut Vec<u8>,
-    state: KittyReplayState,
-) -> anyhow::Result<()> {
-    let state = state
-        .validate()
-        .map_err(|_| anyhow::anyhow!("terminal-host Kitty replay state is invalid"))?;
-    encode_kitty_graphics_limits(output, state.limits)?;
-    output.extend_from_slice(&state.replay_cursor_offset.to_le_bytes());
-    output.extend_from_slice(&state.replay_next_image_ids.primary.to_le_bytes());
-    output.extend_from_slice(&state.next_image_ids.primary.to_le_bytes());
-    output.extend_from_slice(&state.replay_next_image_ids.alternate.to_le_bytes());
-    output.extend_from_slice(&state.next_image_ids.alternate.to_le_bytes());
-    Ok(())
-}
-
-pub(crate) fn decode_kitty_replay_state(
-    decoder: &mut PayloadDecoder<'_>,
-) -> anyhow::Result<KittyReplayState> {
-    let limits = decode_kitty_graphics_limits(decoder)?;
-    let replay_cursor_offset = decoder.u32()?;
-    let primary_replay_next_image_id = decoder.u32()?;
-    let primary_next_image_id = decoder.u32()?;
-    let alternate_replay_next_image_id = decoder.u32()?;
-    let alternate_next_image_id = decoder.u32()?;
-    KittyReplayState {
-        limits,
-        replay_cursor_offset,
-        replay_next_image_ids: KittyImageIdCursors {
-            primary: primary_replay_next_image_id,
-            alternate: alternate_replay_next_image_id,
-        },
-        next_image_ids: KittyImageIdCursors {
-            primary: primary_next_image_id,
-            alternate: alternate_next_image_id,
-        },
-    }
-    .validate()
-    .map_err(|_| anyhow::anyhow!("terminal-host Kitty replay state is invalid"))
 }
 
 pub(crate) fn encode_resize(
@@ -516,128 +393,6 @@ pub(crate) fn decode_lower_hex_array<const N: usize>(
         anyhow::bail!("terminal-host {field} is not canonical lowercase hexadecimal");
     }
     decode_hex_array(text)
-}
-
-pub(crate) struct PayloadDecoder<'a> {
-    pub(crate) payload: &'a [u8],
-    pub(crate) offset: usize,
-}
-
-impl<'a> PayloadDecoder<'a> {
-    pub(crate) fn new(payload: &'a [u8]) -> Self {
-        Self { payload, offset: 0 }
-    }
-
-    pub(crate) fn take(&mut self, length: usize) -> anyhow::Result<&'a [u8]> {
-        let end = self
-            .offset
-            .checked_add(length)
-            .filter(|end| *end <= self.payload.len())
-            .ok_or_else(|| anyhow::anyhow!("truncated terminal-host payload"))?;
-        let bytes = self
-            .payload
-            .get(self.offset..end)
-            .ok_or_else(|| anyhow::anyhow!("truncated terminal-host payload"))?;
-        self.offset = end;
-        Ok(bytes)
-    }
-
-    /// Take exactly `N` bytes as an array.
-    pub(crate) fn array<const N: usize>(&mut self) -> anyhow::Result<[u8; N]> {
-        self.take(N)?.try_into().map_err(|_| anyhow::anyhow!("truncated terminal-host payload"))
-    }
-
-    pub(crate) fn u16(&mut self) -> anyhow::Result<u16> {
-        self.array().map(u16::from_le_bytes)
-    }
-
-    pub(crate) fn u8(&mut self) -> anyhow::Result<u8> {
-        let [byte] = self.array()?;
-        Ok(byte)
-    }
-
-    pub(crate) fn rgb(&mut self) -> anyhow::Result<Rgb> {
-        let [r, g, b] = self.array()?;
-        Ok(Rgb { r, g, b })
-    }
-
-    pub(crate) fn u32(&mut self) -> anyhow::Result<u32> {
-        self.array().map(u32::from_le_bytes)
-    }
-
-    pub(crate) fn u64(&mut self) -> anyhow::Result<u64> {
-        self.array().map(u64::from_le_bytes)
-    }
-
-    pub(crate) fn bytes_with_limit(&mut self, limit: usize) -> anyhow::Result<&'a [u8]> {
-        let length = self.u32()? as usize;
-        if length > limit {
-            anyhow::bail!("terminal-host payload field is too large");
-        }
-        self.take(length)
-    }
-
-    pub(crate) fn blob(&mut self) -> anyhow::Result<&'a [u8]> {
-        self.bytes_with_limit(MAX_BLOB)
-    }
-
-    pub(crate) fn string(&mut self) -> anyhow::Result<String> {
-        Ok(std::str::from_utf8(self.bytes_with_limit(MAX_STRING)?)?.to_string())
-    }
-
-    pub(crate) fn optional_string(&mut self) -> anyhow::Result<Option<String>> {
-        match self.u8()? {
-            0 => Ok(None),
-            1 => Ok(Some(self.string()?)),
-            _ => anyhow::bail!("bad terminal-host optional string tag"),
-        }
-    }
-
-    pub(crate) fn finish(&self) -> anyhow::Result<()> {
-        if self.offset != self.payload.len() {
-            anyhow::bail!("trailing terminal-host payload bytes");
-        }
-        Ok(())
-    }
-
-    pub(crate) fn has_remaining(&self) -> bool {
-        self.offset < self.payload.len()
-    }
-}
-
-pub(crate) fn put_bytes(output: &mut Vec<u8>, bytes: &[u8]) -> anyhow::Result<()> {
-    if bytes.len() > MAX_STRING {
-        anyhow::bail!("terminal-host payload field is too large");
-    }
-    output.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-    output.extend_from_slice(bytes);
-    Ok(())
-}
-
-pub(crate) fn put_string(output: &mut Vec<u8>, value: &str) -> anyhow::Result<()> {
-    put_bytes(output, value.as_bytes())
-}
-
-pub(crate) fn put_blob(output: &mut Vec<u8>, value: &[u8]) -> anyhow::Result<()> {
-    if value.len() > MAX_BLOB {
-        anyhow::bail!("terminal-host payload blob is too large");
-    }
-    output.extend_from_slice(&(value.len() as u32).to_le_bytes());
-    output.extend_from_slice(value);
-    Ok(())
-}
-
-pub(crate) fn put_optional_string(output: &mut Vec<u8>, value: Option<&str>) -> anyhow::Result<()> {
-    match value {
-        Some(value) => {
-            output.push(1);
-            put_string(output, value)
-        }
-        None => {
-            output.push(0);
-            Ok(())
-        }
-    }
 }
 
 #[derive(Debug)]
