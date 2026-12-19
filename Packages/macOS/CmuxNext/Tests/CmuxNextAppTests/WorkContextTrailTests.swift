@@ -193,7 +193,8 @@ struct NewTerminalStartInheritanceTests {
         }
         #expect(inherited() == "/usr")
         apply(nil)
-        #expect(inherited() == nil)
+        let fallback = try #require(NewTerminalStart.defaultFolder(on: services.daemon))
+        #expect(inherited() == fallback, "nil would hand selection back to the daemon")
         apply("/var")
         #expect(inherited() == "/var")
     }
