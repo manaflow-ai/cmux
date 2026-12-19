@@ -1,0 +1,138 @@
+//! Run MCP over the real CLI and verify which app supplies a move.
+
+use super::*;
+
+pub(super) fn mcp_command(
+    mut command: Command,
+    calls: &[(&str, Value)],
+) -> (Vec<Value>, Vec<Value>) {
+    let mut child = command
+        // The person said yes to cmux's tools for the agents cmux starts (`agents.cmuxMcp` on), as
+        // acpmux tells a chat it starts; without it `serve` is the off server (mcp.rs `refusal`).
+        .env("CMUX_AGENT_TOOLS_ANSWER", "on")
+        .args(["mcp", "serve", "--all-tools"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = vec![
+        json!({"jsonrpc": "2.0", "id": "init", "method": "initialize",
+               "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                          "clientInfo": {"name": "test", "version": "1"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": "list", "method": "tools/list"}),
+    ];
+    for (index, (name, arguments)) in calls.iter().enumerate() {
+        lines.push(json!({"jsonrpc": "2.0", "id": index, "method": "tools/call",
+                          "params": {"name": name, "arguments": arguments}}));
+    }
+    for line in lines {
+        writeln!(stdin, "{line}").unwrap();
+    }
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let replies: Vec<Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    let tools = replies
+        .iter()
+        .find(|reply| reply["id"] == "list")
+        .and_then(|reply| reply["result"]["tools"].as_array().cloned())
+        .unwrap_or_default();
+    let results = (0..calls.len())
+        .map(|index| {
+            replies
+                .iter()
+                .find(|reply| reply["id"] == index)
+                .map(|reply| reply["result"].clone())
+                .unwrap_or_else(|| panic!("no answer to call {index}: {replies:?}"))
+        })
+        .collect();
+    (tools, results)
+}
+
+/// A command launched from an unrelated bundle must get its initial
+/// account, refreshes, endpoint and daemon from the explicit app.
+#[test]
+fn a_pinned_move_uses_one_app_for_the_daemon_seed_and_refresh() {
+    fn fake_app(socket: &std::path::Path, target: &'static str) {
+        let listener = UnixListener::bind(socket).unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut writer = stream;
+                    let mut line = String::new();
+                    while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                        let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+                        line.clear();
+                        let result = match request["method"].as_str() {
+                            Some("agent.acpmux") => {
+                                json!({"socket_path":format!("/{target}.sock")})
+                            }
+                            Some("auth.token") => {
+                                json!({"team":"test","api_origin":format!("https://{target}.invalid"),"access_token":target,"expires_in":3600})
+                            }
+                            _ => Value::Null,
+                        };
+                        let response = json!({"id":request["id"],"ok":true,"result":result});
+                        if writeln!(writer, "{response}").is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+    }
+    let root = tempfile::tempdir().unwrap();
+    let p = root.path();
+    let owner = p.join("owner.sock");
+    let unrelated = p.join("unrelated.sock");
+    fake_app(&owner, "owner");
+    fake_app(&unrelated, "unrelated");
+    let exe = p.join("cmux");
+    fs::copy(bin(), &exe).unwrap();
+    let bridge = p.join("cmux-cloud-v2-bridge");
+    fs::write(
+        &bridge,
+        r#"#!/usr/bin/env python3
+import json, os, subprocess
+env=os.environ
+seed=json.loads(env["CMUX_CLOUD_V2_TOKEN_SEED"])
+refresh=json.loads(subprocess.check_output(json.loads(env["CMUX_CLOUD_V2_TOKEN_COMMAND"])))
+refresh=refresh.get("result",refresh)
+assert seed["access_token"]=="owner", "wrong app for initial credential"
+assert refresh["access_token"]=="owner", "wrong app for refresh"
+assert env["ACPMUX_SOCKET"]=="/owner.sock", "wrong daemon"
+assert env["CMUX_CLOUD_V2_URL"]=="https://owner.invalid/v1/cloud/v2", "wrong API"
+print('{"status":"moved","place":"cloud"}')
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&bridge, <fs::Permissions as PermissionsExt>::from_mode(0o700)).unwrap();
+    let run = |control: &std::path::Path, require: bool| {
+        let mut cmd = Command::new(&exe);
+        cmd.env("HOME", p)
+            .env("CMUX_SOCKET_PATH", &unrelated)
+            .env("CMUX_CLOUD_V2_URL", "https://unrelated.invalid/v1/cloud/v2")
+            .env("ACPMUX_SOCKET", "/unrelated.sock")
+            .env_remove("CMUX_TUI_SOCKET")
+            .env_remove("CMUX_LAUNCH_CREDENTIAL")
+            .env_remove("CMUX_AGENT_SESSION")
+            .arg("--app-socket")
+            .arg(control)
+            .args(["move", "adopted-123", "--to", "cloud", "--json"]);
+        if require {
+            cmd.arg("--require-app-socket");
+        }
+        cmd.output().unwrap()
+    };
+    for require in [false, true] {
+        let out = run(&owner, require);
+        assert!(out.status.success(), "{out:?}");
+    }
+    assert!(!run(&p.join("missing.sock"), true).status.success());
+}

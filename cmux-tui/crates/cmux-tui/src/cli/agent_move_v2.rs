@@ -191,29 +191,50 @@ fn app_origin(
 /// `CMUX_CLOUD_V2_TOKEN_SEED` (cloud-ts `auth.ts`), which takes it as its first token.
 fn bridge_env(global: &GlobalArgs, exe: &Path) -> Result<Vec<(String, String)>, Value> {
     let mut env = Vec::new();
+    let control = global.app_socket.as_deref();
     let (answer, socket) = std::thread::scope(|scope| {
-        let mint = scope.spawn(|| super::auth_token::app_token_answer(None).ok());
-        let socket =
-            super::agents::chat::app_acpmux(global).unwrap_or_else(acpmux::config::socket_path);
+        let mint = scope.spawn(|| super::auth_token::app_token_answer(global, None).ok());
+        let socket = if control.is_some() {
+            super::agents::chat::required_app_acpmux(global)
+        } else {
+            Ok(super::agents::chat::app_acpmux(global).unwrap_or_else(acpmux::config::socket_path))
+        };
         (mint.join().ok().flatten(), socket)
     });
-    let seed = answer.as_ref().and_then(token_seed);
-    if std::env::var_os("CMUX_CLOUD_V2_URL").is_none() {
-        // The bundle's own selection answers with no app round trip; the app's token answer is
-        // only for a cmux outside a NEXT bundle.
-        let minted_origin = seed
-            .as_ref()
-            .and(answer.as_ref())
-            .and_then(|answer| answer.get("api_origin"))
-            .and_then(Value::as_str);
-        let origin = match (super::cloud_environment::bundle_api_origin(), minted_origin) {
-            (Ok(origin), _) => origin,
-            (Err(_), Some(origin)) => origin.to_owned(),
-            (Err(_), None) => app_origin(super::auth_token::app_token_in, std::thread::sleep)?,
+    let socket = socket?;
+    let minted_origin = answer
+        .as_ref()
+        .and_then(|a| a.get("api_origin"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty());
+    let mut seed = answer.as_ref().and_then(token_seed);
+    if control.is_some() || std::env::var_os("CMUX_CLOUD_V2_URL").is_none() {
+        // A CLI can live in another bundle than the app that owns
+        // this move. Its token must go only to that app's API.
+        let bundled = control
+            .is_none()
+            .then(super::cloud_environment::bundle_api_origin)
+            .and_then(Result::ok);
+        let origin = if let Some(origin) = bundled {
+            origin
+        } else if let Some(origin) = minted_origin.filter(|_| seed.is_some()) {
+            origin.to_owned()
+        } else {
+            seed = None;
+            app_origin(
+                |team| super::auth_token::app_token_in_for(global, team),
+                std::thread::sleep,
+            )?
         };
         env.push(("CMUX_CLOUD_V2_URL".into(), cloud_v2_url(&origin)));
     }
-    let token = json!([exe.to_string_lossy(), "--json", "auth", "token"]).to_string();
+    let token = match control {
+        Some(path) => {
+            json!([exe.to_string_lossy(), "--app-socket", path, "--json", "auth", "token"])
+        }
+        None => json!([exe.to_string_lossy(), "--json", "auth", "token"]),
+    }
+    .to_string();
     env.push(("CMUX_CLOUD_V2_TOKEN_COMMAND".into(), token));
     if let Some(seed) = seed {
         env.push(("CMUX_CLOUD_V2_TOKEN_SEED".into(), seed));

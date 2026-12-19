@@ -9,32 +9,11 @@ mod legacy_harness_state;
 use crate::config::check_preset_args;
 use cmux_json::JsonSet as _;
 
-pub(super) fn launch_requires_claude_machine_login(meta: &SessionMeta) -> bool {
-    !launch_requires_claude_team(meta)
-        && (super::credentials::uses_claude_machine_login(meta)
-            || meta.session_env.get("CMUX_CLAUDE_AUTH").is_some_and(|auth| auth == "own"))
-}
-
-pub(super) fn launch_requires_claude_team(meta: &SessionMeta) -> bool {
-    meta.session_env.contains_key(crate::claude_cloud_auth::REQUIRED_TEAM)
-}
-
-/// `gate`: which check refused, so a failed start names it; every site once shared the bare
-/// `route.unavailable` (production probe, 2026-11-29 00:52Z, could not say which).
-pub(super) fn claude_route_unavailable(gate: &'static str) -> RpcError {
-    RpcError::invalid_params("The selected Claude model route is unavailable.")
-        .with_data(json!({"reason": "route.unavailable", "gate": gate}))
-}
-
-fn require_launch_credential(
-    meta: &SessionMeta,
-    credential: Option<&crate::agent_credentials::AgentCredential>,
-) -> Result<(), RpcError> {
-    if meta.credential_withdrawn || (meta.credential_connection.is_some() && credential.is_none()) {
-        return Err(super::credentials::credential_needed());
-    }
-    Ok(())
-}
+mod requirements;
+use requirements::require_launch_credential;
+pub(super) use requirements::{
+    claude_route_unavailable, launch_requires_claude_machine_login, launch_requires_claude_team,
+};
 
 impl Hub {
     /// `session/new` or `session/load` params for acpmux session `id`'s ACP

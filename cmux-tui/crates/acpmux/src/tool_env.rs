@@ -70,6 +70,19 @@ pub(crate) fn chief_app_args() -> impl Iterator<Item = String> {
         .flatten()
 }
 
+/// Before accepting a move, the CLI must know how to pin both its
+/// first mint and its later refreshes. An older bundled CLI refuses the
+/// unknown option instead of using the account of the launching app.
+pub(crate) fn chief_move_args(words: &[String]) -> Vec<String> {
+    let mut args: Vec<_> = chief_app_args().collect();
+    let pinned = !args.is_empty();
+    args.extend_from_slice(words);
+    if pinned {
+        args.push("--require-app-socket".into());
+    }
+    args
+}
+
 /// The [`scope`]'s env, empty outside one: what a child this request starts must carry, since
 /// it inherits only the process env, never the scope (a gateway chat's caller token among it).
 pub fn scoped() -> Vec<(String, String)> {

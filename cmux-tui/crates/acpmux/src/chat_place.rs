@@ -125,8 +125,7 @@ pub async fn move_now(session: &str, to: Place) -> Value {
     let mut command = tokio::process::Command::new(cli);
     command
         .envs(crate::tool_env::scoped())
-        .args(crate::tool_env::chief_app_args())
-        .args(&words)
+        .args(crate::tool_env::chief_move_args(&words))
         .kill_on_drop(true)
         .stdin(std::process::Stdio::null());
     let output = match tokio::time::timeout(MOVE_LIMIT, command.output()).await {

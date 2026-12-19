@@ -202,55 +202,9 @@ fn mcp(daemon: &Daemon, caller: &str, calls: &[(&str, Value)]) -> (Vec<Value>, V
     mcp_command(command, calls)
 }
 
-fn mcp_command(mut command: Command, calls: &[(&str, Value)]) -> (Vec<Value>, Vec<Value>) {
-    let mut child = command
-        // The person said yes to cmux's tools for the agents cmux starts (`agents.cmuxMcp` on), as
-        // acpmux tells a chat it starts; without it `serve` is the off server (mcp.rs `refusal`).
-        .env("CMUX_AGENT_TOOLS_ANSWER", "on")
-        .args(["mcp", "serve", "--all-tools"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let mut lines = vec![
-        json!({"jsonrpc": "2.0", "id": "init", "method": "initialize",
-               "params": {"protocolVersion": "2025-06-18", "capabilities": {},
-                          "clientInfo": {"name": "test", "version": "1"}}}),
-        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        json!({"jsonrpc": "2.0", "id": "list", "method": "tools/list"}),
-    ];
-    for (index, (name, arguments)) in calls.iter().enumerate() {
-        lines.push(json!({"jsonrpc": "2.0", "id": index, "method": "tools/call",
-                          "params": {"name": name, "arguments": arguments}}));
-    }
-    for line in lines {
-        writeln!(stdin, "{line}").unwrap();
-    }
-    drop(stdin);
-    let output = child.wait_with_output().unwrap();
-    let replies: Vec<Value> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect();
-    let tools = replies
-        .iter()
-        .find(|reply| reply["id"] == "list")
-        .and_then(|reply| reply["result"]["tools"].as_array().cloned())
-        .unwrap_or_default();
-    let results = (0..calls.len())
-        .map(|index| {
-            replies
-                .iter()
-                .find(|reply| reply["id"] == index)
-                .map(|reply| reply["result"].clone())
-                .unwrap_or_else(|| panic!("no answer to call {index}: {replies:?}"))
-        })
-        .collect();
-    (tools, results)
-}
-
+#[path = "agents_chat_tools_move.rs"]
+mod move_routing;
+use move_routing::mcp_command;
 /// Reads a chat over MCP as `caller`'s agent until `done` holds for its
 /// items, for up to twenty seconds.
 fn read_until(

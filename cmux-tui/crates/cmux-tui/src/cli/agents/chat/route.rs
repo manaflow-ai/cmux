@@ -162,8 +162,14 @@ fn acpmux_path(answer: &Value) -> Option<PathBuf> {
 /// The socket of the acpmux the cmux app's own chats use (`agent.acpmux`), when the app
 /// answers and it is not the one `cmux acp` reaches from here; None otherwise.
 pub(in crate::cli) fn app_acpmux(global: &GlobalArgs) -> Option<PathBuf> {
-    let answer = mcp::agent_app(global, "agent.acpmux", json!({}), app::READ_TIMEOUT, None).ok()?;
-    acpmux_path(&answer).filter(|path| !same_socket(&acp::own_socket(), path))
+    required_app_acpmux(global).ok().filter(|path| !same_socket(&acp::own_socket(), path))
+}
+
+/// Keep a named app authoritative even on a timeout. Its own daemon
+/// and an unresponsive app must be distinguishable for pinned moves.
+pub(in crate::cli) fn required_app_acpmux(global: &GlobalArgs) -> Result<PathBuf, Value> {
+    let answer = mcp::agent_app(global, "agent.acpmux", json!({}), app::READ_TIMEOUT, None)?;
+    acpmux_path(&answer).ok_or_else(||json!({"code":"acpmux.unreachable","message":"the selected app did not name its agent socket","details":{},"retryable":true}))
 }
 
 pub(super) fn scoped_chat_on(route: &ChatRoute, target: &str) -> Result<Chat, CallFailure> {

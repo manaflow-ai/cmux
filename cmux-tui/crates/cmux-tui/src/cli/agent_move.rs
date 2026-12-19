@@ -283,6 +283,16 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let own = own_session_from_env();
     let chat_move;
     let mut words = command.get(skip..).unwrap_or_default();
+    // A pinned Chief launch needs a CLI that also scopes the bridge
+    // credential. Older parsers reject this trailing option.
+    if let Some((flag, rest)) = words.split_last()
+        && flag == "--require-app-socket"
+    {
+        if global.app_socket.as_ref().is_none_or(|socket| socket.as_os_str().is_empty()) {
+            return Some(usage(verb, &global, "--require-app-socket requires --app-socket"));
+        }
+        words = rest;
+    }
     if command.first().is_some_and(|scope| scope == "chat") {
         if words.iter().any(|word| word == "--help" || word == "-h" || word == "help") {
             print!("{CHAT_MOVE_HELP}");
@@ -333,7 +343,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let mut command = Command::new(executable);
     command.arg0("cmux");
-    let socket = super::agents::chat::app_acpmux(&global);
+    let socket = if global.app_socket.is_some() {
+        match super::agents::chat::required_app_acpmux(&global) {
+            Ok(path) => Some(path),
+            Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
+        }
+    } else {
+        super::agents::chat::app_acpmux(&global)
+    };
     let command = joined::acp_command(command, &refs, socket.as_deref());
     match joined::run_acp(command, &refs, None, MOVE_DEADLINE) {
         Ok(mut value) => {

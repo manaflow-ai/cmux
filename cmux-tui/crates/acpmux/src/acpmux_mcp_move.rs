@@ -322,7 +322,7 @@ async fn run_cloud_move(plan: &MovePlan) -> Value {
     let argv = cmux_cloud_argv(plan, plan.dry_run);
     let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var("CMUX_BIN"));
     let mut command = cmux_process::Command::new(cmux);
-    command.args(crate::tool_env::chief_app_args()).args(&argv).envs(crate::tool_env::scoped());
+    command.args(crate::tool_env::chief_move_args(&argv)).envs(crate::tool_env::scoped());
     match run_bounded(command, "cmux", &argv, None, CLI_WAIT).await {
         Ok(out) => {
             let record = serde_json::from_str::<Value>(out.trim()).unwrap_or_else(|_| json!({}));

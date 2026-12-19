@@ -1057,8 +1057,21 @@ if args!=["mcp","serve"]: sys.exit(2)
 # The older CLI substitutes its bundle's control socket for a
 # missing Chief app link unless an explicit --app-socket was given.
 resolved=control or (os.environ["CMUX_SOCKET_PATH"] if os.path.exists(os.environ["CMUX_SOCKET_PATH"]) else "/other/nightly.sock")
+import pathlib, threading, time
+root=pathlib.Path(sys.argv[0]).parent
+def slow(m, marker):
+    (root/marker).touch()
+    for _ in range(1500):
+        if (root/"resume").exists():
+            print(json.dumps({"jsonrpc":"2.0","id":m["id"],"result":{"content":[{"type":"text","text":marker}]}}),flush=True)
+            return
+        time.sleep(0.01)
 for line in sys.stdin:
     m=json.loads(line)
+    marker=m.get("params",{}).get("arguments",{}).get("hold")
+    if marker:
+        threading.Thread(target=slow,args=(m,marker),daemon=True).start()
+        continue
     if "id" not in m: continue
     if m["method"]=="initialize":
         out={"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"kept","version":"0"}}
@@ -1138,6 +1151,7 @@ for line in sys.stdin:
     })
     .await
     .unwrap();
+    let mut pending = vec![];
     for (id, method, params) in [
         (
             1,
@@ -1148,6 +1162,24 @@ for line in sys.stdin:
         (3, "tools/call", json!({"name":"pr_state","arguments":{}})),
     ] {
         if id == 3 {
+            // Two calls are accepted but neither has an answer yet.
+            // The next request needs the new route. The two old ones
+            // must still get their own replies, for JSON and SSE.
+            for (n, marker, accept) in
+                [(4, "json", "application/json"), (5, "events", "text/event-stream")]
+            {
+                let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+                let body = json!({"id":n,"jsonrpc":"2.0","method":"tools/call","params":{"name":"pr_state","arguments":{"hold":marker},"_meta":{"progressToken":marker}}}).to_string();
+                stream.write_all(format!("POST /mcp/{session} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: {}\r\nContent-Type: application/json\r\nAccept: {accept}\r\nContent-Length: {}\r\n\r\n{body}",authorization,body.len()).as_bytes()).await.unwrap();
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !user.join(marker).exists() {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                pending.push((n, marker, stream));
+            }
             std::os::unix::fs::symlink(
                 user.join("reopened.sock"),
                 mux.join("state/app-daemon.sock"),
@@ -1187,6 +1219,25 @@ for line in sys.stdin:
         assert_eq!(env["CMUX_TUI_SOCKET"], json!(mux.join("state/app-daemon.sock")));
         assert_eq!(env["ACPMUX_SOCKET"], json!(socket));
         assert_eq!(env["CMUX_BIN"], json!(cli));
+    }
+    std::fs::write(user.join("resume"), "ok").unwrap();
+    for (id, marker, mut stream) in pending {
+        let mut response = String::new();
+        tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        let (_, body) = response.split_once("\r\n\r\n").unwrap();
+        let json = if marker == "events" {
+            body.lines()
+                .find_map(|l| l.strip_prefix("data: "))
+                .unwrap_or_else(|| panic!("{response}"))
+        } else {
+            body
+        };
+        let result: Value = serde_json::from_str(json).unwrap();
+        assert_eq!(result["id"], id);
+        assert_eq!(result["result"]["content"][0]["text"], marker, "lost in-flight call: {result}");
     }
     let mut client = Rpc::connect(&socket).await;
     client.call("_acpmux/shutdown", json!({"endAgents":true})).await;

@@ -1850,15 +1850,8 @@ pub(crate) async fn wait_for_exit_of(old: Option<LockOwner>) -> Exited {
 #[path = "daemon/state_file_tests.rs"]
 mod state_file_tests;
 
-/// Use the same home classification for initial launch and CLI restart.
-pub(crate) fn uses_shared_home() -> bool {
-    is_shared_home(&home())
-}
-
-/// Whether `home` is the shared daemon's home (`~/.acpmux`).
-pub(crate) fn is_shared_home(home: &std::path::Path) -> bool {
-    dirs::home_dir().map(|h| h.join(".acpmux")).as_deref() == Some(home)
-}
+mod shared_home;
+pub(crate) use shared_home::{is_shared_home, uses_shared_home};
 
 mod account_home;
 #[cfg(debug_assertions)]
