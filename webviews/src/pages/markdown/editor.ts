@@ -111,6 +111,8 @@ export interface MarkdownEditorHost {
   deleteComment?(id: string): void;
   /** The Run button of shell code blocks (runButtons.ts); none without it. */
   run?: RunButtonHost;
+  /** Opens a rendered diagram SVG in a zoom/pan lightbox; none without it. */
+  diagramZoom?: { label: string; open(language: string, svg: SVGSVGElement): void };
 }
 
 export type EditorLabel =
@@ -1441,10 +1443,31 @@ class CodeBlockView {
       event.preventDefault();
       selectInside(this.view, this.getPos);
     });
+    let zoomButton: HTMLButtonElement | null = null;
+    if (this.host.diagramZoom) {
+      zoomButton = document.createElement("button");
+      zoomButton.type = "button";
+      zoomButton.className = "md-diagram-zoom";
+      zoomButton.contentEditable = "false";
+      zoomButton.setAttribute("aria-label", this.host.diagramZoom.label);
+      zoomButton.title = this.host.diagramZoom.label;
+      zoomButton.innerHTML =
+        '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9"/></svg>';
+      zoomButton.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      });
+      zoomButton.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const svg = this.preview.querySelector("svg");
+        if (svg) this.host.diagramZoom?.open(this.language || "diagram", svg);
+      });
+    }
     const pre = document.createElement("pre");
     this.contentDOM = document.createElement("code");
     pre.append(this.contentDOM);
-    this.dom.append(this.label, this.preview, pre);
+    this.dom.append(this.label, ...(zoomButton ? [zoomButton] : []), this.preview, pre);
     this.apply(node);
     // Colored once near the viewport (codeHighlightPlugin).
     nearCodeBlocks(view)?.watch(this.dom, getPos);
