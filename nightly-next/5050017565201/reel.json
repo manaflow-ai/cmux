@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "build": "5050017565201",
+  "notes": "notes/5050017565201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 86996,
+      "title": "perf(scripts): speed up 10 slow lint/check scripts and workflow_jobs (wave 7)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 87009,
+      "title": "perf(scripts): speed up 10 slow static lint and ratchet scripts (wave 8)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86982,
+      "title": "perf(webviews): AST pre-filter and content-addressed disk cache for React Compiler checks",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86982/hv-eaf1fbed3a1b-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 87004,
+      "title": "build(cmux-host): gate cmux-git-cache behind default git-cache feature",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86796,
+      "title": "fix(customize): improve wrap-up try-on UX, unblock PR install, and wire keep/revert for code try-ons",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86796/hv-aaf360e46d6f-flow-after.mp4",
+      "source": "manual",
+      "note": "7 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86989,
+      "title": "perf(webviews): fast-skip Oxlint JS plugins and reuse TS program in component manifest check",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86989/hv-44059c5d35f1-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86998,
+      "title": "fix(ui-preview): self-heal missing SwiftPM XCFramework artifacts and skip redundant broken-product warm retries",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86853,
+      "title": "iOS terminal: Open Link on ~/ paths, and a long press selects the whole link",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86781,
+      "title": "iOS: Open New Pages takes effect for every browser tab, live",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86875,
+      "title": "perf(omnibar): serve cached favicons before network and speed up quick index hot paths",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86875/hv-ec72fae8b72a-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 86969,
+      "title": "perf(web-bundles): default transform cache in standalone builders and memoize gen-strings",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/86969/hv-70e0e050ebbd-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 86872,
+      "title": "fix(acpmux): share relay capacity cooldown with jitter and filter VM bridges from punch candidates",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 86979,
+      "title": "build(cmux-config): gate watch and full settings features behind default features",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
