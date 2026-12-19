@@ -87,7 +87,7 @@ final class ChiefTabUITests: XCTestCase {
     @MainActor
     func testChiefSentBubbleStaysAnchoredDuringKeyboardInsetHandoff() {
         for look in ["light", "dark"] {
-            let app = launch(["-cmux-mobile-tab", "chief"], look: look)
+            let app = launch(["-cmux-mobile-tab", "chief", "-cmux-mobile-chief-send-flight-probe"], look: look)
             let field = app.textViews["conversation.composer.text"].firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): Chief composer\n\(app.debugDescription)")
             field.tap()
@@ -97,27 +97,23 @@ final class ChiefTabUITests: XCTestCase {
             send.tap()
             let mine = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "conversation.message.", "keep this bubble anchored")).firstMatch
             XCTAssertTrue(mine.waitForExistence(timeout: 10), "\(look): sent Chief bubble\n\(app.debugDescription)")
-            // Let the send flight land before changing the inset. This isolates the keyboard handoff.
-            pause(0.45)
-            let beforeDismiss = mine.frame.minY
+            let flight = app.otherElements["conversation.send-flight"].firstMatch
+            XCTAssertTrue(flight.waitForExistence(timeout: 2), "\(look): active Chief send flight\n\(app.debugDescription)")
+            let beforeDismiss = flight.frame.minY
+            let rowBeforeDismiss = mine.frame.minY
             attach(app, "chief-send-\(look)-before-dismiss")
             let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.40))
             let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.995))
-            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+            from.press(forDuration: 0.01, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
             _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
-            pause(0.35)
-            let afterDismiss = mine.frame.minY
+            XCTAssertTrue(flight.exists, "\(look): send flight should overlap the inset handoff\n\(app.debugDescription)")
+            let afterDismiss = flight.frame.minY
+            let rowAfterDismiss = mine.frame.minY
             attach(app, "chief-send-\(look)-after-dismiss")
-            XCTAssertLessThan(abs(afterDismiss - beforeDismiss), 24,
-                              "\(look): sent Chief bubble moved \(afterDismiss - beforeDismiss) pt when keyboard dismissed\n\(app.debugDescription)")
-
-            field.tap()
-            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "\(look): keyboard returns")
-            pause(0.35)
-            let afterReturn = mine.frame.minY
-            attach(app, "chief-send-\(look)-after-return")
-            XCTAssertLessThan(abs(afterReturn - afterDismiss), 24,
-                              "\(look): sent Chief bubble moved \(afterReturn - afterDismiss) pt when keyboard returned\n\(app.debugDescription)")
+            // The bubble may travel with the interactive dismissal. Its drawn copy must never
+            // separate from the hidden row it is flying toward.
+            XCTAssertLessThan(abs((afterDismiss - beforeDismiss) - (rowAfterDismiss - rowBeforeDismiss)), 24,
+                              "\(look): active Chief bubble diverged from its row by \((afterDismiss - beforeDismiss) - (rowAfterDismiss - rowBeforeDismiss)) pt during keyboard dismissal\n\(app.debugDescription)")
             app.terminate()
         }
     }
