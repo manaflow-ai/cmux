@@ -388,6 +388,8 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         for change in changes {
             switch change {
             case .newest(let items):
+                // A window holding the head keeps holding it: rows that arrive enter it.
+                if windowStart == order.head { windowStart = nil }
                 let away = windowSize != nil && windowIDs.first != nil && windowIDs.first != order.head
                 for item in Self.unique(items).reversed() {
                     if away, !order.contains(item.id) { unseenNewest += 1 }
@@ -414,7 +416,10 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
                 }
             case .move(let id, let after):
                 guard order.contains(id) else { continue }
-                if let after { order.insert(id, after: after) } else { order.insertAtHead(id) }
+                if let after { order.insert(id, after: after) } else {
+                    if windowStart == order.head { windowStart = nil }
+                    order.insertAtHead(id)
+                }
             }
         }
         spill?.remove(removed)
@@ -490,6 +495,10 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
                 ids = order.ids(from: windowStart ?? order.head, count: size)
             }
         }
+        // A window that starts at the head (the rows before its start were removed) tracks the head:
+        // with its start kept, the next rows to arrive landed before it, out of the window, and a
+        // list reading the newest rows lost them to disk.
+        if windowStart != nil, ids.first == order.head { windowStart = nil }
         windowIDs = ids
         let inWindow = Set(ids)
 
