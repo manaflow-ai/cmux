@@ -18,6 +18,12 @@
    out, and the width never animates. No section is a card (Leo, 2026-10-22: "tmi and too many boxes"):
    the sections sit on the glass in three blocks with a hairline between them (SessionInfo.tsx
    RAIL_LAYOUT); rows are 28px; a long list scrolls inside its section. */
+.acpmux-session-info-controls {
+  display: flex;
+  min-width: 0;
+  padding: 8px 12px;
+}
+
 .acpmux-session-info {
   position: relative;
   flex: none;

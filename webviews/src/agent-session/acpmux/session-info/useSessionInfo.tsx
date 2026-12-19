@@ -108,6 +108,7 @@ export function useSessionInfo({
   onOpenChat,
   onShowUsage,
   onRender,
+  modelControls,
 }: {
   snapshot: AcpmuxSnapshot;
   /// A view replaces the chat in the pane (App.tsx: a turn's diff, the event Inspector):
@@ -199,6 +200,8 @@ export function useSessionInfo({
   onShowUsage?: () => void;
   /// Test-only render probe for the transcript scroll isolation regression test.
   onRender?: () => void;
+  /// Model, mode and effort controls rendered with Session Info for this chat.
+  modelControls?: ReactNode;
 }): {
   on: boolean;
   /// The panel shows (on, open, not stepped aside): a card under it keeps no room beside the chat
@@ -470,6 +473,7 @@ export function useSessionInfo({
         onOpenDocument={stableOnOpenDocument}
         onShowCall={stableOnShowCall}
         onShowTurn={stableOnShowTurn}
+        modelControls={subagent ? undefined : modelControls}
         scope={subagent}
       />
     ),
