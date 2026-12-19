@@ -11,6 +11,7 @@ import { BackgroundTasksPanel } from "./BackgroundTasksPanel";
 import type { BackgroundGroup } from "./backgroundTasks";
 import type { AcpmuxRow } from "../model";
 import type { TranscriptRead } from "../summary/workflowTranscript";
+import { shouldPullSubagentTranscript } from "../summary/useWorkflowTranscript";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 const pane = globalThis as { __cmuxPaneStrings?: Record<string, Record<string, string>> };
@@ -82,11 +83,15 @@ test("Antigravity subagent drill-in pulls transcript.jsonl even when streamed ch
     kind: "activity",
     items: [
       {
-        id: "child-conv-1:cmd-1",
         kind: "tool",
-        toolKind: "execute",
-        title: "gh pr view 3786",
+        text: "gh pr view 3786",
         status: "completed",
+        tool: {
+          id: "child-conv-1:cmd-1",
+          title: "gh pr view 3786",
+          kind: "execute",
+          status: "completed",
+        },
       },
     ],
   };
@@ -170,4 +175,80 @@ test("Antigravity subagent drill-in pulls transcript.jsonl even when streamed ch
   expect(requests).toEqual([{ sessionId: "sess-1", agentId: "child-conv-1" }]);
   expect(container.textContent).toContain("Please cross-review PR #3786 from parent.");
   expect(container.textContent).toContain("Checking live CI status for #3786 now.");
+
+  // Streaming another child tool call into `views` immediately triggers a transcript refresh.
+  const secondStreamedToolRow: AcpmuxRow = {
+    ...streamedToolRow,
+    id: "call_1:activity-2",
+    at: 2000,
+  };
+  await act(async () => {
+    view.render(
+      <BackgroundTasksPanel
+        groups={groups}
+        views={{ call_1: [streamedToolRow, secondStreamedToolRow] }}
+        initialDrill={{ agentId: "call_1" }}
+        ownLog={{
+          chat: { session: "sess-1", harness: "antigravity" },
+          read: async () => [],
+          connected: true,
+          readTranscript,
+          connection: "conn-1",
+        }}
+        onClearFinished={() => {}}
+      />,
+    );
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(requests.length).toBe(2);
+});
+
+test("shouldPullSubagentTranscript keeps pulling Antigravity transcripts once agentId is known", () => {
+  expect(
+    shouldPullSubagentTranscript({
+      paneId: "call_1",
+      isWorkflowRequest: false,
+      canPullTranscript: true,
+      kind: "self",
+      agentId: "child-conv-1",
+    }),
+  ).toBe(true);
+  expect(
+    shouldPullSubagentTranscript({
+      paneId: "call_1",
+      isWorkflowRequest: true,
+      canPullTranscript: true,
+      kind: "self",
+      agentId: "child-conv-1",
+    }),
+  ).toBe(false);
+  expect(
+    shouldPullSubagentTranscript({
+      paneId: "call_1",
+      isWorkflowRequest: false,
+      canPullTranscript: true,
+      kind: "workflow",
+      agentId: "child-conv-1",
+    }),
+  ).toBe(false);
+  expect(
+    shouldPullSubagentTranscript({
+      paneId: "call_1",
+      isWorkflowRequest: false,
+      canPullTranscript: false,
+      kind: "self",
+      agentId: "child-conv-1",
+    }),
+  ).toBe(false);
+  expect(
+    shouldPullSubagentTranscript({
+      paneId: "call_1",
+      isWorkflowRequest: false,
+      canPullTranscript: true,
+      kind: "self",
+      agentId: undefined,
+    }),
+  ).toBe(false);
 });
