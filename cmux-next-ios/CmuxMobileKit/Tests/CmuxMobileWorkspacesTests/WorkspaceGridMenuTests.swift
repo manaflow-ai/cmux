@@ -139,8 +139,8 @@ import CmuxTabsKit
         #expect(!own.children[0].contains { $0.systemImage == "checkmark" })
     }
 
-    /// The row's Group folder: the Mac's other groups, then a new one by itself; Remove from Group
-    /// only for a workspace that is in one.
+    /// Move to Group…: the Mac's other groups, then a new one by itself; Remove from Group only for
+    /// a workspace that is in one.
     @Test func theGroupSubmenuListsTheMacsGroupsThenANewOne() throws {
         let groups = [Facts.Group(id: "g1", name: "Backend"), Facts.Group(id: "g2", name: "Design")]
         let menu = WorkspaceGridMenu(Self.facts(isGrouped: true, groups: groups))
@@ -158,6 +158,24 @@ import CmuxTabsKit
         let move = try #require(Self.row(WorkspaceGridMenu(Self.facts()), "workspace.group"))
         #expect(Self.titles(move.children) == [["Move Workspace to New Group"]])
         #expect(Self.row(WorkspaceGridMenu(Self.facts()), "workspace.group.remove") == nil)
+    }
+
+    /// The Workspaces row's long-press menu builds its Move to Group… and Remove from Group from
+    /// `groupRows`, the grid's own rows (Aziz, 2026-12-19: "also workspace rows should have the
+    /// option to move to a workspace group via context menu"): the same rows, words, symbols and
+    /// actions, in a group or not.
+    @Test func theRowMenuAndTheGridShareTheGroupRows() {
+        let groups = [Facts.Group(id: "g1", name: "Backend"), Facts.Group(id: "g2", name: "Design")]
+        for grouped in [false, true] {
+            let grid = Self.rows(WorkspaceGridMenu(Self.facts(isGrouped: grouped, groups: groups))).filter { $0.id.hasPrefix("workspace.group") }
+            let shared = WorkspaceGridMenu.groupRows(choices: groups, isGrouped: grouped)
+            #expect(shared == grid)
+            #expect(shared.map(\.title) == (grouped ? ["Move to Group…", "Remove from Group"] : ["Move to Group…"]))
+            #expect(shared.map(\.spoken) == (grouped ? ["Move Workspace to Group", "Remove Workspace from Group"] : ["Move Workspace to Group"]))
+        }
+        // A Mac group by the name it shows ("Unnamed Group" for one without a name).
+        let unnamed = MacWorkspaceGroup(id: "g3", name: "", color: nil, index: 0)
+        #expect(Facts.Group(unnamed) == Facts.Group(id: "g3", name: "Unnamed Group"))
     }
 
     // MARK: The source

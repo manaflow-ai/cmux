@@ -22,6 +22,7 @@ Exit 0 clean, 1 with findings (each names the file and line), 2 on a usage error
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import re
 import subprocess
@@ -59,6 +60,7 @@ def strip_block_comments(text: str) -> str:
 
 def hits(root: pathlib.Path) -> dict[str, list[int]]:
     found: dict[str, list[int]] = {}
+    root_str = str(root)
 
     def scan(path: str, text: str, pattern: re.Pattern[str]) -> None:
         for number, line in enumerate(text.split("\n"), start=1):
@@ -69,12 +71,24 @@ def hits(root: pathlib.Path) -> dict[str, list[int]]:
         for path in tracked(root, scope, (".swift",)):
             if "/Tests/" in path:
                 continue
-            text = (root / path).read_text(encoding="utf-8", errors="replace")
+            with open(os.path.join(root_str, path), "rb") as handle:
+                raw_b = handle.read()
+            if b"pointingHand" not in raw_b and b"pointerStyle(" not in raw_b:
+                continue
+            text = raw_b.decode("utf-8", errors="replace")
+            if "\r" in text:
+                text = text.replace("\r\n", "\n").replace("\r", "\n")
             scan(path, strip_swift_comments(strip_block_comments(text)), SWIFT_POINTER)
     for path in tracked(root, WEB_SCOPE, (".css", ".ts", ".tsx")):
         if WEB_TEST.search(path):
             continue
-        text = (root / path).read_text(encoding="utf-8", errors="replace")
+        with open(os.path.join(root_str, path), "rb") as handle:
+            raw_b = handle.read()
+        if b"cursor" not in raw_b or b"pointer" not in raw_b:
+            continue
+        text = raw_b.decode("utf-8", errors="replace")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
         text = strip_block_comments(text)
         if path.endswith((".ts", ".tsx")):
             text = strip_swift_comments(text)

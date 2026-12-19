@@ -3,7 +3,10 @@ import Foundation
 import CmuxNextCompat
 
 /// The daemon's capabilities and its socket, for callers that open their own connection.
-extension DaemonService {
+extension DaemonService: DaemonServiceEndpoint {
+    public var daemonConnectingMessage: String { RefusalStrings.daemonConnecting }
+    public func describeFailure(_ error: any Error) -> String { RefusalStrings.describe(error) }
+
     public func supports(_ capability: String) -> Bool {
         store.supports(capability)
     }

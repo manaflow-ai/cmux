@@ -617,7 +617,7 @@ private struct PaletteResultRow: View {
     var body: some View {
         Button(action: pick) {
             HStack(spacing: 14) {
-                Image(symbol: command.systemImage)
+                PaletteCommandIcon(command: command, trioSize: 17)
                     .font(.system(size: 17))
                     .frame(width: 26)
                     .foregroundStyle(command.isDestructive ? Color.red : theme.colors.label2.color)
@@ -660,7 +660,9 @@ private struct PaletteChips: View {
             HStack(spacing: 8) {
                 ForEach(commands) { command in // visible-only: at most 4 chips (paletteSuggestions(limit: 4))
                     Button { pick(command) } label: {
-                        Label(command.title.replacingOccurrences(of: "…", with: ""), systemImage: command.systemImage)
+                        Label { Text(command.title.replacingOccurrences(of: "…", with: "")) } icon: {
+                            PaletteCommandIcon(command: command, trioSize: 15)
+                        }
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(theme.colors.label.color)
                             .padding(.horizontal, 12)
@@ -686,7 +688,7 @@ private struct PaletteTile: View {
     var body: some View {
         Button(action: pick) {
             VStack(spacing: 6) {
-                Image(symbol: command.systemImage)
+                PaletteCommandIcon(command: command, trioSize: 22)
                     .font(.system(size: 24))
                     .foregroundStyle(theme.colors.label.color)
                     .frame(width: 62, height: 62)
@@ -714,7 +716,7 @@ private struct PaletteBigTile: View {
     var body: some View {
         Button(action: pick) {
             VStack(alignment: .leading, spacing: 14) {
-                Image(symbol: command.systemImage).font(.system(size: 20))
+                PaletteCommandIcon(command: command, trioSize: 20).font(.system(size: 20))
                 Text(command.title.replacingOccurrences(of: "…", with: ""))
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(2)
