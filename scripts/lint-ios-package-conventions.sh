@@ -181,7 +181,7 @@ RULES = [
          ("static let ", "static var ")),
     ]),
     ("== combine / old observation ==", [
-        ("combine", "ERROR", re.compile(r"(?:^|[^.])\b(?:import Combine|@Published|ObservableObject|PassthroughSubject|CurrentValueSubject)\b"), False, scopes,
+        ("combine", "ERROR", re.compile(r"(?:(?:^|[^.])\b(?:import Combine|ObservableObject|PassthroughSubject|CurrentValueSubject)|(?:^|[^.\w])@Published)\b"), False, scopes,
          ("Combine", "Published", "ObservableObject", "PassthroughSubject", "CurrentValueSubject")),
     ]),
     ("== locks (use actors) ==", [
