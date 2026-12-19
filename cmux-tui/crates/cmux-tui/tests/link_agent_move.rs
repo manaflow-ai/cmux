@@ -1601,7 +1601,8 @@ mod agent_move {
     #[test]
     fn tail_first_moves_only_the_tail_before_live_then_the_history_arrives() {
         let world = later_world(true, true, (2 << 20) + 12345);
-        let (code, answer) = world.run_move_with(&["--history-later", "4"]);
+        // On by default when both sides advertise agent-transfer-history-later-v1 (no flag or env).
+        let (code, answer) = world.run_move();
         assert_eq!(code, 0, "{answer}");
         assert!(answer["live_ms"].is_u64(), "{answer}");
         assert_eq!(answer["history_records"], json!(5), "{answer}");
@@ -1638,23 +1639,28 @@ mod agent_move {
 
     #[test]
     fn switched_off_or_a_side_without_it_makes_todays_calls() {
-        // Today's move: no flag, a source and target that could.
-        let today = later_world(true, true, 4096);
-        let (code, answer) = today.run_move();
+        // Switched off explicitly (`--history-later 0`) with both sides capable: asks nothing.
+        let off = later_world(true, true, 4096);
+        let (code, answer) = off.run_move_with(&["--history-later", "0"]);
         assert_eq!(code, 0, "{answer}");
-        let calls = move_calls(&today);
+        let calls = move_calls(&off);
         assert!(answer.get("live_ms").is_none() && answer.get("history_ms").is_none());
-        assert_eq!(today.count("source:agent-transfer-history-ready"), 0, "off asks nothing");
-        assert_eq!(today.source.lock().unwrap().begin_prepares, [Value::Null]);
-        assert_eq!(today.target.lock().unwrap().receive_stages, [Value::Null]);
-        // The env is read like the flag; 0 is off.
-        for (source_later, target_later, flag) in
-            [(true, false, "4"), (false, true, "4"), (false, false, "4"), (true, true, "0")]
-        {
+        assert_eq!(off.count("source:agent-transfer-history-ready"), 0, "off asks nothing");
+        assert_eq!(off.source.lock().unwrap().begin_prepares, [Value::Null]);
+        assert_eq!(off.target.lock().unwrap().receive_stages, [Value::Null]);
+        // Either side without the capability falls back cleanly (default on or explicit count).
+        for (source_later, target_later, extra) in [
+            (true, false, &[][..]),
+            (false, true, &[][..]),
+            (false, false, &[][..]),
+            (true, false, &["--history-later", "4"][..]),
+            (false, true, &["--history-later", "4"][..]),
+            (true, true, &["--history-later", "0"][..]),
+        ] {
             let world = later_world(source_later, target_later, 4096);
-            let (code, answer) = world.run_move_with(&["--history-later", flag]);
+            let (code, answer) = world.run_move_with(extra);
             assert_eq!(code, 0, "{answer}");
-            assert_eq!(move_calls(&world), calls, "{source_later} {target_later} {flag}");
+            assert_eq!(move_calls(&world), calls, "{source_later} {target_later} {extra:?}");
             assert_eq!(world.source.lock().unwrap().begin_prepares, [Value::Null]);
             assert!(answer.get("history_ms").is_none(), "{answer}");
         }
@@ -1669,12 +1675,12 @@ mod agent_move {
             std::env::var("CMUX_MOVE_BENCH_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(55);
         let off = later_world(true, true, mb << 20);
         let started = std::time::Instant::now();
-        let (code, answer) = off.run_move();
+        let (code, answer) = off.run_move_with(&["--history-later", "0"]);
         let off_ms = started.elapsed().as_millis();
         assert_eq!(code, 0, "{answer}");
         let on = later_world(true, true, mb << 20);
         let started = std::time::Instant::now();
-        let (code, answer_on) = on.run_move_with(&["--history-later", "4"]);
+        let (code, answer_on) = on.run_move();
         let on_ms = started.elapsed().as_millis();
         assert_eq!(code, 0, "{answer_on}");
         assert!(on.target.lock().unwrap().log == source_log(&on));
