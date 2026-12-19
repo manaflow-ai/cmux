@@ -616,9 +616,9 @@ fn step_input(step: &str) -> &str {
     })
 }
 
-/// The model conversation for one node with the size loop (section 4.3): each
-/// over-long reply is answered in the SAME conversation with where the limit
-/// cuts it; after `TRIES` the shortest try wins.
+/// The model conversation for one node with the size loop (section 4.3).
+/// The host measures each draft and requests a shorter one if needed.
+/// `size_check_for` chooses among drafts when the attempts run out.
 /// The model's conversation is ended once, whatever the outcome, and a
 /// line whose call showed only part of its message starts with the cut.
 pub fn run_node(model: &dyn CompactModel, request: &CompactRequest) -> Result<String, ModelError> {

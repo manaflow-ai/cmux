@@ -1225,18 +1225,30 @@ class FastGatesAndGuardsSparseCheckouts(unittest.TestCase):
                 "/workers/cmux-vm/cli/",
             ),
             "compile-ts": (
-                "/.gitmodules",
-                "/.github/actions/",
-                "/.node-version",
-                "/scripts/ci/",
+                "/.github/actions/ci-infra-lay/",
+                "/scripts/",
                 "/webviews/",
                 "/schemas/",
                 "/Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
-                "/release-notes/next/highlights/",
+                "/Packages/Shared/",
+                "/release-notes/",
                 "/web/bun.lock",
+                "/web/data/",
+                "/web/services/",
+                "/examples/",
+                "/first-party-apps/",
                 "/backend/",
-                "/workers/",
+                "/workers/cmux-vm/",
                 "/agent-chat/",
+                "/cmux-next-ios/backend/",
+                "/cmux-next-ios/contract/telemetry/",
+                "/cmux-tui/spec/page-router.json",
+                "/cmux-tui/crates/acpmux-book/src/translate/fixtures/",
+                "/cmux-tui/crates/acpmux/src/agent_text_cases.json",
+                "/cmux-tui/crates/acpmux/src/tool_mention_cases.json",
+                "/cmux-tui/crates/cmux-config/tests/fixtures/backdrop-placement-cases.json",
+                "/cmux-tui/crates/cmux-motion/tests/cases/turn_presence.json",
+                "/cmux-tui/crates/cmux-tui/tests/fixtures/home-inbox-cloud-cases.json",
             ),
         }
         for job_id, must_include in required.items():
@@ -1247,7 +1259,11 @@ class FastGatesAndGuardsSparseCheckouts(unittest.TestCase):
                 self.assertEqual(opts.get("filter"), "blob:none")
                 self.assertIs(opts.get("sparse-checkout-cone-mode"), False)
                 entries = sparse_entries(opts.get("sparse-checkout"))
-                self.assertTrue(entries and entries[0] != "/*", f"{job_id} should use an allow-list sparse checkout")
+                is_root_files_allow_list = len(entries) >= 2 and entries[0] == "/*" and entries[1] == "!/*/"
+                self.assertTrue(
+                    entries and (entries[0] != "/*" or is_root_files_allow_list),
+                    f"{job_id} should use an allow-list sparse checkout",
+                )
                 for pattern in must_include:
                     self.assertIn(pattern, entries)
                 pool = next(s for s in steps if str(s.get("name", "")).startswith("Pool mirror:"))

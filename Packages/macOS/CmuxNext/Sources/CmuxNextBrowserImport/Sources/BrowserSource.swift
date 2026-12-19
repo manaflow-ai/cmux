@@ -17,6 +17,22 @@ public struct BrowserSource: Sendable, Identifiable, Equatable {
         self.profiles = profiles
         self.needsFullDiskAccess = needsFullDiskAccess
     }
+
+    /// Reflect only the stores the helper can actually import. Keep any availability
+    /// already verified in the app and leave blocked sign-ins out of the plan.
+    package mutating func applySafariAccess(bookmarks: Bool, history: Bool) {
+        guard browser == .safari, bookmarks || history else { return }
+        for index in profiles.indices {
+            var availability = profiles[index].availability
+            for (kind, state) in availability where state == .needsFullDiskAccess {
+                availability[kind] = .absent
+            }
+            if bookmarks { availability[.bookmarks] = .available }
+            if history { availability[.history] = .available }
+            profiles[index].availability = availability
+        }
+        needsFullDiskAccess = false
+    }
 }
 
 /// One profile of a source browser ("Default", "Profile 1", a Firefox

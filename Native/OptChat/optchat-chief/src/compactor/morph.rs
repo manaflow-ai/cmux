@@ -21,9 +21,29 @@ use super::{AcpmuxCompactor, Family, Usage, node_label, trace_context};
 pub(super) use budget::Budgets;
 use budget::{AdmissionError, Budget};
 use provider::Provider;
+pub(crate) use provider::opencode_turn_models;
 
 pub(crate) type DirectModels =
     std::collections::BTreeMap<String, Vec<(&'static str, &'static str, &'static str)>>;
+
+const MORPH_MODELS: [(&str, &str, &str); 4] = [
+    ("morph-ultra/morph-kimik31", "Kimi K3.1", "K3.1"),
+    (
+        "morph-ultra/morph-dsv41flash",
+        "DeepSeek V4.1 Flash",
+        "Flash",
+    ),
+    (
+        "morph-ultra/morph-dsv41flash-1214",
+        "DeepSeek V4.1 Flash 1214",
+        "DS 1214",
+    ),
+    (
+        "morph-ultra/morph-dsv41flash-1017",
+        "DeepSeek V4.1 Flash 1017",
+        "DS 1017",
+    ),
+];
 
 /// Read each launcher's policy once per report. Recheck it at execution
 /// time. Neither the provider config nor its credentials enter the report.
@@ -32,29 +52,11 @@ pub(crate) fn configured_models(
     work: &std::path::Path,
     prepared: &[String],
 ) -> DirectModels {
-    let models = [
-        ("morph-ultra/morph-kimik31", "Kimi K3.1", "K3.1"),
-        (
-            "morph-ultra/morph-dsv41flash",
-            "DeepSeek V4.1 Flash",
-            "Flash",
-        ),
-        (
-            "morph-ultra/morph-dsv41flash-1214",
-            "DeepSeek V4.1 Flash 1214",
-            "DS 1214",
-        ),
-        (
-            "morph-ultra/morph-dsv41flash-1017",
-            "DeepSeek V4.1 Flash 1017",
-            "DS 1017",
-        ),
-    ];
     prepared
         .iter()
         .filter_map(|harness| {
             let dir = Provider::admitted(port, work, harness, true).ok()??;
-            let rows = models
+            let rows = MORPH_MODELS
                 .into_iter()
                 .filter(|(model, ..)| Provider::from_profile(harness, &dir, model).is_some())
                 .collect();
@@ -107,6 +109,7 @@ struct Charge {
 
 struct Stats {
     generation: u64,
+    served_model: Option<String>,
     opened: Instant,
     wait: Duration,
     prompts: u32,
@@ -202,6 +205,7 @@ impl Morph {
         };
         let wait = opened.elapsed();
         let mut charge = None;
+        let mut served_model = None;
         let mut sent = false;
         // Recheck the daemon and resolve the key and endpoint together
         // after queueing. Never keep a revoked provider alive across nodes.
@@ -223,7 +227,7 @@ impl Morph {
                 Ok(mut permit) => {
                     let body = messages(&self.model, request, followups);
                     sent = true;
-                    self.send(provider, body, &mut permit, &mut charge)
+                    self.send(provider, body, &mut permit, &mut charge, &mut served_model)
                 }
             },
         };
@@ -244,6 +248,7 @@ impl Morph {
         let mut nodes = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
         let stats = nodes.entry(request.node).or_insert(Stats {
             generation,
+            served_model: None,
             opened,
             wait: Duration::ZERO,
             prompts: 0,
@@ -252,6 +257,9 @@ impl Morph {
             error: None,
         });
         stats.wait += wait;
+        if served_model.is_some() {
+            stats.served_model = served_model;
+        }
         stats.prompts += u32::from(sent);
         stats.error = result.as_ref().err().map(|e| e.message.clone());
         // Only report a total if every attempt reported its share.
@@ -274,6 +282,7 @@ impl Morph {
         body: Value,
         permit: &mut budget::Permit<'_>,
         charge: &mut Option<Charge>,
+        served_model: &mut Option<String>,
     ) -> Result<Reply, ModelError> {
         // Neither error bodies nor transport errors (which can include
         // request URLs) belong in traces or the user's chat.
@@ -303,6 +312,7 @@ impl Morph {
         // have used the estimated tokens even if its usage never arrives.
         permit.received(None);
         let value = response_json(response.into_reader())?;
+        *served_model = super::receipt_model(value["model"].as_str());
         *charge = counts(&value["usage"]);
         permit.received(charge.as_ref().map(|c| c.total));
         reply(&value)
@@ -327,6 +337,7 @@ impl Morph {
             "harness": owner.spec.harness,
             "transport": "chat.completions",
             "model": self.model,
+            "served_model": stats.served_model,
             "ms": ms,
             "prompts": stats.prompts,
             "usage": stats.usage.as_ref().map(crate::trace::usage),
@@ -340,7 +351,7 @@ impl Morph {
         owner.say(&format!(
             "compactor {} ({}, chat completions): {ms} ms, {} prompt(s), {}",
             node_label(node),
-            self.model,
+            stats.served_model.as_deref().unwrap_or(&self.model),
             stats.prompts,
             stats.error.as_deref().unwrap_or("ok"),
         ));
