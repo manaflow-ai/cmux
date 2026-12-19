@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50538920100",
+  "recorded_at": "2026-12-19T21:10:27Z",
+  "reason": "cmux-tui 8339636e0053 changes the image's cmux-tui (pinned b4013011e3dd)",
+  "dry_run": false,
+  "cmux_tui": "8339636e005387ebebd743b5c828d02dfcb49b7a",
+  "fixes": [
+    {
+      "sha": "760c3d422c98970595d1f5e3b7161384e5388569",
+      "mergedAt": "2026-12-19T20:14:25+00:00",
+      "subject": "build(cmux-terminal-client): decouple from cmux-tui-core via cmux-terminal-host-protocol snapshot feature (#87096)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T21:10:27Z",
+    "snapshot_id": "sh-25f8eb47f6b841089d48501beb14ab6c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50538920100): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "748ba842863517b7f6054ec83211084807cda0a1",
+    "image": "cloud-native-auto-8339636e-50538920100-1",
+    "revision": "ci-50538920100-1",
+    "at": "2026-12-19T21:10:27Z"
+  },
+  "rolled_back": false
+}
