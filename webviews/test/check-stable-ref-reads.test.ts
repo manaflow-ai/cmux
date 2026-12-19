@@ -157,12 +157,48 @@ export function DepMemo({ dep }: { dep: string }) {
   return <div>{store.getText()}</div>;
 }
 `;
-    expect(hasStableBindingCandidate(parse(VIOLATION_USE_STATE), VIOLATION_USE_STATE)).toBe(true);
-    expect(hasStableBindingCandidate(parse(wrappedMemo), wrappedMemo)).toBe(true);
-    expect(hasStableBindingCandidate(parse(unusedSetter), unusedSetter)).toBe(true);
-    expect(hasStableBindingCandidate(parse(CLEAN_WITH_SETTER), CLEAN_WITH_SETTER)).toBe(false);
-    expect(hasStableBindingCandidate(parse(depMemo), depMemo)).toBe(false);
+    expect(hasStableBindingCandidate(parse(VIOLATION_USE_STATE))).toBe(true);
+    expect(hasStableBindingCandidate(parse(wrappedMemo))).toBe(true);
+    expect(hasStableBindingCandidate(parse(unusedSetter))).toBe(true);
+    expect(hasStableBindingCandidate(parse(CLEAN_WITH_SETTER))).toBe(false);
+    expect(hasStableBindingCandidate(parse(depMemo))).toBe(false);
     expect(findStableRefReads(fixtureFile("DepMemo.tsx"), depMemo)).toEqual([]);
+  });
+
+  test("catches let useState, rest-pattern setter, and unused setter shadowed in comments or sibling components", () => {
+    const underscoreBesideOther = `import { useState } from "react";
+export function UnderscoreSetter({ other_var }: { other_var: string }) {
+  const [store, _] = useState(() => ({ getText: () => other_var }));
+  return <div>{store.getText()}</div>;
+}
+`;
+    const commentMentionedSetter = `import { useState } from "react";
+export function CommentSetter() {
+  // never call setStore here
+  const [store, setStore] = useState(() => ({ getText: () => "hi" }));
+  return <div>{store.getText()}</div>;
+}
+export function OtherComponent() {
+  const [val, setStore] = useState("a");
+  return <button onClick={() => setStore("b")}>{val}</button>;
+}
+`;
+    const letState = `import { useState } from "react";
+export function LetState() {
+  let [store] = useState(() => ({ getText: () => "hi" }));
+  return <div>{store.getText()}</div>;
+}
+`;
+    const restSetter = `import { useState } from "react";
+export function RestSetter() {
+  const [store, ...rest] = useState(() => ({ getText: () => "hi" }));
+  return <div>{store.getText()}</div>;
+}
+`;
+    expect(findStableRefReads(fixtureFile("UnderscoreSetter.tsx"), underscoreBesideOther)).toHaveLength(1);
+    expect(findStableRefReads(fixtureFile("CommentSetter.tsx"), commentMentionedSetter)).toHaveLength(1);
+    expect(findStableRefReads(fixtureFile("LetState.tsx"), letState)).toHaveLength(1);
+    expect(findStableRefReads(fixtureFile("RestSetter.tsx"), restSetter)).toHaveLength(1);
   });
 
   test("resolveCompilerCheckCacheDir follows build-web-bundles precedence and empty-string opt-out", () => {

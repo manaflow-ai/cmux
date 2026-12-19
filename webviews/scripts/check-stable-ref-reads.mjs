@@ -93,22 +93,107 @@ function unwrapExpr(node) {
   return cur;
 }
 
+const FUNCTION_NODE_TYPES = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+  "ObjectMethod",
+  "ClassMethod",
+  "ClassPrivateMethod",
+]);
+const SKIP_AST_KEYS = new Set(["loc", "start", "end", "tokens", "comments", "extra"]);
+
 /**
- * Fast, sound AST pre-check before invoking `babel-plugin-react-compiler`.
- * `stableBindings()` only collects `const [v] = useState(...)` (with no setter) and
- * `const v = useMemo(..., [])` (empty dependency array). Files whose parsed AST contains neither
- * shape (conservatively allowing TypeScript wrappers and single-occurrence/unused setters in case
- * React Compiler strips them) are guaranteed to produce zero findings without running React Compiler.
- * @param {any} ast
- * @param {string} source
+ * Whether `fnNode` contains any value-position `Identifier` reference to `name` other than `declId`
+ * itself (ignoring non-computed member properties, non-computed object keys, and TS type nodes).
+ * @param {any} fnNode
+ * @param {string} name
+ * @param {any} declId
  * @returns {boolean}
  */
-export function hasStableBindingCandidate(ast, source) {
-  const stack = [ast?.program ?? ast];
+function hasIdentifierReferenceInFunction(fnNode, name, declId) {
+  /** @type {Array<{ node: any, parent: any, parentKey: string }>} */
+  const stack = [{ node: fnNode?.body ?? fnNode, parent: fnNode, parentKey: "body" }];
   while (stack.length > 0) {
-    const node = stack.pop();
+    const { node, parent, parentKey } = stack.pop();
     if (!node || typeof node !== "object") continue;
-    if (node.type === "VariableDeclaration" && node.kind === "const" && Array.isArray(node.declarations)) {
+    const type = node.type;
+    if (
+      typeof type === "string" &&
+      type.startsWith("TS") &&
+      !type.endsWith("Expression") &&
+      type !== "TSTypeAssertion"
+    ) {
+      continue;
+    }
+    if (type === "Identifier") {
+      if (node === declId || node.name !== name) continue;
+      if (
+        (parent?.type === "MemberExpression" || parent?.type === "OptionalMemberExpression") &&
+        parentKey === "property" &&
+        !parent.computed
+      ) {
+        continue;
+      }
+      if (parent?.type === "ObjectProperty" && parentKey === "key" && !parent.computed && !parent.shorthand) {
+        continue;
+      }
+      if (parent?.type === "ObjectMethod" && parentKey === "key" && !parent.computed) {
+        continue;
+      }
+      if (
+        (parent?.type === "ClassMethod" || parent?.type === "ClassProperty") &&
+        parentKey === "key" &&
+        !parent.computed
+      ) {
+        continue;
+      }
+      if (
+        parent?.type === "LabeledStatement" ||
+        parent?.type === "BreakStatement" ||
+        parent?.type === "ContinueStatement"
+      ) {
+        continue;
+      }
+      return true;
+    }
+    for (const key of Object.keys(node)) {
+      if (SKIP_AST_KEYS.has(key) || key === "typeAnnotation" || key === "returnType" || key === "typeParameters") {
+        continue;
+      }
+      const child = node[key];
+      if (!child || typeof child !== "object") continue;
+      if (Array.isArray(child)) {
+        for (let i = child.length - 1; i >= 0; i -= 1) {
+          if (child[i] && typeof child[i] === "object") stack.push({ node: child[i], parent: node, parentKey: key });
+        }
+      } else if (typeof child.type === "string") {
+        stack.push({ node: child, parent: node, parentKey: key });
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Fast, sound AST pre-check before invoking `babel-plugin-react-compiler`.
+ * `stableBindings()` collects `const [v] = useState(...)` (with no setter) and
+ * `const v = useMemo(..., [])` (empty dependency array) from the compiled AST. Because React
+ * Compiler can lower `let`/`var` bindings to `const`, unwrap TypeScript assertions, and strip
+ * unused destructured `useState` setters (including rest patterns), we match all variable kinds,
+ * unwrap TS wrappers, and verify setter references per enclosing function AST.
+ * @param {any} ast
+ * @returns {boolean}
+ */
+export function hasStableBindingCandidate(ast) {
+  const rootNode = ast?.program ?? ast;
+  /** @type {Array<{ node: any, fn: any }>} */
+  const stack = [{ node: rootNode, fn: rootNode }];
+  while (stack.length > 0) {
+    const { node, fn } = stack.pop();
+    if (!node || typeof node !== "object") continue;
+    const enclosingFn = FUNCTION_NODE_TYPES.has(node.type) ? node : fn;
+    if (node.type === "VariableDeclaration" && Array.isArray(node.declarations)) {
       for (const decl of node.declarations) {
         if (!decl || decl.type !== "VariableDeclarator") continue;
         const init = unwrapExpr(decl.init);
@@ -117,10 +202,8 @@ export function hasStableBindingCandidate(ast, source) {
         if (hook === "useState" && id?.type === "ArrayPattern") {
           const [value, setter] = id.elements;
           if (value?.type === "Identifier") {
-            if (!setter) return true;
-            if (setter.type === "Identifier" && source.indexOf(setter.name) === source.lastIndexOf(setter.name)) {
-              return true;
-            }
+            if (!setter || setter.type !== "Identifier") return true;
+            if (!hasIdentifierReferenceInFunction(enclosingFn, setter.name, setter)) return true;
           }
         } else if (hook === "useMemo" && id?.type === "Identifier") {
           const deps = unwrapExpr(init.arguments?.[1]);
@@ -129,24 +212,15 @@ export function hasStableBindingCandidate(ast, source) {
       }
     }
     for (const key of Object.keys(node)) {
-      if (
-        key === "loc" ||
-        key === "start" ||
-        key === "end" ||
-        key === "tokens" ||
-        key === "comments" ||
-        key === "extra"
-      ) {
-        continue;
-      }
+      if (SKIP_AST_KEYS.has(key)) continue;
       const child = node[key];
       if (!child || typeof child !== "object") continue;
       if (Array.isArray(child)) {
         for (let i = child.length - 1; i >= 0; i -= 1) {
-          if (child[i] && typeof child[i] === "object") stack.push(child[i]);
+          if (child[i] && typeof child[i] === "object") stack.push({ node: child[i], fn: enclosingFn });
         }
       } else if (typeof child.type === "string") {
-        stack.push(child);
+        stack.push({ node: child, fn: enclosingFn });
       }
     }
   }
@@ -224,7 +298,7 @@ export function findStableRefReads(file, source) {
     configFile: false,
     parserOpts: { plugins: ["typescript", "jsx"] },
   });
-  if (!parsed || !hasStableBindingCandidate(parsed, source)) return [];
+  if (!parsed || !hasStableBindingCandidate(parsed)) return [];
   const compiled = transformFromAstSync(parsed, source, {
     filename: file,
     babelrc: false,
