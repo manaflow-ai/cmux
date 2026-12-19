@@ -218,6 +218,62 @@ struct QuitSessionsTests {
         await BranchDaemonHarness.shutDown(next)
     }
 
+    /// The store's first frame comes only after the connect's relaunch restarted the kept tabs (a
+    /// busy main thread at launch): that relaunch fetched the connection's first tree before the
+    /// restarts, and the store's first resync must not take that older tree once it has taken the
+    /// restarts' events, or the kept tabs stay dead in the store with nothing left to resync them.
+    @Test func aStoreThatDrainsAfterTheRelaunchSeesTheKeptTabsRun() async throws {
+        let h = try await BranchDaemonHarness.start(daemonEnvironment: TerminalHosts.daemonEnvironment())
+        defer { try? FileManager.default.removeItem(at: h.root) }
+        guard h.identity.supports(DaemonCapability.endTerminalsKeepLayout.rawValue),
+              h.identity.supports(DaemonCapability.tabRestartKeptLayout.rawValue) else { return await h.stop() }
+        let hosts: Set<Int32>
+        do {
+            let (_, pane, _) = try await h.workspaceWithTerminal("kept")
+            _ = try await h.connection.split(pane, direction: .right, options: SpawnOptions(cwd: h.root.path))
+            hosts = TerminalHosts.of(daemon: h.identity.pid)
+        } catch {
+            await h.stop()
+            throw error
+        }
+        let ended = await h.connection.endSessionsAndStop(keepingLayout: true)
+        #expect(ended.keptLayout && ended.endedTerminals == 2)
+        #expect(await TerminalHosts.awaitExit(hosts).isEmpty)
+        #expect(await TerminalHosts.awaitExit([h.identity.pid]).isEmpty)
+
+        let binary = try #require(RealBinary.url)
+        let base = ProcessInfo.processInfo.environment
+        let launcher = DaemonLauncher(
+            configuration: .init(binary: binary, session: h.session, stateDirectory: h.root.appendingPathComponent("state")),
+            environment: { TerminalHosts.daemonEnvironment(base: base) })
+        _ = try await launcher.ensure()
+        let next = DaemonConnection(configuration: BranchDaemonHarness.configuration(), endpointProvider: launcher.endpointProvider)
+        _ = try await next.start()
+        let store = await DaemonStore()
+        // The store's first frame waits until the relaunch is done (the busy main thread, made certain).
+        await MainActor.run { store.eventHold = { _ in true } }
+        let storeTask = Task { await store.run(connection: next) }
+        defer { storeTask.cancel() }
+        do {
+            let relaunched = try await next.relaunchKeptTabs()
+            #expect(relaunched.relaunched == 2 && relaunched.failures.isEmpty, "\(relaunched)")
+            // One more round trip: the restarts' events, sent before its reply, are in the store's inbox.
+            let keptIDs = try await next.listWorkspaces().workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
+                .compactMap(\.tabResourceID)
+            #expect(keptIDs.count == 2)
+            await MainActor.run { store.releaseHeldEvents() }
+            try await store.waitUntil("both kept tabs run again", timeout: .seconds(20)) {
+                keptIDs.allSatisfy { id in
+                    store.tab(idOrResource: id.rawValue).map { !$0.dead && $0.terminalState == .running } ?? false
+                }
+            }
+        } catch {
+            await BranchDaemonHarness.shutDown(next)
+            throw error
+        }
+        await BranchDaemonHarness.shutDown(next)
+    }
+
     /// Types `command` into `tab`'s terminal and returns its output up to `sentinel` (bounded: 20 s).
     static func run(_ command: String, in tab: TabSnapshot, endpoint: DaemonEndpoint, generation: DaemonGeneration?,
                     until sentinel: String) async throws -> String {

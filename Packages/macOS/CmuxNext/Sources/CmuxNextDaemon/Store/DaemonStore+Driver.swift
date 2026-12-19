@@ -296,6 +296,8 @@ extension DaemonStore {
         resyncRetry?.cancel()
         resyncRetry = nil
         driver.inbox.hold()
+        // The events this store already applied: the snapshot must cover them (a prefetched tree may predate them).
+        let applied = driver.inbox.takenThrough
         // The first tree's resync: on a cold launch the first tree came ~430 ms after the connect, against ~90
         // warm (startup-matrix cut 2); this mark splits the wait before the ask from the wait for the answer.
         if !isLoaded { DaemonLaunchTimings.shared.mark("daemon.store_first_resync_start") }
@@ -303,7 +305,7 @@ extension DaemonStore {
         Task { @MainActor in
             var failed = false
             do {
-                let (tree, barrier) = try await driver.connection.snapshot()
+                let (tree, barrier) = try await driver.connection.snapshot(covering: applied)
                 await ResyncTestDelay.elapse() // DEBUG proofs only: a slow snapshot on demand
                 // The comparison with the last applied snapshot reads the whole tree: off the main
                 // thread. Main applies only what differs (or everything, when the memo cannot vouch).
