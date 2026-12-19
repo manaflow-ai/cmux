@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50474481393",
+  "recorded_at": "2026-12-19T10:18:26Z",
+  "reason": "cmux-tui 7ab7f260ac1e changes the image's cmux-tui (pinned d68cdf2c042c)",
+  "dry_run": false,
+  "cmux_tui": "7ab7f260ac1e2abc03eaae226fe31508715d5b63",
+  "fixes": [
+    {
+      "sha": "7ab7f260ac1e2abc03eaae226fe31508715d5b63",
+      "mergedAt": "2026-12-19T01:58:15-08:00",
+      "subject": "feat(onboarding): customize cmux and preview the workspace (#86882)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T10:18:26Z",
+    "snapshot_id": "sh-251e88c74a9a4a2baee63ded5933ba51",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50474481393): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7cdabb4df70e4df6b930efdd28c8ca4c9a0d533f",
+    "image": "cloud-native-auto-7ab7f260-50474481393-1",
+    "revision": "ci-50474481393-1",
+    "at": "2026-12-19T10:18:26Z"
+  },
+  "rolled_back": false
+}
