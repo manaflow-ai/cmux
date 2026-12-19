@@ -492,6 +492,15 @@ class Fallback(unittest.TestCase):
         self.assertEqual(self.plan(event, files, this_event, since=10_000.0), [])
         self.assertEqual(self.plan(event, files, this_event[1:], since=10_000.0), ["ci.yml"])
 
+    def test_overlay_runs_exactly_when_its_only_consumer_runs(self):
+        jobs = load(Path(docs.FALLBACK).name)["jobs"]
+        self.assertEqual(jobs["ci-infra-overlay"]["if"], docs.gate_condition())
+        self.assertEqual(jobs["ci-infra-overlay"]["if"], jobs["gate"]["if"])
+        consumers = [name for name, job in jobs.items()
+                     if "ci-infra-overlay" in __import__("json").dumps(job.get("needs", []))]
+        self.assertEqual(consumers, ["gate"])
+
+
     def test_every_filtered_workflow_is_callable_and_called(self):
         fallback = load(Path(docs.FALLBACK).name)
         jobs = fallback["jobs"]
