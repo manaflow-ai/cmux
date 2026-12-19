@@ -258,7 +258,7 @@ fn a_new_simulator_pane_shows_a_simulator_no_tab_shows() {
     let first = ask(json!({"op": "pane_device", "devices": devices, "shown": []}));
     assert_eq!(first["device"]["name"], "iPhone 18 Pro", "no tab yet: the ready simulator");
     let shown = first["device"]["id"].clone();
-    let second = ask(json!({"op": "pane_device", "devices": devices, "shown": [shown.clone()]}));
+    let second = ask(json!({"op": "pane_device", "devices": devices, "shown": [shown]}));
     assert_ne!(second["device"]["id"], shown, "a second pane shows another simulator");
     assert!(second["device"]["id"].as_str().unwrap().starts_with("sim:"));
     let all: Vec<Value> =
