@@ -345,7 +345,7 @@ cmux-vault-egress.workspace = true
 cmux-egress.workspace = true
 # The hub carrier (feature `hub-carrier`).
 cmux-remote = { workspace = true, optional = true }
-cmux-remote-protocol = { workspace = true, optional = true }
+cmux-remote-protocol = { path = "../cmux-remote-protocol", default-features = false, optional = true }
 async-trait = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 # The hub carrier's iroh path (`hub_carrier_iroh.rs`), on where `irohDirect` or `directPort` is set.
