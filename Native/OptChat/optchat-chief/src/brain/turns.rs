@@ -521,6 +521,7 @@ impl Brain {
             self.set_typing(true);
         }
         self.phase = Phase::Running;
+        self.reconnected_during_turn = false;
         self.stop_wanted = false;
         self.length_refused = false;
         self.length_refused_send = None;
@@ -2013,6 +2014,9 @@ impl Brain {
         self.state.turn = None;
         self.stop_wanted = false;
         self.save_with(extra);
+        if owner_stopped && self.agents_up && self.state.orphans.iter().any(|o| o.owner_stopped) {
+            self.adopt_orphans(false);
+        }
         self.flush_outbox();
         self.schedule_reply_checks(if said_no_reply {
             super::reply_ledger::WHY_NO_REPLY
@@ -2326,9 +2330,9 @@ impl Brain {
                 }
             }
         }
-        if cut == Cut::Link {
-            // The link thread sends the turn's Lost before its Down: no
-            // turn starts until the next daemon is up.
+        if cut == Cut::Link && !self.reconnected_during_turn {
+            // Lost can come before Down. A replacement link that already
+            // sent Up while the worker finished must stay usable.
             self.agents_up = false;
         }
         // The resume runs before any newer message, as after a restart.
@@ -2359,6 +2363,9 @@ impl Brain {
         self.interrupt.set_gate(false);
         self.stop_wanted = false;
         self.save_with(extra);
+        if cut == Cut::Link && self.agents_up {
+            self.adopt_orphans(false);
+        }
         self.schedule_reply_checks(&format!(
             "the turn was cut ({})",
             optchat_core::cut_at_bytes(&error, 120)

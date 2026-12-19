@@ -72,6 +72,57 @@ fn failures(h: &Harness) -> Vec<String> {
 }
 
 #[test]
+fn a_reconnect_before_the_worker_finishes_still_honors_stop() {
+    reconnect_before_worker_end(true);
+}
+
+#[test]
+fn a_reconnect_before_the_worker_finishes_does_not_wait_for_another_up() {
+    reconnect_before_worker_end(false);
+}
+
+fn reconnect_before_worker_end(stop: bool) {
+    let mut h = Harness::new(cut_first_script());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "check a long task");
+    h.step_to_prompts(1);
+    let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+    h.agents.inner.lock().unwrap().lose = true;
+    h.agents.hold(false);
+    h.agents.release();
+    let ended = loop {
+        match h.rx.recv_timeout(WAIT).unwrap() {
+            input @ Input::TurnEnded { .. } => break input,
+            input => h.brain.step(input),
+        }
+    };
+    if stop {
+        let (reply, answer) = std::sync::mpsc::channel();
+        h.brain.step(Input::Stop { reply });
+        assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    }
+    h.brain.step(Input::from(AgentEvent::Down));
+    {
+        let mut agent = h.agents.inner.lock().unwrap();
+        agent.lose = false;
+        agent.session_status.insert(
+            session.clone(),
+            if stop { "running" } else { "idle" }.into(),
+        );
+    }
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    assert!(h.brain.state().orphans.is_empty());
+    h.brain.step(ended);
+    drain(&mut h, Duration::from_millis(250));
+    let inner = h.agents.inner.lock().unwrap();
+    assert!(inner.ended.contains(&session), "lost session was stranded");
+    assert!(h.brain.state().orphans.is_empty());
+    assert_eq!(inner.prompts.len(), if stop { 1 } else { 2 });
+    assert!(failures(&h).is_empty());
+}
+
+#[test]
 fn a_turn_cut_by_a_lost_acpmux_connection_resumes_when_acpmux_is_back() {
     let mut h = Harness::new(cut_first_script());
     h.agents.hold(true);

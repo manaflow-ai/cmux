@@ -28,6 +28,9 @@ impl Brain {
     pub(super) fn on_agents(&mut self, event: AgentEvent) {
         match event {
             AgentEvent::Up(sessions) => {
+                if self.phase == super::Phase::Running {
+                    self.reconnected_during_turn = true;
+                }
                 self.agents_up = true;
                 self.reap_closed_compactor_sessions(&sessions);
                 self.reap_idle_turn_sessions(&sessions);

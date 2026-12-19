@@ -232,10 +232,25 @@ impl Brain {
         else {
             return;
         };
+        let refused = result.as_ref().is_err_and(|e| !uncertain(e)) && has_person(&sent.items);
+        if refused && let Some(turn) = self.state.turn.as_mut().filter(|t| t.key == sent.key) {
+            // The original is behind the read cursor. A proven refusal
+            // must remain replayable if the host stops before other
+            // receipts arrive.
+            let rejected = human_messages(&sent.items);
+            turn.pending_steer.retain(|entry| !rejected.contains(entry));
+        }
         sent.receipt = Some(result);
         // Hold out-of-order callbacks behind earlier writes. A refused
         // batch returns ahead of later input, including another refusal.
         if self.steering.iter().any(|s| s.receipt.is_none()) {
+            if refused {
+                self.save();
+                // Do not cancel a final receipt timer if the worker ended.
+                if self.deferred_turn_end.is_none() {
+                    self.interrupt_for_person("steer refused");
+                }
+            }
             return;
         }
         let mut requeued = 0;
@@ -287,21 +302,21 @@ impl Brain {
                 .first()
                 .and_then(|item| item.conversation.clone())
                 .or_else(|| self.state.conversation.clone());
-            self.log_items(&steer.items, |_, _| {});
-            self.set_cursor(self.state.logged_seq);
-            self.reply_not_needed(&ids);
-            if !ids.is_empty()
-                && let Some(conversation) = conversation
-            {
-                let note = super::answer_entry(
-                    conversation,
-                    &format!("unconfirmed-{}-{id}", steer.key),
-                    UNCERTAIN,
-                    ids,
-                    Vec::new(),
-                );
-                self.state.outbox.push(note);
-                self.save();
+            let committed = self.log_items(&steer.items, |next, _| {
+                next.awaiting.retain(|a| !ids.contains(&a.id));
+                next.carry_answers.retain(|id| !ids.contains(id));
+                if let Some(conversation) = conversation.filter(|_| !ids.is_empty()) {
+                    next.outbox.push(super::answer_entry(
+                        conversation,
+                        &format!("unconfirmed-{}-{id}", steer.key),
+                        UNCERTAIN,
+                        ids,
+                        Vec::new(),
+                    ));
+                }
+            });
+            if committed.is_some() {
+                self.set_cursor(self.state.logged_seq);
                 self.flush_outbox();
             }
             return;

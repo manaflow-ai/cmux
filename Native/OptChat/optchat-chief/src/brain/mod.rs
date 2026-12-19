@@ -949,6 +949,8 @@ pub struct Brain {
     queue: VecDeque<Queued>,
     phase: Phase,
     agents_up: bool,
+    /// The new link can be ready before the old worker reports its cut.
+    reconnected_during_turn: bool,
     sessions: HashMap<String, SessionSummary>,
     /// Turn sessions left by a host that stopped mid-turn before it knew
     /// their id, removed by name once acpmux is up.
@@ -1363,6 +1365,7 @@ impl Brain {
             queue: VecDeque::new(),
             phase: Phase::Idle,
             agents_up: false,
+            reconnected_during_turn: false,
             sessions: HashMap::new(),
             stale_sessions,
             outbox_timer: None,

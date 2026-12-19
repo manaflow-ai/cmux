@@ -990,6 +990,43 @@ fn restart_preserves_unconfirmed_delivery_without_answering_later_messages() {
 }
 
 #[test]
+fn restart_during_a_receipt_gap_replays_only_the_proven_refusal() {
+    use optchat_chief::{
+        brain::{Brain, Input},
+        state::StateFile,
+    };
+    for id in [1, 2] {
+        let (mut h, first) = pending_receipt("opencode", "opencode", false);
+        let second = h.say("user_local", "later correction");
+        let (refused, unknown) = if id == 1 {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        h.brain.step(Input::Steered {
+            id,
+            result: Err("steer refused".into()),
+        });
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let restored = Brain::new(
+            h.chat.clone(),
+            h.agents.clone(),
+            settings(h.dir.path()),
+            StateFile::new(&h.dir.path().join("host.json")),
+            tx,
+            std::sync::Arc::new(|_| {}),
+        );
+        h.agents.hold(false);
+        let state = restored.state();
+        assert!(state.logged_seq < refused.seq);
+        assert!(state.awaiting.iter().any(|m| m.id == refused.id));
+        assert!(!state.awaiting.iter().any(|m| m.id == unknown.id));
+        assert!(state.outbox.iter().any(|entry| matches!(&entry.op,
+            cmux_conversation::Op::MessageSend { answers, .. } if answers == std::slice::from_ref(&unknown.id))));
+    }
+}
+
+#[test]
 fn a_later_receipt_does_not_skip_a_refusal_or_credit_a_lost_delivery() {
     use optchat_chief::brain::Input;
     for reason in ["steer refused", "steer.receipt_unknown"] {

@@ -812,7 +812,7 @@ pub struct PendingTurn {
     /// Committed before acknowledging Stop, even if the worker is still cancelling.
     #[serde(default)]
     pub owner_stopped: bool,
-    /// One unacknowledged steer. The source stays in the conversation.
+    /// Unacknowledged steer messages. The source stays in the conversation.
     /// A process restart cannot safely assume a missing receipt means refusal.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_steer: Vec<(u64, String)>,
