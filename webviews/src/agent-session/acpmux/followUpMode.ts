@@ -3,9 +3,14 @@
 // into the running turn and ⌘Return queues it for after the turn; "queue" holds it until the turn
 // ends and ⌘Return steers it in, so the other key always does the other thing.
 //
+// When the person already has an unpaused follow-up queued behind the running turn (`queuedAhead`),
+// plain Return and Send queue FIFO behind it so the new prompt never shoots above the existing
+// queued one; clicking Steer on the row or pressing ⌘Return in "queue" mode still steers explicitly.
+//
 // An agent that cannot steer queues on every key either way, and queueing off (queueing.ts) steers
 // on every key either way. The composer only picks the steer flag of the send; acpmux then steers a
 // prompt marked steer into the running turn and queues any other behind it.
+import { commandWaitsForTurn } from "./cliOnlyCommands";
 export type FollowUpMode = "steer" | "queue";
 
 /// The host's value; anything else is the default, "steer".
@@ -20,11 +25,19 @@ export type FollowUpFacts = {
   steersAlways: boolean;
   /// No turn shows yet, but the agent steers: a steer starts a turn when none runs.
   steersUnseen: boolean;
+  /// The person already has an unpaused follow-up queued behind the running turn (`ownQueue`),
+  /// so plain Return/Send queues FIFO behind it instead of steering ahead of it.
+  queuedAhead?: boolean;
 };
 
 /// Whether Return (and Send, which does what Return does) holds the message for after the turn.
 export function returnQueues(mode: FollowUpMode, facts: FollowUpFacts): boolean {
-  return mode === "queue" && facts.returnSteers && !facts.steersAlways;
+  return (mode === "queue" || facts.queuedAhead === true) && facts.returnSteers && !facts.steersAlways;
+}
+
+/// Whether ⌘Return steers the message into the running turn.
+export function commandReturnSteers(mode: FollowUpMode, facts: FollowUpFacts): boolean {
+  return facts.steersAlways || (mode === "queue" && facts.returnSteers);
 }
 
 /// Whether a Return sent before the chat's summary has arrived (e.g. a rapid follow-up while a new
@@ -32,6 +45,24 @@ export function returnQueues(mode: FollowUpMode, facts: FollowUpFacts): boolean 
 /// false when Follow-Up Messages is explicitly set to Queue with queueing on.
 export function steersBeforeSummary(mode: FollowUpMode, queueing: boolean): boolean {
   return mode !== "queue" || !queueing;
+}
+
+export type DeferredSteerTarget = {
+  steering?: boolean;
+  harness?: string;
+  commands?: readonly { name: string; source?: string; action?: string }[];
+};
+
+/// Resolves a saved steer intent once a starting or deferred send is ready to go to acpmux: drops
+/// steering when the started session cannot steer (`steering === false`) or when the prompt turns
+/// out to be one of the started agent's own slash commands (e.g. Claude's `/compact` or `/loop`,
+/// which must queue for its own turn instead of becoming an unread steer).
+export function resolveDeferredSteer(
+  steerIntent: boolean,
+  prompt: string,
+  target: DeferredSteerTarget | undefined,
+): boolean {
+  return steerIntent && target?.steering !== false && !commandWaitsForTurn(prompt, target?.harness, target?.commands);
 }
 
 /// Every way the composer sends a draft. Each one's steer flag is decided here, and only here:
@@ -46,11 +77,11 @@ export type SendKey = "return" | "commandReturn" | "menuQueue" | "quickOpen";
 export function followUpSteers(key: SendKey, mode: FollowUpMode, facts: FollowUpFacts): boolean {
   switch (key) {
     case "return": {
-      const queues = returnQueues(mode, facts);
+      const queues = returnQueues(mode, facts) || (facts.queuedAhead === true && !facts.steersAlways);
       return !queues && (facts.steersAlways || facts.returnSteers || facts.steersUnseen);
     }
     case "commandReturn":
-      return facts.steersAlways || returnQueues(mode, facts);
+      return commandReturnSteers(mode, facts);
     case "menuQueue":
       // Queue for later queues, unless queueing is off: then nothing new waits.
       return facts.steersAlways;

@@ -59,7 +59,7 @@ struct IntroStep: View {
             // up and grew (Aziz 2026-12-02: "preserve the top inset"). `.toolbarVisibility(.visible)`
             // kept the empty bar's height on iPhone, but not on iPhone Duo's inner display, a
             // regular width, where the empty bar took none.
-            ToolbarItem(placement: .topBarTrailing) {
+            cmuxMobileToolbarItem(placement: .topBarTrailing, hidden: pageAfter == nil) {
                 let last = pageAfter == nil
                 if CmuxMobileDevice.isPad && last {
                     // An invisible toolbar button can still appear in the iPad
@@ -75,7 +75,6 @@ struct IntroStep: View {
                         .accessibilityHidden(last)
                 }
             }
-            .sharedBackgroundVisibility(pageAfter == nil ? .hidden : .automatic)
         }
         .toolbarVisibility(.visible, for: .navigationBar)
         // Inline: the page has no title, and the bar's empty large-title band (52 pt) put the
