@@ -8,7 +8,8 @@ public nonisolated enum RemoteLayerHelperAllowedSources: String, Sendable, Hasha
 
 /// Resolve the choice in the Mac host as well as the daemon. The linked settings library's
 /// embedded catalog can predate this row.
-public nonisolated enum HelpersAllowedSourcesSetting {
+public nonisolated struct HelpersAllowedSourcesSetting {
+    public nonisolated init() {}
     public static func read(_ root: JSONValue) -> RemoteLayerHelperAllowedSources {
         choice(root.value(at: allowedSourcesPath)) ?? allowedSourcesDefault
     }
