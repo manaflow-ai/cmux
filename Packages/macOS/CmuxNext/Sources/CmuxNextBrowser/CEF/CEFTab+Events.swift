@@ -145,7 +145,7 @@ extension CEFTab {
         case .progress(_, let value):
             machine.apply(.progress(value))
         case .fullscreen(_, let entering):
-            machine.apply(.contentFullscreenChanged(entering))
+            machine.apply(.contentFullscreenChanged(entering)); if !entering { reassertSeeThrough(.fullscreenExit) }
         case .findResult(_, let count, let active, let isFinal):
             findRequests.result(count: count, active: active, isFinal: isFinal)
         case .closeRequested:
