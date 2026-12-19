@@ -1480,9 +1480,13 @@ fn start_and_bind(
     let family = if owner_cloud {
         // The standard level's table names the session's family too: no second read for it.
         let standard = (picked.is_none()
-            && uses_standard_mode_settlement(owner_cloud, params.require_person_key, permission_mode))
-            .then(|| settle_standard_mode(link, &session))
-            .flatten();
+            && uses_standard_mode_settlement(
+                owner_cloud,
+                params.require_person_key,
+                permission_mode,
+            ))
+        .then(|| settle_standard_mode(link, &session))
+        .flatten();
         // The Auto move goes out with the family read, on the family the catalog resolved before
         // the start (`start_family`), so the two round trips overlap; it is still answered before
         // the bind, so the chat's first prompt runs in Auto. A session whose own family differs
@@ -1584,7 +1588,11 @@ fn keeps_start_mode(owner_cloud: bool, phone: bool, keyed_ssh: bool) -> bool {
 
 /// `standard` asks the selected machine to settle away from its default mode for owner Cloud and
 /// verified keyed SSH starts. Unkeyed starts never receive the permission mode field.
-fn uses_standard_mode_settlement(owner_cloud: bool, keyed_ssh: bool, permission_mode: Option<&str>) -> bool {
+fn uses_standard_mode_settlement(
+    owner_cloud: bool,
+    keyed_ssh: bool,
+    permission_mode: Option<&str>,
+) -> bool {
     permission_mode == Some("standard") && (owner_cloud || keyed_ssh)
 }
 
