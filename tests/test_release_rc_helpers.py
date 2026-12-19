@@ -159,7 +159,7 @@ esac
         self.assertLess(names.index("Select Xcode"), names.index("Set up Node"))
         self.assertLess(names.index("Set up Node"), names.index(step["name"]))
         self.assertLess(names.index(step["name"]), names.index("Install build deps"))
-        self.assertEqual(step["if"], "steps.checkpoint.outputs.restored != 'true' && "
+        self.assertEqual(step["if"], "(steps.checkpoint.outputs.restored != 'true' || steps.checkpoint.outputs.pending == 'app') && "
                                      "(steps.guard_release_assets.outputs.skip_all != 'true')")
         self.assertLessEqual(step["timeout-minutes"], 6)
         version = workflow["env"]["CREATE_DMG_VERSION"]
@@ -259,16 +259,30 @@ set -eu
 case "${0##*/}:$1" in
   xcrun:--find) [ "$2" != "$FAULT" ] ;;
   xcrun:notarytool)
-    [ "$2" = submit ] || exit 0
-    echo "submitted $3" >> submissions
-    case "$FAULT:$3" in
-      transport:*.zip) echo 'NSURLErrorDomain Code=-1005' >&2; exit 1 ;;
-      timeout:*.dmg) echo 'Error: timed out' >&2; exit 1 ;;
-      pending:*.zip) echo '{"id":"fixture","status":"In Progress"}' ;;
-      malformed:*.zip) echo 'not JSON' ;;
-      rejected:*.dmg) echo '{"id":"fixture","status":"Invalid"}' ;;
-      *) echo '{"id":"fixture","status":"Accepted"}' ;;
-    esac ;;
+    app_id=11111111-1111-1111-1111-111111111111
+    dmg_id=22222222-2222-2222-2222-222222222222
+    if [ "$2" = submit ]; then
+      echo "submitted $3" >> submissions
+      case "$3" in *.zip) id=$app_id ;; *) id=$dmg_id ;; esac
+      if [ "$FAULT:$id" = "transport:$app_id" ]; then echo 'NSURLErrorDomain Code=-1005 fixture-secret' >&2; exit 1; fi
+      echo "{\"id\":\"$id\"}"
+      exit 0
+    fi
+    echo "$2 $3" >> polls
+    id=$3
+    status=Accepted
+    case "$FAULT:$2:$id" in
+      lost:wait:*|timeout:wait:$dmg_id) echo 'Error: timed out fixture-secret' >&2; exit 1 ;;
+      timeout:info:$dmg_id|pending:*:$app_id) status="In Progress" ;;
+      malformed:*:$app_id) echo 'not JSON'; exit 0 ;;
+      wrong:*:$app_id) id=$dmg_id ;;
+      conflict:*:$app_id) echo '{"id":"11111111-1111-1111-1111-111111111111","status":"Rejected","status":"Accepted"}'; exit 0 ;;
+      nonzero:wait:$app_id) echo "{\"id\":\"$id\",\"status\":\"Accepted\"}"; exit 1 ;;
+      rejected:*:$dmg_id) status=Invalid ;;
+    esac
+    echo "{\"id\":\"$id\",\"status\":\"$status\"}" ;;
+  ditto:*) touch "${@: -1}" ;;
+  codesign-retry.sh:*) echo signed >> signatures ;;
   xcrun:stapler)
     echo "$2 $3"
     case "$FAULT:$2:$3" in ticket:validate:*.app|dmg-ticket:validate:*.dmg) exit 65 ;; esac ;;
@@ -281,6 +295,7 @@ esac
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "scripts/ci/lib").mkdir(parents=True)
+            (root / "scripts/ci/timeout.sh").symlink_to(ROOT / "scripts/ci/timeout.sh")
             (root / "scripts/ci/lib/notary-auth.sh").write_text(
                 'notary_auth_init() { NOTARY_AUTH_ARGS=(--key fixture); }\nnotary_auth_forget() { :; }\n')
             app = root / "build-universal/Build/Products/Release/cmux.app"
@@ -302,15 +317,20 @@ esac
                 ("empty", "create DMG", 1), ("ticket", "validate app ticket", 1), ("timeout", "DMG submission or wait (timeout)", 2),
                 ("pending", "app verdict (In Progress)", 1), ("malformed", "parse app verdict", 1),
                 ("rejected", "DMG verdict (Invalid)", 2), ("dmg-ticket", "validate DMG ticket", 2),
+                ("conflict", "parse app verdict", 1), ("nonzero", "app submission or wait", 1),
+                ("wrong", "parse app verdict", 1), ("lost", "", 2),
                 ("verify", "verify final DMG", 2), ("", "", 2),
             ):
                 with self.subTest(fault=fault):
+                    (root / "outputs").write_text("")
+                    (root / "signatures").write_text("")
+                    (root / "polls").write_text("")
                     (root / "submissions").write_text("")
                     owner_only.chmod(0o600 if fault == "unreadable" else 0o644)
                     variant = "universal" if fault in {"timeout", "verify", "pending"} else "arm64"
                     result = subprocess.run(
                         ["bash", "-e", "-c", script], cwd=root, capture_output=True, text=True, timeout=10,
-                        env=dict(PATH=f"{tmp}:/usr/bin:/bin", RUNNER_TEMP=tmp, FAULT=fault,
+                        env=dict(PATH=f"{tmp}:/usr/bin:/bin", RUNNER_TEMP=tmp, FAULT=fault, GITHUB_OUTPUT=f"{tmp}/outputs",
                                  APPLE_SIGNING_IDENTITY="fixture",
                                  CMUX_RELEASE_DMG_BIN="elsewhere" if fault == "shadow" else f"{tmp}/create-dmg",
                                  RELEASE_VARIANT=variant),
@@ -320,9 +340,28 @@ esac
                         self.assertIn("Contents/embedded.provisionprofile", result.stderr)
                         self.assertEqual(owner_only.stat().st_mode & 0o777, 0o600)
                     self.assertEqual(len((root / "submissions").read_text().splitlines()), submissions, result.stderr)
-                    self.assertFalse(list(root.glob("cmux-notary.*")))
+                    self.assertFalse([d for d in root.glob("cmux-notary.*") if d.is_dir()])
                     self.assertEqual(stale.read_text(), "unrelated")
-                    if fault:
+                    self.assertNotIn("fixture-secret", result.stderr + result.stdout)
+                    outputs = dict(line.split("=", 1) for line in (root / "outputs").read_text().splitlines())
+                    if fault in {"timeout", "pending"}:
+                        kind = "DMG" if fault == "timeout" else "app"
+                        self.assertEqual(outputs["pending"], kind)
+                        env = dict(PATH=f"{tmp}:/usr/bin:/bin", RUNNER_TEMP=tmp, FAULT="",
+                                   APPLE_SIGNING_IDENTITY="fixture", CMUX_RELEASE_DMG_BIN=f"{tmp}/create-dmg",
+                                   RELEASE_VARIANT=variant, PENDING_KIND=kind, PENDING_ID=outputs["submission"],
+                                   PENDING_DIGEST=outputs["digest"])
+                        retry = subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env,
+                                               capture_output=True, text=True, timeout=10)
+                        self.assertEqual(retry.returncode, 0, retry.stderr)
+                        self.assertEqual((root / "signatures").read_text(), "signed\n")
+                        self.assertEqual(len((root / "submissions").read_text().splitlines()), 2)
+                        self.assertIn("verified cmux-macos.dmg", retry.stdout)
+                    else:
+                        self.assertEqual(outputs, {})
+                    if fault == "lost":
+                        self.assertEqual((root / "polls").read_text().count("info "), 2)
+                    if phase:
                         self.assertNotEqual(result.returncode, 0)
                         if fault in {"ticket", "dmg-ticket"}:
                             self.assertEqual(result.returncode, 65)
