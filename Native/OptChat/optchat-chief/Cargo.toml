@@ -68,9 +68,10 @@ cmux-server-core = { path = "../../../cmux-tui/crates/cmux-server-core" }
 cmux-build-space = { path = "../../../cmux-tui/crates/cmux-build-space" }
 # The longest socket path every host binds (src/acpmux_daemon.rs).
 cmux-unix-socket = { path = "../../../cmux-tui/crates/cmux-unix-socket" }
-# The settings file's path and JSONC dialect (src/agent_memory/settings.rs),
-# the daemon's own reader.
-cmux-config = { path = "../../../cmux-tui/crates/cmux-config" }
+# The settings file's path, JSONC dialect, and targeted managed-preference
+# reads (`managed-read` skips the embedded schema/`zstd-sys`, `chrono-tz`,
+# `notify`, and GUI/theme crates).
+cmux-config = { path = "../../../cmux-tui/crates/cmux-config", default-features = false, features = ["managed-read"] }
 # The machine's cores and load for the helper limit (src/machine_limits.rs); no tokio.
 cmux-host-budget = { path = "../../../cmux-tui/crates/cmux-host-budget", default-features = false }
 # The panic log the cmux-next app sends to Sentry under the telemetry choice
