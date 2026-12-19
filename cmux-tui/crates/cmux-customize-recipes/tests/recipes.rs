@@ -394,3 +394,15 @@ fn every_recipe_and_theme_it_carries_says_it_in_a_few_plain_words() {
     assert!(long.is_empty(), "not one short plain phrase:\n{}", long.join("\n"));
     assert!(checked >= 70, "checked only {checked} phrases");
 }
+
+/// CMUX-642, Leo: "make customization for codex, t3code, claude code app (everything)". Claude
+/// Code's model menu is a short list with number keys and an Effort submenu: no search field until
+/// you type and no account row, the same short menu the codex-app profile opens (cmux#64411).
+#[test]
+fn the_claude_code_look_opens_a_short_model_menu() {
+    let profile = find("claude-code-app").expect("no claude-code-app recipe").profile().unwrap();
+    let get = |key: &str| profile.settings.get(key).cloned();
+    assert_eq!(get("agentPane.display.modelPickerStyle"), Some(serde_json::json!("menu")));
+    assert_eq!(get("agentPane.display.modelMenu.searchField"), Some(serde_json::json!("typed")));
+    assert_eq!(get("agentPane.display.modelMenu.accountRow"), Some(serde_json::json!(false)));
+}
