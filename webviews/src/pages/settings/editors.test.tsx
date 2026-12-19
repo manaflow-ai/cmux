@@ -224,6 +224,8 @@ describe("editors", () => {
     const menu = row.querySelector("select")!;
     expect(menu.value).toBe("automatic");
     expect([...menu.options].map((option) => option.value)).toEqual(["automatic", "light", "dark", "stable", "debug", "nightly", "rc"]);
+    expect(row.querySelector("[data-app-icon-select] .app-icon-opt-pair")).not.toBeNull();
+    expect(row.querySelectorAll("[data-app-icon-select] .app-icon-opt-image").length).toBe(6);
 
     await changeValue(menu, "dark");
     expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key: "app.appIcon", value: "dark" }]);

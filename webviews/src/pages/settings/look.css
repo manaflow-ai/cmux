@@ -1594,6 +1594,38 @@
   color: var(--look-ink-12);
 }
 
+/* App icon picker artwork inside the trigger and its popup options. */
+:root[data-settings-look="refined"] .app-icon-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--look-px-7);
+}
+
+:root[data-settings-look="refined"] .app-icon-opt-image,
+:root[data-settings-look="refined"] .app-icon-opt-pair {
+  width: var(--look-px-20);
+  height: var(--look-px-20);
+  flex: none;
+  border-radius: 5px;
+  overflow: hidden;
+  box-shadow: var(--look-shadow-10);
+}
+
+:root[data-settings-look="refined"] .app-icon-opt-image {
+  display: block;
+}
+
+:root[data-settings-look="refined"] .app-icon-opt-pair {
+  display: inline-flex;
+}
+
+:root[data-settings-look="refined"] .app-icon-opt-pair img {
+  display: block;
+  width: 50%;
+  height: 100%;
+  object-fit: cover;
+}
+
 /* Inline Accent Color Swatches (Lab parity) — scoped to .swatches so ColorEditor's <input type="color" class="swatch"> keeps its square well. */
 :root[data-settings-look="refined"] .settings .swatches {
   display: inline-flex;
