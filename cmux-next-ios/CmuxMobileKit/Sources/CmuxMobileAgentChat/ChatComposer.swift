@@ -490,24 +490,19 @@ struct ChatComposer: View {
         if !store.newChatPickerLoading, let effort = store.effortOption, !effort.options.isEmpty { effortMenu(effort) }
     }
 
-    /// The model picker: the harness's models ("Claude > Opus 5.5", as the Mac's model menu nests
-    /// them), Mode, Fork Conversation and the Mac's other agents. The chip names the model.
+    /// The model picker: the chat's models in one list; in a chat that has not started, the Mac's
+    /// other agents below them. The chip names the model.
     private var pickerMenu: some View {
         Menu {
-            // The model row is there whenever the agent offers models, even when the current one
-            // is not among them (a default the account lacks, D4).
-            if store.currentModelID != nil || !store.models.isEmpty { modelSubmenu }
-            if !store.modes.isEmpty { modeSubmenu }
-            // Above the other agents: with the keyboard up the menu is short, and below a list of
-            // three agents Fork Conversation… sat under the fold on an iPhone 16e (2026-12-05).
-            // The agent list scrolls; the action a person reaches for does not.
-            if let fork {
-                Section {
-                    Button("Fork Conversation…", systemImage: "arrow.triangle.branch") { fork() }
-                        .accessibilityIdentifier("agentChat.composer.fork")
-                }
-            }
-            otherAgentsSection
+            // A plain list of the chat's models, checked in place: a pick changes the model of this
+            // chat (Aziz, 2026-12-18: "this should just be a simple list of all models"). Mode is in
+            // the chat's menu, Fork Conversation… too; another agent's models can't run in this
+            // chat, so a started chat lists none (a new chat opens from +, beside the tabs).
+            modelList
+            // An agent with modes and no models: its modes are what the chip picks.
+            if store.models.isEmpty, store.currentModelID == nil, !store.modes.isEmpty { modeList }
+            // A chat that has not started yet: another agent becomes this chat's agent.
+            if agentSwitch?.opensNewChat == false { otherAgentsSection }
         } label: {
             modelLabel
                 // Loading: the chip's own shape, its words a placeholder bar until the Mac answers.
@@ -515,7 +510,7 @@ struct ChatComposer: View {
                 .modifier(ComposerChip(lineLimit: pillOwnRow ? 2 : 1))
         }
         .padding(.vertical, -5)
-        // Source order (model, Mode, agents), not the reversed order of a menu opened near the
+        // Source order (models, then agents), not the reversed order of a menu opened near the
         // bottom of the screen.
         .menuOrder(.fixed)
         // Nothing to open until the Mac answered.
@@ -585,32 +580,23 @@ struct ChatComposer: View {
         store.newChatHarness.map { AgentSessionSummary.displayName(harness: $0) } ?? store.summary.harnessDisplayName
     }
 
-    /// The harness as a submenu of its models, with the current model as the row's subtitle.
-    /// With no list (only a current model reported) the submenu would be empty, so the row
-    /// names the model alone.
-    @ViewBuilder private var modelSubmenu: some View {
+    /// The chat's models, the one in force checked. With no list (only a current model reported),
+    /// that model alone, as a row that does nothing.
+    @ViewBuilder private var modelList: some View {
         if store.models.isEmpty {
-            Button {} label: {
-                Text(harnessName)
-                if let name = store.currentModelName ?? store.currentModelID { Text(name) }
+            if let name = store.currentModelName ?? store.currentModelID {
+                Button {} label: { Text(name) }
+                    .disabled(true)
             }
-            .disabled(true)
         } else {
-            Menu {
+            Section(harnessName) {
                 // Checkable toggles (`checkButton`) rather than an inline picker: an inline picker
                 // inside a menu section drops the section's header.
                 ForEach(store.models) { model in
                     checkButton(model.name, checked: model.id == store.currentModelID) { store.setModel(model.id) }
+                        .accessibilityIdentifier("agentChat.composer.model.\(model.id)")
                 }
-            } label: {
-                // Two texts, no icon: iOS draws the second as the row's subtitle (a Label with
-                // an icon drops it).
-                Text(harnessName)
-                // The model in force, named as the button names it (its id when the list lacks it).
-                if let name = store.currentModelName ?? store.currentModelID { Text(name) }
             }
-            .menuOrder(.fixed)
-            .accessibilityIdentifier("agentChat.composer.model.harness")
         }
     }
 
@@ -679,20 +665,13 @@ struct ChatComposer: View {
         }
     }
 
-    /// ACP `session/set_mode` over the link: every mode the agent offers, as the Mac's menu lists
-    /// them. The Mac decides the switch; a refusal it sends comes back as the chat's error line.
-    private var modeSubmenu: some View {
-        Menu {
+    /// ACP `session/set_mode` over the link, for an agent whose only setting is its mode.
+    private var modeList: some View {
+        Section("Mode") {
             ForEach(store.modes) { mode in
                 checkButton(mode.name, checked: mode.id == store.currentModeID) { store.setMode(mode.id) }
             }
-        } label: {
-            Text("Mode")
-            if let name = currentModeName { Text(name) }
         }
-        // The agent's order.
-        .menuOrder(.fixed)
-        .accessibilityIdentifier("agentChat.composer.mode")
     }
 
     private var currentEffortName: String? {

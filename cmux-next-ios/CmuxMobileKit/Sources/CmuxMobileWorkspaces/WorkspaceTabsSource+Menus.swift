@@ -282,7 +282,7 @@ extension WorkspaceTabsSource {
                     ? [TabsKitMenuItem(title: "Checkpoints", systemImage: "clock.arrow.circlepath") { surface.parityRoute = .checkpoints }]
                     : []) + [
                     TabsKitMenuItem(title: "Continue in…", systemImage: "arrow.triangle.branch") { surface.parityRoute = .handoff },
-                ] + chatItems(tab) + muteItems(tab),
+                ] + Self.modeItems(store) + chatItems(tab) + muteItems(tab),
                 [
                     TabsKitMenuItem(title: "Find in Chat…", systemImage: "magnifyingglass", isEnabled: !store.turns.isEmpty) {
                         surface.openFind()
@@ -407,6 +407,24 @@ extension WorkspaceTabsSource {
         return pageMenu(for: kit).map { group in group.filter { kept.contains($0.id) } }.filter { !$0.isEmpty }
     }
 
+    static let modeItemID = "chat.mode"
+
+    /// The chat's mode, a row that opens the agent's modes, the one in force checked. Its place
+    /// since the composer's model picker lists models only (Aziz, 2026-12-18: "this should just be
+    /// a simple list of all models").
+    @MainActor static func modeItems(_ store: AgentChatStore) -> [TabsKitMenuItem] {
+        guard !store.modes.isEmpty else { return [] }
+        let current = store.modes.first { $0.id == store.currentModeID }
+        let rows = store.modes.map { mode in
+            TabsKitMenuItem(id: "\(modeItemID).\(mode.id)", title: mode.name,
+                            systemImage: mode.id == store.currentModeID ? "checkmark" : ACPMode.pillSymbol(mode.id)) {
+                store.setMode(mode.id)
+            }
+        }
+        return [TabsKitMenuItem(id: modeItemID, title: current.map { "Mode: \($0.name)" } ?? "Mode",
+                                systemImage: current.map { ACPMode.pillSymbol($0.id) } ?? "shield", children: [rows])]
+    }
+
     /// The identifiers of the rows of `pageMenu(for:)` the tab's drawer keeps.
     func drawerRows(_ tab: WorkspaceTab, in workspace: Workspace) -> Set<String> {
         // Every kind: the palette, Mention in Chief…, the tab's name and pin, its group, one move,
@@ -419,7 +437,7 @@ extension WorkspaceTabsSource {
         switch tab.kind {
         case .agent:
             // No Duplicate Tab: a chat is copied with Fork Conversation…, which asks where the copy opens.
-            kept.formUnion(["Agent Edits", "Files and Artifacts", "chat.sessionInfo", "chat.copy", "Checkpoints", "Continue in…",
+            kept.formUnion(["Agent Edits", "Files and Artifacts", "chat.sessionInfo", "chat.copy", "Checkpoints", "Continue in…", Self.modeItemID,
                             "fork-conversation", "Archive", "agentChat.toggleNotificationMute", "Find in Chat…"])
             if !chatStore(tab, workspace).subagents.isEmpty { kept.insert(Self.subagentsItemID) }
         case .terminal:

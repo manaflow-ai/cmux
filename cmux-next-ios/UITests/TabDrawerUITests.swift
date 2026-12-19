@@ -170,7 +170,13 @@ final class TabDrawerUITests: XCTestCase {
         defer { app.terminate() }
         for (id, kind) in Self.kinds where kind == only {
             guard select(app, id), openDrawer(app) else { XCTFail("\(appearance) \(kind): no drawer for \(id)\n\(app.debugDescription)"); continue }
-            let ids = rowIDs(app)
+            // The chat's Mode row (and the modes the drawer lists inline under it) come with the
+            // mock chat's modes; checked here only for being in the agent's drawer.
+            let all = rowIDs(app)
+            let ids = all.filter { !$0.hasPrefix("chat.mode") }
+            if kind == "agent" {
+                XCTAssertTrue(all.contains { $0.hasPrefix("chat.mode") }, "\(appearance) agent: the chat's mode is in its drawer: \(all)")
+            }
             XCTAssertEqual(ids, Self.expected[kind] ?? [], "\(appearance) \(kind): the drawer's rows")
             // The bar: three buttons side by side under the header, with their own titles.
             let buttons = rowElements(app).prefix(3)
