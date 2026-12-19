@@ -80,6 +80,7 @@ export function HarnessStatusCard({
   // acpmux says when the sign-in has no plan limits at all (an API key, a cloud provider): the row
   // does not apply. Otherwise a chat with none yet says so plainly.
   const limitsApply = reportedLimits !== undefined || summary.usageLimitsApply !== false;
+  const usageLabelText = t("status.field.usageLimits");
   const usageLimits = reportedLimits ?? t("status.noLimitYet");
   const fields: readonly StatusField[] = [
     [t("status.field.version"), version(summary, t)],
@@ -92,7 +93,7 @@ export function HarnessStatusCard({
     [t("status.field.routing"), routeLabel(summary, t)],
     [t("status.field.settings"), listLabel(settings, t)],
     [t("status.field.context"), usageLabel(summary, t)],
-    ...(limitsApply ? [[t("status.field.usageLimits"), usageLimits] as const] : []),
+    ...(limitsApply ? [[usageLabelText, usageLimits] as const] : []),
   ];
   const copyField = async (label: string, value: string, target: HTMLElement) => {
     const selection = window.getSelection();
@@ -153,6 +154,7 @@ export function HarnessStatusCard({
                 type="button"
                 className="acpmux-harness-status__value"
                 data-copy-label={label}
+                data-usage-limits={label === usageLabelText || undefined}
                 aria-label={`${t("turn.copy")} ${label}: ${value}`}
                 onClick={(event) => void copyField(label, value, event.currentTarget)}
               >
