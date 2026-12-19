@@ -20,6 +20,7 @@ mod chief_order;
 mod classic_leftovers;
 mod close_landing;
 mod link_side;
+mod peer_window;
 mod personal_rows;
 mod repair_notes;
 mod send_outbox;
@@ -34,6 +35,10 @@ pub use browser::{BrowserFrame, BrowserObserver, BrowserStats, BrowserStream};
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
 pub use close_landing::{ClosedTabPlace, close_landing_tab};
 pub use link_side::{LinkOpenSide, link_open_side};
+pub use peer_window::{
+    PHONE_LINK_MAX, PHONE_LINK_MIN, PeerUpdateSide, PeerWindowInput, PeerWindowState, peer_window_line,
+    peer_window_resolve,
+};
 pub use personal_rows::{PersonalRowsFollower, PersonalRowsStep, personal_rows_follower};
 pub use send_outbox::{
     OutboxChange, OutboxPlan, OutboxRow, SendFailure, SendFailureKind, SendOutbox, WAIT_LIMIT_MS,

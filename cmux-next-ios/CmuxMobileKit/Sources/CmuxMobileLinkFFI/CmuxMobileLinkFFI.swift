@@ -7070,6 +7070,117 @@ public func FfiConverterTypeOutboxPlan_lower(_ value: OutboxPlan) -> RustBuffer 
 
 
 /**
+ * What the phone learned from the Mac's `version` service.
+ */
+public struct PeerWindowInput: Equatable, Hashable {
+    /**
+     * The reply came. False: the probe timed out or the link dropped under it.
+     */
+    public var answered: Bool
+    /**
+     * The Mac closed `version` with `unknown_service`: a host from before link protocol 2.
+     */
+    public var noVersionService: Bool
+    /**
+     * The reply's `link`; nil when it had none (read as 1).
+     */
+    public var link: UInt32?
+    /**
+     * The reply's optional `link_min`: the oldest phone protocol that Mac still serves. A Mac
+     * that does not send it serves every older phone (an absent field picks the old behavior).
+     */
+    public var linkMin: UInt32?
+    /**
+     * The reply's `capabilities`.
+     */
+    public var capabilities: [String]
+    /**
+     * What this screen cannot work without; one missing means the Mac needs an update.
+     */
+    public var required: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The reply came. False: the probe timed out or the link dropped under it.
+         */answered: Bool, 
+        /**
+         * The Mac closed `version` with `unknown_service`: a host from before link protocol 2.
+         */noVersionService: Bool, 
+        /**
+         * The reply's `link`; nil when it had none (read as 1).
+         */link: UInt32?, 
+        /**
+         * The reply's optional `link_min`: the oldest phone protocol that Mac still serves. A Mac
+         * that does not send it serves every older phone (an absent field picks the old behavior).
+         */linkMin: UInt32?, 
+        /**
+         * The reply's `capabilities`.
+         */capabilities: [String], 
+        /**
+         * What this screen cannot work without; one missing means the Mac needs an update.
+         */required: [String]) {
+        self.answered = answered
+        self.noVersionService = noVersionService
+        self.link = link
+        self.linkMin = linkMin
+        self.capabilities = capabilities
+        self.required = required
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension PeerWindowInput: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePeerWindowInput: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PeerWindowInput {
+        return
+            try PeerWindowInput(
+                answered: FfiConverterBool.read(from: &buf), 
+                noVersionService: FfiConverterBool.read(from: &buf), 
+                link: FfiConverterOptionUInt32.read(from: &buf), 
+                linkMin: FfiConverterOptionUInt32.read(from: &buf), 
+                capabilities: FfiConverterSequenceString.read(from: &buf), 
+                required: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: PeerWindowInput, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.answered, into: &buf)
+        FfiConverterBool.write(value.noVersionService, into: &buf)
+        FfiConverterOptionUInt32.write(value.link, into: &buf)
+        FfiConverterOptionUInt32.write(value.linkMin, into: &buf)
+        FfiConverterSequenceString.write(value.capabilities, into: &buf)
+        FfiConverterSequenceString.write(value.required, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePeerWindowInput_lift(_ buf: RustBuffer) throws -> PeerWindowInput {
+    return try FfiConverterTypePeerWindowInput.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePeerWindowInput_lower(_ value: PeerWindowInput) -> RustBuffer {
+    return FfiConverterTypePeerWindowInput.lower(value)
+}
+
+
+/**
  * One cell to draw. `standing`: 0 speculative (underlined), 1 confirmed
  * (plain, held until its frame), 2 erased (the cell's background only).
  */
@@ -9189,6 +9300,167 @@ public func FfiConverterTypeOutboxRow_lift(_ buf: RustBuffer) throws -> OutboxRo
 #endif
 public func FfiConverterTypeOutboxRow_lower(_ value: OutboxRow) -> RustBuffer {
     return FfiConverterTypeOutboxRow.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * Which side an update fixes.
+ */
+
+public enum PeerUpdateSide: Equatable, Hashable {
+    
+    case mac
+    case phone
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PeerUpdateSide: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePeerUpdateSide: FfiConverterRustBuffer {
+    typealias SwiftType = PeerUpdateSide
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PeerUpdateSide {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .mac
+        
+        case 2: return .phone
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PeerUpdateSide, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .mac:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .phone:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePeerUpdateSide_lift(_ buf: RustBuffer) throws -> PeerUpdateSide {
+    return try FfiConverterTypePeerUpdateSide.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePeerUpdateSide_lower(_ value: PeerUpdateSide) -> RustBuffer {
+    return FfiConverterTypePeerUpdateSide.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * The Mac's place in the window.
+ */
+
+public enum PeerWindowState: Equatable, Hashable {
+    
+    /**
+     * Inside the window; nothing to show.
+     */
+    case compatible
+    /**
+     * Outside it, or missing `missing`: updating `side` fixes it. The link stays up for what
+     * still works.
+     */
+    case updateAvailable(side: PeerUpdateSide, missing: [String]
+    )
+    /**
+     * The probe got no answer; the link redials and asks again.
+     */
+    case reconnecting
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension PeerWindowState: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePeerWindowState: FfiConverterRustBuffer {
+    typealias SwiftType = PeerWindowState
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PeerWindowState {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .compatible
+        
+        case 2: return .updateAvailable(side: try FfiConverterTypePeerUpdateSide.read(from: &buf), missing: try FfiConverterSequenceString.read(from: &buf)
+        )
+        
+        case 3: return .reconnecting
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: PeerWindowState, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .compatible:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .updateAvailable(side,missing):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypePeerUpdateSide.write(side, into: &buf)
+            FfiConverterSequenceString.write(missing, into: &buf)
+            
+        
+        case .reconnecting:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePeerWindowState_lift(_ buf: RustBuffer) throws -> PeerWindowState {
+    return try FfiConverterTypePeerWindowState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePeerWindowState_lower(_ value: PeerWindowState) -> RustBuffer {
+    return FfiConverterTypePeerWindowState.lower(value)
 }
 
 
@@ -11367,6 +11639,23 @@ public func linkOpenSide(url: String) -> LinkOpenSide  {
 })
 }
 /**
+ * The status line for `state`; nil when compatible.
+ */
+public func peerWindowLine(state: PeerWindowState) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_peer_window_line(
+        FfiConverterTypePeerWindowState_lower(state),$0
+    )
+})
+}
+public func peerWindowResolve(input: PeerWindowInput) -> PeerWindowState  {
+    return try!  FfiConverterTypePeerWindowState_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_peer_window_resolve(
+        FfiConverterTypePeerWindowInput_lower(input),$0
+    )
+})
+}
+/**
  * The follower of `reply` (a whole `list-personal` reply), or nil when its rows are not ones a
  * change set applies to: the phone then reads the reply again after each change, as before.
  */
@@ -11588,6 +11877,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_link_open_side() != 2441) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_peer_window_line() != 48056) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_peer_window_resolve() != 49516) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_personal_rows_follower() != 15501) {
