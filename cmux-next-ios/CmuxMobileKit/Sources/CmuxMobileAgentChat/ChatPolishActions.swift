@@ -430,7 +430,7 @@ struct ChatTurnBar: View {
         .font(.body)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .glassEffect(.regular, in: .capsule)
+        .cmuxMobileGlassEffect(.regular, in: .capsule)
         .padding(.horizontal, 12)
     }
 

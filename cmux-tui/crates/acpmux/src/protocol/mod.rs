@@ -24,6 +24,8 @@ pub mod range;
 pub mod session;
 pub mod signature;
 pub mod sync;
+/// Outbound extension for Codex and OpenCode. Never a client-callable hub method.
+pub(crate) const SESSION_STEERING: &str = "_session/steering";
 /// The `_meta.acpmux` field of `session/new` that asks for a mode that asks the person
 /// (`hub/require_asking.rs`).
 pub const REQUIRE_ASKING_FIELD: &str = "requireAsking";

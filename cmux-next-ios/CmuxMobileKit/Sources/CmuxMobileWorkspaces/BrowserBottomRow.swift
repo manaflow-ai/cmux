@@ -156,7 +156,7 @@ struct BrowserBottomRow: View {
         }
         .buttonStyle(.cmuxPressGlass)
         .frame(width: m.historyWidth, height: m.control)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Page history")
     }
@@ -238,7 +238,7 @@ struct BrowserBottomRow: View {
             }
         }
         .clipShape(.capsule)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
         .contentShape(.capsule)
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: TabsKitContentContext.coordinateSpace) }) { addressFrame = $0 }
         .accessibilityElement(children: .contain)
@@ -258,7 +258,7 @@ struct BrowserBottomRow: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.cmuxPressGlass)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .cmuxMobileGlassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(Text("Keyboard"))
         .accessibilityIdentifier("browser.keyboard")
     }
