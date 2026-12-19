@@ -16,6 +16,36 @@
         "ja": {"stringUnit": {"state": "translated", "value": "完了"}}
       }
     },
+    "mobile.workspaceRow.swipe.read": {
+      "comment": "A Workspaces row's swipe action that marks the workspace read, as Mail's.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Read"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Gelesen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Lu"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "مقروء"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Leído"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "已讀"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "已读"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "읽음"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "開封"}}
+      }
+    },
+    "mobile.workspaceRow.swipe.unread": {
+      "comment": "A Workspaces row's swipe action that marks the workspace unread, as Mail's.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Unread"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Ungelesen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Non lu"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "غير مقروء"}},
+        "es": {"stringUnit": {"state": "translated", "value": "No leído"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "未讀"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "未读"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "읽지 않음"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "未開封"}}
+      }
+    },
     "mobile.workspaces.idle": {
       "comment": "VoiceOver status of a workspace with no activity.",
       "extractionState": "manual",

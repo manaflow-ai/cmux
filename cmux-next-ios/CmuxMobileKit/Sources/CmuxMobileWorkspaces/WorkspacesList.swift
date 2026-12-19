@@ -1002,11 +1002,13 @@ public struct WorkspacesList: View {
         }
     }
 
-    /// Close and Rename, trailing only: a rightward swipe from the leading edge
-    /// belongs to the team sidebar.
+    /// Close, Mark as Read / Unread and Rename, trailing only: a rightward swipe from the leading
+    /// edge belongs to the team sidebar, so the read mark Mail and Messages put on the leading
+    /// edge sits beside Close here.
     private func swipeActions(_ item: WorkspacesListItem) -> UISwipeActionsConfiguration? {
         guard case let .row(model) = item, model.canManage else { return nil }
         let ws = model.workspace
+        var actions: [UIContextualAction] = []
         let close = UIContextualAction(style: .destructive, title: "Close") { _, _, done in
             confirmClose(ws)
             done(true)
@@ -1018,7 +1020,22 @@ public struct WorkspacesList: View {
         }
         rename.image = UIImage(systemName: "pencil")
         rename.backgroundColor = .systemGray
-        let configuration = UISwipeActionsConfiguration(actions: [close, rename])
+        actions.append(close)
+        if model.canArrange {
+            // What the row shows as the finger swipes (`AppStore.showsUnread`), not the row's model
+            // from its last configure.
+            let unread = store.showsUnread(store.workspace(id: ws.id) ?? ws)
+            let mark = UIContextualAction(style: .normal, title: WorkspaceActionCopy.unreadSwipeTitle(unread: unread)) { _, _, done in
+                theme.haptics.selection()
+                creator.setUnread(ws, !unread)
+                done(true)
+            }
+            mark.image = CmuxSymbol.image(WorkspaceActionCopy.unreadSymbol(unread: unread))
+            mark.backgroundColor = .systemBlue
+            actions.append(mark)
+        }
+        actions.append(rename)
+        let configuration = UISwipeActionsConfiguration(actions: actions)
         configuration.performsFirstActionWithFullSwipe = false
         return configuration
     }

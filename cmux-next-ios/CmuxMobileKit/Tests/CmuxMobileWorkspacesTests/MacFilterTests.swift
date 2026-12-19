@@ -346,6 +346,20 @@ import Testing
         #expect(WorkspaceStatus(try #require(store.workspace(id: fleet.id)), isOnline: true, seenAt: store.seenAt[fleet.id]) == .done)
     }
 
+    /// The row's Done and every Mark as Read / Unread toggle read one answer
+    /// (`Workspace.showsUnread`): the Mac's flag, unless this phone opened the workspace since.
+    @Test func theRowsDoneAndTheToggleAgree() {
+        let now = Date()
+        for hasUnread in [false, true] {
+            for seenAt in [nil, now.addingTimeInterval(-60), now.addingTimeInterval(60)] as [Date?] {
+                let ws = Workspace(id: "w", macID: "m", title: "W", directory: "~", tabs: [], lastActivityAt: now, hasUnread: hasUnread)
+                let shows = ws.showsUnread(seenAt: seenAt)
+                #expect(shows == (WorkspaceStatus(ws, isOnline: true, seenAt: seenAt) == .done))
+                #expect(shows == (hasUnread && seenAt.map { $0 < now } ?? hasUnread))
+            }
+        }
+    }
+
     @Test func mockHasTheRealisticMix() {
         let store = AppStore.mock(tabMemory: .inMemory())
         let team = store.activeTeam!
