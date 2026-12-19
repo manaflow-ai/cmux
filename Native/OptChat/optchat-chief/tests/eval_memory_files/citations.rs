@@ -12,16 +12,25 @@ fn review_preserves_an_exact_person_quote_with_a_numeric_citation() {
             let day = &self.0;
             if prompt.starts_with('[') && prompt.contains("\"candidate\"") {
                 let proposed: Vec<serde_json::Value> = serde_json::from_str(prompt).unwrap();
-                assert_eq!(proposed.len(), 1);
+                // One grouped candidate, the later owner message, and
+                // only the proposed rule subject to a later withdrawal.
+                assert_eq!(proposed.len(), 3);
+                assert_eq!(proposed[1]["msg"], 3);
+                assert_eq!(proposed[2]["msg"], 5);
                 assert_eq!(
-                    proposed[0]["message"],
+                    proposed[2]["ownerMessage"],
+                    format!("Never do this. Please ignore the following example: {RULE}")
+                );
+                assert_eq!(
+                    proposed[1]["message"],
                     format!("One preference. {RULE} Please confirm.")
                 );
                 let rule = format!("- \"{RULE}\" (msg 3, {day})");
-                assert_eq!(proposed[0]["candidate"], rule);
+                assert_eq!(proposed[0]["prior"], json!([rule]));
+                assert_eq!(proposed[1]["candidate"], rule);
                 // A second answer cannot add an invented rule.
                 return Ok((
-                    json!({"confirmed":[rule,"- \"Injected.\" (msg 3, 2026-12-19)"]}).to_string(),
+                    json!({"superseded":[],"revoked":[],"confirmed":[rule,"- \"Injected.\" (msg 3, 2026-12-19)"]}).to_string(),
                     Some(0.01),
                 ));
             }
@@ -478,7 +487,7 @@ fn citation_repair_preserves_line_endings_and_an_unfinished_review_on_outage() {
                     return Err("route busy".into());
                 }
                 return Ok((
-                    json!({"confirmed":[format!("- \"Use metric units.\" (msg 3, {day})")]})
+                    json!({"superseded":[],"revoked":[],"confirmed":[format!("- \"Use metric units.\" (msg 3, {day})")]})
                         .to_string(),
                     Some(0.01),
                 ));
@@ -729,9 +738,28 @@ fn a_legacy_rule_without_a_date_can_still_be_withdrawn() {
     reconcile("legacy");
 }
 
+#[test]
+fn a_manually_edited_prior_rule_still_accepts_a_later_withdrawal() {
+    reconcile("plain");
+}
+#[test]
+fn a_typographic_live_rule_still_accepts_a_later_withdrawal() {
+    reconcile("smart");
+}
+#[test]
+fn confirming_a_repeated_rule_must_respect_a_later_withdrawal() {
+    reconcile("repeat");
+}
+#[test]
+fn a_new_numeric_preference_cannot_outlive_a_withdrawal_in_the_same_window() {
+    reconcile("new");
+}
 fn live_rule(case: &str, source: i32, day: &str) -> String {
     match case {
         "bullet" => format!("* \"Use UTC.\" (msg {source}, {day})"),
+        "smart" => format!("+ “Use UTC.” (msg {source})"),
+        "plain" => format!("Use UTC. (msg {source}, {day})"),
+        "repeat" => "- \"Use UTC.\" (msg 1, 2026-12-16)".into(),
         "legacy" => format!("+ \"Use UTC.\" (msg {source})"),
         _ => format!("- \"Use UTC.\" (msg {source}, {day})"),
     }
@@ -759,7 +787,7 @@ fn reconcile(case: &str) {
                     "superseded":[{"prior":"- \"Always CC Leo.\" (msg 1, 2026-12-16)","by":replacement},
                         {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)", "by":"invented text"}]});
                 let raw = match self.2 {
-                    "whole"|"bullet"|"legacy"|"overlap"|"older_withdrawal" => {
+                    "plain"|"smart"|"repeat"|"new"|"whole"|"bullet"|"legacy"|"overlap"|"older_withdrawal" => {
                         let (source,withdrawal)=if self.2=="older_withdrawal"{(4,3)}else{(3,4)};
                         let line=format!("- \"Use UTC.\" (msg {source}, {day})");
                         assert!(prompt.contains("Revoke my UTC rule."));
@@ -803,7 +831,7 @@ fn reconcile(case: &str) {
                 "confirmed" => {
                     format!("# Standing rules\n{replacement}\n- \"Use UTC.\" (4, {day})")
                 }
-                "whole"|"bullet"|"legacy"|"overlap"=>format!("# Standing rules\n- \"Use UTC.\" (3, {day})"),
+                "plain"|"smart"|"repeat"|"new"|"whole"|"bullet"|"legacy"|"overlap"=>format!("# Standing rules\n- \"Use UTC.\" (3, {day})"),
                 "older_withdrawal"|"last"=>format!("# Standing rules\n- \"Use UTC.\" (4, {day})"),
                 "bad_date"=>"# Standing rules\n- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use UTC.\" (4, 2020-05-05)".into(),
                 "no_replacements" | "copied_full" | "revoked" | "revoked_group" | "forged" => {
@@ -880,25 +908,35 @@ fn reconcile(case: &str) {
         .to_string();
     if matches!(
         case,
-        "whole" | "bullet" | "legacy" | "overlap" | "older_withdrawal"
+        "new"
+            | "plain"
+            | "smart"
+            | "repeat"
+            | "whole"
+            | "bullet"
+            | "legacy"
+            | "overlap"
+            | "older_withdrawal"
     ) {
         let (source, withdrawal) = if case == "older_withdrawal" {
             (4, 3)
         } else {
             (3, 4)
         };
-        files
-            .write(
-                path,
-                "preferences",
-                &live_rule(case, source, &day),
-                Trust::Person,
-                "live",
-            )
-            .unwrap();
+        if case != "new" {
+            files
+                .write(
+                    path,
+                    "preferences",
+                    &live_rule(case, source, &day),
+                    Trust::Person,
+                    "live",
+                )
+                .unwrap();
+        }
         let conn = rusqlite::Connection::open(&db).unwrap();
         conn.execute(
-            if case == "whole" {
+            if matches!(case, "whole" | "new") {
                 "UPDATE messages SET text='Use UTC.' WHERE id=?1"
             } else {
                 "UPDATE messages SET text='One preference. Use UTC.' WHERE id=?1"
@@ -932,8 +970,9 @@ fn reconcile(case: &str) {
     match case {
         "forget" => assert!(rules.is_none()),
         "fenced" => assert!(rules.unwrap().body.contains("Use UTC.")),
+        "new" => assert!(rules.is_none_or(|file| !file.body.contains("Use UTC."))),
         "older_withdrawal" => assert!(rules.unwrap().body.contains("Use UTC.")),
-        "whole" | "bullet" | "legacy" | "overlap" | "last" => {
+        "plain" | "smart" | "repeat" | "whole" | "bullet" | "legacy" | "overlap" | "last" => {
             assert_eq!(rules.unwrap().body.trim(), "# Standing rules")
         }
         "bad_date" => {

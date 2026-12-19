@@ -12,7 +12,7 @@
 //! `PIECE_BYTES`.
 
 mod citations;
-use citations::{Repairs, bullet, citation_repairs, rule_source, rules};
+use citations::{Repairs, bullet, citation_repairs, rule_source};
 use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, params};
@@ -456,7 +456,7 @@ fn apply_part(
                     {
                         continue;
                     }
-                    if partial && !old.trim().is_empty() {
+                    if partial && (!old.trim().is_empty() || repairs.has_removals()) {
                         // Supersession requires both exact old and accepted new
                         // text. A rejected candidate cannot delete anything.
                         let mut merged = old
@@ -483,7 +483,10 @@ fn apply_part(
                         // A file created without a heading can have no lines
                         // left after a verified withdrawal. Persist the empty
                         // rules note instead of checkpointing the stale file.
-                        if merged.trim().is_empty() && !repairs.revoked.is_empty() {
+                        if merged.trim().is_empty()
+                            && !old.trim().is_empty()
+                            && !repairs.revoked.is_empty()
+                        {
                             merged = "# Standing rules".into();
                         }
                         if merged == old.trim_end() {
