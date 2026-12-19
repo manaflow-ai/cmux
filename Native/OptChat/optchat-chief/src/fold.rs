@@ -621,17 +621,15 @@ impl TurnFold {
             }
             return out;
         }
-        // A subagent's translated update is logged under its own session
-        // (`<acp>/<toolu>`), its steps stay out of the log (section 9). The
-        // session decides, not the raw line before it: acpmux keeps few raw
-        // stream lines, so a background subagent's raw line can come right
-        // before the main agent's next chunk.
-        let subagent_update = event
-            .msg
-            .get("params")
-            .and_then(|p| p.get("sessionId"))
-            .and_then(Value::as_str)
-            .is_some_and(|id| id.contains('/'));
+        // Claude uses a slash-delimited child session. Codex can
+        // instead use a bare thread ID tagged by the acpmux hub.
+        // Ignore either before a child consumes a parent correction.
+        let subagent_update = event.msg.get("params").is_some_and(|p| {
+            p.pointer("/_meta/acpmux/subagent").is_some()
+                || p.get("sessionId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.contains('/'))
+        });
         if subagent_update
             && matches!(
                 event.kind.as_str(),
@@ -659,13 +657,23 @@ impl TurnFold {
                     if !text.trim().is_empty() {
                         self.denied_call = None;
                     }
-                    if !text.is_empty() {
-                        // Only a real delta can start another reply. Codex
-                        // sends empty phase frames, including on completion.
-                        if let Some(id) = update
-                            .and_then(|u| u.get("messageId"))
-                            .and_then(Value::as_str)
-                            .filter(|id| !id.is_empty())
+                    let message = update
+                        .and_then(|u| u.get("messageId"))
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.is_empty());
+                    if text.is_empty() {
+                        // item/started can precede a steer with the old
+                        // item's first delta still in flight. Remember it,
+                        // but never split or replace an active draft on
+                        // an empty phase frame (also sent at completion).
+                        if self.talk_message.is_none()
+                            && self.talk.is_empty()
+                            && update.is_some_and(|u| u.pointer("/_meta/codex/phase").is_some())
+                        {
+                            self.talk_message = message.map(str::to_owned);
+                        }
+                    } else {
+                        if let Some(id) = message
                             && self.talk_message.as_deref() != Some(id)
                         {
                             if self.steer_read {

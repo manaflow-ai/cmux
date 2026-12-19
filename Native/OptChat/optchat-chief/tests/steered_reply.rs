@@ -110,3 +110,28 @@ fn unrelated_message_ids_and_an_unread_correction_preserve_all_text() {
         assert_eq!(finish(&mut fold), "part one and two");
     }
 }
+
+#[test]
+fn a_codex_child_thread_cannot_consume_the_parent_steer() {
+    let mut fold = TurnFold::new();
+    fold.apply(&token(1, "a", "keep"));
+    fold.apply(&receipt(2, "steer_read"));
+    let mut child = token(3, "child", "ignored");
+    child.msg["params"]["sessionId"] = json!("child-id");
+    child.msg["params"]["_meta"] = json!({"acpmux":{"subagent":"child-id"}});
+    fold.apply(&child);
+    fold.apply(&token(4, "a", " going"));
+    assert_eq!(finish(&mut fold), "keep going");
+}
+
+#[test]
+fn a_steer_after_item_started_can_precede_its_first_delta() {
+    let mut fold = TurnFold::new();
+    fold.apply(&token(1, "old", ""));
+    fold.apply(&receipt(2, "steer_read"));
+    fold.apply(&token(3, "old", "tail"));
+    fold.apply(&token(4, "old", ""));
+    fold.apply(&token(5, "new", ""));
+    fold.apply(&token(6, "new", "answer"));
+    assert_eq!(finish(&mut fold), "answer");
+}
