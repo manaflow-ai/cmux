@@ -2095,7 +2095,6 @@ exit "$status"
 job = "linux"
 timeout = 300
 pr_scope = false
-needs = ["bun"]
 title = "Web tests the change reaches"
 about = "the web bun test files whose imports or read paths hold a changed file (scripts/ci/web_tests_affected.py), on a pull request"
 inputs = ["**"]
@@ -2103,6 +2102,10 @@ run = '''
 [ -n "${CI_PATHS_FILE:-}" ] || { echo "No change list: the web-tests shards run every web test."; exit 0; }
 picked="$(python3 -I scripts/ci/web_tests_affected.py "$CI_PATHS_FILE")" || picked=""
 [ -n "$picked" ] || { echo "No web test reaches a changed path."; exit 0; }
+if [ ! -x "$CI_TOOLS/bin/bun" ]; then
+  flock "$CI_TOOLS/bun-setup.lock" bash -c '[ -x "$1/bin/bun" ] || scripts/ci/ensure-bun.sh 1.4.4 "$1/bin"' _ "$CI_TOOLS"
+fi
+case ":$PATH:" in *":$CI_TOOLS/bin:"*) ;; *) export PATH="$CI_TOOLS/bin:$PATH" ;; esac
 mapfile -t files <<<"$picked"
 echo "Web tests the change reaches (${#files[@]}):"; printf '  %s\n' "${files[@]}"
 cd web
