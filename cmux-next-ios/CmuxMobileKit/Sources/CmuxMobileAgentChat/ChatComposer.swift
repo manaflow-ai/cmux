@@ -442,7 +442,7 @@ struct ChatComposer: View {
     /// showed only after the first message).
     private var hasPicker: Bool {
         store.newChatPickerLoading || store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty
-            || store.effortOption?.options.isEmpty == false
+            || store.effortOption?.options.isEmpty == false || !store.accounts.isEmpty
     }
 
     /// The pill on its own row: the field is open and the text is an accessibility size.
@@ -456,6 +456,7 @@ struct ChatComposer: View {
             // The model row is there whenever the agent offers models, even when the current one
             // is not among them (a default the account lacks, D4).
             if store.currentModelID != nil || !store.models.isEmpty { modelSubmenu }
+            if !store.accounts.isEmpty { accountSubmenu }
             if !store.modes.isEmpty { modeSubmenu }
             if let effort = store.effortOption, !effort.options.isEmpty { effortSubmenu(effort) }
             // Above the other agents: with the keyboard up the menu is short, and below a list of
@@ -496,11 +497,41 @@ struct ChatComposer: View {
         .menuOrder(.fixed)
         // Nothing to open until the Mac answered.
         .disabled(store.newChatPickerLoading)
-        .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : "Mode")
+        .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : (store.accounts.isEmpty ? "Mode" : "Account"))
         .accessibilityValue(store.newChatPickerLoading ? Text("Loading")
-            : Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
+            : Text([store.currentModelName ?? store.currentModelID, currentAccountName, currentModeName, currentEffortName]
                 .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
+    }
+
+    private var accountSubmenu: some View {
+        Menu {
+            ForEach(store.accounts) { account in
+                Toggle(isOn: Binding(
+                    get: { account.active },
+                    set: { if $0 { store.setAccount(account.id) } }
+                )) {
+                    Text(verbatim: account.available ? account.name : account.displayName)
+                    if !account.enabled { Text("Turned off") }
+                    else if !account.signedIn { Text("Signed out") }
+                    else if let email = account.email, account.displayName != account.name {
+                        Text(verbatim: email)
+                    }
+                }
+                .disabled(!account.available)
+            }
+        } label: {
+            Text("Account")
+            // The submenu pins this header above its scrolling rows. At accessibility
+            // sizes a long address would leave space for less than one account.
+            if !typeSize.isAccessibilitySize, let currentAccountName { Text(verbatim: currentAccountName) }
+        }
+        .menuOrder(.fixed)
+        .accessibilityIdentifier("agentChat.composer.account")
+    }
+
+    private var currentAccountName: String? {
+        store.accounts.first(where: \.active)?.displayName
     }
 
     /// The pill as the Mac's model chip draws it: the harness's mark, the model in full weight, and
@@ -515,7 +546,7 @@ struct ChatComposer: View {
                 AgentBrandMark(agent: family, size: 15, style: .brand)
                     .accessibilityHidden(true)
             }
-            Text(store.currentModelName ?? store.currentModelID ?? currentModeName ?? "Model")
+            Text(store.currentModelName ?? store.currentModelID ?? currentModeName ?? currentAccountName ?? "Model")
             if hasModel, let mode = store.currentModeID, mode != store.modes.first?.id, currentModeName != nil {
                 Image(systemName: ACPMode.pillSymbol(mode))
                     .font(.footnote.weight(.semibold))
