@@ -17,12 +17,14 @@
 //! - Turn end: the turn's cost is audited as `spend` against its people.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 
 use cmux_conversation::{Message, Op, Summary};
 use serde_json::{Value, json};
 
-use super::Brain;
+use super::{Brain, Input, Log};
 use crate::audit::{self, Entry};
 use crate::rights::{AuthKind, Decision, Rights};
 
@@ -96,6 +98,7 @@ impl Brain {
 
     /// [`Self::with_rights`] on a brain already made.
     pub fn set_rights(&mut self, ctx: RightsCtx) {
+        self.unpublish_rights();
         self.rights = Some(ctx);
     }
 
@@ -105,23 +108,54 @@ impl Brain {
         let Some(ctx) = &self.rights else {
             return Rights::default();
         };
-        Rights::load(&Rights::path(&ctx.root)).unwrap_or_else(|e| {
-            (self.log)(&format!("rights table unreadable, granting nothing: {e}"));
-            // Keep the owner's own declarations off too: personal, no people.
-            Rights::default()
-        })
+        table_at(&ctx.root, &self.log)
     }
 
     fn audit(&self, entry: Entry) {
         let Some(ctx) = &self.rights else { return };
-        let mut entry = entry;
-        entry.host.get_or_insert_with(|| ctx.host.clone());
-        if entry.cwd.is_none() {
-            entry.cwd = ctx.cwd.clone();
-        }
-        match audit::append(&ctx.root, &entry) {
-            Ok(r) => (self.log)(&format!("audit #{} {}", r.seq, &r.hash[..16])),
-            Err(e) => (self.log)(&format!("audit append failed: {e}")),
+        append_audit(ctx, entry, &self.log);
+    }
+
+    /// Gives the host the desk that answers the turn's tool hook without
+    /// waiting for the brain (`RightsDesk`), and publishes to it now.
+    pub fn set_rights_desk(&mut self, desk: RightsDesk) {
+        self.rights_desk = Some(desk);
+        self.publish_rights();
+    }
+
+    /// Publishes what the hook decides from (after each input the brain
+    /// handled): the rights, the turn's people and whether the turn is held
+    /// to the ask floor. None while no turn's people are known; the hook
+    /// then waits for the brain, which knows the saved ones.
+    pub(super) fn publish_rights(&self) {
+        let Some(desk) = &self.rights_desk else {
+            return;
+        };
+        let view = self
+            .rights
+            .as_ref()
+            .filter(|ctx| !ctx.turn_people.is_empty())
+            .map(|ctx| RightsView {
+                ctx: ctx.clone(),
+                owner: self.settings.membership.owner.clone(),
+                gated: self.turn_ask || self.last_turn_ask,
+                log: self.log.clone(),
+            });
+        *desk
+            .view
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = view;
+    }
+
+    /// Withdraws the published view before the turn's people or its floor
+    /// change: until the brain publishes again, the hook waits for it, so a
+    /// call is never decided on the people of an earlier turn.
+    pub(super) fn unpublish_rights(&self) {
+        if let Some(desk) = &self.rights_desk {
+            *desk
+                .view
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         }
     }
 
@@ -481,6 +515,7 @@ impl Brain {
     /// The people of a turn about to run `items`: the persons behind its
     /// messages, plus [`UNKNOWN`] for a gated item no message names.
     pub(super) fn begin_turn_people(&mut self, items: &[super::Queued], key: &str) {
+        self.unpublish_rights();
         let Some(ctx) = self.rights.as_mut() else {
             return;
         };
@@ -502,6 +537,7 @@ impl Brain {
     /// Adds the people of `items` (steered into the running turn, or its
     /// opening) to the turn's.
     pub(super) fn add_turn_people(&mut self, items: &[super::Queued]) {
+        self.unpublish_rights();
         let owner = self.settings.membership.owner.clone();
         let Some(ctx) = self.rights.as_mut() else {
             return;
@@ -577,12 +613,6 @@ impl Brain {
         let Some(ctx) = self.rights.clone() else {
             return json!({});
         };
-        let tool = payload
-            .get("tool_name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned();
-        let input = payload.get("tool_input");
         let owner = self.settings.membership.owner.clone();
         // The turn's people as this host recorded them; after a restart, as
         // the last host saved them for the same turn; else nobody known, and
@@ -607,96 +637,20 @@ impl Brain {
             }
         };
         let ctx = self.rights.clone().unwrap_or(ctx);
-        let what = crate::approval::describe(&tool, input);
-        let input_sha = input.map(|i| audit::sha256(i.to_string().as_bytes()));
-        let cwd = payload
-            .get("cwd")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        if phase == "post" {
-            let output = payload.get("tool_response").map(|r| match r {
-                Value::String(s) => s.clone(),
-                other => other.to_string(),
-            });
-            self.audit(Entry {
-                who: people,
-                via: ctx.turn_key.clone(),
-                cwd,
-                tool,
-                what,
-                input_sha256: input_sha,
-                decision: "result".into(),
-                output_sha256: output.as_ref().map(|o| audit::sha256(o.as_bytes())),
-                output_bytes: output.as_ref().map(|o| o.len() as u64),
-                ..Entry::default()
-            });
-            return json!({});
-        }
-        // The memory tools and the Chief's own tools keep their own rules:
-        // the turn's settings allow them and `turn_gate` checks their
-        // arguments (README "Remote-origin messages"). The hook audits them
-        // and gives no decision.
-        if crate::approval::MEMORY_TOOLS.contains(&tool.as_str())
-            || crate::approval::CHIEF_TOOLS.contains(&tool.as_str())
-        {
-            self.audit(Entry {
-                who: people,
-                via: ctx.turn_key.clone(),
-                cwd,
-                tool,
-                what,
-                input_sha256: input_sha,
-                decision: "pass".into(),
-                by: Some("chief tool: its arguments are checked when it runs".into()),
-                ..Entry::default()
-            });
-            return json!({});
-        }
-        let rights = self.rights_table();
-        let protected = vec![ctx.root.clone()];
-        let decision = rights.decide(&owner, &people, &tool, input, &protected);
-        let gated = self.turn_ask || self.last_turn_ask;
-        let (label, answer) = match (&decision, gated) {
-            // The owner's (or an approver's) turn: its own policy decides.
-            (Decision::Allow(_), false) => ("allow".to_owned(), json!({})),
-            (Decision::Allow(_), true) => (
-                "allow".to_owned(),
-                json!({"hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "allow",
-                    "permissionDecisionReason": format!("allowed by the rights table ({})", decision.by()),
-                }}),
-            ),
-            (Decision::Deny { who, why }, _) => {
-                // Counted like a refused permission request: a model that
-                // keeps asking for it is stopped.
-                if gated {
-                    self.count_denial(&tool, input, super::approvals::DenyWhy::OtherPerson);
-                }
-                (
-                    "deny".to_owned(),
-                    json!({"hookSpecificOutput": {
-                        "hookEventName": "PreToolUse",
-                        "permissionDecision": "deny",
-                        "permissionDecisionReason": format!("refused: {}: {why}", rights.name_of(who)),
-                    }}),
-                )
-            }
+        let view = RightsView {
+            ctx,
+            owner,
+            gated: self.turn_ask || self.last_turn_ask,
+            log: self.log.clone(),
         };
-        self.audit(Entry {
-            who: people,
-            via: ctx.turn_key.clone(),
-            cwd,
-            tool,
-            what,
-            input_sha256: input_sha,
-            decision: label,
-            by: Some(match &decision {
-                Decision::Deny { who, why } => format!("{who}: {why}"),
-                d => d.by(),
-            }),
-            ..Entry::default()
-        });
+        let (answer, denied) = view.answer(phase, payload, people);
+        if let Some((tool, input)) = denied {
+            self.count_denial(
+                &tool,
+                input.as_ref(),
+                super::approvals::DenyWhy::OtherPerson,
+            );
+        }
         answer
     }
 
@@ -886,4 +840,204 @@ fn resolve_person(summary: &Summary, rights: &Rights, word: &str) -> String {
         return id.clone();
     }
     w.to_owned()
+}
+
+/// What the turn's tool hook decides from: the brain publishes it after each
+/// input it handled (`Brain::publish_rights`).
+#[derive(Clone)]
+pub(super) struct RightsView {
+    ctx: RightsCtx,
+    owner: String,
+    /// The turn (or the last one) carries another person's text.
+    gated: bool,
+    log: Log,
+}
+
+impl RightsView {
+    /// The hook's answer for `people`, audited; with the refused call to
+    /// count toward stopping the turn (`Brain::count_denial`), if any.
+    fn answer(
+        &self,
+        phase: &str,
+        payload: &Value,
+        people: Vec<String>,
+    ) -> (Value, Option<(String, Option<Value>)>) {
+        let tool = payload
+            .get("tool_name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let input = payload.get("tool_input");
+        let what = crate::approval::describe(&tool, input);
+        let input_sha = input.map(|i| audit::sha256(i.to_string().as_bytes()));
+        let cwd = payload
+            .get("cwd")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if phase == "post" {
+            let output = payload.get("tool_response").map(|r| match r {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            });
+            append_audit(
+                &self.ctx,
+                Entry {
+                    who: people,
+                    via: self.ctx.turn_key.clone(),
+                    cwd,
+                    tool,
+                    what,
+                    input_sha256: input_sha,
+                    decision: "result".into(),
+                    output_sha256: output.as_ref().map(|o| audit::sha256(o.as_bytes())),
+                    output_bytes: output.as_ref().map(|o| o.len() as u64),
+                    ..Entry::default()
+                },
+                &self.log,
+            );
+            return (json!({}), None);
+        }
+        // The memory tools and the Chief's own tools keep their own rules:
+        // the turn's settings allow them and `turn_gate` checks their
+        // arguments (README "Remote-origin messages"). The hook audits them
+        // and gives no decision.
+        if crate::approval::MEMORY_TOOLS.contains(&tool.as_str())
+            || crate::approval::CHIEF_TOOLS.contains(&tool.as_str())
+        {
+            append_audit(
+                &self.ctx,
+                Entry {
+                    who: people,
+                    via: self.ctx.turn_key.clone(),
+                    cwd,
+                    tool,
+                    what,
+                    input_sha256: input_sha,
+                    decision: "pass".into(),
+                    by: Some("chief tool: its arguments are checked when it runs".into()),
+                    ..Entry::default()
+                },
+                &self.log,
+            );
+            return (json!({}), None);
+        }
+        let rights = table_at(&self.ctx.root, &self.log);
+        let protected = vec![self.ctx.root.clone()];
+        let decision = rights.decide(&self.owner, &people, &tool, input, &protected);
+        let gated = self.gated;
+        let mut denied = None;
+        let (label, answer) = match (&decision, gated) {
+            // The owner's (or an approver's) turn: its own policy decides.
+            (Decision::Allow(_), false) => ("allow".to_owned(), json!({})),
+            (Decision::Allow(_), true) => (
+                "allow".to_owned(),
+                json!({"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "allow",
+                    "permissionDecisionReason": format!("allowed by the rights table ({})", decision.by()),
+                }}),
+            ),
+            (Decision::Deny { who, why }, _) => {
+                // Counted like a refused permission request: a model that
+                // keeps asking for it is stopped.
+                if gated {
+                    denied = Some((tool.clone(), input.cloned()));
+                }
+                (
+                    "deny".to_owned(),
+                    json!({"hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": format!("refused: {}: {why}", rights.name_of(who)),
+                    }}),
+                )
+            }
+        };
+        append_audit(
+            &self.ctx,
+            Entry {
+                who: people,
+                via: self.ctx.turn_key.clone(),
+                cwd,
+                tool,
+                what,
+                input_sha256: input_sha,
+                decision: label,
+                by: Some(match &decision {
+                    Decision::Deny { who, why } => format!("{who}: {why}"),
+                    d => d.by(),
+                }),
+                ..Entry::default()
+            },
+            &self.log,
+        );
+        (answer, denied)
+    }
+}
+
+/// Answers the turn session's tool hook (`optchat-chief rights-hook`)
+/// without waiting in the brain's queue. The hook asked the brain and gave
+/// up after 10 s; a brain busy with other work for longer made the hook
+/// refuse an allowed call ("the host did not answer"), and the turn ran it
+/// again. The desk decides from the view the brain last published, writes
+/// the audit itself (`audit::append` locks the file), and sends a refusal
+/// the turn must count to the brain. With no view (no turn's people known,
+/// or the brain is changing them), it answers None and the host asks the
+/// brain as before.
+#[derive(Clone)]
+pub struct RightsDesk {
+    view: Arc<Mutex<Option<RightsView>>>,
+    tx: Arc<Mutex<Sender<Input>>>,
+}
+
+impl RightsDesk {
+    /// A desk that sends refusals to count on `tx` (the brain's input).
+    pub fn new(tx: Sender<Input>) -> RightsDesk {
+        RightsDesk {
+            view: Arc::new(Mutex::new(None)),
+            tx: Arc::new(Mutex::new(tx)),
+        }
+    }
+
+    /// The hook's answer from the published view; None: ask the brain.
+    pub fn answer(&self, phase: &str, payload: &Value) -> Option<Value> {
+        let view = self
+            .view
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()?;
+        let people = view.ctx.turn_people.clone();
+        let (answer, denied) = view.answer(phase, payload, people);
+        if let Some((tool, input)) = denied {
+            let tx = self
+                .tx
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            let _ = tx.send(Input::RightsDenied { tool, input });
+        }
+        Some(answer)
+    }
+}
+
+/// The table under `root` as it is on disk now; one that does not parse
+/// grants nothing (logged).
+fn table_at(root: &Path, log: &Log) -> Rights {
+    Rights::load(&Rights::path(root)).unwrap_or_else(|e| {
+        log(&format!("rights table unreadable, granting nothing: {e}"));
+        // Keep the owner's own declarations off too: personal, no people.
+        Rights::default()
+    })
+}
+
+fn append_audit(ctx: &RightsCtx, entry: Entry, log: &Log) {
+    let mut entry = entry;
+    entry.host.get_or_insert_with(|| ctx.host.clone());
+    if entry.cwd.is_none() {
+        entry.cwd = ctx.cwd.clone();
+    }
+    match audit::append(&ctx.root, &entry) {
+        Ok(r) => log(&format!("audit #{} {}", r.seq, &r.hash[..16])),
+        Err(e) => log(&format!("audit append failed: {e}")),
+    }
 }

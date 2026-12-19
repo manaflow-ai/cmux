@@ -16,7 +16,7 @@ use cmux_conversation::{
 };
 use common::*;
 use optchat_chief::audit;
-use optchat_chief::brain::{Input, RightsCtx};
+use optchat_chief::brain::{Input, RightsCtx, RightsDesk};
 use optchat_chief::daemon::DaemonEvent;
 use optchat_chief::rights::{AuthKind, Rights};
 use serde_json::{Value, json};
@@ -521,4 +521,50 @@ fn a_hook_denial_asked_for_again_and_again_stops_the_turn() {
     }
     h.agents.wait_cancels(1);
     finish(&mut h);
+}
+
+/// The turn's tool hook is answered while the brain is busy: on Dec 13 a
+/// pre hook waited 10 s behind a brain stuck in other work, the host
+/// answered "the host did not answer", and the hook refused the call.
+#[test]
+fn a_rights_check_is_answered_while_the_brain_is_busy() {
+    let mut h = harness(Some(commercial()), held());
+    let desk = RightsDesk::new(h.tx.clone());
+    h.brain.set_rights_desk(desk.clone());
+    h.agents.hold(true);
+    say(&mut h, TEAMMATE, "@Chief look around");
+    h.step_to_prompts(1);
+    wait_turn(&mut h);
+    // Nothing steps the brain from here: the desk answers on its own.
+    let ask = |tool: &str, input: Value| {
+        let desk = desk.clone();
+        let payload = json!({"tool_name": tool, "tool_input": input, "cwd": "/srv/chief/ws"});
+        std::thread::spawn(move || desk.answer("pre", &payload))
+            .join()
+            .unwrap()
+            .expect("the desk answers a running turn's call")
+    };
+    assert_eq!(
+        decision(&ask("Bash", json!({"command": "ls -la"}))).as_deref(),
+        Some("deny"),
+        "a teammate's turn is held to the teammate's grants"
+    );
+    // Its audit entry is written at once, not when the brain gets to it.
+    let bash: Vec<String> = audit::read(&root(&h))
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.entry.tool == "Bash")
+        .map(|r| r.entry.decision)
+        .collect();
+    assert_eq!(bash, ["deny"]);
+    finish(&mut h);
+
+    // The next turn is the owner's: the desk follows the brain's state.
+    say(&mut h, "user_local", "@Chief look around");
+    h.agents.hold(true);
+    h.step_to_prompts(2);
+    wait_turn(&mut h);
+    assert_eq!(decision(&ask("Bash", json!({"command": "ls -la"}))), None);
+    finish(&mut h);
+    assert!(audit::verify(&root(&h)).unwrap().broken.is_none());
 }

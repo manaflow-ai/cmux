@@ -534,6 +534,7 @@ impl Brain {
         // a turn that carries another person's text runs with policy `ask`
         // and every local effect it asks for is refused at once
         // (`turn_permission`), with no question to anyone.
+        self.unpublish_rights();
         self.turn_ask = items.iter().any(Queued::requires_approval);
         self.last_turn_ask = self.turn_ask;
         // A turn only wake notes started is a wake run (memory.rs): its

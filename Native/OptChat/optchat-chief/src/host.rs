@@ -1849,6 +1849,9 @@ fn start(
     );
     // `optchat-chief settings` reaches the brain, which owns the settings.
     let settings_tx = Mutex::new(tx.clone());
+    // The turn's tool hook is answered here, not behind the brain's queue.
+    let rights_desk = crate::brain::RightsDesk::new(tx.clone());
+    let desk = rights_desk.clone();
     let control: crate::tools::Control = Arc::new(move |request: crate::tools::ControlRequest| {
         use crate::tools::ControlRequest;
         let tx = settings_tx.lock().expect("settings tx").clone();
@@ -1871,6 +1874,9 @@ fn start(
                     .map_err(late)
             }
             ControlRequest::RightsHook { phase, payload } => {
+                if let Some(answer) = desk.answer(&phase, &payload) {
+                    return Ok(answer.to_string());
+                }
                 let (reply, answer) = channel();
                 tx.send(Input::RightsHook {
                     phase,
@@ -2450,6 +2456,7 @@ fn start(
         ))
     };
     let mut brain = brain;
+    brain.set_rights_desk(rights_desk);
     brain.set_gateway(gateway.clone());
     brain.set_fallback_engine(fallback_engine);
     brain.set_reported_elsewhere(reported_elsewhere);

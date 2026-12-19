@@ -53,7 +53,7 @@ mod reply_ledger;
 mod rights_gate;
 pub use outcome_ledger::{UNTOLD_TAG, UNTOLD_WAIT};
 pub use reply_ledger::{MAX_REPLY_TRIES, NO_REPLY_TAG, REPLY_RETRY_WAITS};
-pub use rights_gate::RightsCtx;
+pub use rights_gate::{RightsCtx, RightsDesk};
 mod send;
 mod side;
 mod spawn_text;
@@ -476,6 +476,12 @@ pub enum Input {
         phase: String,
         payload: serde_json::Value,
         reply: Sender<serde_json::Value>,
+    },
+    /// A call the rights desk refused in an ask turn (`RightsDesk`): it
+    /// counts toward stopping a turn that keeps asking for it.
+    RightsDenied {
+        tool: String,
+        input: Option<serde_json::Value>,
     },
     /// Whether the turn may run a Chief tool with these arguments
     /// (`Brain::turn_gate`).
@@ -1210,6 +1216,9 @@ pub struct Brain {
     repeat_denials: u32,
     /// The rights table and the audit (rights_gate.rs); None: off.
     rights: Option<RightsCtx>,
+    /// Where the turn's tool hook is answered without the brain's queue
+    /// (rights_gate.rs); None: the hook always asks the brain.
+    rights_desk: Option<RightsDesk>,
     /// The owner's change book for this Chief's memory (inspect/edit.rs): a
     /// message the person deletes in the chat is written over with its
     /// tombstone there, journaled and undoable like an inspector delete.
@@ -1529,6 +1538,7 @@ impl Brain {
             steer_due: None,
             reply_waits: reply_ledger::REPLY_RETRY_WAITS.to_vec(),
             rights: None,
+            rights_desk: None,
             memory_editor: None,
         };
         // A host can exit after sub_done persists Done but before deliver
@@ -1979,6 +1989,13 @@ impl Brain {
     }
 
     pub fn step(&mut self, input: Input) {
+        self.apply_input(input);
+        // The rights desk answers the turn's tool hook from this, also while
+        // the brain is busy with the next input.
+        self.publish_rights();
+    }
+
+    fn apply_input(&mut self, input: Input) {
         match input {
             Input::Tick => self.on_tick(),
             Input::Daemon(event) => self.on_daemon(*event),
@@ -2304,6 +2321,9 @@ impl Brain {
                 reply,
             } => {
                 let _ = reply.send(self.rights_hook(&phase, &payload));
+            }
+            Input::RightsDenied { tool, input } => {
+                self.count_denial(&tool, input.as_ref(), approvals::DenyWhy::OtherPerson);
             }
             Input::TurnGate { tool, input, reply } => {
                 let _ = reply.send(self.turn_gate(&tool, &input));
