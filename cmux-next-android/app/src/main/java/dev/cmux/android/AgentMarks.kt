@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.max
 
 /** Agent family and tone rules shared by directory rows, incoming cards and hand-off marks. */
 internal data class AgentMarkSpec(val family: String, val light: Color, val dark: Color)
@@ -107,34 +108,90 @@ internal fun AgentSenderMark(harness: String?, identity: String?, assignedTone: 
     }
 }
 
+/** One logo's geometry in the AgentTrio box, expressed in dp units. */
+internal data class AgentTrioLogoPlacement(
+    val family: String,
+    val centerX: Float,
+    val centerY: Float,
+    val diameter: Float,
+    val tiltDegrees: Float,
+)
+
+/**
+ * AgentTrio geometry shared with the iOS implementation.
+ *
+ * The first provider is the middle logo. Side logos are 86% of its diameter,
+ * tuck 16% under it, drop by 10%, and are drawn first. Gemini's thin star is
+ * optically enlarged by 1.22 so its ink reads the same size as the others.
+ */
+internal fun agentTrioPlacements(harnesses: List<String>, size: Float): Pair<Float, Float> {
+    val providers = harnesses.mapNotNull(::agentFamily).distinct().take(3)
+    if (providers.isEmpty()) return 0f to 0f
+    val side = size * .86f
+    val step = (size + side) / 2f - side * .16f
+    val margin = providers.maxOf { family ->
+        val optical = if (family == "gemini") 1.22f else 1f
+        (if (family == providers.first()) size else side) * (optical - 1f) / 2f
+    }
+    val boxWidth = when (providers.size) {
+        1 -> size + 2f * margin
+        2 -> size + step - (size - side) / 2f + 2f * margin
+        else -> size + 2f * (step - (size - side) / 2f) + 2f * margin
+    }
+    val drop = when (providers.size) {
+        2 -> size * .10f / 2f
+        3 -> size * .10f
+        else -> 0f
+    }
+    val boxHeight = size + drop + 2f * margin
+    return boxWidth to boxHeight
+}
+
 /**
  * The iOS AgentTrio mark used by New Chat and compact agent surfaces. Keep the
- * three logos legible at 30dp while tucking the side marks behind the primary
- * mark. The order is stable so the same provider list renders identically on
- * both platforms.
+ * three logos legible while tucking the side marks behind the primary mark.
  */
 @Composable
 internal fun AgentTrioMark(harnesses: List<String>, size: Dp = 30.dp) {
     val providers = harnesses.mapNotNull(::agentFamily).distinct().take(3)
     val shown = if (providers.isEmpty()) listOf("claude") else providers
-    val px = size.value * LocalDensity.current.density
-    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
-        shown.forEachIndexed { index, family ->
-            val side = index != 1 && shown.size > 1
-            val scale = if (family == "gemini") 1.12f else 1f
-            val x = when {
-                shown.size == 1 -> 0f
-                index == 0 -> -.30f
-                index == 2 -> .30f
-                else -> 0f
-            }
-            val y = if (side) .08f else 0f
-            AgentAvatarMarkView(family, size = if (side) size * .62f else size * .72f,
+    val (boxWidth, boxHeight) = agentTrioPlacements(shown, size.value)
+    val density = LocalDensity.current.density
+    val side = size.value * .86f
+    val step = (size.value + side) / 2f - side * .16f
+    val margin = max(0f, shown.maxOf { family ->
+        val optical = if (family == "gemini") 1.22f else 1f
+        (if (family == shown.first()) size.value else side) * (optical - 1f) / 2f
+    })
+    val top = margin + size.value / 2f
+    val placements = when (shown.size) {
+        1 -> listOf(AgentTrioLogoPlacement(shown[0], margin + size.value / 2f, top, size.value, 0f))
+        2 -> listOf(
+            AgentTrioLogoPlacement(shown[1], margin + size.value / 2f + step,
+                top + size.value * .10f / 2f + (size.value - side) / 2f, side, 3f),
+            AgentTrioLogoPlacement(shown[0], margin + size.value / 2f, top, size.value, 0f),
+        )
+        else -> {
+            val middle = boxWidth / 2f
+            listOf(
+                AgentTrioLogoPlacement(shown[1], middle - step,
+                    top + size.value * .10f + (size.value - side) / 2f, side, -6f),
+                AgentTrioLogoPlacement(shown[2], middle + step,
+                    top + size.value * .10f + (size.value - side) / 2f, side, 6f),
+                AgentTrioLogoPlacement(shown[0], middle, top, size.value, 0f),
+            )
+        }
+    }
+    Box(Modifier.size(boxWidth.dp, boxHeight.dp), contentAlignment = Alignment.Center) {
+        placements.forEach { placement ->
+            val optical = if (placement.family == "gemini") 1.22f else 1f
+            AgentAvatarMarkView(placement.family, size = placement.diameter.dp,
                 modifier = Modifier.graphicsLayer {
-                    translationX = px * x
-                    translationY = px * y
-                    scaleX = scale
-                    scaleY = scale
+                    translationX = (placement.centerX - boxWidth / 2f) * density
+                    translationY = (placement.centerY - boxHeight / 2f) * density
+                    rotationZ = placement.tiltDegrees
+                    scaleX = optical
+                    scaleY = optical
                 })
         }
     }
