@@ -1,3 +1,4 @@
+import CmuxSpinner
 import SwiftUI
 
 /// Where an opened fold's records that are not read yet go (``AgentTurn/missingSteps``): a
@@ -18,8 +19,7 @@ struct MissingStepsRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            ProgressView()
-                .controlSize(.small)
+            CmuxSpinner(size: 16, role: .page)
             Text(String(localized: "mobile.agentChat.missingSteps.loading", defaultValue: "Loading earlier steps\u{2026}", bundle: .module))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
