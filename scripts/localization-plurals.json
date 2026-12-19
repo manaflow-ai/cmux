@@ -793,5 +793,11 @@
     "arguments": [
       1
     ]
+  },
+  "shortcut.keymap.chooser.previewMore": {
+    "source": "This style also changes %ld other shortcuts, all listed in Settings > Keyboard Shortcuts.",
+    "arguments": [
+      1
+    ]
   }
 }
