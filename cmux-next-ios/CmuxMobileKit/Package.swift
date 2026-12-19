@@ -214,12 +214,12 @@ let package = Package(
                 "CmuxMobileDesign",
                 "CmuxMobileRealtime",
                 "CmuxMobileTransport",
+                .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxGhosttyKit", package: "CmuxGhosttyKit", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxMobileSupport", package: "CmuxMobileSupport", condition: .when(platforms: [.iOS])),
                 .product(name: "CmuxSpinner", package: "CmuxSpinner"),
                 .product(name: "CmuxSurfaceLatency", package: "CmuxSurfaceLatency"),
-                // Predictive local echo: the shared Rust engine (cmux-terminal-prediction).
-                .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
+                // Predictive local echo and reclaim retention: shared Rust engines over UniFFI.
             ]
         ),
         // Live Chief calls and agent voice mode, portable part: the Realtime API's events and session
