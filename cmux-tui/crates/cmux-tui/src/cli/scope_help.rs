@@ -496,12 +496,13 @@ pub(super) fn resource_topic(command_args: &[String], surface: Surface) -> Optio
         ["machine", "ls" | "list"] => Some("machine ls".to_owned()),
         // `cmux machine reconnect --help`: an app verb the grammar does not run gets its own
         // help, not the scope's (the Cloud and remote command matrix).
-        [scope, verb]
-            if app_action_help::has_section(scope)
-                && app_action_help::verb_help(scope, verb).is_some()
+        [scope, verb @ ..]
+            if !verb.is_empty()
+                && app_action_help::has_section(scope)
+                && app_action_help::verb_help(scope, &verb.join(" ")).is_some()
                 && !grammar_runs(command_args, surface) =>
         {
-            Some(format!("{scope} {verb}{APP_ACTION_TOPIC}"))
+            Some(format!("{scope} {}{APP_ACTION_TOPIC}", verb.join(" ")))
         }
         [scope, ..] if surface.accepts(scope) || app_action_help::has_section(scope) => {
             Some((*scope).to_string())
@@ -510,10 +511,56 @@ pub(super) fn resource_topic(command_args: &[String], surface: Surface) -> Optio
     }
 }
 
+/// Exact nested action help requested with a trailing help flag. Chat's prompt
+/// parser would otherwise consume the words. Only the catalog's own offered
+/// command names qualify; forwarded arguments and prompt text stay untouched.
+#[cfg(unix)]
+fn nested_action_help(scope: &str, rest: &[String]) -> Option<String> {
+    let (last, verb) = rest.split_last()?;
+    if !matches!(last.as_str(), "-h" | "--help")
+        || verb.len() < 2
+        || verb.iter().any(|word| word.starts_with('-'))
+    {
+        return None;
+    }
+    app_action_help::verb_help(scope, &verb.join(" "))
+}
+
+#[cfg(unix)]
+pub(super) fn print_nested_action_help(scope: &str, rest: &[String]) -> Option<i32> {
+    let help = nested_action_help(scope, rest)?;
+    print!("{help}");
+    Some(0)
+}
+
+#[cfg(unix)]
+pub(super) fn print_chat_scope_help() -> i32 {
+    use super::chat_start::USAGE;
+    let usage = app_action_help::append("chat", USAGE);
+    print!("{}", usage.as_deref().unwrap_or(USAGE));
+    0
+}
+
 #[cfg(test)]
 mod help_topic_parity_tests {
     use super::*;
     use crate::cli::{ParsedCommand, parse};
+
+    #[cfg(unix)]
+    #[test]
+    fn nested_action_help_accepts_only_an_exact_help_request() {
+        let words = |args: &[&str]| args.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        assert!(nested_action_help("chat", &words(&["channel", "create", "--help"])).is_some());
+        assert!(nested_action_help("chat", &words(&["channel", "create", "-h"])).is_some());
+        for args in [
+            &["channel", "create"][..],
+            &["channel", "create", "--", "--help"][..],
+            &["channel create", "--help"][..],
+            &["channel", "unknown", "--help"][..],
+        ] {
+            assert!(nested_action_help("chat", &words(args)).is_none(), "{args:?}");
+        }
+    }
 
     #[test]
     fn prefix_help_matches_suffix_help_for_resource_verbs() {
@@ -523,6 +570,7 @@ mod help_topic_parity_tests {
             (&["tab", "current", "rename"][..], "tab rename"),
             (&["machine", "list"][..], "machine ls"),
             (&["machine", "reconnect"][..], "machine reconnect app-action"),
+            (&["chat", "channel", "create"][..], "chat channel create app-action"),
         ] {
             let prefix = std::iter::once("help")
                 .chain(words.iter().copied())

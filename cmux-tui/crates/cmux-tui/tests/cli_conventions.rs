@@ -237,6 +237,20 @@ fn prefix_help_matches_suffix_help_for_resource_verbs() {
 }
 
 #[test]
+fn nested_catalog_action_gets_offline_help_in_both_spellings() {
+    let cli = Cli::new();
+    let prefix = cli.run(&["help", "chat", "channel", "create"]);
+    let suffix = cli.run(&["chat", "channel", "create", "--help"]);
+    for output in [&prefix, &suffix] {
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        let help = text(&output.stdout);
+        assert!(help.starts_with("usage: cmux chat channel create "), "{help}");
+        assert!(help.contains("--title"), "{help}");
+    }
+    assert_eq!(prefix.stdout, suffix.stdout);
+}
+
+#[test]
 fn every_scope_answers_help_on_stdout() {
     let cli = Cli::new();
     let mut failures = Vec::new();
