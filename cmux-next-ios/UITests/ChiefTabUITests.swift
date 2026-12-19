@@ -87,7 +87,7 @@ final class ChiefTabUITests: XCTestCase {
     @MainActor
     func testChiefSentBubbleStaysAnchoredDuringKeyboardInsetHandoff() {
         for look in ["light", "dark"] {
-            let app = launch(["-cmux-mobile-tab", "chief", "-cmux-mobile-chief-send-flight-probe"], look: look)
+            let app = launch(["-cmux-mobile-tab", "chief"], look: look)
             let field = app.textViews["conversation.composer.text"].firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): Chief composer\n\(app.debugDescription)")
             field.tap()

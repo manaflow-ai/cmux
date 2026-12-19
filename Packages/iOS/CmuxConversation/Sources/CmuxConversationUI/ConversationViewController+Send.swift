@@ -107,6 +107,7 @@ extension ConversationViewController: ConversationComposerViewDelegate {
         let cellOrigin = CGPoint(x: cellFrame.minX, y: cellFrame.minY - collectionView.bounds.minY + collectionView.frame.minY)
         let container = UIView(frame: view.bounds)
         container.isUserInteractionEnabled = false
+        container.accessibilityElementsHidden = false
         // Over the composer: Messages' bubble leaves from behind a clear
         // send-animation glass (private) that only lenses its rim; under our
         // public glass it would turn frosted, so it flies on top.
@@ -161,14 +162,12 @@ extension ConversationViewController: ConversationComposerViewDelegate {
             clip.addSubview(label)
             let mover = UIView(frame: to)
             mover.isUserInteractionEnabled = false
-#if DEBUG
             // Give the Chief send-flight regression a handle for the actual drawn copy. The
             // collection-view cell is hidden during this short flight, so sampling its frame
             // would only measure the destination row rather than the bubble on screen.
             mover.isAccessibilityElement = true
             mover.accessibilityIdentifier = "conversation.send-flight"
             mover.accessibilityLabel = model.message.text
-#endif
             mover.addSubview(bubble)
             mover.addSubview(clip)
             // The photos land under the text (ConversationMessage.bubbleParts): the text flies beneath them, never over.
