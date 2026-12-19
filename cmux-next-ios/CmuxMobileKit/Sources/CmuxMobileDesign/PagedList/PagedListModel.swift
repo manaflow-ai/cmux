@@ -366,6 +366,8 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     }
 
     private func flush() {
+        let tFlush = PagedListTiming.now()
+        defer { PagedListTiming.add("flush", since: tFlush) }
         flushQueued = false
         let changes = pending
         pending = []

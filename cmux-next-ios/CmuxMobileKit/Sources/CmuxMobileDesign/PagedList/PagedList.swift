@@ -440,7 +440,10 @@ extension PagedList where Item: Sendable {
         @ViewBuilder row: @escaping (Item) -> Row,
         @ViewBuilder empty: @escaping () -> Empty
     ) {
-        self.init(direction: model.direction, sections: sections(model.items), phase: model.phase, edge: model.edge,
+        let tGroup = PagedListTiming.now()
+        let grouped = sections(model.items)
+        PagedListTiming.add("group", since: tGroup)
+        self.init(direction: model.direction, sections: grouped, phase: model.phase, edge: model.edge,
                   loadMore: { Task { await model.loadMore() } }, retry: { await model.retry() }, row: row, empty: empty)
         newerEdge = model.newerEdge
         loadNewer = { model.loadNewer() }
