@@ -9,7 +9,7 @@ import { act, createRef } from "react";
 import type { Root } from "react-dom/client";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import { resetRestoredDraftsForTests } from "../src/agent-session/acpmux/chatSnapshot/restoredDraft";
+import { noteDraftAhead, resetRestoredDraftsForTests } from "../src/agent-session/acpmux/chatSnapshot/restoredDraft";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
@@ -428,4 +428,55 @@ test("(r5) another chat's copy stands in nothing", async () => {
   await acpmux.connect();
   await settle();
   expect(prompt()).toBe("");
+});
+
+// cmux#77990 review at 4ab70776: a switch reads the chat's draft ahead (pane/paneSnapshot.ts
+// `chat.select`, restoredDraft.ts `noteDraftAhead`), and that read can answer after the composer drew
+// the chat empty. Text typed in that window was counted as typed on the stood-in draft and written
+// over acpmux's draft. Only a stood-in draft the composer showed counts as one.
+test("(r6) a draft read ahead that lands after the composer drew the chat empty is merged with the typing, never overwritten", async () => {
+  const acpmux = daemon({ "ahead-late": "the saved draft" });
+  await render("ahead-late");
+  expect(prompt()).toBe("");
+  await type("typed at once");
+  await until(() => prompt() === "typed at once", "the typed text");
+  // The switch's read ahead answers now, after the composer drew the chat.
+  noteDraftAhead("ahead-late", "the saved draft");
+  await acpmux.connect();
+  await until(() => prompt() === "the saved draft\n\ntyped at once", "the merged prompt");
+  await until(() => acpmux.held.get("ahead-late") === "the saved draft\n\ntyped at once", "acpmux to keep both");
+  expect(acpmux.writes.some((write) => write.text === "typed at once")).toBe(false);
+});
+
+test("(r7) a draft read ahead before the composer drew the chat stands in, and its read moves nothing", async () => {
+  const acpmux = daemon({ "ahead-early": "drafted earlier" });
+  noteDraftAhead("ahead-early", "drafted earlier");
+  await render("ahead-early");
+  expect(prompt()).toBe("drafted earlier");
+  await acpmux.connect();
+  await settle();
+  await settle();
+  expect(prompt()).toBe("drafted earlier");
+  expect(acpmux.writes).toEqual([]);
+});
+
+// cmux#77990 review at baefcce4: which stood-in prompt the composer drew was a component ref, so a
+// remount while the chat loaded forgot it; typing on the copy then merged with acpmux's same draft.
+test("(r8) typing on the copy's prompt, then a remount before acpmux answers, keeps the typing once", async () => {
+  const acpmux = daemon({ "relaunch-8": "fix the uploader" });
+  serveCopy("relaunch-8", "fix the uploader");
+  await render("relaunch-8");
+  await type(" retries");
+  await until(() => prompt() === "fix the uploader retries", "the typing");
+  await settle();
+  act(() => root?.unmount());
+  root = undefined;
+  await render("relaunch-8");
+  await until(() => prompt() === "fix the uploader retries", "the typing after the remount");
+  await acpmux.connect();
+  await settle();
+  await settle();
+  expect(prompt()).toBe("fix the uploader retries");
+  await until(() => acpmux.held.get("relaunch-8") === "fix the uploader retries", "acpmux to keep the typing");
+  expect(acpmux.writes.some((write) => write.text.includes("fix the uploader\n\n"))).toBe(false);
 });

@@ -98,6 +98,16 @@ export function draftAttachmentsStore(
       contents.delete(oldest);
     }
   };
+  /// Each chat's chips as last read or written, empty lists too, for `peek`: the most recently used chats.
+  const known = new Map<string, ComposerAttachment[]>();
+  const know = (sessionId: string, chips: ComposerAttachment[]) => {
+    known.delete(sessionId);
+    known.set(sessionId, chips.length ? withContents(chips, contents.get(sessionId) ?? []) : []);
+    for (const oldest of known.keys()) {
+      if (known.size <= CONTENTS_KEPT) break;
+      known.delete(oldest);
+    }
+  };
   const authorityFor = (sessionId: string) =>
     readAuthority(sessionId) ?? (hostNewer.has(sessionId) ? "host" : undefined);
   const toHost = async (sessionId: string, attachments: ComposerAttachment[]) => {
@@ -193,14 +203,20 @@ export function draftAttachmentsStore(
     return fromHost;
   };
   return {
+    peek(sessionId) {
+      const chips = known.get(sessionId);
+      return chips ? [...chips] : undefined;
+    },
     async read(sessionId) {
       return ordered(sessionId, async () => {
         const chips = await readSession(sessionId);
         remember(sessionId, chips);
+        know(sessionId, chips);
         return chips;
       });
     },
     async write(sessionId, attachments) {
+      know(sessionId, attachments);
       return ordered(sessionId, async () => {
         remember(sessionId, attachments);
         const { write } = actions();
