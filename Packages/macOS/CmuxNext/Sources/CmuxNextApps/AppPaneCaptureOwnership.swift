@@ -1,5 +1,5 @@
 public import AppKit
-import CmuxNextActions
+public import CmuxNextActions
 
 /// Caller-bound app-pane tabs that may be revealed by a masked screenshot.
 @MainActor
