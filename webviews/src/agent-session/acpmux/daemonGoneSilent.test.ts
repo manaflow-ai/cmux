@@ -401,3 +401,31 @@ test("notifications the app's host makes itself do not keep a silent daemon's so
     client.close();
   }
 });
+
+test("a stalled page does not read its own starvation as a silent daemon", async () => {
+  const { client, socket, request, lost, mockHost } = await connected([]);
+  try {
+    jest.useFakeTimers();
+    socket.silence();
+    const read = request("_acpmux/events", { sessionId: mockHost.sessionId, afterSeq: 0, limit: 1 }, 1_000);
+    read.catch(() => undefined);
+    for (let second = 0; second < 6; second++) {
+      jest.advanceTimersByTime(1_000);
+      await settle();
+    }
+    // The probe is out. The page then stalls for a minute (a host at load 200): its liveness
+    // timer fires that late, with any frame still unread behind it. That is no verdict on the daemon.
+    jest.setSystemTime(Date.now() + 60_000);
+    jest.advanceTimersByTime(1_000);
+    await settle();
+    expect(lost()).toBe(0);
+    // A daemon silent for the full window the page could read in is still given up.
+    for (let second = 0; second < 20 && lost() === 0; second++) {
+      jest.advanceTimersByTime(1_000);
+      await settle();
+    }
+    expect(lost()).toBe(1);
+  } finally {
+    client.close();
+  }
+});
