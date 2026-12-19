@@ -1577,9 +1577,13 @@ filter. Three things to know:
 - **Decoder bounds.** The phone's reader (Rust, cmux-mobile-link
   `stream_zstd.rs`) refuses a window over 16 MiB, a text over 64 MiB, a zstd
   length past zstd's bound for its text, and any envelope that does not decode
-  to exactly its stated length; a refusal closes the channel. So one channel
-  holds at most a 16 MiB window and one 64 MiB message on the phone, the same
-  message bound as before.
+  to exactly its stated length; a refusal closes the channel. A data frame is
+  only kept when it comes in: the reader decodes one envelope per call, as the
+  channel's reader takes messages, so a frame packed with envelopes that each
+  expand to 64 MiB (about 2 KiB each on the wire) costs one 64 MiB message at a
+  time, never the frame's whole expansion. So one channel decodes at most a
+  16 MiB window and one 64 MiB message at a time on the phone, the same message
+  bound as before (review of 2026-12-19).
 - **Before the pairing check.** The reader decodes a message whole before the
   Swift joiner sees it, so a held channel's byte budget
   (`AcpmuxConnection.heldByteLimit`) applies to what is kept, not to the one

@@ -2,7 +2,6 @@
 //! `stream_deflate.rs` for a terminal's `daemon` channel, `stream_zstd.rs` for `acpmux`): Swift
 //! gets the Mac's lines and messages whichever way the Mac sent them.
 
-use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 
 use cmux_mobile_link::{stream_deflate, stream_zstd};
@@ -14,8 +13,8 @@ use crate::CmuxMobileError;
 pub(crate) enum StreamRead {
     Plain,
     Deflate(stream_deflate::StreamDecoder),
-    /// The reader, and the messages one frame completed beyond the first, handed over in order.
-    Zstd(stream_zstd::StreamReader, VecDeque<Vec<u8>>),
+    /// The reader: it keeps the frames and decodes one message per call, as `recv` takes them.
+    Zstd(stream_zstd::StreamReader),
 }
 
 impl StreamRead {
@@ -24,17 +23,18 @@ impl StreamRead {
         if stream_deflate::asked(args) {
             Self::Deflate(stream_deflate::StreamDecoder::new())
         } else if stream_zstd::asked(args) {
-            Self::Zstd(stream_zstd::StreamReader::new(), VecDeque::new())
+            Self::Zstd(stream_zstd::StreamReader::new())
         } else {
             Self::Plain
         }
     }
 
-    /// A message read before: the rest of a frame that completed several.
-    pub(crate) fn ready(&mut self) -> Option<Vec<u8>> {
+    /// A message whose frames came before: the rest of a frame that completed several, decoded
+    /// one at a time (a frame of envelopes never expands all at once).
+    pub(crate) fn ready(&mut self) -> Result<Option<Vec<u8>>, String> {
         match self {
-            Self::Zstd(_, ready) => ready.pop_front(),
-            _ => None,
+            Self::Zstd(reader) => reader.next().map_err(|error| error.to_string()),
+            _ => Ok(None),
         }
     }
 
@@ -48,11 +48,9 @@ impl StreamRead {
                 decoder.feed(frame, &mut out).map_err(|error| error.to_string())?;
                 Ok((!out.is_empty()).then_some(out))
             }
-            Self::Zstd(reader, ready) => {
-                let mut out = Vec::new();
-                reader.feed(frame, &mut out).map_err(|error| error.to_string())?;
-                ready.extend(out);
-                Ok(ready.pop_front())
+            Self::Zstd(reader) => {
+                reader.push(frame).map_err(|error| error.to_string())?;
+                reader.next().map_err(|error| error.to_string())
             }
         }
     }

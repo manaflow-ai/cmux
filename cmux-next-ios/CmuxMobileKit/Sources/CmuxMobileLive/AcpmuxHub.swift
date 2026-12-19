@@ -3302,13 +3302,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     /// Nothing waits for older history any more: the read on the wire stops (its requests are
     /// cancelled) and the page held ahead goes. The next ask reads again.
-    private func stopEarlier() {
+    func stopEarlier() {
         earlierTask?.cancel()
         earlierTask = nil
-        // What a long turn's fill read stays; the read on the wire stops, and the next ask goes on.
+        // What a long turn's fill read stays; the read on the wire stops. A fill whose loading
+        // row is on screen (`wanted`, a reader still open) starts again at once: the row asks only when its steps
+        // change, so it would spin until scrolled away and back.
         for fill in longTurnFills.values {
             fill.task?.cancel()
             fill.task = nil
+            if fill.wanted, readers > 0 { startFill(fill) }
         }
         earlierRetryTask?.cancel()
         earlierRetryTask = nil
@@ -3565,10 +3568,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     // MARK: Older pages kept ahead (ChatPagePrefetcher)
 
     /// What a kept page holds besides its seqs: pages asked for another way are not these.
+    /// `v2`: kept pages may hold a long turn's prompt alone, its middle not read
+    /// (`keptTurnStart`), which a build before that would show as the whole turn, so its `v1`
+    /// pages and these never mix.
     static func pagesShape(_ hub: AcpmuxHub) -> String {
         let kinds = (kinds(hub).arrayValue ?? []).compactMap(\.stringValue).joined(separator: ",")
         let lean = hub.capabilities.contains(leanCapability) ? "|lean" : ""
-        return "v1|\(kinds)|tool\(toolOutputMaxBytes)|joined\(lean)"
+        return "v2|\(kinds)|tool\(toolOutputMaxBytes)|joined\(lean)"
     }
 
     /// Every shape this build asks pages in (with and without the elevation kinds, whole and
@@ -3576,7 +3582,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// pages in. Lean pages draw the same chat, so either is shown.
     static var pagesShapes: [String] {
         [chatKinds, chatKindsWithElevation].flatMap { kinds in
-            let base = "v1|\((kinds.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ","))|tool\(toolOutputMaxBytes)|joined"
+            let base = "v2|\((kinds.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ","))|tool\(toolOutputMaxBytes)|joined"
             return [base, base + "|lean"]
         }
     }

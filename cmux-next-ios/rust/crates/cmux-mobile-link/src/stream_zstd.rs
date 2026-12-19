@@ -23,6 +23,7 @@
 //! the first byte of the channel answers which it chose: 0x01 is this stream, anything else
 //! (text, a deflate envelope) is a Mac that does not know it, read as before ([`StreamReader`]).
 
+use std::collections::VecDeque;
 use zstd::zstd_safe::{self, CCtx, CParameter, DCtx, DParameter, InBuffer, OutBuffer, zstd_sys};
 
 /// The `args.compressions` entry that asks for the stream, and the Mac host's capability.
@@ -241,8 +242,12 @@ pub struct StreamReader {
     /// None until the first byte; then whether the Mac chose the stream.
     chose: Option<bool>,
     decoder: Option<StreamDecoder>,
-    /// An envelope's bytes not whole yet.
+    /// An envelope's bytes not whole yet, and whole envelopes not decoded yet.
     pending: Vec<u8>,
+    /// Where the next envelope in `pending` starts.
+    at: usize,
+    /// Frames of a Mac that did not choose the stream, not handed over yet.
+    passed: VecDeque<Vec<u8>>,
     failed: Option<StreamError>,
 }
 
@@ -256,61 +261,89 @@ impl StreamReader {
         self.chose
     }
 
-    /// Take one data frame; the messages it completes are appended to `out`. After an error
-    /// every call fails with it: nothing after a bad envelope can be read.
-    pub fn feed(&mut self, frame: &[u8], out: &mut Vec<Vec<u8>>) -> Result<(), StreamError> {
+    /// Take one data frame; [`next`](Self::next) then hands over what it completes. Nothing is
+    /// decoded here: a frame of envelopes that each expand to [`MAX_TEXT`] costs the phone one
+    /// message at a time, as its reader takes them, never the frame's whole expansion at once.
+    /// After an error every call fails with it.
+    pub fn push(&mut self, frame: &[u8]) -> Result<(), StreamError> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
         }
-        let result = self.feed_inner(frame, out);
+        let Some(&first) = frame.first() else { return Ok(()) };
+        let chose = *self.chose.get_or_insert(first == MARKER);
+        if !chose {
+            self.passed.push_back(frame.to_vec());
+            return Ok(());
+        }
+        if self.at > 0 && self.at == self.pending.len() {
+            self.pending.clear();
+            self.at = 0;
+        }
+        self.pending.extend_from_slice(frame);
+        Ok(())
+    }
+
+    /// The next whole message (None: none until more frames come), decoding one envelope at
+    /// most. An error loses the stream: every later call fails with it.
+    pub fn next(&mut self) -> Result<Option<Vec<u8>>, StreamError> {
+        if let Some(error) = &self.failed {
+            return Err(error.clone());
+        }
+        if let Some(frame) = self.passed.pop_front() {
+            return Ok(Some(frame));
+        }
+        let result = self.next_envelope();
         if let Err(error) = &result {
             self.failed = Some(error.clone());
             self.pending = Vec::new();
+            self.at = 0;
             self.decoder = None;
         }
         result
     }
 
-    fn feed_inner(&mut self, frame: &[u8], out: &mut Vec<Vec<u8>>) -> Result<(), StreamError> {
-        let Some(&first) = frame.first() else { return Ok(()) };
-        let chose = *self.chose.get_or_insert(first == MARKER);
-        if !chose {
-            out.push(frame.to_vec());
-            return Ok(());
+    fn next_envelope(&mut self) -> Result<Option<Vec<u8>>, StreamError> {
+        let head = &self.pending[self.at..];
+        if head.is_empty() {
+            return Ok(None);
         }
-        self.pending.extend_from_slice(frame);
-        let mut at = 0;
-        let mut missing = 0;
-        while let Some(head) = self.pending.get(at..) {
-            if head.is_empty() {
-                break;
-            }
-            if head[0] != MARKER {
-                return Err(StreamError::NotAnEnvelope);
-            }
-            let Some((text_len, zstd_len)) = header(head) else { break };
-            if text_len > MAX_TEXT {
-                return Err(StreamError::TooLong(text_len));
-            }
-            if zstd_len > body_bound(text_len) {
-                return Err(StreamError::BodyTooLong { got: zstd_len, text: text_len });
-            }
-            let Some(body) = head.get(HEADER_BYTES..HEADER_BYTES + zstd_len) else {
-                // The rest of this envelope comes in later frames.
-                missing = HEADER_BYTES + zstd_len - head.len();
-                break;
-            };
-            let decoder = self.decoder.get_or_insert_with(StreamDecoder::new);
-            out.push(decoder.decode(body, text_len)?);
-            at += HEADER_BYTES + zstd_len;
+        if head[0] != MARKER {
+            return Err(StreamError::NotAnEnvelope);
         }
-        if at == self.pending.len() {
+        let Some((text_len, zstd_len)) = header(head) else { return Ok(None) };
+        if text_len > MAX_TEXT {
+            return Err(StreamError::TooLong(text_len));
+        }
+        if zstd_len > body_bound(text_len) {
+            return Err(StreamError::BodyTooLong { got: zstd_len, text: text_len });
+        }
+        let Some(body) = head.get(HEADER_BYTES..HEADER_BYTES + zstd_len) else {
+            // The rest of this envelope comes in later frames: room for it once, not a
+            // doubling per frame, after dropping what was read.
+            let missing = HEADER_BYTES + zstd_len - head.len();
+            self.pending.drain(..self.at);
+            self.at = 0;
+            self.pending.reserve(missing);
+            return Ok(None);
+        };
+        let decoder = self.decoder.get_or_insert_with(StreamDecoder::new);
+        let message = decoder.decode(body, text_len)?;
+        self.at += HEADER_BYTES + zstd_len;
+        if self.at == self.pending.len() {
             self.pending = Vec::new();
-        } else if at > 0 {
-            self.pending.drain(..at);
+            self.at = 0;
         }
-        // Room for the rest of a large envelope once, not a doubling per frame.
-        self.pending.reserve(missing);
+        Ok(Some(message))
+    }
+
+    /// [`push`](Self::push), then every message the frame completes appended to `out`. This
+    /// decodes the whole frame at once: for tests and the Swift tests' reader only. The phone's
+    /// channels use `push` and `next`, one message at a time.
+    pub fn feed(&mut self, frame: &[u8], out: &mut Vec<Vec<u8>>) -> Result<(), StreamError> {
+        self.push(frame)?;
+        while let Some(message) = self.next()? {
+            out.push(message);
+        }
         Ok(())
     }
 }
@@ -437,6 +470,30 @@ mod tests {
         assert!(!asked(&serde_json::json!({"compressions": "zstd-stream-v1,deflate"})));
         assert!(!asked(&serde_json::json!({"compressions": 2})));
         assert!(!asked(&serde_json::Value::Null));
+    }
+
+    /// A frame packed with envelopes that each expand a lot is kept as bytes when it comes in,
+    /// and decoded one message per `next`, in order: the phone never holds the frame's whole
+    /// expansion at once (review of 2026-12-19: one 256 KiB frame of 64 MiB messages was
+    /// several GiB decoded in one call).
+    #[test]
+    fn a_frame_of_envelopes_is_decoded_one_message_per_call() {
+        let mut encoder = StreamEncoder::new();
+        let texts: Vec<Vec<u8>> = (0..5u8).map(|n| vec![b'a' + n; 4 << 20]).collect();
+        let frame: Vec<u8> = texts.iter().flat_map(|text| encoder.envelope(text).unwrap()).collect();
+        assert!(frame.len() < 64 << 10, "five 4 MiB messages fit one small frame: {}", frame.len());
+        let mut reader = StreamReader::new();
+        reader.push(&frame).unwrap();
+        assert_eq!(reader.chose_stream(), Some(true));
+        for text in &texts {
+            let message = reader.next().unwrap().expect("the next envelope is whole");
+            assert_eq!(&message, text);
+        }
+        assert_eq!(reader.next().unwrap(), None);
+        // A frame after it starts a fresh buffer and still reads.
+        reader.push(&encoder.envelope(b"{}").unwrap()).unwrap();
+        assert_eq!(reader.next().unwrap().as_deref(), Some(&b"{}"[..]));
+        assert_eq!(reader.next().unwrap(), None);
     }
 
     /// The link cuts a message into frames of at most this much (`DATA_CHUNK`).

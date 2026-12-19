@@ -1050,7 +1050,7 @@ impl Receiving {
     /// The next event, a stream's frames read back to the sender's bytes. A stream that cannot
     /// be read (`Err`) ends the channel: nothing after a bad frame can be trusted.
     async fn next(&mut self) -> Result<Option<ChannelEvent>, String> {
-        if let Some(ready) = self.inflate.ready() {
+        if let Some(ready) = self.inflate.ready()? {
             return Ok(Some(ChannelEvent::Data(ready.into())));
         }
         loop {

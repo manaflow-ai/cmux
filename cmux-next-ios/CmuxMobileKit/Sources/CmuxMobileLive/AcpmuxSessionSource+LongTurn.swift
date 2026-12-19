@@ -117,17 +117,24 @@ extension AcpmuxSessionSource {
         let behind = !fill.chunks.isEmpty && (fill.shownChunks < fill.chunks.count || missing.before > fill.below)
         if fill.done || behind { Task { await self.showLongTurn(fill) } }
         if !behind { fill.wanted = true }
+        startFill(fill)
+    }
+
+    /// Starts a run of `fill` unless one runs or the middle is whole.
+    func startFill(_ fill: AcpmuxLongTurnFill) {
         guard fill.task == nil, !fill.done else { return }
         fill.runs += 1
         let run = fill.runs
         fill.task = Task { [weak self] in
-            await self?.fillLongTurn(fill)
+            await self?.fillLongTurn(fill, run: run)
             if fill.runs == run { fill.task = nil }
         }
     }
 
     /// Reads the middle of `fill`'s turn, newest first, until it is whole or nobody reads the chat.
-    private func fillLongTurn(_ fill: AcpmuxLongTurnFill) async {
+    /// `run`: this run's number; a read that lands after a newer run started is dropped, so a
+    /// stretch of the middle is never added twice.
+    private func fillLongTurn(_ fill: AcpmuxLongTurnFill, run: Int) async {
         let mapper = recordMapper
         var next: Task<JSONValue, any Error>?
         var nextBefore = fill.below
@@ -140,6 +147,8 @@ extension AcpmuxSessionSource {
                 next = nil
                 // A fill that stops (nobody reads the chat) stops its read on the wire too.
                 let reply = try await withTaskCancellationHandler { try await read.value } onCancel: { read.cancel() }
+                // Stopped meanwhile, or another run read this stretch: its records are not added.
+                guard !Task.isCancelled, fill.runs == run, fill.below == before else { return }
                 fill.reads += 1
                 let events = reply["events"]?.arrayValue ?? []
                 fill.mark("read \(fill.reads) answered: \(events.count) records")

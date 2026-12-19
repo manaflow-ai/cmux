@@ -87,25 +87,36 @@ async fn read(mut receiver: ChannelReceiver, inbound: mpsc::Sender<Inbound>, zst
     loop {
         match receiver.recv().await {
             Some(ChannelEvent::Data(bytes)) => {
-                let messages = match stream.as_mut() {
-                    Some(reader) => {
-                        let mut out = Vec::new();
-                        if let Err(error) = reader.feed(&bytes, &mut out) {
+                let Some(reader) = stream.as_mut() else {
+                    if let Some(message) = joiner.push(&bytes) {
+                        if inbound.send(Inbound::Message(message)).await.is_err() {
+                            return ("closed".into(), String::new());
+                        }
+                    }
+                    continue;
+                };
+                if let Err(error) = reader.push(&bytes) {
+                    tracing::warn!(%error, "an acpmux connection's zstd stream could not be read");
+                    return ("protocol".into(), error.to_string());
+                }
+                // One message decoded at a time, each handed on before the next: a frame of
+                // envelopes never expands all at once on the phone.
+                loop {
+                    let item = match reader.next() {
+                        Ok(Some(item)) => item,
+                        Ok(None) => break,
+                        Err(error) => {
                             // Nothing after a bad envelope can be read.
                             tracing::warn!(%error, "an acpmux connection's zstd stream could not be read");
                             return ("protocol".into(), error.to_string());
                         }
-                        if reader.chose_stream() == Some(true) {
-                            out
-                        } else {
-                            out.iter().filter_map(|frame| joiner.push(frame)).collect()
+                    };
+                    let message =
+                        if reader.chose_stream() == Some(true) { Some(item) } else { joiner.push(&item) };
+                    if let Some(message) = message {
+                        if inbound.send(Inbound::Message(message)).await.is_err() {
+                            return ("closed".into(), String::new());
                         }
-                    }
-                    None => joiner.push(&bytes).into_iter().collect(),
-                };
-                for message in messages {
-                    if inbound.send(Inbound::Message(message)).await.is_err() {
-                        return ("closed".into(), String::new());
                     }
                 }
             }

@@ -254,6 +254,36 @@ import Testing
         Self.timing("LONGTURN_TIMING stuck-retry: whole \(Self.ms(ContinuousClock.now - asked)) ms after the ask, \(wire.middleReads.count) answered middle reads")
     }
 
+    /// The older reads stop while the opened fold's middle is being read (the first page landing
+    /// on the oldest turn held stops them, `stopEarlier`): the fill starts again by itself, and
+    /// the read that was on the wire when it stopped adds nothing. Before, the row spun until it
+    /// was scrolled away and back, and a run started then could add that stretch twice
+    /// (review of 2026-12-19).
+    @Test func aFillStoppedMidReadGoesOnAndAddsNoStretchTwice() async throws {
+        let steps = 600, log = Self.makeLog(steps: steps, payload: 2_000)
+        let wire = Wire()
+        let hub = AcpmuxHub()
+        let relay = MockMacLink.Shape(roundTrip: .milliseconds(200), bytesPerSecond: 20_000_000 / 8)
+        await hub.bind(try await Self.fake(wire, log: log, stamp: nil, shape: relay).openChannel(service: "acpmux", args: [:]))
+        let source = hub.source(sessionID: "s1", summary: Ahead.summary)
+        let store = AgentChatStore(source: source)
+        defer { withExtendedLifetime((hub, store, source)) {} }
+        await Self.until { store.turns.count == 1 }
+        store.loadEarlier()
+        await Self.until(seconds: 30) { Self.turn(store, "t1")?.missingSteps != nil }
+        #expect(Self.turn(store, "t1")?.missingSteps != nil)
+
+        store.loadMissingSteps(turnID: "t1")
+        // A middle read reached the Mac and its answer is on the wire: stop the reads then.
+        await Self.until(seconds: 30) { !wire.middleReads.isEmpty }
+        source.stopEarlier()
+        await Self.until(seconds: 60) { Self.turn(store, "t1")?.missingSteps == nil }
+        let whole = try #require(Self.turn(store, "t1"))
+        #expect(whole.missingSteps == nil, "the fill went on with nobody asking again")
+        let ids = whole.items.compactMap { if case .tool(let call) = $0 { call.id } else { nil } }
+        #expect(ids == (0 ..< steps).map { "c\($0)" }, "every call once, in order")
+    }
+
     /// Aziz's bar: from the moment the reader reaches the top of what is drawn (the chat's top,
     /// or the fold's loading row), the next screen shows within 3 s on a relay (300 ms round trip,
     /// 20 Mbps) when nothing is on disk, and within 1 s once the read-ahead ran. The turn's
