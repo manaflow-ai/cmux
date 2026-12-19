@@ -10,6 +10,7 @@ export interface SetupModalPayload {
   canSwitchToClassic: boolean;
   switchingToClassic: boolean;
   classicMessage?: string;
+  classicRestoreProgress: { fraction: number; handled: number; total: number } | null;
   step: SetupModalStepId;
   completedSteps: SetupModalStepId[];
   completedCount: number;

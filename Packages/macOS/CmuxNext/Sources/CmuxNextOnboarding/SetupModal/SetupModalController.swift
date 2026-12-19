@@ -253,6 +253,7 @@ public final class SetupModalPresenter {
         upgradingClassic: Bool = false,
         onSwitchToClassic: (@MainActor () async -> String?)? = nil,
         prepareClassicSetup: (@MainActor () async -> Void)? = nil,
+        onClose: (@MainActor (Bool) -> Void)? = nil,
         makeModel: () -> OnboardingModel
     ) {
         if let existing = controller, existing.isPresented { return }
@@ -266,7 +267,9 @@ public final class SetupModalPresenter {
         modal.state.upgradingClassic = upgradingClassic
         modal.state.onSwitchToClassic = onSwitchToClassic
         modal.onClose = { [weak self] _ in
-            if self?.controller?.didPresent == true { FirstLaunchOnboarding(defaults: defaults).markSetupModalFinished() }
+            let didPresent = self?.controller?.didPresent == true
+            if didPresent { FirstLaunchOnboarding(defaults: defaults).markSetupModalFinished() }
+            onClose?(didPresent)
             self?.controller = nil
             cookieSyncGate?.setHeldForImmersive(false)
         }
