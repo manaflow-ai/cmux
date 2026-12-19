@@ -837,6 +837,7 @@ sidebar.nowPlaying.enabled
 sidebar.nowPlaying.otherApps
 sidebar.numbering
 sidebar.pinnedBandsScroll
+sidebar.plus
 sidebar.priorityView.enabled
 sidebar.priorityView.filters
 sidebar.priorityView.showIdle
