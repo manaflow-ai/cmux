@@ -1,7 +1,10 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { Icon } from "../../../agent-session/acpmux/icons/Icon";
+import type { Strings } from "../../shared/i18n";
 import { Button } from "../../../ui/Button";
-import { Tooltip } from "../../../ui/Tooltip";
-import { checkedStep, samplePoints, textSizeChoices } from "../../../ui/textSize";
+import { ScrollArea } from "../../../ui/ScrollArea";
+import { Switch } from "../../../ui/Switch";
+import { Skeleton } from "../../../ui/Skeleton";
 import { COMPUTER_USE_TILE } from "../../../agent-session/acpmux/toolMentionTiles";
 import { BrowserIconStack } from "../BrowserIconStack";
 import {
@@ -13,37 +16,11 @@ import {
   type BrowserImportRow,
   type BrowserImportState,
 } from "../browserImportModel";
-import type { MakeItYoursMaterial } from "../ops";
 import { CMUX_DARK_ICON_DATA_URI } from "../immersive/SplashBezelBounceStage";
 import mobileIphonePreview from "../immersive/assets/mobile-iphone-preview.webp";
 import chatPreview from "./assets/composer.webp";
 import terminalPreview from "./assets/idle-terminal.webp";
-import flatPreview from "./assets/window-flat.webp";
-import shellPreview from "./assets/window-shell.webp";
-import tabSheetPreview from "./assets/window-tab-sheet.webp";
-import type { ChromeStyleId, SetupCallFn, SetupModalPayload } from "./types";
-
-const CHROME_STYLES: ReadonlyArray<{ id: ChromeStyleId; name: string; preview: string }> = [
-  { id: "flat", name: "Flat", preview: flatPreview },
-  { id: "shell", name: "Shell", preview: shellPreview },
-  { id: "connected-tab-sheet", name: "Tab sheet", preview: tabSheetPreview },
-];
-
-const MATERIAL_LABELS: Record<MakeItYoursMaterial, string> = {
-  none: "Solid",
-  frosted: "Frosted",
-  glass: "Glass",
-  "glass-clear": "Clear",
-};
-
-const DENSITY_BODY_POINTS: Record<string, number> = {
-  compact: 12,
-  cozy: 13,
-  default: 13,
-  standard: 13,
-  comfortable: 14,
-  spacious: 14,
-};
+import type { SetupCallFn, SetupModalPayload } from "./types";
 
 function DoneCheckIcon() {
   return (
@@ -93,11 +70,13 @@ function OptionsStep({
   title,
   subtitle,
   artwork,
+  reserveRows,
   children,
 }: {
   title: string;
   subtitle: string;
   artwork?: ReactNode;
+  reserveRows: boolean;
   children: ReactNode;
 }) {
   return (
@@ -109,66 +88,64 @@ function OptionsStep({
         </h1>
         <p className="imm-card-sub sm-stage-sub">{subtitle}</p>
       </div>
-      <div className="sm-options-scroll">{children}</div>
+      <ScrollArea className="sm-import-scroll" viewportClassName="sm-import-viewport">
+        <div className="sm-options-scroll" data-reserve-rows={reserveRows}>
+          {children}
+        </div>
+      </ScrollArea>
     </div>
   );
 }
 
-export function ImportStepPane({ state, call }: { state: SetupModalPayload; call: SetupCallFn }) {
+function BrowserList({ children, detecting }: { children: ReactNode; detecting: boolean }) {
+  return (
+    <ScrollArea className="sm-group-card sm-browser-list" viewportClassName="sm-import-viewport">
+      <ul aria-label="Detected browsers" aria-busy={detecting}>
+        {children}
+      </ul>
+    </ScrollArea>
+  );
+}
+
+function BrowserListSkeleton({ strings }: { strings: Strings }) {
+  return (
+    <output
+      className="sm-group-card sm-browser-list"
+      aria-busy="true"
+      aria-label={strings.t("onboarding.imm.import.checking")}
+    >
+      {[76, 112, 58, 88].map((width) => (
+        <span key={width} className="sm-browser-row" aria-hidden="true">
+          <span className="sm-browser-row-btn">
+            <Skeleton className="sm-browser-icon" />
+            <Skeleton shape="line" style={{ width }} />
+          </span>
+        </span>
+      ))}
+    </output>
+  );
+}
+
+export function ImportStepPane({
+  strings,
+  state,
+  call,
+  detecting,
+}: {
+  strings: Strings;
+  state: SetupModalPayload;
+  call: SetupCallFn;
+  detecting: boolean;
+}) {
   const imp = state.importer as unknown as BrowserImportState;
   const rows = (imp.rows ?? []).filter(isActualWebBrowserRow);
+  // The host starts detection when setup opens and keeps the last results during permission rechecks.
+  const loading = detecting && rows.length === 0;
+  const [reserveRows] = useState(loading);
   const darkTemplateSrcs = useDarkTemplateIcons(rows);
-  const access = imp.phase === "explainingAccess" ? (imp.access ?? null) : null;
   const consent = imp.phase === "confirmingPasswords" ? (imp.consent ?? null) : null;
   const selectedKinds = new Set(imp.kinds ?? []);
   const kindChoices = imp.kindChoices ?? [];
-
-  if (access) {
-    return (
-      <div className="sm-content-stage">
-        <div className="sm-stage-head">
-          <h1 id="sm-step-title" className="imm-card-title sm-stage-title">
-            Allow access to {access.browserName}
-          </h1>
-          <p className="imm-card-sub sm-stage-sub">
-            To import from {access.browserName}, give cmux access to its profile folder.
-          </p>
-        </div>
-
-        <div className="sm-group-card sm-import-subcard">
-          <div className="sm-import-path">{access.folder}</div>
-          {access.notGranted && (
-            <p className="sm-import-warn">cmux didn't get access. Choose {access.folder} in the file picker.</p>
-          )}
-          <div className="sm-import-sub-actions">
-            <Button
-              bare
-              type="button"
-              className="imm-primary-full sm-primary-cta"
-              disabled={access.requesting}
-              onClick={() => call("cmux.onboarding.import.continueAccess")}
-            >
-              <span>{access.requesting ? "Waiting for folder..." : "Choose Folder"}</span>
-              {!access.requesting && (
-                <span className="imm-enter-cap" aria-hidden="true">
-                  ↵
-                </span>
-              )}
-            </Button>
-            <Button
-              bare
-              type="button"
-              className="imm-quiet-link"
-              disabled={access.requesting}
-              onClick={() => call("cmux.onboarding.import.cancelAccess")}
-            >
-              Back to browsers
-            </Button>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   if (consent) {
     const items = consent.keychainItems.length > 0 ? consent.keychainItems.join(", ") : "your browser passwords";
@@ -197,11 +174,6 @@ export function ImportStepPane({ state, call }: { state: SetupModalPayload; call
               onClick={() => call("cmux.onboarding.import.start")}
             >
               <span>{consent.authorizing ? "Authorizing..." : "Begin Importing"}</span>
-              {!consent.authorizing && (
-                <span className="imm-enter-cap" aria-hidden="true">
-                  ↵
-                </span>
-              )}
             </Button>
             <Button
               bare
@@ -236,31 +208,41 @@ export function ImportStepPane({ state, call }: { state: SetupModalPayload; call
   const icons = browserHeaderIcons(rows, darkTemplateSrcs);
   return (
     <OptionsStep
+      reserveRows={reserveRows}
       title="Import Browser Data"
       subtitle="Bring your history, bookmarks, extensions, and sign-ins into cmux’s built-in browser."
       artwork={
-        icons.length > 0 && (
+        (icons.length > 0 || loading || reserveRows) && (
           <div className="bi-root" data-variant="immersive">
-            <BrowserIconStack icons={icons} />
+            {icons.length > 0 || loading ? (
+              <BrowserIconStack icons={icons} />
+            ) : (
+              <div className="bi-icon-stack sm-browser-fallback" aria-hidden="true">
+                <Icon name="browser" size={32} />
+              </div>
+            )}
           </div>
         )
       }
     >
-      {imp.phase === "idle" || imp.phase === "detecting" ? (
-        <div className="sm-group-card sm-import-empty">Checking installed browsers...</div>
+      {loading ? (
+        <BrowserListSkeleton strings={strings} />
       ) : rows.length === 0 ? (
         <div className="sm-group-card sm-import-empty">
           <span className="sm-import-empty-title">No browser profiles detected</span>
           <span className="sm-import-empty-sub">You can import exported bookmarks or history files anytime.</span>
         </div>
       ) : (
-        <div className="sm-group-card sm-browser-list" role="list" aria-label="Detected browsers">
+        <BrowserList detecting={detecting}>
           {rows.map((row, idx) => {
             const key = row.id ?? row.browser ?? `${row.browserName}-${idx}`;
-            const status = rowStatusText(row);
             const isAwaiting = row.kind === "awaiting";
             const rowState = row.state?.kind ?? "idle";
             const needsFDA = Boolean(row.needsFullDiskAccess) && rowState === "idle";
+            const missingHelper = needsFDA && (row.browser !== "safari" || state.safariHelperAvailable !== true);
+            const status = missingHelper
+              ? { text: strings.t("onboarding.setup.safari.unavailable"), tone: "muted" }
+              : rowStatusText(row);
             const isChecked = Boolean(row.checked) && !needsFDA && !isAwaiting;
             const canToggle = !isAwaiting && !needsFDA && imp.editable && rowState === "idle" && Boolean(row.id);
             const iconSrc = row.icon?.src ?? CMUX_DARK_ICON_DATA_URI;
@@ -271,7 +253,7 @@ export function ImportStepPane({ state, call }: { state: SetupModalPayload; call
             const handleRowClick = () => {
               if (isAwaiting && row.browser) {
                 call("cmux.onboarding.import.askAccess", { browser: row.browser });
-              } else if (needsFDA) {
+              } else if (needsFDA && !missingHelper) {
                 call("cmux.onboarding.import.openFullDiskAccess");
               } else if (canToggle && row.id) {
                 call("cmux.onboarding.import.toggleProfile", { id: row.id });
@@ -279,12 +261,12 @@ export function ImportStepPane({ state, call }: { state: SetupModalPayload; call
             };
 
             return (
-              <div key={key} className="sm-browser-row" role="listitem" data-checked={isChecked}>
+              <li key={key} className="sm-browser-row" data-checked={isChecked}>
                 <Button
                   bare
                   type="button"
                   className="sm-browser-row-btn"
-                  disabled={!isAwaiting && !needsFDA && !canToggle}
+                  disabled={detecting || missingHelper || (!isAwaiting && !needsFDA && !canToggle)}
                   aria-label={isAwaiting ? `Allow Access to ${row.browserName} folder` : undefined}
                   aria-pressed={canToggle ? isChecked : undefined}
                   onClick={handleRowClick}
@@ -315,7 +297,7 @@ export function ImportStepPane({ state, call }: { state: SetupModalPayload; call
                     )}
                   </span>
 
-                  {isAwaiting || needsFDA ? (
+                  {missingHelper ? null : isAwaiting || needsFDA ? (
                     <span className="sm-row-pill">Allow Access</span>
                   ) : rowState === "done" ? (
                     <span className="sm-row-done" aria-label="Imported">
@@ -329,10 +311,10 @@ export function ImportStepPane({ state, call }: { state: SetupModalPayload; call
                     </span>
                   )}
                 </Button>
-              </div>
+              </li>
             );
           })}
-        </div>
+        </BrowserList>
       )}
 
       {summaryText && (
@@ -347,50 +329,47 @@ export function ImportStepPane({ state, call }: { state: SetupModalPayload; call
       {kindChoices.length > 0 && (
         <div className="sm-import-section">
           <div className="sm-setting-label">Include</div>
-          <div className="sm-kind-chips" role="group" aria-label="Data to import">
+          <fieldset className="sm-kind-chips" aria-label="Data to import" disabled={!imp.editable}>
             {kindChoices.map((kind) => {
               const on = selectedKinds.has(kind);
               const label = IMPORT_KIND_LABELS[kind] ?? kind;
               return (
-                <Button
-                  bare
-                  key={kind}
-                  type="button"
-                  className="sm-kind-chip"
-                  role="checkbox"
-                  aria-checked={on}
-                  disabled={!imp.editable}
-                  onClick={() => call("cmux.onboarding.import.toggleKind", { kind })}
-                >
+                <label key={kind} className="sm-kind-chip">
+                  <input
+                    type="checkbox"
+                    className="bi-kind-input"
+                    aria-label={label}
+                    checked={on}
+                    onChange={() => call("cmux.onboarding.import.toggleKind", { kind })}
+                  />
                   <span className="sm-kind-check" data-active={on} aria-hidden="true">
                     {on && <DoneCheckIcon />}
                   </span>
                   <span>{label}</span>
-                </Button>
+                </label>
               );
             })}
-          </div>
+          </fieldset>
         </div>
       )}
 
       <div className="sm-sync-row">
         <div className="sm-sync-copy">
-          <div className="sm-sync-title">Keep history in sync</div>
+          <div id="sm-sync-label" className="sm-sync-title">
+            Keep history in sync
+          </div>
           <div className="sm-sync-detail">Automatically mirror new browser history into cmux.</div>
         </div>
-        <Button
-          bare
-          type="button"
-          role="switch"
-          aria-checked={imp.keepsHistoryInSync}
-          aria-label="Keep history in sync"
-          className="imm-switch"
-          data-on={imp.keepsHistoryInSync}
+        <Switch
+          nativeButton
+          render={<button type="button" aria-labelledby="sm-sync-label" />}
+          className="ui-switch-tahoe"
+          size="sm"
+          aria-labelledby="sm-sync-label"
+          checked={imp.keepsHistoryInSync}
           disabled={!imp.editable}
-          onClick={() => call("cmux.onboarding.import.toggleKeepInSync")}
-        >
-          <span className="imm-switch-thumb" />
-        </Button>
+          onCheckedChange={() => call("cmux.onboarding.import.toggleKeepInSync")}
+        />
       </div>
     </OptionsStep>
   );
@@ -415,35 +394,23 @@ export function MobileQRStepPane({ state }: { state: SetupModalPayload }) {
         </div>
 
         <div className="imm-mobile-qr-hero">
-          <div className="imm-mobile-qr-plate">
-            {state.mobileQRDataURI ? (
+          {state.mobileQRDataURI && (
+            <div className="imm-mobile-qr-plate">
               <img
                 className="imm-qr-img sm-qr-img"
                 src={state.mobileQRDataURI}
                 alt={`QR code for ${state.mobileQRURL}`}
-                width={188}
-                height={188}
+                width={150}
+                height={150}
+                draggable={false}
               />
-            ) : (
-              <div className="sm-qr-placeholder" />
-            )}
-          </div>
+            </div>
+          )}
           <span className="imm-mobile-url">cmux.com/ios</span>
         </div>
       </div>
 
-      <div className="imm-mobile-right sm-mobile-right" aria-hidden="true">
-        <div className="imm-mobile-phone-mask sm-mobile-phone-mask">
-          <img
-            className="imm-mobile-phone-img"
-            src={mobileIphonePreview}
-            alt=""
-            width={206}
-            height={424}
-            draggable={false}
-          />
-        </div>
-      </div>
+      <img className="sm-mobile-phone" src={mobileIphonePreview} alt="" width={640} height={1319} draggable={false} />
     </div>
   );
 }
@@ -579,26 +546,41 @@ export function PermissionsStepPane({ state, call }: { state: SetupModalPayload;
   );
 }
 
-export function WorkStyleStepPane({ state, call }: { state: SetupModalPayload; call: SetupCallFn }) {
-  const active = state.makeItYours.workStyle;
-
+export function PreviewHeading({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="sm-content-stage">
-      <div className="sm-stage-head">
-        <h1 id="sm-step-title" className="imm-card-title sm-stage-title">
-          Choose your work style
-        </h1>
-        <p className="imm-card-sub sm-stage-sub">
-          Choose what opens in new workspaces and tabs. Change it anytime in Settings under Work Style.
-        </p>
-      </div>
+    <div className="imm-card-header sm-preview-heading">
+      <h1 id="sm-step-title" className="imm-card-title" dir="auto">
+        {title}
+      </h1>
+      <p className="imm-card-sub" dir="auto">
+        {children}
+      </p>
+    </div>
+  );
+}
 
+export function WorkStyleStepPane({
+  state,
+  call,
+  strings,
+}: {
+  state: SetupModalPayload;
+  call: SetupCallFn;
+  strings: Strings;
+}) {
+  const active = state.makeItYours.workStyle;
+  return (
+    <div className="sm-content-stage sm-work">
+      <PreviewHeading title={strings.t("onboarding.setup.work.title")}>
+        {strings.t("onboarding.setup.work.default")}
+        <br />
+        {strings.t("onboarding.setup.work.settings")}
+      </PreviewHeading>
       <div className="imm-wf-grid sm-wf-grid">
         <Button
           bare
           type="button"
-          className="imm-wf-card sm-wf-card"
-          data-active={active === "terminal"}
+          className="sm-wf-card"
           aria-pressed={active === "terminal"}
           onClick={() => call("cmux.onboarding.makeItYours.workStyle", { value: "terminal" })}
         >
@@ -606,16 +588,17 @@ export function WorkStyleStepPane({ state, call }: { state: SetupModalPayload; c
             <img src={terminalPreview} alt="" draggable={false} />
           </div>
           <div className="imm-wf-copy">
-            <div className="imm-wf-name">Terminal</div>
-            <div className="imm-wf-desc">⌘N and ⌘T open a terminal for commands and CLI agents.</div>
+            <div className="imm-wf-name">Terminal{active === "terminal" && <Icon name="status.check" size={14} />}</div>
+            <div className="imm-wf-desc" dir="auto">
+              {strings.t("onboarding.setup.work.terminal")}
+            </div>
           </div>
         </Button>
 
         <Button
           bare
           type="button"
-          className="imm-wf-card sm-wf-card"
-          data-active={active === "gui"}
+          className="sm-wf-card"
           aria-pressed={active === "gui"}
           onClick={() => call("cmux.onboarding.makeItYours.workStyle", { value: "gui" })}
         >
@@ -623,241 +606,13 @@ export function WorkStyleStepPane({ state, call }: { state: SetupModalPayload; c
             <img src={chatPreview} alt="" draggable={false} />
           </div>
           <div className="imm-wf-copy">
-            <div className="imm-wf-name">Chat</div>
-            <div className="imm-wf-desc">⌘N and ⌘T open a chat for agents, commands, and URLs.</div>
+            <div className="imm-wf-name">Chat{active === "gui" && <Icon name="status.check" size={14} />}</div>
+            <div className="imm-wf-desc" dir="auto">
+              {strings.t("onboarding.setup.work.chat")}
+            </div>
           </div>
         </Button>
       </div>
     </div>
-  );
-}
-
-export function MakeItYoursStepPane({ state, call }: { state: SetupModalPayload; call: SetupCallFn }) {
-  const m = state.makeItYours;
-  const coreIds = new Set(["compact", "cozy", "default", "standard", "comfortable"]);
-  const filteredDensities = m.densities.filter((d) => coreIds.has(d.id.toLowerCase()));
-  const visibleDensities = filteredDensities.length >= 2 ? filteredDensities : m.densities;
-
-  const densityBodyPoints = DENSITY_BODY_POINTS[m.density] ?? 13;
-  const sizeChoices = textSizeChoices(densityBodyPoints);
-  const activeSizeStep = checkedStep(state.textSize ?? null, densityBodyPoints);
-  const activeSizeIndex = Math.max(
-    0,
-    sizeChoices.findIndex((c) => c.step === (activeSizeStep ?? "default")),
-  );
-  const displayPoints =
-    typeof state.textSize === "number"
-      ? Math.round(state.textSize)
-      : Math.round(samplePoints(sizeChoices[activeSizeIndex], densityBodyPoints));
-
-  const selectSizeByIndex = (idx: number) => {
-    const clamped = Math.max(0, Math.min(sizeChoices.length - 1, idx));
-    const choice = sizeChoices[clamped];
-    if (!choice) return;
-    call("cmux.onboarding.makeItYours.textSize", { value: choice.points });
-  };
-
-  const paintings = m.backgrounds.filter((bg) => bg.id !== "daily" && !bg.id.startsWith("shader:"));
-  const shaders = m.backgrounds.filter((bg) => bg.id.startsWith("shader:"));
-  const featuredBackgrounds =
-    shaders.length > 0
-      ? [...paintings.slice(0, 5), ...shaders.slice(0, 3), ...paintings.slice(5, 8)]
-      : paintings.slice(0, 11);
-  const activeBg = m.backgrounds.find((bg) => bg.id === m.background);
-  const activeIsLive = Boolean(activeBg?.id.startsWith("shader:"));
-  const activeBackgroundName = activeBg ? `${activeBg.name || activeBg.id}${activeIsLive ? " (Live)" : ""}` : "";
-  const hasBackdrop = m.background !== null;
-
-  return (
-    <OptionsStep title="Make cmux yours" subtitle="Use Peek to see your changes in the workspace.">
-      <div className="sm-window-section">
-        <div className="sm-setting-label" id="sm-window-label">
-          Window style
-        </div>
-        <div className="sm-window-options" role="radiogroup" aria-labelledby="sm-window-label">
-          {CHROME_STYLES.map((style) => (
-            <label className="sm-window-choice" key={style.id}>
-              <input
-                type="radio"
-                name="window-style"
-                value={style.id}
-                checked={state.chromeStyle === style.id}
-                onChange={() => call("cmux.onboarding.makeItYours.chromeStyle", { value: style.id })}
-              />
-              <img
-                className="sm-window-preview"
-                src={style.preview}
-                width={918}
-                height={398}
-                alt=""
-                draggable={false}
-              />
-              <span className="sm-window-caption">
-                {style.name}
-                {state.chromeStyle === style.id && <DoneCheckIcon />}
-              </span>
-            </label>
-          ))}
-        </div>
-      </div>
-
-      <div className="sm-yours-group">
-        {visibleDensities.length > 0 && (
-          <div className="sm-setting-row">
-            <div className="sm-setting-label">Density</div>
-            <div className="imm-seg-control sm-seg-uniform" role="radiogroup" aria-label="Density">
-              {visibleDensities.map((d) => {
-                const label = d.id.toLowerCase() === "cozy" || d.name === "Default" ? "Standard" : d.name;
-                return (
-                  <Button
-                    bare
-                    key={d.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={m.density === d.id}
-                    className="imm-seg-btn sm-seg-btn"
-                    data-active={m.density === d.id}
-                    onClick={() => call("cmux.onboarding.makeItYours.density", { value: d.id })}
-                  >
-                    {label}
-                  </Button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        <div className="sm-setting-row">
-          <div className="sm-setting-label">Text size</div>
-          <div className="imm-textsize-slider-wrap sm-textsize-uniform">
-            <Button
-              bare
-              type="button"
-              className="imm-textsize-a imm-textsize-a--sm"
-              aria-label="Smaller text size"
-              disabled={activeSizeIndex <= 0}
-              onClick={() => selectSizeByIndex(activeSizeIndex - 1)}
-            >
-              A
-            </Button>
-            <div className="imm-textsize-track">
-              <div className="imm-textsize-rail" aria-hidden="true" />
-              <div className="imm-textsize-ticks" aria-hidden="true">
-                {sizeChoices.map((choice, idx) => (
-                  <span key={choice.step} className="imm-textsize-tick" data-active={idx === activeSizeIndex} />
-                ))}
-              </div>
-              <div
-                className="imm-textsize-thumb"
-                aria-hidden="true"
-                style={{
-                  left: `${(activeSizeIndex / Math.max(1, sizeChoices.length - 1)) * 100}%`,
-                }}
-              />
-              <input
-                type="range"
-                className="imm-textsize-input"
-                aria-label="Text size"
-                aria-valuetext={`${displayPoints} pt`}
-                min={0}
-                max={sizeChoices.length - 1}
-                step={1}
-                value={activeSizeIndex}
-                onChange={(e) => selectSizeByIndex(Number(e.target.value))}
-              />
-            </div>
-            <Button
-              bare
-              type="button"
-              className="imm-textsize-a imm-textsize-a--lg"
-              aria-label="Larger text size"
-              disabled={activeSizeIndex >= sizeChoices.length - 1}
-              onClick={() => selectSizeByIndex(activeSizeIndex + 1)}
-            >
-              A
-            </Button>
-            <span className="imm-textsize-pt sm-tabular-pt" dir="ltr">
-              {displayPoints} pt
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <div className="sm-backdrop-section">
-        <div className="sm-backdrop-head">
-          <div className="sm-setting-label">Background</div>
-          {activeBackgroundName && <div className="sm-backdrop-name">{activeBackgroundName}</div>}
-        </div>
-
-        <div className="sm-bg-grid">
-          <Tooltip /* tooltip-allow: tile shows picture without name */ label="None">
-            <Button
-              bare
-              type="button"
-              className="sm-bg-tile-btn"
-              aria-pressed={m.background === null}
-              onClick={() => call("cmux.onboarding.makeItYours.background", { id: null })}
-            >
-              <span className="sm-bg-tile">
-                <span className="imm-bg-none-label">None</span>
-              </span>
-            </Button>
-          </Tooltip>
-          {featuredBackgrounds.map((bg) => {
-            const isLive = bg.id.startsWith("shader:");
-            const bgLabel = bg.name || bg.id;
-            const tooltipLabel = isLive ? `${bgLabel} (Live)` : bgLabel;
-            return (
-              <Tooltip key={bg.id} /* tooltip-allow: tile shows picture without name */ label={tooltipLabel}>
-                <Button
-                  bare
-                  type="button"
-                  className="sm-bg-tile-btn"
-                  aria-pressed={m.background === bg.id}
-                  aria-label={tooltipLabel}
-                  onClick={() => call("cmux.onboarding.makeItYours.background", { id: bg.id })}
-                >
-                  <span className="sm-bg-tile">
-                    {bg.preview ? (
-                      <img src={bg.preview.src} alt={bgLabel} />
-                    ) : (
-                      <span className="imm-bg-none-label">{bgLabel}</span>
-                    )}
-                    {isLive && (
-                      <svg className="sm-live-icon" viewBox="0 0 16 16" aria-hidden="true">
-                        <circle cx="8" cy="8" r="5.75" fill="none" stroke="currentColor" />
-                        <path d="M6.5 5.25 11 8l-4.5 2.75Z" fill="currentColor" />
-                      </svg>
-                    )}
-                  </span>
-                </Button>
-              </Tooltip>
-            );
-          })}
-        </div>
-
-        {hasBackdrop && m.materials.length > 0 && (
-          <div className="sm-setting-row">
-            <div className="sm-setting-label">Surface blur</div>
-            <div className="imm-seg-control sm-seg-uniform" role="radiogroup" aria-label="Surface blur">
-              {m.materials.map((mat) => (
-                <Button
-                  bare
-                  key={mat}
-                  type="button"
-                  role="radio"
-                  aria-checked={(m.material ?? "frosted") === mat}
-                  className="imm-seg-btn sm-seg-btn"
-                  data-active={(m.material ?? "frosted") === mat}
-                  onClick={() => call("cmux.onboarding.makeItYours.material", { value: mat })}
-                >
-                  {MATERIAL_LABELS[mat]}
-                </Button>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-    </OptionsStep>
   );
 }
