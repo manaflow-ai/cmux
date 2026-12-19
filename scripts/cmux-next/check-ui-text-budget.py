@@ -213,9 +213,14 @@ def schema_texts(root: str) -> tuple[list[Text], set[str]]:
     return texts, owned
 
 
-def collect(root: str) -> list[Text]:
-    texts, owned = schema_texts(root)
-    for path in tables(root):
+_COLLECT_CTX: tuple[str, set[str]] | None = None
+
+
+def _collect_table_chunk(paths: list[str]) -> list[Text]:
+    assert _COLLECT_CTX is not None
+    root, owned = _COLLECT_CTX
+    out: list[Text] = []
+    for path in paths:
         rel = os.path.relpath(path, root)
         # An entry file of a one-file-per-key table (<Table>.xcstrings.d/<key>.xcstrings,
         # scripts/cmux-next/string_catalogs.py) is judged and listed as its table's.
@@ -226,7 +231,29 @@ def collect(root: str) -> list[Text]:
         for key, entry in (data.get("strings") or {}).items():
             if key in owned:
                 continue
-            texts.append(Text(rel, key, english(entry, key), kind_of(key)))
+            out.append(Text(rel, key, english(entry, key), kind_of(key)))
+    return out
+
+
+def collect(root: str) -> list[Text]:
+    texts, owned = schema_texts(root)
+    all_tables = tables(root)
+    global _COLLECT_CTX
+    _COLLECT_CTX = (root, owned)
+    workers = min(os.cpu_count() or 1, 16)
+    try:
+        if (len(all_tables) >= 128 and workers >= 2 and sys.platform.startswith("linux")
+                and getattr(sys.modules.get(__name__), "_collect_table_chunk", None) is _collect_table_chunk):
+            import multiprocessing
+            from concurrent.futures import ProcessPoolExecutor
+            chunks = [all_tables[i:i + 128] for i in range(0, len(all_tables), 128)]
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for group in pool.map(_collect_table_chunk, chunks):
+                    texts.extend(group)
+        else:
+            texts.extend(_collect_table_chunk(all_tables))
+    finally:
+        _COLLECT_CTX = None
     return texts
 
 
