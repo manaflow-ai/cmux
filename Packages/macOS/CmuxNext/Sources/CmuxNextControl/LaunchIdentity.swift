@@ -173,7 +173,7 @@ public struct LaunchIdentity: Sendable, Equatable {
                                         "CLOUD_SECRETS_FILE", "CLOUD_SECRETS_SERVICE", "KEYS_AUDIT_FILE",
                                         "MCP_UPSTREAMS_DIR", "MUX_PLUGINS_DIR", "CLASSIC_IMPORT_DIR",
                                         "SETTINGS_BUILD_DEFAULTS",
-                                        "CLOUD_ENV", "CLOUD_BACKEND", "CLOUD_RUNTIME"].map { "CMUX_NEXT_" + $0 }
+                                        "CLOUD_ENV", "CLOUD_BACKEND", "CLOUD_RUNTIME", "STATE_ROOT"].map { "CMUX_NEXT_" + $0 }
 
     /// The Cloud selection an app exports to its own terminals once its Cloud bootstrap resolves (AppDelegate):
     /// the `cmux` CLI there reads them as that app's backend. A person or a script may set them on purpose to

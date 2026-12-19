@@ -23,4 +23,15 @@ import Testing
         let stripped = LaunchIdentity.inheritedKeys(processEnvironment: ["ACPMUX_HOST_BUDGET": "/Users/me/b.json"], bundledEnvironment: [:])
         #expect(!stripped.contains("ACPMUX_HOST_BUDGET"))
     }
+
+    /// A side-instance launch carries its explicit state root through the app's inherited-environment strip, so the
+    /// daemon, acpmux and bundled CLI resolve the same credential namespace.
+    @Test func anExplicitStateRootSurvivesFromAnotherCmux() {
+        let environment = [
+            "CMUX_BUNDLE_ID": "com.cmuxterm.app.nightly",
+            NextSupport.stateRootKey: "/tmp/cmux-side/state"
+        ]
+        let stripped = LaunchIdentity.inheritedKeys(processEnvironment: environment, bundledEnvironment: [:])
+        #expect(stripped.contains(NextSupport.stateRootKey))
+    }
 }
