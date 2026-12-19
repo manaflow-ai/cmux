@@ -442,7 +442,7 @@ struct ChatComposer: View {
     /// showed only after the first message).
     private var hasPicker: Bool {
         store.newChatPickerLoading || store.currentModelID != nil || !store.models.isEmpty || !store.modes.isEmpty
-            || store.effortOption?.options.isEmpty == false
+            || store.effortOption?.options.isEmpty == false || !store.accounts.isEmpty
     }
 
     /// The pill on its own row: the field is open and the text is an accessibility size.
@@ -456,6 +456,7 @@ struct ChatComposer: View {
             // The model row is there whenever the agent offers models, even when the current one
             // is not among them (a default the account lacks, D4).
             if store.currentModelID != nil || !store.models.isEmpty { modelSubmenu }
+            if !store.accounts.isEmpty { accountSubmenu }
             if !store.modes.isEmpty { modeSubmenu }
             if let effort = store.effortOption, !effort.options.isEmpty { effortSubmenu(effort) }
             // Above the other agents: with the keyboard up the menu is short, and below a list of
@@ -498,9 +499,34 @@ struct ChatComposer: View {
         .disabled(store.newChatPickerLoading)
         .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : "Mode")
         .accessibilityValue(store.newChatPickerLoading ? Text("Loading")
-            : Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
+            : Text([store.currentModelName ?? store.currentModelID, currentAccountName, currentModeName, currentEffortName]
                 .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
+    }
+
+    /// Provider accounts for this chat. Selecting a built-in CLI login sends nil, which lets the
+    /// Mac resolve the family/workspace default exactly as its own Account menu does.
+    private var accountSubmenu: some View {
+        Menu {
+            ForEach(store.accounts) { account in
+                Toggle(account.displayName, isOn: Binding(
+                    get: { account.active },
+                    set: { on in
+                        guard on else { return }
+                        store.setAccount(account.builtin ? nil : account.id)
+                    }))
+                    .disabled(!account.enabled || !account.signedIn)
+            }
+        } label: {
+            Text("Account")
+            if let currentAccountName { Text(currentAccountName) }
+        }
+        .menuOrder(.fixed)
+        .accessibilityIdentifier("agentChat.composer.account")
+    }
+
+    private var currentAccountName: String? {
+        store.accounts.first(where: \.active)?.displayName
     }
 
     /// The pill as the Mac's model chip draws it: the harness's mark, the model in full weight, and

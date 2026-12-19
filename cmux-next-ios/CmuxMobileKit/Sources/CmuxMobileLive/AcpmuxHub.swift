@@ -1392,6 +1392,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     _ = try await hub.request("session/set_model", .object(["sessionId": session, "modelId": .string(id)]))
                     // The menu's check follows the pick (no record carries the model change).
                     if !self.knownModels.isEmpty { self.emitLocal(.modelsAvailable(self.knownModels, current: id)) }
+                case .setAccount(let id):
+                    // A route switch follows the Mac picker and takes effect after the current
+                    // turn. nil returns the chat to its configured family/workspace default.
+                    var params: [String: JSONValue] = [
+                        "sessionId": session,
+                        "when": .string("after-turn"),
+                    ]
+                    params["routeId"] = id.map(JSONValue.string) ?? .null
+                    _ = try await hub.request("_acpmux/chat/route.set", .object(params))
+                    self.refreshAccounts()
                 case .setHarness:
                     // A started chat keeps its agent: the composer opens a new chat on the other.
                     break
@@ -1426,7 +1436,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             } catch {
                 let said = AcpmuxSessionSource.message(error, macName: self.summary.macName)
                 switch intent {
-                case .setModel, .setMode, .setConfigOption:
+                case .setModel, .setAccount, .setMode, .setConfigOption:
                     // A pick a new chat got before it opened here (StartOnSend's late picks) shows when it opens.
                     hub.noteRefusedPicks([said], session: self.sessionID)
                 default:
@@ -2582,6 +2592,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         gapTask?.cancel()
         earlierTask?.cancel()
         earlierRetryTask?.cancel()
+        accountRefreshTask?.cancel()
         pagesAhead?.forget()
     }
 
@@ -2959,9 +2970,32 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         startGapFill()
         emit(.historyLoading(false))
         saveKept()
+        refreshAccounts()
         // A read made while the link was down is told now, with the link back.
         if seenOwed { markSeen() }
         return false
+    }
+
+    /// Refreshes the route choices after attach and after a pick. Route listing is optional on
+    /// older Macs, so an unsupported or temporarily unavailable method leaves the existing menu
+    /// state untouched and never interrupts transcript loading.
+    private func refreshAccounts() {
+        accountRefreshTask?.cancel()
+        guard let hub, hub.isReady else { return }
+        let sessionID = sessionID
+        let fallbackFamily = summary.harness
+        accountRefreshTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let reply = try await self.call("_acpmux/route/list", ["sessionId": .string(sessionID)])
+                let parsed = Self.accountChoices(reply, fallbackFamily: fallbackFamily)
+                guard !parsed.accounts.isEmpty else { return }
+                self.emit(.accountsAvailable(parsed.accounts, family: parsed.family))
+            } catch {
+                // Route menus were added after the initial mobile pairing protocol. Keep the
+                // chat usable when talking to a daemon that does not expose them yet.
+            }
+        }
     }
 
     // MARK: Reconnect gap (tail-first)
@@ -3202,6 +3236,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     /// The session's models (from attach), for the menu after a pick.
     private var knownModels: [ACPModelInfo] = []
+    /// The latest route list is kept in the replay through `accountsAvailable`, so a reopened chat
+    /// shows the same account choices before its next link read.
+    private var accountRefreshTask: Task<Void, Never>?
 
     /// `_acpmux/attach`'s session detail as chat events: `models` ({currentModelId,
     /// availableModels}), else a config option of category `model`; `modes` ({currentModeId,
@@ -3232,6 +3269,62 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         // than the history the chat opened on).
         if case .bool(let paused)? = detail["queuePaused"] { events.append(.queuePaused(paused, reason: nil)) }
         return events
+    }
+
+    /// Maps `_acpmux/route/list` into the small, credential-safe shape the iOS composer needs.
+    /// Route views intentionally expose names, provider kinds and sign-in state only. The response
+    /// never gets copied into logs or persisted by the phone.
+    static func accountChoices(_ reply: JSONValue, fallbackFamily: String? = nil)
+        -> (accounts: [AgentAccountChoice], family: String?) {
+        func bool(_ value: JSONValue?, default fallback: Bool) -> Bool {
+            if case .bool(let value)? = value { return value }
+            return fallback
+        }
+        let family = reply["family"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? fallbackFamily
+        let activeID = reply["active"]?["routeId"]?.stringValue
+        var accounts: [AgentAccountChoice] = []
+        let builtinIDs = Set(["codex-login", "claude-login", "antigravity-login"])
+        for route in reply["routes"]?.arrayValue ?? [] {
+            guard let id = route["id"]?.stringValue, !id.isEmpty else { continue }
+            let name = route["name"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+                ?? route["kind"]?.stringValue
+                ?? id
+            accounts.append(AgentAccountChoice(
+                id: id,
+                name: name,
+                email: route["email"]?.stringValue,
+                kind: route["kind"]?.stringValue,
+                enabled: bool(route["enabled"], default: true),
+                signedIn: bool(route["signedIn"], default: true),
+                builtin: builtinIDs.contains(id) || bool(route["builtin"], default: false),
+                active: activeID == id))
+        }
+
+        // Built-in CLI logins are returned in `builtins` rather than `routes` by the Mac daemon.
+        // Include the family login even when it is signed out so the picker can explain the empty
+        // state and still provide a stable route id for returning to the default.
+        let builtinFamilies: [String]
+        if let family { builtinFamilies = [family] }
+        else if case .object(let values)? = reply["builtins"] { builtinFamilies = Array(values.keys) }
+        else { builtinFamilies = [] }
+        for builtinFamily in builtinFamilies {
+            guard !builtinFamily.isEmpty else { continue }
+            let id = "(builtinFamily)-login"
+            guard !accounts.contains(where: { $0.id == id }) else { continue }
+            let meta = reply["builtins"]?[builtinFamily]
+            let label = AgentSessionSummary.displayName(harness: builtinFamily) + " login"
+            let defaultActive = activeID == nil && bool(meta?["enabled"], default: true)
+            accounts.append(AgentAccountChoice(
+                id: id,
+                name: label,
+                email: meta?["email"]?.stringValue,
+                kind: id,
+                enabled: bool(meta?["enabled"], default: true),
+                signedIn: bool(meta?["signedIn"], default: true),
+                builtin: true,
+                active: activeID == id || defaultActive))
+        }
+        return (accounts, family)
     }
 
     // MARK: Older history (scrolling up)

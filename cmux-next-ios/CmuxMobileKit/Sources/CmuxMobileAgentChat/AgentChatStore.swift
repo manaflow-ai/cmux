@@ -233,6 +233,8 @@ public final class AgentChatStore {
     public private(set) var configOptions: [ACPConfigOption] = []
     public private(set) var models: [ACPModelInfo] = []
     public private(set) var currentModelID: String?
+    /// Provider accounts the Mac offers for this chat, with the active route marked.
+    public private(set) var accounts: [AgentAccountChoice] = []
     /// Every mode the agent offers, as the Mac's menu lists them: the phone hides none (T45, Aziz:
     ///  "Everything should be allowed by default"). The Mac decides each switch, and a
     /// refusal it sends shows as it comes.
@@ -990,6 +992,10 @@ public final class AgentChatStore {
 
     public func setModel(_ id: String) { source.send(.setModel(id)) }
 
+    /// Select a provider account for this chat. Built-in accounts pass nil to acpmux so the chat
+    /// returns to its configured default route.
+    public func setAccount(_ id: String?) { source.send(.setAccount(id)) }
+
     /// Retry on a finished turn: its prompt goes again with what it attached. An image only
     /// the Mac's record holds is read back first; one that can't be read goes without its
     /// bytes, so the send fails and the draft comes back instead of a prompt without it.
@@ -1040,7 +1046,7 @@ public final class AgentChatStore {
     /// A pick made in the chat this one took the place of (``NewChatPicker/pickIntents``).
     public func replayPick(_ intent: AgentClientIntent) {
         switch intent {
-        case .setHarness, .setModel, .setMode, .setConfigOption: source.send(intent)
+        case .setHarness, .setModel, .setMode, .setConfigOption, .setAccount: source.send(intent)
         default: break
         }
     }
@@ -1409,6 +1415,8 @@ public final class AgentChatStore {
         case .modelsAvailable(let models, let current):
             self.models = models
             currentModelID = current
+        case .accountsAvailable(let accounts, _):
+            self.accounts = accounts
         case .modesAvailable(let modes, let current):
             self.modes = modes
             currentModeID = current

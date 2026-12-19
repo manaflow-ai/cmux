@@ -215,7 +215,7 @@ public final class StartOnSendAgentSource: AgentSessionSource {
                 return
             }
             picker?.pick(intent)
-        case .setModel, .setMode, .setConfigOption:
+        case .setModel, .setMode, .setConfigOption, .setAccount:
             // Before the start: the first message runs with it. While it starts: the started chat
             // gets it after its first messages.
             guard picker?.pick(intent) == true else { return }

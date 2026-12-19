@@ -306,6 +306,8 @@ final class GallerySession: AgentSessionSource {
             ]))
         case .setModel(let id):
             continuation?.yield(.modelsAvailable(scenario.harness.models, current: id))
+        case .setAccount:
+            break
         case .setMode(let id):
             continuation?.yield(.update(.currentMode(id)))
         case .removeQueued(let id), .sendQueuedNow(let id):

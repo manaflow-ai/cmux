@@ -136,6 +136,8 @@ public final class MockAgentSession: AgentSessionSource {
         case .setModel(let id):
             currentModel = id
             emit(.modelsAvailable(modelList, current: id))
+        case .setAccount:
+            break
         case .setHarness:
             // A started chat keeps its agent (the composer opens a new chat on the other).
             break
