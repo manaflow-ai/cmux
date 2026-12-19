@@ -142,7 +142,7 @@ const rows: AcpmuxRow[] = [
   },
 ];
 
-test("a pending command asks on one card: its words in the header, the command once, then Deny, Always Allow, Allow", async () => {
+test("a pending command asks on one card: its words in the header, the command once, then Deny, Allow for this chat, Allow", async () => {
   const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
   const { PermissionPanel } = await import("../src/agent-session/acpmux/permissions/Panel");
   const { groupAskedCalls, withoutAskedCalls } = await import("../src/agent-session/acpmux/permissions/askRows");
@@ -187,7 +187,7 @@ test("a pending command asks on one card: its words in the header, the command o
       .filter((button) => !button.hasAttribute("aria-expanded"))
       .map((button) => readName(button)?.trim());
   // Deny at the leading edge, Always Allow and Allow at the trailing edge.
-  expect(answers()).toEqual(["Deny", "Always Allow", "Allow"]);
+  expect(answers()).toEqual(["Deny", "Allow for this chat", "Allow"]);
   const always = panel.querySelector<HTMLButtonElement>('button[data-decision="allow_chat"]')!;
   expect(always.getAttribute("title")).toBe("Always covers the rest of this chat.");
   // The keyed group draws Esc on Deny and ⌘↩ on Allow; no letter keycaps.
