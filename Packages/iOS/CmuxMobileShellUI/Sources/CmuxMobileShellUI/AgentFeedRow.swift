@@ -152,26 +152,26 @@ struct AgentFeedRow: View, Equatable {
                     quotedMessage(quoted)
                 }
                 if let output = model.presentation.outputText {
-                    AgentFeedInlineText(
-                        text: output,
+                    AgentFeedInlineFullTextContent(
+                        item: model.item,
+                        preview: output,
                         hasMoreText: model.item.fullTextTruncated,
                         lineLimit: 8,
-                        itemID: model.item.itemID,
-                        open: { actions.viewFullText(model.item) }
+                        load: actions.loadFullText
                     )
                 }
                 if let toolLine = model.presentation.toolLine {
                     if model.item.kind == .toolResult {
-                        AgentFeedInlineText(
-                            text: toolLine,
+                        AgentFeedInlineFullTextContent(
+                            item: model.item,
+                            preview: toolLine,
                             hasMoreText: model.item.fullTextTruncated
                                 || model.item.fullTextPreview.map { $0 != toolLine } == true,
                             lineLimit: 2,
-                            itemID: model.item.itemID,
                             textStyle: .caption1,
                             monospaced: true,
                             color: model.item.toolResultIsError ? .systemRed : .secondaryLabel,
-                            open: { actions.viewFullText(model.item) }
+                            load: actions.loadFullText
                         )
                     } else {
                         Text(toolLine)
