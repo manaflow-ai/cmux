@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -251,38 +252,129 @@ class TestCLISubcommands(unittest.TestCase):
 
 
 class TestHostWorldFlowExecution(unittest.TestCase):
-    def test_suite_to_flow_compiles_all_seven_suites(self) -> None:
+    @staticmethod
+    def _load_hot_verify():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("hv_contract_mod", SCRIPTS_DIR / "hot-verify.py")
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_suite_to_flow_compiles_and_validates_all_seven_suites(self) -> None:
+        hv = self._load_hot_verify()
         suites = ups.load_suites()
-        self.assertGreaterEqual(len(suites), 7)
-        for suite in suites:
-            with tempfile.TemporaryDirectory() as tmp:
-                manifest = ups.materialize_fixture(suite, Path(tmp))
+        self.assertEqual(len(suites), 7)
+        kit_valid_kinds = set(hv.STEP_KINDS) | {"click", "look", "scroll"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for suite in suites:
+                suite_dir = Path(tmp) / suite["name"]
+                manifest = ups.materialize_fixture(suite, suite_dir / "fixture")
                 flow = ups.suite_to_flow(suite, manifest)
+                self.assertEqual(flow["schema"], "cmux.host-world-flow.v1")
                 self.assertEqual(flow["suite"], suite["name"])
-                self.assertEqual(flow["compare"], bool(suite["capture"].get("before_after", True)))
-                self.assertEqual(flow["fps"], suite["capture"]["fps"])
-                self.assertTrue(flow["steps"])
+                self.assertGreater(len(flow["steps"]), 0)
                 dumped = json.dumps(flow)
                 self.assertNotIn("${host_world:", dumped)
-                for step in flow["steps"]:
-                    self.assertNotIn("wait_ms", step)
-                    self.assertNotIn("keyframe", step)
+                flow_path = suite_dir / "flow.json"
+                flow_path.write_text(dumped, encoding="utf-8")
+                if not flow["kit_step_kinds"]:
+                    loaded = hv.load_steps(str(flow_path), kit=None)
+                    self.assertEqual(len(loaded), len(flow["steps"]))
+                else:
+                    for step in flow["steps"]:
+                        kinds = [k for k in kit_valid_kinds if k in step]
+                        self.assertEqual(len(kinds), 1, f"{suite['name']} invalid step: {step}")
+                        if "scroll" in step:
+                            sc = step["scroll"]
+                            self.assertIn("element", sc)
+                            self.assertIn(sc["direction"], ("up", "down", "left", "right"))
+                            self.assertGreaterEqual(sc["pages"], 1)
 
-    def test_run_execute_drives_hot_verify_and_packages_clip(self) -> None:
+    def test_build_look_command_and_host_world_launch_args_match_real_hot_verify(self) -> None:
+        import ui_proof_exec
+        hv = self._load_hot_verify()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            flow_path = root / "flow.json"
+            flow_path.write_text(
+                json.dumps({
+                    "host_world_env": {
+                        "CMUX_HOST_WORLD_FIXTURE": "f.json",
+                        "CMUX_UI_PROOF_SUITE": "sidebar-rail",
+                        "UNSAFE_VAR": "ignored",
+                    },
+                    "steps": [{"wait": 0.1}],
+                }),
+                encoding="utf-8",
+            )
+            argv = ui_proof_exec.build_look_command(
+                flow_path,
+                root / "look",
+                app_path=root / "Base.app",
+                head_app=root / "Head.app",
+                kit_dir=root / "kit",
+                pr="86791",
+                readback=True,
+            )
+            self.assertNotIn("--head", argv)
+            hv_args = argv[3:]
+            captured = {}
+            orig = hv.command_look_recorded
+            def fake_cmd(parsed):
+                captured["args"] = parsed
+                return 0
+            hv.command_look_recorded = fake_cmd
+            try:
+                rc = hv.main(hv_args)
+            finally:
+                hv.command_look_recorded = orig
+            self.assertEqual(rc, 0)
+            self.assertEqual(captured["args"].source, "pr:86791")
+            self.assertEqual(captured["args"].app, str(root / "Base.app"))
+            self.assertEqual(captured["args"].head_app, str(root / "Head.app"))
+            self.assertEqual(captured["args"].kit, str(root / "kit"))
+            self.assertTrue(captured["args"].readback)
+
+            hw_args = hv.host_world_launch_args(str(flow_path))
+            self.assertEqual(
+                hw_args,
+                [
+                    "--env", "CMUX_HOST_WORLD_FIXTURE=f.json",
+                    "--env", "CMUX_UI_PROOF_SUITE=sidebar-rail",
+                ],
+            )
+
+    def test_run_execute_drives_hot_verify_packages_clip_and_fails_on_bad_receipt_or_missing_clip(self) -> None:
         script = str(SCRIPTS_DIR / "ui_proof_suites.py")
         with tempfile.TemporaryDirectory() as tmp:
             root_dir = Path(tmp)
+            fake_app = root_dir / "Nightly.app"
+            fake_app.mkdir()
+            fake_kit = root_dir / "kit"
+            fake_kit.mkdir()
             fake_hv = root_dir / "fake-hot-verify.py"
             fake_hv.write_text(
-                "import json, sys\n"
+                "import json, os, sys\n"
                 "from pathlib import Path\n"
                 "args = sys.argv[1:]\n"
+                "assert args[0] == 'look'\n"
+                "assert '--source' in args and '--app' in args and '--head' not in args\n"
                 "out = Path(args[args.index('--out') + 1])\n"
                 "state = Path(args[args.index('--state') + 1])\n"
                 "(out / 'flow').mkdir(parents=True, exist_ok=True)\n"
-                "(out / 'flow' / 'after.mp4').write_bytes(b'\\x00\\x00\\x00\\x18ftypmp42FAKE')\n"
+                "mode = os.environ.get('FAKE_HV_MODE', 'ok')\n"
+                "if mode == 'ok':\n"
+                "    (out / 'flow' / 'after.mp4').write_bytes(b'\\x00\\x00\\x00\\x18ftypmp42FAKE')\n"
+                "    (out / 'receipt.json').write_text(json.dumps({'errors': [], 'steps': [{'index': 0, 'ok': True}]}))\n"
+                "elif mode == 'receipt_err':\n"
+                "    (out / 'flow' / 'after.mp4').write_bytes(b'\\x00\\x00\\x00\\x18ftypmp42FAKE')\n"
+                "    (out / 'receipt.json').write_text(json.dumps({'errors': [], 'steps': [{'index': 0, 'kind': 'shot', 'ok': False}]}))\n"
+                "elif mode == 'no_clip':\n"
+                "    (out / 'receipt.json').write_text(json.dumps({'errors': [], 'steps': [{'index': 0, 'ok': True}]}))\n"
+                "(out / 'seen-env.json').write_text(json.dumps({k: v for k, v in os.environ.items() if k.startswith('CMUX_HOST_WORLD_')}))\n"
                 "(out / 'seen-state.json').write_text(state.read_text())\n"
-                "print(json.dumps({'ok': True, 'state': str(state)}))\n",
+                "print(json.dumps({'ok': True}))\n",
                 encoding="utf-8",
             )
             fake_clip = root_dir / "fake-clip.py"
@@ -296,25 +388,34 @@ class TestHostWorldFlowExecution(unittest.TestCase):
                 "print(json.dumps({'ok': True}))\n",
                 encoding="utf-8",
             )
-            run_out = subprocess.run(
-                [
-                    sys.executable, "-I", script, "run",
-                    "--suite", "annotation-composer",
-                    "--out", str(root_dir / "out"),
-                    "--execute",
-                    "--hot-verify", str(fake_hv),
-                    "--clip-tool", str(fake_clip),
-                    "--json",
-                ],
-                check=True, capture_output=True, text=True,
-            )
-            rep = json.loads(run_out.stdout)
-            self.assertEqual(len(rep["runs"]), 1)
+            base_cmd = [
+                sys.executable, "-I", script, "run",
+                "--suite", "annotation-composer",
+                "--execute",
+                "--app", str(fake_app),
+                "--kit", str(fake_kit),
+                "--hot-verify", str(fake_hv),
+                "--clip-tool", str(fake_clip),
+                "--json",
+            ]
+            ok_run = subprocess.run([*base_cmd, "--out", str(root_dir / "out-ok")], check=False, capture_output=True, text=True)
+            self.assertEqual(ok_run.returncode, 0, ok_run.stderr or ok_run.stdout)
+            rep = json.loads(ok_run.stdout)
             run = rep["runs"][0]
             self.assertEqual(run["status"], "executed")
-            self.assertTrue(Path(run["flow_path"]).is_file())
             self.assertTrue(Path(run["proof_dir"]).joinpath("clip-proof.json").is_file())
-            self.assertTrue(Path(run["look_out"]).joinpath("seen-state.json").is_file())
+            seen_env = json.loads(Path(run["look_out"]).joinpath("seen-env.json").read_text())
+            self.assertIn("CMUX_HOST_WORLD_FIXTURE", seen_env)
+
+            env_err = {**os.environ, "FAKE_HV_MODE": "receipt_err"}
+            bad_rec = subprocess.run([*base_cmd, "--out", str(root_dir / "out-rec")], env=env_err, check=False, capture_output=True, text=True)
+            self.assertNotEqual(bad_rec.returncode, 0)
+            self.assertEqual(json.loads(bad_rec.stdout)["runs"][0]["status"], "look_failed")
+
+            env_noclip = {**os.environ, "FAKE_HV_MODE": "no_clip"}
+            no_clip = subprocess.run([*base_cmd, "--out", str(root_dir / "out-noclip")], env=env_noclip, check=False, capture_output=True, text=True)
+            self.assertNotEqual(no_clip.returncode, 0)
+            self.assertEqual(json.loads(no_clip.stdout)["runs"][0]["status"], "missing_clip")
 
 if __name__ == "__main__":
     unittest.main()

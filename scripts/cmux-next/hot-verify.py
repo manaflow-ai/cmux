@@ -2138,6 +2138,26 @@ def kit_launch_args(env: dict) -> list[str]:
     return [part for key in keys for part in ("--env", f"{key}={env[key]}")]
 
 
+def host_world_launch_args(state_path: str | None) -> list[str]:
+    """Extract allowlisted Host-World env vars (`CMUX_HOST_WORLD_*`, `CMUX_UI_PROOF_*`) from a `--state` flow JSON."""
+    if not state_path:
+        return []
+    try:
+        data = json.loads(Path(state_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    raw = data.get("host_world_env") if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        return []
+    out: list[str] = []
+    for key in sorted(raw):
+        if isinstance(key, str) and key.startswith(("CMUX_HOST_WORLD_", "CMUX_UI_PROOF_")):
+            val = raw[key]
+            if isinstance(val, (str, int, float, bool)):
+                out.extend(["--env", f"{key}={val}"])
+    return out
+
+
 def finish_kit_home(side: Side, kit_path: str) -> None:
     """A watched copy can outlive this process; stop/remake restores its isolated keychain before removing it."""
     root = side.dir() / "capture"
@@ -4141,6 +4161,10 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         # The kit's Recorder records the main display (Video), so a kit look shows the copy there; else the copy
         # is parked on a display no person looks at (side-instance.sh launch, "parked") and shot by its window.
         launch_args = ["--shown", *kit_launch_args(step_env), "--", *KIT_APP_ARGS] if kit is not None else []
+        hw_args = host_world_launch_args(args.state)
+        if hw_args:
+            cut = launch_args.index("--") if "--" in launch_args else len(launch_args)
+            launch_args = [*launch_args[:cut], *hw_args, *launch_args[cut:]]
         launched = side.run("launch", *launch_args, timeout=launch_seconds())
         found = re.search(r"pid (\d+)", launched)
         if not found:

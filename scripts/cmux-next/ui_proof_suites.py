@@ -812,9 +812,13 @@ def build_parser() -> argparse.ArgumentParser:
             sp.add_argument("--execute", action="store_true", help="Execute materialized Host-World flows via hot-verify.py and package clips")
             sp.add_argument("--hot-verify", type=Path, default=ui_proof_exec.DEFAULT_HOT_VERIFY, help="Path to hot-verify.py")
             sp.add_argument("--clip-tool", type=Path, default=ui_proof_exec.DEFAULT_CLIP_TOOL, help="Path to ui_proof_clip.py")
-            sp.add_argument("--pr", help="Optional PR number forwarded to hot-verify.py")
-            sp.add_argument("--head", help="Optional PR head SHA forwarded to hot-verify.py")
-            sp.add_argument("--app", type=Path, help="Optional built app bundle forwarded to hot-verify.py --head-app")
+            sp.add_argument("--source", help="Source spec (dir:PATH|pr:N|sha:SHA) forwarded to hot-verify.py look")
+            sp.add_argument("--pr", help="Optional PR number forwarded to hot-verify.py look")
+            sp.add_argument("--head", help="Optional PR head SHA (derives --source sha:SHA when --source omitted)")
+            sp.add_argument("--app", type=Path, help="Base .app bundle forwarded as --app to hot-verify.py look")
+            sp.add_argument("--head-app", type=Path, help="Optional prebuilt head .app bundle forwarded as --head-app")
+            sp.add_argument("--kit", type=Path, help="Optional capture kit directory forwarded as --kit")
+            sp.add_argument("--readback", action="store_true", help="Pass --readback to hot-verify.py look")
             sp.add_argument("--cmux-cli", help="Optional cmux CLI path for first-party cmux computer-use capture")
             sp.add_argument("--no-package", action="store_true", help="Skip ui_proof_clip.py packaging after execution")
 
@@ -928,9 +932,13 @@ def main(argv: list[str] | None = None) -> int:
                     suite_out,
                     hot_verify=args.hot_verify,
                     clip_tool=args.clip_tool,
+                    source=args.source,
                     pr=args.pr,
                     head=args.head,
                     app_path=args.app,
+                    head_app=args.head_app,
+                    kit_dir=args.kit,
+                    readback=args.readback,
                     cmux_cli=args.cmux_cli,
                     package_clip=not args.no_package,
                 )
@@ -956,8 +964,11 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(format_plan_text(plan))
         for r in runs:
-            print(f"  -> fixture ready: {r['suite']} ({r['fixture_digest'][:12]}) -> {r['fixture_manifest']}")
-    return 0
+            status = r.get("status") or "unknown"
+            detail = f" ({r['error']})" if r.get("error") else ""
+            print(f"  -> {status}: {r['suite']} ({r['fixture_digest'][:12]}) -> {r['fixture_manifest']}{detail}")
+    failed = [r for r in runs if r.get("status") not in ("planned", "fixture_ready", "executed")]
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

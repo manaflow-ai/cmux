@@ -57,8 +57,9 @@ def find_cmux_cli(app_path: str | Path | None = None) -> str | None:
 
 def _run_json(cli: str, args: list[str], *, timeout: float = 30.0) -> dict[str, Any]:
     try:
+        cmd = [cli, *([] if "--json" in args else ["--json"]), *args]
         done = subprocess.run(
-            [cli, *args],
+            cmd,
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -122,7 +123,7 @@ def window_call(
     """Invoke a window-scoped `cmux computer-use` tool (defaulting to background mode)."""
     payload = dict(args or {})
     payload.setdefault("window_id", str(window_id))
-    payload.setdefault("mode", mode)
+    payload.setdefault("delivery", mode)
     return _run_json(
         cli,
         ["computer-use", "call", tool, "--args", json.dumps(payload)],
