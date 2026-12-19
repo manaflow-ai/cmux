@@ -6,7 +6,7 @@ use super::{Path, PathBuf, Provider, Value, literal};
 
 pub(super) fn admitted(
     port: &dyn crate::acpmux::AgentPort,
-    work: &Path,
+    cwd: &Path,
     direct: bool,
 ) -> Result<Option<PathBuf>, ModelError> {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
@@ -15,11 +15,15 @@ pub(super) fn admitted(
     if !home.is_absolute()
         || !home.join(".pi/agent/models.json").is_file()
         || std::env::var_os("PI_CODING_AGENT_DIR").is_some()
-        || (!direct && !plain_extensions(&home, work).unwrap_or(false))
         || !port
             .allows_pi_compaction(&home)
             .map_err(|_| ModelError::new("Pi compactor network error contacting acpmux"))?
     {
+        return Ok(None);
+    }
+    // Check the selected project and global extensions after the
+    // daemon RPC, just before we read the account for this request.
+    if !direct && !plain_project(&home, cwd).unwrap_or(false) {
         return Ok(None);
     }
     Ok(Some(home.join(".pi/agent")))
@@ -27,19 +31,6 @@ pub(super) fn admitted(
 
 // A stock pi executable can still load extensions that call registerProvider.
 // Unless the user explicitly selected models.json, leave resolution to Pi.
-fn plain_extensions(home: &Path, work: &Path) -> Option<bool> {
-    plain_project(home, &work.join("shared"))
-}
-
-// Unlike summaries, a review follows the account of Pi's actual turn.
-// Recheck global extensions too, after the daemon admission RPC.
-pub(in crate::compactor::morph) fn plain_review_project(cwd: &Path) -> bool {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        return false;
-    };
-    home.is_absolute() && plain_project(&home, cwd).unwrap_or(false)
-}
-
 fn plain_project(home: &Path, cwd: &Path) -> Option<bool> {
     if !cwd.is_absolute() {
         return None;
@@ -164,15 +155,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let work = root.join("project");
-        assert_eq!(plain_extensions(root, &work), Some(true));
+        assert_eq!(plain_project(root, &work.join("shared")), Some(true));
         let agent = root.join(".pi/agent");
         std::fs::create_dir_all(agent.join("extensions")).unwrap();
         let entry = agent.join("extensions/account.ts");
         std::fs::write(&entry, "pi.registerProvider('morph-ultra', {})").unwrap();
-        assert_eq!(plain_extensions(root, &work), Some(false));
+        assert_eq!(plain_project(root, &work.join("shared")), Some(false));
         std::fs::remove_file(entry).unwrap();
         std::fs::write(agent.join("settings.json"), r#"{"packages":["work"]}"#).unwrap();
-        assert_eq!(plain_extensions(root, &work), Some(false));
+        assert_eq!(plain_project(root, &work.join("shared")), Some(false));
         std::fs::remove_file(agent.join("settings.json")).unwrap();
         std::fs::create_dir_all(work.join(".pi")).unwrap();
         std::fs::write(
@@ -180,7 +171,7 @@ mod tests {
             r#"{"extensions":["./work"]}"#,
         )
         .unwrap();
-        assert_eq!(plain_extensions(root, &work), Some(false));
+        assert_eq!(plain_project(root, &work.join("shared")), Some(false));
     }
 
     fn config() -> Value {

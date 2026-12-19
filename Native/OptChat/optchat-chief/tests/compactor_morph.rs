@@ -240,6 +240,18 @@ fn run_probe(real: bool) {
     // A pinned Pi summary backend still supports the independent
     // review setting, including an explicit static profile.
     assert_eq!(review(&pi, true), "Pi memory review network error");
+    // Summary workers can have their own extensions. A review
+    // authenticates against the turn project, even on a pinned host.
+    let separate = home.join("pi-work/shared/.pi");
+    std::fs::create_dir_all(&separate).unwrap();
+    std::fs::write(
+        separate.join("settings.json"),
+        r#"{"packages":["summary-only"]}"#,
+    )
+    .unwrap();
+    assert_eq!(review(&pi, false), "Pi memory review network error");
+    assert_eq!(review(&pi, true), "Pi memory review network error");
+    std::fs::remove_file(separate.join("settings.json")).unwrap();
     // A project extension need not be installed under the global
     // agent directory. A default review cannot choose a different account.
     let local = Paths::new(home).session.join(".pi");

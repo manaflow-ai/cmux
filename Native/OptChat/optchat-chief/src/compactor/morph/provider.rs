@@ -30,7 +30,7 @@ impl Provider {
         direct: bool,
     ) -> Result<Option<PathBuf>, super::ModelError> {
         match harness {
-            "pi" => return pi::admitted(port, work, direct),
+            "pi" => return pi::admitted(port, &work.join("shared"), direct),
             "opencode" => {}
             _ => return Ok(None),
         }
@@ -62,13 +62,24 @@ impl Provider {
     pub(super) fn load(
         owner: &super::AcpmuxCompactor,
         model: &str,
+        purpose: super::Purpose,
     ) -> Result<Option<Self>, super::ModelError> {
         if owner.model().as_deref() != Some(model) {
             return Ok(None);
         }
         let harness = &owner.spec.harness;
         let direct = model.strip_prefix("direct:");
-        let dir = Self::admitted(&*owner.port, &owner.spec.work, harness, direct.is_some())?;
+        // Only a summary runs in work/shared. The review follows the
+        // active turn's Pi profile even when summaries use another one.
+        let dir = match purpose {
+            super::Purpose::Summary => {
+                Self::admitted(&*owner.port, &owner.spec.work, harness, direct.is_some())?
+            }
+            super::Purpose::PiReview if harness == "pi" => {
+                pi::admitted(&*owner.port, &owner.spec.turn_session, direct.is_some())?
+            }
+            super::Purpose::PiReview => return Ok(None),
+        };
         Ok(dir.and_then(|dir| Self::from_profile(harness, &dir, direct.unwrap_or(model))))
     }
 
@@ -427,4 +438,4 @@ mod tests {
     }
 }
 
-pub(super) mod pi;
+mod pi;

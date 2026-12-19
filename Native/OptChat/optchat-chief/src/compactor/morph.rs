@@ -90,7 +90,14 @@ impl AcpmuxCompactor {
     }
 }
 
-type Resolve = dyn Fn(&AcpmuxCompactor, &str) -> Result<Option<Provider>, ModelError> + Send + Sync;
+#[derive(Clone, Copy)]
+enum Purpose {
+    Summary,
+    PiReview,
+}
+
+type Resolve =
+    dyn Fn(&AcpmuxCompactor, &str, Purpose) -> Result<Option<Provider>, ModelError> + Send + Sync;
 
 pub(super) struct Morph {
     model: String,
@@ -122,7 +129,7 @@ struct Stats {
 impl Morph {
     fn configured(
         owner: &AcpmuxCompactor,
-        load: impl Fn(&AcpmuxCompactor, &str) -> Result<Option<Provider>, ModelError>
+        load: impl Fn(&AcpmuxCompactor, &str, Purpose) -> Result<Option<Provider>, ModelError>
         + Send
         + Sync
         + 'static,
@@ -210,7 +217,7 @@ impl Morph {
         let mut sent = false;
         // Recheck the daemon and resolve the key and endpoint together
         // after queueing. Never keep a revoked provider alive across nodes.
-        let mut profile = (self.resolve)(owner, &self.model);
+        let mut profile = (self.resolve)(owner, &self.model, Purpose::Summary);
         // A single inconclusive read (e.g. a busy OpenCode account DB)
         // would park the node as a setup error. For an explicit API pick
         // verify the whole profile again before pausing. Don't carry a
@@ -224,7 +231,7 @@ impl Morph {
                 if !current() {
                     return changed();
                 }
-                profile = (self.resolve)(owner, &self.model);
+                profile = (self.resolve)(owner, &self.model, Purpose::Summary);
             }
         }
         if !current() {

@@ -92,7 +92,7 @@ fn server_for(
     let mut owner = AcpmuxCompactor::new(Arc::new(Catalog), spec, Slots::new(4))
         .with_trace(Trace::open(&home.join("trace"), true).unwrap());
     owner.morph = Some(
-        Morph::configured(&owner, move |_, model| {
+        Morph::configured(&owner, move |_, model, _| {
             assert_eq!(model, route);
             let options = json!({
                 "baseURL": url, "apiKey": "test-credential", "headers": {"X-Purpose": "compaction"}
@@ -358,10 +358,10 @@ fn nonstandard_harness_or_explicit_effort_stays_on_the_agent() {
     );
     let mut owner = AcpmuxCompactor::new(Arc::new(Catalog), spec, Slots::new(1));
     owner.spec.effort = Some("custom".into());
-    assert!(Morph::configured(&owner, |_, _| unreachable!()).is_none());
+    assert!(Morph::configured(&owner, |_, _, _| unreachable!()).is_none());
     owner.spec.effort = None;
     owner.spec.harness = "codex".into();
-    assert!(Morph::configured(&owner, |_, _| unreachable!()).is_none());
+    assert!(Morph::configured(&owner, |_, _, _| unreachable!()).is_none());
 }
 
 #[test]
@@ -376,13 +376,13 @@ fn an_explicit_profile_is_rechecked_before_parking_a_node() {
             vec![("200 OK", response("keep this fact"))],
         );
         let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
-        let resolve = std::mem::replace(&mut route.resolve, Box::new(|_, _| unreachable!()));
+        let resolve = std::mem::replace(&mut route.resolve, Box::new(|_, _, _| unreachable!()));
         let reads = AtomicU64::new(0);
-        route.resolve = Box::new(move |owner, name| {
+        route.resolve = Box::new(move |owner, name, purpose| {
             if reads.fetch_add(1, Ordering::Relaxed) == 0 {
                 return Ok(None);
             }
-            resolve(owner, name)
+            resolve(owner, name, purpose)
         });
         let request = CompactRequest {
             imported: false,
@@ -398,14 +398,14 @@ fn an_explicit_profile_is_rechecked_before_parking_a_node() {
         assert_eq!(handle.join().unwrap().len(), 1);
 
         let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
-        route.resolve = Box::new(|_, _| Ok(None));
+        route.resolve = Box::new(|_, _, _| Ok(None));
         let missing = model.call(&request, &[]).unwrap_err();
         assert!(missing.setup && missing.message.contains("cannot verify"));
         model.end(&request);
 
         let route = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
         let reads = AtomicU64::new(0);
-        route.resolve = Box::new(move |owner, _| {
+        route.resolve = Box::new(move |owner, _, _| {
             match reads.fetch_add(1, Ordering::Relaxed) {
                 0 => {}
                 1 => owner.route_changed(),
@@ -468,7 +468,7 @@ fn a_size_retry_cannot_reuse_a_provider_after_configuration_changes() {
     };
     let reply = model.call(&request, &[]).unwrap();
     let morph = Arc::get_mut(&mut model).unwrap().morph.as_mut().unwrap();
-    morph.resolve = Box::new(|_, _| Ok(None));
+    morph.resolve = Box::new(|_, _, _| Ok(None));
     let retry = Followup {
         reply,
         retry: "shorter".into(),
@@ -731,14 +731,14 @@ fn pi_review_rechecks_the_account_and_cancels_on_a_switch_before_http() {
         prompt: "private content".to_owned(),
     };
     let route = Arc::get_mut(&mut owner).unwrap().morph.as_mut().unwrap();
-    let resolve = std::mem::replace(&mut route.resolve, Box::new(|_, _| unreachable!()));
+    let resolve = std::mem::replace(&mut route.resolve, Box::new(|_, _, _| unreachable!()));
     let attempts = AtomicU64::new(0);
-    route.resolve = Box::new(move |owner, model| {
+    route.resolve = Box::new(move |owner, model, purpose| {
         if attempts.fetch_add(1, Ordering::Relaxed) == 0 {
             return Ok(None);
         }
         owner.route_changed();
-        resolve(owner, model)
+        resolve(owner, model, purpose)
     });
     let attempt = || {
         owner
@@ -793,7 +793,7 @@ fn pi_review_observes_a_harness_change_but_not_a_summary_change_during_resolutio
             },
         );
         let r = Arc::get_mut(&mut owner).unwrap().morph.as_mut().unwrap();
-        let resolve = std::mem::replace(&mut r.resolve, Box::new(|_, _| unreachable!()));
+        let resolve = std::mem::replace(&mut r.resolve, Box::new(|_, _, _| unreachable!()));
         let engine = path.clone();
         if switch_turn {
             choice.harness = Some("codex".into());
@@ -801,14 +801,14 @@ fn pi_review_observes_a_harness_change_but_not_a_summary_change_during_resolutio
         } else {
             choice.compactor_model = Some("direct:morph-ultra/morph-kimik31".into());
         }
-        r.resolve = Box::new(move |owner, model| {
+        r.resolve = Box::new(move |owner, model, purpose| {
             crate::engine::save(&engine, &choice).unwrap();
             // With summaries pinned, only the second edit changes the
             // summary route and invalidates this backend's summaries.
             if !switch_turn {
                 owner.route_changed();
             }
-            resolve(owner, model)
+            resolve(owner, model, purpose)
         });
         let follower = FollowingCompactor::from_engine(
             path,
@@ -843,12 +843,12 @@ fn pi_review_checks_the_pinned_hosts_live_pick_again_just_before_sending() {
     let dir = tempfile::tempdir().unwrap();
     let (mut owner, http) = server_for(dir.path(), "pi", MODEL, vec![]);
     let r = Arc::get_mut(&mut owner).unwrap().morph.as_mut().unwrap();
-    let resolve = std::mem::replace(&mut r.resolve, Box::new(|_, _| unreachable!()));
+    let resolve = std::mem::replace(&mut r.resolve, Box::new(|_, _, _| unreachable!()));
     let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let switched = active.clone();
-    r.resolve = Box::new(move |owner, model| {
+    r.resolve = Box::new(move |owner, model, purpose| {
         switched.store(false, Ordering::SeqCst);
-        resolve(owner, model)
+        resolve(owner, model, purpose)
     });
     let dream = JudgeDream {
         judge: owner,

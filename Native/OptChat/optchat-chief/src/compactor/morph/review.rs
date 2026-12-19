@@ -84,12 +84,7 @@ impl Morph {
             if !current() {
                 return Err(changed());
             }
-            let provider = (self.resolve)(owner, &self.model)?;
-            let provider = provider
-                .filter(|_| {
-                    self.model.starts_with("direct:")
-                        || provider::pi::plain_review_project(&owner.spec.turn_session)
-                })
+            let provider = (self.resolve)(owner, &self.model, Purpose::PiReview)?
                 .ok_or_else(|| {
                     ModelError::setup(concat!(
                         "Cannot verify Pi's memory review account. Check the Pi profile and ",
