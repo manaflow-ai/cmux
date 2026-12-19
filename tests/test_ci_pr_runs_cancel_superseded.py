@@ -562,6 +562,16 @@ def workflow_problem(workflow: dict, name: str = "") -> str | None:
             continue
         reason = problem(workflow.get("concurrency"), workflow, event)
         if reason is None:
+            if name == "pool-build-path.yml":
+                # A late rerun of an older commit must not evict the current push or its retry.
+                group = workflow["concurrency"]
+                older = pr_context(workflow, event, 1, 1)
+                current = pr_context(workflow, event, 1, 2)
+                older["github"]["run_attempt"] = 2
+                for attempt in (1, 2):
+                    current["github"]["run_attempt"] = attempt
+                    if group_of(group, older) == group_of(group, current):
+                        return f"{event}: an older rerun shares the current head's group on attempt {attempt}"
             collision = collision_problem(workflow.get("concurrency"), workflow, event)
             if collision:
                 return f"{event}: {collision}"

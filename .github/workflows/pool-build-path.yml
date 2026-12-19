@@ -111,7 +111,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: pool-build-path-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
+  # A rerun keeps the PR ref even after a new push. Isolate it by run so a stale
+  # rerun cannot evict the current build. Fresh pushes still supersede each other.
+  group: pool-build-path-${{ github.ref }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event_name == 'pull_request' && github.run_attempt > 1 && format('-retry-{0}', github.run_id) || '' }}
   # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
   cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
