@@ -224,16 +224,30 @@ impl Brain {
         // asked for this same harness and model (Claude Code's own default for the account can be
         // Sonnet while acpmux's catalog guesses Opus). A pick since then names no served model
         // until a turn runs on it.
-        let served_model = served_model(&ends, &engine.harness, engine.model.as_deref(), &models);
-        // Some Codex bridges report token counts without the model. The
-        // profile installed for these turns beats a generic catalog guess.
-        // Keep it separate from both a user's pick and an actual receipt.
         let family = self.family_of(&engine.harness);
-        let effective = served_model.as_ref().or(engine.model.as_ref()).or_else(|| {
-            (family == crate::acpmux::Family::Codex)
-                .then_some(s.codex_default_model.as_ref())
-                .flatten()
-        });
+        let profile = s
+            .codex_default_model
+            .as_ref()
+            .filter(|_| family == crate::acpmux::Family::Codex && engine.model.is_none());
+        // Each host installs a fresh private profile. A previous host's
+        // receipt or one before a model-less answer cannot name its default.
+        // Keep the full turn history in the recent list above.
+        let receipts = if profile.is_some() {
+            ends.iter()
+                .rev()
+                .find(|end| {
+                    end["ts"].as_u64().is_some_and(|ts| ts >= self.born_ms)
+                        && end["harness"].as_str() == Some(&engine.harness)
+                        && end["model"].as_str().is_none()
+                })
+                .map(std::slice::from_ref)
+                .unwrap_or_default()
+        } else {
+            ends.as_slice()
+        };
+        let served_model =
+            served_model(receipts, &engine.harness, engine.model.as_deref(), &models);
+        let effective = served_model.as_ref().or(engine.model.as_ref()).or(profile);
         if choice.model.is_none()
             && let Some(model) = effective
         {
