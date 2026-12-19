@@ -30,6 +30,9 @@ final class ProviderAccountUITests: XCTestCase {
                     all.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
                 }
                 let model = all["agentChat.composer.model"]
+                let work = all.matching(NSPredicate(
+                    format: "label BEGINSWITH %@ AND label CONTAINS %@", "Work", "work@example.test"
+                )).firstMatch
                 func open(_ suffix: String) {
                     XCTAssertTrue(model.waitForExistence(timeout: 10))
                     model.tap()
@@ -37,14 +40,14 @@ final class ProviderAccountUITests: XCTestCase {
                     XCTAssertTrue(account.waitForExistence(timeout: 5), app.debugDescription)
                     capture("menu-" + suffix)
                     account.tap()
-                    XCTAssertTrue(item("Work (work@example.test)").waitForExistence(timeout: 5), app.debugDescription)
+                    XCTAssertTrue(work.waitForExistence(timeout: 5), app.debugDescription)
                     capture("accounts-" + suffix)
                 }
                 XCTAssertTrue(all["chatGallery.ready.provider-routing"].waitForExistence(timeout: 20))
                 capture("composer")
                 open("personal")
                 XCTAssertFalse(item("Archive").isEnabled)
-                item("Work (work@example.test)").tap()
+                work.tap()
                 XCTAssertTrue(model.wait(for: \.isHittable, toEqual: true, timeout: 5))
                 XCTAssertTrue((model.value as? String)?.contains("work@example.test") == true, app.debugDescription)
                 open("work")
@@ -52,6 +55,44 @@ final class ProviderAccountUITests: XCTestCase {
                 XCTAssertTrue(model.wait(for: \.isHittable, toEqual: true, timeout: 5))
                 XCTAssertTrue((model.value as? String)?.contains("Mac default") == true)
                 open("default")
+            }
+        }
+    }
+
+    @MainActor
+    func testRefusalAndNoAlternatives() {
+        for look in ["light", "dark"] {
+            XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+            for scenario in ["provider-routing-refused", "composer-draft"] {
+                let app = XCUIApplication()
+                app.launchArguments = ["-cmux-mobile-agent-chat-gallery", scenario,
+                                       "-cmux-mobile-gallery-appearance", look]
+                app.launch()
+                defer { app.terminate() }
+                let all = app.descendants(matching: .any)
+                func capture(_ suffix: String) {
+                    let attachment = XCTAttachment(screenshot: app.screenshot())
+                    attachment.name = "routing__\(look)__default__\(suffix)"
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                }
+                XCTAssertTrue(all["chatGallery.ready.\(scenario)"].waitForExistence(timeout: 20))
+                if scenario == "provider-routing-refused" { capture("refused") }
+                all["agentChat.composer.model"].tap()
+                let account = all["agentChat.composer.account"]
+                if scenario == "composer-draft" {
+                    XCTAssertTrue(all.matching(NSPredicate(format: "label BEGINSWITH 'Mode'"))
+                        .firstMatch.waitForExistence(timeout: 5))
+                    XCTAssertFalse(account.exists)
+                    capture("no-choices")
+                } else {
+                    XCTAssertTrue(account.waitForExistence(timeout: 5))
+                    account.tap()
+                    let disabled = all.matching(NSPredicate(format: "label CONTAINS 'Turned off'")).firstMatch
+                    XCTAssertTrue(disabled.waitForExistence(timeout: 5))
+                    XCTAssertFalse(disabled.isEnabled)
+                    capture("turned-off")
+                }
             }
         }
     }

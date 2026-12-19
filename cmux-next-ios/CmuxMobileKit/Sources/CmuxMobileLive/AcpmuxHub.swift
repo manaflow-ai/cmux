@@ -1336,7 +1336,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             await previous?.value
             _ = await pending?.value
             guard let self, !Task.isCancelled, hub.isReady, hub.canListAccounts else {
-                return String(localized: "The account could not be changed. Reconnect to the Mac.")
+                return String(localized: "The account could not be changed while the Mac was unavailable.")
             }
             do {
                 let reply = try await hub.request("_acpmux/chat/route.set", .object([
@@ -3921,6 +3921,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             return
         }
         lastLiveAt = ContinuousClock.now
+        // Another client or the Mac's automatic fallback can change this chat too.
+        // Our own pending request already refreshes the binding on completion.
+        if record["kind"] == .string("route_changed"), accountSwitch == nil {
+            refreshAccounts()
+        }
         if let kind = record["kind"]?.stringValue, let step = TabLaunchTrace.step(ofRecord: kind) {
             TabLaunchTrace.shared.mark(sessionID, step)
         }

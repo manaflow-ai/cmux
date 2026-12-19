@@ -897,6 +897,13 @@ enum AgentChatGalleryFixtures {
                       .init(id: "expired", name: "Archive", signedIn: false),
                       .init(id: nil, name: "Mac default"),
                   ])], draft: "Check the results."),
+            .init(id: "provider-routing-refused", group: g, title: "Account change refused",
+                  events: finished + [.accountsAvailable([
+                      .init(id: "old", name: "Personal", enabled: false, active: true),
+                      .init(id: "work", name: "Work", email: "work@example.test"),
+                      .init(id: nil, name: "Mac default"),
+                  ])], draft: "Check the results.",
+                  after: { store in store.clientError = "The Mac did not confirm the account change." }),
             .init(id: "context-full", group: g, title: "Context nearly full (ring at 96%)", events: finished, usage: 192_000, draft: "Keep going."),
             .init(id: "working", group: g, title: "Agent working: Working label and Stop in the capsule", status: .running,
                   events: prompt("t1", "Fix the reconnect delay.") + [think("Reading the dialer first."), call(read("r1", MockScript.dialerPath)),

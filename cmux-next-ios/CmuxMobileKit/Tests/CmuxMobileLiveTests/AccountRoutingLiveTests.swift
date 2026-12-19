@@ -64,6 +64,7 @@ import Testing
         private var active: String?
         private var calls: [String] = []
         var log: [String] { lock.withLock { calls } }
+        func pickOnMac(_ id: String) { lock.withLock { active = id } }
         let local: Bool
         init(local: Bool = true) { self.local = local }
 
@@ -157,6 +158,18 @@ import Testing
         #expect(store.clientError?.contains("Route refused") == true)
         #expect(store.accounts.last?.active == true)
         #expect(!mac.log.contains(where: { $0.hasPrefix("prompt") }))
+    }
+
+    @Test func anExternalSwitchRefreshesTheOpenChat() async throws {
+        let mac = Mac()
+        let (hub, store) = try await open(mac)
+        defer { withExtendedLifetime(hub) {} }
+        try await waitUntil("initial default") { store.accounts.last?.active == true }
+        mac.pickOnMac("work")
+        let source = hub.source(sessionID: "s1", summary: store.summary)
+        source.receive(record: .object(["kind": .string("route_changed")]))
+        try await waitUntil("Mac selection") { store.accounts.first?.active == true }
+        #expect(mac.log.allSatisfy { $0 == "list s1" })
     }
 
     @Test func restrictedConnectionSkipsAccountReads() async throws {

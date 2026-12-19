@@ -511,9 +511,12 @@ struct ChatComposer: View {
                     get: { account.active },
                     set: { if $0 { store.setAccount(account.id) } }
                 )) {
-                    Text(verbatim: account.displayName)
+                    Text(verbatim: account.available ? account.name : account.displayName)
                     if !account.enabled { Text("Turned off") }
                     else if !account.signedIn { Text("Signed out") }
+                    else if let email = account.email, account.displayName != account.name {
+                        Text(verbatim: email)
+                    }
                 }
                 .disabled(!account.available)
             }
@@ -541,7 +544,7 @@ struct ChatComposer: View {
                 AgentBrandMark(agent: family, size: 15, style: .brand)
                     .accessibilityHidden(true)
             }
-            Text(store.currentModelName ?? store.currentModelID ?? currentModeName ?? "Model")
+            Text(store.currentModelName ?? store.currentModelID ?? currentModeName ?? currentAccountName ?? "Model")
             if hasModel, let mode = store.currentModeID, mode != store.modes.first?.id, currentModeName != nil {
                 Image(systemName: ACPMode.pillSymbol(mode))
                     .font(.footnote.weight(.semibold))
