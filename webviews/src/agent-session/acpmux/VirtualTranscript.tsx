@@ -4,6 +4,7 @@ import { TRANSCRIPT_COMPOSER_GAP, gridScale } from "./transcriptGrid";
 import React, {
   startTransition,
   useCallback,
+  useContext,
   useDeferredValue,
   useEffect,
   useImperativeHandle,
@@ -112,6 +113,7 @@ import { chatRenderPipeline } from "./chatRenderPipeline.experiment";
 import { exactKeptPrefix } from "./conversation/prefixFlatMap";
 import { settledBefore } from "./conversation/settledRowSkip";
 import { followMotion } from "./conversation/followMotion.experiment";
+import { FollowArmOverride } from "./conversation/followArmOverride";
 import { composerDockMotion } from "./composer/dockMotion.experiment";
 import { acpmuxPerf, type MountedSpan } from "./perf";
 import { layoutWatchWanted, startLayoutWatch } from "./conversation/layoutWatch";
@@ -1281,9 +1283,11 @@ function TranscriptView({
     () => (index: number) => references.scopeOf(turnOpener(references.cache, rows, index)),
     [rows, references],
   );
-  /// The follow motion's arm (followMotion.experiment.ts), read once. Every arm but `eased`
-  /// (followGlide) chases each move of the rows in view (followChase.ts).
-  const [followArm] = useState(() => experimentArm(followMotion));
+  /// The follow motion's arm (followMotion.experiment.ts), read once per transcript; the gallery's
+  /// side-by-side preview forces one per transcript (FollowArmOverride). Every arm but `eased`
+  /// (followGlide, the view before) chases each move of the rows in view (followChase.ts).
+  const forcedFollowArm = useContext(FollowArmOverride);
+  const [followArm] = useState(() => forcedFollowArm ?? experimentArm(followMotion));
   /// The chat render pipeline's arm (chatRenderPipeline.experiment.ts), read once, or its setting
   /// (`experiments.chat_render_pipeline`): `off` (default) changes no row.
   const [pipelineArm] = useState(() => experimentArm(chatRenderPipeline));
