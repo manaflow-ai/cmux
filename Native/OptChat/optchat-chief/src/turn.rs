@@ -962,12 +962,7 @@ pub fn run_with_drafts(
             // The entries and the position they reach, in one transaction.
             // Persist only the start of an unfinished stream. Its increments
             // are already durable in acpmux. A steady stream costs no extra writes.
-            let terminal = (pending != fold.terminal_after()).then(|| {
-                (
-                    crate::state::terminal_key(&session),
-                    fold.terminal_after().map(|n| n.to_string()),
-                )
-            });
+            let terminal = terminal_change(&session, pending, fold);
             append_folded(chat, &session, &entries, fold.seq(), terminal, log);
             optchat_host::fault("turn:after-fold");
             progress(&session, fold.seq());
@@ -1441,7 +1436,21 @@ pub fn usage_line(
     )
 }
 
-/// Logs folded entries; with a session, its fold position `seq` commits in
+fn terminal_change(
+    session: &str,
+    previous: Option<u64>,
+    fold: &TurnFold,
+) -> Option<optchat_host::StateWrite> {
+    let after = fold.terminal_after();
+    (previous != after).then(|| {
+        (
+            crate::state::terminal_key(session),
+            after.map(|n| n.to_string()),
+        )
+    })
+}
+
+/// Logs folded entries; the session's fold position `seq` commits in
 /// the same transaction (a restart resumes after it, so no entry is logged
 /// twice and none is skipped).
 fn append_folded(
@@ -1573,30 +1582,41 @@ pub fn adopt_orphan(
     if orphan.owner_stopped {
         let _ = agents.cancel(&orphan.session);
     }
-    let start = chat
+    let pending = chat
         .state(&crate::state::terminal_key(&orphan.session))
         .map_err(|e| format!("reading pending terminal cursor: {e}"))?
         .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(after)
-        .min(after);
-    let events = match agents.events(&orphan.session, start) {
-        Ok(events) => events,
-        Err(e) if orphan.owner_stopped => {
-            log(&format!("reading stopped session {}: {e}", orphan.session));
-            Vec::new()
+        .filter(|&start| start < after);
+    let mut prefix = pending.map(TurnFold::after);
+    let read = agents.visit_events(&orphan.session, pending.unwrap_or(after), &mut |event| {
+        if event.seq <= after {
+            if let Some(prior) = &mut prefix {
+                prior.apply(&event);
+            }
+            return;
         }
-        Err(e) => return Err(e),
-    };
-    let split = events.partition_point(|event| event.seq <= after);
-    if split > 0 {
-        fold.restore_terminals(start, &events[..split]);
+        if let Some(prior) = prefix.take() {
+            fold.restore_terminals(prior);
+        }
+        entries.extend(fold.apply(&event));
+    });
+    if let Err(e) = read {
+        if !orphan.owner_stopped {
+            return Err(e);
+        }
+        // Stop still has to end the session. Do not commit a partial page
+        // sequence or discard the cursor needed if that cleanup fails.
+        log(&format!("reading stopped session {}: {e}", orphan.session));
+    } else {
+        if let Some(prior) = prefix {
+            fold.restore_terminals(prior);
+        }
+        entries.extend(fold.finish(None));
+        // A failed end_session can leave this turn running. Keep the first
+        // pending chunk recoverable even when this adoption saw it first.
+        let terminal = terminal_change(&orphan.session, pending, &fold);
+        append_folded(chat, &orphan.session, &entries, fold.seq(), terminal, log);
     }
-    for event in &events[split..] {
-        entries.extend(fold.apply(event));
-    }
-    // Whatever it was still saying when it was removed.
-    entries.extend(fold.finish(None));
-    append_folded(chat, &orphan.session, &entries, fold.seq(), None, log);
     agents.end_session(&orphan.session)?;
     if let Err(e) = chat.put_state(&crate::state::forget_fold(&orphan.session)) {
         log(&format!(

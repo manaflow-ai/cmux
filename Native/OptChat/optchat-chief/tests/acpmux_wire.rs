@@ -202,6 +202,15 @@ fn serve_with(
                         }
                         "_acpmux/events" => {
                             let after = req["params"]["afterSeq"].as_u64().unwrap();
+                            if req["params"]["sessionId"] == "paged" {
+                                let seq = after + 1;
+                                send(reply(json!({
+                                    "events": [{"seq": seq, "at": 1, "dir":"in",
+                                                "kind":"tool_call_update", "msg":{}}],
+                                    "hasMore": seq < 3,
+                                })));
+                                continue;
+                            }
                             let page: Vec<Value> = events
                                 .iter()
                                 .filter(|e| e["seq"].as_u64().unwrap() > after)
@@ -215,6 +224,33 @@ fn serve_with(
             });
         }
     });
+}
+
+#[test]
+fn recovery_consumes_each_acpmux_page_before_requesting_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let mut seqs = Vec::new();
+    port.visit_events("paged", 0, &mut |event| {
+        seqs.push(event.seq);
+        let requested = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r["method"] == "_acpmux/events")
+            .count();
+        assert_eq!(requested, seqs.len());
+    })
+    .unwrap();
+    assert_eq!(seqs, [1, 2, 3]);
 }
 
 #[test]

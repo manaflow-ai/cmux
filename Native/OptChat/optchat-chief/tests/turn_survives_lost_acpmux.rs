@@ -459,6 +459,56 @@ fn an_update_relaunch_mid_turn_shows_no_error_in_the_run() {
 }
 
 #[test]
+fn terminal_output_first_seen_during_a_failed_adoption_survives_the_retry() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+
+    let h = Harness::new(default_script());
+    let orphan = Orphan {
+        session: "pi-restore".into(),
+        after: 0,
+        owner_stopped: false,
+    };
+    h.agents.append_events(
+        &orphan.session,
+        vec![
+            update(
+                "tool_call",
+                json!({"toolCallId":"x","title":"Bash","rawInput":{"command":"receipt"}}),
+            ),
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"x","status":"in_progress",
+                    "_meta":{"terminal_output":{"terminal_id":"x","data":"first-part"}}}),
+            ),
+        ],
+    );
+    h.agents.inner.lock().unwrap().end_error = Some("temporary kill failure".into());
+    let adopt = || adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {});
+    assert!(adopt().is_err());
+    // An unchanged retry must not drop the cursor either.
+    assert!(adopt().is_err());
+    h.agents.append_events(
+        &orphan.session,
+        vec![update(
+            "tool_call_update",
+            json!({"toolCallId":"x","status":"completed","rawOutput":{"exit_code":0}}),
+        )],
+    );
+    h.agents.inner.lock().unwrap().end_error = None;
+    adopt().unwrap();
+    let log = h.log();
+    assert_eq!(log.iter().filter(|(k, _)| k == "tool").count(), 1);
+    assert_eq!(
+        log.iter()
+            .filter(|(k, t)| k == "echo" && t == "first-part")
+            .count(),
+        1,
+        "{log:?}"
+    );
+    assert!(h.chat.state_prefix("fold-terminal/").unwrap().is_empty());
+}
+
+#[test]
 fn terminal_output_before_link_loss_is_in_the_adopted_result_once() {
     let fallback = default_script();
     let mut h = Harness::new(Box::new(move |turn, blocks| {
@@ -471,6 +521,11 @@ fn terminal_output_before_link_loss_is_in_the_adopted_result_once() {
                 "tool_call",
                 json!({"toolCallId":"c","title":"Bash","rawInput":{"command":"receipt"}}),
             ),
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"c","status":"in_progress",
+                    "_meta":{"terminal_output":{"terminal_id":"c","data":"receipt-81-"}}}),
+            ),
         ]
     }));
     h.agents.hold(true);
@@ -480,14 +535,9 @@ fn terminal_output_before_link_loss_is_in_the_adopted_result_once() {
         h.poll_step();
     }
     let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
-    h.agents.push_events(
-        &session,
-        vec![update(
-            "tool_call_update",
-            json!({"toolCallId":"c","status":"in_progress",
-                "_meta":{"terminal_output":{"terminal_id":"c","data":"receipt-81-"}}}),
-        )],
-    );
+    // The script installs the call and output together. Wake the held
+    // reader without adding another event out of order.
+    h.agents.push_events(&session, vec![]);
     let deadline = Instant::now() + Duration::from_secs(10);
     while optchat_chief::state::folded(&h.chat, &session) < 3 {
         assert!(Instant::now() < deadline);
@@ -497,7 +547,10 @@ fn terminal_output_before_link_loss_is_in_the_adopted_result_once() {
     h.agents.inner.lock().unwrap().lose = true;
     h.agents.hold(false);
     h.agents.release();
-    drain(&mut h, Duration::from_millis(500));
+    while !h.brain.state().orphans.iter().any(|o| o.session == session) {
+        let input = h.rx.recv_timeout(WAIT).unwrap();
+        h.brain.step(input);
+    }
     h.agents.append_events(
         &session,
         vec![

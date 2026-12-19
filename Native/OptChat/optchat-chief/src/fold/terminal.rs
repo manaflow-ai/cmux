@@ -3,7 +3,7 @@
 //! per call until the fold can emit one result, including for a follow-up
 //! session which no longer has the original adapter's tool history.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 use optchat_core::CAP;
 use serde_json::Value;
@@ -20,7 +20,13 @@ pub(super) struct TerminalOutput {
 impl TerminalOutput {
     /// Only the terminal-in-a-tool-call extension carries these increments.
     /// Codex's terminal_output_delta accompanies a cumulative content snapshot.
-    pub(super) fn observe(&mut self, id: &str, update: &Value, seq: u64) {
+    pub(super) fn observe(
+        &mut self,
+        id: &str,
+        update: &Value,
+        seq: u64,
+        cursors: &mut BTreeSet<u64>,
+    ) {
         let Some(output) = update.pointer("/_meta/terminal_output") else {
             return;
         };
@@ -30,8 +36,10 @@ impl TerminalOutput {
         let Some(data) = output.get("data").and_then(Value::as_str) else {
             return;
         };
-        if !data.is_empty() {
-            self.after.get_or_insert(seq.saturating_sub(1));
+        if !data.is_empty() && self.after.is_none() {
+            let cursor = seq.saturating_sub(1);
+            self.after = Some(cursor);
+            cursors.insert(cursor);
         }
         for ch in data.chars() {
             if self.seen < CAP / 2 {

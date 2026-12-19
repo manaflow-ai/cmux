@@ -306,6 +306,17 @@ pub trait AgentPort: Send + Sync {
     }
     /// The session's recorded events after `after`, oldest first.
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String>;
+    /// Read an interrupted turn incrementally. Production ports release each
+    /// page before requesting the next one.
+    fn visit_events(
+        &self,
+        session: &str,
+        after: u64,
+        visit: &mut dyn FnMut(AcpmuxEvent),
+    ) -> Result<(), String> {
+        self.events(session, after)?.into_iter().for_each(visit);
+        Ok(())
+    }
     /// The daemon this port talks to (its socket), recorded with each
     /// subagent: one Chief home can meet two daemons (the app's `~/.acpmux`
     /// and the home's own), and a session missing from this one may run on
@@ -1380,8 +1391,18 @@ pub fn find_named(client: &RpcClient, name: &str) -> Result<Option<String>, Stri
 
 /// `_acpmux/events` after `after`, every page (`hasMore`: a page ends at the daemon's byte limit).
 pub fn events(client: &RpcClient, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
-    const LIMIT: u64 = 10_000;
     let mut all: Vec<AcpmuxEvent> = Vec::new();
+    visit_events(client, session, after, &mut |event| all.push(event))?;
+    Ok(all)
+}
+
+fn visit_events(
+    client: &RpcClient,
+    session: &str,
+    after: u64,
+    visit: &mut dyn FnMut(AcpmuxEvent),
+) -> Result<(), String> {
+    const LIMIT: u64 = 10_000;
     let mut cursor = after;
     loop {
         let result = client
@@ -1399,9 +1420,9 @@ pub fn events(client: &RpcClient, session: &str, after: u64) -> Result<Vec<Acpmu
             .collect();
         let more = result.get("hasMore") == Some(&json!(true)) || page.len() as u64 >= LIMIT;
         let last = page.iter().map(|e| e.seq).max().unwrap_or(cursor);
-        all.extend(page);
+        page.into_iter().for_each(&mut *visit);
         if !more || last <= cursor {
-            return Ok(all);
+            return Ok(());
         }
         cursor = last;
     }
@@ -1695,6 +1716,15 @@ impl AgentPort for Acpmux {
 
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         events(&*self.client()?, session, after)
+    }
+
+    fn visit_events(
+        &self,
+        session: &str,
+        after: u64,
+        visit: &mut dyn FnMut(AcpmuxEvent),
+    ) -> Result<(), String> {
+        visit_events(&*self.client()?, session, after, visit)
     }
 
     fn daemon(&self) -> Option<String> {

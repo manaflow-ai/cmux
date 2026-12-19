@@ -130,8 +130,9 @@ pub struct TurnFold {
     /// Reply text since the last tool call.
     talk: String,
     tools: HashMap<String, Tool>,
-    /// Earliest pending terminal cursor, if any. Ordinary tools never set it.
-    terminal_after: Option<u64>,
+    /// One cursor per active terminal. Distinct first output events have
+    /// distinct sequence numbers. Completed calls are never scanned.
+    terminal_cursors: std::collections::BTreeSet<u64>,
     /// Permission requests of the turn's session that wait for an answer
     /// (acpmux `permission_request` with no `permission_decision` yet).
     asking: std::collections::BTreeSet<String>,
@@ -216,23 +217,23 @@ impl TurnFold {
     }
 
     pub(crate) fn terminal_after(&self) -> Option<u64> {
-        self.terminal_after
+        self.terminal_cursors.first().copied()
     }
 
     /// Recover only the unfinished terminal buffers. The prefix's log entries
     /// and reply fragments belong to the previous host. Using the same fold
     /// preserves sequence deduplication and subagent/background filtering.
-    pub(crate) fn restore_terminals(&mut self, start: u64, prefix: &[AcpmuxEvent]) {
-        let mut prior = Self::after(start);
-        for event in prefix {
-            prior.apply(event);
-        }
+    pub(crate) fn restore_terminals(&mut self, prior: Self) {
         self.tools = prior
             .tools
             .into_iter()
             .filter(|(_, tool)| !tool.done && tool.terminal.has_output())
             .collect();
-        self.terminal_after = self.tools.values().filter_map(|t| t.terminal.after).min();
+        self.terminal_cursors = self
+            .tools
+            .values()
+            .filter_map(|t| t.terminal.after)
+            .collect();
     }
 
     pub fn first_usage(&self) -> Option<Usage> {
@@ -672,8 +673,8 @@ impl TurnFold {
         let tool = self.tools.entry(id.clone()).or_default();
         tool.started = tool.started.or(at);
         if !tool.done {
-            tool.terminal.observe(&id, update, self.last_seq);
-            self.terminal_after = self.terminal_after.or(tool.terminal.after);
+            tool.terminal
+                .observe(&id, update, self.last_seq, &mut self.terminal_cursors);
         }
         tool.name = tool_name(update).unwrap_or_else(|| tool.name.clone());
         if let Some(input) = update.get("rawInput").filter(|v| has_input(v)) {
@@ -717,8 +718,11 @@ impl TurnFold {
         }
         let ended = !tool.done && completion;
         if !tool.done {
-            tool.terminal.observe(&id, update, self.last_seq);
-            self.terminal_after = self.terminal_after.or(tool.terminal.after);
+            tool.terminal
+                .observe(&id, update, self.last_seq, &mut self.terminal_cursors);
+        }
+        if ended && let Some(cursor) = tool.terminal.after {
+            self.terminal_cursors.remove(&cursor);
         }
         let failed = status == "failed";
         let preview = ended
@@ -777,9 +781,6 @@ impl TurnFold {
                     kind: Kind::Echo,
                     text,
                 });
-            }
-            if self.terminal_after.is_some() {
-                self.terminal_after = self.tools.values().filter_map(|t| t.terminal.after).min();
             }
         }
     }
