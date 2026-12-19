@@ -100,7 +100,7 @@ struct ClassicMigrationTests {
             #expect(preview.counts == nil)
             return answer
         }
-        services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
+        services.onboarding.importClassicSettings = { _ in mac.settingsImportCalls += 1 }
         services.onboarding.classicSessionsDirectory = mac.home.classic
         services.daemon.start {
             DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, clientHello: .init(installKey: verified ? key : nil)),
@@ -210,15 +210,35 @@ struct ClassicMigrationTests {
         for name in Self.classicNames { #expect(tree.names.contains(name), "\(tree.names)") }
     }
 
+    @Test func retrySettingsAfterDecliningLeavesTheSessionAlone() async throws {
+        let mac = try Mac()
+        _ = try await launch(mac, answer: .declined) { services in
+            let ledger = try mac.readLedger()
+            let names = Self.read(services).names
+            #expect(ledger.declinedAt != nil && mac.settingsImportCalls == 0)
+            services.onboarding.importClassicSettings = { retry in
+                #expect(retry)
+                mac.settingsImportCalls += 1
+            }
+            let importer = AppOnboardingServices(owner: services.onboarding)
+            let skipped = try await importer.migrateClassic(.manual, confirmation: { _ in .declined })
+            #expect(!skipped.confirmed && mac.settingsImportCalls == 0)
+            let result = try await importer.migrateClassic(.manual, confirmation: { _ in .settingsOnly })
+            #expect(result.summary.settingsOnly && mac.settingsImportCalls == 1)
+            #expect(try mac.readLedger().declinedAt == ledger.declinedAt)
+            #expect(Self.read(services).names == names)
+        }
+    }
+
     @Test func failedSettingsCanRetryWithoutDuplicatingRestoredWorkspaces() async throws {
         let mac = try Mac()
         _ = try await launch(mac, answer: .unanswered) { services in
-            services.onboarding.importClassicSettings = { throw CocoaError(.fileReadNoPermission) }
+            services.onboarding.importClassicSettings = { _ in throw CocoaError(.fileReadNoPermission) }
             await #expect(throws: CocoaError.self) { try await Self.relaunch(services) }
             let names = Self.read(services).names
             for name in Self.classicNames { #expect(names.filter { $0 == name }.count == 1) }
 
-            services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
+            services.onboarding.importClassicSettings = { _ in mac.settingsImportCalls += 1 }
             let retried = try await Self.relaunch(services)
             #expect(mac.settingsImportCalls == 1 && retried.opened.isEmpty)
             #expect(Self.read(services).names.sorted() == names.sorted())

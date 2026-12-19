@@ -197,7 +197,7 @@ public final class SetupCardPageProvider: PageProvider {
             "running": .bool(offer.running), "resumes": .bool(offer.resumes),
         ]
         switch setup.classicAnswer {
-        case .accepted: wire["answered"] = .string(setup.classicImported.map { $0 ? "imported" : "failed" } ?? "importing")
+        case .accepted, .settingsOnly: wire["answered"] = .string(setup.classicImported.map { $0 ? "imported" : "failed" } ?? "importing")
         case .declined: wire["answered"] = .string("declined")
         case .unanswered, nil: break
         }

@@ -1,26 +1,18 @@
 import AppKit
 import CmuxNextDaemon
-import CmuxNextDesign
 import CmuxNextImportCards
 import CmuxNextOnboarding
 
-/// The preview and mandatory answer before a classic snapshot is restored (``ClassicImportPreview/dialogSpec()``).
-@MainActor
-struct ClassicImportConfirmation {
-    static let importButton = ClassicImportPreview.importButton
-    static let identifier = ClassicImportPreview.dialogIdentifier
-
-    let preview: ClassicImportPreview
-    let services: AppServices
-
-    func ask() async -> ClassicImportAnswer {
-        let window = services.windows.active?.window ?? NSApp.keyWindow ?? NSApp.mainWindow
-            ?? NSApp.windows.first(where: \.isVisible)
-        // No window yet (the launch's is still coming up): the dialog shows on its own rather than not at all.
-        let answer = await CmuxDialogCenter.shared.present(spec(), in: window.map(CmuxDialogScope.window) ?? .app)
-        if answer.button == Self.importButton { return .accepted }
-        return answer.isDismissal ? .unanswered : .declined
+extension AppOnboardingServices {
+    /// The daemon's classic import operations on this Mac's connection.
+    func classicImportClient() throws -> ClassicImportClient {
+        guard let connection = services.daemon.connection else { throw DaemonError.notConnected }
+        return ClassicImportClient(connection: connection, bundleID: classicBundleID)
     }
 
-    func spec() -> CmuxDialogSpec { preview.dialogSpec() }
+    /// Manual imports always ask, even after a previous decline or a completed launch.
+    func confirmClassicImport(_ preview: ClassicImportPreview) async -> ClassicImportAnswer {
+        if let confirmation = owner.classicMigrationConfirmation { return await confirmation(preview) }
+        return await preview.confirmImport(in: services.windows.active?.window)
+    }
 }
