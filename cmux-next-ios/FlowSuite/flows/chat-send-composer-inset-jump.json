@@ -1,0 +1,22 @@
+{
+  "id": "chat-send-composer-inset-jump",
+  "title": "A sent message stays anchored while the keyboard or composer moves after Send on agent chats, Chief, and New Message",
+  "source": [
+    "regression:chat-send-composer-inset-jump"
+  ],
+  "kit": [],
+  "ui": [
+    "ChatSendTransitionFramesUITests",
+    "ComposerSendTransitionUITests",
+    "ChiefTabUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/KeyboardPinTrace.swift",
+    "cmux-next-ios/UITests/ChatSendTransitionFramesUITests.swift",
+    "cmux-next-ios/UITests/ComposerSendTransitionUITests.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Send.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ChatSendTransitionMeter.swift"
+  ]
+}

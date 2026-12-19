@@ -41,11 +41,13 @@ public struct ChatSendTransitionMeter: Sendable {
         /// Where an older turn's row is drawn (its top, window coordinates); nil when none of the
         /// rows the chat showed at the tap is on screen.
         public var olderRowY: CGFloat?
+        /// Where the sent message is drawn (its text or row top, window coordinates).
+        public var sentMessageY: CGFloat?
         /// The keyboard's top edge as drawn (the window's bottom edge with no keyboard).
         public var keyboardTop: CGFloat
 
         public init(time: Double, messageShown: Bool, workingShown: Bool, olderShown: Bool, sendButton: CGRect?,
-                    composer: CGRect?, olderRowY: CGFloat?, keyboardTop: CGFloat) {
+                    composer: CGRect?, olderRowY: CGFloat?, sentMessageY: CGFloat? = nil, keyboardTop: CGFloat) {
             self.time = time
             self.messageShown = messageShown
             self.workingShown = workingShown
@@ -53,6 +55,7 @@ public struct ChatSendTransitionMeter: Sendable {
             self.sendButton = sendButton
             self.composer = composer
             self.olderRowY = olderRowY
+            self.sentMessageY = sentMessageY
             self.keyboardTop = keyboardTop
         }
     }
@@ -95,12 +98,21 @@ public struct ChatSendTransitionMeter: Sendable {
     /// Frames in which the older turns moved further than a spring's frame would move them, over
     /// every send judged so far.
     public var olderJumps: Int { finishedOlderJumps + Self.jumps(in: olderSteps).count }
+    /// Frames in which the sent message moved by a visible discontinuity. The flight itself is
+    /// allowed to move quickly, but an inset handoff must never move it by a whole bubble in one
+    /// frame.
+    public var sentJumps: Int { finishedSentJumps + Self.sentJumps(in: sentSteps).count }
 
     private var hadTurns = false
     private var last: Frame?
     /// The older turns' moves in the send being judged: (seconds after the tap, points, frames' worth of time).
     private var olderSteps: [(time: Double, step: CGFloat, frames: CGFloat)] = []
     private var finishedOlderJumps = 0
+    /// Signed sent-message moves. Negative is the normal upward flight, positive is a move back
+    /// down toward the composer. Keeping the sign lets the jump rule distinguish the inset race
+    /// from a fast first frame of an otherwise smooth flight.
+    private var sentSteps: [(time: Double, step: CGFloat, frames: CGFloat)] = []
+    private var finishedSentJumps = 0
 
     public init() {}
 
@@ -112,6 +124,7 @@ public struct ChatSendTransitionMeter: Sendable {
         self.hadTurns = hadTurns
         last = nil
         olderSteps = []
+        sentSteps = []
     }
 
     /// One drawn frame of the send that began last. Frames past `window` are not judged.
@@ -143,6 +156,9 @@ public struct ChatSendTransitionMeter: Sendable {
             if let was = last.olderRowY, let now = frame.olderRowY, abs(now - was) > 0.01 {
                 olderSteps.append((frame.time, abs(now - was), spans))
             }
+            if let was = last.sentMessageY, let now = frame.sentMessageY, abs(now - was) > 0.01 {
+                sentSteps.append((frame.time, now - was, spans))
+            }
             let keyboardStep = abs(frame.keyboardTop - last.keyboardTop)
             if keyboardStep > 0.5 { keyboardMoves += 1 }
             if keyboardStep >= Self.keyboardStepFloor, keyboardStep / CGFloat(interval) > Self.keyboardSpeed {
@@ -155,12 +171,13 @@ public struct ChatSendTransitionMeter: Sendable {
 
     /// The counts as the trace's probe carries them: `st=<sends> stf=<frames> stw=<working first>
     /// ste=<blank> stb=<button outside> stba=<button away from the trailing end> stbf=<frames with a button read> stj=<older jumps> stk=<keyboard drops>
-    /// stkm=<frames the keyboard moved in> stlog=<the latest>`.
+    /// stkm=<frames the keyboard moved in> stsj=<sent-message jumps> stlog=<the latest>`.
     public var summary: String {
         var all = log
         all.append(contentsOf: Self.jumps(in: olderSteps).map { String(format: "%d:older@%.3f", sends, $0) })
+        all.append(contentsOf: Self.sentJumps(in: sentSteps).map { String(format: "%d:sent@%.3f", sends, $0) })
         return "st=\(sends) stf=\(frames) stw=\(workingFirst) ste=\(blank) stb=\(buttonOutside) stba=\(buttonAway) stbf=\(buttonFrames) "
-            + "stj=\(olderJumps) stk=\(keyboardDrops) stkm=\(keyboardMoves) stlog=" + (all.isEmpty ? "-" : all.suffix(12).joined(separator: ","))
+            + "stj=\(olderJumps) stk=\(keyboardDrops) stkm=\(keyboardMoves) stsj=\(sentJumps) stlog=" + (all.isEmpty ? "-" : all.suffix(12).joined(separator: ","))
     }
 
     private mutating func finishSend() {
@@ -168,6 +185,10 @@ public struct ChatSendTransitionMeter: Sendable {
         finishedOlderJumps += jumps.count
         for time in jumps { note("older", time) }
         olderSteps = []
+        let sent = Self.sentJumps(in: sentSteps)
+        finishedSentJumps += sent.count
+        for time in sent { note("sent", time) }
+        sentSteps = []
     }
 
     /// When the jumps among `steps` happened: a step is one when it covers more than
@@ -175,6 +196,22 @@ public struct ChatSendTransitionMeter: Sendable {
     private static func jumps(in steps: [(time: Double, step: CGFloat, frames: CGFloat)]) -> [Double] {
         let travel = steps.reduce(0) { $0 + $1.step }
         return steps.filter { $0.step > max(olderStepFloor, olderStepShare * travel * $0.frames) }.map(\.time)
+    }
+
+    /// Sent-bubble jumps use a fixed perceptual floor because the intended flight has no known
+    /// final travel once the real row takes over. The observed inset race is a large downward
+    /// reversal after the copy has already started moving upward. A 24 pt step catches the
+    /// 50+ pt handoff while ignoring a fast first frame of the upward flight.
+    private static func sentJumps(in steps: [(time: Double, step: CGFloat, frames: CGFloat)]) -> [Double] {
+        var hasRisen = false
+        var jumps: [Double] = []
+        for step in steps {
+            if step.step < -0.01 { hasRisen = true }
+            if hasRisen, step.step > max(24, 24 * step.frames) {
+                jumps.append(step.time)
+            }
+        }
+        return jumps
     }
 
     private mutating func note(_ rule: String, _ time: Double) {
@@ -199,9 +236,10 @@ public struct ChatSendTransitionReading: Sendable {
     public var workingShown: Bool
     public var olderShown: Bool
     public var olderRowY: CGFloat?
+    public var sentMessageY: CGFloat?
 
     public init(serial: Int, sentAt: Double, hadTurns: Bool, messageShown: Bool, workingShown: Bool,
-                olderShown: Bool, olderRowY: CGFloat?) {
+                olderShown: Bool, olderRowY: CGFloat?, sentMessageY: CGFloat? = nil) {
         self.serial = serial
         self.sentAt = sentAt
         self.hadTurns = hadTurns
@@ -209,6 +247,7 @@ public struct ChatSendTransitionReading: Sendable {
         self.workingShown = workingShown
         self.olderShown = olderShown
         self.olderRowY = olderRowY
+        self.sentMessageY = sentMessageY
     }
 }
 

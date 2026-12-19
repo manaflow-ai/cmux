@@ -732,6 +732,10 @@ public final class ConversationViewController: UIViewController {
         collectionView.runVerticalIndicator(chromeBottom: indicatorChromeBottom, composerTop: indicatorComposerTop)
         let old = collectionView.contentInset
         guard old.top != top || old.bottom != bottom else { return }
+        // A send overlay is parked in the controller's coordinate space while the real row lives
+        // in the collection view. Keep the overlay on the row when the keyboard/composer changes
+        // the content offset, so the handoff cannot jump after the flight lands.
+        let flightTops = activeFlights.isEmpty ? [:] : flightScreenTops()
         // Resting on the newest message counts as following it, whatever the
         // flag says (an interactive keyboard dismissal drags the content away
         // from the bottom mid-gesture, then settles back onto it).
@@ -771,6 +775,7 @@ public final class ConversationViewController: UIViewController {
                 collectionView.contentOffset = offset
             }
         }
+        if !flightTops.isEmpty { moveFlights(from: flightTops) }
         lastBottomInset = bottom
     }
 

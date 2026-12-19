@@ -422,7 +422,8 @@ final class KeyboardPinTrace: NSObject {
         }
         sendMeter.add(ChatSendTransitionMeter.Frame(time: time, messageShown: reading.messageShown, workingShown: reading.workingShown,
                                                     olderShown: reading.olderShown, sendButton: button, composer: card ?? marks.cards.first,
-                                                    olderRowY: reading.olderRowY, keyboardTop: keyboardTop))
+                                                    olderRowY: reading.olderRowY, sentMessageY: reading.sentMessageY,
+                                                    keyboardTop: keyboardTop))
         func text(_ rect: CGRect?) -> String {
             rect.map { String(format: "%.1f,%.1f,%.1f,%.1f", $0.minX, $0.minY, $0.width, $0.height) } ?? "-"
         }
