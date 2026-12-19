@@ -1457,9 +1457,6 @@ impl Engine {
             .as_object_mut()
             .and_then(|b| b.remove("shows"))
             .and_then(|v| v.as_str().map(String::from));
-        // Where the effect must show counts only with a read-back to check
-        // it: without one, nothing reads the target, so no no_effect.
-        let shows = shows.filter(|_| out.body.get("expect").is_some_and(|e| !e.is_null()));
         // The route's read-back, done now that the action settled: typed
         // keys and scrolls land a little after they are posted.
         let expect = out
@@ -1519,13 +1516,12 @@ impl Engine {
                 set_key(&mut out.body, "note", json!(note));
             }
         }
+        // Only a completed negative read-back can support no_effect. A
+        // missing, malformed or unread expectation cannot establish it.
+        let shows = shows.filter(|_| read.as_deref() == Some("failed"));
         if let Some(read) = read {
             set_key(&mut out.body, "read_back", json!(read));
         }
-        // no_effect needs the target read back after the settle: a read-back
-        // that could not be read leaves the effect unknown (a web field's
-        // value that does not answer).
-        let shows = if out.body.get("read_back") == Some(&json!("unread")) { None } else { shows };
         let facts = crate::outcome::Facts {
             evidence: out
                 .body

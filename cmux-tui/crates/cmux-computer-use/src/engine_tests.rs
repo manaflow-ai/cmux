@@ -736,6 +736,33 @@ fn no_effect_needs_a_read_back() {
     assert_eq!(out.body["outcome"], "uncertain", "{}", out.body);
 }
 
+#[test]
+fn malformed_expectation_cannot_prove_no_effect() {
+    let e = engine(Arc::new(FakeDesktop::standard()), PolicyConfig::default());
+    for expect in [json!({}), json!({"token": "invalid", "what": "text"}), json!(null)] {
+        let mut out = ToolOutput::ok(json!({
+            "evidence": "delivered",
+            "shows": "text",
+            "expect": expect,
+            "state": {"changes": {
+                "pixels": "same", "elements_read": "all",
+                "added": 0, "changed": 0, "removed": 0, "focus_moved": false,
+                "renumbered": 0, "windows_opened": 0, "windows_closed": 0
+            }}
+        }));
+        e.attach_outcome(
+            &mut out,
+            Some(120),
+            Some(crate::desktop::Signals::default()),
+            Some(vec![]),
+            Some("1"),
+        );
+        assert_eq!(out.body["outcome"], "uncertain", "{}", out.body);
+        assert_eq!(out.body["evidence"], "delivered", "{}", out.body);
+        assert!(out.body.get("expect").is_none());
+    }
+}
+
 /// Review of 02ca109 (6): the record written before the outcome never says
 /// confirmed.
 #[test]

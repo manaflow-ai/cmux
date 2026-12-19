@@ -140,6 +140,34 @@ fn anything_unknown_is_uncertain() {
     }
 }
 
+#[test]
+fn incomplete_change_evidence_cannot_prove_no_effect() {
+    for key in ["added", "changed", "removed", "focus_moved", "windows_opened", "windows_closed"] {
+        let mut f = quiet();
+        f.changes.as_mut().unwrap().as_object_mut().unwrap().remove(key);
+        assert_eq!(decide(&f).outcome, Outcome::Uncertain, "missing {key}");
+
+        for invalid in [Value::Null, json!("unknown"), json!(-1)] {
+            let mut f = quiet();
+            f.changes.as_mut().unwrap()[key] = invalid;
+            assert_eq!(decide(&f).outcome, Outcome::Uncertain, "invalid {key}");
+        }
+    }
+    let mut f = quiet();
+    f.evidence.clear();
+    assert_eq!(decide(&f).outcome, Outcome::Uncertain);
+}
+
+#[test]
+fn large_change_counts_are_conservative_without_overflow() {
+    let mut f = quiet();
+    let c = f.changes.as_mut().unwrap();
+    for key in ["added", "changed", "removed", "windows_opened", "windows_closed"] {
+        c[key] = json!(u64::MAX);
+    }
+    assert_eq!(decide(&f).outcome, Outcome::Uncertain);
+}
+
 /// Review (8): an action whose state already matched (Command-A with
 /// everything selected, the caret already there) is not done by it.
 #[test]
