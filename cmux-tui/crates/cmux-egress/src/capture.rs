@@ -218,6 +218,7 @@ pub(crate) fn redirect(host: &str) -> Option<SocketAddr> {
 
 /// Where a gated WebSocket connect to `host` goes instead, and the TLS
 /// config that trusts the capture CA, when capture is on.
+#[cfg(feature = "ws")]
 pub(crate) fn ws_redirect(host: &str) -> Option<(SocketAddr, Arc<rustls::ClientConfig>)> {
     let addr = redirect(host)?;
     let installed = INSTALLED.get()?;
