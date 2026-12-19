@@ -5158,6 +5158,7 @@ ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli
           "cmux-next-ios/rust/crates/*/examples/**/*.rs"]
 needs = ["rust"]
 run = '''
+export COMPILATION_CACHE_LIMIT_SIZE=3221225472
 (cd cmux-next-ios/rust && rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal)
 # The build fleet builds it (a fleet red is this step's red); only a run that cannot ask the fleet builds on this Mac.
 bash scripts/ci/ios_link_ffi.sh 8
@@ -5303,6 +5304,7 @@ ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli
           "cmux-next-ios/rust/crates/*/examples/**/*.rs"]
 needs = ["rust"]
 run = '''
+export COMPILATION_CACHE_LIMIT_SIZE=3221225472
 (cd cmux-next-ios/rust && rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal)
 # The build fleet builds it (a fleet red is this step's red); only a run that cannot ask the fleet builds on this Mac.
 bash scripts/ci/ios_link_ffi.sh 8
@@ -5436,6 +5438,7 @@ inputs = [
   "scripts/ci/ios_link_ffi_key.py",
 ]
 run = '''
+export COMPILATION_CACHE_LIMIT_SIZE=3221225472
 out="${RUNNER_TEMP:-$CI_TOOLS}/matrix"
 mkdir -p "$out"
 (cd cmux-next-ios/rust && rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal)
