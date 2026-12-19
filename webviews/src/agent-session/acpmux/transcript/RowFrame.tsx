@@ -10,7 +10,11 @@ import React, {
 import { LOAD_FADE_CLASS } from "../../shared/loadFade";
 import { rowFrameStyle } from "../conversation/settledRowSkip";
 import { sendPopEnabled } from "../chatDisplay";
-import { holdEntranceForFirstFrame, watchStalledEntrances } from "../conversation/entranceClock";
+import {
+  holdEntranceForFirstFrame,
+  watchStalledEntrances,
+  holdRowEntranceForFirstFrame,
+} from "../conversation/entranceClock";
 import { markRecapEntrance } from "../conversation/turnEndFold";
 import { NEXT_STEP, DATE, isStopped } from "../conversation/turns";
 import { isVisiblyEmptyMessage } from "../conversation/visibleMessage";
@@ -387,7 +391,8 @@ export const RowFrame = React.memo(function RowFrame({
         : undefined;
     // Only the recap card has an entrance to mark: no other entering row reads the DOM for it.
     if (row.kind === NEXT_STEP) markRecapEntrance(ref.current);
-    return holdEntranceForFirstFrame(ref.current);
+    // Marked, not read: reading its animations here resolved the page's style in the commit.
+    return holdRowEntranceForFirstFrame(ref.current);
   });
   useLayoutEffect(() => holdEntranceOnMount(), []);
   const olderFadeOnMount = useEffectEvent(() => {
