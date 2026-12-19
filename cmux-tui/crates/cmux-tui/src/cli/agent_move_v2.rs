@@ -189,9 +189,20 @@ fn app_origin(
 /// The bridge's first call to Cloud waited on its own mint (the token command: a process, the app,
 /// cmux Cloud). The mint now runs here while the app names its daemon, and goes to the bridge as
 /// `CMUX_CLOUD_V2_TOKEN_SEED` (cloud-ts `auth.ts`), which takes it as its first token.
-fn bridge_env(global: &GlobalArgs, exe: &Path) -> Result<Vec<(String, String)>, Value> {
+fn bridge_env(
+    global: &GlobalArgs,
+    exe: &Path,
+    app: Option<&acpmux::config::chief_builtins::cloud::App>,
+) -> Result<Vec<(String, String)>, Value> {
     let mut env = Vec::new();
     let control = global.app_socket.as_deref();
+    if let Some(app) = app
+        && let Some(space) = app.space().map_err(|message| {
+            json!({"code":"move.cloud_scope","message":message,"details":{},"retryable":true})
+        })?
+    {
+        env.push((cmux_build_space::ENV.into(), space.as_str().to_owned()));
+    }
     let (answer, socket) = std::thread::scope(|scope| {
         let mint = scope.spawn(|| super::auth_token::app_token_answer(global, None).ok());
         let socket = if control.is_some() {
@@ -271,7 +282,9 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
             .collect();
         return Some(print(global, &json!({"dry_run": true, "moves": moves}), ask.timings, began));
     }
-    let env = match bridge_env(global, &exe) {
+    let app = acpmux::config::chief_builtins::cloud::App::from_env(|k| std::env::var(k).ok())
+        .filter(|app| global.app_socket.as_ref() == Some(&app.control));
+    let env = match bridge_env(global, &exe, app.as_ref()) {
         Ok(env) => env,
         Err(error) => return Some(wire::print_local_error(&error, global.output, 1)),
     };
@@ -284,6 +297,15 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
         command.args(bridge_words(session, on, ask.options));
         for key in DROPPED_ENV {
             command.env_remove(key);
+        }
+        if global.app_socket.is_some() {
+            // The minted token selects the team. No overrides from the
+            // launching terminal may outlive an explicit app selection.
+            command.env_remove("CMUX_CLOUD_V2_TEAM");
+            if app.is_some() {
+                command.env_remove(cmux_build_space::ENV);
+                command.env_remove(cmux_build_space::MOBILE_ENV);
+            }
         }
         for (key, value) in &env {
             command.env(key, value);

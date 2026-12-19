@@ -364,3 +364,56 @@ printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","
     std::fs::remove_dir_all(dir).unwrap();
     assert!(result.is_ok(), "mint command did not receive the scoped sockets");
 }
+
+#[test]
+fn a_chief_gateway_has_its_own_team_space_and_issuer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("tui")).unwrap();
+    let record = root.join("tui/build-space");
+    let run = || {
+        let env = std::collections::HashMap::from([
+            ("CMUX_CHIEF_HOME".into(), root.display().to_string()),
+            ("CMUX_SOCKET_PATH".into(), root.join("state/app.sock").display().to_string()),
+            (
+                "CMUX_CHIEF_OWNER_SOCKET".into(),
+                root.join("optchat/owner.sock").display().to_string(),
+            ),
+            (ORIGIN_ENV.into(), "http://localhost:9300".into()),
+            ("CMUX_BUILD_SPACE".into(), "dev:launcher".into()),
+        ]);
+        crate::tool_env::sync_scope(env, Bridge::from_env)
+    };
+    std::fs::write(&record, "dev:desk").unwrap();
+    let a = run().unwrap();
+    std::fs::write(&record, "").unwrap();
+    let b = run().unwrap();
+    assert_eq!(a.space.as_ref().unwrap().as_str(), "dev:desk");
+    assert!(a.cloud.is_none() && a.origin.is_none());
+    assert!(b.space.is_none());
+    std::fs::write(&record, "bad space").unwrap();
+    assert!(run().is_err());
+    std::fs::remove_file(&record).unwrap();
+    assert!(run().unwrap().space.is_none());
+    #[cfg(unix)]
+    {
+        let other = root.join("other");
+        std::fs::write(&other, "dev:other").unwrap();
+        std::os::unix::fs::symlink(other, &record).unwrap();
+        assert!(run().is_err());
+    }
+}
+
+#[test]
+fn a_chief_route_in_an_isolated_home_needs_its_space_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("isolated/desk");
+    let get = |key: &str| match key {
+        "CMUX_CHIEF_HOME" => Some(home.display().to_string()),
+        "CMUX_SOCKET_PATH" => Some(home.join("state/app.sock").display().to_string()),
+        "CMUX_CHIEF_OWNER_SOCKET" => Some(home.join("optchat/owner.sock").display().to_string()),
+        _ => None,
+    };
+    let owner = crate::config::chief_builtins::cloud::App::from_env(get).unwrap();
+    assert!(owner.space().is_err());
+}

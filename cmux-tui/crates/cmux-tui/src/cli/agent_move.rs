@@ -278,8 +278,19 @@ fn chat_move_words(words: &[String], own: Option<String>) -> Vec<String> {
 
 /// Handles the verb before the noun-first parser sees it.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (global, command) = super::parse_globals(args).ok()?;
+    let (mut global, command) = super::parse_globals(args).ok()?;
     let (verb, skip) = verb_of(&command)?;
+    // A shell launched by Chief has no MCP argv carrier. Its verified
+    // home link still selects the API, account and app daemon together.
+    if global.app_socket.is_none()
+        && global.socket.is_none()
+        && global.session.is_none()
+        && global.machine.is_none()
+        && let Some(app) =
+            acpmux::config::chief_builtins::cloud::App::from_env(|k| std::env::var(k).ok())
+    {
+        global.app_socket = Some(app.control);
+    }
     let own = own_session_from_env();
     let chat_move;
     let mut words = command.get(skip..).unwrap_or_default();

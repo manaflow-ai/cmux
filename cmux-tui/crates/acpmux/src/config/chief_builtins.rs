@@ -26,6 +26,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub mod cloud;
 #[cfg(unix)]
 pub(crate) mod handoff;
 
@@ -314,6 +315,23 @@ pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) 
         owner.cloned().unwrap_or_else(|| home.join("optchat/owner.sock").display().to_string());
     env.insert("CMUX_CHIEF_OWNER_SOCKET".into(), owner);
     env.insert("CMUX_CHIEF_HOME".into(), root.display().to_string());
+    // Never carry another launcher's team, account or API into a
+    // restored Chief. The owner record is empty for a shared Nightly.
+    for key in cloud::LAUNCHER_KEYS {
+        env.remove(*key);
+    }
+    match cloud::recorded_space(root) {
+        Ok(Some(space)) => {
+            env.insert(cmux_build_space::ENV.into(), space.as_str().to_owned());
+        }
+        Ok(None) => {}
+        Err(error) => {
+            tracing::warn!(%error, "Chief Cloud scope is unavailable");
+            // Invalid by construction: Cloud callers fail closed while
+            // offline workspace tools remain available.
+            env.insert(cmux_build_space::ENV.into(), "unavailable".into());
+        }
+    }
     for key in ["CMUX_BUNDLE_ID", "CMUX_TAG", "CMUX_BROWSER_HOST_SOCKET"] {
         env.insert(key.to_owned(), String::new());
     }

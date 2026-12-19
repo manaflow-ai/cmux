@@ -624,6 +624,11 @@ fn build_harness_command(
     cmd.env_remove(crate::sender_env::SUBAGENT_ENV);
     // The profile's PATH first, never instead of the login PATH (login_env::with_agent_path).
     if chief_route {
+        for &key in crate::config::chief_builtins::cloud::LAUNCHER_KEYS {
+            if !env.contains_key(key) {
+                cmd.env_remove(key);
+            }
+        }
         // The launcher's bundled CLI can belong to a different app.
         // Preserve the profile's tools, then append the plain login PATH.
         let bin = env

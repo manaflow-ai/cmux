@@ -383,14 +383,13 @@ enum Sent {
 /// The gateway makes a chat's servers at each connect and again after an idle stop; a client
 /// made there (its TLS roots read, its resolver and pool set up) was most of a connect's cost,
 /// spent for every chat although most never call a hosted tool (`benches/icount.rs`
-/// `mcp_connect`, 3.7x its baseline). Its settings are the process's own (the build space is
-/// read once per process), so one client serves every bridge and shares its connections.
+/// `mcp_connect`, 3.7x its baseline). The HTTP pool is shared. Each bridge attaches
+/// the build space of the app that supplied its token to the request.
 fn http() -> Result<&'static reqwest::Client, String> {
     static HTTP: std::sync::OnceLock<Result<reqwest::Client, String>> = std::sync::OnceLock::new();
     HTTP.get_or_init(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
         crate::happy_dial::http_client()
-            .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(CALL_TIMEOUT)
@@ -404,6 +403,7 @@ fn http() -> Result<&'static reqwest::Client, String> {
 
 /// The bridge: the held token and the hosted server's session.
 pub struct Bridge {
+    space: Option<cmux_build_space::BuildSpace>,
     cmux: std::ffi::OsString,
     origin: Option<String>,
     held: Option<Minted>,
@@ -423,8 +423,17 @@ pub struct Bridge {
 impl Bridge {
     pub fn new(cmux: std::ffi::OsString, origin: Option<String>) -> Result<Self, String> {
         // A process that must not call the cloud has no bridge, as before the client was shared.
-        cmux_build_space::process().map_err(|e| e.to_string())?;
-        Ok(Self {
+        let space = cmux_build_space::process().map_err(|e| e.to_string())?.cloned();
+        Ok(Self::for_space(cmux, origin, space))
+    }
+
+    fn for_space(
+        cmux: std::ffi::OsString,
+        origin: Option<String>,
+        space: Option<cmux_build_space::BuildSpace>,
+    ) -> Self {
+        Self {
+            space,
             cmux,
             origin,
             held: None,
@@ -434,7 +443,7 @@ impl Bridge {
             session: None,
             selection: None,
             allowed: None,
-        })
+        }
     }
 
     /// Only the tools of the chat's chosen hosted MCP servers (`hosted_mcp_select.rs`).
@@ -461,7 +470,13 @@ impl Bridge {
         let selection = crate::hosted_mcp_select::Selection::parse(
             crate::tool_env::var(crate::hosted_mcp_select::SESSION_SERVERS_ENV).as_deref(),
         );
-        let bridge = if let Some(socket) = cloud_socket() {
+        let app = crate::config::chief_builtins::cloud::App::from_env(crate::tool_env::var);
+        let bridge = if let Some(app) = app {
+            // Neither a launcher's Cloud relay nor its loopback
+            // override may receive this app's minted credential.
+            let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var(CMUX_BIN_ENV));
+            Self::for_space(cmux, None, app.space()?)
+        } else if let Some(socket) = cloud_socket() {
             Self::cloud(socket)?
         } else {
             let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var(CMUX_BIN_ENV));
@@ -528,6 +543,7 @@ impl Bridge {
     ) -> Result<Sent, String> {
         let mut request = http()?
             .post(url)
+            .headers(cmux_build_space::headers_for(self.space.as_ref()))
             .bearer_auth(token)
             .header("accept", "application/json, text/event-stream")
             .header("content-type", "application/json")

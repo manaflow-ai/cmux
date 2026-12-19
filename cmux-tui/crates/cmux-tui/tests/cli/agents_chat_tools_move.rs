@@ -58,6 +58,20 @@ pub(super) fn mcp_command(
 /// account, refreshes, endpoint and daemon from the explicit app.
 #[test]
 fn a_pinned_move_uses_one_app_for_the_daemon_seed_and_refresh() {
+    check_move(false, false);
+}
+
+#[test]
+fn a_pinned_move_in_a_chief_shell_needs_no_explicit_socket() {
+    check_move(true, false);
+}
+
+#[test]
+fn a_pinned_move_uses_its_owners_team_and_build_space() {
+    check_move(true, true);
+}
+
+fn check_move(in_chief: bool, pin: bool) {
     fn fake_app(socket: &std::path::Path, target: &'static str) {
         let listener = UnixListener::bind(socket).unwrap();
         std::thread::spawn(move || {
@@ -89,7 +103,10 @@ fn a_pinned_move_uses_one_app_for_the_daemon_seed_and_refresh() {
     }
     let root = tempfile::tempdir().unwrap();
     let p = root.path();
-    let owner = p.join("owner.sock");
+    fs::create_dir_all(p.join("state")).unwrap();
+    fs::create_dir_all(p.join("tui")).unwrap();
+    fs::write(p.join("tui/build-space"), "dev:owner").unwrap();
+    let owner = p.join("state/app.sock");
     let unrelated = p.join("unrelated.sock");
     fake_app(&owner, "owner");
     fake_app(&unrelated, "unrelated");
@@ -108,6 +125,10 @@ assert seed["access_token"]=="owner", "wrong app for initial credential"
 assert refresh["access_token"]=="owner", "wrong app for refresh"
 assert env["ACPMUX_SOCKET"]=="/owner.sock", "wrong daemon"
 assert env["CMUX_CLOUD_V2_URL"]=="https://owner.invalid/v1/cloud/v2", "wrong API"
+if env.get("CMUX_CHIEF_HOME"):
+    assert not env.get("CMUX_CLOUD_V2_TEAM"), "other team"
+    assert env.get("CMUX_BUILD_SPACE")=="dev:owner", "other space"
+    assert env.get("CMUX_MOBILE_BUILD_SPACE","dev:owner")=="dev:owner", "other mobile space"
 print('{"status":"moved","place":"cloud"}')
 "#,
     )
@@ -122,17 +143,33 @@ print('{"status":"moved","place":"cloud"}')
             .env_remove("CMUX_TUI_SOCKET")
             .env_remove("CMUX_LAUNCH_CREDENTIAL")
             .env_remove("CMUX_AGENT_SESSION")
-            .arg("--app-socket")
-            .arg(control)
-            .args(["move", "adopted-123", "--to", "cloud", "--json"]);
+            .env_remove("CMUX_CHIEF_HOME")
+            .env_remove("CMUX_CHIEF_OWNER_SOCKET");
+        if in_chief {
+            cmd.env("CMUX_CHIEF_HOME", p)
+                .env("CMUX_CHIEF_OWNER_SOCKET", p.join("optchat/owner.sock"))
+                .env("CMUX_SOCKET_PATH", control)
+                .env("CMUX_CLOUD_V2_TEAM", "wrong")
+                .env("CMUX_BUILD_SPACE", "dev:other")
+                .env("CMUX_MOBILE_BUILD_SPACE", "dev:other");
+        }
+        if !in_chief || pin {
+            cmd.arg("--app-socket").arg(control);
+        }
+        cmd.args(["move", "adopted-123", "--to", "cloud", "--json"]);
         if require {
             cmd.arg("--require-app-socket");
         }
         cmd.output().unwrap()
     };
-    for require in [false, true] {
+    for require in [false, true].into_iter().filter(|require| !*require || !in_chief || pin) {
         let out = run(&owner, require);
         assert!(out.status.success(), "{out:?}");
     }
-    assert!(!run(&p.join("missing.sock"), true).status.success());
+    if in_chief {
+        fs::remove_file(&owner).unwrap();
+        assert!(!run(&owner, pin).status.success());
+    } else {
+        assert!(!run(&p.join("missing.sock"), true).status.success());
+    }
 }
