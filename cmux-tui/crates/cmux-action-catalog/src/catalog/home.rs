@@ -743,4 +743,17 @@ pub static ACTIONS: &[Action] = &[
         is_debug_only: true,
         ..Action::DEFAULT
     },
+    Action {
+        id: "home.chiefWidgetsPlayground",
+        group: GROUP,
+        title: t("HomeActions", "action.home.chiefWidgetsPlayground", "Chief Widgets Gallery"),
+        keywords: &["home", "chief", "widgets", "cards", "generative", "options", "glass", "gallery", "playground", "variants", "debug"],
+        category: "window",
+        symbol: "rectangle.stack",
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("devOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        arguments: &[args::WIDGET.optional(), args::VARIANT.optional(), args::DARK.optional()],
+        cli_name: "action home-chief-widgets-playground",
+        is_debug_only: true,
+        ..Action::DEFAULT
+    },
 ];

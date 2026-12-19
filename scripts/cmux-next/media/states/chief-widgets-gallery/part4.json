@@ -1,0 +1,561 @@
+{
+ "title": "Chief Widgets Gallery: 57 ranked use cases of Chief cards, every variant, light and dark (DEV only; plans/cmux-next/chief-widgets-DESIGN.md) (part 4)",
+ "steps": [
+  {
+   "title": "Launch",
+   "wait": 3,
+   "shot": false
+  },
+  {
+   "title": "31. Who broke it, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 31,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r31-regression-v1-light"
+   }
+  },
+  {
+   "title": "31. Who broke it, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 31,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r31-regression-v1-dark"
+   }
+  },
+  {
+   "title": "32. Meeting action items, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 32,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r32-action-items-v1-light"
+   }
+  },
+  {
+   "title": "32. Meeting action items, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 32,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r32-action-items-v1-dark"
+   }
+  },
+  {
+   "title": "33. Crash rate by version, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 33,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r33-crash-rates-v1-light"
+   }
+  },
+  {
+   "title": "33. Crash rate by version, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 33,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r33-crash-rates-v1-dark"
+   }
+  },
+  {
+   "title": "34. Schedule, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 34,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r34-schedule-v1-light"
+   }
+  },
+  {
+   "title": "34. Schedule, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 34,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r34-schedule-v1-dark"
+   }
+  },
+  {
+   "title": "35. Model and effort, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 35,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r35-model-pick-v1-light"
+   }
+  },
+  {
+   "title": "35. Model and effort, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 35,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r35-model-pick-v1-dark"
+   }
+  },
+  {
+   "title": "36. Flaky or real, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 36,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r36-flaky-test-v1-light"
+   }
+  },
+  {
+   "title": "36. Flaky or real, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 36,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r36-flaky-test-v1-dark"
+   }
+  },
+  {
+   "title": "37. Release notes, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 37,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r37-release-notes-v1-light"
+   }
+  },
+  {
+   "title": "37. Release notes, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 37,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r37-release-notes-v1-dark"
+   }
+  },
+  {
+   "title": "38. Video to watch, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 38,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r38-video-v1-light"
+   }
+  },
+  {
+   "title": "38. Video to watch, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 38,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r38-video-v1-dark"
+   }
+  },
+  {
+   "title": "39. Rule learned, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 39,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r39-memory-rule-v1-light"
+   }
+  },
+  {
+   "title": "39. Rule learned, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 39,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r39-memory-rule-v1-dark"
+   }
+  },
+  {
+   "title": "40. Checklist, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 40,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r40-checklist-v1-light"
+   }
+  },
+  {
+   "title": "40. Checklist, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 40,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r40-checklist-v1-dark"
+   }
+  },
+  {
+   "title": "41. Disk space, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 41,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r41-disk-v1-light"
+   }
+  },
+  {
+   "title": "41. Disk space, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 41,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r41-disk-v1-dark"
+   }
+  },
+  {
+   "title": "42. Permission only you can grant, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 42,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r42-permission-grant-v1-light"
+   }
+  },
+  {
+   "title": "42. Permission only you can grant, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 42,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r42-permission-grant-v1-dark"
+   }
+  },
+  {
+   "title": "43. User feedback, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 43,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r43-feedback-v1-light"
+   }
+  },
+  {
+   "title": "43. User feedback, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 43,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r43-feedback-v1-dark"
+   }
+  },
+  {
+   "title": "44. Morning brief, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 44,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r44-digest-v1-light"
+   }
+  },
+  {
+   "title": "44. Morning brief, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 44,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r44-digest-v1-dark"
+   }
+  },
+  {
+   "title": "45. Connect a tool, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 45,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r45-connect-v1-light"
+   }
+  }
+ ]
+}

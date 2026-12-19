@@ -1,0 +1,560 @@
+{
+ "title": "Chief Widgets Gallery: 57 ranked use cases of Chief cards, every variant, light and dark (DEV only; plans/cmux-next/chief-widgets-DESIGN.md) (part 1)",
+ "steps": [
+  {
+   "title": "Launch",
+   "wait": 3,
+   "shot": false
+  },
+  {
+   "title": "Gallery, both looks (rank 3, variant 1)",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 3,
+      "variant": 1
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 3,
+   "shot": {
+    "name": "00-overview-both"
+   }
+  },
+  {
+   "title": "1. Agent report, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 1,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r01-subagent-report-v1-light"
+   }
+  },
+  {
+   "title": "1. Agent report, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 1,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r01-subagent-report-v1-dark"
+   }
+  },
+  {
+   "title": "1. Agent report, variant 2, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 1,
+      "variant": 2,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r01-subagent-report-v2-light"
+   }
+  },
+  {
+   "title": "1. Agent report, variant 2, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 1,
+      "variant": 2,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r01-subagent-report-v2-dark"
+   }
+  },
+  {
+   "title": "2. Decision with a default, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 2,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r02-decision-v1-light"
+   }
+  },
+  {
+   "title": "2. Decision with a default, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 2,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r02-decision-v1-dark"
+   }
+  },
+  {
+   "title": "2. Decision with a default, variant 2, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 2,
+      "variant": 2,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r02-decision-v2-light"
+   }
+  },
+  {
+   "title": "2. Decision with a default, variant 2, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 2,
+      "variant": 2,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r02-decision-v2-dark"
+   }
+  },
+  {
+   "title": "2. Decision with a default, variant 3, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 2,
+      "variant": 3,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r02-decision-v3-light"
+   }
+  },
+  {
+   "title": "2. Decision with a default, variant 3, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 2,
+      "variant": 3,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r02-decision-v3-dark"
+   }
+  },
+  {
+   "title": "3. Merge or hold, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 3,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r03-merge-hold-v1-light"
+   }
+  },
+  {
+   "title": "3. Merge or hold, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 3,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r03-merge-hold-v1-dark"
+   }
+  },
+  {
+   "title": "3. Merge or hold, variant 2, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 3,
+      "variant": 2,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r03-merge-hold-v2-light"
+   }
+  },
+  {
+   "title": "3. Merge or hold, variant 2, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 3,
+      "variant": 2,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r03-merge-hold-v2-dark"
+   }
+  },
+  {
+   "title": "3. Merge or hold, variant 3, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 3,
+      "variant": 3,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r03-merge-hold-v3-light"
+   }
+  },
+  {
+   "title": "3. Merge or hold, variant 3, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 3,
+      "variant": 3,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r03-merge-hold-v3-dark"
+   }
+  },
+  {
+   "title": "4. Agents at work, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 4,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r04-agent-progress-v1-light"
+   }
+  },
+  {
+   "title": "4. Agents at work, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 4,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r04-agent-progress-v1-dark"
+   }
+  },
+  {
+   "title": "4. Agents at work, variant 2, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 4,
+      "variant": 2,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r04-agent-progress-v2-light"
+   }
+  },
+  {
+   "title": "4. Agents at work, variant 2, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 4,
+      "variant": 2,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r04-agent-progress-v2-dark"
+   }
+  },
+  {
+   "title": "5. Agent stopped or stuck, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 5,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r05-agent-stopped-v1-light"
+   }
+  },
+  {
+   "title": "5. Agent stopped or stuck, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 5,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r05-agent-stopped-v1-dark"
+   }
+  },
+  {
+   "title": "5. Agent stopped or stuck, variant 2, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 5,
+      "variant": 2,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r05-agent-stopped-v2-light"
+   }
+  },
+  {
+   "title": "5. Agent stopped or stuck, variant 2, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 5,
+      "variant": 2,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r05-agent-stopped-v2-dark"
+   }
+  },
+  {
+   "title": "6. Approve with Touch ID, variant 1, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 6,
+      "variant": 1,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r06-approve-v1-light"
+   }
+  },
+  {
+   "title": "6. Approve with Touch ID, variant 1, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 6,
+      "variant": 1,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r06-approve-v1-dark"
+   }
+  },
+  {
+   "title": "6. Approve with Touch ID, variant 2, light",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 6,
+      "variant": 2,
+      "dark": false
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r06-approve-v2-light"
+   }
+  },
+  {
+   "title": "6. Approve with Touch ID, variant 2, dark",
+   "rpc": {
+    "method": "action.run",
+    "params": {
+     "action": "home.chiefWidgetsPlayground",
+     "args": {
+      "widget": 6,
+      "variant": 2,
+      "dark": true
+     },
+     "origin": "script"
+    }
+   },
+   "wait": 1.2,
+   "shot": {
+    "name": "r06-approve-v2-dark"
+   }
+  }
+ ]
+}
