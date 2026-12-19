@@ -30,9 +30,9 @@ impl std::error::Error for ImageError {}
 
 impl Rgba {
     pub fn new(width: u32, height: u32, fill: [u8; 4]) -> Self {
-        let mut data = Vec::with_capacity(width as usize * height as usize * 4);
-        for _ in 0..(width as usize * height as usize) {
-            data.extend_from_slice(&fill);
+        let mut data = vec![0u8; width as usize * height as usize * 4];
+        if fill != [0, 0, 0, 0] {
+            data.as_chunks_mut::<4>().0.fill(fill);
         }
         Rgba { width, height, data }
     }
