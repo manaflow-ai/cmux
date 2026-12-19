@@ -194,7 +194,7 @@ test("a compact Cloud Connect row invokes its Settings action and closes the men
   const connect = [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")].find(
     (item) => item.textContent === "Connect Gemini",
   )!;
-  expect(connect.nextElementSibling?.textContent).toBe("Runs on Cloud soon");
+  expect(menu.textContent).not.toContain("Runs on Cloud soon");
   await act(async () => connect.click());
   expect(connections).toBe(1);
   expect(document.querySelector('[data-menu="model"]')?.getAttribute("aria-expanded")).toBe("false");

@@ -3,12 +3,12 @@ import React, {
   Fragment,
   useCallback,
   useContext,
-  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useEffect,
 } from "react";
 import { AgentMark } from "../shared/AgentMark";
 import {
@@ -18,10 +18,10 @@ import {
   useAccountLabels,
 } from "../../pages/shared/accountLabels";
 import {
-  mergePickerAccounts,
   signInName,
-  useChatAccounts,
   type ChatAccountList,
+  mergePickerAccounts,
+  useChatAccounts,
   type MergedPickerAccountGroup,
 } from "./chatAccounts";
 import { openModelSettings } from "./links";
@@ -817,11 +817,6 @@ export function QuickModelMenu({
           onSelect={() => shown.logIn?.()}
         >
           <span className="acpmux-menu-label">{shown.logInLabel ?? t("harness.logIn")}</span>
-        </MenuItem>
-      )}
-      {!query && shown?.cloudSoon && (
-        <MenuItem disabled className="acpmux-quick-item acpmux-quick-note" data-cloud-coming-soon="">
-          {t("picker.cloud.comingSoon")}
         </MenuItem>
       )}
       {!query && shown?.note && shown.setUp && (

@@ -2785,14 +2785,8 @@ function Columns({
                         }}
                       >
                         <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
-                        {shown.cloudSoon ? (
-                          <span className="acpmux-cols-detail" data-cloud-coming-soon="">
-                            {t("picker.cloud.comingSoon")}
-                          </span>
-                        ) : (
-                          (shown.cloudReason ?? shown.note) && (
-                            <span className="acpmux-cols-detail">{shown.cloudReason ?? shown.note}</span>
-                          )
+                        {!shown.cloudSoon && (shown.cloudReason ?? shown.note) && (
+                          <span className="acpmux-cols-detail">{shown.cloudReason ?? shown.note}</span>
                         )}
                       </DrivenRow>
                     )}
@@ -2850,11 +2844,6 @@ function Columns({
                       >
                         <span className="acpmux-cols-name">{shownLogInLabel ?? t("harness.logIn")}</span>
                       </DrivenRow>
-                    )}
-                    {!query && shown?.cloudSoon && !shown.logIn && (
-                      <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true" data-cloud-coming-soon="">
-                        <span className="acpmux-cols-name">{t("picker.cloud.comingSoon")}</span>
-                      </div>
                     )}
                     {!query && shown?.note && shown.setUp && (
                       <DrivenRow

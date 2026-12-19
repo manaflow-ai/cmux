@@ -3,6 +3,7 @@ import { createStrings } from "../shared/i18n";
 import table from "./generated/strings.json";
 import type { OnboardingFooter } from "./ops";
 import {
+  computerUseNote,
   countsLine,
   keychainLine,
   keyIntent,
@@ -38,6 +39,14 @@ describe("counts line", () => {
   test("numbers follow the page's language", () => {
     expect(countsLine(de, { ...zero, history: 8311 })).toBe(`${de.t("onboarding.kind.history")} 8.311`);
   });
+});
+
+test("the Computer Use notes name the running channel", () => {
+  const release = computerUseNote(en, "unavailable", "cmux") ?? "";
+  expect(release).toContain("Install cmux to");
+  expect(release).not.toContain("NIGHTLY");
+  expect(computerUseNote(en, "helperVersionMismatch", "cmux NIGHTLY")).toContain("Update cmux NIGHTLY");
+  expect(computerUseNote(en, "unavailable")).toContain("Install cmux to");
 });
 
 describe("keychain line", () => {
