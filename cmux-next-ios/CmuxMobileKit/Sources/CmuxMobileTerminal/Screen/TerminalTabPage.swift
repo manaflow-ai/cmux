@@ -149,9 +149,9 @@ public struct TerminalTabPage: View {
                                             heldFrame: model.coldFrame != nil)
                 let stage = cover ? TerminalLoadWatch.stage(model.connectionState, waited: coverOverdue ? TerminalLoadWatch.bound : .zero)
                     : .loading
-                // A saved copy (the page's last Ghostty still) stays up past the bound; the title
-                // pill says the Mac is offline and how old it is. The Mac's screen text is not one.
-                let hasSavedCopy = Self.hasSavedCopy(coldFrame: model.coldFrame)
+                // A saved copy (the Mac's screen text or the page's last still) stays up past the
+                // bound; the title pill says the Mac is offline and how old it is.
+                let hasSavedCopy = model.cardScreenText?.isEmpty == false || model.coldFrame != nil
                 Group {
                     if cover {
                         // One view from connecting to live (R2-5): a tab back from the warm
@@ -160,14 +160,15 @@ public struct TerminalTabPage: View {
                         // cut, never a fade over live rows at other positions (R3-4). A warm
                         // surface keeps its own rows: only a kept frame goes over them. Its rows
                         // are laid out for the page as it is now (keyboard up or down).
-                        // This draws the page's last still, never the Mac's plain screen text, and
-                        // keeps drawing it past the bound (Leo, 2026-11-25: "be able to still like
+                        // This draws the Mac's screen text, else the page's last still, and keeps
+                        // drawing it past the bound (Leo, 2026-11-25: "be able to still like
                         // interact with the rest of the app with that saved copy"). Only with no
                         // saved copy at all does the page, past its bound, draw no gray bars:
                         // words and Retry instead.
                         TerminalConnectingView(topInset: insets.top,
-                                               lastFrame: model.coldFrame,
+                                               lastFrame: Self.coverFrame(coldFrame: model.coldFrame, screenText: model.cardScreenText),
                                                showsPlaceholder: !warm && (stage == .loading || hasSavedCopy),
+                                               screenText: model.cardScreenText,
                                                rowsLift: rowsLift,
                                                theme: model.hostTheme ?? CmuxMobileTerminalThemes.shared.theme(for: model.hostMacID))
                             .ignoresSafeArea()
@@ -225,12 +226,15 @@ extension TerminalTabPage {
     /// (its kept frame) until the Mac's rows are drawn; else, while not attached, the Mac's
     /// screen text or a skeleton. A warm surface (reattaching, its Mac offline) keeps its own
     /// rows under nothing but a kept frame.
-    /// Whether the page has a copy to keep showing past the bound: only its own last Ghostty frame
-    /// (the Mac's theme, font and grid). The Mac's screen as plain text is not drawn on the page
-    /// (Leo, 2026-12-01: "the text symbols are literally what's on the mac / resized to phone
-    /// width / not just this"), so with only that text the page says so with Retry.
-    static func hasSavedCopy(coldFrame: UIImage?) -> Bool {
-        coldFrame != nil
+    /// The frame the cover draws: the page's own last frame whenever it has one. That frame is a
+    /// Ghostty render of this page, in its Mac's terminal theme, font and grid; the Mac's screen
+    /// as plain text (`read-screen`) only stands in where the page has none
+    /// (``TerminalConnectingView/content(hasLastFrame:showsPlaceholder:hasScreenText:)``).
+    /// #56636 passed nil here whenever the screen text existed, so a page waiting on its Mac drew
+    /// that uncolored text in place of its real terminal (Leo, 2026-11-30: "this is still the
+    /// fucked up version of the terminal though").
+    static func coverFrame(coldFrame: UIImage?, screenText: String?) -> UIImage? {
+        coldFrame
     }
 
     static func showsCover(attached: Bool, keepsWarmFrame: Bool, heldFrame: Bool) -> Bool {
@@ -349,55 +353,22 @@ struct TerminalCardScreenText: View {
     /// system monospaced face.
     var theme: CmuxMobileTerminalTheme? = nil
 
-    /// How much of the text color shows (a waiting page dims its stand-in rows); the
-    /// background stays solid, so a light theme's dark rows never land on the dark page.
-    var textOpacity: Double = 1
-
-    /// The rows' colors and font family: the Mac's terminal foreground on its background and
-    /// its font when this phone has it (``CmuxMobileTerminalTheme/installedFontFamily``). A
-    /// foreground without its background made a light theme's dark text unreadable on the page.
-    static func style(_ theme: CmuxMobileTerminalTheme?) -> (foreground: UIColor, background: UIColor?, fontFamily: String?) {
-        guard let theme else { return (UIColor.white.withAlphaComponent(0.88), nil, nil) }
-        return (theme.foregroundColor, theme.backgroundColor, theme.installedFontFamily)
-    }
-
-    /// A monospaced face of `family` at `size`: a family name is not a font name, so it is
-    /// resolved through a descriptor; a face that is missing or not monospaced falls back to the
-    /// system monospaced font.
-    static func font(family: String?, size: CGFloat) -> UIFont {
-        let fallback = UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        guard let family else { return fallback }
-        let descriptor = UIFontDescriptor(fontAttributes: [.family: family])
-        let font = UIFont(descriptor: descriptor, size: size)
-        guard font.familyName == family, isMonospaced(font) else { return fallback }
-        return font
-    }
-
-    static func isMonospaced(_ font: UIFont) -> Bool {
-        if font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) { return true }
-        return abs(advance(font, "i") - advance(font, "M")) < 0.01
-    }
-
-    /// One cell's width in `font`: its measured advance.
-    static func advance(_ font: UIFont, _ glyph: String = "M") -> CGFloat {
-        (glyph as NSString).size(withAttributes: [.font: font]).width
-    }
-
-    /// The font size whose cells fit `columns` across `width`, from the face's measured advance.
-    static func fittingSize(family: String?, columns: Int, width: CGFloat) -> CGFloat {
-        let perPoint = advance(font(family: family, size: 100)) / 100
-        guard perPoint > 0 else { return 13 }
-        return min(13, max(5, (width - 12) / (CGFloat(columns) * perPoint)))
+    /// The rows' color and font family: the Mac's terminal foreground and its font when this
+    /// phone has it (``CmuxMobileTerminalTheme/installedFontFamily``).
+    static func style(_ theme: CmuxMobileTerminalTheme?) -> (foreground: UIColor, fontFamily: String?) {
+        guard let theme else { return (UIColor.white.withAlphaComponent(0.88), nil) }
+        return (theme.foregroundColor, theme.installedFontFamily)
     }
 
     var body: some View {
         let all = TerminalCardScreenLines.shown(text, capacity: .max)
         let columns = max(40, all.map(\.count).max() ?? 40)
-        let style = Self.style(theme)
-        // The cell width is the face's own measured advance, not an estimate.
-        let size = Self.fittingSize(family: style.fontFamily, columns: columns, width: width)
+        // A Menlo cell is about 0.6 em wide.
+        let size = min(13, max(5, (width - 12) / (CGFloat(columns) * 0.6)))
         // Only the card's visible part counts: the last rows that fit, the prompt at the bottom (qa11).
-        let uiFont = Self.font(family: style.fontFamily, size: size)
+        let style = Self.style(theme)
+        let uiFont = style.fontFamily.flatMap { UIFont(name: $0, size: size) }
+            ?? UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
         let lineHeight = uiFont.lineHeight
         let shown = TerminalCardScreenLines.shown(text, capacity: TerminalCardScreenLines.capacity(
             visibleHeight: visibleHeight ?? width * TerminalCardCrop.cardAspect, topInset: topInset, lineHeight: lineHeight))
@@ -409,11 +380,10 @@ struct TerminalCardScreenText: View {
             }
         }
         .font(Font(uiFont as CTFont))
-        .foregroundStyle(Color(uiColor: style.foreground).opacity(textOpacity))
+        .foregroundStyle(Color(uiColor: style.foreground))
         .padding(.horizontal, 6)
         .padding(.top, topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(style.background.map { Color(uiColor: $0) } ?? Color.clear)
         .clipped()
     }
 }

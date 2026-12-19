@@ -36,62 +36,36 @@ import UIKit
         #expect(TerminalConnectingView.content(hasLastFrame: true, showsPlaceholder: false) == .lastFrame)
         #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: true) == .skeleton)
         #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: false) == .nothing)
+        // The Mac's pushed screen text stands in for the skeleton, never over a frame or live rows.
+        #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: true, hasScreenText: true) == .screenText)
+        #expect(TerminalConnectingView.content(hasLastFrame: true, showsPlaceholder: true, hasScreenText: true) == .lastFrame)
+        #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: false, hasScreenText: true) == .nothing)
     }
 
     /// A page waiting on its Mac draws its own last frame (a Ghostty render in the Mac's theme, font
-    /// and grid) or, with none, the skeleton: never the Mac's plain screen text re-wrapped on the
-    /// phone. Leo, 2026-12-01: "we wanted the old behaviour / the text symbols are literally what's
-    /// on the mac / resized to phone width / not just this".
-    @Test func thePageNeverDrawsTheMacsPlainText() {
-        // The cover has no text case at all: a frame, the skeleton, or nothing.
-        #expect(TerminalConnectingView.content(hasLastFrame: true, showsPlaceholder: true) == .lastFrame)
-        #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: true) == .skeleton)
-        // Screen text alone is no saved copy: past the bound the page says so, with Retry.
-        #expect(TerminalTabPage.hasSavedCopy(coldFrame: nil) == false)
-        #expect(TerminalTabPage.hasSavedCopy(coldFrame: Self.frame()) == true)
+    /// and grid), never the Mac's plain screen text over it. #56636 handed the cover no frame whenever
+    /// that text existed, and Leo's TestFlight showed it (2026-11-30: "this is still the fucked up
+    /// version of the terminal though"): uncolored rows in the system monospaced face.
+    @Test func thePageDrawsItsOwnFrameNotTheMacsPlainText() {
+        let frame = Self.frame()
+        let given = TerminalTabPage.coverFrame(coldFrame: frame, screenText: "$ ls\nREADME.md")
+        #expect(given === frame)
+        #expect(TerminalConnectingView.content(hasLastFrame: given != nil, showsPlaceholder: true, hasScreenText: true) == .lastFrame)
+        // With no frame of its own, the text stands in.
+        #expect(TerminalTabPage.coverFrame(coldFrame: nil, screenText: "$ ls") == nil)
     }
 
-    /// The Mac's screen text on a tab's grid card (never on the page) draws in its terminal foreground and
+    /// The text that stands in for a page with no frame draws in the Mac's terminal foreground and
     /// font, as the Ghostty surface does, not in fixed white system monospace.
     @Test func theStandInTextTakesTheMacsThemeAndFont() throws {
         var theme = try #require(CmuxMobileTerminalTheme(lines: ["background = #1a1b26", "foreground = #c0caf5"]))
         theme.fontFamily = "Menlo"
         let style = TerminalCardScreenText.style(theme)
         #expect(style.foreground == theme.foregroundColor)
-        // Follow-up to #70514: the foreground comes with its background, so a light theme's
-        // dark rows never draw on the dark page.
-        #expect(style.background == theme.backgroundColor)
-        #expect(TerminalCardScreenText.style(nil).background == nil)
         #expect(style.fontFamily == "Menlo")
         theme.fontFamily = "No Such Font Family"
         #expect(TerminalCardScreenText.style(theme).fontFamily == nil)
         #expect(TerminalCardScreenText.style(nil).fontFamily == nil)
-    }
-
-    /// Follow-up to #70514: while a page waits on its Mac, its kept frame (a Ghostty render at
-    /// the phone's grid) stays even after the Mac's screen text arrives or changes.
-    @Test func theKeptFrameOutlivesNewerScreenText() {
-        let model = TerminalModel(session: MockTerminalSession(playsIntro: false), artifactSource: UnavailableArtifactSource())
-        let frame = Self.frame()
-        model.restoreLastFrame(frame)
-        model.cardScreenText = "$ ls"
-        model.cardScreenText = "$ make"
-        #expect(model.coldFrame === frame)
-        #expect(TerminalTabPage.hasSavedCopy(coldFrame: model.coldFrame))
-    }
-
-    /// Follow-up to #70514: a family name resolves to that family's monospaced face
-    /// (UIFont(name:) wants a font name, and missed); a missing or proportional family falls back
-    /// to the system monospaced font; the cell width is the face's measured advance, not 0.6 em.
-    @Test func theStandInFontIsARealMonospacedFace() {
-        let menlo = TerminalCardScreenText.font(family: "Menlo", size: 12)
-        #expect(menlo.familyName == "Menlo")
-        #expect(TerminalCardScreenText.isMonospaced(menlo))
-        #expect(TerminalCardScreenText.isMonospaced(TerminalCardScreenText.font(family: "No Such Font Family", size: 12)))
-        #expect(TerminalCardScreenText.font(family: "Helvetica Neue", size: 12).familyName != "Helvetica Neue")
-        let size = TerminalCardScreenText.fittingSize(family: "Menlo", columns: 80, width: 400)
-        let advance = TerminalCardScreenText.advance(TerminalCardScreenText.font(family: "Menlo", size: size))
-        #expect(abs(advance * 80 - (400 - 12)) < 1)
     }
 
     /// The link's own line (a network that blocks it) is the stalled panel's reason, over the
