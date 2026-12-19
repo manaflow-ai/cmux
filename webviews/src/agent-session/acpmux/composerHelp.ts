@@ -1,4 +1,4 @@
-/// `/help`: one searchable sheet of what the composer can do (Leo 2026-11-22: "is there a /help?
+/// `/help`: one searchable sheet of what the composer can do and what its sandbox does not stop (Leo 2026-11-22: "is there a /help?
 /// apparently not. welp. how should we do things?"). Its commands are the `/` list's own (the
 /// composer's merged list: cmux's, the harness's, skills, prompts, extensions), so the sheet and the
 /// list never disagree; its keys are the composer's keyboard (Composer.tsx `keyDown`) as one table
@@ -8,7 +8,7 @@ import type { StringKey, Translate } from "./i18n";
 import { SHORTCUT_ACTIONS, type ShortcutLabels } from "./shortcuts";
 import { shownName, type SlashCommand } from "./slashCommands";
 
-export type HelpSection = "commands" | "skills" | "keys";
+export type HelpSection = "commands" | "skills" | "keys" | "safety";
 
 export type HelpRow =
   | {
@@ -23,7 +23,8 @@ export type HelpRow =
       tag?: string;
       command: SlashCommand;
     }
-  | { kind: "key"; id: string; section: "keys"; title: string; keys: string };
+  | { kind: "key"; id: string; section: "keys"; title: string; keys: string }
+  | { kind: "note"; id: string; section: "safety"; title: string; detail: string };
 
 /// The composer's own keys, in the order a person meets them. Each is handled in Composer.tsx
 /// (`keyDown`, the `/` `@` `:` triggers, shell mode) or the field (Shift-Return); a key moved there
@@ -55,6 +56,29 @@ const BOUND: readonly { action: string; label: StringKey }[] = [
   { action: SHORTCUT_ACTIONS.newAgentChat, label: "help.key.newChat" },
 ];
 
+const SAFETY_NOTES: readonly { id: string; title: StringKey; detail: StringKey }[] = [
+  {
+    id: "project-files",
+    title: "help.escape.projectFiles.title",
+    detail: "help.escape.projectFiles.detail",
+  },
+  {
+    id: "servers",
+    title: "help.escape.servers.title",
+    detail: "help.escape.servers.detail",
+  },
+  {
+    id: "dotfiles",
+    title: "help.escape.dotfiles.title",
+    detail: "help.escape.dotfiles.detail",
+  },
+  {
+    id: "review",
+    title: "help.escape.review.title",
+    detail: "help.escape.review.detail",
+  },
+];
+
 const describe = (command: SlashCommand, t: Translate) =>
   command.descriptionKey ? t(command.descriptionKey) : command.description;
 
@@ -68,7 +92,7 @@ const tagOf = (command: SlashCommand, t: Translate) =>
         : undefined;
 
 /// Every row of the sheet, before a search: the commands (cmux's and the agent's), then skills and
-/// prompts, then the keys. One pass over the commands; `/help` itself is left out.
+/// prompts, the keys, and the sandbox escape-list notes. One pass over the commands; `/help` itself is left out.
 export function helpRows(
   commands: readonly SlashCommand[] | undefined,
   shortcuts: ShortcutLabels,
@@ -107,11 +131,18 @@ export function helpRows(
     if (keycap)
       keys.push({ kind: "key", id: `key:${bound.action}`, section: "keys", title: t(bound.label), keys: keycap });
   }
-  return [...ran, ...skills, ...keys];
+  const safety: HelpRow[] = SAFETY_NOTES.map((note) => ({
+    kind: "note",
+    id: `note:${note.id}`,
+    section: "safety",
+    title: t(note.title),
+    detail: t(note.detail),
+  }));
+  return [...ran, ...skills, ...keys, ...safety];
 }
 
-/// The rows a search keeps: every word of `query` in the row's name, argument, description, tag or
-/// keys, case-insensitive. An empty query keeps all.
+/// The rows a search keeps: every word of `query` in the row's name, argument, description, tag,
+/// detail or keys, case-insensitive. An empty query keeps all.
 export function searchHelp(rows: readonly HelpRow[], query: string): HelpRow[] {
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [...rows];
@@ -119,7 +150,9 @@ export function searchHelp(rows: readonly HelpRow[], query: string): HelpRow[] {
     const text = (
       row.kind === "command"
         ? `${row.title} ${row.hint ?? ""} ${row.detail} ${row.tag ?? ""}`
-        : `${row.title} ${row.keys}`
+        : row.kind === "key"
+          ? `${row.title} ${row.keys}`
+          : `${row.title} ${row.detail}`
     ).toLocaleLowerCase();
     return words.every((word) => text.includes(word.replace(/^\//, "")));
   });
@@ -130,4 +163,5 @@ export const HELP_SECTIONS: readonly { id: HelpSection; label: StringKey }[] = [
   { id: "commands", label: "help.section.commands" },
   { id: "skills", label: "help.section.skills" },
   { id: "keys", label: "help.section.keys" },
+  { id: "safety", label: "help.section.safety" },
 ];

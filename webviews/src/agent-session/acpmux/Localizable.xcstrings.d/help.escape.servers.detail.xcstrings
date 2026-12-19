@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "help.escape.servers.detail": {
+      "comment": "/help sheet: sandbox escape-list detail for MCP and language servers.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "MCP and language servers started by the harness inherit its sandbox; services you start yourself do not."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "help.escape.dotfiles.detail": {
+      "comment": "/help sheet: sandbox escape-list detail for dotfiles.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "~/.bashrc and other dotfiles are protected only while your home folder is not granted."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
