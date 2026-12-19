@@ -416,13 +416,9 @@ pub(crate) async fn extract_client_slice(slice: &ClientSlice) -> Result<PathBuf,
 }
 
 /// Returns the cached copy of `payload`, downloading it first when needed.
-/// Bootstraps in this process share one download; the cache holds only files
-/// that matched the pin.
+/// Bootstraps in this process share cache validation and downloads; the cache
+/// holds only files that matched the pin.
 pub(crate) async fn fetch_published(payload: &PublishedPayload) -> Result<PathBuf, BootstrapError> {
-    if is_cached(payload).await {
-        touch(&payload.cache_path);
-        return Ok(payload.cache_path.clone());
-    }
     let mut receiver = {
         let mut downloads = downloads();
         if let Some(receiver) = downloads.get(&payload.cache_path) {
@@ -432,8 +428,17 @@ pub(crate) async fn fetch_published(payload: &PublishedPayload) -> Result<PathBu
             downloads.insert(payload.cache_path.clone(), receiver.clone());
             let payload = payload.clone();
             tokio::spawn(async move {
-                let _entry = DownloadEntry(payload.cache_path.clone());
-                let _ = sender.send(Some(download(&payload).await));
+                let entry = DownloadEntry(payload.cache_path.clone());
+                let result = if is_cached(&payload).await {
+                    touch(&payload.cache_path);
+                    Ok(payload.cache_path.clone())
+                } else {
+                    download(&payload).await
+                };
+                // A subsequent request must revalidate rather than reuse a
+                // completed result that is still registered in the map.
+                drop(entry);
+                let _ = sender.send(Some(result));
             });
             receiver
         }
@@ -711,5 +716,58 @@ mod tests {
             published.url,
             "https://files.example/fixture-build/cmux-tui-x86_64-unknown-linux-musl"
         );
+    }
+
+    #[tokio::test]
+    async fn published_payload_joins_active_verification() {
+        let root = tempfile::tempdir().unwrap();
+        let cache_path = root.path().join("cmux-tui-fixture");
+        let bytes = b"fixture binary";
+        std::fs::write(&cache_path, bytes).unwrap();
+        let payload = PublishedPayload {
+            url: "file:///unused".into(),
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+            cache_path: cache_path.clone(),
+            proxy_pac: None,
+        };
+
+        // A cache file can become visible while a fetch is already in flight.
+        // The overlapping caller must consume that operation's outcome.
+        let (sender, receiver) = watch::channel(None);
+        assert!(downloads().insert(cache_path.clone(), receiver).is_none());
+        let entry = DownloadEntry(cache_path.clone());
+        let (result, ()) = tokio::join!(fetch_published(&payload), async {
+            sender.send(Some(Err("fixture verification failed".into()))).unwrap();
+        });
+        assert!(matches!(
+            result,
+            Err(BootstrapError::PayloadDownload(message)) if message == "fixture verification failed"
+        ));
+
+        // The shared result is only in-flight work; later requests can retry.
+        drop(entry);
+        assert_eq!(fetch_published(&payload).await.unwrap(), cache_path);
+    }
+
+    #[tokio::test]
+    async fn published_payload_rechecks_cache_after_completion() {
+        let root = tempfile::tempdir().unwrap();
+        let cache_path = root.path().join("cmux-tui-fixture");
+        let bytes = b"fixture binary";
+        std::fs::write(&cache_path, bytes).unwrap();
+        let payload = PublishedPayload {
+            url: "file:///unused".into(),
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+            cache_path: cache_path.clone(),
+            proxy_pac: None,
+        };
+
+        assert_eq!(fetch_published(&payload).await.unwrap(), cache_path);
+        std::fs::write(&cache_path, b"invalid cached bytes").unwrap();
+        // A complete, verified partial lets the repair run without networking.
+        std::fs::write(root.path().join("cmux-tui-fixture.partial"), bytes).unwrap();
+
+        assert_eq!(fetch_published(&payload).await.unwrap(), cache_path);
+        assert_eq!(std::fs::read(&cache_path).unwrap(), bytes);
     }
 }
