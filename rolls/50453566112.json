@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50453566112",
+  "recorded_at": "2026-12-19T06:29:47Z",
+  "reason": "cmux-tui 0c7fc5e37dd7 changes the image's cmux-tui (pinned 569eb159ce61)",
+  "dry_run": false,
+  "cmux_tui": "0c7fc5e37dd747454a8603450a5f061e72ab322a",
+  "fixes": [
+    {
+      "sha": "0c7fc5e37dd747454a8603450a5f061e72ab322a",
+      "mergedAt": "2026-12-18T22:03:18-08:00",
+      "subject": "fix(acpmux): keep Chief’s built-in presets across a service restart (#86615)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T06:29:47Z",
+    "snapshot_id": "sh-4b19d92fbec74eae8532c07b9658d2b1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50453566112): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "471bdbb0e387220f8674e44a2c4da327977784c4",
+    "image": "cloud-native-auto-0c7fc5e3-50453566112-1",
+    "revision": "ci-50453566112-1",
+    "at": "2026-12-19T06:29:47Z"
+  },
+  "rolled_back": false
+}
