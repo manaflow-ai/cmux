@@ -3781,6 +3781,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/complete/*",
   "cmux-tui/crates/acpmux/src/computer_use/*",
   "cmux-tui/crates/acpmux/src/config/*",
+  "cmux-tui/crates/acpmux/src/config/chief_builtins/*",
   "cmux-tui/crates/acpmux/src/cpu_class/*",
   "cmux-tui/crates/acpmux/src/daemon/*",
   "cmux-tui/crates/acpmux/src/daemon/handoff/*",

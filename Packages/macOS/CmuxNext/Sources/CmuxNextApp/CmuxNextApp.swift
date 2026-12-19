@@ -8,6 +8,7 @@ import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextMacScreen
 import CmuxNextMallocZone
+import CmuxNextOnboarding
 import CmuxNextSettings
 import CmuxNextSidebar
 import CmuxNextTerminal
@@ -55,6 +56,7 @@ public struct CmuxNextApp {
         environment.secondCopy = claim == .launchBeside; environment.marksRun = !environment.secondCopy // a second copy's run is its first copy's
         // An unclicked update relaunch comes back behind; a clicked or frontmost one comes back to front (`UpdateRelaunchFront`).
         (environment.relaunchBehind, environment.relaunchToFront) = UpdateRelaunchFront.consumeAtLaunch(noActivate: environment.noActivate); if environment.relaunchToFront || environment.relaunchBehind != nil { environment.launchDisplay = AppEnvironment.launchDisplay(ProcessInfo.processInfo.environment, build: environment.launch.build, isUpdateRelaunch: true) }; DebugTimings.markLaunch("main.environment")
+        let hasPriorInstall = FirstLaunchOnboarding().hasPriorInstall(hasVersionRecord: WhatsNewSeenStore(defaults: .standard).hasRecord)
         // concurrency-allow: one lstat, and once one rename of the folder older builds kept in classic's cmux, before anything reads it
         StateFolderMove().run(build: environment.launch.build)
         environment.sidebarSnapshotFile = SidebarSnapshotFile.standard(launch: environment.launch)
@@ -78,10 +80,11 @@ public struct CmuxNextApp {
         CrashOnExceptions.register(); DebugTimings.markLaunch("main.crash_handlers")
         // Instantiate the CEF-ready subclass before anything touches NSApp.
         let app = CmuxApplication.shared; DebugTimings.markLaunch("main.nsapp_made")
-        environment.openFirstLaunchOnboarding(screenReader: NSWorkspace.shared.isVoiceOverEnabled) // cmux 2.0's walk, once per channel (after CmuxApplication.shared)
+        environment.openFirstLaunchOnboarding(screenReader: NSWorkspace.shared.isVoiceOverEnabled, hasExistingInstall: hasPriorInstall,
+                                              classicSessions: BuildStatePaths.current.classicSessionsDirectory())
         (app as? CmuxApplication)?.refusesActivation = ProcessInfo.processInfo.environment["CMUX_NEXT_NO_ACTIVATE"] == "1"
             || environment.relaunchBehind != nil
-        let shell = LaunchShell.forAppLaunch(bundleID: environment.launch.bundleID, session: environment.daemonSession, immersiveOnboarding: environment.immersiveOnboarding, noActivate: environment.noActivate, testWindow: environment.testWindow != nil, relaunchBehind: environment.relaunchBehind != nil, relaunchToFront: environment.relaunchToFront) { DebugTimings.markLaunch($0) }; DebugTimings.markLaunch("main.launch_shell_made")
+        let shell = LaunchShell.forAppLaunch(bundleID: environment.launch.bundleID, session: environment.daemonSession, immersiveOnboarding: environment.immersiveOnboarding, noActivate: environment.noActivate, testWindow: environment.testWindow != nil, relaunchBehind: environment.relaunchBehind != nil, relaunchToFront: environment.relaunchToFront, classicWelcome: environment.showsClassicWelcome) { DebugTimings.markLaunch($0) }; DebugTimings.markLaunch("main.launch_shell_made")
         let delegate = AppDelegate(environment: environment, launchReads: (work, launchImages, relaunchWake, chromium, shell, debugTunablesRead, sidebarSnapshotRead, keptChatFacesRead), cloudEnvironment: cloudEnvironment, launchSnapshot: launchSnapshot, settingsRead: settingsRead)
         DebugTimings.markLaunch("main.delegate_made"); app.delegate = delegate; app.setActivationPolicy(.regular)
         DebugTimings.markLaunch("main.nsapp"); DebugTimings.markLaunch("main.run")

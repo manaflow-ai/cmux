@@ -1,5 +1,7 @@
-/// The grid's More menu (the top-right ellipsis): the kit's own rows about every tab, then the
-/// host's sections (`TabsDataSource.overviewMenu()`).
+/// The grid's More menu (the top-right ellipsis): the host's sections when it has any
+/// (`TabsDataSource.overviewMenu()`: a workspace's New Tab, Select Tabs, its own actions and Close
+/// All Tabs, the kit's steps asked through `TabsKitOverviewRequest`), else the kit's own row about
+/// every tab, Close All Tabs.
 enum OverviewMenu {
     static let closeAllTitle = "Close All Tabs"
     static let closeAllSymbol = "xmark"
@@ -12,6 +14,10 @@ enum OverviewMenu {
             return TabsKitMenuSection(title: section.title, section.items.map(pruned))
         }
     }
+
+    /// Whether More shows the kit's own row: only while the host shows nothing (`sections`, pruned).
+    /// A host with rows makes the whole menu, Close All Tabs included, so no row shows twice.
+    static func showsKitRows(_ sections: [TabsKitMenuSection]) -> Bool { sections.isEmpty }
 
     /// A submenu's groups (no headers), pruned the same way.
     static func groups(_ groups: [[TabsKitMenuItem]]) -> [[TabsKitMenuItem]] {

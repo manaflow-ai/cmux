@@ -1553,6 +1553,12 @@ LOOK_CLIP = "hot_verify_look"
 LOOK_VIDEO_MAX_BYTES = 30 << 20
 # The most the kit's Recorder may hand over before the cut and the fit: the display for a look's whole length.
 RAW_VIDEO_MAX_BYTES = 2 << 30
+# The copy's own recording (Video.start_self): its control method, its clock, its bound and its HEVC rate (a look's
+# minutes of a mostly still window fit LOOK_VIDEO_MAX_BYTES at it; fit_video shrinks one that does not).
+SELF_RECORD = "window.record"
+SELF_FPS = 120
+SELF_SECONDS = 600
+SELF_MBPS = 4
 
 
 class Video:
@@ -1565,9 +1571,15 @@ class Video:
     asks for the grant of a process that has none and cannot be given one (a PPPC payload never allows
     ScreenCapture). Every look on a fleet worker on 2026-11-15/16 said "no Screen Recording grant" while CuaDriver
     held the grant on the same minis. Without a kit (a person's Mac, whose terminal holds the grant),
-    media/record-window.swift records the window alone (ScreenCaptureKit), remuxed to video.mp4."""
+    media/record-window.swift records the window alone (ScreenCaptureKit), remuxed to video.mp4.
 
-    def __init__(self, out: Path, kit=None, stem: str = "video"):
+    First of all, when SOCK is given and the copy answers `window.record` (every build that has it, release NIGHTLY
+    included): the copy films its own windows and menus (WindowRecordControl.swift, ScreenCaptureKit's
+    currentProcess content, no Screen Recording grant) at SELF_FPS, every frame the window server composites, on a
+    1/SELF_FPS clock, so the movie reads SELF_FPS (ffprobe r_frame_rate). CuaDriver's recording and record-window
+    stay for a copy without it. Leo, 2026-12-14: 120 Hz videos on every UI PR."""
+
+    def __init__(self, out: Path, kit=None, stem: str = "video", sock: str | None = None):
         self.out = out
         self.stem = stem
         self.clip = LOOK_CLIP if stem == "video" else f"{LOOK_CLIP}_{stem}"
@@ -1577,6 +1589,8 @@ class Video:
         self.kit = kit if kit is not None and hasattr(kit, "Recorder") else None
         self.recorder = self.kit.Recorder() if self.kit is not None else None
         self.pid = None
+        self.sock = sock
+        self.self_recording = False
         self.facts = {"by": "cua-driver" if self.recorder is not None else "record-window"}
 
     @property
@@ -1587,8 +1601,13 @@ class Video:
     def binary(self) -> Path:
         return swift_tool(HERE / "media/record-window.swift", "-parse-as-library")
 
-    def start(self, pid: int) -> int:
+    def start(self, pid: int) -> int | None:
         self.pid = pid
+        why = self.start_self()
+        if why is None:
+            return None  # no recorder process: the copy films itself, and its stop ends that
+        if why:
+            self.facts["self_record"] = why
         if self.recorder is not None:
             try:
                 self.recorder.start(self.out, self.clip)
@@ -1609,12 +1628,56 @@ class Video:
         said = self.stop_process()
         raise LookError(f"the window recording did not start: {said}")
 
+    def start_self(self) -> str | None:
+        """The copy's own `window.record` started into self.mov: None once it captures, "" when the copy has no
+        such method (an older NIGHTLY), else why it did not start."""
+        if not self.sock:
+            return ""
+        probe = rpc(self.sock, SELF_RECORD, {"action": "read"})
+        if "error" in probe:
+            return ""
+        self.mov.unlink(missing_ok=True)
+        started = rpc(self.sock, SELF_RECORD, {"action": "start", "path": str(self.mov), "fps": SELF_FPS,
+                                               "seconds": SELF_SECONDS, "mbps": SELF_MBPS, "rows": [], "columns": []})
+        if "error" in started:
+            return f"{SELF_RECORD} start: {str(started['error'])[:200]}"
+        self.self_recording = True
+        self.facts = {"by": SELF_RECORD, "fps": SELF_FPS, "windows": started.get("windows"),
+                      "size": [started.get("width"), started.get("height")]}
+        deadline, read = time.monotonic() + 15, {}
+        while time.monotonic() < deadline:
+            read = rpc(self.sock, SELF_RECORD, {"action": "read"})
+            if read.get("capturing"):
+                return None
+            if read.get("error") or read.get("written"):
+                break
+            time.sleep(0.2)
+        self.stop_self()
+        self.self_recording = False
+        self.facts = {"by": "cua-driver" if self.recorder is not None else "record-window"}
+        return f"{SELF_RECORD} did not capture within 15 s: {json.dumps(read, default=str)[:300]}"
+
+    def stop_self(self) -> dict:
+        """Ends the copy's own recording and waits (up to 60 s) for its movie to be written; its last counts."""
+        rpc(self.sock, SELF_RECORD, {"action": "stop"})
+        read: dict = {}
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            read = rpc(self.sock, SELF_RECORD, {"action": "read"})
+            if read.get("written") or "error" in read:
+                break
+            time.sleep(0.25)
+        return read
+
     @property
     def running(self) -> bool:
-        return self.process is not None or (self.recorder is not None and self.recorder.running)
+        return self.self_recording or self.process is not None or (self.recorder is not None and self.recorder.running)
 
     def abandon(self) -> None:
         """End a recording a failed look left running, keeping nothing."""
+        if self.self_recording:
+            self.self_recording = False
+            self.stop_self()
         if self.recorder is not None and self.recorder.running:
             self.recorder.close()
         self.stop_process()
@@ -1631,6 +1694,8 @@ class Video:
         return why_failed(err, 300)
 
     def stop(self) -> Path:
+        if self.self_recording:
+            return self.stop_own()
         if self.recorder is not None:
             return self.stop_cua()
         said = self.stop_process()
@@ -1661,6 +1726,50 @@ class Video:
                         pass
                 return mp4
         raise LookError("no ffmpeg or avconvert here turned the recording into video.mp4")
+
+    def stop_own(self) -> Path:
+        """The copy's own recording ended into video.mp4 (its 1/SELF_FPS clock kept), with its counts in facts."""
+        self.self_recording = False
+        read = self.stop_self()
+        for side_file in (self.mov.with_name(self.mov.name + ".scan"),):
+            side_file.unlink(missing_ok=True)
+        frames = self.mov.with_name(self.mov.name + ".frames.json")
+        with contextlib.suppress(OSError, ValueError):
+            listed = json.loads(frames.read_text()).get("frames") or []
+            shown = [f[0] for f in listed if isinstance(f, list) and len(f) == 3 and f[2]]
+            if len(shown) > 1 and shown[-1] > shown[0]:
+                self.facts["frames"] = len(shown)
+                self.facts["frames_per_s"] = round((len(shown) - 1) / (shown[-1] - shown[0]), 1)
+        frames.unlink(missing_ok=True)
+        self.facts.update({k: read.get(k) for k in ("complete", "idle", "same_tick", "encoder_not_ready",
+                                                     "movie_status") if k in read})
+        if not self.mov.is_file() or self.mov.stat().st_size == 0:
+            raise LookError(f"{SELF_RECORD} wrote nothing: {json.dumps(read, default=str)[:300]}")
+        mp4 = self.out / f"{self.stem}.mp4"
+        ffmpeg = shutil.which("ffmpeg")
+        tries = []
+        if ffmpeg:
+            tries.append([ffmpeg, "-y", "-v", "error", "-i", str(self.mov), "-c", "copy", "-movflags", "+faststart",
+                          str(mp4)])
+        if shutil.which("avconvert"):
+            tries.append(["avconvert", "--source", str(self.mov), "--output", str(mp4), "--preset",
+                          "PresetPassthrough", "--replace"])
+        for argv in tries:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                done = subprocess.run(argv, capture_output=True, text=True, timeout=300)
+                if done.returncode == 0 and mp4.is_file() and mp4.stat().st_size > 0:
+                    break
+        else:
+            # A QuickTime movie of one HEVC track plays under the .mp4 name too.
+            os.replace(self.mov, mp4)
+        self.mov.unlink(missing_ok=True)
+        # The copy's own windows only (ScreenCaptureKit's currentProcess content): never another app or the desktop.
+        self.facts["window"] = True
+        try:
+            fit_video(mp4)
+        except OSError as error:
+            raise LookError(f"the recording did not become video.mp4: {error}") from error
+        return mp4
 
     def stop_cua(self) -> Path:
         frame = window_frame(self.pid) if self.pid is not None else None
@@ -2024,6 +2133,15 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
         def poll(self):
             return None if process_runs_any(self.pid) else 0
 
+    # A missing --harness lets the CLI choose a real provider. Check the prepared profile before
+    # dispatch, including cleanup steps revalidated separately after each comparison pass.
+    for step in steps:
+        if "chat" in step:
+            profile = prepared.notes.get("fake_harness") if prepared is not None else None
+            requested = step["chat"].get("harness")
+            if not requested or not isinstance(profile, dict) or profile.get("id") != requested:
+                raise LookError("fakeHarness: no matching test agent for chat step")
+
     runner = kit.Steps(steps, out, kit_ocr(kit), str(Path(kit.__file__).with_name("private-terms.json")))
     runner.prepared = prepared
     runner(Process(pid), sock, dict(os.environ) if env is None else env, app, out, {"rendered_at": 0})
@@ -2059,6 +2177,9 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     wanted = data.get("fakeHarness") if isinstance(data, dict) and data.get("fakeHarness") else flow_fake
     spec = fake.normalize(wanted)
     if spec is not None:
+        # The fake agent also supports HTTP integration tests. A visual scenario must stay offline.
+        if spec.get("env", {}).get("FAKE_UPSTREAM_URL") or os.environ.get("FAKE_UPSTREAM_URL"):
+            raise LookError("fakeHarness: hot-verify does not allow FAKE_UPSTREAM_URL")
         # The head's test agent speaks the same protocol as the daemon under test. Its data files are versioned
         # alongside it; fake.prepare rejects missing required siblings rather than running a real harness.
         (files / "fake_harness.json").write_text(json.dumps(spec))
@@ -3910,7 +4031,7 @@ def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> lis
     folder.mkdir(parents=True, exist_ok=True)
     video = None
     if not ctx["no_video"]:
-        video = Video(folder, kit, stage)
+        video = Video(folder, kit, stage, sock=ctx["sock"])
         try:
             video.start(pid)
         except LookError as error:
@@ -3982,26 +4103,36 @@ FAKE_CHAT_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini 
 LOOK_ID_SEED = "look"
 
 
-def fake_chat_state(steps: list, scratch: Path) -> str | None:
-    """A state file giving a look's flow the test agent as its chat harness, or None when the flow has no chat step.
+def fake_chat_state(steps: list, scratch: Path, state: str | None = None, flow: dict | None = None) -> str | None:
+    """Bind every chat, including compare cleanup, to the isolated test agent.
 
-    A look worker has no signed-in Claude Code, so a flow chat step that names "claude" failed with `unknown harness`
-    and the pane reload after it was rejected (agentPaneFocused): cmux#82655's base run died at the reload, before the
-    change was exercised. A --state look gets the fake harness from hq's with_fake_chat; a flow picked by the change's
-    paths had no such state. Every chat step runs on one fake harness (the first chat step's id, else claude); the
-    test agent echoes the prompt, so an `expect` its prompt holds still passes. Leo, 2026-12-12: "if the proof doesn't
-    work, then it's useless, so we either get rid of it or we improve it to the point that it's not useless."
+    The capture kit installs one profile. Both --state and path-selected flows must use it even when
+    called without a wrapper. Keep the scenario's switches and the original state file intact.
     """
-    chats = [s["chat"] for s in steps if isinstance(s, dict) and isinstance(s.get("chat"), dict)]
+    all_steps = [*steps, *((flow or {}).get("cleanup") or [])]
+    chats = [s["chat"] for s in all_steps if isinstance(s, dict) and isinstance(s.get("chat"), dict)]
     if not chats:
-        return None
-    named = next((c["harness"] for c in chats if isinstance(c.get("harness"), str)
-                  and re.fullmatch(r"[a-z0-9-]{1,32}", c["harness"])), "claude")
+        return state
+    data = json.loads(Path(state).read_text()) if state else {}
+    spec = data.get("fakeHarness", (flow or {}).get("fakeHarness"))
+    if spec is None or spec is False:
+        named = next((c["harness"] for c in chats if isinstance(c.get("harness"), str)
+                      and re.fullmatch(r"[a-z][a-z0-9-]{0,31}", c["harness"])), "claude")
+        spec = {"id": named, "name": FAKE_CHAT_NAMES.get(named, named.capitalize()), "family": named}
+    elif spec is True:
+        spec = {}
+    if not isinstance(spec, dict) or not isinstance(spec.get("env", {}), dict):
+        raise Usage("fakeHarness must be a boolean or an object with optional env settings")
+    # Match the kit's default id for fakeHarness: true and preserve explicit seeds.
+    named = spec.get("id", "fake")
     for chat in chats:
         chat["harness"] = named
+    # Built-in flows use a provider id for the look of that provider, even with a synthetic agent.
+    if not state and named in FAKE_CHAT_NAMES:
+        spec = {"name": FAKE_CHAT_NAMES[named], "family": named, **spec}
+    fake = {**spec, "id": named, "env": {"FAKE_STABLE_IDS": LOOK_ID_SEED, **spec.get("env", {})}}
     path = scratch / "fake-chat-state.json"
-    path.write_text(json.dumps({"fakeHarness": {"id": named, "name": FAKE_CHAT_NAMES.get(named, named.capitalize()),
-                                                "family": named, "env": {"FAKE_STABLE_IDS": LOOK_ID_SEED}}}))
+    path.write_text(json.dumps({"fakeHarness": fake, "tunables": data.get("tunables")}))
     return str(path)
 
 
@@ -4009,7 +4140,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     kit = load_kit(args.kit)
     scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
-    home_state = args.state or (fake_chat_state(steps, scratch) if flow is not None and kit is not None else None)
+    home_state = fake_chat_state(steps, scratch, args.state, flow) if kit is not None else args.state
     refused = video_refusal(flow, getattr(args, "no_video", False))
     if refused:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -4173,7 +4304,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 flow_pass("before", flow, steps, flow_info, flow_ctx())
         def start_video():
             with phases("video"):
-                started = Video(out, kit)
+                started = Video(out, kit, sock=sock)
                 try:
                     side.remember(recorder_pid=started.start(pid), recorder_name=started.name)
                 except LookError as error:
@@ -4238,9 +4369,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             # twice is removed and the look is not looked; the steps below still run, so their shots come back.
             theme_pair("after", out, sock, pid, repaint, shoot, receipt, side=side,
                        first_changed=built_app is None, tolerate=True, on_first=first_shot)
-        if video is not None and video.recorder is not None and (flow is not None
-                                                                 or any("recording" in s for s in steps)):
-            # The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
+        if video is not None and video.recorder is not None and not video.self_recording and (
+                flow is not None or any("recording" in s for s in steps)):
+            # The copy's own recording (window.record) runs beside the steps' clips and goes on through them. The steps record clips of their own through CuaDriver, which runs one recording at a time: the look's
             # video ends here, with the change in and the after shots, and the clips show the steps.
             video = stop_video(video, receipt, side, phases)
         with phases("steps"):

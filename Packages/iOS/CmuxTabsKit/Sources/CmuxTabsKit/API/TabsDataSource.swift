@@ -142,12 +142,14 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// Nil (the default): the drawer makes them of the page menu's own first short titles
     /// (`TabsKitMenuItem.drawerBar(of:)`). Empty: no bar.
     func drawerBar(for tab: TabsKitTab) -> [TabsKitMenuItem]?
-    /// The host's own sections of the grid's More menu (the top-right ellipsis), under the kit's
-    /// rows about every tab (Close All Tabs): what the tabs belong to, when the host has actions
-    /// for it (a window, a workspace). A section's `title` is its header (the workspace's name over
-    /// short rows about it); a row with `children` opens as a submenu. Read when the menu's rows
-    /// are, so keep it cheap. A host that draws the grid's More itself (a host bar,
-    /// `TabsKitTheme.Metrics.hostBar`) shows the same sections with `TabsKitMenuRows`. Default: none.
+    /// The grid's More menu (the top-right ellipsis), when the host makes it: what the tabs belong
+    /// to, when the host has actions for it (a window, a workspace). Non-empty, it is the whole
+    /// menu: the kit adds no row of its own, and the host offers the kit's steps (New Tab, Select
+    /// Tabs, Close All Tabs) by setting `TabsView`'s `overviewRequest`. Empty: the kit's own Close
+    /// All Tabs. A section's `title` is its header (the workspace's name over short rows about it);
+    /// a row with `children` opens as a submenu. Read when the menu's rows are, so keep it cheap. A
+    /// host that draws the grid's More itself (a host bar, `TabsKitTheme.Metrics.hostBar`) shows the
+    /// same sections with `TabsKitMenuRows`. Default: none.
     func overviewMenu() -> [TabsKitMenuSection]
     /// False while a tab's live content would show nothing yet (a terminal
     /// still attaching): the kit keeps the tab's card over it, so opening a

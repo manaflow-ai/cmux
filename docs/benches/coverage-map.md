@@ -163,8 +163,10 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `local-chat` | agent chat | one chat | no |
 | `local-summary` | on-device session summary model | 30 labeled sessions | no |
 | `localization-discovery` | localization tooling | excluded dependency trees (#63387) | no |
+| `make-gif-mem` | GIF encoder peak memory | synthetic 60 s clip at 1440×900, GIF at 720 px and 50 fps | no |
 | `mcp-fanout` | agents | N chats | no |
 | `mobile-flows` | iOS | per flow | no |
+| `native-app-build` | macOS CmuxNextApp compilation | cold, unchanged, incremental and warm-dependency builds | no |
 | `newtab` | tabs | idle and loaded | no |
 | `nightly-publication-clock` | Nightly publication (workflow start to the public arm64 appcast write, `scripts/measure/nightly-publication-clock.py`) | one Nightly run | no |
 | `omnibar` | omnibar | n/a | no |
@@ -180,6 +182,7 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 | `projection-way-back` | cloud | N files | no |
 | `published-idle` | apps | n/a | no |
 | `rivals` | launch | n/a | no |
+| `rust-leaf-rebuild` | Rust incremental compilation | standalone leaf tests without a prior product build | no |
 | `screen-share` | screen share | n/a | no |
 | `session-benches` | acpmux daemon | long session | no |
 | `snappy` | agent chat | one chat | no |

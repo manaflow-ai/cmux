@@ -150,19 +150,23 @@ public struct ConnectionBanner: View {
     private var wrapped: some View {
         let stacked = typeSize.isAccessibilitySize
         return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                leading
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(state.text)
-                    if let detail = state.detail {
-                        // Two lines: what to do, then where (the Mac's notification).
-                        Text(detail)
-                            .font(theme.type.meta)
-                            .foregroundStyle(theme.colors.label2)
+            // The button centers against the whole text block, never pinned to its first line
+            // (Aziz, 2026-12-17); the symbol stays on the first line's baseline.
+            HStack(alignment: .center, spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    leading
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(state.text)
+                        if let detail = state.detail {
+                            // Two lines: what to do, then where (the Mac's notification).
+                            Text(detail)
+                                .font(theme.type.meta)
+                                .foregroundStyle(theme.colors.label2)
+                        }
                     }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 if let action, !stacked {
                     Text("·").accessibilityHidden(true)
                     actionButton(action).fixedSize()

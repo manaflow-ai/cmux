@@ -877,6 +877,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // (after a rotation the keyboard covered the dock). Away from the
         // bottom the stack rests at the chrome's line instead.
         keyboardDock = MobileKeyboardDock(view: view, usesBottomSafeArea: false, keyboard: keyboardTracker)
+        // A back swipe carried the page away with its keyboard and the hold ended with the keyboard
+        // gone (the pop finished, or the keyboard did not come back): as after a hide UIKit never posted.
+        keyboardDock.onPopHoldReleased = { [weak self] in
+            guard let self, !self.keyboardTracker.isShown else { return }
+            self.keyboardDropped()
+        }
         keyboardDock.trackInteractiveDismissal(of: scrollView)
         // A pull down on the composer takes the keyboard with the finger, as a pull on the terminal
         // does (`MobileComposerPull`); before, it moved nothing. Not the key bar: its joystick takes
@@ -5172,6 +5178,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func keyboardWillShow(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away: the dock and the key row stay as they are.
+        guard !keyboardDock.isHoldingForPop else { return }
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd willShow t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
@@ -5183,6 +5191,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func keyboardWillHide(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away: the dock and the key row stay as they are.
+        guard !keyboardDock.isHoldingForPop else { return }
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd willHide t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
@@ -5192,6 +5202,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func keyboardDidHide(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away: the dock and the key row stay as they are.
+        guard !keyboardDock.isHoldingForPop else { return }
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd didHide t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
@@ -5204,6 +5216,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func keyboardDidShow(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away: the dock and the key row stay as they are.
+        guard !keyboardDock.isHoldingForPop else { return }
         // A show a newer hide interrupted (the keyboard key pressed twice).
         guard !isStale(note), !endsOnScreen(note, onScreen: false) else { return }
         keyboardStopped()

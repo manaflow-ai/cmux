@@ -3223,6 +3223,65 @@ class VideoTest(unittest.TestCase):
     def test_the_look_clip_name_is_one_a_steps_file_cannot_take(self):
         self.assertIsNone(hv.SHOT_NAME.fullmatch(hv.LOOK_CLIP))
 
+    class FakeCopy:
+        """A copy answering window.record (WindowRecordControl.swift): start writes the movie and its frames."""
+
+        def __init__(self, has_method=True):
+            self.has_method = has_method
+            self.calls = []
+            self.state = {"capturing": False, "written": False}
+            self.path = None
+
+        def rpc(self, sock, method, params=None, timeout=None):
+            if method != hv.SELF_RECORD or not self.has_method:
+                return {"error": "unknown method"}
+            action = (params or {}).get("action")
+            self.calls.append(action)
+            if action == "start":
+                self.path = Path(params["path"])
+                self.state = {"capturing": True, "written": False}
+                return {"starting": True, "width": 3840, "height": 2400, "windows": "app", "fps": params["fps"]}
+            if action == "stop":
+                self.path.write_bytes(b"movie")
+                frames = [[10.0 + i / 120, "complete", True] for i in range(241)]
+                Path(str(self.path) + ".frames.json").write_text(json.dumps({"frames": frames}))
+                Path(str(self.path) + ".scan").write_bytes(b"scan")
+                self.state = {"capturing": False, "written": True, "complete": 241, "same_tick": 0}
+            return dict(self.state)
+
+    def test_a_copy_with_window_record_films_itself_at_120_fps(self):
+        """Leo, 2026-12-14: 120 Hz videos on every UI PR. The copy films its own windows; no recorder process runs."""
+        kit, recorder = self.kit()
+        copy = self.FakeCopy()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with unittest.mock.patch.object(hv, "rpc", side_effect=copy.rpc), \
+                    unittest.mock.patch.object(hv.shutil, "which", return_value=None):
+                video = hv.Video(out, kit, sock="/tmp/copy.sock")
+                self.assertIsNone(video.start(123))
+                self.assertEqual(video.name, hv.SELF_RECORD)
+                self.assertTrue(video.running)
+                mp4 = video.stop()
+            self.assertEqual(mp4, out / "video.mp4")
+            self.assertEqual(mp4.read_bytes(), b"movie")
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["video.mp4"])
+        self.assertEqual(recorder.calls, [])
+        self.assertFalse(video.running)
+        self.assertTrue(video.facts["window"])
+        self.assertEqual(video.facts["fps"], 120)
+        self.assertEqual(video.facts["frames_per_s"], 120.0)
+        self.assertEqual(copy.calls[:2], ["read", "start"])
+
+    def test_a_copy_without_window_record_keeps_the_kit_recorder(self):
+        kit, recorder = self.kit()
+        copy = self.FakeCopy(has_method=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(hv, "rpc", side_effect=copy.rpc):
+                video = hv.Video(Path(tmp), kit, sock="/tmp/copy.sock")
+                self.assertEqual(video.start(123), 4242)
+        self.assertEqual(video.name, "cua-driver")
+        self.assertNotIn("self_record", video.facts)
+
     def test_without_a_kit_record_window_records(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(hv.Video(Path(tmp)).name, "record-window")
@@ -3762,6 +3821,75 @@ class IsolatedHarnessTest(unittest.TestCase):
                 (root / "ocr.swift").write_text("x\n")
                 failed = hv.kit_ocr(kit, run=lambda argv, **_: SimpleNamespace(returncode=1, stderr="error: x"))
             self.assertEqual(failed, hv.NO_OCR)
+
+    def test_state_chat_uses_a_single_offline_agent_without_modifying_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "steps.json"
+            data = {"steps": [{"chat": {"prompt": "until-cancel", "harness": "codex"}},
+                              {"chat": {"prompt": "subagents: 3"}}],
+                    "tunables": {"sidebar.bottomControls": "accountRow"}}
+            original = json.dumps(data)
+            state.write_text(original)
+            cleanup = [{"chat": {"prompt": "done", "harness": "claude"}}]
+            path = hv.fake_chat_state(data["steps"], root, str(state), {"cleanup": cleanup})
+            saved = json.loads(Path(path).read_text())
+            self.assertEqual(state.read_text(), original)
+            self.assertEqual(saved["tunables"], data["tunables"])
+            self.assertEqual(saved["fakeHarness"]["id"], "codex")
+            self.assertEqual(saved["fakeHarness"]["env"]["FAKE_STABLE_IDS"], hv.LOOK_ID_SEED)
+            self.assertTrue(all(s["chat"]["harness"] == "codex" for s in data["steps"] + cleanup))
+
+    def test_chat_scenarios_preserve_custom_fake_options_and_bind_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for explicit in (True, False):
+                with self.subTest(explicit=explicit):
+                    steps = [{"chat": {"prompt": "hi", "harness": "codex"}}]
+                    flow = {"fakeHarness": {"id": "fixture", "family": "claude",
+                                            "env": {"FAKE_STABLE_IDS": "scene"}}}
+                    state = root / "input.json"
+                    state.write_text(json.dumps({**flow, "steps": steps}))
+                    path = hv.fake_chat_state(steps, root, str(state) if explicit else None,
+                                              None if explicit else flow)
+                    self.assertEqual(json.loads(Path(path).read_text())["fakeHarness"], flow["fakeHarness"])
+                    self.assertEqual(steps[0]["chat"]["harness"], "fixture")
+
+    def test_no_chat_state_passes_through_and_disabled_fake_cannot_send_live(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state = root / "input.json"
+            state.write_text(json.dumps({"fakeHarness": False}))
+            self.assertEqual(hv.fake_chat_state([{"shot": "one"}], root, str(state)), str(state))
+            steps = [{"chat": {"prompt": "hello"}}]
+            path = hv.fake_chat_state(steps, root, str(state))
+            self.assertEqual(json.loads(Path(path).read_text())["fakeHarness"]["id"], "claude")
+            state.write_text(json.dumps({"fakeHarness": True}))
+            path = hv.fake_chat_state(steps, root, str(state))
+            self.assertEqual(json.loads(Path(path).read_text())["fakeHarness"]["id"], "fake")
+            self.assertEqual(steps[0]["chat"]["harness"], "fake")
+
+    def test_unprepared_or_mismatched_chat_cannot_reach_the_runner(self):
+        from types import SimpleNamespace
+        for notes in ({}, {"fake_harness": {"id": "other"}}, {"fake_harness": "failed"}):
+            with self.subTest(notes=notes), self.assertRaisesRegex(hv.LookError, "fakeHarness"):
+                hv.run_kit_steps(None, [{"chat": {"harness": "codex", "prompt": "hello"}}],
+                                 123, "socket", Path("copy.app"), Path("out"),
+                                 prepared=SimpleNamespace(notes=notes))
+
+    def test_look_cannot_enable_the_fake_agents_http_integration_mode(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            side = SimpleNamespace(dir=lambda: root)
+            kit = SimpleNamespace(__file__=str(root / "kit/nightly_steps.py"),
+                                  _load=lambda *a: SimpleNamespace(normalize=lambda value: value))
+            upstream = {"FAKE_UPSTREAM_URL": "https://unused.invalid"}
+            for inherited in (True, False):
+                profile = {"id": "demo", "env": {} if inherited else upstream}
+                with unittest.mock.patch.dict(os.environ, upstream if inherited else {}, clear=True), \
+                        self.assertRaisesRegex(hv.LookError, "FAKE_UPSTREAM_URL"):
+                    hv.prepare_kit_home(kit, None, root, "head", side, "webkit", flow_fake=profile)
 
     def test_fake_harness_needs_a_kit_instead_of_silently_using_a_real_model(self):
         with tempfile.TemporaryDirectory() as tmp:

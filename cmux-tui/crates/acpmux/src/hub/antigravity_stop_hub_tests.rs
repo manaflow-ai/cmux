@@ -377,3 +377,56 @@ async fn antigravity_stop_after_steer_handoff_settles_both_prompts() {
     assert_eq!(base_res["stopReason"], "cancelled");
     assert_eq!(steer_res["stopReason"], "cancelled");
 }
+
+/// A multi-account Antigravity session launched with an isolated `HOME` writes its ACP server
+/// log under `<HOME>/.gemini/antigravity-cli/log`, not the host's default store. Stop must find
+/// that isolated log and send the main-only cancel instead of falling back to `session/cancel`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_on_isolated_home_session_finds_log_and_cancels_main_only() {
+    use crate::config::{Config, StoreMode};
+    let dir = tempfile::tempdir().unwrap();
+    let isolated_home = dir.path().join("acct-home");
+    let isolated_logs = isolated_home.join(".gemini/antigravity-cli/log");
+    let default_store = dir.path().join("default-agy-store");
+    std::fs::create_dir_all(&isolated_logs).unwrap();
+    std::fs::create_dir_all(default_store.join("log")).unwrap();
+
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agy.py");
+    let argv = vec![
+        "/usr/bin/env".to_owned(),
+        format!("FAKE_AGY_RECORD={}", dir.path().join("record").display()),
+        format!("FAKE_AGY_LOGS={}", isolated_logs.display()),
+        "FAKE_AGY_NO_LOG=0".to_owned(),
+        "python3".to_owned(),
+        fake.to_owned(),
+    ];
+    let cfg = json!({
+        "harnesses": {
+            "fakeagy_iso": {
+                "argv": argv,
+                "env": {"HOME": isolated_home}
+            }
+        },
+        "defaultHarness": "fakeagy_iso"
+    });
+    let mut cfg: Config = serde_json::from_value(cfg).unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let mut homes = hub.harness_homes();
+    homes.antigravity = default_store;
+    hub.set_harness_homes(homes);
+
+    let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let s = hub.new_session(req).await.unwrap();
+    let task = running(&hub, &s).await;
+    let pid = s.child.lock().await.as_ref().and_then(|c| c.pid);
+    hub.cancel(&s).await.unwrap();
+    let answer = tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap().unwrap();
+    assert_eq!(answer["stopReason"], "cancelled");
+    let got = cancels(&dir);
+    assert!(!got.is_empty() && got.iter().all(|c| c.starts_with("main_only ")), "{got:?}");
+    main_only_of_its_conversation(&got[0]);
+    assert!(escalation_steps(&hub, &s).contains(&json!(["spared", "main_only"])));
+    assert_eq!(s.child.lock().await.as_ref().and_then(|c| c.pid), pid, "never restarted");
+}

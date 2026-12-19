@@ -729,6 +729,8 @@ pub struct Settings {
     /// The codex turn preset (`optchat-chief-codex-<home id>`), when a codex
     /// harness exists: a turn on codex starts with it.
     pub codex_preset: Option<String>,
+    /// The default model in the installed private Codex profile, for display only.
+    pub codex_default_model: Option<String>,
     /// The non-Claude, non-Codex turn preset (`optchat-chief-other-<home id>`),
     /// when another non-brain harness exists: a turn on gemini, opencode,
     /// antigravity, pi, etc. starts with it instead of falling back to the
