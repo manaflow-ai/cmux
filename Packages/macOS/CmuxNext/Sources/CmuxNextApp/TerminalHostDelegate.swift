@@ -41,6 +41,11 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
         services?.crashReporting.reporter.addBreadcrumb(category: "terminal.reveal", message: "blank after reveal", warning: true, data: report.fields)
     }
 
+    func terminalSession(_ session: TerminalSession, didUpdateCellPixelSize size: CGSize) {
+        let pixels = TerminalCellPixels(widthPx: Int(size.width), heightPx: Int(size.height))
+        services?.terminalColors.display.record(pixels, isKeyWindow: session.surfaceView.window?.isKeyWindow == true)
+    }
+
     /// The declared terminal context menu (`ContextMenuCatalog`), targeted at the right-clicked
     /// terminal's tab, led by the rows of the link or path Ghostty underlines (``linkMenu``).
     func terminalSession(_ session: TerminalSession, contextMenuFor event: NSEvent) -> NSMenu? {
