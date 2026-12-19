@@ -52,6 +52,11 @@ USAGE
   cmux workspace group <group> add --workspace <selector> [--index <n>]
   cmux workspace group remove --workspace <selector>
 
+create with --shell or -- <argv...> keeps the terminal open after the
+command exits. Use terminal <selector> show to see the exit status.
+--shell runs a non-interactive login shell. If a command is missing,
+check that its directory is on PATH in that shell's startup files.
+
 create --worktree <name> makes a git worktree of the repository --repo is in
 (default: the current folder) on a new branch cmux/<name>, in
 ~/.cmux/worktrees/<project>/<name>, and a workspace named <name> whose

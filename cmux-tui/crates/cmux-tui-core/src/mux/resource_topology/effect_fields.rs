@@ -268,6 +268,48 @@ pub(super) fn optional_effect_command(
     }
 }
 
+const WORKSPACE_SH_EXIT: &str = r#"trap 'if [ "$?" = 127 ]; then
+    printf "\ncmux: Shell exited 127. Check the command name and PATH in your login profile.\n" >&2
+    for cmux_dir in /opt/homebrew/bin /usr/local/bin; do
+        case ":${PATH-}:" in
+            *:"$cmux_dir":*) ;;
+            *) printf "Missing from PATH: %s\n" "$cmux_dir" >&2 ;;
+        esac
+    done
+fi' EXIT
+"#;
+
+const WORKSPACE_FISH_EXIT: &str = r#"function __cmux_workspace_exit --on-event fish_exit
+    if test $argv[1] = 127
+        printf "\ncmux: Shell exited 127. Check the command name and PATH in your login profile.\n" >&2
+        for dir in /opt/homebrew/bin /usr/local/bin
+            contains -- $dir $PATH; or printf "Missing from PATH: %s\n" $dir >&2
+        end
+    end
+end
+"#;
+
+/// Only a new workspace keeps the result of its launch script by default.
+/// Run the hint in the login shell so it sees PATH changes in the script.
+/// Never print arbitrary environment values or change command resolution.
+pub(super) fn workspace_create_command(
+    fields: &Map<String, Value>,
+) -> anyhow::Result<Option<Vec<String>>> {
+    let mut argv = optional_effect_command(fields)?;
+    if fields.contains_key("shell")
+        && let Some([program, _, script]) = argv.as_deref_mut()
+    {
+        let name = std::path::Path::new(program).file_name().and_then(|name| name.to_str());
+        let hook = match name {
+            Some("bash" | "sh" | "zsh" | "dash" | "ksh") => WORKSPACE_SH_EXIT,
+            Some("fish") => WORKSPACE_FISH_EXIT,
+            _ => "",
+        };
+        script.insert_str(0, hook);
+    }
+    Ok(argv)
+}
+
 pub(super) fn effect_command(fields: &Map<String, Value>) -> anyhow::Result<Vec<String>> {
     match (fields.get("argv"), fields.get("shell")) {
         (Some(Value::Array(argv)), None) => {
