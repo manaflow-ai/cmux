@@ -316,6 +316,13 @@ function populateBootChrome(
     const leading = doc.createElement("div");
     leading.className = "acpmux-location-leading";
 
+    const chevronSpan = (className: string) => {
+      const wrap = doc.createElement("span");
+      wrap.className = className;
+      wrap.appendChild(svgIcon(doc, ["M4.6 6.3 8 9.6l3.4-3.3"], 14));
+      return wrap;
+    };
+
     const folderPicker = doc.createElement("span");
     folderPicker.className = "acpmux-location-picker";
     const folderLabel = folder ? folderBasename(folder) : (cache.noFolder ?? "No folder");
@@ -334,6 +341,7 @@ function populateBootChrome(
     folderText.className = "acpmux-location-label";
     folderText.textContent = folderLabel;
     folderChip.appendChild(folderText);
+    folderChip.appendChild(chevronSpan("ui-ghost-icon"));
     folderPicker.appendChild(folderChip);
     leading.appendChild(folderPicker);
 
@@ -359,6 +367,7 @@ function populateBootChrome(
     machineText.className = "acpmux-location-label";
     machineText.textContent = machineLabel;
     machineChip.appendChild(machineText);
+    machineChip.appendChild(chevronSpan("ui-ghost-icon"));
     machinePicker.appendChild(machineChip);
     leading.appendChild(machinePicker);
 
@@ -395,13 +404,20 @@ function populateBootChrome(
         accessWrap.className = "acpmux-mode acpmux-access";
         const trigger = doc.createElement("span");
         trigger.className = "acpmux-picker-button acpmux-access-trigger nt-boot-chip";
-        trigger.appendChild(
+        const shieldWrap = doc.createElement("span");
+        shieldWrap.className = "acpmux-icon";
+        shieldWrap.appendChild(
           svgIcon(doc, ["M8 2.2 3.2 4.1v3.7c0 3 2 5.4 4.8 6.1 2.8-.7 4.8-3.1 4.8-6.1V4.1L8 2.2Z"], 14),
         );
+        trigger.appendChild(shieldWrap);
         const modeText = doc.createElement("span");
         modeText.className = "acpmux-mode-text";
         modeText.textContent = accessLabel;
         trigger.appendChild(modeText);
+        const accessChevron = doc.createElement("span");
+        accessChevron.className = "acpmux-icon";
+        accessChevron.appendChild(svgIcon(doc, ["M4.6 6.3 8 9.6l3.4-3.3"], 14));
+        trigger.appendChild(accessChevron);
         accessWrap.appendChild(trigger);
         footInner.appendChild(accessWrap);
       }
@@ -410,6 +426,10 @@ function populateBootChrome(
         modelWrap.className = "acpmux-model";
         const chip = doc.createElement("span");
         chip.className = "acpmux-picker-button nt-boot-chip";
+        const modelIconSlot = doc.createElement("span");
+        modelIconSlot.className = "acpmux-icon nt-boot-model-icon";
+        modelIconSlot.setAttribute("aria-hidden", "true");
+        chip.appendChild(modelIconSlot);
         const name = doc.createElement("span");
         name.className = "acpmux-model-name";
         name.textContent = knownAgent.label;
@@ -434,6 +454,26 @@ function populateBootChrome(
       pickers.className = "nt-pickers";
       const actions = doc.createElement("span");
       actions.className = "acpmux-composer-actions";
+      if (cache.showDictation !== false) {
+        const micBtn = doc.createElement("button");
+        micBtn.type = "button";
+        micBtn.className = "acpmux-mic nt-boot-mic";
+        micBtn.setAttribute("data-nt-boot-mic", "");
+        micBtn.setAttribute("aria-hidden", "true");
+        micBtn.tabIndex = -1;
+        const micSvg = svgIcon(doc, ["M3.5 7.4a4.5 4.5 0 0 0 9 0M8 11.9v2.2"], 16);
+        const micRect = doc.createElementNS(SVG_NS, "rect");
+        micRect.setAttribute("x", "5.7");
+        micRect.setAttribute("y", "1.9");
+        micRect.setAttribute("width", "4.6");
+        micRect.setAttribute("height", "7.6");
+        micRect.setAttribute("rx", "2.3");
+        micRect.setAttribute("stroke", "currentColor");
+        micRect.setAttribute("stroke-width", "1.4");
+        micSvg.insertBefore(micRect, micSvg.firstChild);
+        micBtn.appendChild(micSvg);
+        actions.appendChild(micBtn);
+      }
       sendBtn = doc.createElement("button");
       sendBtn.type = "button";
       sendBtn.className = "acpmux-send nt-send nt-boot-send";
