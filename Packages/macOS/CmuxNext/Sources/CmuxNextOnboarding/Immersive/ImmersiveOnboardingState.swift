@@ -280,7 +280,7 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored public var onTrackAnalyticsEvent: (@MainActor (String, [String: String]) -> Void)?
     @ObservationIgnored public var onOpenLanguageMenu: (@MainActor (String, CGRect) -> Void)?
     @ObservationIgnored public var onOnboardingLanguageChange: (@MainActor (String) -> Void)?
-
+    @ObservationIgnored public var onTheaterCommand: (@MainActor (TheaterWindowCommand) -> Void)?
     @ObservationIgnored private var tourTask: Task<Void, Never>?
     @ObservationIgnored private var splashPreviewTask: Task<Void, Never>?
     @ObservationIgnored private var expansionTask: Task<Void, Never>?
@@ -294,7 +294,6 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored private var lastKnownAccessibility = false
     @ObservationIgnored private var lastKnownScreenRecording = false
     @ObservationIgnored private var hasPrimedPermissionWatcher = false
-
     public static let shortcutOrder: [(id: String, keys: String, label: String)] = [
         ("splitRight", "⌘D", "Split Right"),
         ("focusLocation", "⌘L", "Focus Search"),

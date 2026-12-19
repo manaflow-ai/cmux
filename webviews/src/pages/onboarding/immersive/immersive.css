@@ -118,6 +118,12 @@ html.cmux-immersive #root {
   --imm-badge-pad-x: 7px;
   --imm-fade-delay: 45ms;
   --imm-fade-delay-short: 40ms;
+  --imm-tl-close: #ff5f57; /* colour-allow: macOS standard traffic light palette */
+  --imm-tl-min: #febc2e; /* colour-allow: macOS standard traffic light palette */
+  --imm-tl-glyph: color-mix(in srgb, black 62%, transparent);
+  --imm-tl-dim: color-mix(in srgb, white 18%, transparent);
+  --imm-tl-size: 12px;
+  --imm-top-chrome-pad: 8px 20px 0;
   background: transparent !important;
   margin: 0;
   padding: 0;
@@ -154,17 +160,17 @@ html.cmux-immersive cmux-live-note {
   justify-content: center;
 }
 
-/* Top chrome bar (Dev bar on left, Mute + Skip on right) */
+/* Top chrome bar (Theater traffic lights + Back on left, Mute + Skip on right) */
 .imm-top-chrome {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  padding: 14px 24px 0;
-  pointer-events: none;
+  padding: var(--imm-top-chrome-pad);
+  pointer-events: auto;
   z-index: 30;
   transition: opacity var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out);
 }
@@ -200,7 +206,66 @@ html.cmux-immersive cmux-live-note {
 .imm-left-controls {
   display: flex;
   align-items: center;
+  gap: var(--imm-gap-14);
+  min-height: 32px;
+}
+
+.imm-theater-lights {
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
+  height: 32px;
+  opacity: 0.92;
+  transition: opacity var(--cmux-motion-standard, 180ms) var(--cmux-ease-out, ease-out);
+}
+
+.imm-theater-lights:hover,
+.imm-theater-lights:focus-within {
+  opacity: 1;
+}
+
+.imm-theater-light {
+  position: relative;
+  width: var(--imm-tl-size);
+  height: var(--imm-tl-size);
+  padding: 0;
+  border: 0;
+  border-radius: 999px; /* radius-allow: macOS circular traffic light */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--imm-tl-glyph);
+  transition: transform var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.imm-theater-light::before {
+  content: "";
+  position: absolute;
+  inset: var(--imm-inset-hit);
+}
+
+.imm-theater-light-close {
+  background: var(--imm-tl-close);
+}
+
+.imm-theater-light-min {
+  background: var(--imm-tl-min);
+}
+
+.imm-theater-light-dim {
+  background: var(--imm-tl-dim);
+  pointer-events: none;
+}
+
+.imm-theater-light-glyph {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.imm-theater-lights:hover .imm-theater-light-glyph,
+.imm-theater-lights:focus-within .imm-theater-light-glyph {
+  opacity: 1;
 }
 
 .imm-back-btn {

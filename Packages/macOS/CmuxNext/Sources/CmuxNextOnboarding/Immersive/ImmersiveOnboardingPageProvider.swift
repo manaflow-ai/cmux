@@ -215,12 +215,11 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if let b = params["beat"]?.intValue, let beat = TourBeat(rawValue: b) {
                 state.setTourBeat(beat)
             }
-        case "replay":
-            state.replayCurrentBeat()
-        case "resetDemo":
-            state.resetDemoState()
-        case "toggleMute":
-            state.toggleMute()
+        case "replay": state.replayCurrentBeat()
+        case "resetDemo": state.resetDemoState()
+        case "toggleMute": state.toggleMute()
+        case "minimizeTheater": state.onTheaterCommand?(.minimize)
+        case "armTheaterDrag": state.onTheaterCommand?(.armDrag)
         case "openLanguageMenu":
             let rectObj = params["rect"]?.objectValue
             let rect = CGRect(

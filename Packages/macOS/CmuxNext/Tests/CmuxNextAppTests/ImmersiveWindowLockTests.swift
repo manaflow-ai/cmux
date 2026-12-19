@@ -6,19 +6,143 @@ import CmuxNextDesign
 import Foundation
 import Testing
 
-/// Verifies that immersive onboarding windows stay immovable across direct drags, Mission Control,
-/// Spaces, Stage Manager, macOS Window Tiling, and external Accessibility frame requests.
+/// Verifies Theater Window geometry, collection behavior, and child surface locking.
 @MainActor
 @Suite struct ImmersiveWindowLockTests {
-    @Test func lockedCollectionBehaviorBlocksMissionControlSpacesAndTiling() {
-        let behavior = OnboardingWindowLock.collectionBehavior
-        #expect(!behavior.contains(.canJoinAllSpaces))
-        #expect(behavior.contains(.fullScreenAuxiliary))
-        #expect(behavior.contains(.stationary))
-        #expect(behavior.contains(.ignoresCycle))
-        #expect(behavior.contains(.fullScreenDisallowsTiling))
-        #expect(!behavior.contains(.fullScreenPrimary))
-        #expect(!behavior.contains(.auxiliary))
+    @Test func theaterAndChildCollectionBehaviorsAllowSpacesWhileBlockingTiling() {
+        let theater = OnboardingWindowLock.theaterCollectionBehavior
+        #expect(theater.contains(.managed))
+        #expect(theater.contains(.fullScreenDisallowsTiling))
+        #expect(!theater.contains(.stationary))
+        #expect(!theater.contains(.ignoresCycle))
+        #expect(!theater.contains(.canJoinAllSpaces))
+        #expect(!theater.contains(.fullScreenPrimary))
+
+        let child = OnboardingWindowLock.collectionBehavior
+        #expect(child.contains(.ignoresCycle))
+        #expect(child.contains(.fullScreenDisallowsTiling))
+        #expect(!child.contains(.stationary))
+        #expect(!child.contains(.canJoinAllSpaces))
+        #expect(!child.contains(.fullScreenPrimary))
+        #expect(!child.contains(.auxiliary))
+    }
+
+    @Test func theaterWindowAllowsMoveWhileLockingFixedSize() {
+        let initial = NSRect(x: 120, y: 140, width: 1280, height: 760)
+        let window = ImmersiveStageWindow(
+            contentRect: initial,
+            styleMask: [.borderless, .miniaturizable],
+            backing: .buffered,
+            defer: true,
+            acceptsKey: false,
+            isTheaterWindow: true
+        )
+        #expect(window.isMovable)
+        #expect(!window.isMovableByWindowBackground)
+        #expect(window.collectionBehavior == OnboardingWindowLock.theaterCollectionBehavior)
+        #expect(window.frame == initial)
+
+        // Moving the Theater Window updates origin while preserving its exact fixed studio size.
+        window.setFrame(NSRect(x: 240, y: 180, width: 500, height: 400), display: false)
+        #expect(window.frame == NSRect(x: 240, y: 180, width: 1280, height: 760))
+
+        window.setFrameOrigin(NSPoint(x: 310, y: 210))
+        #expect(window.frame == NSRect(x: 310, y: 210, width: 1280, height: 760))
+
+        window.setContentSize(NSSize(width: 400, height: 300))
+        #expect(window.frame == NSRect(x: 310, y: 210, width: 1280, height: 760))
+    }
+
+    @Test func theaterGeometryFitsStrictlyInsideVisibleFrameAndClampsBelowMenuBar() {
+        let displays: [NSRect] = [
+            NSRect(x: 0, y: 62, width: 1440, height: 813),   // MacBook 13"
+            NSRect(x: 0, y: 62, width: 1512, height: 882),   // MacBook 14"
+            NSRect(x: 0, y: 62, width: 2560, height: 1348),  // 27" QHD / 5K
+            NSRect(x: 0, y: 0, width: 1024, height: 744),    // Small display
+            NSRect(x: 2560, y: 0, width: 1440, height: 2536), // Portrait
+        ]
+        for visible in displays {
+            let metrics = SplashStageGeometry.stageMetrics(visibleFrame: visible)
+            #expect(visible.contains(metrics.stageFrame), "Theater Window fits inside visible desktop \(visible)")
+            #expect(metrics.stageFrame.contains(metrics.showcaseAppRect), "Showcase fits inside Theater Window")
+            #expect(metrics.stageFrame.contains(metrics.splashWindowAppKitRect), "Splash preview fits inside Theater Window")
+            #expect(metrics.stageFrame.contains(metrics.topBandRect), "Tour top HUD fits inside Theater Window")
+            #expect(metrics.stageFrame.contains(metrics.bottomBandRect), "Tour bottom HUD fits inside Theater Window")
+        }
+
+        let visible = NSRect(x: 0, y: 62, width: 1512, height: 882)
+        let size = NSSize(width: 1331, height: 776)
+        let draggedTooHigh = SplashStageGeometry.clampedTheaterOrigin(NSPoint(x: 100, y: 500), size: size, visibleFrame: visible)
+        #expect(draggedTooHigh.y + size.height <= visible.maxY, "Theater Window top edge never slides under the Menu Bar")
+    }
+
+    @Test func tourCentersAllLayersOnWideAndOffsetDisplays() {
+        let desktops = [
+            NSRect(x: 0, y: 0, width: 5120, height: 1440),
+            NSRect(x: -3440, y: 80, width: 3440, height: 1440),
+            NSRect(x: -3439, y: -311, width: 3439, height: 1401),
+            NSRect(x: 1920, y: -290, width: 2560, height: 800),
+            NSRect(x: 0, y: -720, width: 3840, height: 720),
+            NSRect(x: -5120, y: 39, width: 5120, height: 600),
+            NSRect(x: 1512, y: 65, width: 6016, height: 3384),
+            NSRect(x: 45, y: 0, width: 1511, height: 891),
+            NSRect(x: 0, y: 0, width: 1920, height: 1050),
+        ]
+        for desktop in desktops {
+            let metrics = SplashStageGeometry.stageMetrics(visibleFrame: desktop)
+            let frame = metrics.stageFrame
+            #expect(desktop.contains(frame))
+            #expect(abs(frame.midX - desktop.midX) <= 0.5)
+            #expect(abs(frame.midY - desktop.midY) <= 0.5)
+            #expect(frame.width <= 1680)
+            #expect(frame.height <= 1040)
+            #expect(frame.width * 9 <= frame.height * 16)
+            let personalize = SplashStageGeometry.personalizeAppRect(in: frame)
+            let showcase = metrics.showcaseAppRect
+            #expect(showcase.width <= showcase.height * 2.02)
+            #expect(showcase.minY >= metrics.bottomBandRect.maxY)
+            #expect(showcase.maxY <= metrics.topBandRect.minY)
+            for layer in [metrics.topBandRect, showcase, metrics.bottomBandRect, metrics.splashWindowAppKitRect, personalize] {
+                #expect(frame.contains(layer))
+                #expect(abs(layer.midX - frame.midX) <= 0.5)
+            }
+            let local = NSRect(origin: .zero, size: frame.size)
+            for layer in [metrics.terminalRectAppKit, metrics.splashWindowCSSRect] {
+                #expect(local.contains(layer))
+                #expect(abs(layer.midX - local.midX) <= 0.5)
+            }
+            #expect(metrics.splashWindowAppKitRect.minX - frame.minX == metrics.splashWindowCSSRect.minX)
+            #expect(frame.maxY - metrics.splashWindowAppKitRect.maxY == metrics.splashWindowCSSRect.minY)
+        }
+    }
+
+    @Test func tourKeepsAnExplicitDragUntilReset() {
+        let desktop = NSRect(x: -5120, y: 40, width: 5120, height: 1440)
+        let coordinator = TheaterWindowCoordinator()
+        let centered = coordinator.currentStageFrame(for: nil, fallback: desktop)
+        let moved = centered.offsetBy(dx: 103, dy: -36)
+        coordinator.customOrigin = moved.origin
+        #expect(coordinator.currentStageFrame(for: nil, fallback: desktop) == moved)
+        coordinator.reset()
+        #expect(coordinator.currentStageFrame(for: nil, fallback: desktop) == centered)
+    }
+
+    @Test func theaterChildAttachmentOrderKeepsOverlayAboveReattachedAppWindow() {
+        let coordinator = TheaterWindowCoordinator()
+        let backdrop = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1200, height: 760), styleMask: [.borderless], backing: .buffered, defer: true)
+        let appWindow = NSWindow(contentRect: NSRect(x: 140, y: 140, width: 1120, height: 680), styleMask: [.titled], backing: .buffered, defer: true)
+        let overlay = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 1200, height: 760), styleMask: [.borderless], backing: .buffered, defer: true)
+        defer {
+            for win in [overlay, appWindow] where win.parent === backdrop { backdrop.removeChildWindow(win) }
+        }
+
+        // Simulate Import -> Personalize: `overlay` is already attached while `appWindow` re-attaches.
+        backdrop.addChildWindow(overlay, ordered: .above)
+        backdrop.addChildWindow(appWindow, ordered: .above)
+        #expect(backdrop.childWindows == [overlay, appWindow])
+
+        coordinator.enforceChildAttachmentOrder([appWindow, overlay], on: backdrop)
+        #expect(backdrop.childWindows == [appWindow, overlay], "overlay (`Make cmux yours`) must stay strictly above `featuredAppWindow`")
     }
 
     @Test func stageWindowRejectsExternalMovesResizesAndCenter() {

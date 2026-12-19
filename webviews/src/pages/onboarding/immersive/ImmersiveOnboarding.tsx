@@ -475,12 +475,19 @@ function ImmersiveOnboardingPage({
       data-cta-hop={ctaHop}
       data-idle-shake={overlayIdleShake && !ctaHop}
       onPointerDown={(e) => {
-        if (state.stageIndex === 5 || state.isExpandingFromSplash || finaleLaunching) return;
+        if (e.button !== 0 || state.isExpandingFromSplash || finaleLaunching) return;
         const target = e.target as HTMLElement | null;
-        if (target?.closest("button, input, select, textarea, a, .imm-glass-card, .imm-top-chrome, .imm-step-dots")) {
+        if (
+          target?.closest(
+            'button, input, select, textarea, a, label, [role="button"], [role="switch"], .imm-glass-card, .imm-yours-panel, .imm-yours-bar, .imm-theater-lights, .imm-dots, .imm-step-dots, .imm-lang-btn',
+          )
+        ) {
           return;
         }
-        triggerOverlayCtaHop();
+        send("armTheaterDrag");
+        if (state.stageIndex !== 5 && !target?.closest(".imm-top-chrome")) {
+          triggerOverlayCtaHop();
+        }
       }}
     >
       <div

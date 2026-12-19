@@ -1,21 +1,26 @@
 public import AppKit
 import CmuxNextDesign
 
-/// Shared window-lock policy for every immersive onboarding window (the stage overlays, backdrop,
-/// blockers, coachmark, launch curtain, calculator demo, and the featured cmux app window).
+/// Shared window-lock policy for onboarding's Theater Window and its attached child surfaces.
 ///
-/// Prevents movement, resizing, tiling, Stage Manager regrouping, and Mission Control / Expose
-/// dragging while allowing the user to switch to another Desktop Space without hiding cmux.
+/// The parent Theater Window participates normally in macOS Spaces, Mission Control, and dragging,
+/// while child stage surfaces and the embedded showcase window stay locked in frame and relative
+/// offset so nothing can be resized, tiled, or torn out of the Theater Window.
 @MainActor
 enum OnboardingWindowLock {
-    /// Collection behavior applied to every onboarding window:
-    /// - `.fullScreenAuxiliary`: stays anchored without spawning a native full-screen Space of its own.
-    /// - `.stationary`: Mission Control and App Expose leave the window pinned in place instead of lifting it into draggable tiles.
-    /// - `.ignoresCycle`: skipped by Cmd+` window cycling.
-    /// - `.fullScreenDisallowsTiling`: blocks Split View and macOS Window Tiling (Left/Right/Fill).
+    /// Collection behavior for the parent Theater Window (`backdropWindow` and launch curtain):
+    /// participates natively in macOS Spaces, Mission Control, and window switching while blocking
+    /// Split View tiling so the studio layout keeps its exact proportions.
+    static let theaterCollectionBehavior: NSWindow.CollectionBehavior = [
+        .managed,
+        .fullScreenDisallowsTiling,
+    ]
+
+    /// Collection behavior for child surfaces attached to the Theater Window (`overlayWindow`,
+    /// Tour HUDs, spotlight/blockers, coachmark, calculator demo, and the embedded `featuredAppWindow`):
+    /// skipped by Cmd+` cycling (so only the single Theater Window appears) and disallows tiling,
+    /// while traveling cleanly with the parent Theater Window across Mission Control and Spaces.
     static let collectionBehavior: NSWindow.CollectionBehavior = [
-        .fullScreenAuxiliary,
-        .stationary,
         .ignoresCycle,
         .fullScreenDisallowsTiling,
     ]
@@ -27,11 +32,13 @@ enum OnboardingWindowLock {
             || abs(lhs.height - rhs.height) > tolerance
     }
 
-    static func applyStaticLock(to window: NSWindow) {
-        if window.isMovable { window.isMovable = false }
+    static func applyStaticLock(to window: NSWindow, isTheaterWindow: Bool = false) {
+        let targetMovable = isTheaterWindow
+        if window.isMovable != targetMovable { window.isMovable = targetMovable }
         if window.isMovableByWindowBackground { window.isMovableByWindowBackground = false }
-        if window.collectionBehavior != collectionBehavior {
-            window.collectionBehavior = collectionBehavior
+        let targetBehavior = isTheaterWindow ? theaterCollectionBehavior : collectionBehavior
+        if window.collectionBehavior != targetBehavior {
+            window.collectionBehavior = targetBehavior
         }
     }
 
@@ -91,27 +98,33 @@ final class OnboardingWindowLockMonitor {
     }
 }
 
-/// Immovable borderless window used for every onboarding stage surface (backdrop, overlay, Tour HUDs,
-/// spotlight shield, click blockers, coachmark, launch curtain, and calculator demo).
-///
-/// Rejects external drag, resize, zoom, minimize, fullscreen, and frame mutations before WindowServer
-/// sees them; only `setLockedFrame(_:display:)` updates geometry.
+/// Borderless window used for onboarding stage surfaces:
+/// - When `isTheaterWindow == true` (`backdropWindow`), acts as the single draggable, minimizable,
+///   fixed-size parent Theater Window in macOS Spaces and Mission Control.
+/// - When `isTheaterWindow == false` (overlay, Tour HUDs, spotlight, blockers, coachmark, calculator),
+///   stays locked relative to the Theater Window and rejects external moves/resizes/minimizes.
 final class ImmersiveStageWindow: NSWindow {
     @MainActor
     private final class LockDelegate: NSObject, NSWindowDelegate {
         weak var owner: ImmersiveStageWindow?
-        func windowDidMove(_ notification: Notification) { owner?.handleDelegateGeometryEvent() }
+        func windowDidMove(_ notification: Notification) { owner?.handleDelegateMoveEvent() }
         func windowDidResize(_ notification: Notification) { owner?.handleDelegateGeometryEvent() }
         func windowDidChangeScreen(_ notification: Notification) { owner?.handleDelegateGeometryEvent() }
-        func windowDidMiniaturize(_ notification: Notification) { owner?.handleDelegateGeometryEvent() }
+        func windowDidMiniaturize(_ notification: Notification) { owner?.handleDelegateMiniaturizeEvent() }
+        func windowDidDeminiaturize(_ notification: Notification) { owner?.handleDelegateDeminiaturizeEvent() }
     }
 
     var acceptsKey: Bool
+    let isTheaterWindow: Bool
     var onResignKey: (@MainActor () -> Void)?
     /// Set by the hand-off while it runs: a stage window taking key is the person back on onboarding.
     var onBecomeKey: (@MainActor () -> Void)?
-    /// Invoked when AppKit reports an external move, resize, screen change, or miniaturize on this window.
+    /// Invoked when AppKit reports an external move, resize, screen change, or miniaturize on a locked child window.
     var onGeometryViolation: (@MainActor () -> Void)?
+    /// Invoked when the parent Theater Window moves externally (e.g., Space/display relocation).
+    var onTheaterDidMove: (@MainActor () -> Void)?
+    /// Invoked when the parent Theater Window restores from the macOS Dock.
+    var onTheaterDidDeminiaturize: (@MainActor () -> Void)?
     private let lockDelegate = LockDelegate()
     private(set) var lockedFrame: NSRect
     private var programmaticFrameDepth = 0
@@ -122,19 +135,41 @@ final class ImmersiveStageWindow: NSWindow {
         styleMask: NSWindow.StyleMask,
         backing: NSWindow.BackingStoreType,
         defer flag: Bool,
-        acceptsKey: Bool
+        acceptsKey: Bool,
+        isTheaterWindow: Bool = false
     ) {
         self.acceptsKey = acceptsKey
+        self.isTheaterWindow = isTheaterWindow
         self.lockedFrame = contentRect
         super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
         lockDelegate.owner = self
         delegate = lockDelegate
-        isMovable = false
-        isMovableByWindowBackground = false
-        collectionBehavior = OnboardingWindowLock.collectionBehavior
+        OnboardingWindowLock.applyStaticLock(to: self, isTheaterWindow: isTheaterWindow)
         isLockArmed = true
         if OnboardingWindowLock.frameDiffers(frame, contentRect) {
             setLockedFrame(contentRect, display: false)
+        }
+    }
+
+    fileprivate func handleDelegateMoveEvent() {
+        guard isLockArmed, programmaticFrameDepth == 0 else { return }
+        if isTheaterWindow {
+            onTheaterDidMove?()
+            return
+        }
+        handleDelegateGeometryEvent()
+    }
+
+    fileprivate func handleDelegateMiniaturizeEvent() {
+        guard isLockArmed, programmaticFrameDepth == 0 else { return }
+        if isTheaterWindow { return }
+        handleDelegateGeometryEvent()
+    }
+
+    fileprivate func handleDelegateDeminiaturizeEvent() {
+        guard isLockArmed else { return }
+        if isTheaterWindow {
+            onTheaterDidDeminiaturize?()
         }
     }
 
@@ -156,13 +191,40 @@ final class ImmersiveStageWindow: NSWindow {
         super.setFrame(frame, display: flag)
     }
 
-    /// Re-applies immovability, Mission Control collection behavior, and `lockedFrame` after any
-    /// external WindowServer, Mission Control, Space, or Accessibility displacement.
+    /// Updates `lockedFrame.origin` after the parent Theater Window moved in lockstep with AppKit.
+    func syncLockedOriginWithoutMove(_ origin: NSPoint) {
+        lockedFrame.origin = origin
+    }
+
+    /// Shifts `lockedFrame` by `(dx, dy)` when the parent Theater Window translates.
+    func shiftLockedFrame(dx: CGFloat, dy: CGFloat, moveWindowIfDetached: Bool) {
+        let shifted = NSRect(x: lockedFrame.minX + dx, y: lockedFrame.minY + dy, width: lockedFrame.width, height: lockedFrame.height)
+        lockedFrame = shifted
+        if moveWindowIfDetached, OnboardingWindowLock.frameDiffers(frame, shifted) {
+            programmaticFrameDepth += 1
+            defer { programmaticFrameDepth -= 1 }
+            super.setFrame(shifted, display: false)
+        }
+    }
+
+    /// Minimizes the parent Theater Window to the macOS Dock when the user clicks its yellow traffic light.
+    func performTheaterMiniaturize() {
+        guard isTheaterWindow else { return }
+        if !styleMask.contains(.miniaturizable) {
+            styleMask.insert(.miniaturizable)
+        }
+        super.miniaturize(nil)
+    }
+
+    /// Re-applies collection behavior, immovability (for child surfaces), and `lockedFrame`.
     /// Returns `true` when the window had drifted and required correction.
     @discardableResult
     func enforceLock() -> Bool {
+        if isTheaterWindow && isMiniaturized {
+            return false
+        }
         var corrected = false
-        if isMiniaturized {
+        if !isTheaterWindow && isMiniaturized {
             deminiaturize(nil)
             corrected = true
         }
@@ -170,7 +232,7 @@ final class ImmersiveStageWindow: NSWindow {
             super.toggleFullScreen(nil)
             corrected = true
         }
-        OnboardingWindowLock.applyStaticLock(to: self)
+        OnboardingWindowLock.applyStaticLock(to: self, isTheaterWindow: isTheaterWindow)
         if OnboardingWindowLock.frameDiffers(frame, lockedFrame) {
             setLockedFrame(lockedFrame, display: false)
             corrected = true
@@ -179,16 +241,28 @@ final class ImmersiveStageWindow: NSWindow {
     }
 
     override var canBecomeKey: Bool { acceptsKey }
-    override var canBecomeMain: Bool { false }
-    override func performDrag(with event: NSEvent) {}
+    override var canBecomeMain: Bool { isTheaterWindow }
+    override func performDrag(with event: NSEvent) {
+        if isTheaterWindow { super.performDrag(with: event) }
+    }
     override func center() {}
     override func zoom(_ sender: Any?) {}
     override func performZoom(_ sender: Any?) {}
-    override func miniaturize(_ sender: Any?) {}
-    override func performMiniaturize(_ sender: Any?) {}
+    override func miniaturize(_ sender: Any?) {
+        if isTheaterWindow { super.miniaturize(sender) }
+    }
+    override func performMiniaturize(_ sender: Any?) {
+        if isTheaterWindow { super.performMiniaturize(sender) }
+    }
     override func toggleFullScreen(_ sender: Any?) {}
 
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        if isTheaterWindow, isLockArmed, programmaticFrameDepth == 0 {
+            let fixedSize = NSRect(origin: frameRect.origin, size: lockedFrame.size)
+            lockedFrame = fixedSize
+            super.setFrame(fixedSize, display: flag)
+            return
+        }
         guard !isLockArmed || programmaticFrameDepth > 0 else {
             if OnboardingWindowLock.frameDiffers(frame, lockedFrame) {
                 setLockedFrame(lockedFrame, display: flag)
@@ -199,6 +273,12 @@ final class ImmersiveStageWindow: NSWindow {
     }
 
     override func setFrame(_ frameRect: NSRect, display flag: Bool, animate animateFlag: Bool) {
+        if isTheaterWindow, isLockArmed, programmaticFrameDepth == 0 {
+            let fixedSize = NSRect(origin: frameRect.origin, size: lockedFrame.size)
+            lockedFrame = fixedSize
+            super.setFrame(fixedSize, display: flag, animate: animateFlag)
+            return
+        }
         guard !isLockArmed || programmaticFrameDepth > 0 else {
             if OnboardingWindowLock.frameDiffers(frame, lockedFrame) {
                 setLockedFrame(lockedFrame, display: flag)
@@ -209,6 +289,11 @@ final class ImmersiveStageWindow: NSWindow {
     }
 
     override func setFrameOrigin(_ point: NSPoint) {
+        if isTheaterWindow, isLockArmed, programmaticFrameDepth == 0 {
+            lockedFrame.origin = point
+            super.setFrameOrigin(point)
+            return
+        }
         guard !isLockArmed || programmaticFrameDepth > 0 else {
             if OnboardingWindowLock.frameDiffers(frame, lockedFrame) {
                 setLockedFrame(lockedFrame, display: true)
@@ -219,6 +304,12 @@ final class ImmersiveStageWindow: NSWindow {
     }
 
     override func setFrameTopLeftPoint(_ point: NSPoint) {
+        if isTheaterWindow, isLockArmed, programmaticFrameDepth == 0 {
+            let origin = NSPoint(x: point.x, y: point.y - lockedFrame.height)
+            lockedFrame.origin = origin
+            super.setFrameOrigin(origin)
+            return
+        }
         guard !isLockArmed || programmaticFrameDepth > 0 else {
             if OnboardingWindowLock.frameDiffers(frame, lockedFrame) {
                 setLockedFrame(lockedFrame, display: true)
@@ -239,7 +330,10 @@ final class ImmersiveStageWindow: NSWindow {
     }
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-        (!isLockArmed || programmaticFrameDepth > 0) ? frameRect : lockedFrame
+        if isTheaterWindow, isLockArmed, programmaticFrameDepth == 0 {
+            return NSRect(origin: frameRect.origin, size: lockedFrame.size)
+        }
+        return (!isLockArmed || programmaticFrameDepth > 0) ? frameRect : lockedFrame
     }
 
     override func resignKey() {

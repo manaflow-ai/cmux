@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Button } from "../../../ui/Button";
+import { Tooltip } from "../../../ui/Tooltip";
 import type { Strings } from "../../shared/i18n";
 import type { ImmersivePayload } from "./ImmersiveOnboarding";
 import { tr, trFormat } from "./immStrings";
@@ -69,6 +70,56 @@ function localizedTourNudgeHint(state: ImmersivePayload, strings: Strings): stri
   return state.nudgeMessage || tr(strings, "onboarding.imm.tour.hint.completeFirst", "Complete this step first");
 }
 
+function TheaterTrafficLights({ send, strings }: { send: ImmersiveSendFn; strings: Strings }) {
+  const closeLabel = tr(strings, "onboarding.button.close", "Close");
+  const minLabel = tr(strings, "onboarding.button.minimize", "Minimize");
+  return (
+    <div className="imm-theater-lights">
+      <Tooltip label={closeLabel}>
+        <Button
+          bare
+          type="button"
+          className="imm-theater-light imm-theater-light-close"
+          aria-label={closeLabel}
+          onClick={() => send("finish", { completed: false })}
+        >
+          <svg
+            className="imm-theater-light-glyph"
+            width="6"
+            height="6"
+            viewBox="0 0 8 8"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path d="M1.5 1.5L6.5 6.5M6.5 1.5L1.5 6.5" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
+          </svg>
+        </Button>
+      </Tooltip>
+      <Tooltip label={minLabel}>
+        <Button
+          bare
+          type="button"
+          className="imm-theater-light imm-theater-light-min"
+          aria-label={minLabel}
+          onClick={() => send("minimizeTheater")}
+        >
+          <svg
+            className="imm-theater-light-glyph"
+            width="6"
+            height="6"
+            viewBox="0 0 8 8"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path d="M1.25 4H6.75" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </Button>
+      </Tooltip>
+      <span className="imm-theater-light imm-theater-light-dim" aria-hidden="true" />
+    </div>
+  );
+}
+
 export function LeftChrome({
   state,
   send,
@@ -84,6 +135,7 @@ export function LeftChrome({
   const backLabel = tr(strings, "onboarding.button.back", "Back");
   return (
     <div className="imm-left-controls">
+      <TheaterTrafficLights send={send} strings={strings} />
       {canGoBack && (
         <Button
           bare
@@ -335,10 +387,13 @@ export function TourTopHUD({
     <div
       className="imm-tour-top"
       onPointerDown={(e) => {
-        if (!readyToContinue) return;
+        if (e.button !== 0) return;
         const target = e.target as HTMLElement | null;
-        if (target?.closest("button, input, a, .imm-top-chrome, .imm-tl-dock, .imm-tl-pill")) return;
-        send("nudgeContinue");
+        if (target?.closest("button, input, a, .imm-theater-lights, .imm-tl-dock, .imm-tl-pill")) return;
+        send("armTheaterDrag");
+        if (readyToContinue && !target?.closest(".imm-top-chrome")) {
+          send("nudgeContinue");
+        }
       }}
     >
       <div className="imm-top-chrome">
@@ -447,10 +502,19 @@ export function TourBottomHUD({
     <div
       className="imm-tour-bottom"
       onPointerDown={(e) => {
-        if (!readyToContinue) return;
+        if (e.button !== 0) return;
         const target = e.target as HTMLElement | null;
-        if (target?.closest("button, input, a, .imm-tl-dock, .imm-tl-pill, .imm-step-dots")) return;
-        send("nudgeContinue");
+        if (
+          target?.closest(
+            "button, input, a, .imm-tl-dock, .imm-tl-pill, .imm-step-dots, .imm-dots, .imm-keycap-pill, .imm-lang-btn",
+          )
+        ) {
+          return;
+        }
+        send("armTheaterDrag");
+        if (readyToContinue) {
+          send("nudgeContinue");
+        }
       }}
     >
       {!hideControls && (

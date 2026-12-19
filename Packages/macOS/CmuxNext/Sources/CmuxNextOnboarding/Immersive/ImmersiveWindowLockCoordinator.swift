@@ -97,9 +97,8 @@ final class ImmersiveWindowLockCoordinator {
     }
 
     func initialDedicatedWindowFrame() -> NSRect? {
-        guard let c = controller, c.isPresented, let screen = resolveLockedStageScreen() else { return nil }
-        let notchTop = SplashStageGeometry.notchTop(for: screen)
-        return c.tourBandFrames(screenFrame: screen.frame, notchTop: notchTop).app
+        guard let c = controller, c.isPresented else { return nil }
+        return c.tourBandFrames(stageFrame: c.currentStageFrame()).app
     }
 
     func adoptDedicatedWindowBeforePresent(_ appWindow: NSWindow) -> Bool {
@@ -148,7 +147,7 @@ final class ImmersiveWindowLockCoordinator {
             MainDelivery().run { [weak self, weak c] in
                 guard let c else { return }
                 c.programmaticAppWindowFrameDepth = max(0, c.programmaticAppWindowFrameDepth - 1)
-                self?.enforceFeaturedAppWindowLock(restack: false)
+                self?.enforceFeaturedAppWindowLock(restack: true)
             }
         })
     }
@@ -163,8 +162,9 @@ final class ImmersiveWindowLockCoordinator {
         if c.savedAppWindowCollectionBehavior == nil { c.savedAppWindowCollectionBehavior = appWindow.collectionBehavior }
         OnboardingWindowLock.applyStaticLock(to: appWindow)
         appWindow.styleMask.insert(.miniaturizable)
+        // Hide duplicate inner traffic lights while embedded in the Theater Window; restored on exit.
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            appWindow.standardWindowButton(kind)?.isHidden = false
+            appWindow.standardWindowButton(kind)?.isHidden = true
             appWindow.standardWindowButton(kind)?.isEnabled = true
         }
     }
@@ -174,19 +174,19 @@ final class ImmersiveWindowLockCoordinator {
               c.isPresented,
               !c.isProgrammaticallyUpdatingAppWindowFrame,
               !c.isAnimatingSplashExpansion,
-              !c.isEnforcingWindowLock else { return }
+              !c.isEnforcingWindowLock,
+              !c.theater.isDragging else { return }
+        if c.backdropWindow?.isMiniaturized == true { return }
         c.isEnforcingWindowLock = true
         defer { c.isEnforcingWindowLock = false }
 
         var needsRestack = restack
-        let screen = resolveLockedStageScreen()
-        if let screenFrame = screen?.frame {
-            if let backdrop = c.backdropWindow, OnboardingWindowLock.frameDiffers(backdrop.lockedFrame, screenFrame) {
-                backdrop.setLockedFrame(screenFrame, display: false); needsRestack = true
-            }
-            if let overlay = c.overlayWindow, OnboardingWindowLock.frameDiffers(overlay.lockedFrame, screenFrame) {
-                overlay.setLockedFrame(screenFrame, display: false); needsRestack = true
-            }
+        let stageFrame = c.currentStageFrame()
+        if let backdrop = c.backdropWindow, OnboardingWindowLock.frameDiffers(backdrop.lockedFrame, stageFrame) {
+            backdrop.setLockedFrame(stageFrame, display: false); needsRestack = true
+        }
+        if let overlay = c.overlayWindow, OnboardingWindowLock.frameDiffers(overlay.lockedFrame, stageFrame) {
+            overlay.setLockedFrame(stageFrame, display: false); needsRestack = true
         }
         for stageWindow in c.allStageWindows where stageWindow.enforceLock() { needsRestack = true }
 
@@ -202,50 +202,27 @@ final class ImmersiveWindowLockCoordinator {
             if let target = c.lockedAppWindowFrame, OnboardingWindowLock.frameDiffers(appWindow.frame, target) {
                 setLockedAppWindowFrame(target, on: appWindow)
                 needsRestack = true
-                if c.state.stage == .splash, let screen {
-                    let splashRect = c.splashAppFrame(screenFrame: screen.frame, notchTop: SplashStageGeometry.notchTop(for: screen))
+                if c.state.stage == .splash {
+                    let splashRect = c.splashAppFrame(stageFrame: stageFrame)
                     c.opticalScaler.applyTracked(window: appWindow, visualRect: splashRect, alpha: c.splashWindowRevealedAlpha)
                 }
             }
         }
 
         guard needsRestack, let backdrop = c.backdropWindow, c.handoff.isIdle, backdrop.isOnActiveSpace else { return }
-        let showsApp = c.state.stage == .splash || c.state.stage == .tour || c.state.stage == .personalize
-        if c.shouldFloatAboveDock {
-            backdrop.level = ImmersiveOnboardingController.StageLayer.backdrop
-            backdrop.orderFrontRegardless()
-        }
         if let appWindow = c.featuredAppWindow {
-            if showsApp {
-                if c.state.stage == .tour || c.state.stage == .personalize {
-                    appWindow.alphaValue = 1
-                    c.opticalScaler.setTreeAlpha(1, window: appWindow)
-                }
-                appWindow.level = c.shouldFloatAboveDock ? ImmersiveOnboardingController.StageLayer.app : .normal
-                appWindow.order(.above, relativeTo: backdrop.windowNumber)
-            } else {
-                appWindow.order(.below, relativeTo: backdrop.windowNumber)
+            let showsApp = c.state.stage == .splash || c.state.stage == .tour || c.state.stage == .personalize
+            if showsApp, (c.state.stage == .tour || c.state.stage == .personalize) {
+                appWindow.alphaValue = 1
+                c.opticalScaler.setTreeAlpha(1, window: appWindow)
             }
         }
-        guard c.shouldFloatAboveDock else { return }
-        if let overlay = c.overlayWindow, overlay.isVisible {
-            overlay.level = ImmersiveOnboardingController.StageLayer.overlay
-            overlay.orderFrontRegardless()
-        }
-        if c.state.stage == .tour {
-            for shieldWin in [c.inputShieldWindow, c.clickBlockerWindow, c.sidebarHeaderBlockerWindow, c.sidebarBottomBlockerWindow].compactMap(\.self) where shieldWin.isVisible {
-                shieldWin.level = ImmersiveOnboardingController.StageLayer.shield
-                shieldWin.orderFrontRegardless()
-            }
-            for hudWin in ([c.tourTopWindow, c.tourBottomWindow, c.coachmarkWindow, c.calculatorDemoWindow] as [NSWindow?]).compactMap(\.self) where hudWin.isVisible {
-                hudWin.level = ImmersiveOnboardingController.StageLayer.tourHUD
-                hudWin.orderFrontRegardless()
-            }
-        }
+        c.theater.restackChildren(controller: c)
     }
 
     func handleScreenParametersChanged() {
         guard let c = controller, c.isPresented, c.handoff.stageScreenChanged() else { return }
+        c.theater.customOrigin = nil
         c.backdropContainerView?.invalidateBackdropCache()
         c.applyWindowLayout(stage: c.state.stage, beat: c.state.tourBeat)
         if c.state.stage == .splash { c.reapplySplashOpticalScale() }
@@ -298,25 +275,21 @@ final class ImmersiveWindowLockCoordinator {
                 || panel is CmuxFloatingDialogPanel
                 || panel.accessibilityIdentifier() == "cmux.commandPalette"
             if isAuxiliary {
-                if let overlay = c.overlayWindow, overlay.level.rawValue > NSWindow.Level.normal.rawValue {
-                    let aboveOverlay = NSWindow.Level(rawValue: ImmersiveOnboardingController.StageLayer.overlay.rawValue + 1)
-                    if panel.level.rawValue < aboveOverlay.rawValue {
-                        panel.level = aboveOverlay
-                        panel.orderFrontRegardless()
-                    }
-                }
                 return
             }
         }
         guard c.handoff.isIdle, !hasOpenAuxiliaryPanelOrDialog(), c.isAppActive, NSApp.isActive,
+              c.backdropWindow?.isMiniaturized != true,
               let appWindow = c.featuredAppWindow, resigned === appWindow,
               (c.state.stage == .splash || c.state.stage == .tour || c.state.stage == .personalize),
-              NSApp.keyWindow !== appWindow else { return }
+              NSApp.keyWindow !== appWindow,
+              (NSApp.keyWindow is ImmersiveStageWindow || NSApp.keyWindow == nil) else { return }
         FocusRoute(.system, "immersive onboarding keep featured window key").makeKey(appWindow)
     }
 
     func restoreCardStageKeyFocusIfNeeded() {
         guard let c = controller, c.isPresented, c.isAppActive, NSApp.isActive,
+              c.backdropWindow?.isMiniaturized != true,
               c.handoff.isIdle, !hasOpenAuxiliaryPanelOrDialog(),
               let overlay = c.overlayWindow, overlay.isVisible, overlay.acceptsKey, !overlay.isKeyWindow else { return }
         let route = FocusRoute(.system, "immersive handoff restore card key")
@@ -331,6 +304,9 @@ final class ImmersiveWindowLockCoordinator {
         }
         c.isAppActive = true
         FocusRoute(.person, "immersive onboarding reopen").activateApp()
+        c.theater.deminiaturizeIfNeeded(controller: c)
+        c.backdropWindow?.orderFront(nil)
+        c.theater.restackChildren(controller: c)
         c.ensureFeaturedWindowVisibleIfNeeded()
     }
 

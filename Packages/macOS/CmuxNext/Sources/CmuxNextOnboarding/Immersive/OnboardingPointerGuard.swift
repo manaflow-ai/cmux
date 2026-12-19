@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextWakeups
 
 /// Pure pointer-event gating policy for immersive onboarding.
 ///
@@ -151,7 +152,19 @@ extension ImmersiveWindowLockCoordinator {
               c.isPresented,
               !c.isLanguageMenuOpen,
               c.handoff.isIdle,
-              !hasOpenAuxiliaryPanelOrDialog() else { return event }
+              !hasOpenAuxiliaryPanelOrDialog() else {
+            controller?.theater.clearDragState()
+            return event
+        }
+        if event.type == .leftMouseDragged {
+            if c.theater.handleStageMouseDragged(controller: c) {
+                return nil
+            }
+        } else if event.type == .leftMouseUp {
+            let wasDragging = c.theater.isDragging
+            c.theater.handleStageMouseUp(controller: c)
+            if wasDragging { return nil }
+        }
         guard let win = event.window else { return event }
         if blocksMouseEvent(event, in: win) {
             if event.type == .leftMouseDown, c.state.stage == .tour, c.state.isReadyToContinueTour,
@@ -161,6 +174,15 @@ extension ImmersiveWindowLockCoordinator {
             return nil
         }
         if event.type == .scrollWheel { return event }
+        if event.type == .leftMouseDown {
+            c.theater.noteStageMouseDown(event, in: win, controller: c)
+            if win === c.featuredAppWindow {
+                MainDelivery().run { [weak c] in
+                    guard let c else { return }
+                    c.theater.restackChildren(controller: c)
+                }
+            }
+        }
         // Left-click outside the HUD controls when a Tour beat is ready to Continue:
         // give the Continue / Next button a minimal attention hop without blocking app interaction.
         if event.type == .leftMouseDown, c.state.stage == .tour, c.state.isReadyToContinueTour,
