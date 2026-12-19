@@ -139,8 +139,6 @@ if first_party.is_dir():
                     sys.exit(10)
 
 if not dest_store.is_dir() or dest_store.is_symlink():
-    if mode == "check":
-        print(f"sync-app-runtime: {dest_store} is missing", file=sys.stderr)
     sys.exit(10)
 
 actual_dirs = set()
@@ -186,9 +184,6 @@ PYSTORE
     fi
     exit 0
   elif [[ "$store_fast_rc" -eq 2 ]]; then
-    exit 1
-  elif [[ "$mode" == "check" ]]; then
-    echo "sync-app-runtime: the App Store packages (AppPlatform/store) are missing or stale; run scripts/cmux-next/sync-app-runtime.sh --store" >&2
     exit 1
   fi
 fi

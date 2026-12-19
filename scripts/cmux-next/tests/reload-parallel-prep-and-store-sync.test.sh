@@ -104,10 +104,10 @@ SH
 chmod +x "$repo/scripts/cmux-next/build-web-bundles.sh"
 
 # 1a. 4-way parallel rendezvous proves all 4 prep stages run concurrently.
-mkdir -p "$TMP/b4"
+mkdir -p "$TMP/b4" "$TMP/prep-tmp1"
 out1="$(cd "$repo" && env TMPDIR="$TMP/prep-tmp1" TMP_OUT="$TMP/out" BARRIER_DIR="$TMP/b4" \
   BUILD_CONFIGURATION=Debug NATIVE_ARCH=0 RELOAD_HELPER_ARCHS="arm64" \
-  bash -c 'mkdir -p "$TMPDIR"; exec "$@"' _ "$prep_snippet" 2>&1)" || fail "4-way parallel prep failed" "$out1"
+  "$prep_snippet" 2>&1)" || fail "4-way parallel prep failed" "$out1"
 grep -Fx "ENV:$TMP/out/chief-bin|1|$TMP/out/mobile-bin|1|$TMP/out/screen-bin|1" < <(printf '%s\n' "$out1") >/dev/null \
   || fail "exported helper env vars mismatch" "$out1"
 grep -q "==> cmux-next: bundling optchat-chief from $TMP/out/chief-bin" < <(printf '%s\n' "$out1") || fail "missing chief log" "$out1"
@@ -173,14 +173,27 @@ CMUX_APP_SAMPLES_DIR="$st/samples/apps" CMUX_APP_FIRST_PARTY_DIR="$st/first-part
   CMUX_APP_PLATFORM_DIR="$st/dest" bash "$ROOT/scripts/cmux-next/sync-app-runtime.sh" --store >/dev/null
 [[ ! -e "$st/dest/store/widget/STORE.sig" ]] || fail "unsigned --store kept stale STORE.sig"
 
+# Source edit falls through to diff -rq diagnostics on --store --check and rewrites on --store.
 printf 'widget-js-v2\n' > "$st/first-party-apps/widget/dist/main.js"
-if PATH="$st/no-copy-bin:$PATH" CMUX_APP_SAMPLES_DIR="$st/samples/apps" \
+set +e
+out_diff="$(CMUX_APP_SAMPLES_DIR="$st/samples/apps" \
   CMUX_APP_FIRST_PARTY_DIR="$st/first-party-apps" CMUX_APP_PLATFORM_DIR="$st/dest" \
-  bash "$ROOT/scripts/cmux-next/sync-app-runtime.sh" --store --check >/dev/null 2>&1; then
-  fail "--store --check missed source edit"
-fi
+  bash "$ROOT/scripts/cmux-next/sync-app-runtime.sh" --store --check 2>&1)"
+rc_diff=$?
+set -e
+[[ "$rc_diff" != 0 ]] || fail "--store --check missed source edit" "$out_diff"
+grep -q "differ" < <(printf '%s\n' "$out_diff") || fail "--store --check dropped diff diagnostic" "$out_diff"
 CMUX_APP_SAMPLES_DIR="$st/samples/apps" CMUX_APP_FIRST_PARTY_DIR="$st/first-party-apps" \
   CMUX_APP_PLATFORM_DIR="$st/dest" bash "$ROOT/scripts/cmux-next/sync-app-runtime.sh" --store >/dev/null
 grep -q "widget-js-v2" "$st/dest/store/widget/dist/main.js" || fail "--store did not update edited file"
+
+# A valid store package containing a symlink falls through cleanly and passes --store --check.
+ln -s main.js "$st/first-party-apps/widget/dist/alias.js"
+CMUX_APP_SAMPLES_DIR="$st/samples/apps" CMUX_APP_FIRST_PARTY_DIR="$st/first-party-apps" \
+  CMUX_APP_PLATFORM_DIR="$st/dest" bash "$ROOT/scripts/cmux-next/sync-app-runtime.sh" --store >/dev/null
+out_sym="$(CMUX_APP_SAMPLES_DIR="$st/samples/apps" CMUX_APP_FIRST_PARTY_DIR="$st/first-party-apps" \
+  CMUX_APP_PLATFORM_DIR="$st/dest" bash "$ROOT/scripts/cmux-next/sync-app-runtime.sh" --store --check 2>&1)" \
+  || fail "--store --check falsely failed package containing a symlink" "$out_sym"
+grep -q "store packages up to date" < <(printf '%s\n' "$out_sym") || fail "unexpected symlink --store --check output" "$out_sym"
 
 echo "PASS: reload parallel prep and sync-app-runtime zero-copy store fast-path"
