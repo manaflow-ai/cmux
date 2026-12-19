@@ -7,6 +7,7 @@ import { MOTION_SPRINGS, springCurve, type SpringParameters } from "../../../fil
 import { MOTION_EASE_OUT, MOTION_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { fieldGrowthMotion, type FieldGrowthArm } from "./fieldGrowth.experiment";
+import { composerMotionArm } from "./composerMotion.experiment";
 
 // The prompt field's height moves to its text's on one motion, not in a step per line (Leo,
 // 2026-11-07: "it's like the composer kind of doesn't grow smoothly. It grows in bursts."). The
@@ -187,7 +188,8 @@ export function fieldGrowth(external: () => boolean): Plugin {
   return new Plugin({
     view(view: EditorView) {
       // The arm is read once per editor.
-      const arm = experimentArm(fieldGrowthMotion);
+      const rawArm = experimentArm(fieldGrowthMotion);
+      const arm: FieldGrowthArm = rawArm === "snap" && composerMotionArm() === "crisp-spring" ? "spring" : rawArm;
       let scroller: HTMLElement | null = null;
       // An edit at rest waits for the field's observer instead of reading layout in its task. The
       // observer delivers in the frame after the edit (after that frame's rAF callbacks), so the wait

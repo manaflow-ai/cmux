@@ -199,6 +199,11 @@ import { KeyHint } from "../../../ui/KeyHint";
 import type { EvacuateState } from "../place/placeModel";
 import type { ComputerUsePlace } from "../computerUse/computerUseState";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
+import { composerMotionArm, isHeroDockArm, isPillMorphArm } from "../composer/composerMotion.experiment";
+import { captureHeroComposerRect } from "../composer/composerHeroBridge";
+import { useComposerPillMorph } from "../composer/useComposerPillMorph";
+import { ComposerExpandButton } from "../composer/ComposerExpandButton";
+import "../composer/composerMotion.css";
 
 /// A prompt stays in the page (the tab becomes the chat).
 /// Browser picks navigate the page's own tab by default; `beside` opens a new tab where links go
@@ -1136,6 +1141,7 @@ export function NewTabScreen(props: Props) {
       asking.current = 0;
       setStarting(undefined);
     };
+    if (isHeroDockArm(composerMotionArm())) captureHeroComposerRect(box);
     try {
       Promise.resolve(props.onAsk(...args))
         .catch(failed)
@@ -3092,6 +3098,15 @@ export function NewTabScreen(props: Props) {
   // keyboard to the field (promptFocus.ts).
   const focusField = () => field.current?.focus();
   const placed = new Set(readyField?.inlineIds() ?? inlineTokenIds(text));
+  const composerMotion = composerMotionArm();
+  const composerHasText = /\S/.test(text);
+  const pillMorphEnabled = isPillMorphArm(composerMotion) && split && !pill;
+  const pillMorph = useComposerPillMorph({
+    enabled: pillMorphEnabled,
+    box,
+    value: text,
+    forceCard: Boolean(signedOut || shell || attachments.length > 0 || reading.length > 0),
+  });
   const composerCard = (
     <PromptFocusProvider focus={focusField}>
       {/* One card, the agent composer's (Composer.tsx; Leo 2026-10-13): the field on top, then the
@@ -3107,6 +3122,7 @@ export function NewTabScreen(props: Props) {
         data-trailing-gap={trailingGap}
         data-icon-column={iconColumn}
         data-attachment-view={attachmentView}
+        data-composer-motion={composerMotion !== "off" ? composerMotion : undefined}
       >
         {!signedOut && starting !== undefined && (
           // Read out, not drawn: a visible line pushed the card while the chat started (Leo, 2026-11-01:
@@ -3179,8 +3195,18 @@ export function NewTabScreen(props: Props) {
           data-host-glass="popover"
           data-focused={boxFocused ? "" : undefined}
           data-unsigned-strip={signedOut ? "" : undefined}
+          data-composer-motion={composerMotion !== "off" ? composerMotion : undefined}
+          data-composer-multiline={pillMorphEnabled ? (pillMorph.multiline ? "true" : "false") : undefined}
+          data-composer-expanded={pillMorph.expanded ? "true" : undefined}
           inert={props.cloudStarting === true}
         >
+          {pillMorphEnabled && (
+            <ComposerExpandButton
+              expanded={pillMorph.expanded}
+              visible={pillMorph.multiline}
+              onToggle={pillMorph.toggleExpanded}
+            />
+          )}
           {signedOut &&
             (() => {
               const party = authBlocksSend(drawnAuth) && drawnAuth ? authParty(drawnAuth, t) : undefined;
@@ -3459,6 +3485,8 @@ export function NewTabScreen(props: Props) {
       data-all-chats={allChats || undefined}
       data-layout={stage ? "stage" : undefined}
       data-minimal={minimal || undefined}
+      data-composer-motion={composerMotion !== "off" ? composerMotion : undefined}
+      data-composer-has-text={composerMotion !== "off" && composerHasText ? "true" : undefined}
     >
       {stage ? (
         <>
