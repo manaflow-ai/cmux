@@ -2131,41 +2131,6 @@ fn app_payload(commit: &str) -> Value {
 }
 
 #[test]
-fn app_payload_verifies_only_its_own_commit_and_zip() {
-    let good = app_build::verify(&envelope(&app_payload(COMMIT)), &keys(), COMMIT).unwrap();
-    assert_eq!(good.app.sha256, sha(b"zip"));
-    assert_eq!(good.run_id, "123");
-    let other = "f".repeat(40);
-    assert!(app_build::verify(&envelope(&app_payload(&other)), &keys(), COMMIT).is_err());
-    let mut wrong = app_payload(COMMIT);
-    wrong["purpose"] = json!("cmux-mac-live-update");
-    assert!(app_build::verify(&envelope(&wrong), &keys(), COMMIT).is_err());
-    let mut elsewhere = app_payload(COMMIT);
-    elsewhere["app"]["url"] = json!("https://example.com/cmux.zip");
-    assert!(app_build::verify(&envelope(&elsewhere), &keys(), COMMIT).is_err());
-    let mut huge = app_payload(COMMIT);
-    huge["app"]["size"] = json!(app_build::ZIP_MAX_BYTES + 1);
-    assert!(app_build::verify(&envelope(&huge), &keys(), COMMIT).is_err());
-    let mut bad_sha = app_payload(COMMIT);
-    bad_sha["app"]["sha256"] = json!("not-a-sha");
-    assert!(app_build::verify(&envelope(&bad_sha), &keys(), COMMIT).is_err());
-    // Unsigned bytes are refused before anything reads them.
-    assert!(
-        app_build::verify(app_payload(COMMIT).to_string().as_bytes(), &keys(), COMMIT).is_err()
-    );
-}
-
-#[test]
-fn app_payload_reads_from_the_files_base() {
-    let dir = tempfile::tempdir().unwrap();
-    let base = format!("file://{}/", dir.path().display());
-    assert_eq!(app_build::read(COMMIT, &base), Ok(None));
-    fs::create_dir_all(dir.path().join(COMMIT)).unwrap();
-    fs::write(dir.path().join(COMMIT).join("mac-app.json"), b"{}").unwrap();
-    assert!(app_build::read(COMMIT, &base).is_err());
-}
-
-#[test]
 fn reidentified_takes_the_apps_identity_and_keeps_the_builds_code() {
     let mut build = plist::Dictionary::new();
     build.insert("CFBundleIdentifier".into(), "com.cmuxterm.app.debug.pr".into());
@@ -2193,6 +2158,9 @@ fn reidentified_takes_the_apps_identity_and_keeps_the_builds_code() {
     let marker = out.get(app_build::MARKER).and_then(plist::Value::as_dictionary).unwrap();
     assert_eq!(marker.get("commit").and_then(plist::Value::as_string), Some(COMMIT));
 }
+
+#[path = "app_build_tests.rs"]
+mod app_build_tests;
 
 #[test]
 fn app_build_commit_and_process_checks() {
