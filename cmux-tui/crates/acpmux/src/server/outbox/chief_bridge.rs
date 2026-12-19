@@ -79,6 +79,24 @@ fn unavailable() -> RpcError {
         .with_data(json!({"reason":"no_session"}))
 }
 
+// Before queueing there is no target to retry. Afterwards the outbox keeps
+// the original addresses and prompt ID through a transport interruption.
+fn interrupted() -> RpcError {
+    RpcError::internal("local Chief message connection interrupted")
+        .with_data(json!({"retryable":true}))
+}
+
+fn exchange_error(error: anyhow::Error) -> RpcError {
+    if error.is::<crate::client::TransportClosed>()
+        || error
+            .downcast_ref::<crate::client::DaemonError>()
+            .is_some_and(|e| e.0.data.as_ref().and_then(|d| d["retryable"].as_bool()) == Some(true))
+    {
+        return interrupted();
+    }
+    unavailable()
+}
+
 fn address(session: &Session) -> Result<Address, RpcError> {
     session.read_meta(|m| {
         if m.status == SessionStatus::Closed
@@ -137,11 +155,22 @@ fn route(hub: &Hub, conn: &Conn, name: &str) -> Option<(Bus, PathBuf)> {
     }
     let (bus, socket) = paired()?;
     match &bus {
-        Bus::App if name == CHIEF => {}
-        Bus::Chief(_) if hub.chief_replies.get(name).is_some() => {}
+        Bus::App if name == CHIEF && !local(hub, name) => {}
+        Bus::Chief(home) if hub.chief_replies.get(name).is_some() => {
+            // Only Chief's reply follows its pinned correspondent through a local name
+            // collision. An unrelated chat still addresses its own bus as usual.
+            if local(hub, name)
+                && !conn
+                    .caller()
+                    .and_then(|id| hub.resolve(id).ok())
+                    .is_some_and(|s| chief_sender(&s, home))
+            {
+                return None;
+            }
+        }
         _ => return None,
     }
-    (!local(hub, name)).then_some((bus, socket))
+    Some((bus, socket))
 }
 
 pub(in crate::server) fn local_attempt(conn: &Conn, m: &str, params: &Value) -> bool {
@@ -209,8 +238,8 @@ async fn connect(path: &std::path::Path) -> Result<(crate::local_stream::Stream,
     // timeout: a full local listen backlog must not hold a reciprocal PID check indefinitely.
     let stream = tokio::time::timeout(Duration::from_secs(2), crate::local_stream::connect(path))
         .await
-        .map_err(|_| unavailable())?
-        .map_err(|_| unavailable())?;
+        .map_err(|_| interrupted())?
+        .map_err(|_| interrupted())?;
     let cred = stream.peer_cred().map_err(|_| unavailable())?;
     // SAFETY: geteuid has no preconditions.
     if cred.uid() != unsafe { libc::geteuid() } {
@@ -246,11 +275,9 @@ async fn lookup(
         let client = crate::client::Client::from_socket(path, stream)
             .initialize(false)
             .await
-            .map_err(|_| unavailable())?;
-        let result = client
-            .request(METHOD, json!({"recipient":expected}))
-            .await
-            .map_err(|_| unavailable())?;
+            .map_err(exchange_error)?;
+        let result =
+            client.request(METHOD, json!({"recipient":expected})).await.map_err(exchange_error)?;
         let recipient: Address =
             serde_json::from_value(result["address"].clone()).map_err(|_| unavailable())?;
         if recipient.name != name || expected.is_some_and(|a| a != recipient) {
@@ -259,7 +286,7 @@ async fn lookup(
         Ok((client, recipient, result["status"].clone()))
     })
     .await
-    .map_err(|_| unavailable())?
+    .map_err(|_| interrupted())?
 }
 
 pub(in crate::server) async fn resolve(
@@ -285,7 +312,7 @@ pub(in crate::server) async fn resolve(
     }
     if !bead && let Some((bus, path)) = route(hub, conn, query) {
         sender(hub, conn, &bus, None).await?;
-        let (_, to, status) = lookup(&path, &bus, query, hub).await?;
+        let (_, to, status) = lookup(&path, &bus, query, hub).await.map_err(|_| unavailable())?;
         let card = json!({"sessionId":to.id,"name":to.name,"createdAt":to.created,
             "host":"local","qualifiedSessionId":query,"status":status});
         return Ok(json!({"session":card,"matches":[card],"link":null}));
@@ -309,7 +336,7 @@ pub(super) async fn prepare(
         return Err(unavailable());
     }
     let from = sender(hub, conn, &bus, Some(request)).await?;
-    let (_, to, _) = lookup(&path, &bus, target, hub).await?;
+    let (_, to, _) = lookup(&path, &bus, target, hub).await.map_err(|_| unavailable())?;
     *request = text_prompt(request)?;
     request.set("sessionId", json!(target));
     request.set(ROUTE, json!({"from":from,"to":to}));
@@ -368,8 +395,8 @@ pub(super) async fn deliver(hub: &Hub, request: &Value) -> Result<Value, RpcErro
     let params = json!({"recipient":to,"sender":from,"message":text_prompt(request)?});
     let receipt = tokio::time::timeout(Duration::from_secs(120), client.request(METHOD, params))
         .await
-        .map_err(|_| unavailable())?
-        .map_err(|_| unavailable())?;
+        .map_err(|_| interrupted())?
+        .map_err(exchange_error)?;
     if matches!(bus, Bus::App) {
         hub.chief_replies.remember(from);
     }
@@ -442,7 +469,10 @@ async fn receive_local(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Va
     let accepted =
         outbox::attempt_once(hub, Some(outbox::Caller::NotTerminal), prompt, Origin::Local)
             .await
-            .map_err(|_| unavailable())?;
+            .map_err(|(_, next)| match next {
+            outbox::Next::Retry => interrupted(),
+            _ => unavailable(),
+        })?;
     if matches!(bus, Bus::Chief(_)) {
         hub.chief_replies.remember(from);
     }

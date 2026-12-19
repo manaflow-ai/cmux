@@ -159,6 +159,9 @@ fn chief_bridge_routes_only_named_messages_and_pinned_replies() {
     assert!(other.cli(&["send", "amber", "blocked"]).get("error").is_some());
     assert_eq!(inbox.cli(&["resolve", "amber"])["session"]["sessionId"], amber.1);
     let turn = chief.session(&root, "turn");
+    let namesake = chief.session(&root, "amber");
+    assert_eq!(other.cli(&["resolve", "amber"])["session"]["sessionId"], namesake.1);
+    assert_eq!(turn.cli(&["resolve", "amber"])["session"]["sessionId"], amber.1);
     chief.delivered(&turn, "amber", "synthetic answer");
     let reply = user_message(&mut app.1, &amber.1, "synthetic answer");
     assert_eq!(reply["_meta"]["provenance"]["fromName"], "chief", "{reply}");
@@ -167,4 +170,53 @@ fn chief_bridge_routes_only_named_messages_and_pinned_replies() {
     assert!(inbox.cli(&["send", "amber", "must not follow"]).get("error").is_some());
     let local = app.session(&root, "chief");
     assert_eq!(replacement.cli(&["resolve", "chief"])["session"]["sessionId"], local.1);
+}
+
+#[test]
+fn chief_bridge_retries_a_lost_receipt_with_the_same_recipient_and_prompt() {
+    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let root = scratch.path().canonicalize().unwrap();
+    let mut app = Bus::start(&root, "app", "chief");
+    let amber = app.session(&root, "amber");
+    // A private test socket drops the first receipt after reading the delivery.
+    let listener = std::os::unix::net::UnixListener::bind(root.join("chief.sock")).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let address = json!({"name":"chief","id":"inbox","created":123});
+        let mut lost = false;
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+            for line in BufReader::new(stream.try_clone().unwrap()).lines() {
+                let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                let mut done = false;
+                let params = &request["params"];
+                let result = if request["method"] == "initialize" {
+                    json!({"protocolVersion":1})
+                } else if let Some(message) = params.get("message") {
+                    assert_eq!(params["recipient"], address);
+                    tx.send(message["_meta"]["acpmux"].clone()).unwrap();
+                    if !lost {
+                        lost = true;
+                        break;
+                    }
+                    done = true;
+                    json!({"duplicate":true})
+                } else {
+                    json!({"address":address,"status":"idle"})
+                };
+                let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":result});
+                writeln!(stream, "{reply}").unwrap();
+                if done {
+                    return;
+                }
+            }
+        }
+    });
+    app.delivered(&amber, "chief", "one question");
+    let first = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let second = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(first["promptId"].is_string());
+    assert_eq!(first["promptId"], second["promptId"]);
+    assert_eq!(second["resend"], true);
 }
