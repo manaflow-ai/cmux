@@ -15,8 +15,25 @@ const frames = {
   cancelAnimationFrame: globalThis.cancelAnimationFrame,
 };
 const scope = globalThis as Record<string, unknown>;
-scope.requestAnimationFrame ??= (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0);
-scope.cancelAnimationFrame ??= (id: number) => clearTimeout(id);
+let nextFrameId = 1;
+const queuedFrames = new Map<number, FrameRequestCallback>();
+const scheduleFrame = (callback: FrameRequestCallback): number => {
+  const id = nextFrameId++;
+  queuedFrames.set(id, callback);
+  return id;
+};
+const cancelFrame = (id: number) => {
+  queuedFrames.delete(id);
+};
+const flushFrames = () => {
+  while (queuedFrames.size > 0) {
+    const batch = [...queuedFrames.values()];
+    queuedFrames.clear();
+    for (const callback of batch) callback(0);
+  }
+};
+scope.requestAnimationFrame = scheduleFrame;
+scope.cancelAnimationFrame = cancelFrame;
 
 afterAll(async () => {
   await settleReact();
@@ -49,9 +66,9 @@ const SESSION = "annotation-thread-anchor-test";
 
 beforeEach(() => {
   dom = new JSDOM("<!doctype html><html><body><div id=mount></div></body></html>", { url: "http://localhost/" });
-  dom.window.requestAnimationFrame = (callback: FrameRequestCallback) =>
-    setTimeout(() => callback(0), 0) as unknown as number;
-  dom.window.cancelAnimationFrame = (id: number) => clearTimeout(id);
+  queuedFrames.clear();
+  dom.window.requestAnimationFrame = scheduleFrame;
+  dom.window.cancelAnimationFrame = cancelFrame;
   for (const key of GLOBALS) if (!saved.has(key)) saved.set(key, scope[key]);
   Object.assign(scope, {
     window: dom.window,
@@ -142,7 +159,9 @@ test("AnnotationLayer anchors markers inside .acpmux-thread so they ride thread 
   await act(async () => {
     root!.render(<AnnotationLayer sessionId={SESSION} doc={doc} />);
   });
-  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
+  await act(async () => {
+    flushFrames();
+  });
 
   const layer = thread.querySelector<HTMLElement>(".cv-annotation-markers--anchored");
   expect(layer).not.toBeNull();

@@ -11,7 +11,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Icon } from "../../icons";
+import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
+import { Tooltip } from "../../ui/Tooltip";
 import { keyedIconProps } from "../../ui/DialogButton";
 import { watchPress } from "../../ui/pressRelease";
 import { useScrimClose } from "../../ui/scrimClose";
@@ -176,48 +178,51 @@ function DiagramLightbox({ diagram, strings, onClose }: { diagram: OpenDiagram; 
       <div className="md-diagram-lightbox-body">
         <div className="md-diagram-lightbox-bar ui-glass" data-glass-level="popover">
           <span className="md-diagram-lightbox-title">{diagram.title}</span>
-          <button
-            type="button"
-            className="md-diagram-lightbox-action"
-            aria-label={t(L.diagramZoomOut)}
-            aria-keyshortcuts="-"
-            title={`${t(L.diagramZoomOut)} -`}
-            disabled={atMin}
-            onClick={() => zoomBy(1 / DIAGRAM_STEP)}
-          >
-            <Icon name="minus" />
-          </button>
-          <button
-            type="button"
-            className="md-diagram-lightbox-action md-diagram-lightbox-zoom"
-            aria-label={t(L.diagramResetZoom)}
-            aria-keyshortcuts="0"
-            title={`${t(L.diagramResetZoom)} 0`}
-            disabled={atMin}
-            onClick={resetZoom}
-          >
-            {percent}
-          </button>
-          <button
-            type="button"
-            className="md-diagram-lightbox-action"
-            aria-label={t(L.diagramZoomIn)}
-            aria-keyshortcuts="+"
-            title={`${t(L.diagramZoomIn)} +`}
-            disabled={atMax}
-            onClick={() => zoomBy(DIAGRAM_STEP)}
-          >
-            <Icon name="plus" />
-          </button>
-          <button
-            type="button"
+          <Tooltip label={t(L.diagramZoomOut)} shortcut="-">
+            <Button
+              bare
+              className="md-diagram-lightbox-action"
+              aria-label={t(L.diagramZoomOut)}
+              aria-keyshortcuts="-"
+              disabled={atMin}
+              onClick={() => zoomBy(1 / DIAGRAM_STEP)}
+            >
+              <Icon name="minus" />
+            </Button>
+          </Tooltip>
+          <Tooltip label={t(L.diagramResetZoom)} shortcut="0">
+            <Button
+              bare
+              className="md-diagram-lightbox-action md-diagram-lightbox-zoom"
+              aria-label={t(L.diagramResetZoom)}
+              aria-keyshortcuts="0"
+              disabled={atMin}
+              onClick={resetZoom}
+            >
+              {percent}
+            </Button>
+          </Tooltip>
+          <Tooltip label={t(L.diagramZoomIn)} shortcut="+">
+            <Button
+              bare
+              className="md-diagram-lightbox-action"
+              aria-label={t(L.diagramZoomIn)}
+              aria-keyshortcuts="+"
+              disabled={atMax}
+              onClick={() => zoomBy(DIAGRAM_STEP)}
+            >
+              <Icon name="plus" />
+            </Button>
+          </Tooltip>
+          <Button
+            bare
             className="md-diagram-lightbox-action"
             ref={close}
             {...keyedIconProps(t(L.findClose), "escape")}
             onClick={onClose}
           >
             <Icon name="close" />
-          </button>
+          </Button>
         </div>
         {/* Pointer zoom and pan; the keyboard does the same from the dialog (+, -, 0). */}
         {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}

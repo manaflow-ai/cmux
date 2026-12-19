@@ -978,11 +978,10 @@ body {
   width: 28px;
   height: 28px;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--cmux-md-border-color);
   border-radius: var(--ds-radius-control);
   color: var(--page-text-2);
   background: var(--page-elevated);
-  box-shadow: inset 0 0 0 1px var(--cmux-md-border-color);
   cursor: default;
   opacity: 0;
 }
@@ -990,6 +989,7 @@ body {
   display: inline-flex;
 }
 .md-code-diagram:hover .md-diagram-zoom,
+.md-code-diagram:has([data-popup-open]) .md-diagram-zoom,
 .md-code-diagram:focus-within .md-diagram-zoom,
 .md-diagram-zoom:focus-visible {
   opacity: 1;
@@ -1084,7 +1084,7 @@ body {
 .md-diagram-lightbox-zoom {
   width: auto;
   min-width: 44px;
-  padding: 0 6px;
+  padding: 0 var(--ds-space-2);
   font-size: var(--text-detail);
   font-variant-numeric: tabular-nums;
 }
@@ -1094,7 +1094,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--ds-space-56, 56px) var(--ds-space-56, 56px) var(--ds-space-5);
+  padding: var(--ds-space-56) var(--ds-space-56) var(--ds-space-5);
   box-sizing: border-box;
   overflow: hidden;
   touch-action: none;
@@ -1117,9 +1117,9 @@ body {
   padding: var(--ds-space-5);
   box-sizing: border-box;
   overflow: hidden;
+  border: 1px solid var(--cmux-md-border-color);
   border-radius: 8px; /* concentric-allow: diagram canvas holds no buttons */
   background: var(--cmux-surface-solid, var(--page-elevated, Canvas));
-  box-shadow: var(--elevation-2), inset 0 0 0 1px var(--cmux-md-border-color);
   transform-origin: center;
   user-select: none;
   -webkit-user-select: none;

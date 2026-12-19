@@ -21,7 +21,9 @@ import {
   zoomDiagramAbout,
   type DiagramView,
 } from "../../../pages/markdown/diagramZoomModel";
+import { Button } from "../../../ui/Button";
 import { Dialog } from "../../../ui/Dialog";
+import { Tooltip } from "../../../ui/Tooltip";
 import { focusRoute } from "../../../ui/focusRoute";
 import { keyedIconProps } from "../../../ui/DialogButton";
 import { watchPress } from "../../../ui/pressRelease";
@@ -194,59 +196,63 @@ export function DiagramViewer({
       <div className="acpmux-image-viewer-body">
         <div className="acpmux-image-viewer-bar ui-glass" data-glass-level="popover">
           <span className="acpmux-image-viewer-title">{title}</span>
-          <button
-            type="button"
-            className="acpmux-image-viewer-action"
-            aria-label={t("diagram.zoomOut")}
-            aria-keyshortcuts="-"
-            title={`${t("diagram.zoomOut")} -`}
-            disabled={atMin}
-            onClick={() => zoomBy(1 / DIAGRAM_STEP)}
-          >
-            <Minus size={14} />
-          </button>
-          <button
-            type="button"
-            className="acpmux-image-viewer-action acpmux-diagram-viewer-zoom"
-            aria-label={t("diagram.resetZoom")}
-            aria-keyshortcuts="0"
-            title={`${t("diagram.resetZoom")} 0`}
-            disabled={atMin}
-            onClick={resetZoom}
-          >
-            {percent}
-          </button>
-          <button
-            type="button"
-            className="acpmux-image-viewer-action"
-            aria-label={t("diagram.zoomIn")}
-            aria-keyshortcuts="+"
-            title={`${t("diagram.zoomIn")} +`}
-            disabled={atMax}
-            onClick={() => zoomBy(DIAGRAM_STEP)}
-          >
-            <Plus size={14} />
-          </button>
-          {onSave && (
-            <button
-              type="button"
+          <Tooltip label={t("diagram.zoomOut")} shortcut="-">
+            <Button
+              bare
               className="acpmux-image-viewer-action"
-              aria-label={saved ? t("artifact.saved") : t("artifact.save")}
-              title={saved ? t("artifact.saved") : t("artifact.save")}
-              onClick={onSave}
+              aria-label={t("diagram.zoomOut")}
+              aria-keyshortcuts="-"
+              disabled={atMin}
+              onClick={() => zoomBy(1 / DIAGRAM_STEP)}
             >
-              {saved ? <Check size={14} /> : <SaveTray size={14} />}
-            </button>
+              <Minus size={14} />
+            </Button>
+          </Tooltip>
+          <Tooltip label={t("diagram.resetZoom")} shortcut="0">
+            <Button
+              bare
+              className="acpmux-image-viewer-action acpmux-diagram-viewer-zoom"
+              aria-label={t("diagram.resetZoom")}
+              aria-keyshortcuts="0"
+              disabled={atMin}
+              onClick={resetZoom}
+            >
+              {percent}
+            </Button>
+          </Tooltip>
+          <Tooltip label={t("diagram.zoomIn")} shortcut="+">
+            <Button
+              bare
+              className="acpmux-image-viewer-action"
+              aria-label={t("diagram.zoomIn")}
+              aria-keyshortcuts="+"
+              disabled={atMax}
+              onClick={() => zoomBy(DIAGRAM_STEP)}
+            >
+              <Plus size={14} />
+            </Button>
+          </Tooltip>
+          {onSave && (
+            <Tooltip label={saved ? t("artifact.saved") : t("artifact.save")}>
+              <Button
+                bare
+                className="acpmux-image-viewer-action"
+                aria-label={saved ? t("artifact.saved") : t("artifact.save")}
+                onClick={onSave}
+              >
+                {saved ? <Check size={14} /> : <SaveTray size={14} />}
+              </Button>
+            </Tooltip>
           )}
-          <button
-            type="button"
+          <Button
+            bare
             className="acpmux-image-viewer-action"
             ref={close}
             {...keyedIconProps(t("image.close"), "escape")}
             onClick={onClose}
           >
             <Close />
-          </button>
+          </Button>
         </div>
         {/* Pointer zoom and pan; the keyboard does the same from the dialog (+, -, 0). */}
         {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}

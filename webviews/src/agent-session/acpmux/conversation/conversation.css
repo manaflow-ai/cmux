@@ -7926,7 +7926,7 @@ a.cv-sha:focus-visible {
 .acpmux-diagram-viewer-zoom {
   width: auto;
   min-width: 44px;
-  padding: 0 6px;
+  padding: 0 var(--ds-space-2);
   font-size: calc(var(--cv-font-size) * 12 / 14);
   font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
 }
@@ -7942,9 +7942,9 @@ a.cv-sha:focus-visible {
   padding: var(--ds-space-5);
   box-sizing: border-box;
   overflow: hidden;
+  border: 1px solid var(--ds-surface-card-line);
   border-radius: 8px; /* concentric-allow: diagram canvas holds no buttons */
   background: var(--cmux-surface-solid, Canvas);
-  box-shadow: var(--elevation-2), inset 0 0 0 1px var(--ds-surface-card-line);
   transform-origin: center;
   user-select: none;
   -webkit-user-select: none;

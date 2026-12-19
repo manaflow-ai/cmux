@@ -26,6 +26,8 @@ import { chartSpec } from "./chartSpec";
 import { chartBox } from "./chartBox";
 import { CodeBlock } from "./CodeBlock";
 import { DiagramViewer } from "./DiagramViewer";
+import { Button } from "../../../ui/Button";
+import { Tooltip } from "../../../ui/Tooltip";
 import { Check, Expand, SaveTray } from "./icons";
 import { useUnsettledHeight } from "./unsettledHeights";
 const libraries = new DiagramLibraries((name) => new URL(`__lib/${name}.js`, document.baseURI).href);
@@ -116,15 +118,11 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
             </button>
           )}
           {canInteract && (
-            <button
-              type="button"
-              className="cv-diagram__toggle"
-              aria-label={t("media.expand")}
-              title={t("media.expand")}
-              onClick={openViewer}
-            >
-              <Expand size={14} />
-            </button>
+            <Tooltip label={t("media.expand")}>
+              <Button bare className="cv-diagram__toggle" aria-label={t("media.expand")} onClick={openViewer}>
+                <Expand size={14} />
+              </Button>
+            </Tooltip>
           )}
           {canInteract && (
             <button
