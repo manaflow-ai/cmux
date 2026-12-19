@@ -17,6 +17,9 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "acpmux")
 /// - The reader's read goes first: a page the reader waits for is asked for at once, the
 ///   read-ahead waits until it lands, and a page already on its way for the same place is
 ///   awaited, not asked for twice.
+/// - A turn longer than a page is read as the reader reads it: its newest page, then its prompt
+///   alone (``turnStart(before:)``), kept on disk as a page that holds only the prompt; the
+///   records between are never read (`AcpmuxSessionSource+TurnStart.swift`).
 /// - It resumes: what is on disk is never read again (``AgentChatPageCache/next(_:version:from:)``),
 ///   across link drops and relaunches, unless the Mac says the log changed (`logStamp`).
 @MainActor
@@ -40,9 +43,13 @@ final class ChatPagePrefetcher {
 
     /// One read from the Mac: the page before `before`, at most `maxBytes`. The `_acpmux/events` reply.
     typealias Request = @MainActor (_ before: Int, _ maxBytes: Int) async throws -> JSONValue
+    /// The user messages before `before` (``AcpmuxSessionSource/userMessages(_:sessionID:before:)``).
+    typealias UserMessages = @MainActor (_ before: Int) async throws -> JSONValue
 
     private let cache: AgentChatPageCache
     private let request: Request
+    /// Nil: a turn longer than a page is read back page by page to its prompt, as before.
+    private let userMessages: UserMessages?
     private let conditions: @MainActor () -> ChatPrefetchConditions
     /// Waits between pages and while held (tests pass their own clock).
     private let rest: @MainActor (Duration) async -> Void
@@ -77,13 +84,14 @@ final class ChatPagePrefetcher {
     /// Failures in a row at one place before it stops.
     static let triesAtOnePlace = 3
 
-    init(cache: AgentChatPageCache, readerBytes: Int, request: @escaping Request,
+    init(cache: AgentChatPageCache, readerBytes: Int, request: @escaping Request, userMessages: UserMessages? = nil,
          conditions: @escaping @MainActor () -> ChatPrefetchConditions,
          rest: @escaping @MainActor (Duration) async -> Void = ChatPagePrefetcher.sleep,
          now: @escaping @MainActor () -> Duration = { ContinuousClock.now - ChatPagePrefetcher.epoch }) {
         self.cache = cache
         self.readerBytes = readerBytes
         self.request = request
+        self.userMessages = userMessages
         self.conditions = conditions
         self.rest = rest
         self.now = now
@@ -203,6 +211,30 @@ final class ChatPagePrefetcher {
         return reply
     }
 
+    /// The prompt of the turn holding the records before `before`, for the reader: off disk when
+    /// it was kept, else from the Mac, and then kept as a page of its own that holds only the
+    /// prompt, so the turn's other records are never read ahead (``AcpmuxSessionSource/turnStart(before:read:)``).
+    func turnStart(before: Int) async throws -> JSONValue? {
+        readerReads += 1
+        defer { readerReads -= 1 }
+        return try await keptTurnStart(before: before)
+    }
+
+    private func keptTurnStart(before: Int) async throws -> JSONValue? {
+        guard let userMessages else { return nil }
+        guard let chat else { return try await AcpmuxSessionSource.turnStart(before: before, read: userMessages) }
+        if let page = await cache.read(chat.key, version: chat.version, before: before),
+           let prompt = AcpmuxSessionSource.lastPrompt(page.records) {
+            return prompt
+        }
+        guard let prompt = try await AcpmuxSessionSource.turnStart(before: before, read: userMessages) else { return nil }
+        // Forgotten or dropped while it was on the wire: it is shown, not kept.
+        if self.chat == chat {
+            await cache.write(chat.key, version: chat.version, before: before, records: [prompt], hasMore: true)
+        }
+        return prompt
+    }
+
     static func reply(_ page: AgentChatPageCache.Page) -> JSONValue {
         .object(["events": .array(page.records), "hasMore": .bool(page.hasMore)])
     }
@@ -269,7 +301,14 @@ final class ChatPagePrefetcher {
                 guard let self, let reply = try? await self.request(before, size) else { return nil }
                 // Given up (the chat closed on a constrained link, or went away): its reply is not kept.
                 guard !Task.isCancelled else { return nil }
-                return await self.keep(reply, before: before, for: chat)
+                guard let kept = await self.keep(reply, before: before, for: chat) else { return nil }
+                // Inside a turn longer than the page: its prompt next, as the reader reads it. A
+                // failed read of it reads the next page, which tries again.
+                if !Task.isCancelled, let events = reply["events"]?.arrayValue, reply["hasMore"] == .bool(true),
+                   !events.contains(where: AcpmuxSessionSource.isPrompt), let oldest = events.first.flatMap(AgentChatPageCache.firstSeq) {
+                    _ = try? await self.keptTurnStart(before: Int(oldest))
+                }
+                return kept
             }
             flights[before] = flight
             let kept = await flight.value

@@ -3368,11 +3368,14 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let carry = earlierCarry
         earlierTask = Task { [weak self] in
             let ahead = self?.pagesAhead
-            let page = await Self.fetchEarlier(before: before, carry: carry, mapper: mapper) { cursor in
+            let page = await Self.fetchEarlier(before: before, carry: carry, mapper: mapper, read: { cursor in
                 // Off this phone's disk when the page was kept ahead (`ChatPagePrefetcher`), else from the Mac.
                 if let ahead { return try await ahead.page(before: cursor) }
                 return try await Self.olderPage(hub, sessionID: sessionID, before: cursor, maxBytes: Self.olderBytes)
-            }
+            }, turnStart: { cursor in
+                if let ahead { return try await ahead.turnStart(before: cursor) }
+                return try await Self.turnStart(before: cursor) { try await Self.userMessages(hub, sessionID: sessionID, before: $0) }
+            })
             // Cancelled (`stopEarlier`): another read may be on the wire by now, and this one's
             // failure is not the chat's.
             guard !Task.isCancelled else { return }
@@ -3404,13 +3407,18 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             var found = known
             if found == nil, let cache { found = await cache.keptVersion(key, sessionID: sessionID, shapes: shapes) }
             let version = found
-            var page = await Self.fetchEarlier(before: before, carry: carry, mapper: mapper) { cursor in
+            var page = await Self.fetchEarlier(before: before, carry: carry, mapper: mapper, read: { cursor in
                 if let reply = Self.keptPage(kept, before: cursor, limit: Self.pageSize, earlier: keptEarlier) { return reply }
                 guard let cache, let version, let onDisk = await cache.read(key, version: version, before: cursor) else {
                     throw PageNotKept()
                 }
                 return ChatPagePrefetcher.reply(onDisk)
-            }
+            }, turnStart: { cursor in
+                // What this phone holds: the kept copy, or the turn's prompt the pages kept ahead hold.
+                if let prompt = Self.keptTurnStart(kept, before: cursor) { return prompt }
+                guard let cache, let version, let onDisk = await cache.read(key, version: version, before: cursor) else { return nil }
+                return Self.lastPrompt(onDisk.records)
+            })
             page.notKept = page.failed
             guard !Task.isCancelled else { return }
             self?.landEarlier(page)
@@ -3430,13 +3438,20 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// wire, and only those the page shows: the records of the last read before its prompt are
     /// the turn above it, carried raw to the next page. `carry` (the last page's) maps at once,
     /// while the first read is on the wire, and goes in at the end.
+    ///
+    /// A read that holds no prompt is inside a turn longer than a page: `turnStart` gives that
+    /// turn's prompt, and the page is the prompt with the records read so far
+    /// (`AcpmuxSessionSource+TurnStart.swift`). Only when it finds none is the turn read back further.
     private static func fetchEarlier(before: Int, carry: [JSONValue], mapper: AcpmuxRecords,
-                                     read: @MainActor (_ before: Int) async throws -> JSONValue) async -> AcpmuxEarlierPage {
+                                     read: @MainActor (_ before: Int) async throws -> JSONValue,
+                                     turnStart: @MainActor (_ before: Int) async throws -> JSONValue?) async -> AcpmuxEarlierPage {
         var page = AcpmuxEarlierPage(before: before)
         let carried = Task.detached(priority: .userInitiated) { carry.flatMap(mapper.map) }
         var cursor = before
         /// Each read's events on their way, newest read first.
         var reads: [Task<[AgentSessionEvent], Never>] = []
+        // `turnStart` found no prompt before the turn: it is not asked again for the reads after.
+        var startless = false
         do {
             while true {
                 let reply = try await read(cursor)
@@ -3460,10 +3475,21 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     page.nextBefore = events.first.flatMap(firstSeq).map { Int($0) }
                     events = Array(events[prompt...])
                 }
+                // Inside a turn longer than a page: it shows from its prompt with the records read
+                // so far, and the next page is the one before its prompt.
+                var start: JSONValue?
+                if prompt == nil, more, !startless, let oldest = events.first.flatMap(firstSeq) {
+                    start = try await turnStart(Int(oldest))
+                    startless = start == nil
+                }
+                if let start, let seq = start["seq"]?.numberValue {
+                    page.nextBefore = Int(seq)
+                    events = [start] + events
+                }
                 page.records += events.count
                 let shown = events
                 reads.append(Task.detached(priority: .userInitiated) { shown.flatMap(mapper.map) })
-                guard more, prompt == nil, let oldest = events.first.flatMap(firstSeq) else { break }
+                guard more, prompt == nil, start == nil, let oldest = events.first.flatMap(firstSeq) else { break }
                 cursor = Int(oldest)
             }
         } catch {
@@ -3524,6 +3550,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 request: { [weak hub] before, maxBytes in
                     guard let hub else { throw CancellationError() }
                     return try await Self.olderPage(hub, sessionID: sessionID, before: before, maxBytes: maxBytes)
+                },
+                userMessages: { [weak hub] before in
+                    guard let hub else { throw CancellationError() }
+                    return try await Self.userMessages(hub, sessionID: sessionID, before: before)
                 },
                 conditions: { [weak self] in self?.prefetchConditions ?? ChatPrefetchConditions() })
             if hasReaders { pagesAhead?.readerCame() }
