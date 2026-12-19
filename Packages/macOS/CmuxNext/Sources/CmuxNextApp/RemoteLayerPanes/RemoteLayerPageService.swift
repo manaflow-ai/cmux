@@ -21,6 +21,10 @@ final class RemoteLayerPageService: InternalPageProvider {
         self.services = services
         panes = RemoteLayerPanes(approvals: RemoteLayerHelperApprovals(storage: .keychain(bundleID: Bundle.main.bundleIdentifier ?? "", login: services.loginKeychain)),
                                  ownCode: .of(.main))
+        panes.onSurfaceRequest = { [weak self, weak services] source in
+            guard let self, let services else { return }
+            _ = self.open(["focus": false], source: source, services: services)
+        }
         panes.onTabChange = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
         // `cmux tab` commands name a store tab by its id, not by the key `helper open` prints (`no tab matches`).
         panes.storeTabID = { [weak services] key in
@@ -37,7 +41,20 @@ final class RemoteLayerPageService: InternalPageProvider {
     var title: String { panes.defaultTitle }
     var symbol: String { "square.on.square.dashed" }
 
-    func makeView(for key: String, in window: WindowController?) -> NSView { panes.session(for: key).view }
+    func makeView(for key: String, in window: WindowController?) -> NSView {
+        let view = panes.session(for: key).view
+        view.workspaceHidden = { view in
+            var ancestor = view.superview
+            while let parent = ancestor {
+                if let workspace = parent as? WorkspaceContentView {
+                    return workspace.isHiddenOrHasHiddenAncestor || workspace.isParkedOffScreen
+                }
+                ancestor = parent.superview
+            }
+            return false
+        }
+        return view
+    }
     func title(for key: String) -> String { panes.title(for: key) }
     func route(for key: String) -> String? { panes.route(for: key) }
     func title(forRoute route: String) -> String? { panes.title(forRoute: route) }

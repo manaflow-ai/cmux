@@ -21,6 +21,8 @@ public nonisolated struct RemoteLayerAddedHelper: Codable, Sendable, Equatable, 
     /// What the person let it use of cmux itself (``ControlHelperAccess``); nil for nothing, as every helper added
     /// before levels existed. Only their click on cmux's card sets or raises it; lowering it asks nothing.
     public var access: ControlHelperAccess?
+    /// nil follows the helper's signed Info.plist, including pre-v2 entries.
+    public var openAtLaunch: Bool?
 
     public init(signer: RemoteLayerHelperSigner, name: String, addedAt: Date = Date(), access: ControlHelperAccess? = nil) {
         self.access = access
@@ -120,8 +122,12 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
     /// Adds `signer` (the person said Add), in place of an entry for the same helper.
     @concurrent @discardableResult
     public func add(_ signer: RemoteLayerHelperSigner, name: String, access: ControlHelperAccess? = nil) async -> RemoteLayerAddedHelper {
-        let entry = RemoteLayerAddedHelper(signer: signer, name: name, access: access)
-        change { $0.removeAll { $0.id == entry.id || $0.isSameHelper(signer) }; $0.append(entry) }
+        var entry = RemoteLayerAddedHelper(signer: signer, name: name, access: access)
+        change { list in
+            entry.openAtLaunch = list.first { $0.id == entry.id }?.openAtLaunch
+            list.removeAll { $0.id == entry.id || $0.isSameHelper(signer) }
+            list.append(entry)
+        }
         return entry
     }
 
@@ -151,6 +157,13 @@ public nonisolated final class RemoteLayerHelperApprovals: Sendable {
         entry.access = access
         change { list in list = list.map { $0.id == entry.id ? entry : $0 } }
         return entry
+    }
+
+    @concurrent func setOpenAtLaunch(_ id: String, to enabled: Bool) async {
+        change { entries in
+            guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+            entries[index].openAtLaunch = enabled
+        }
     }
 
     /// The entry `query` names: its id, path or name (case-insensitive), in that order.

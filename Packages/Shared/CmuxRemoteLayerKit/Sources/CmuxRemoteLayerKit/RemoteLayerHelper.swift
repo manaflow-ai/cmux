@@ -224,6 +224,7 @@ public final class RemoteLayerHelper {
         case .hello(let hello):
             cmux.apply(hello.cmux)
             active = hello.active
+            if makeSurface == nil { NSApp.appearance = NSAppearance(named: hello.appearance.dark ? .darkAqua : .aqua) }
             if makeSurface == nil { legacy.handle(message); theme = legacy.theme }
             else { apply(hello.appearance) }
         case .access(let access): cmux.apply(access)
@@ -259,7 +260,11 @@ public final class RemoteLayerHelper {
             willQuit()
             channel?.close()
         default:
-            if makeSurface == nil { legacy.handle(message); theme = legacy.theme }
+            if makeSurface == nil {
+                if case .appearance(let look) = message { NSApp.appearance = NSAppearance(named: look.dark ? .darkAqua : .aqua) }
+                legacy.handle(message)
+                theme = legacy.theme
+            }
         }
     }
 

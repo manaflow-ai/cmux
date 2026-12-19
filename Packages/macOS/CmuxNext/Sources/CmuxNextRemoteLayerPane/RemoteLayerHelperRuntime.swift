@@ -90,6 +90,7 @@ public final class RemoteLayerHelperRuntime {
     var ready: RemoteLayerMessage.Ready?
     var firstID: String?
     var sentHello = false
+    var earlyTitle: RemoteLayerMessage?
     var generation = 0
     var backoff = Backoff(initial: .seconds(1), maximum: .seconds(30), jitter: 0)
     let retry: DemandTimer
@@ -101,7 +102,8 @@ public final class RemoteLayerHelperRuntime {
     var onSurfaceRequest: ((RemoteLayerMessage.SurfaceRequest) -> Void)?
     var onAccessRequest: ((RemoteLayerMessage.AccessRequest) -> Void)?
     var onStanding: ((RemoteLayerHelperStanding, RemoteLayerCmuxFacts?) -> Void)?
-    var helperID: String? { handle?.standing.id }
+    var helperID: String?
+    weak var owner: RemoteLayerPanes?
     var isRunning: Bool { channel != nil }
     var initialAppearance: RemoteLayerMessage.Appearance?
     var active = false
@@ -137,12 +139,18 @@ public final class RemoteLayerHelperRuntime {
         bootstrap()
     }
 
-    func bootstrap() {
-        guard !sentHello, let channel else { return }
+    var backgroundGreeting: RemoteLayerMessage.Hello {
         let zero = RemoteLayerMessage.Geometry(width: 1, height: 1, screenX: 0, screenY: 0, scale: 1)
         let look = initialAppearance ?? .init(dark: false, background: "#000000", foreground: "#ffffff", accent: "#0a84ff")
-        sentHello = channel.send(.hello(.init(version: 1, geometry: zero, appearance: look, focused: false,
-                                              active: active, canvas: true, cmux: grant.hello)))
+        var greeting = RemoteLayerMessage.Hello(version: 1, geometry: zero, appearance: look, focused: false,
+                                                active: active, canvas: true, cmux: grant.hello)
+        greeting.versions = supportedRemoteLayerProtocolVersions.sorted()
+        return greeting
+    }
+
+    func bootstrap() {
+        guard !sentHello, let channel else { return }
+        sentHello = channel.send(.hello(backgroundGreeting))
     }
 
     private var grant: RemoteLayerPaneAccess {
@@ -158,9 +166,14 @@ public final class RemoteLayerHelperRuntime {
         if !sentHello || ready?.version == 1 {
             var greeting = hello
             greeting.version = ready?.version ?? 1
+            greeting.versions = supportedRemoteLayerProtocolVersions.sorted()
             greeting.cmux = grant.hello
             sentHello = channel.send(.hello(greeting))
             guard sentHello else { return false }
+        }
+        if ready?.version == 1, let earlyTitle {
+            self.earlyTitle = nil
+            surface.onMessage(earlyTitle)
         }
         return ready?.version != 2 || channel.send(.surfaceOpen(open))
     }
@@ -180,6 +193,7 @@ public final class RemoteLayerHelperRuntime {
     private func remove(_ id: String) {
         let removed = surfaces.removeValue(forKey: id)
         pending.removeAll { $0.0 == id }
+        if firstID == id { firstID = surfaces.keys.first }
         if ready?.version == 2, removed?.open != nil {
             channel?.send(.surfaceState(.init(id: id, state: .closed)))
             channel?.send(.surfaceClose(.init(id: id)))
@@ -234,6 +248,10 @@ public final class RemoteLayerHelperRuntime {
             ready = version
             connectionTimeout.cancel()
             if version.version == 1 {
+                if let earlyTitle, let firstID, let surface = surfaces[firstID] {
+                    self.earlyTitle = nil
+                    surface.onMessage(earlyTitle)
+                }
                 let selected = firstID ?? surfaces.keys.first
                 firstID = selected
                 for surface in Array(surfaces.values) where surface.id != selected {
@@ -241,6 +259,7 @@ public final class RemoteLayerHelperRuntime {
                     remove(surface.id)
                 }
             } else {
+                if !sentHello { bootstrap() }
                 if let initialAppearance { notify(.init(event: .appearance, appearance: initialAppearance)) }
                 notify(.init(event: active ? .cmuxActive : .cmuxInactive))
                 if idle { notify(.init(event: .idle)) }
@@ -258,11 +277,12 @@ public final class RemoteLayerHelperRuntime {
             case .ready, .surface, .accessRequest, .surfaceRequest: return
             default: surface.onMessage(payload)
             }
-        case .accessRequest(let request): onAccessRequest?(request)
+        case .accessRequest(let request): if !quitting { onAccessRequest?(request) }
         case .surfaceRequest(let request):
             if ready?.version == 2, handle?.preview == nil, !quitting { onSurfaceRequest?(request) }
         default:
-            if ready?.version == 1, let firstID { surfaces[firstID]?.onMessage(message) }
+            if ready?.version == 1, let firstID, let surface = surfaces[firstID] { surface.onMessage(message) }
+            else if case .title = message, ready?.version != 2 { earlyTitle = message }
         }
     }
 }

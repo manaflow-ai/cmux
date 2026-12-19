@@ -143,6 +143,7 @@ extension RemoteLayerMessage {
     /// `cmux` (optional, absent from an older cmux): what the helper may use of cmux itself (``CmuxAccess``).
     public struct Hello: Codable, Equatable, Sendable {
         public var version: Int
+        public var versions: [Int]?
         public var geometry: Geometry
         public var appearance: Appearance
         public var focused: Bool

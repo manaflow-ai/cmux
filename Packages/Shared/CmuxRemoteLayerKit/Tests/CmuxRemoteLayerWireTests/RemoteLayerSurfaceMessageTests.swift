@@ -53,3 +53,12 @@ struct RemoteLayerSurfaceMessageTests {
         #expect(state.reason == .unknown)
     }
 }
+
+extension RemoteLayerSurfaceMessageTests {
+    @Test func rejectRecursiveSurfaceEnvelopes() {
+        let nested = RemoteLayerMessage.surface(id: "outer", message: .surface(id: "inner", message: .frame))
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(RemoteLayerMessage.self, from: RemoteLayerFraming.encode(nested))
+        }
+    }
+}

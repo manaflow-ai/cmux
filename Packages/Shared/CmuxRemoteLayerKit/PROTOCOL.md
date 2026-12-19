@@ -19,8 +19,10 @@ The package has three products:
 ## Versions
 
 The protocol version is `2` (`remoteLayerProtocolVersion`). Version `1` remains accepted for existing one-pane
-helpers. cmux sends its version in `hello`; the helper sends its own in `ready`. Version 2 makes one process the unit
-of a helper and represents every pane as a surface. Version 1 keeps the original one-pane connection.
+helpers. Either side can speak first. cmux advertises `versions: [1, 2]` in `hello` and uses `version: 1` until the
+helper selects a version in `ready`. A helper can send its selection immediately. cmux queues surface traffic until
+then. Unknown versions end the connection. Version 1 keeps the original single-pane messages and the SDK's
+`RemoteLayerHelper(name:view:)` initializer. A second simultaneous pane requires a version 2 helper.
 
 Messages with a `t` the reader doesn't know are skipped, and extra keys in a known message are ignored. New message
 types and new optional fields can therefore be added without a version change. Changing or removing a field, or
@@ -52,7 +54,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 ## Wire format
 
 - One message per line: a JSON object followed by `\n` (newline-delimited JSON). Empty lines are skipped.
-- The key `t` names the message type. The other keys of the same object are its fields; there is no nested payload.
+- The key `t` names the message type. The other keys of the same object are its fields; only `surface.message` wraps another message. Nested envelopes are invalid.
 - Every field in the tables below is required unless it is marked optional. A known message missing a field, or a
   line that isn't a JSON object with a string `t`, is a protocol error.
 - A line may be at most 8 MiB (`RemoteLayerFraming.maxLine`). A longer line is a protocol error.
@@ -63,10 +65,16 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 
 ## Helper runtime and surfaces
 
-Version 2 starts one process per helper and reuses it for every pane. The first pane sends `surface.open` with an id,
+Version 2 starts one process per added helper and reuses its connection for every pane. A listening helper is
+identified by its socket. The process receives `hello.cmux` even with no pane. Its initial geometry can be a 1×1
+placeholder. Draw only when cmux sends `surface.open` with an id,
 geometry, appearance, focus and surface arguments. Later messages use a `surface.message` envelope containing that id
 and the existing v1 message as `message`. A helper can ask cmux for another pane with `surface.request`, which opens a
-new surface on the same process. Closing a surface sends `surface.close`.
+new tab in the active workspace without taking focus. The request can supply arguments and a title. It cannot
+select another executable. A tab waiting to be mounted starts hidden with placeholder geometry and gets its
+actual size on reveal. Closing a surface sends `surface` with `closed`, followed by `surface.close`. Ignore
+traffic for closed IDs. Process messages (`hello`, `ready`, `access`, `accessRequest`, `lifecycle`, `surface.request`
+and `quit`) have no surface ID.
 
 The helper sends one process-level `ready`. For each `surface.open`, it sends the resulting Core Animation `context`
 inside a message addressed to that surface. cmux keeps that context id with the surface, so another surface can be
@@ -79,12 +87,36 @@ future state to `unknown` and pause drawing. Hidden surfaces receive no frame or
 App lifecycle messages use `t: "lifecycle"` and an `event` of `appearance`, `cmuxActive`, `cmuxInactive`, `idle`,
 `resumed`, `willQuit` or `accessChanged`. `willQuit` gives the helper approximately two seconds to flush. Access,
 control socket, terminal daemon, events and notifications have the same values with or without a surface. A crashed
-background helper is restarted with exponential backoff while it still has a live surface.
+background helper restarts even with no surfaces. Retries wait 1, 2, 4, 8, 16 and then 30 seconds, resetting
+after a minute of stable running. Existing surfaces reopen with their current geometry, appearance, focus and
+arguments. An intentional successful exit stops retries. Sleep, display sleep and leaving the login session
+produce a single `idle` until all three conditions clear. `accessChanged` carries the current access facts.
 
 A signed helper can declare `CMUXHelperBackground` as a Boolean in its `Info.plist`. When the person's open-at-launch
 choice is enabled, cmux starts that helper during launch with the same access grant and keeps supervising it even while
 it has no surface. The default for helpers that declare the key is enabled. A pane opened later joins the process with
-its own `surface.open` arguments.
+its own `surface.open` arguments. The helper tab menu's **Open at Launch** overrides the signed default in either
+direction. Only approved, sealed builds qualify. The `remoteLayer.helpers.check` result includes the signed
+`background` flag and effective `open_at_launch` choice for an added helper. Removing the approval stops the
+helper. Use `open.args` for each surface. For compatibility, the first launch can also supply process arguments.
+
+The SDK keeps `helper.cmux` alive across surface closes. Use its existing access, event and notification APIs
+at process scope. The factory creates a separate view, window, input state and Core Animation context per ID.
+The SDK pauses frame signals and drawing while hidden. Stop any custom renderer in `onSurfaceState` too.
+
+```swift
+let helper = RemoteLayerHelper(name: "Monitor") { open, cmux in
+    let surface = RemoteLayerSurface(view: MonitorView(arguments: open.args))
+    surface.setTitle(open.args.first ?? "Monitor")
+    return surface
+}
+helper.onSurfaceState = { state in print(state.id, state.state, state.reason as Any) }
+helper.onIdle = { idle in print("idle", idle) }
+helper.onWillQuit = { savePendingChanges() }
+helper.run()
+```
+
+Call `helper.requestSurface(args: ["history"])` from a running helper to show another pane.
 
 The v2 additions use these shapes:
 
@@ -98,9 +130,10 @@ The v2 additions use these shapes:
 | `lifecycle` | `event`, `appearance` or `access` when applicable | cmux to helper |
 
 ```json
-{"t":"ready","version":1,"pid":4242,"name":"Color Picker"}
-{"t":"context","id":2193827}
-{"t":"ack","seq":1}
+{"t":"ready","version":2,"pid":4242,"name":"Color Picker"}
+{"t":"surface.message","id":"a","message":{"t":"context","id":2193827}}
+{"t":"surface.message","id":"a","message":{"t":"ack","seq":1}}
+{"t":"surface","id":"a","state":"hidden","reason":"tab_switched"}
 ```
 
 ## Messages
@@ -109,7 +142,7 @@ The v2 additions use these shapes:
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
-| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active`, `canvas` (optional), `cmux` (object, optional) | The first message cmux sends, once the pane has a window and a size. `geometry` and `appearance` have the fields of the messages below, without `t`. `canvas: true`: cmux places a root layer larger than the pane by its top-left corner (see [The context](#the-context)); without it, keep your root layer the pane's size. `cmux`: what you may use of cmux itself (see [Using cmux from a helper](#using-cmux-from-a-helper)); an older cmux sends none. |
+| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active`, `canvas` (optional), `cmux` (object, optional) | The process greeting. Optional `versions` lists accepted protocols. `geometry` and `appearance` have the fields of the messages below, without `t`. `canvas: true`: cmux places a root layer larger than the pane by its top-left corner (see [The context](#the-context)); without it, keep your root layer the pane's size. `cmux`: what you may use of cmux itself (see [Using cmux from a helper](#using-cmux-from-a-helper)); an older cmux sends none. |
 | `geometry` | `width`, `height`, `screenX`, `screenY`, `scale`, `fence` (optional) | The pane's size in points, its bottom-left corner in AppKit screen coordinates, and its screen's backing scale. Size your view to `width` x `height` and draw at `scale`. With `fence`, put the new size on screen in the commit that carries fence `fence` (see [Resizing in step](#resizing-in-step)), then answer `resized`. |
 | `appearance` | `dark`, `background`, `foreground`, `accent` | Light or dark, and the theme's colors as `#rrggbb`, so the helper can match the pane around it. |
 | `focus` | `focused` | The pane got or lost cmux's keyboard. |
@@ -507,7 +540,7 @@ any of them add itself.
   writes without the SDK and blocks on its writes blocks there. cmux handles the messages it read in slices of 64 per
   turn of its main thread, so input and drawing go on during a burst. The SDK reads cmux the same way.
 - A protocol error (a bad line or one past 8 MiB) closes the connection, and cmux ends the helper.
-- When a pane closes, cmux sends `quit` and closes the socket. A started helper that is still running 2 seconds later
+- After the last pane of a foreground helper closes, cmux sends `quit` and closes the socket. A started helper that is still running 2 seconds later
   is killed with SIGKILL. Force Quit sends SIGKILL at once.
 - cmux doesn't own an attached helper's process. Ending one only closes the socket.
 - cmux sends Mach messages (resize fences) only to a fence inbox named for the pid on the other end of the pane's
@@ -803,7 +836,7 @@ QuartzCore. At minimum:
 6. Send `frame` after each Core Animation commit that changed your picture (see
    [Showing each frame](#showing-each-frame)); without it your picture changes on screen only when cmux's window
    happens to commit.
-7. Exit when the socket closes or `quit` arrives.
+7. Exit when the socket closes or `quit` arrives. For multiple panes, follow [Helper runtime and surfaces](#helper-runtime-and-surfaces).
 
 Send every required field, even when it is 0 or empty. Parse numbers as 64-bit integers where they can be large:
 `NSNotFound` in `text` ranges is 9223372036854775807. Everything else (cursor, text state, drags, accessibility,

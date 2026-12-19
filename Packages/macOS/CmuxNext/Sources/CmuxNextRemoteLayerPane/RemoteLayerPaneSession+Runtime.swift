@@ -3,15 +3,33 @@ import CmuxNextWakeups
 import CmuxRemoteLayerWire
 
 extension RemoteLayerPaneSession {
+    func resolve(_ owner: RemoteLayerPanes, source: RemoteLayerHelperSource,
+                 once: RemoteLayerHelperSigner?, generation: Int) {
+        if let (runtime, request) = owner.requesting {
+            self.runtime = runtime
+            startShared(runtime, source: source, once: nil, generation: generation, request: request)
+            return
+        }
+        // task-owner: closing or replacing the tab cancels this lookup.
+        launching = Task { [weak self] in
+            let runtime = await owner.runtime(for: source)
+            guard let self, self.generation == generation else { return }
+            self.runtime = runtime
+            self.startShared(runtime, source: source, once: once, generation: generation)
+        }
+    }
+
     func startShared(_ runtime: RemoteLayerHelperRuntime, source: RemoteLayerHelperSource,
-                             once: RemoteLayerHelperSigner?, generation: Int) {
+                     once: RemoteLayerHelperSigner?, generation: Int, request: RemoteLayerMessage.SurfaceRequest? = nil) {
         let id = surfaceID ?? UUID().uuidString
         surfaceID = id
-        let args: [String] = if case .launch(_, let arguments) = source { arguments } else { [] }
+        let args: [String] = if case .launch(_, let arguments) = source { arguments } else { request?.args ?? [] }
+        let run = runtime.generation
         // task-owner: the session cancels this registration on close or restart.
         launching = Task { [weak self, runtime] in
             let result: Result<RemoteLayerHelperRuntime.SurfaceRegistration, any Error>
             do {
+                if request != nil, runtime.generation != run || !runtime.isRunning { throw CancellationError() }
                 result = .success(try await runtime.registerSurface(id: id, args: args, once: once,
                                                                     onMessage: { [weak self] message in self?.handle(message) },
                                                                     onClose: { [weak self] reason in self?.channelClosed(reason) }))
@@ -22,6 +40,13 @@ extension RemoteLayerPaneSession {
             }
             self.launching = nil
             self.launchedShared(result, generation: generation)
+            if let request, let channel = self.channel {
+                if let title = request.title { self.handle(.title(.init(text: title))) }
+                if !self.helloSent {
+                    self.helloSent = channel.send(.hello(runtime.backgroundGreeting))
+                    self.setSurfaceState(.hidden, reason: .tabSwitched)
+                }
+            }
         }
     }
 

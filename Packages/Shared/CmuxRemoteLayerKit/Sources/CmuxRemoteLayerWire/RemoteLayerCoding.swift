@@ -43,6 +43,9 @@ extension RemoteLayerMessage: Codable {
         case "surface": self = .surfaceState(try SurfaceState(from: decoder))
         case "surface.request": self = .surfaceRequest(try SurfaceRequest(from: decoder))
         case "surface.message":
+            guard decoder.codingPath.isEmpty else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "nested surface envelope"))
+            }
             let envelope = try SurfaceEnvelope(from: decoder)
             self = .surface(id: envelope.id, message: envelope.message)
         case "lifecycle": self = .lifecycle(try Lifecycle(from: decoder))

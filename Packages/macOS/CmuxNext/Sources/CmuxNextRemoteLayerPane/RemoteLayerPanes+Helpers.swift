@@ -55,7 +55,10 @@ public nonisolated struct RemoteLayerHelperCheck: Sendable {
         // signature reads as signed and built here, not as no signature).
         var reply: [String: Any] = ["added": isAdded, "changed": changed, "signed": signer != nil, "own": own, "sealed": sealed ?? NSNull(),
                                     "access_stated": statedAccess?.rawValue ?? "none", "background": background]
-        if case .added? = verdict { reply["access"] = grantedAccess?.rawValue ?? "none" }
+        if case .added(let entry)? = verdict {
+            reply["access"] = grantedAccess?.rawValue ?? "none"
+            reply["open_at_launch"] = sealed == true && (entry.openAtLaunch ?? background)
+        }
         if let signer {
             reply["identifier"] = signer.identifier
             reply["team_id"] = signer.teamID ?? NSNull()
@@ -85,7 +88,7 @@ extension RemoteLayerHelperApprovals {
     /// One added helper as `remoteLayer.helpers.list` gives it.
     public nonisolated static func json(_ entry: RemoteLayerAddedHelper) -> [String: Any] {
         ["id": entry.id, "name": entry.name, "path": entry.path, "identifier": entry.identifier, "team_id": entry.teamID ?? NSNull(),
-         "built_here": entry.teamID == nil, "added_at": entry.addedAt.formatted(.iso8601), "access": entry.access?.rawValue ?? "none"]
+         "open_at_launch": entry.openAtLaunch ?? NSNull(), "built_here": entry.teamID == nil, "added_at": entry.addedAt.formatted(.iso8601), "access": entry.access?.rawValue ?? "none"]
     }
 }
 
@@ -242,13 +245,24 @@ extension RemoteLayerPanes {
     /// until they choose Use This Build on it. The helper and the tabs started again; nil when `query` names none.
     public func reload(_ query: String) async -> (helper: RemoteLayerAddedHelper, restarted: [String])? {
         guard let entry = RemoteLayerHelperApprovals.find(query, in: await approvals.all()) else { return nil }
-        return (entry, restartTabs(showing: entry.path))
+        let keys = restartTabs(showing: entry.path, helperID: entry.id)
+        if keys.isEmpty { _ = await startBackground(entry) }
+        return (entry, keys)
     }
 
     /// Starts each tab showing the helper at `path` again, checking it against the list anew (a removed helper's
     /// tabs then show it blocked); the tabs.
-    public func restartTabs(showing path: String) -> [String] {
-        let keys = tabs(showing: path)
+    public func restartTabs(showing path: String, helperID: String? = nil) -> [String] {
+        var affected = Set(tabs(showing: path))
+        for runtime in runtimes.values {
+            let samePath = if case .launch(let shown, _) = runtime.source { shown == path } else { false }
+            guard samePath || (helperID != nil && runtime.helperID == helperID) else { continue }
+            for (key, session) in sessions where session.runtime === runtime && session.channel != nil {
+                affected.insert(key)
+            }
+            runtime.stop()
+        }
+        let keys = affected.sorted()
         for key in keys { sessions[key]?.start() }
         return keys
     }
@@ -261,7 +275,13 @@ extension RemoteLayerPanes {
         // task-owner: one write of the person's choice; the strip goes once it is kept.
         Task { [weak self, weak session] in
             guard let self, await approvals.retrust(build) != nil, let session, session.preview == build else { return }
-            session.usePreviewedBuild()
+            if let runtime = session.runtime {
+                runtime.handle?.preview = nil
+                for sibling in sessions.values where sibling.runtime === runtime && sibling.preview == build {
+                    sibling.setPreview(nil)
+                }
+                await runtime.refreshAccess()
+            } else { session.usePreviewedBuild() }
         }
     }
 

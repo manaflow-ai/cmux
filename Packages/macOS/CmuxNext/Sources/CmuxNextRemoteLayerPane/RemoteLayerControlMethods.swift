@@ -55,7 +55,7 @@ public struct RemoteLayerControlMethods {
                 guard let query = call.params["helper"]?.stringValue else { return try answer(["error": "pass helper", "code": "invalid_params"]) }
                 guard let removed = await panes.approvals.remove(query) else { return try answer(["error": "no added helper \(query)", "code": "not_found"]) }
                 // Trust only narrows: its open tabs stop showing it now (each start checks the list again).
-                let stopped = await panes.restartTabs(showing: removed.path)
+                let stopped = await panes.restartTabs(showing: removed.path, helperID: removed.id)
                 await panes.revokeAtDaemon(removed)
                 await panes.rereadAccess()
                 return try answer(["removed": RemoteLayerHelperApprovals.json(removed), "stopped_tabs": stopped])

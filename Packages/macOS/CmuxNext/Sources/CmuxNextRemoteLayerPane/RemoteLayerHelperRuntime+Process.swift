@@ -11,6 +11,7 @@ extension RemoteLayerHelperRuntime {
         retry.cancel()
         generation += 1
         let run = generation
+        // task-owner: invalidate cancels an outstanding launch and reaps a late child.
         let task = Task { [weak self, launcher, source] in
             let started = try await launcher.start(source, once: once)
             guard let self, self.generation == run, !self.quitting else {
@@ -30,6 +31,8 @@ extension RemoteLayerHelperRuntime {
 
     private func install(_ started: RemoteLayerHelperHandle, run: Int) {
         handle = started
+        helperID = started.standing.id
+        if case .launch = source, let enabled = started.standing.openAtLaunch { supervising = enabled }
         exit = nil
         let ending = RemoteLayerHelperEnding(pid: started.pid)
         self.ending = ending
@@ -76,6 +79,7 @@ extension RemoteLayerHelperRuntime {
         handle = nil
         ready = nil
         sentHello = false
+        earlyTitle = nil
         firstID = nil
         pending.removeAll()
         ending = nil
@@ -98,7 +102,16 @@ extension RemoteLayerHelperRuntime {
 
     func closed(_ reason: RemoteLayerChannel.CloseReason) {
         guard channel != nil else { return }
-        if exit == nil, handle?.pid != 0 { ending?.killUnlessEnded() }
+        // EOF can beat waitpid even on an intentional exit. Give the watcher
+        // time to classify it before treating a disconnected child as broken.
+        if exit == nil, let ending, ending.pid > 0 {
+            let run = generation
+            connectionTimeout.schedule(after: .milliseconds(200)) { @MainActor [weak self] in
+                guard let self, self.generation == run else { return }
+                ending.killUnlessEnded()
+            }
+            return
+        }
         if exit?.isClean == true { supervising = false }
         invalidate()
         for surface in Array(surfaces.values) { surface.onClose(reason) }

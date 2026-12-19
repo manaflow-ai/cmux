@@ -179,7 +179,6 @@ extension RemoteLayerSurface {
 
     func apply(_ appearance: RemoteLayerMessage.Appearance) {
         let named: NSAppearance.Name = appearance.dark ? .darkAqua : .aqua
-        NSApp.appearance = NSAppearance(named: named)
         window.appearance = NSAppearance(named: named)
         let theme = Theme(isDark: appearance.dark, background: Self.color(appearance.background) ?? .windowBackgroundColor,
                           foreground: Self.color(appearance.foreground) ?? .labelColor,

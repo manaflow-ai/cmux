@@ -12,6 +12,7 @@ import QuartzCore
 /// first. Over the picture, ``RemoteLayerStatusView`` shows the pane's states (empty, starting, not responding,
 /// ended or crashed).
 public final class RemoteLayerPaneView: NSView {
+    public var workspaceHidden: (NSView) -> Bool = { _ in false }
     weak var session: RemoteLayerPaneSession?
     /// The shown context, 0 while none.
     public private(set) var contextID: UInt32 = 0
@@ -108,7 +109,7 @@ public final class RemoteLayerPaneView: NSView {
             contextID = id
             placePicture()
         }
-        frameNudge.host(remote)
+        frameNudge.host(session?.surfaceHidden == true ? nil : remote)
         CATransaction.commit()
         // A gone helper's elements go with its picture; a new context keeps them until the helper sends its tree.
         if id == 0 {
@@ -234,7 +235,15 @@ public final class RemoteLayerPaneView: NSView {
 
     /// Where the pane is on screen can change with no view callback (the window moved): it is read again before each
     /// input event, since what the helper shows outside its pane (a menu, the input method's candidates) opens on input.
+    func pauseDrawing(_ hidden: Bool) {
+        frameNudge.host(hidden ? nil : remote)
+        sizePacer.discard()
+        seenGeometry = nil
+        if !hidden { reportGeometry() }
+    }
+
     func reportGeometry() {
+        guard session?.surfaceHidden != true else { return }
         guard let geometry = currentGeometry(), geometry != seenGeometry else { return }
         seenGeometry = geometry
         // The pane moved or resized: cmux's window commits this turn, over the helper's pictures so far.
@@ -281,6 +290,8 @@ public final class RemoteLayerPaneView: NSView {
         sizePacer.flush()
     }
 
+    public override func viewDidHide() { super.viewDidHide(); session?.reportVisibility() }
+    public override func viewDidUnhide() { super.viewDidUnhide(); session?.reportVisibility() }
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if followedWindow !== window {
@@ -288,6 +299,7 @@ public final class RemoteLayerPaneView: NSView {
             window?.followKeyFamily(self)
             followedWindow = window
         }
+        session?.reportVisibility()
         guard window != nil else { return }
         reportGeometry()
         reportActivation()
@@ -302,6 +314,9 @@ public final class RemoteLayerPaneView: NSView {
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        reportAppearance()
+    }
+    func reportAppearance() {
         let appearance = currentAppearance()
         guard appearance != lastAppearance else { return }
         lastAppearance = appearance

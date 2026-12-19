@@ -41,7 +41,8 @@ public final class RemoteLayerPanes {
     public let embedded: RemoteLayerEmbeddedApp
     /// Surface requests are surfaced to the app's tab host, which chooses the
     /// workspace and tab that should contain the requested pane.
-    public var onSurfaceRequest: ((RemoteLayerHelperRuntime, RemoteLayerMessage.SurfaceRequest) -> Void)?
+    public var onSurfaceRequest: ((RemoteLayerHelperSource) -> Void)?
+    var requesting: (runtime: RemoteLayerHelperRuntime, request: RemoteLayerMessage.SurfaceRequest)?
     /// Each tab's helper icon and the app it is of, read off the main thread once its app is known (one image per tab:
     /// the strip compares icons by identity).
     private(set) var icons: [String: (app: String, image: TabImage)] = [:]
@@ -50,49 +51,11 @@ public final class RemoteLayerPanes {
         self.approvals = approvals
         self.ownCode = ownCode
         embedded = RemoteLayerEmbeddedApp(ownCode: ownCode)
-        // task-owner: this launch hook belongs to the pane owner for the app's lifetime.
-        Task { [weak self] in _ = await self?.startBackgroundHelpers() }
     }
 
+    let lifecycle = RemoteLayerLifecycle()
+    var shuttingDown = false
     public var defaultTitle: String { RemoteLayerStrings.tabTitle }
-
-    /// Starts added helpers that opt into `CMUXHelperBackground`. This is the
-    /// launch hook used by the app after its control socket is ready. A helper
-    /// with no pane still receives the same access facts and can request its
-    /// first surface later.
-    @discardableResult
-    public func startBackgroundHelpers(openAtLaunch: Bool = true) async -> [String] {
-        guard openAtLaunch else { return [] }
-        var started: [String] = []
-        let launcher = RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode)
-        for entry in await approvals.all() {
-            guard case .success(let code) = RemoteLayerCode.file(entry.path), code.background else { continue }
-            let source = RemoteLayerHelperSource.launch(path: entry.path, arguments: [])
-            let runtime = runtime(for: source, launcher: launcher)
-            do {
-                try await runtime.startInBackground()
-                started.append(entry.id)
-            } catch {
-                // The approval card and a later pane start report the detailed
-                // failure. One unavailable background helper must not block cmux.
-            }
-        }
-        return started
-    }
-
-    /// Broadcasts an app lifecycle event to every helper, including helpers
-    /// that currently have no pane.
-    public func notifyHelpers(_ lifecycle: RemoteLayerMessage.Lifecycle) {
-        for runtime in runtimes.values { runtime.notify(lifecycle) }
-    }
-
-    /// Applies a visibility state to every currently materialized pane. A
-    /// session that has not opened its surface yet will send its state when it
-    /// starts, so this is safe during app and workspace transitions.
-    public func setSurfaceStates(_ state: RemoteLayerMessage.SurfaceStateValue,
-                                 reason: RemoteLayerMessage.SurfaceStateReason) {
-        for session in sessions.values { session.setSurfaceState(state, reason: reason) }
-    }
 
     /// The sample helper a DEV build carries (scripts/cmux-next/bundle-remote-layer-sample.sh); cmux checks the file
     /// when it starts it, off the main thread.
@@ -115,6 +78,9 @@ public final class RemoteLayerPanes {
         pending[key] = (source, false, openingOnce)
         openingOnce = nil
         readIcon(key, source: source)
+        // A requested tab may be unselected. Register its surface immediately,
+        // even if the tab host will not mount its view until first selection.
+        if requesting != nil { _ = session(for: key) }
     }
 
     /// Runs `open`, which opens one tab (``prepare(_:source:)``); that tab's first start carries `once`, the person's word
@@ -161,9 +127,8 @@ public final class RemoteLayerPanes {
         if let session = sessions[key] { return session }
         let start = pending.removeValue(forKey: key)
         let launcher = RemoteLayerHelperLauncher(running: helpers, approvals: approvals, ownCode: ownCode)
-        let runtime = start?.source.map { runtime(for: $0, launcher: launcher) }
         let session = RemoteLayerPaneSession(source: start?.source, restored: start?.restored ?? false,
-                                             launcher: launcher, once: start?.once, runtime: runtime)
+                                             launcher: launcher, once: start?.once, owner: self)
         session.onTitle = { [weak self] _ in self?.onTabChange?(key) }
         session.onApp = { [weak self] app in self?.readIcon(key, app: app) }
         session.onBlocked = { [weak self, weak session] block in
@@ -180,24 +145,6 @@ public final class RemoteLayerPanes {
         }
         sessions[key] = session
         return session
-    }
-
-    private func runtime(for source: RemoteLayerHelperSource, launcher: RemoteLayerHelperLauncher) -> RemoteLayerHelperRuntime {
-        // Launch arguments belong to a surface. The helper executable (or
-        // listening socket) is the process identity, so panes with different
-        // surface arguments still share one supervised runtime.
-        let key: String = switch source {
-        case .launch(let path, _): "launch:" + path
-        case .attach(let socket): "attach:" + socket
-        }
-        if let existing = runtimes[key] { return existing }
-        let runtime = RemoteLayerHelperRuntime(source: source, launcher: launcher)
-        runtime.onSurfaceRequest = { [weak self, weak runtime] request in
-            guard let self, let runtime else { return }
-            self.onSurfaceRequest?(runtime, request)
-        }
-        runtimes[key] = runtime
-        return runtime
     }
 
     public func title(for key: String) -> String {

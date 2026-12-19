@@ -26,11 +26,7 @@ extension RemoteLayerPaneSession {
             return
         }
         channel?.send(message)
-        if let surfaceID, case .focus(let focus) = message {
-            let state: RemoteLayerMessage.SurfaceStateValue = focus.focused ? .focused : .visible
-            surfaceHidden = false
-            _ = channel?.send(.surfaceState(.init(id: surfaceID, state: state)))
-        }
+        if case .focus(let focus) = message { reportVisibility(focused: focus.focused) }
     }
 
     /// Updates the helper-owned lifecycle state for this pane. Hidden panes
@@ -38,8 +34,13 @@ extension RemoteLayerPaneSession {
     public func setSurfaceState(_ state: RemoteLayerMessage.SurfaceStateValue,
                                 reason: RemoteLayerMessage.SurfaceStateReason? = nil) {
         guard let channel, let surfaceID else { return }
+        let value = RemoteLayerMessage.SurfaceState(id: surfaceID, state: state, reason: reason)
+        guard visibility != value else { return }
+        visibility = value
+        let wasHidden = surfaceHidden
         surfaceHidden = state == .hidden || state == .closed || state == .unknown
-        _ = channel.send(.surfaceState(.init(id: surfaceID, state: state, reason: reason)))
+        channel.send(.surfaceState(value))
+        if wasHidden != surfaceHidden { view.pauseDrawing(surfaceHidden) }
     }
 
     /// Sends the pane's new place and size. A new size of a running helper that takes fences goes with one, from
@@ -67,14 +68,18 @@ extension RemoteLayerPaneSession {
         if runtime == nil { hello.version = 1 }
         helloSent = channel.send(.hello(hello))
         // A ping right away: a helper that never answers is not responding, even before any input.
-        if helloSent { send { .ping(.init(seq: $0)) } }
+        if helloSent {
+            reportVisibility()
+            if runtime != nil { channel.send(.activation(.init(active: hello.active))) }
+            send { .ping(.init(seq: $0)) }
+        }
     }
 
     /// The helper's view as an image, for a screenshot of the window (the window server leaves the hosted context out
     /// of a window's image): asked of the helper (``RemoteLayerMessage/SnapshotRequest``), which draws it itself. Nil
     /// when the pane shows no running helper, or the helper gives none within `timeout` (an older or busy helper).
     public func picture(timeout: Duration = .seconds(2)) async -> CGImage? {
-        guard phase == .running, let channel, helloSent else { return nil }
+        guard !surfaceHidden, phase == .running, let channel, helloSent else { return nil }
         return await pictures.request(timeout: timeout) { channel.send(.snapshot(.init(id: $0))) }
     }
 }

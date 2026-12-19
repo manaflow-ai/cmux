@@ -75,7 +75,7 @@ public final class RemoteLayerPaneSession {
     let launcher: any RemoteLayerHelperLaunching
     /// When present, this session is one surface of a shared helper runtime.
     var runtime: RemoteLayerHelperRuntime?
-    var resolveRuntime: ((RemoteLayerHelperSource) -> RemoteLayerHelperRuntime?)?
+    weak var owner: RemoteLayerPanes?
     var surfaceID: RemoteLayerSurfaceID?
     @ObservationIgnored let access = RemoteLayerPaneAccess()
     var channel: (any RemoteLayerSessionChannel)?
@@ -100,10 +100,11 @@ public final class RemoteLayerPaneSession {
 
     public init(source: RemoteLayerHelperSource?, restored: Bool = false, launcher: any RemoteLayerHelperLaunching,
                 clock: any Clock<Duration> = ContinuousClock(), once: RemoteLayerHelperSigner? = nil,
-                runtime: RemoteLayerHelperRuntime? = nil) {
+                runtime: RemoteLayerHelperRuntime? = nil, owner: RemoteLayerPanes? = nil) {
         self.source = source
         self.launcher = launcher
         self.runtime = runtime
+        self.owner = owner
         self.clock = clock
         pictures = RemoteLayerPictureRequests(clock: clock)
         resizing = RemoteLayerPaneResizing(clock: clock)
@@ -123,7 +124,7 @@ public final class RemoteLayerPaneSession {
     /// Starts the helper again (Reopen, Start), or `source` in place of the old one. `once` (also `init`'s, for the first
     /// start): the person's word on the card to show this added helper, whose code is not sealed, this time alone.
     public func start(_ newSource: RemoteLayerHelperSource? = nil, once: RemoteLayerHelperSigner? = nil) {
-        if let newSource { source = newSource; name = newSource.displayName; runtime = resolveRuntime?(newSource) }
+        if let newSource { source = newSource; name = newSource.displayName }
         guard let source else { return }
         stop(reason: nil)
         generation += 1
@@ -132,6 +133,10 @@ public final class RemoteLayerPaneSession {
         lastError = nil
         endedByCmux = nil
         set(.starting)
+        if let owner {
+            resolve(owner, source: source, once: once, generation: generation)
+            return
+        }
         if let runtime {
             startShared(runtime, source: source, once: once, generation: generation)
             return

@@ -36,3 +36,112 @@ struct RemoteLayerHelperRuntimeTests {
         runtime.stop()
     }
 }
+
+extension RemoteLayerHelperRuntimeTests {
+    typealias Stand = RemoteLayerPaneSessionTests
+    typealias Message = RemoteLayerMessage
+
+    private var greeting: Message {
+        .hello(.init(geometry: .init(width: 640, height: 360, screenX: 0, screenY: 0, scale: 2),
+                     appearance: .init(dark: true, background: "#222222", foreground: "#eeeeee", accent: "#ff0088"),
+                     focused: false, active: true))
+    }
+
+    @Test func negotiateOnePaneWithLegacyWireAndRejectUnsupportedVersions() async throws {
+        for version in [1, 99] {
+            let launcher = Stand.StandInLauncher()
+            let runtime = RemoteLayerHelperRuntime(source: Stand.source, launcher: launcher)
+            var received: [Message] = []
+            let pane = try await runtime.registerSurface(id: "a", onMessage: { received.append($0) }, onClose: { _ in })
+            pane.channel.send(greeting)
+            pane.channel.send(.ping(.init(seq: 12)))
+            let helper = try #require(launcher.helpers.first)
+            try await Stand.until { !helper.messages.isEmpty }
+            guard case .hello(let hello)? = helper.messages.first else { Issue.record("expected hello"); return }
+            #expect(hello.version == 1 && hello.versions == [1, 2])
+            helper.send(.ready(.init(version: version, pid: 0, name: "Old")))
+            if version == 1 {
+                helper.send(.context(.init(id: 42)))
+                try await Stand.until { received.contains(.context(.init(id: 42))) && helper.messages.count >= 2 }
+                #expect(helper.messages.last == .ping(.init(seq: 12)))
+                #expect(!helper.messages.contains { $0.type.hasPrefix("surface") })
+                pane.channel.close()
+            } else {
+                try await Stand.until { !runtime.isRunning }
+                #expect(!runtime.supervising)
+            }
+        }
+    }
+
+    @Test func routedContextsSurviveSiblingCloseAndIgnoreStaleReplies() async throws {
+        let launcher = Stand.StandInLauncher()
+        let runtime = RemoteLayerHelperRuntime(source: Stand.source, launcher: launcher)
+        try await runtime.startInBackground()
+        defer { runtime.stop() }
+        let helper = try #require(launcher.helpers.first)
+        var requests: [[String]] = []
+        var access: [Int] = []
+        runtime.onSurfaceRequest = { requests.append($0.args) }
+        runtime.onAccessRequest = { access.append($0.id) }
+        helper.send(.ready(.init(pid: 0, name: "Watch")))
+        helper.send(.accessRequest(.init(id: 3, access: .see)))
+        helper.send(.surfaceRequest(.init(args: ["file"])))
+        try await Stand.until { requests == [["file"]] && access == [3] }
+        var left: [Message] = []
+        var right: [Message] = []
+        let a = try await runtime.registerSurface(id: "left", args: ["file"], onMessage: { left.append($0) }, onClose: { _ in })
+        let b = try await runtime.registerSurface(id: "right", onMessage: { right.append($0) }, onClose: { _ in })
+        a.channel.send(greeting)
+        b.channel.send(greeting)
+        helper.send(.surface(id: "left", message: .context(.init(id: 21))))
+        helper.send(.surface(id: "right", message: .context(.init(id: 34))))
+        try await Stand.until { right.count == 1 }
+        #expect(left == [.context(.init(id: 21))])
+        #expect(right == [.context(.init(id: 34))])
+        a.channel.close()
+        helper.send(.surface(id: "left", message: .context(.init(id: 55))))
+        helper.send(.context(.init(id: 88)))
+        helper.send(.surface(id: "right", message: .title(.init(text: "ok"))))
+        try await Stand.until { right.count >= 2 }
+        #expect(left.count == 1 && right.count == 2)
+        b.channel.close()
+        try await Stand.until { helper.messages.contains(.surfaceState(.init(id: "right", state: .closed))) }
+        #expect(runtime.isRunning && runtime.surfaces.isEmpty)
+        #expect(helper.messages.contains { if case .surfaceOpen(let value) = $0 { value.args == ["file"] } else { false } })
+    }
+
+    @Test func hiddenSurfaceSkipsResizeAndReportsLatestGeometryOnReveal() async throws {
+        let launcher = Stand.StandInLauncher()
+        let runtime = RemoteLayerHelperRuntime(source: Stand.source, launcher: launcher)
+        let session = RemoteLayerPaneSession(source: Stand.source, launcher: launcher, runtime: runtime)
+        let window = Stand.host(session)
+        defer { session.close(); window.close() }
+        try await Stand.until { session.helloSent }
+        let helper = try #require(launcher.helpers.first)
+        helper.send(.ready(.init(pid: 0, name: "Watch")))
+        try await Stand.until { session.readySeen }
+        let id = try #require(session.surfaceID)
+        session.setSurfaceState(.visible)
+        session.view.isHidden = true
+        session.reportVisibility()
+        #expect(session.visibility?.reason == .tabSwitched)
+        session.view.workspaceHidden = { _ in true }
+        session.sendState(.focus(.init(focused: false)))
+        #expect(session.visibility?.reason == .workspaceSwitched && session.surfaceHidden)
+        session.view.setFrameSize(NSSize(width: 520, height: 300))
+        session.sendGeometry(.init(width: 520, height: 300, screenX: 0, screenY: 0, scale: 1), sizeChanged: true, fenceSource: nil)
+        session.view.setFrameSize(NSSize(width: 600, height: 320))
+        session.view.workspaceHidden = { _ in false }
+        session.view.isHidden = false
+        session.setSurfaceState(.focused)
+        func widths() -> [Double] {
+            helper.messages.compactMap {
+                if case .surface(let key, .geometry(let size)) = $0, key == id { return size.width }
+                return nil
+            }
+        }
+        try await Stand.until { widths().last == 600 }
+        #expect(!widths().contains(520))
+        #expect(helper.messages.contains(.surfaceState(.init(id: id, state: .focused))))
+    }
+}

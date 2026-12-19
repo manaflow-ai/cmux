@@ -195,6 +195,7 @@ final class QuitCoordinator {
         // a quit the user asked for, not a crash. Awaited (500 ms bound) so `quitting` is on disk first; written off main.
         await services.crashRecovery.quitBegan()
         DebugTimings.markLaunch("quit.marked")
+        await (services.pages.provider(.remoteLayer) as? RemoteLayerPageService)?.panes.prepareForQuit()
         await quitSteps(choice).run(ends: choice.ends)
         await steps.run("output", limit: .milliseconds(250)) { await services.environment.output.settled() } // the last lines for standard error (a confirmation's answer, a note) reach it before the reply; past the limit the quit goes on without them
         DebugTimings.markLaunch("quit.replied")

@@ -6,6 +6,7 @@ nonisolated enum RemoteLayerStrings {
         String(localized: key, defaultValue: value, bundle: .localizedModule)
     }
 
+    static var openAtLaunch: String { t("remoteLayer.openAtLaunch", "Open at Launch") }
     static var forcedToQuit: String { t("remoteLayer.forcedToQuit", "forced to quit") }
     static var didNotConnect: String {
         t("remoteLayer.didNotConnect", "it never connected to cmux; it may not support cmux panes")
