@@ -82,7 +82,7 @@ import Testing
 
     @Test func allowlistPersistsAcrossInstances() throws {
         let suiteName = "mac-tag-allowlist-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let first = MobileMacTagAllowlist.persisted(defaults: defaults)

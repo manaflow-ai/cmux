@@ -889,7 +889,7 @@ final class GhosttyCrashBreadcrumbTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         suiteName = "GhosttyCrashBreadcrumbTests.\(UUID().uuidString)"
-        defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         crashDirectoryURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("ghostty-crash-breadcrumb-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: crashDirectoryURL, withIntermediateDirectories: true)
@@ -1254,7 +1254,7 @@ final class NotificationDockBadgeTests: XCTestCase {
 
     func testNotificationBadgePreferenceDefaultsToEnabled() {
         let suiteName = "NotificationDockBadgeTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1273,7 +1273,7 @@ final class NotificationDockBadgeTests: XCTestCase {
 
     func testNotificationPaneFlashPreferenceDefaultsToEnabled() {
         let suiteName = "NotificationPaneFlashSettingsTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1292,7 +1292,7 @@ final class NotificationDockBadgeTests: XCTestCase {
 
     func testMenuBarExtraPreferenceDefaultsToVisible() {
         let suiteName = "MenuBarExtraVisibilityTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1311,7 +1311,7 @@ final class NotificationDockBadgeTests: XCTestCase {
 
     func testMenuBarOnlyPreferenceDefaultsToRegularActivationPolicy() {
         let suiteName = "MenuBarOnlySettingsTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1336,7 +1336,7 @@ final class NotificationDockBadgeTests: XCTestCase {
 
     func testMenuBarOnlyForcesMenuBarExtraVisible() {
         let suiteName = "MenuBarOnlyVisibilityTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1357,7 +1357,7 @@ final class NotificationDockBadgeTests: XCTestCase {
 
     func testNotificationSoundUsesSystemSoundForDefaultAndNamedSounds() async {
         let suiteName = "NotificationDockBadgeTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1388,7 +1388,7 @@ final class NotificationDockBadgeTests: XCTestCase {
 
     func testNotificationSoundDisablesSystemSoundForNoneAndCustomFile() async {
         let suiteName = "NotificationDockBadgeTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1409,7 +1409,7 @@ final class NotificationDockBadgeTests: XCTestCase {
 
     func testNotificationCustomFileURLExpandsTildePath() {
         let suiteName = "NotificationDockBadgeTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1425,7 +1425,7 @@ final class NotificationDockBadgeTests: XCTestCase {
 
     func testNotificationCustomFileSelectionMustBeExplicit() {
         let suiteName = "NotificationDockBadgeTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1447,7 +1447,7 @@ final class NotificationDockBadgeTests: XCTestCase {
 
     func testNotificationCustomStagingPreservesSourceFileWithCmuxPrefix() async {
         let suiteName = "NotificationDockBadgeTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1536,7 +1536,7 @@ final class NotificationDockBadgeTests: XCTestCase {
 
     func testNotificationCustomPreparationKeepsActiveSourceMetadataSidecar() async {
         let suiteName = "NotificationDockBadgeTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -1595,7 +1595,7 @@ final class NotificationDockBadgeTests: XCTestCase {
 
     func testNotificationCustomSoundReturnsNilWhenPreparationFails() async {
         let suiteName = "NotificationDockBadgeTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -2549,7 +2549,7 @@ final class MenuBarNotificationLineFormatterTests: XCTestCase {
 final class MenuBarIconDebugSettingsTests: XCTestCase {
     func testDisplayedUnreadCountUsesPreviewOverrideWhenEnabled() {
         let suiteName = "MenuBarIconDebugSettingsTests.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -2563,7 +2563,7 @@ final class MenuBarIconDebugSettingsTests: XCTestCase {
 
     func testBadgeRenderConfigClampsInvalidValues() {
         let suiteName = "MenuBarIconDebugSettingsTests.Clamp.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }
@@ -2583,7 +2583,7 @@ final class MenuBarIconDebugSettingsTests: XCTestCase {
 
     func testBadgeRenderConfigUsesLegacySingleDigitXAdjustWhenNewKeyMissing() {
         let suiteName = "MenuBarIconDebugSettingsTests.LegacyX.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = UserDefaults(testSuiteName: suiteName) else {
             XCTFail("Failed to create isolated UserDefaults suite")
             return
         }

@@ -1038,7 +1038,7 @@ import Testing
         connectionState: MobileConnectionState = .disconnected
     ) async -> CMUXMobileShellStore {
         let suiteName = "WorkspaceMacSelectionTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        let defaults = UserDefaults(testSuiteName: suiteName) ?? .standard
         let store = MobileShellComposite(
             isSignedIn: true,
             connectionState: connectionState,

@@ -37,7 +37,7 @@ struct MobileWorkspaceChangesHintTests {
     @Test
     func dismissalPersistsPerWorkspace() throws {
         let suiteName = "workspace-changes-hint-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = MobileWorkspaceChangesHintDismissalStore(defaults: defaults)
 

@@ -86,7 +86,7 @@ final class MarkdownPanelTests: XCTestCase {
 
     func testMarkdownFontSizeSettingsResolvedDefaultHonorsDefaults() throws {
         let suiteName = "cmux.markdownFontSizeTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         // Unset -> baseline default.
@@ -103,7 +103,7 @@ final class MarkdownPanelTests: XCTestCase {
 
     func testMarkdownFontFamilyNormalizesDefaultsAndEscapesCSSValue() throws {
         let suiteName = "cmux.markdownFontFamilyTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         XCTAssertEqual(MarkdownFontFamily.resolvedDefault(defaults: defaults), MarkdownFontFamily.systemDefault)
@@ -123,7 +123,7 @@ final class MarkdownPanelTests: XCTestCase {
         XCTAssertEqual(MarkdownMaxWidthSettings.clamp(980), 980)
 
         let suiteName = "cmux.markdownMaxWidthTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         XCTAssertEqual(MarkdownMaxWidthSettings.resolvedDefault(defaults: defaults), MarkdownMaxWidthSettings.defaultCSSPixels)

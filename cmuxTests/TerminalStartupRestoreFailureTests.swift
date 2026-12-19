@@ -340,7 +340,7 @@ struct TerminalStartupRestoreFailureTests {
 
     private func makeAutoResumeDefaults() throws -> (store: UserDefaults, name: String) {
         let name = "cmux-terminal-startup-failure-\(UUID().uuidString)"
-        let store = try #require(UserDefaults(suiteName: name))
+        let store = try #require(UserDefaults(testSuiteName: name))
         store.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
         return (store, name)
     }

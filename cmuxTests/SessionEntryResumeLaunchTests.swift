@@ -221,7 +221,7 @@ struct SessionEntryResumeLaunchTests {
         }
 
         let defaultsName = "cmux-vault-restore-persistence-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 

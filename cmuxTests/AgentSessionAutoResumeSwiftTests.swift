@@ -22,7 +22,7 @@ struct AgentSessionAutoResumeSwiftTests {
     @Test(arguments: ["codex", "claude"])
     func restoredAgentBootstrapDoesNotReplacePersistedAutomaticTitle(kind: String) throws {
         let defaultsName = "cmux-issue-9619-\(kind)-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 
@@ -2106,7 +2106,7 @@ struct RemoteAgentRestoreWorkingDirectoryTests {
     @MainActor
     @Test func remoteAutoResumeUsesLatestAuthoritativeDirectoryReport() throws {
         let defaultsName = "cmux-remote-latest-cwd-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 
@@ -2157,7 +2157,7 @@ struct RemoteAgentRestoreWorkingDirectoryTests {
     @MainActor
     @Test func remoteDirectoryNamespacedAutoResumeKeepsLaunchDirectory() throws {
         let defaultsName = "cmux-remote-launch-cwd-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 
@@ -2223,7 +2223,7 @@ struct RemoteAgentRestoreWorkingDirectoryTests {
     @MainActor
     @Test func remoteAutoResumeWithoutTrustedDirectoryRejectsRecordedLocalCwd() throws {
         let defaultsName = "cmux-remote-untrusted-cwd-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 

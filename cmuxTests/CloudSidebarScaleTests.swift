@@ -59,7 +59,7 @@ struct CloudSidebarScaleTests {
     @Test(arguments: [20, 50, 100])
     func oneChangedRowDoesNotReconfigureOtherWorkspaces(workspaceCount: Int) throws {
         let suite = "CloudSidebarScaleTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let coordinator = CloudTreeOutlineView.Coordinator(
             machineActions: Self.machineActions, nodeActions: Self.nodeActions,

@@ -8,7 +8,7 @@ struct ChatArtifactTextPreferencesTests {
     @Test("log defaults differ and explicit wrap choices persist per kind")
     func wrapPersistence() throws {
         let suiteName = "ChatArtifactTextPreferencesTests.wrap.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let preferences = ChatArtifactTextPreferences(defaults: defaults, keyPrefix: "test")
 
@@ -27,7 +27,7 @@ struct ChatArtifactTextPreferencesTests {
     @Test("font sizes persist independently and clamp to the supported range")
     func fontPersistence() throws {
         let suiteName = "ChatArtifactTextPreferencesTests.font.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let preferences = ChatArtifactTextPreferences(defaults: defaults, keyPrefix: "test")
 

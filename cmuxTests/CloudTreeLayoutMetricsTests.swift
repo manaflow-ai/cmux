@@ -96,7 +96,7 @@ struct CloudTreeLayoutMetricsTests {
     @Test("Tuning snapshots stay independent and survive reopening")
     func tuningSnapshots() throws {
         let suite = "CloudSidebarSpacingTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = CloudSidebarDebugSettings(defaults: defaults)
         settings.metrics.rowHeight = 32

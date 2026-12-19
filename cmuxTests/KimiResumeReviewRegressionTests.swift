@@ -160,7 +160,7 @@ struct KimiResumeReviewRegressionTests {
         defer { try? fileManager.removeItem(at: root) }
 
         let defaultsName = "cmux-custom-kimi-binding-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
 

@@ -371,7 +371,7 @@ final class CommandPaletteSettingsToggleTests: XCTestCase {
 
     private func withTemporaryDefaults(_ body: (UserDefaults) throws -> Void) throws {
         let suiteName = "cmux.commandPaletteSettingsToggle.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }

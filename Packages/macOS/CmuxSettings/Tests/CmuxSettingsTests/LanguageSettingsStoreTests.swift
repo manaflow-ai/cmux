@@ -4,7 +4,7 @@ import Testing
 
 private func makeLanguageScratchDefaults() -> (String, UserDefaults) {
     let suiteName = "cmux.tests.\(UUID().uuidString)"
-    return (suiteName, UserDefaults(suiteName: suiteName)!)
+    return (suiteName, UserDefaults(testSuiteName: suiteName)!)
 }
 
 private func makeLanguageSettingsStore(defaults: UserDefaults, suiteName: String) -> LanguageSettingsStore {

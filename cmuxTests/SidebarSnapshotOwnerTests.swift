@@ -60,7 +60,7 @@ struct SidebarSnapshotOwnerTests {
     func mountedSidebarUsesOneOwnerAcrossUpdatesAndWorkspaceRemoval(appKit: Bool) async throws {
         _ = NSApplication.shared
         let suiteName = "SidebarSnapshotOwnerTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(CmuxExtensionSidebarSelection.defaultProviderId, forKey: CmuxExtensionSidebarSelection.defaultsKey)
         let flags = CmuxFeatureFlags(defaults: defaults, remoteFlagValueProvider: { _ in nil })

@@ -348,7 +348,7 @@ import Testing
 @Suite struct MacAuthCompositionDogfoodAutoSignInTests {
     @Test func authProjectSwitchIsDetectedAndThenStabilizes() throws {
         let suiteName = "cmuxTests.macAuthProjectSwitch.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         #expect(MacAuthComposition.detectAuthProjectSwitch(

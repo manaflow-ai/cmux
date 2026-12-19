@@ -11,7 +11,7 @@ import Testing
     ) throws -> (store: UserDefaultsSettingsStore, suiteName: String) {
         let suiteName = "shortcut-list-legacy-override-\(UUID().uuidString)"
         do {
-            let setup = try #require(UserDefaults(suiteName: suiteName))
+            let setup = try #require(UserDefaults(testSuiteName: suiteName))
             setup.removePersistentDomain(forName: suiteName)
             for (action, shortcut) in legacyBindings {
                 setup.set(
@@ -22,7 +22,7 @@ import Testing
         }
         return (
             UserDefaultsSettingsStore(
-                defaults: UserDefaults(suiteName: suiteName)!
+                defaults: UserDefaults(testSuiteName: suiteName)!
             ),
             suiteName
         )
@@ -76,7 +76,7 @@ import Testing
         let (defaultsStore, suiteName) = try makeDefaultsStore(
             legacyBindings: [.nextSidebarTab: legacyShortcut]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
 
         let model = ShortcutListModel(
             jsonStore: makeJSONStore(),
@@ -94,7 +94,7 @@ import Testing
         let (defaultsStore, suiteName) = try makeDefaultsStore(
             legacyBindings: [.reopenClosedWorkspace: commandShiftT]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let model = ShortcutListModel(
             jsonStore: makeJSONStore(),
             userDefaultsStore: defaultsStore,
@@ -110,7 +110,7 @@ import Testing
         let (defaultsStore, suiteName) = try makeDefaultsStore(
             legacyBindings: [.reopenClosedWorkspace: .unbound]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let model = ShortcutListModel(
             jsonStore: makeJSONStore(),
             userDefaultsStore: defaultsStore,
@@ -125,7 +125,7 @@ import Testing
     @Test func jsonWorkspaceUnbindingDisplacesReopenLastClosedDefault() async throws {
         let action = ShortcutAction.reopenClosedWorkspace
         let (defaultsStore, suiteName) = try makeDefaultsStore(legacyBindings: [:])
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let jsonStore = makeJSONStore()
         let catalog = SettingCatalog()
         try await jsonStore.set([action.rawValue: StoredShortcut.unbound], for: catalog.shortcuts.bindings)
@@ -150,7 +150,7 @@ import Testing
         let (defaultsStore, suiteName) = try makeDefaultsStore(
             legacyBindings: [.openBrowser: commandShiftB]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let model = ShortcutListModel(
             jsonStore: makeJSONStore(),
             userDefaultsStore: defaultsStore,
@@ -166,7 +166,7 @@ import Testing
         let action = ShortcutAction.toggleSidebar
         let commandShiftB = try #require(ShortcutAction.jumpToLastPrompt.defaultShortcut)
         let (defaultsStore, suiteName) = try makeDefaultsStore(legacyBindings: [:])
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let jsonStore = makeJSONStore()
         let catalog = SettingCatalog()
         try await jsonStore.set([action.rawValue: commandShiftB], for: catalog.shortcuts.bindings)
@@ -190,7 +190,7 @@ import Testing
         let (defaultsStore, suiteName) = try makeDefaultsStore(
             legacyBindings: [.openBrowser: .unbound, .toggleSidebar: commandShiftL]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let model = ShortcutListModel(
             jsonStore: makeJSONStore(),
             userDefaultsStore: defaultsStore,
@@ -206,7 +206,7 @@ import Testing
         let (defaultsStore, suiteName) = try makeDefaultsStore(
             legacyBindings: [.openBrowser: commandShiftB, .jumpToLastPrompt: commandShiftB]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let model = ShortcutListModel(
             jsonStore: makeJSONStore(),
             userDefaultsStore: defaultsStore,
@@ -225,7 +225,7 @@ import Testing
         let (defaultsStore, suiteName) = try makeDefaultsStore(
             legacyBindings: [.showHideAllWindows: invalidChord]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let model = ShortcutListModel(
             jsonStore: makeJSONStore(),
             userDefaultsStore: defaultsStore,
@@ -244,7 +244,7 @@ import Testing
         let (defaultsStore, suiteName) = try makeDefaultsStore(
             legacyBindings: [action: legacyShortcut]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let jsonStore = makeJSONStore()
         let catalog = SettingCatalog()
         try await jsonStore.set([action.rawValue: jsonShortcut], for: catalog.shortcuts.bindings)
@@ -266,7 +266,7 @@ import Testing
         let original = StoredShortcut(first: ShortcutStroke(key: "]", command: true, shift: true))
         let replacement = StoredShortcut(first: ShortcutStroke(key: "]", command: true, option: true))
         let (defaultsStore, suiteName) = try makeDefaultsStore(legacyBindings: [action: original])
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let model = ShortcutListModel(
             jsonStore: makeJSONStore(),
             userDefaultsStore: defaultsStore,
@@ -275,7 +275,7 @@ import Testing
         )
         model.startObserving()
 
-        let externalDefaults = try #require(UserDefaults(suiteName: suiteName))
+        let externalDefaults = try #require(UserDefaults(testSuiteName: suiteName))
         externalDefaults.set(try legacyShortcutData(replacement), forKey: "shortcut.\(action.rawValue)")
         await spin(until: { model.effective(for: action) == replacement })
 
@@ -295,7 +295,7 @@ import Testing
         let (defaultsStore, suiteName) = try makeDefaultsStore(
             legacyBindings: [conflictAction: shortcut]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let jsonStore = makeJSONStore()
         let catalog = SettingCatalog()
         let model = ShortcutListModel(
@@ -324,7 +324,7 @@ import Testing
         let (defaultsStore, suiteName) = try makeDefaultsStore(
             legacyBindings: [action: legacyShortcut]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let jsonStore = makeJSONStore()
         let catalog = SettingCatalog()
         let model = ShortcutListModel(
@@ -336,7 +336,7 @@ import Testing
 
         await model.assign(stroke: replacement.first, to: action)
 
-        let verify = try #require(UserDefaults(suiteName: suiteName))
+        let verify = try #require(UserDefaults(testSuiteName: suiteName))
         #expect(verify.object(forKey: "shortcut.\(action.rawValue)") == nil)
         #expect(await jsonStore.value(for: catalog.shortcuts.bindings)[action.rawValue] == replacement)
         #expect(model.effective(for: action) == replacement)
@@ -355,7 +355,7 @@ import Testing
         let (defaultsStore, suiteName) = try makeDefaultsStore(
             legacyBindings: [action: legacyShortcut]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let blockedParent = FileManager.default.temporaryDirectory
             .appendingPathComponent("shortcut-list-legacy-write-failure-\(UUID().uuidString)")
         try Data().write(to: blockedParent)
@@ -370,7 +370,7 @@ import Testing
 
         await model.assign(stroke: replacement.first, to: action)
 
-        let verify = try #require(UserDefaults(suiteName: suiteName))
+        let verify = try #require(UserDefaults(testSuiteName: suiteName))
         #expect(verify.object(forKey: "shortcut.\(action.rawValue)") != nil)
         #expect(model.effective(for: action) == legacyShortcut)
     }
@@ -384,7 +384,7 @@ import Testing
                 previousAction: StoredShortcut(first: ShortcutStroke(key: "[", command: true, shift: true)),
             ]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let jsonStore = makeJSONStore()
         let catalog = SettingCatalog()
         let model = ShortcutListModel(
@@ -396,7 +396,7 @@ import Testing
 
         await model.resetAll()
 
-        let verify = try #require(UserDefaults(suiteName: suiteName))
+        let verify = try #require(UserDefaults(testSuiteName: suiteName))
         #expect(verify.object(forKey: "shortcut.\(nextAction.rawValue)") == nil)
         #expect(verify.object(forKey: "shortcut.\(previousAction.rawValue)") == nil)
         #expect(model.effective(for: nextAction) == nextAction.defaultShortcut)
@@ -410,7 +410,7 @@ import Testing
                 action: StoredShortcut(first: ShortcutStroke(key: "]", command: true, shift: true)),
             ]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         var legacyWasPresentWhenNotified: Bool?
         let model = ShortcutListModel(
             jsonStore: makeJSONStore(),
@@ -418,7 +418,7 @@ import Testing
             catalog: SettingCatalog(),
             errorLog: SettingsErrorLog(),
             onShortcutsChanged: {
-                legacyWasPresentWhenNotified = UserDefaults(suiteName: suiteName)?
+                legacyWasPresentWhenNotified = UserDefaults(testSuiteName: suiteName)?
                     .object(forKey: "shortcut.\(action.rawValue)") != nil
             }
         )
@@ -435,7 +435,7 @@ import Testing
                 action: StoredShortcut(first: ShortcutStroke(key: "]", command: true, shift: true)),
             ]
         )
-        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+        defer { UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
         let jsonStore = makeJSONStore()
         let catalog = SettingCatalog()
         let section = ResetSection(
@@ -447,7 +447,7 @@ import Testing
 
         await section.resetAll()
 
-        let verify = try #require(UserDefaults(suiteName: suiteName))
+        let verify = try #require(UserDefaults(testSuiteName: suiteName))
         #expect(verify.object(forKey: "shortcut.\(action.rawValue)") == nil)
         #expect(await jsonStore.value(for: catalog.shortcuts.bindings).isEmpty)
     }

@@ -590,7 +590,7 @@ struct AuthEnvironmentTests {
     @Test("Pro welcome checklist consume gate persists once only")
     func proWelcomeChecklistConsumeGatePersistsOnceOnly() throws {
         let suiteName = "cmuxTests.proWelcomeChecklist.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }
@@ -610,7 +610,7 @@ struct AuthEnvironmentTests {
     @Test("Pro welcome checklist consume gate does not persist when blocked")
     func proWelcomeChecklistConsumeGateDoesNotPersistWhenBlocked() throws {
         let suiteName = "cmuxTests.proWelcomeChecklist.blocked.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer {
             defaults.removePersistentDomain(forName: suiteName)
         }

@@ -14,7 +14,7 @@ import Testing
 struct CloudTreeExpansionPreferencesTests {
     @Test func productionPersistenceIsSilentAndKeepsLegacyKeys() async throws {
         let domain = "cloud-expansion-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: domain))
+        let defaults = try #require(UserDefaults(testSuiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let key = "cloudTree.collapsedNodeIDs"
         defaults.set(["old-section"], forKey: key)
@@ -69,7 +69,7 @@ struct CloudTreeExpansionPreferencesTests {
 
     @Test func interruptedLegacyWriteKeepsExplicitCollapseAfterReload() throws {
         let domain = "cloud-expansion-conflict-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: domain))
+        let defaults = try #require(UserDefaults(testSuiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let section = CloudTreeNode(id: "resources", kind: .resourcesPool(machine: .cloud("test"), count: 4))
         defaults.set([section.id], forKey: "cloudTree.collapsedNodeIDs")
@@ -83,7 +83,7 @@ struct CloudTreeExpansionPreferencesTests {
 
     @Test func valuesAreSortedAndNoOpWritesAreSilent() throws {
         let domain = "cloud-expansion-arrays-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: domain))
+        let defaults = try #require(UserDefaults(testSuiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let store = CloudTreeExpansionStore(defaults: defaults)
         for id in ["z", "a", "m"] {

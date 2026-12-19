@@ -94,7 +94,7 @@ struct NewMachineAgentUpdatesTests {
     )
 
     private static func defaults() -> UserDefaults {
-        UserDefaults(suiteName: "new-machine-agent-updates-\(UUID().uuidString)")!
+        UserDefaults(testSuiteName: "new-machine-agent-updates-\(UUID().uuidString)")!
     }
 
     @Test func onByDefaultAndSendsLatest() throws {

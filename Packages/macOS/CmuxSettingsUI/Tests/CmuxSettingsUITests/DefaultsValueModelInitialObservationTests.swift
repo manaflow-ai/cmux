@@ -81,7 +81,7 @@ import Testing
 
     @Test func sourceLessStoreWriteRestoringInitialValueAfterPendingLocalWriteUpdatesCurrent() async {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-source-less-restore-\(UUID().uuidString)")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-source-less-restore-\(UUID().uuidString)")!
         )
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let model = DefaultsValueModel(store: store, key: key)
@@ -105,7 +105,7 @@ import Testing
         AsyncStream<DefaultsEvent<String>>.Continuation
     ) {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-initial-\(UUID().uuidString)")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-initial-\(UUID().uuidString)")!
         )
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let (stream, continuation) = AsyncStream<DefaultsEvent<String>>.makeStream()

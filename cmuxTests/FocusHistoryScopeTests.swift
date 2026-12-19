@@ -40,7 +40,7 @@ struct FocusHistoryScopeTests {
 
     private func withPaneHistoryManager(_ body: (TabManager) throws -> Void) throws {
         let suiteName = "FocusHistoryScopeTests.paneHistory.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let settings = UserDefaultsSettingsClient(defaults: defaults)
         settings.set(true, for: SettingCatalog().app.focusHistoryIncludesPanesAndTabs)
@@ -181,7 +181,7 @@ struct FocusHistoryScopeTests {
 
     @Test func workspacesOnlySettingSkipsPanelsInCurrentWorkspace() throws {
         let suiteName = "FocusHistoryScopeTests.workspacesOnly.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let settings = UserDefaultsSettingsClient(defaults: defaults)
         settings.set(false, for: SettingCatalog().app.focusHistoryIncludesPanesAndTabs)
@@ -210,7 +210,7 @@ struct FocusHistoryScopeTests {
     /// Last has no previous tab to return to; Focus Last Surface still does.
     @Test func focusLastSurfaceTogglesTabsWithWorkspacesOnlySetting() throws {
         let suiteName = "FocusHistoryScopeTests.lastSurface.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let settings = UserDefaultsSettingsClient(defaults: defaults)
         settings.set(false, for: SettingCatalog().app.focusHistoryIncludesPanesAndTabs)
@@ -262,7 +262,7 @@ struct FocusHistoryScopeTests {
 
     @Test func scopeChangeInvalidatesAvailability() throws {
         let suiteName = "FocusHistoryScopeTests.scopeChange.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let settings = UserDefaultsSettingsClient(defaults: defaults)
         let scopeKey = SettingCatalog().app.focusHistoryIncludesPanesAndTabs
@@ -296,7 +296,7 @@ struct FocusHistoryScopeTests {
     /// instead of walking further back through history.
     @Test func workspaceLastSocketCommandTogglesLikeFocusLast() throws {
         let suiteName = "FocusHistoryScopeTests.workspaceLast.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let manager = TabManager(settings: UserDefaultsSettingsClient(defaults: defaults))
         let previousManager = TerminalController.shared.activeTabManagerForCallerNotification()
@@ -325,7 +325,7 @@ struct FocusHistoryScopeTests {
 
     @Test func restoredWorkspaceDockUsesInjectedSetting() throws {
         let suiteName = "FocusHistoryScopeTests.restoredWorkspace.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let settings = UserDefaultsSettingsClient(defaults: defaults)
         settings.set(true, for: SettingCatalog().app.focusHistoryIncludesPanesAndTabs)

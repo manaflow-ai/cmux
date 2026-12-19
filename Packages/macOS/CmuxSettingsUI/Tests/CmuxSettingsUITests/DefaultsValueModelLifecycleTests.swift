@@ -43,7 +43,7 @@ import Testing
 
     @Test func droppingModelTearsDownObservation() async {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "issue-5302-defaults-value-model")!
+            defaults: UserDefaults(testSuiteName: "issue-5302-defaults-value-model")!
         )
         let key = SettingCatalog().betaFeatures.extensions
 
@@ -86,7 +86,7 @@ import Testing
 
     @Test func initializationDoesNotStartObservationStream() {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-lazy-observation")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-lazy-observation")!
         )
         let key = SettingCatalog().betaFeatures.extensions
         let (stream, _) = AsyncStream<DefaultsEvent<Bool>>.makeStream()
@@ -106,7 +106,7 @@ import Testing
 
     @Test func setUpdatesCurrentBeforeObservationRoundTrip() {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-optimistic-set")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-optimistic-set")!
         )
         let key = SettingCatalog().betaFeatures.extensions
         let (stream, _) = AsyncStream<DefaultsEvent<Bool>>.makeStream()
@@ -126,9 +126,9 @@ import Testing
 
     @Test func acceptCommittedValueUpdatesCurrentWithoutStoreWrite() {
         let suiteName = "defaults-value-model-committed-value"
-        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName)
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: suiteName)!
+            defaults: UserDefaults(testSuiteName: suiteName)!
         )
         let key = SettingCatalog().betaFeatures.extensions
         let (stream, _) = AsyncStream<DefaultsEvent<Bool>>.makeStream()
@@ -141,12 +141,12 @@ import Testing
         #expect(model.current == false)
         model.acceptCommittedValue(true)
         #expect(model.current == true)
-        #expect(UserDefaults(suiteName: suiteName)?.object(forKey: key.userDefaultsKey) == nil)
+        #expect(UserDefaults(testSuiteName: suiteName)?.object(forKey: key.userDefaultsKey) == nil)
     }
 
     @Test func revisionAdvancesForSameValueWrites() {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-revision")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-revision")!
         )
         let key = SettingCatalog().betaFeatures.extensions
         let (stream, _) = AsyncStream<DefaultsEvent<Bool>>.makeStream()
@@ -174,7 +174,7 @@ import Testing
 
     @Test func localWriteEchoDoesNotAdvanceRevision() async {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-local-echo")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-local-echo")!
         )
         let key = SettingCatalog().betaFeatures.extensions
         let (stream, continuation) = AsyncStream<DefaultsEvent<Bool>>.makeStream()
@@ -203,7 +203,7 @@ import Testing
 
     @Test func supersededLocalWriteObservationClearsPendingEcho() async {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-superseded-local-echo")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-superseded-local-echo")!
         )
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let (stream, continuation) = AsyncStream<DefaultsEvent<String>>.makeStream()
@@ -231,7 +231,7 @@ import Testing
 
     @Test func supersededOlderLocalWriteObservationPreservesNewerPendingWrite() async {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-superseded-preserve-newer")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-superseded-preserve-newer")!
         )
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let (stream, continuation) = AsyncStream<DefaultsEvent<String>>.makeStream()
@@ -267,7 +267,7 @@ import Testing
 
     @Test func acceptedLateLocalCommitAfterExternalObservationUpdatesCurrent() async {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-late-local-commit")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-late-local-commit")!
         )
         let key = SettingCatalog().betaFeatures.extensions
         let (stream, continuation) = AsyncStream<DefaultsEvent<Bool>>.makeStream()
@@ -308,7 +308,7 @@ import Testing
 
     @Test func rapidLocalWriteEchoesDoNotRevertCurrentOrRevision() async {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-rapid-local-echoes")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-rapid-local-echoes")!
         )
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let (stream, continuation) = AsyncStream<DefaultsEvent<String>>.makeStream()
@@ -341,7 +341,7 @@ import Testing
 
     @Test func repeatedLocalWriteEchoesConsumeOnlyObservedPendingValue() async {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-repeated-local-echoes")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-repeated-local-echoes")!
         )
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let (stream, continuation) = AsyncStream<DefaultsEvent<String>>.makeStream()
@@ -378,7 +378,7 @@ import Testing
 
     @Test func coalescedLocalWriteEchoSuppressesOlderLocalEchoes() async {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-coalesced-local-echoes")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-coalesced-local-echoes")!
         )
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let (stream, continuation) = AsyncStream<DefaultsEvent<String>>.makeStream()
@@ -409,7 +409,7 @@ import Testing
 
     @Test func coalescedDuplicateLocalWriteEchoSuppressesOlderLocalEchoes() async {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-coalesced-duplicate-local-echoes")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-coalesced-duplicate-local-echoes")!
         )
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let (stream, continuation) = AsyncStream<DefaultsEvent<String>>.makeStream()
@@ -440,7 +440,7 @@ import Testing
 
     @Test func overflowedLocalWriteEchoDoesNotClearNewerPendingValues() async {
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: "defaults-value-model-overflowed-local-echoes")!
+            defaults: UserDefaults(testSuiteName: "defaults-value-model-overflowed-local-echoes")!
         )
         let key = SettingCatalog().workspaceColors.selectionColorHex
         let (stream, continuation) = AsyncStream<DefaultsEvent<String>>.makeStream()
@@ -482,9 +482,9 @@ import Testing
 
     @Test func setAfterCommitRunsAfterStoreWrite() async {
         let suiteName = "defaults-value-model-after-commit"
-        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName)
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: suiteName)!
+            defaults: UserDefaults(testSuiteName: suiteName)!
         )
         let key = SettingCatalog().betaFeatures.extensions
         let (stream, _) = AsyncStream<DefaultsEvent<Bool>>.makeStream()
@@ -505,9 +505,9 @@ import Testing
 
     @Test func rejectedSetReconcilesOptimisticCurrentFromStore() async {
         let suiteName = "defaults-value-model-rejected-set"
-        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName)
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: suiteName)!
+            defaults: UserDefaults(testSuiteName: suiteName)!
         )
         let key = SettingCatalog().betaFeatures.extensions
         let (stream, _) = AsyncStream<DefaultsEvent<Bool>>.makeStream()
@@ -528,9 +528,9 @@ import Testing
 
     @Test func rejectedResetReconcilesOptimisticCurrentFromStore() async {
         let suiteName = "defaults-value-model-rejected-reset"
-        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName)
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: suiteName)!
+            defaults: UserDefaults(testSuiteName: suiteName)!
         )
         let key = SettingCatalog().betaFeatures.extensions
         await store.set(true, for: key)
@@ -553,9 +553,9 @@ import Testing
 
     @Test func setAfterCommitSkipsCallbackWhenStoreRejectsStaleWrite() async {
         let suiteName = "defaults-value-model-after-commit-stale"
-        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        UserDefaults(testSuiteName: suiteName)?.removePersistentDomain(forName: suiteName)
         let store = UserDefaultsSettingsStore(
-            defaults: UserDefaults(suiteName: suiteName)!
+            defaults: UserDefaults(testSuiteName: suiteName)!
         )
         let key = SettingCatalog().betaFeatures.extensions
         let (stream, _) = AsyncStream<DefaultsEvent<Bool>>.makeStream()

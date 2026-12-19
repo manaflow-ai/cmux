@@ -56,7 +56,7 @@ import Testing
         _ body: (UserDefaults, NotificationTally) throws -> Void
     ) throws {
         let suiteName = "UserDefaultsChangeOnlyWritesTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
         let counter = NotificationTally()
         let observer = NotificationCenter.default.addObserver(

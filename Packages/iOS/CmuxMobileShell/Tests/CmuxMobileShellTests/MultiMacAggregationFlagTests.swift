@@ -45,7 +45,7 @@ struct MultiMacAggregationFlagTests {
 
     private static func makeDefaults() -> (defaults: UserDefaults, suiteName: String) {
         let suiteName = "multi-mac-aggregation-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         return (defaults, suiteName)
     }

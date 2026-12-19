@@ -34,7 +34,7 @@ import Testing
 
     private func makeContext() throws -> (defaults: UserDefaults, suiteName: String) {
         let suiteName = "CmuxMobileChangesTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defaults.removePersistentDomain(forName: suiteName)
         return (defaults, suiteName)
     }

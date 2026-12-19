@@ -10,7 +10,7 @@ struct ChatArtifactViewerPagerModelTests {
     @MainActor
     func keepsStablePageIdentity() throws {
         let suiteName = "cmux.viewer-pager.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let initialOrder = swipeOrder([
             item(path: "/logs/build.log", size: 11_000_000),
@@ -41,7 +41,7 @@ struct ChatArtifactViewerPagerModelTests {
     @MainActor
     func projectsOneToolbarState() throws {
         let suiteName = "cmux.viewer-toolbar.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let model = ChatArtifactViewerPagerModel(
             initialPath: "/first.txt",
@@ -63,7 +63,7 @@ struct ChatArtifactViewerPagerModelTests {
     @MainActor
     func projectsSelectedPagePill() async throws {
         let suiteName = "cmux.viewer-pill.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let logPath = "/logs/build.log"
         let csvPath = "/data.csv"
@@ -121,7 +121,7 @@ struct ChatArtifactViewerPagerModelTests {
     @MainActor
     func keepsJumpRequestIdentity() async throws {
         let suiteName = "cmux.viewer-jumps.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let path = "/build-\(UUID().uuidString).log"
         let firstData = Data("first\n".utf8)

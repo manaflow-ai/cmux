@@ -114,7 +114,7 @@ struct SSHClipboardWriteTrustStoreTests {
     @MainActor
     func genericManualMirrorRemainsDenied() throws {
         let suiteName = "cmux.ssh-clipboard-generic-mirror-test-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = SSHClipboardWriteTrustStore(defaults: defaults)
         let configuration = WorkspaceRemoteConfiguration(
@@ -150,7 +150,7 @@ struct SSHClipboardWriteTrustStoreTests {
     @MainActor
     func pendingSSHTuiReservationRemainsOwned() throws {
         let suiteName = "cmux.ssh-clipboard-pending-" + UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = SSHClipboardWriteTrustStore(defaults: defaults)
         let workspace = Workspace(sshClipboardWriteTrustStore: store)
@@ -174,7 +174,7 @@ struct SSHClipboardWriteTrustStoreTests {
     @MainActor
     func liveSSHTuiMirrorUsesProjectionIdentity() throws {
         let suiteName = "cmux.ssh-clipboard-tui-mirror-test-" + UUID().uuidString
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = SSHClipboardWriteTrustStore(defaults: defaults)
         let machine = SurfaceMachineID.ssh("projected-ssh-machine")
@@ -202,7 +202,7 @@ struct SSHClipboardWriteTrustStoreTests {
     @MainActor
     func plainSSHMirrorUsesHostIdentityForNewPanes() throws {
         let suiteName = "cmux.ssh-clipboard-remote-tmux-test-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = SSHClipboardWriteTrustStore(defaults: defaults)
         let host = RemoteTmuxHost(

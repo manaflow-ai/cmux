@@ -30,7 +30,7 @@ final class CloudWorkspaceCreationSidebarFixture {
     ///   that press a Cloud creation action, which otherwise shows the welcome.
     init(useSharedCatalog: Bool = false, machine: SurfaceMachineID? = nil, enablesCloudMachines: Bool = false) throws {
         cloudOptIn = enablesCloudMachines ? CloudMachinesOptInForTesting() : nil
-        defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         manager = TabManager(autoWelcomeIfNeeded: false, settings: UserDefaultsSettingsClient(defaults: defaults))
         originalWorkspaceID = try #require(manager.selectedTabId)
         let owner = manager

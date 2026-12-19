@@ -788,7 +788,7 @@ final class TerminalDefaultFileOpenRequestTests: XCTestCase {
 
 final class FocusFlashPatternTests: XCTestCase {
     func testDefaultPatternIsOneShortPulse() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "FocusFlashPatternTests.\(UUID().uuidString)"))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: "FocusFlashPatternTests.\(UUID().uuidString)"))
         XCTAssertTrue(NotificationPaneFlashSettings.usesDoubleBlink(defaults: defaults))
 
         let pulse = FocusFlashPattern.pulse
@@ -801,7 +801,7 @@ final class FocusFlashPatternTests: XCTestCase {
     }
 
     func testDoubleBlinkSettingSelectsTheOlderPattern() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "FocusFlashPatternTests.\(UUID().uuidString)"))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: "FocusFlashPatternTests.\(UUID().uuidString)"))
         defaults.set(true, forKey: NotificationPaneFlashSettings.doubleBlinkKey)
         XCTAssertTrue(NotificationPaneFlashSettings.usesDoubleBlink(defaults: defaults))
 
@@ -1237,7 +1237,7 @@ final class WindowDragHandleHitTests: XCTestCase {
 
     func testMinimalModeSidebarFallbackHitUsesHardcodedLeadingInset() {
         let suiteName = "WindowDragHandleHitTests.leadingInset.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.set(WorkspacePresentationModeSettings.Mode.minimal.rawValue, forKey: WorkspacePresentationModeSettings.modeKey)
         defaults.set(TitlebarControlsStyle.classic.rawValue, forKey: "titlebarControlsStyle")
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -1327,7 +1327,7 @@ final class WindowDragHandleHitTests: XCTestCase {
 
     func testTitlebarChromeSettingsUseDefaultsAndStoredOverrides() {
         let suiteName = "WindowDragHandleHitTests.titlebarChromeSettings.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let snapshot = MinimalModeTitlebarDebugSettings.snapshot(defaults: defaults)
@@ -1375,7 +1375,7 @@ final class WindowDragHandleHitTests: XCTestCase {
 
     func testTitlebarChromeSettingsIgnoreLegacyNativeTrafficLightOffsets() {
         let suiteName = "WindowDragHandleHitTests.titlebarChromeLegacyTrafficLights.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         defaults.set(44.0, forKey: "titlebarDebug.trafficLightsXOffset")
@@ -1395,7 +1395,7 @@ final class WindowDragHandleHitTests: XCTestCase {
 
     func testTitlebarChromeSettingsMigrateDottedKeysFromBeforeIssue13930() {
         let suiteName = "WindowDragHandleHitTests.titlebarChromeDottedKeys.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         // The on-disk keys builds before #13930 wrote.
@@ -1732,7 +1732,7 @@ final class WindowDragHandleHitTests: XCTestCase {
 
     func testMinimalModeSidebarActionSlotUsesRegisteredHostFrame() {
         let suiteName = "WindowDragHandleHitTests.sidebarHostFrame.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.set(WorkspacePresentationModeSettings.Mode.minimal.rawValue, forKey: WorkspacePresentationModeSettings.modeKey)
         defaults.set(TitlebarControlsStyle.classic.rawValue, forKey: "titlebarControlsStyle")
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -1768,7 +1768,7 @@ final class WindowDragHandleHitTests: XCTestCase {
 
     func testMinimalModeSidebarActionSlotUsesRegisteredHostFrameBelowFallbackBand() {
         let suiteName = "WindowDragHandleHitTests.sidebarHostFrameBand.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.set(WorkspacePresentationModeSettings.Mode.minimal.rawValue, forKey: WorkspacePresentationModeSettings.modeKey)
         defaults.set(TitlebarControlsStyle.classic.rawValue, forKey: "titlebarControlsStyle")
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -3954,7 +3954,7 @@ final class FilePreviewPanelTextSavingTests: XCTestCase {
 
     func testCmdClickSupportedFileRoutingDefaultsToReadableRegularFilesOnly() throws {
         let suiteName = "cmux.file-preview-routing.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let fileURL = try temporaryTextFile(contents: "preview me", encoding: .utf8)
@@ -3975,7 +3975,7 @@ final class FilePreviewPanelTextSavingTests: XCTestCase {
 
     func testCmdClickMarkdownRoutingDoesNotRequireSupportedFileRoutingSetting() throws {
         let suiteName = "cmux.markdown-preview-routing.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let fileURL = try temporaryTextFile(contents: "# preview me", encoding: .utf8, pathExtension: "md")
@@ -3990,7 +3990,7 @@ final class FilePreviewPanelTextSavingTests: XCTestCase {
 
     func testCmdClickMarkdownRoutingDefaultsToReadableMarkdownFiles() throws {
         let suiteName = "cmux.markdown-preview-default-routing.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let defaults = try XCTUnwrap(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let fileURL = try temporaryTextFile(contents: "# preview me", encoding: .utf8, pathExtension: "md")

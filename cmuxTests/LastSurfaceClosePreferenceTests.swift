@@ -465,7 +465,7 @@ struct LastSurfaceClosePreferenceTests {
         run: (TabManager) throws -> Void
     ) throws {
         let suiteName = "LastSurfaceClosePreferenceTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(closeWorkspaceOnLastSurface, forKey: closeWorkspaceOnLastSurfaceKey)
         let settings = UserDefaultsSettingsClient(defaults: defaults)

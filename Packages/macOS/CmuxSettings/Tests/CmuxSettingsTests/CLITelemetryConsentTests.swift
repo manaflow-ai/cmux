@@ -14,7 +14,7 @@ struct CLITelemetryConsentTests {
 
     private func makeSuite(_ label: String) throws -> (UserDefaults, () -> Void) {
         let suiteName = "CLITelemetryConsentTests.\(label).\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: suiteName))
         return (defaults, { defaults.removePersistentDomain(forName: suiteName) })
     }
 

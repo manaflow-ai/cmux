@@ -65,7 +65,7 @@ final class CloudDesktopOpenFixture {
         other.cloudVMBinding = WorkspaceCloudVMBinding(
             vmID: ownerID == "desktop-a" ? "desktop-b" : "desktop-a", isBase: false, remoteWorkspaceID: "ws-same")
         selectedID = owner.id
-        defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         let manager = app.manager
         catalog = SurfaceCatalog(cloudWorkspaceRenameService: CloudWorkspaceRenameService(environment: .init(
             workspace: { manager.workspacesById[$0] }

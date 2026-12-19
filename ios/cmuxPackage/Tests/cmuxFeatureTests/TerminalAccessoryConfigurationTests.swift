@@ -17,7 +17,7 @@ struct TerminalAccessoryConfigurationTests {
     /// A fresh suite-scoped defaults store, cleared so each test starts empty.
     private func freshDefaults() -> UserDefaults {
         let name = "cmux.toolbar.test.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+        let defaults = UserDefaults(testSuiteName: name)!
         defaults.removePersistentDomain(forName: name)
         return defaults
     }

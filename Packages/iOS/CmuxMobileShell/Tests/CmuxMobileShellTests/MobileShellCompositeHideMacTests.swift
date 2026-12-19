@@ -31,7 +31,7 @@ import Testing
 
     @Test func hidingLastVisibleMacKeepsSavedMacHintForHiddenComputer() async throws {
         let defaultsSuiteName = "hide-last-mac-hint-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsSuiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsSuiteName))
         defaults.set(true, forKey: "cmux.mobile.hasKnownPairedMac")
         defer { defaults.removePersistentDomain(forName: defaultsSuiteName) }
         let pairedStore = DelayedTeamPairedMacStore(
@@ -222,7 +222,7 @@ import Testing
 
     @Test func rawDeviceIDMarkerMatchingExistingRowSurvivesMigration() async throws {
         let defaultsSuiteName = "hidden-marker-hint-migration-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsSuiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsSuiteName))
         defaults.set(false, forKey: "cmux.mobile.hasKnownPairedMac")
         defer { defaults.removePersistentDomain(forName: defaultsSuiteName) }
         let hiddenStore = InMemoryPairedMacHiddenStore()
@@ -360,7 +360,7 @@ import Testing
 
     @Test func rescanAndHideActiveMacDoesNotClearSavedMacHint() async throws {
         let defaultsSuiteName = "rescan-hide-active-hint-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsSuiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsSuiteName))
         defaults.set(true, forKey: "cmux.mobile.hasKnownPairedMac")
         defer { defaults.removePersistentDomain(forName: defaultsSuiteName) }
         let pairedStore = DelayedTeamPairedMacStore(
@@ -399,7 +399,7 @@ import Testing
 
     @Test func signOutThenNeverPairedReconnectClearsSavedMacHint() async throws {
         let defaultsSuiteName = "never-paired-hint-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsSuiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsSuiteName))
         defaults.set(true, forKey: "cmux.mobile.hasKnownPairedMac")
         defer { defaults.removePersistentDomain(forName: defaultsSuiteName) }
         let store = MobileShellComposite(
@@ -421,7 +421,7 @@ import Testing
 
     @Test func hideStoredMacFiltersOnlyExactAliasAndUnhideRestoresCustomization() async throws {
         let defaultsSuiteName = "hide-exact-alias-hint-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsSuiteName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsSuiteName))
         defaults.set(true, forKey: "cmux.mobile.hasKnownPairedMac")
         defer { defaults.removePersistentDomain(forName: defaultsSuiteName) }
         let pairedStore = DelayedTeamPairedMacStore(

@@ -23,7 +23,7 @@ struct AgentRestoreRecoveryRegressionTests {
     @Test("A failed relaunch remains recoverable and keeps its verified binding")
     func failedRelaunchPersistsRecoveryStateAndBinding() throws {
         let defaultsName = "cmux-21150-failed-restore-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
         defer { defaults.removePersistentDomain(forName: defaultsName) }
 
@@ -74,7 +74,7 @@ struct AgentRestoreRecoveryRegressionTests {
     @Test("A pending admission keeps a persisted failure until it reaches an outcome")
     func pendingAdmissionPreservesPersistedFailure() throws {
         let defaultsName = "cmux-21150-pending-failure-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
         defer { defaults.removePersistentDomain(forName: defaultsName) }
 
@@ -119,7 +119,7 @@ struct AgentRestoreRecoveryRegressionTests {
 
     private func verifyCodexRestore(index: RestorableAgentSessionIndex) throws {
         let defaultsName = "cmux-13880-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        let defaults = try #require(UserDefaults(testSuiteName: defaultsName))
         defaults.set(true, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
         defer { defaults.removePersistentDomain(forName: defaultsName) }
 

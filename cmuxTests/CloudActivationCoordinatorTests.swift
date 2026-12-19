@@ -17,7 +17,7 @@ struct CloudActivationCoordinatorTests {
     @Test("Tagged debug reload preserves the Cloud activation marker")
     func taggedDebugReloadPreservesActivation() throws {
         let suite = "cmux.cloud.activation.reload.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: CloudActivationCoordinator.activationKey)
         let capability = CmuxFeatureFlagOverrideCapability(
@@ -42,7 +42,7 @@ struct CloudActivationCoordinatorTests {
     @Test("A stale rollout cache cannot block first-use Cloud activation")
     func staleRolloutCacheDoesNotBlockActivation() async throws {
         let suite = "cmux.cloud.activation.staleRollout.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(
             false,
@@ -72,7 +72,7 @@ struct CloudActivationCoordinatorTests {
     @Test("An availability change during setup cannot commit activation")
     func availabilityFlipDuringActivation() async throws {
         let suite = "cmux.cloud.activation.availabilityFence.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: CloudActivationCoordinator.activationKey)
         var available = true
@@ -102,7 +102,7 @@ struct CloudActivationCoordinatorTests {
     @Test("A failed activation stays actionable when the Cloud tab is reopened")
     func failedActivationPersistsAcrossReconcile() async throws {
         let suite = "cmux.cloud.activation.reconcile.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: CloudActivationCoordinator.activationKey)
         let center = NotificationCenter()
@@ -125,7 +125,7 @@ struct CloudActivationCoordinatorTests {
     @Test("Preparation cancellation reports a service failure")
     func preparationCancellationReportsServiceFailure() async throws {
         let suite = "cmux.cloud.activation.cancellationFailure.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let coordinator = CloudActivationCoordinator(
             defaults: defaults,
@@ -145,7 +145,7 @@ struct CloudActivationCoordinatorTests {
     @Test("An absent WireGuard hub does not roll back Cloud activation")
     func absentWireGuardHubKeepsActivationEnabled() async throws {
         let suite = "cmux.cloud.activation.absentHub.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let registry = CmuxTuiSurfaceProviderRegistry(
             links: CloudMachineLinkManager(clientURL: nil, hub: nil, hostThemeColors: { nil }),
@@ -182,7 +182,7 @@ struct CloudActivationCoordinatorTests {
     @Test("Cancellation serializes cleanup before a replacement attempt")
     func cancellationFencesReplacement() async throws {
         let suite = "cmux.cloud.activation.cancelFence.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: CloudActivationCoordinator.activationKey)
         let firstStarted = AsyncStream<Void>.makeStream()
@@ -251,7 +251,7 @@ struct CloudActivationCoordinatorTests {
     @Test("Resetting the legacy marker stops Cloud and notifies runtime owners")
     func markerRemovalReconcilesRuntime() throws {
         let suite = "cmux.cloud.activation.reset.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: CloudActivationCoordinator.activationKey)
         let center = NotificationCenter()
@@ -278,7 +278,7 @@ struct CloudActivationCoordinatorTests {
     @Test("Settings observers receive the shared activation state sequence")
     func activationChangesReplayAndPublish() async throws {
         let suite = "cmux.cloud.activation.stream.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(false, forKey: CloudActivationCoordinator.activationKey)
         let started = AsyncStream<Void>.makeStream()
@@ -306,7 +306,7 @@ struct CloudActivationCoordinatorTests {
     @Test("Settings can disable Cloud without deleting persisted identities")
     func disablePreservesConfiguration() async throws {
         let suite = "cmux.cloud.activation.disable.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(UserDefaults(testSuiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: CloudActivationCoordinator.activationKey)
         var cleanupCalls = 0

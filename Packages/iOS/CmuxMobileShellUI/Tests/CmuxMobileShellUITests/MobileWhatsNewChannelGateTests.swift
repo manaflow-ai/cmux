@@ -22,7 +22,7 @@ import Testing
         preferredLanguages: [String] = ["en"]
     ) -> MobileWhatsNewCenter {
         let suiteName = "MobileWhatsNewChannelGateTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
+        let defaults = UserDefaults(testSuiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         if let acknowledgedEntryID {
             defaults.set(
@@ -64,7 +64,7 @@ import Testing
 
     @Test func cancelledInitialRefreshWaitsForTheNextCompletedAttempt() async {
         let gate = RefreshGate()
-        let defaults = UserDefaults(suiteName: "CancelledWhatsNew-\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "CancelledWhatsNew-\(UUID().uuidString)")!
         defaults.set("connections.v2", forKey: MobileWhatsNewCenter.markerKey)
         let center = MobileWhatsNewCenter(
             apiBaseURL: "https://cmux.test", appVersion: "1.0.6",
