@@ -321,29 +321,32 @@ public final class RemoteLayerHelperRuntime {
         processHelloSent = false
         guard !stopped, (!surfaces.isEmpty || background) else { return }
         let delay = restartBackoff.next()
-        Task { [weak self] in
-            guard let self else { return }
+        Task.detached { [weak self] in
             do {
                 try await ContinuousClock().sleep(for: delay)
                 WakeupLedger.shared.record("remote-layer.helper.restart", reason: "backoff")
             } catch { return }
-            guard !self.stopped, (!self.surfaces.isEmpty || self.background) else { return }
-            self.opened = Set(self.opens.keys)
-            self.surfaceOpenSent.removeAll()
-            self.protocolVersion = nil
-            guard (try? await self.ensureStarted()) != nil, let channel = self.channel else { return }
-            if let first = self.opens.values.first {
-                let hello = RemoteLayerMessage.Hello(geometry: first.geometry, appearance: first.appearance,
-                                                     focused: first.focus.focused, active: true)
-                _ = channel.send(.hello(hello))
-                self.processHelloSent = true
-            } else {
-                let zero = RemoteLayerMessage.Geometry(width: 1, height: 1, screenX: 0, screenY: 0, scale: 1)
-                let look = RemoteLayerMessage.Appearance(dark: false, background: "#000000", foreground: "#ffffff", accent: "#0a84ff")
-                _ = channel.send(.hello(.init(geometry: zero, appearance: look, focused: false, active: false,
-                                          cmux: self.cmuxAccess(self.lastStanding, facts: self.lastFacts))))
-                self.processHelloSent = true
-            }
+            await self?.restartAfterBackoff()
+        }
+    }
+
+    private func restartAfterBackoff() async {
+        guard !stopped, (!surfaces.isEmpty || background) else { return }
+        opened = Set(opens.keys)
+        surfaceOpenSent.removeAll()
+        protocolVersion = nil
+        guard (try? await ensureStarted()) != nil, let channel else { return }
+        if let first = opens.values.first {
+            let hello = RemoteLayerMessage.Hello(geometry: first.geometry, appearance: first.appearance,
+                                                 focused: first.focus.focused, active: true)
+            _ = channel.send(.hello(hello))
+            processHelloSent = true
+        } else {
+            let zero = RemoteLayerMessage.Geometry(width: 1, height: 1, screenX: 0, screenY: 0, scale: 1)
+            let look = RemoteLayerMessage.Appearance(dark: false, background: "#000000", foreground: "#ffffff", accent: "#0a84ff")
+            _ = channel.send(.hello(.init(geometry: zero, appearance: look, focused: false, active: false,
+                                      cmux: cmuxAccess(lastStanding, facts: lastFacts))))
+            processHelloSent = true
         }
     }
 
