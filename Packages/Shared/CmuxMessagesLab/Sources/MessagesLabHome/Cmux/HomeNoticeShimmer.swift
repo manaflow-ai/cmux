@@ -59,6 +59,11 @@ final class HomeNoticeShimmer {
     /// Shows the shimmer over `cell`'s notice row `spec` (any other row: `detach(from:)`).
     static func configure(_ cell: RowCell, _ spec: RowSpec) {
         guard case let .notice(text) = spec.kind else { return }
+        if HomeNoticeRows.isCompletedReceipt(text) {
+            cell.noticeShimmer?.stop()
+            cell.bitmap.mask = nil
+            return
+        }
         let shimmer = cell.noticeShimmer ?? HomeNoticeShimmer()
         cell.noticeShimmer = shimmer
         let span = RowDraw.drawSpan(spec)
