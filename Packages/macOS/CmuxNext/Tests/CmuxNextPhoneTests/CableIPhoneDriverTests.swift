@@ -46,8 +46,9 @@ struct FixedCableScreen: IPhoneCableScreen {
         CableIPhoneDriver(helper: helper, runner: runner, screen: FixedCableScreen(), lockdown: { _ in nil })
     }
 
-    static let loaded: [String: Any] = ["ok": true, "protocol": 1, "loaded": true, "core_device": "699.4", "shim_abi": 3,
-                                        "expected_shim_abi": 3]
+    static var loaded: [String: Any] {
+        ["ok": true, "protocol": 1, "loaded": true, "core_device": "699.4", "shim_abi": 3, "expected_shim_abi": 3]
+    }
 
     static func isUnavailable(_ readiness: IPhoneDriverReadiness) -> Bool {
         if case .unavailable = readiness { return true }
