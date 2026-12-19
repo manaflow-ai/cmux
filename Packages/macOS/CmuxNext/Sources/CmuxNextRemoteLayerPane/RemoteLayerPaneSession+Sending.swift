@@ -1,5 +1,5 @@
 public import AppKit
-import CmuxRemoteLayerWire
+public import CmuxRemoteLayerWire
 import Dispatch
 
 /// What the pane sends its helper.

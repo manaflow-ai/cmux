@@ -1,6 +1,6 @@
 public import AppKit
 public import CmuxNextTabs
-import CmuxRemoteLayerWire
+public import CmuxRemoteLayerWire
 import Foundation
 
 /// Every any-content pane of the app, by tab key: their sessions, the helpers tabs about to open will show, and the

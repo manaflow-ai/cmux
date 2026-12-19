@@ -1,5 +1,5 @@
 import CmuxNextWakeups
-import CmuxRemoteLayerWire
+public import CmuxRemoteLayerWire
 import Darwin
 import Foundation
 
