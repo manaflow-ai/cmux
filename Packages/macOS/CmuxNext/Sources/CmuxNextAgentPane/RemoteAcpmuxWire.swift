@@ -308,9 +308,17 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         case "session/prompt":
             guard !isReadOnly else { return refuseReadOnly(id, method) }
             tell("prompt")
-            guard names(params["sessionId"]), let blocks = params["prompt"] as? [[String: Any]], !blocks.isEmpty,
-                  let content = try? JSONSerialization.data(withJSONObject: blocks) else { return refuse(id, method) }
+            guard names(params["sessionId"]), let blocks = params["prompt"] as? [[String: Any]], !blocks.isEmpty else {
+                return refuse(id, method)
+            }
             let text = Self.text(blocks)
+            let content: Data
+            if text != nil {
+                content = Data()
+            } else {
+                guard let encoded = try? JSONSerialization.data(withJSONObject: blocks) else { return refuse(id, method) }
+                content = encoded
+            }
             let meta = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
             let prompt = meta?["promptId"] as? String ?? UUID().uuidString.lowercased()
             // The page's steer into the running turn: the owner's or a Cloud team member's (the
@@ -708,13 +716,11 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     private func page(_ method: String, _ page: AgentSessionPage, client: any AgentSessionRemoteClient) async throws -> Data {
         if method == "_acpmux/events" {
             let events = try await client.events(page)
-            if firstTokenIsOwed { tellFirstToken(in: (try? JSONSerialization.jsonObject(with: events)) as? [String: Any]) }
+            RemoteAcpmuxFastFraming.checkEventsFirstToken(in: events, on: self)
             return Self.withMore(events)
         }
         let result = try await client.attach(page) { [weak self] event in self?.pushed(event) }
-        let object = (try? JSONSerialization.jsonObject(with: result)) as? [String: Any] ?? [:]
-        tellFirstToken(in: object)
-        let summary = object["session"] as? [String: Any]
+        let summary = RemoteAcpmuxFastFraming.extractAttachSummary(from: result, on: self)
         if let resolved = summary?["sessionId"] as? String { state.withLock { $0.resolved = resolved } }
         if let summary { noteChat(summary) }
         guard method == "_acpmux/watch" else { return result }
@@ -737,17 +743,16 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     /// empty list, so that daemon has a map of its own (none of its sessions has a parent); a hostless
     /// wire notes into the hostless map, which only hostless lookups read. The tab's host and the
     /// daemon's store host are noted as aliases of one daemon, so the sidebar finds a parent tab under either.
-    private func noteLinks(_ summaries: [[String: Any]]) {
-        guard host != nil || !summaries.isEmpty, JSONSerialization.isValidJSONObject(summaries),
-              let data = try? JSONSerialization.data(withJSONObject: summaries) else { return }
+    func noteLinks(_ summaries: [[String: Any]]) {
+        guard host != nil || !summaries.isEmpty else { return }
+        let pairs = RemoteAgentSessionLinks.pairs(from: summaries)
         // task-owner: one main-actor note of what the daemon answered; nothing waits on it
         let remoteHost = host, alias = linksAlias.flatMap { $0 != host ? $0 : nil }
         Task { @MainActor in
-            let copy = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
             let links = RemoteAgentSessionLinks.shared
-            links.note(copy, host: remoteHost)
+            links.notePairs(pairs, host: remoteHost)
             if let alias {
-                links.note(copy, host: alias)
+                links.notePairs(pairs, host: alias)
                 if let remoteHost { links.noteAliases(remoteHost, alias) }
             }
         }
@@ -756,13 +761,13 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     /// Hands this chat's own summary (the attach, then each change) to ``chatNoted`` on the main actor with the tab's host: the
     /// app notes the chat's names, so its tab and workspace take its title as a local chat's do (cmux#55668). A wire
     /// with no host or no ``chatNoted`` (tests, an old route) notes nothing.
-    private func noteChat(_ summary: [String: Any]) {
+    func noteChat(_ summary: [String: Any]) {
         // A read-only view (a teammate's chat, observe mode) never names this Mac's tabs or workspaces.
         // Only its name fields, each capped, cross to the main actor: never its icon bytes or any other field.
-        var names = Self.chatNames(summary)
-        names[Self.wireKey] = wireToken
-        guard let host, let chatNoted, !isReadOnly, JSONSerialization.isValidJSONObject(names),
-              let data = try? JSONSerialization.data(withJSONObject: names) else { return }
+        guard let host, let chatNoted, !isReadOnly else { return }
+        var names = RemoteAcpmuxFastFraming.sendableChatNames(summary)
+        names[Self.wireKey] = .string(wireToken)
+        let snapshot = names
         // A tab whose record holds another name of the chat (its session name) reads it under that name too, and a Cloud
         // machine's own tab names its chat under the daemon's store host (`registry:<id>`, ``linksAlias``), as its links are noted.
         let alias = state.withLock { $0.session }.flatMap { $0 != summary["sessionId"] as? String ? $0 : nil }
@@ -774,7 +779,8 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         // The wire held weakly (its `Mutex` state cannot be captured by value): a closed wire's late note is dropped.
         let deliver: @Sendable () -> Void = { [weak self] in
             MainDelivery().run {
-                guard let self, var summary = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+                guard let self else { return }
+                var summary = snapshot.mapValues(\.anyValue)
                 // Checked and recorded under one lock: a close after it detaches what this note writes (its detach is
                 // delivered on the main actor after this), and a close before it drops this note.
                 let sessions = [summary["sessionId"] as? String, alias].compactMap(\.self)
@@ -801,23 +807,12 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     /// The fields of a chat summary its names are read from (`AgentTurnStateStore.remoteFields`), each string capped at
     /// 4096 characters and at most 8 former names: what ``noteChat(_:)`` hands on of another machine's summary.
     static func chatNames(_ summary: [String: Any]) -> [String: Any] {
-        // By Unicode scalars: one `Character` may stack any number of combining marks.
-        func capped(_ text: String) -> String { String(String.UnicodeScalarView(text.unicodeScalars.prefix(4096))) }
-        var names: [String: Any] = [:]
-        for key in ["sessionId", "title", "titleSource", "lastPrompt", "name", "harness", "family", "displayName"] {
-            if let text = summary[key] as? String { names[key] = capped(text) }
-        }
-        // The turn state (`AgentTurnStateStore.remoteIndicators`): one short word and a flag, never anything else.
-        if let indicator = summary["indicator"] as? String, indicator.utf8.count <= 16 { names["indicator"] = indicator }
-        if let unread = summary["unread"] as? Bool { names["unread"] = unread }
-        if let former = summary["formerNames"] as? [Any] {
-            names["formerNames"] = former.suffix(8).compactMap { ($0 as? String).map(capped) }
-        }
-        return names
+        RemoteAcpmuxFastFraming.sendableChatNames(summary).mapValues(\.anyValue)
     }
 
     /// acpmux answers `hasMore`; the page's replay loop reads `more`, so both are set.
-    private static func withMore(_ result: Data) -> Data {
+    static func withMore(_ result: Data) -> Data {
+        if let fast = RemoteAcpmuxJSON.withMoreFast(result) { return fast }
         guard var object = (try? JSONSerialization.jsonObject(with: result)) as? [String: Any],
               object["more"] == nil else { return result }
         object["more"] = object["hasMore"] ?? false
@@ -842,27 +837,13 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     func pushed(_ event: AgentSessionRemoteEvent) {
         switch event {
         case .record(let data):
-            guard let record = try? JSONSerialization.jsonObject(with: data) else { return }
-            notify("_acpmux/event", record)
-            if firstTokenIsOwed, Self.isFirstToken(record) { tell("first token") }
+            RemoteAcpmuxFastFraming.pushRecord(data, on: self)
         case .permission(let data):
-            guard let request = try? JSONSerialization.jsonObject(with: data) else { return }
-            notify("_acpmux/permission_pending", request)
+            RemoteAcpmuxFastFraming.pushPermission(data, on: self)
         case .changed(let data):
-            guard let change = try? JSONSerialization.jsonObject(with: data) else { return }
-            // A child's change (the daemon streams only this session's descendants): a new child
-            // joins the chat's Subagents summary and the sidebar's tree.
-            if let changed = change as? [String: Any], let session = changed["session"] as? [String: Any],
-               let id = changed["sessionId"] as? String {
-                // Noted under the session it was checked against, never the one its summary claims.
-                if names(id) { var session = session; session["sessionId"] = id; noteChat(session) } else { noteLinks([session]) }
-            }
-            notify("_acpmux/session_changed", change)
+            RemoteAcpmuxFastFraming.pushChanged(data, on: self)
         case .presence(let data):
-            // Only this chat's set (the daemon streams no other's).
-            guard let presence = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  names(presence["sessionId"]) else { return }
-            notify("_acpmux/presence", presence)
+            RemoteAcpmuxFastFraming.pushPresence(data, on: self)
         case .hostCall(let data):
             hostCalled(data)
         case .closed(let reason):
@@ -943,7 +924,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     }
 
     /// True when `value` names this chat's session (the tab's, or acpmux's id for it).
-    private func names(_ value: Any?) -> Bool {
+    func names(_ value: Any?) -> Bool {
         guard let name = value as? String else { return false }
         return state.withLock { state in state.session != nil && (name == state.session || name == state.resolved) }
     }
@@ -1046,11 +1027,11 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         emit(id.map { #"{"jsonrpc":"2.0","id":\#($0),"result":"# + String(decoding: Self.json(result), as: UTF8.self) + "}" })
     }
 
-    private func notify(_ method: String, _ params: Any) {
+    func notify(_ method: String, _ params: Any) {
         emit(String(decoding: Self.json(["jsonrpc": "2.0", "method": method, "params": params]), as: UTF8.self))
     }
 
-    private func emit(_ text: String?) {
+    func emit(_ text: String?) {
         guard let text else { return }
         let onFrame = state.withLock { $0.closed ? nil : $0.onFrame }
         onFrame?(text)
@@ -1064,7 +1045,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
 
     /// Whether a timeline still waits for this chat's first token: a wire with one to tell, open, that has not told it.
     /// The records are read for it only while this holds.
-    private var firstTokenIsOwed: Bool {
+    var firstTokenIsOwed: Bool {
         milestone != nil && state.withLock { !$0.closed && !$0.told.contains("first token") }
     }
 

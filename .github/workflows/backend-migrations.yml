@@ -308,6 +308,8 @@ jobs:
           sparse-checkout: &backend-migrations-sparse |
             /.gitmodules
             /backend/
+            /clients/ts/
+            /workers/cmux-vm/sdk/
             /scripts/cmux-next/release/bun.lock
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:

@@ -2484,6 +2484,7 @@ jobs:
           python3 tests/test_ci_decide_skip_unchanged_app.py
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
+          python3 tests/test_ci_capture_and_plan_speedups.py
           python3 tests/test_ci_infra_lay_checkout_sparse.py
           python3 tests/test_ci_infra_overlay_retired.py
           python3 tests/test_ci_infra_overlay_steps.py
