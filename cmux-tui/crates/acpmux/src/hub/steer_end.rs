@@ -68,6 +68,11 @@ struct HandoffSteer {
     turn_id: String,
     next_gen: u64,
     live: std::collections::BTreeSet<u64>,
+    /// Prompts entered for this turn whose inbound ACP response has not yet passed `tap`,
+    /// mapping generation to the steer's `promptId` (`None` for the turn's opening prompt).
+    tap_live: std::collections::BTreeMap<u64, Option<String>>,
+    /// Steer `promptId`s already announced with `steer_read` on a handoff.
+    read_emitted: std::collections::HashSet<String>,
     fallback: Option<Value>,
 }
 
@@ -99,7 +104,7 @@ impl<'a> HandoffSlot<'a> {
         Self { session, turn_id, seq: std::sync::atomic::AtomicU64::new(NO_HANDOFF_SEQ) }
     }
 
-    fn enter(&self, steer: bool) {
+    fn enter(&self, steer: bool, prompt_id: Option<String>) {
         let mut all = handoffs();
         let g = if !steer {
             let h = all.entry(self.session.id.clone()).or_default();
@@ -108,6 +113,9 @@ impl<'a> HandoffSlot<'a> {
             h.next_gen = 1;
             h.live.clear();
             h.live.insert(0);
+            h.tap_live.clear();
+            h.tap_live.insert(0, None);
+            h.read_emitted.clear();
             h.fallback = None;
             0
         } else if let Some(h) = all.get_mut(&self.session.id)
@@ -116,6 +124,7 @@ impl<'a> HandoffSlot<'a> {
             let g = h.next_gen;
             h.next_gen = g.saturating_add(1);
             h.live.insert(g);
+            h.tap_live.insert(g, prompt_id);
             g
         } else {
             return;
@@ -133,6 +142,7 @@ impl<'a> HandoffSlot<'a> {
             return HandoffOutcome::Normal;
         };
         h.live.remove(&g);
+        h.tap_live.remove(&g);
         let has_newer = h.live.iter().any(|&other| other > g);
         let outcome = if has_newer
             && let Ok(value) = answer
@@ -174,6 +184,7 @@ impl Drop for HandoffSlot<'_> {
                 return;
             };
             h.live.remove(&g);
+            h.tap_live.remove(&g);
             let fallback = if h.live.is_empty() { h.fallback.take() } else { None };
             release_idle(&mut all, &self.session.id);
             fallback
@@ -328,7 +339,12 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
         }
         delivery_started.store(true, std::sync::atomic::Ordering::SeqCst);
         if handoff_steer {
-            handoff_slot.enter(steer);
+            let prompt_id = steer
+                .then(|| params.pointer("/_meta/promptId").and_then(Value::as_str))
+                .flatten()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+            handoff_slot.enter(steer, prompt_id);
         }
         // A turn acpmux ended on its own says why here, after the stop's text the harness wrote
         // as the person's (`cut_cause.rs`).
@@ -823,6 +839,48 @@ impl Hub {
         }
         merge_mux_meta(&mut r, json!({"promptId": prompt_id, "turnId": turn_id, "steer": true}));
         Ok(r)
+    }
+
+    /// Called synchronously from `tap.rs` when an inbound ACP response arrives, before the next
+    /// stdout line (`agent_message_chunk`) is parsed. On an agent that resolves the earlier prompt
+    /// `end_turn` immediately on steer handoff (`answers_earlier_prompt_early`, i.e. `agy acp`),
+    /// cuts the open reply segment and emits `steer_read` for the handed-off steer(s) so chunks
+    /// answering the steer start a new assistant bubble below the steer instead of gluing onto
+    /// the pre-steer bubble and reordering the steer above it at turn end.
+    pub(super) fn on_steer_handoff_response(&self, session: &Arc<Session>, result: &Value) {
+        let Some(stop_reason) = result.get("stopReason").and_then(Value::as_str) else {
+            return;
+        };
+        let handoff = {
+            let mut all = handoffs();
+            let Some(h) = all.get_mut(&session.id) else {
+                return;
+            };
+            let Some((earliest, _)) = h.tap_live.pop_first() else {
+                return;
+            };
+            let Some((&next_gen, next_pid)) = h.tap_live.first_key_value() else {
+                return;
+            };
+            if stop_reason != "end_turn" || next_gen <= earliest {
+                return;
+            }
+            let newly_read =
+                next_pid.as_ref().filter(|pid| h.read_emitted.insert((*pid).clone())).cloned();
+            Some((h.turn_id.clone(), newly_read))
+        };
+        if let Some((turn_id, newly_read)) = handoff {
+            {
+                let mut st =
+                    session.stream.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                st.reply_segment = None;
+                st.open_message = None;
+            }
+            if let Some(prompt_id) = newly_read {
+                let msg = json!({"promptId": prompt_id, "turnId": turn_id});
+                self.append(session, "mux", "steer_read", msg);
+            }
+        }
     }
 
     /// Another agent's steer a Stop ended the turn of before its agent read it (`steer_turn`):
