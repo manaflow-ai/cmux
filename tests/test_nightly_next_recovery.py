@@ -540,6 +540,7 @@ class FailureIssueTests(unittest.TestCase):
         # The loop run: published-build passes its own jobs through (run_tail false), and the rest of the tail skips.
         push = {name: outcome[name] for name in self.PUSH_JOBS}
         push["nightly-next-one"] = "skipped"  # NIGHTLY_NEXT_ONE_JOB unset
+        push["nightly-next-one-publish"] = "skipped"  # publishes for nightly-next-one (RFD 0217)
         push["early-nightly-webviews"] = "skipped"  # one-job mode only
         push["admit-nightly-next-source"] = "skipped"  # one-job mode only (decide.one_job == 'true')
         push.update(dict.fromkeys(self.TAIL_JOBS, "skipped"))
@@ -559,7 +560,7 @@ class FailureIssueTests(unittest.TestCase):
             record = dict(decide, cross_run="true", run_tail="true", publish_result=push["publish-nightly"],
                           push_clean="false" if any(push[n] in ("failure", "cancelled") for n in dispatch_needs) else "true",
                           **publish_outputs)
-            tail = dict.fromkeys((*self.PUSH_JOBS, "nightly-next-one", "early-nightly-webviews",
+            tail = dict.fromkeys((*self.PUSH_JOBS, "nightly-next-one", "nightly-next-one-publish", "early-nightly-webviews",
                                  "admit-nightly-next-source"), "skipped")
             tail.update({name: outcome[name] for name in self.TAIL_JOBS})
             reports |= job_runs("report-nightly-failure", tail, {"published-build": record})

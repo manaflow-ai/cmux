@@ -45,7 +45,8 @@ import expr  # noqa: E402
 REPO = HERE.parents[1]
 DEFAULT_WORKFLOW = REPO / ".github" / "workflows" / "nightly.yml"
 SCENARIOS = HERE / "scenarios"
-PUBLISHERS = ("nightly-next-one", "publish-nightly")
+# RFD 0217: nightly-next-one signs and hands the build to nightly-next-one-publish, which writes the feed.
+PUBLISHERS = ("nightly-next-one-publish", "publish-nightly")
 DEFAULT_RUNNER_LABELS = ["cmux-linux"]
 _VCPU_LABEL = re.compile(r"^(?:cmux-linux|cmux-owned-build-x64)-(\d+)vcpu$")
 _VCPU_NEED = re.compile(r"^cmux-need-(\d+)c$")
@@ -1060,7 +1061,7 @@ class Sim:
                    # run (resolve-leave-build-slot.sh's same-commit owner) reads it once and ends at its bound.
                    "SAME_SHA_WAIT_MINUTES": "0", "SAME_SHA_POLL_SECONDS": "0",
                    **NO_NETWORK}
-            if name == "nightly-next-one":
+            if name in ("nightly-next-one", "nightly-next-one-publish"):
                 env["IN_SLOT"] = "1"
                 env.setdefault("BUILD_SHA", run.jobs["resolve-nightly-cmux-tui-client"].outputs.get("build_sha", ""))
             env.update({k: v for k, v in job_env.items() if isinstance(v, str)})
@@ -1228,7 +1229,7 @@ class Sim:
             out.append(f"decide: should_build={o.get('should_build')} should_publish={o.get('should_publish')} "
                        f"one_job={o.get('one_job')} no_publish={o.get('no_publish')}")
         one_job = (d.outputs.get("one_job") == "true") if d else False
-        for p in (("nightly-next-one",) if one_job else ("publish-nightly",)):
+        for p in (("nightly-next-one", "nightly-next-one-publish") if one_job else ("publish-nightly",)):
             js = run.jobs.get(p)
             if not js:
                 continue
@@ -1236,7 +1237,7 @@ class Sim:
             line = f"{p}: {state}"
             if js.why:
                 line += f" ({js.why})"
-            if state == "success" and not published(js):
+            if state == "success" and p in PUBLISHERS and not published(js):
                 o = js.outputs
                 line += (f" ran but did not publish: left={o.get('left')} refused={o.get('refused')} "
                          f"feed_written={o.get('feed_written')} already_published={o.get('already_published')}")
@@ -1320,7 +1321,7 @@ def published(js: JobState) -> bool:
         return False
     if o.get("already_published") == "true":
         return False
-    if js.name == "nightly-next-one":
+    if js.name == "nightly-next-one-publish":
         return o.get("feed_written") == "true"  # the nightly-next feed is the publication
     return o.get("feed_written") == "true" or o.get("tag_status") == "updated"
 

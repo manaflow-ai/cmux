@@ -36,6 +36,9 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 JOB = "nightly-next-one"
+# RFD 0217 (Leo: "signer only signs, compile anywhere"): the signer selects the build and hands it to this job,
+# which publishes it from the need-secret pool and forwards the signer's outputs.
+PUBLISH_JOB = "nightly-next-one-publish"
 GATE_ON = "needs.decide.outputs.one_job == 'true'"
 GATE_OFF = "needs.decide.outputs.one_job != 'true'"
 PREBUILD_GATE = f" && ({GATE_OFF} || vars.NIGHTLY_NEXT_PREBUILD == 'on')"
@@ -384,7 +387,7 @@ echo provenance > "$2.ref"
         self.assertLess(claim, first_secret, "the claim script runs before any secret is in reach")
 
     def test_it_keeps_the_split_paths_checks(self) -> None:
-        names = [str(s.get("name") or "") for s in self.job.get("steps") or []]
+        names = [str(s.get("name") or "") for job in (JOB, PUBLISH_JOB) for s in self.jobs[job].get("steps") or []]
         for name in ("Import signing cert", "Codesign apps", "Notarize app ticket through final DMG",
                      "Delete signing keychain after the DMG signature", "Gate distribution with syspolicy_check",
                      "Generate Sparkle appcasts (nightly)", "Verify version surfaces",
@@ -475,18 +478,18 @@ echo provenance > "$2.ref"
         for name in ("published-build", "dispatch-published-in", "retry-nightly-next", "report-nightly-failure",
                      "attest-nightly-remote-daemon"):
             job = self.jobs[name]
-            self.assertIn(JOB, job["needs"], f"{name} does not need {JOB}")
-            self.assertIn(f"needs.{JOB}.", one_line(job.get("if")), f"{name} if does not read {JOB}")
+            self.assertIn(PUBLISH_JOB, job["needs"], f"{name} does not need {PUBLISH_JOB}")
+            self.assertIn(f"needs.{PUBLISH_JOB}.", one_line(job.get("if")), f"{name} if does not read {PUBLISH_JOB}")
         attest_if = one_line(self.jobs["attest-nightly-remote-daemon"].get("if"))
         self.assertIn(
-            "needs.nightly-next-one.result == 'success' && needs.nightly-next-one.outputs.feed_written == 'true' && "
-            "needs.nightly-next-one.outputs.left != 'true'",
+            f"needs.{PUBLISH_JOB}.result == 'success' && needs.{PUBLISH_JOB}.outputs.feed_written == 'true' && "
+            f"needs.{PUBLISH_JOB}.outputs.left != 'true'",
             attest_if,
         )
         retry = one_line(self.jobs["retry-nightly-next"]["if"])
-        self.assertIn(f"needs.{JOB}.result != 'success'", retry)
-        # The one job publishes the outputs publish-nightly and build-nightly-app give the record.
-        outputs = self.job.get("outputs") or {}
+        self.assertIn(f"needs.{PUBLISH_JOB}.result != 'success'", retry)
+        # The publication job forwards the signer's outputs and adds its own; together they are the record's.
+        outputs = self.jobs[PUBLISH_JOB].get("outputs") or {}
         for name in ("already_published", "behind", "behind_hours", "build", "build_sha", "downloads", "refused",
                      "source", "source_archive", "tag_status", "tested_pattern", "tip_sha", "variant_pattern",
                      "daemon_build", "daemon_version", "feed_check", "refusal_reason", "feed_written"):
@@ -513,11 +516,14 @@ echo provenance > "$2.ref"
         steps = self.job.get("steps") or []
         names = [s.get("name") for s in steps]
         blobs = [yaml.safe_dump(s) for s in steps]
-        first, second, sparkle = (names.index(n) for n in self.STRAY_CHECKS)
-        for index in (first, second, sparkle):
+        first = names.index(self.STRAY_CHECKS[0])
+        sparkle = names.index(self.STRAY_CHECKS[2])
+        for index in (first, sparkle):
             self.assertIn("refuse_stray_processes.py", run_body(steps[index]))
             self.assertNotIn("secrets.", blobs[index])
         signing = [i for i, b in enumerate(blobs) if self.SIGNING_SECRET.search(b)]
+        self.assertTrue(signing)
+        self.assertLess(first, min(signing), "the first check precedes the first signing secret")
         # The base warm checkout mints a read-only installation token before the first build fence. It uses the
         # same App credentials as publication, but cannot publish and is deliberately scoped to contents: read.
         warm_fetch = [i for i, step in enumerate(steps) if step.get("id") == "warm-fetch-token"]
@@ -526,56 +532,25 @@ echo provenance > "$2.ref"
         self.assertLess(warm_index, first)
         self.assertIs(steps[warm_index].get("continue-on-error"), True)
         self.assertIn("permission-contents: read", blobs[warm_index])
-        publication = [i for i, b in enumerate(blobs)
+        # RFD 0217: the signer holds no publication credential; nightly-next-one-publish does, on another runner,
+        # behind its own check and with no signing secret and no step from the bundle.
+        self.assertEqual([names[i] for i, b in enumerate(blobs)
+                          if "permission-contents: write" in b or "steps.writer-token." in b], [])
+        self.assertNotIn(self.STRAY_CHECKS[1], names)
+        self.assertFalse(any(step.get("id") == "one-pkg" for step in steps))
+        pub = self.jobs[PUBLISH_JOB].get("steps") or []
+        pub_names = [s.get("name") for s in pub]
+        pub_blobs = [yaml.safe_dump(s) for s in pub]
+        second = pub_names.index(self.STRAY_CHECKS[1])
+        self.assertIn("refuse_stray_processes.py", run_body(pub[second]))
+        self.assertNotIn("secrets.", pub_blobs[second])
+        publication = [i for i, b in enumerate(pub_blobs)
                        if self.PUBLICATION_SECRET.search(b)
-                       and ("permission-contents: write" in b or "steps.writer-token." in b)
-                       and i != warm_index]
-        self.assertTrue(signing and publication)
-        self.assertLess(first, min(signing), "the first check precedes the first signing secret")
-        # The publication fence precedes the first step that materializes publication credentials. Anchored
-        # aliases may expand to setup steps before that credential-bearing step, so adjacency is not guaranteed.
-        self.assertLess(second, min(publication), "the second check precedes the publication secrets")
-        # The post-feed deltas are their own job now (nightly-next-deltas, ask-c0123d25e8): past the publication
-        # check this job holds no signing secret, and the release no longer waits for the deltas.
-        # One exception: the pre-warming .pkg's notarization (docs/ci/nightly-workflow-notes/
-        # 2026-11-30-nightly-next-pkg-in-one.md) runs the workflow commit's tooling behind its own stray check,
-        # with no step from the bundle after the publication check.
-        late = [i for i in signing if i > second]
-        pkg = [i for i in late if steps[i].get("id") == "one-pkg"]
-        self.assertEqual([names[i] for i in late if i not in pkg], [])
-        for i in pkg:
-            fence = steps[i - 1]
-            self.assertEqual(fence.get("id"), "one-pkg-fence")
-            self.assertIn("refuse_stray_processes.py", run_body(fence))
-            self.assertIn('"$PUBLISH_TOOLING/ci/nightly-steps/next-pkg.sh"', run_body(steps[i]))
-            self.assertNotIn("APPLE_CERTIFICATE", blobs[i])
-            self.assertFalse([n for n in names[second:i] if n in self.BUNDLE_RUNNERS])
-        hand = steps[names.index("Hand the deltas job its inputs")]
-        self.assertIs(hand.get("continue-on-error"), True)
-        self.assertNotIn("secrets.", yaml.safe_dump(hand))
-        self.assertIn("steps.upload_next_appcasts.outputs.feed_written == 'true'", one_line(hand.get("if")))
-        self.assertIn("!env.LEFT_SLOT", one_line(hand.get("if")))
-
-        runners = [names.index(n) for n in self.BUNDLE_RUNNERS]
-        before = [i for i in signing if i < sparkle]
-        after = [i for i in signing if i > sparkle and i not in pkg]
-        # Past the Sparkle check only the Sparkle key: the one secret whose step follows the bundle's checks
-        # (the pre-feed appcast).
-        self.assertTrue(after)
-        for index in after:
-            self.assertRegex(blobs[index], self.SPARKLE_SECRET, names[index])
-            self.assertIsNone(re.search(r"secrets\.(APPLE_|ASC_API_)", blobs[index]), names[index])
-        self.assertGreater(sparkle, max(runners), "the Sparkle check comes after the last step that runs the bundle")
-        # The bases/notes fetch overlaps notarization. Delta construction needs the final immutable DMG.
-        for name in ("Start the nearest bases and the notes fetch (no key, no token)",
-                     "Start the nearest deltas and the notes fetch (no key, no token)"):
-            self.assertIsNone(re.search(r"secrets\.|steps\.[a-z-]*token", blobs[names.index(name)]), name)
-        for index in runners:
-            # Nothing from the bundle runs while the signing secrets are in the job, and the publication check
-            # comes after the last of them, so nothing such a step left behind meets the publication secrets.
-            self.assertGreater(index, max(before), names[index])
-            self.assertLess(index, sparkle, names[index])
-            self.assertLess(index, second, names[index])
+                       and ("permission-contents: write" in b or "steps.writer-token." in b)]
+        self.assertTrue(publication)
+        self.assertLess(second, min(publication), "the publication check precedes the publication secrets")
+        self.assertEqual([pub_names[i] for i, b in enumerate(pub_blobs) if self.SIGNING_SECRET.search(b)], [])
+        self.assertEqual([n for n in self.BUNDLE_RUNNERS if n in pub_names], [])
 
     def test_the_deltas_follow_the_feed_in_their_own_job(self) -> None:
         # Leo (ask-c0123d25e8): "why so long that they didnt publish either tho cuz it's been 5h". The ~5 min of
@@ -604,9 +579,9 @@ echo provenance > "$2.ref"
         prebuild_job = jobs["nightly-next-deltas-prebuild"]
         job = jobs["nightly-next-deltas"]
         publish_job = jobs["nightly-next-deltas-publish"]
-        self.assertIn("nightly-next-one", prebuild_job.get("needs") or [])
-        self.assertIn("needs.nightly-next-one.outputs.feed_written == 'true'", one_line(prebuild_job.get("if")))
-        self.assertIn("needs.nightly-next-one.outputs.left != 'true'", one_line(prebuild_job.get("if")))
+        self.assertIn(PUBLISH_JOB, prebuild_job.get("needs") or [])
+        self.assertIn(f"needs.{PUBLISH_JOB}.outputs.feed_written == 'true'", one_line(prebuild_job.get("if")))
+        self.assertIn(f"needs.{PUBLISH_JOB}.outputs.left != 'true'", one_line(prebuild_job.get("if")))
         self.assertIn("nightly-next-deltas-prebuild", job.get("needs") or [])
         self.assertIn("needs.nightly-next-deltas-prebuild.outputs.handed == 'true'", one_line(job.get("if")))
         self.assertIn("nightly-next-deltas", publish_job.get("needs") or [])
@@ -642,7 +617,7 @@ echo provenance > "$2.ref"
         self.assertIn(f"steps.{feed['id']}.outcome != 'success'", one_line(download.get("if")))
         self.assertLess(pre_names.index(feed["name"]), pre_names.index(download["name"]))
         self.assertEqual((prebuild_job.get("env") or {}).get("DMG_SHA256"),
-                         "${{ needs.nightly-next-one.outputs.deltas_dmg_sha256 }}")
+                         "${{ needs.nightly-next-one-publish.outputs.deltas_dmg_sha256 }}")
         prebuild = pre_steps[pre_names.index("Build the deltas without the key")]
         self.assertIn("appcast-with-nearest-deltas.sh prebuild", run_body(prebuild))
         handoff = pre_steps[pre_names.index("Hand the signer the DMG, its bases and the deltas")]
@@ -752,50 +727,44 @@ echo provenance > "$2.ref"
                 with self.subTest(name=name):
                     self.assertNotEqual(run(name).returncode, 0)
 
-    def test_a_newer_push_takes_the_mac_after_the_feed(self) -> None:
-        # Leo, 2026-11-25: "Just keep the train going like 24/7, constantly." Once the feed is written and
-        # nightly-next moved on, the size report and the deltas (6-7 min of the signing Mac) skip.
+    def test_the_signer_frees_its_mac_once_it_hands_the_build_on(self) -> None:
+        # Leo, 2026-11-25: "Just keep the train going like 24/7, constantly." RFD 0217: the signer no longer
+        # writes the feed, so it has no post-feed hand-off; it ends a few uploads after handing the selected build
+        # to nightly-next-one-publish, and a newer push takes the Mac then.
         steps = self.job["steps"]
         names = [s.get("name") for s in steps]
-        hand = names.index("Hand the Mac to a newer nightly-next push after the feed")
-        self.assertIs(steps[hand].get("continue-on-error"), True)
-        self.assertIn("feed_written == 'true'", one_line(steps[hand].get("if")))
-        self.assertIn("newer-push-waiting.sh", steps[hand]["run"])
-        for name in ("Refuse stray processes before the notary key", "Hand the deltas job its inputs"):
+        self.assertNotIn("Hand the Mac to a newer nightly-next push after the feed", names)
+        self.assertNotIn("Refuse stray processes before the notary key", names)
+        hand = names.index("Hand the selected build to the publication job")
+        self.assertLess(names.index("Select the build to publish"), hand)
+        for name in ("Upload SSH daemon assets", "Upload SSH daemon assets (retry)",
+                     "Keep the nightly-next dSYMs for publication", "Keep the cmux-tui client dSYMs for Sentry",
+                     "Hand the deltas job its inputs", "Bundle size budget"):
             self.assertGreater(names.index(name), hand, name)
-            self.assertIn("!env.NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
-        # cmux#82049: the bundle size report runs after the feed even when a newer push waits.
-        size = names.index("Bundle size budget")
-        self.assertGreater(size, hand)
-        self.assertNotIn("NEWER_PUSH_WAITING", one_line(steps[size].get("if")))
-        pkg = names.index("Build, sign, notarize and upload the pre-warming .pkg")
-        self.assertGreater(pkg, names.index("Refuse stray processes before the notary key"))
-        self.assertIn("steps.one-pkg-fence.outcome == 'success'", one_line(steps[pkg].get("if")))
-        # Read the live ref after uploads that are still needed when a new push arrives mid-upload.
-        for name in ("Upload nightly variant artifacts", "Upload nightly variant artifacts (retry)",
-                     "Upload tested DMG digests", "Upload tested DMG digests (retry)",
-                     "Upload SSH daemon assets", "Upload SSH daemon assets (retry)",
-                     "Keep the nightly-next dSYMs for publication", "Keep the cmux-tui client dSYMs for Sentry"):
-            self.assertLess(names.index(name), hand, name)
             self.assertNotIn("NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
+        pub = [s.get("name") for s in self.jobs[PUBLISH_JOB]["steps"]]
+        for name in ("Upload nightly variant artifacts", "Upload nightly variant artifacts (retry)",
+                     "Upload tested DMG digests", "Upload tested DMG digests (retry)"):
+            self.assertIn(name, pub)
 
     def test_bundle_size_report_runs_after_signing_and_publication(self) -> None:
+        # RFD 0217: the report measures final-dmg/ with hdiutil, so it stays on the signer's Mac, after the
+        # hand-off, and reads the pre-publication GitHub release path instead of the feed it no longer writes.
         steps = self.job["steps"]
         names = [step.get("name") for step in steps]
         report = names.index("Bundle size budget")
-        for name in ("Upload nightly-next appcasts to R2",
-                     "Build, sign, notarize and upload the pre-warming .pkg",
-                     "Release the Nightly build source reservation"):
+        for name in ("Notarize app ticket through final DMG", "Hand the selected build to the publication job"):
             self.assertLess(names.index(name), report, name)
+        self.assertLess(report, names.index("Release the Nightly build source reservation"))
         self.assertLess(report, names.index("Wipe this job's credentials and temp files"))
         self.assertNotIn("Start the bundle size budget", names)
         step = steps[report]
         self.assertEqual(step["timeout-minutes"], 5)
         self.assertIs(step["continue-on-error"], True)
         self.assertIn("verify-final-dmg-bundle-size-budget.sh", step["run"])
-        self.assertIn("steps.upload_next_appcasts.outputs.feed_written == 'true'", one_line(step["if"]))
-        self.assertEqual(step["env"]["BUNDLE_SIZE_PUBLISHED_FEED"], "nightly-out/appcast-arm64.xml")
-        self.assertNotIn("GH_DOWNLOAD_TOKEN", step["env"])
+        self.assertIn("steps.source.outcome == 'success'", one_line(step["if"]))
+        self.assertNotIn("BUNDLE_SIZE_PUBLISHED_FEED", step["env"])
+        self.assertIn("GH_DOWNLOAD_TOKEN", step["env"])
 
     def test_newer_push_waiting_reads_the_moved_ref(self) -> None:
         script = ROOT / "scripts/ci/nightly-steps/newer-push-waiting.sh"
@@ -862,7 +831,7 @@ echo provenance > "$2.ref"
         self.assertLess(join, next(i for i, n in enumerate(names) if n.startswith("Import signing cert")))
 
     def test_the_language_packs_upload_beside_the_download_and_land_before_the_feed(self) -> None:
-        steps = self.job.get("steps") or []
+        steps = self.jobs[PUBLISH_JOB].get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
         start = names.index("Start the language packs beside the download publish")
         download = names.index("Publish the nightly-next download to R2")

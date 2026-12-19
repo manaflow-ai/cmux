@@ -379,25 +379,35 @@ def counterpart_problem(workflows: dict, routes: dict, target: str):
     return f"{workflow} job {job_id!r} step {name!r} does not run for a {BASE} pull request: {reasons[0]}"
 
 
+def gate_segments(gates: dict) -> list:
+    """(job, until) of gates and of each gates["then"] entry: the publishing jobs in order, each to its last gating
+    step. nightly-next-one hands its build to nightly-next-one-publish (RFD 0217), whose Final publication gate
+    publishes."""
+    return [(gates.get("job"), gates.get("until"))] + [(g.get("job"), g.get("until")) for g in gates.get("then") or []]
+
+
 def gating_steps(workflows: dict, gates: dict) -> list:
-    """The step keys of gates["job"] (nightly.yml) before gates["until"] that are not continue-on-error: true."""
-    job = jobs(workflows.get("nightly.yml") or {}).get(gates.get("job")) or {}
-    names = [step_key(step) for step in job.get("steps") or []]
-    if gates.get("until") not in names:
-        return []
-    steps = (job.get("steps") or [])[:names.index(gates["until"])]
-    return [step_key(step) for step in steps if step.get("continue-on-error") is not True
-            and str(step.get("uses") or "").split("@", 1)[0] not in PLUMBING_ACTIONS]
+    """(job, step key) of each segment's job (nightly.yml) before its until that are not continue-on-error: true."""
+    out = []
+    for job_name, until in gate_segments(gates):
+        job = jobs(workflows.get("nightly.yml") or {}).get(job_name) or {}
+        names = [step_key(step) for step in job.get("steps") or []]
+        if until not in names:
+            continue
+        steps = (job.get("steps") or [])[:names.index(until)]
+        out += [(job_name, step_key(step)) for step in steps if step.get("continue-on-error") is not True
+                and str(step.get("uses") or "").split("@", 1)[0] not in PLUMBING_ACTIONS]
+    return out
 
 
 def gate_problems(workflows: dict, registry: dict, entries: dict) -> list:
     gates = registry.get("gates")
     if gates is None:
         return []
-    job, until = gates.get("job"), gates.get("until")
-    names = [step_key(s) for s in (jobs(workflows.get("nightly.yml") or {}).get(job) or {}).get("steps") or []]
-    if until not in names:
-        return [f"gates: nightly.yml job {job!r} has no step {until!r}; name the publishing job and its last step"]
+    for job, until in gate_segments(gates):
+        names = [step_key(s) for s in (jobs(workflows.get("nightly.yml") or {}).get(job) or {}).get("steps") or []]
+        if until not in names:
+            return [f"gates: nightly.yml job {job!r} has no step {until!r}; name the publishing job and its last step"]
     gating = gating_steps(workflows, gates)
     allowed = set(gates.get("pr_grandfathered") or [])
     every_tier = set(gates.get("every_tier") or [])
@@ -408,7 +418,7 @@ def gate_problems(workflows: dict, registry: dict, entries: dict) -> list:
         if workflow not in callers or "outputs." in callers[workflow]:
             problems.append(f"gates.every_tier: pr-router.yml does not call {workflow!r} on every head (a job whose "
                             "`if:` reads no route output)")
-    for name in gating:
+    for job, name in gating:
         entry = entries.get(("nightly.yml", job, name)) or {}
         if "pr" in entry and str(entry["pr"]).split(":", 1)[0] in every_tier:
             continue
@@ -418,8 +428,9 @@ def gate_problems(workflows: dict, registry: dict, entries: dict) -> list:
                 "step that runs on landing heads ({\"table\": \"<ci/steps.toml step>\"}, the step naming it in "
                 "`nightly`), not a \"pr\" counterpart a landing head may skip; or plumbing / nightly_only")
     for name in sorted(allowed):
-        entry = entries.get(("nightly.yml", job, name)) or {}
-        if name not in gating or "pr" not in entry:
+        pr_gating = [job for job, gated in gating if gated == name
+                     and "pr" in (entries.get(("nightly.yml", job, name)) or {})]
+        if not pr_gating:
             problems.append(f"gates.pr_grandfathered: {name!r} is no longer a gating \"pr\" step; remove it "
                             "(the list only shrinks)")
     return problems

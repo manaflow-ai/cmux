@@ -3,9 +3,9 @@
     "nightly.yml"
   ],
   "gates": {
-    "note": "nightly-next-one publishes the nightly; every blocking step before the Final publication gate stops it. pr_grandfathered: gating steps whose pr counterpart predates the rule; it only shrinks (tests/test_nightly_step_coverage.py gate_problems)",
+    "note": "nightly-next-one signs the nightly and hands it to nightly-next-one-publish (RFD 0217), which publishes it; every blocking step of nightly-next-one before the hand-off, then of nightly-next-one-publish before the Final publication gate, stops it. pr_grandfathered: gating steps whose pr counterpart predates the rule; it only shrinks (tests/test_nightly_step_coverage.py gate_problems)",
     "job": "nightly-next-one",
-    "until": "Final publication gate",
+    "until": "Hand the selected build to the publication job",
     "every_tier": [],
     "pr_grandfathered": [
       "Build immutable SSH daemon assets once for every app variant",
@@ -37,6 +37,12 @@
       "Wait for the build commit's tree-commit marker",
       "Wait through GitHub API rate limits in this job's gh calls",
       "libghostty-vt Zig packages are covered by the notices"
+    ],
+    "then": [
+      {
+        "job": "nightly-next-one-publish",
+        "until": "Final publication gate"
+      }
     ]
   }
 }

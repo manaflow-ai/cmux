@@ -535,7 +535,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 if name in {"publish-nightly-next-github", "keep-published-dsyms"}:
                     self.assertIn("needs.published-build.outputs.cross_run != 'true'", str(job.get("if")))
                 elif name == "nightly-next-variant-from-r2":
-                    self.assertIn("needs.nightly-next-one.outputs.feed_written == 'true'", str(job.get("if")))
+                    self.assertIn("needs.nightly-next-one-publish.outputs.feed_written == 'true'", str(job.get("if")))
                 ids = [step.get("id") for step in steps(name)]
                 self.assertNotIn(CLAIM_GATE_ID, ids)
                 self.assertFalse(any(CLAIM in str(step.get("run", "")) for step in steps(name)))

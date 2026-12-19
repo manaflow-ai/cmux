@@ -89,7 +89,7 @@ class WorkflowTest(unittest.TestCase):
                 publishers.append(name)
                 after = steps[steps.index("Publish the nightly-next download to R2") + 1]
                 self.assertEqual(after, "Write the build manifest for this app-input digest", name)
-        self.assertIn("nightly-next-one", publishers)
+        self.assertIn("nightly-next-one-publish", publishers)
 
 
 if __name__ == "__main__":

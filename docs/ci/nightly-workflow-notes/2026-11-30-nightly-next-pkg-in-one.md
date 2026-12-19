@@ -13,3 +13,6 @@ outputs `uploaded=true`. The published-build record carries that as `one_pkg`, a
 skips. Otherwise the tail job builds the package as before.
 
 Off switch: repository variable NIGHTLY_NEXT_PKG_IN_ONE=off. Test: tests/test_nightly_next_pkg_in_one.py.
+
+Since 2026-12-13 (RFD 0217) nightly-next-one no longer builds the package: it hands the build to
+nightly-next-one-publish, and the tail's nightly-next-pkg job builds it. See 2026-12-13-nightly-next-one-publish.md.
