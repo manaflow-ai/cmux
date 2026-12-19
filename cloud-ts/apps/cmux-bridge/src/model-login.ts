@@ -89,7 +89,17 @@ export function loginOf(agent: AgentKind, reply: unknown): ModelLogin | undefine
   return { env: out, ...(seconds ? { expiresAt: seconds * 1000 } : {}) };
 }
 
-type Connection = { id?: unknown; families?: unknown; enabled?: unknown; signed_in?: unknown; serves_cloud?: unknown; default_for?: unknown };
+type Connection = { id?: unknown; kind?: unknown; provider?: unknown; families?: unknown; enabled?: unknown; signed_in?: unknown; serves_cloud?: unknown; default_for?: unknown };
+
+// The daemon also serves other Cloud launch paths. Filter before asking for a secret: for example,
+// OpenRouter lists Claude and Codex, but its key is not one of the names this bridge can send.
+// Older lists without route metadata still go through loginOf's credential checks.
+function canRoute(c: Connection, family: string): boolean {
+  if (family !== "claude" && family !== "codex") return false;
+  const provider = family === "claude" ? "anthropic" : "openai";
+  if (c.provider !== undefined && c.provider !== provider) return false;
+  return c.kind === undefined || c.kind === "api-key" || c.kind === (family === "claude" ? "claude-token" : "chatgpt-plan");
+}
 
 /**
  * The connection a Cloud chat on `family` starts on, of the daemon's ordered list: one that is on, signed in and
@@ -98,7 +108,7 @@ type Connection = { id?: unknown; families?: unknown; enabled?: unknown; signed_
 export function pickConnection(connections: unknown, family: string): string | undefined {
   const rows = (Array.isArray(connections) ? connections : []) as Connection[];
   const has = (list: unknown, v: string) => Array.isArray(list) && list.includes(v);
-  const usable = rows.filter((c) => typeof c.id === "string" && c.id && c.enabled !== false && c.signed_in !== false && c.serves_cloud === true && has(c.families, family));
+  const usable = rows.filter((c) => typeof c.id === "string" && c.id && c.enabled !== false && c.signed_in !== false && c.serves_cloud === true && has(c.families, family) && canRoute(c, family));
   return ((usable.find((c) => has(c.default_for, family)) ?? usable[0])?.id as string | undefined) ?? undefined;
 }
 
@@ -110,7 +120,7 @@ export function pickConnection(connections: unknown, family: string): string | u
 export function noCloudConnection(connections: unknown, family: string): string {
   const rows = (Array.isArray(connections) ? connections : []) as Connection[];
   const mine = rows.filter((c) => typeof c.id === "string" && Array.isArray(c.families) && c.families.includes(family));
-  const say = mine.map((c) => `${String(c.id).slice(0, 64)}${c.enabled === false ? " off" : c.signed_in === false ? " signed out" : c.serves_cloud === true ? "" : " does not serve Cloud"}`);
+  const say = mine.map((c) => `${String(c.id).slice(0, 64)}${c.enabled === false ? " off" : c.signed_in === false ? " signed out" : c.serves_cloud !== true ? " does not serve Cloud" : !canRoute(c, family) ? " unsupported route" : ""}`);
   return `model login: the daemon listed ${rows.length} connection(s), none serves Cloud for ${family}${say.length ? ` (${say.slice(0, 8).join("; ")})` : ""}`;
 }
 

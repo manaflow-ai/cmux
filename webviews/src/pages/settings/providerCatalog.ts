@@ -855,7 +855,8 @@ export function isDeviceSignIn(signIn: ModelDeviceProvider | LocalSignIn): signI
   );
 }
 
-export function canAddProvider(provider: CatalogProvider, cloud: boolean): boolean {
+export function canAddProvider(provider: CatalogProvider, cloud: boolean, bridge = false): boolean {
+  if (cloud && bridge && !["chatgpt", "claude", "anthropic", "openai"].includes(provider.id)) return false;
   return !provider.detectedOnly && (!cloud || provider.cloud);
 }
 

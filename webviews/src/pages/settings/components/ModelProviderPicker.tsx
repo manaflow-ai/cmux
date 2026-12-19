@@ -48,6 +48,7 @@ export function ModelProviderPicker({
   setOpen,
   trigger,
   cloud,
+  bridge,
   disabled,
   handingOff,
   connected,
@@ -59,6 +60,7 @@ export function ModelProviderPicker({
   setOpen(open: boolean): void;
   trigger: RefObject<HTMLButtonElement | null>;
   cloud: boolean;
+  bridge?: boolean;
   disabled: boolean;
   handingOff: boolean;
   /** Catalog ids that already have an account here: their stack's + adds another, so they leave the list. */
@@ -110,6 +112,7 @@ export function ModelProviderPicker({
       >
         {open && (
           <ProviderOptions
+            bridge={bridge}
             search={search}
             cloud={cloud}
             connected={connected}
@@ -128,6 +131,7 @@ function ProviderOptions({
   cloud,
   connected,
   agents,
+  bridge,
   onPick,
   onPickAgent,
 }: {
@@ -135,6 +139,7 @@ function ProviderOptions({
   cloud: boolean;
   connected?: ReadonlySet<string>;
   agents: readonly HarnessSettings[];
+  bridge?: boolean;
   onPick(id: string): void;
   onPickAgent?(agent: HarnessSettings): void;
 }) {
@@ -147,7 +152,7 @@ function ProviderOptions({
   const matches = searchProviders(query).filter(
     (provider) =>
       provider.group !== "local" &&
-      canAddProvider(provider, cloud) &&
+      canAddProvider(provider, cloud, bridge) &&
       listedInConnectPicker(provider) &&
       !providerDisabledReason(provider) &&
       !connected?.has(provider.id),

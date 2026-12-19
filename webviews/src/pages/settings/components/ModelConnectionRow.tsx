@@ -38,6 +38,7 @@ import {
   type SetupSelection,
   modelEndpointBackend,
 } from "./modelConnections";
+import type { ModelPlace } from "./modelPlaces";
 import { connectionMethodLabel, type StackItem } from "./modelStacks";
 import { NATIVE_SIGN_OUT_IDS } from "./modelStackActions";
 
@@ -84,8 +85,11 @@ export function ModelConnectionRow({
   onRenameMerged,
   onDisconnectMerged,
   usage,
+  place,
 }: {
   connection: ModelConnection;
+  /** Where it serves chats (modelPlaces.ts), said on the row as Local, Cloud or Both. */
+  place?: ModelPlace;
   index: number;
   count: number;
   tools: boolean;
@@ -473,6 +477,7 @@ export function ModelConnectionRow({
         label={label}
         labelEditor={inlineRenameForm}
         nameId={nameId}
+        place={place}
         // The plan on its own line under the name, no kind ("Subscription"): the mark and name say
         // what it is (RFD 0129). Out of usage takes its place.
         plan={
@@ -825,11 +830,28 @@ export function ModelConnectionRow({
   );
 }
 
+const PLACE_LABEL = {
+  local: "settingsWindow.models.place.local",
+  cloud: "settingsWindow.models.place.cloud",
+  both: "settingsWindow.models.place.both",
+} as const satisfies Record<ModelPlace, string>;
+
+/** Where a Models row serves chats, the same badge on every row of Models and Cloud. Outside the row's name, so a
+ * switch or menu the name labels says only the connection. */
+export function ModelPlaceBadge({ place }: { place: ModelPlace }) {
+  return (
+    <span className="accounts-badge models-place" data-model-place={place}>
+      {t(PLACE_LABEL[place])}
+    </span>
+  );
+}
+
 export function ModelRow({
   mark,
   label,
   labelEditor,
   nameId,
+  place,
   detail,
   account,
   noSep,
@@ -846,6 +868,7 @@ export function ModelRow({
   label: string;
   labelEditor?: ReactNode;
   nameId?: string;
+  place?: ModelPlace;
   detail?: string;
   account?: string;
   noSep?: boolean;
@@ -878,6 +901,7 @@ export function ModelRow({
             <div className="row-title models-connection-name" id={nameId}>
               {label}
             </div>
+            {place && <ModelPlaceBadge place={place} />}
           </div>
         )}
         {plan && (

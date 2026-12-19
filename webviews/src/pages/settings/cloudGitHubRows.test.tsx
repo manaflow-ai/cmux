@@ -383,3 +383,19 @@ describe("Settings > Cloud GitHub controls", () => {
     expect(card.querySelectorAll('[data-sign-in-account="github-1"]').length).toBe(1);
   });
 });
+
+test("Cloud shows why the GitHub App is unavailable without offering an unusable install action", async () => {
+  const detail = "The GitHub App is not configured on this deployment.";
+  page = await renderPage({
+    path: "/settings/cloud",
+    setup: (provider) => {
+      provider.accounts = {
+        ...provider.accounts,
+        github: { ...baseGitHub, canConnect: false, detail },
+      };
+    },
+  });
+  const row = page.container.querySelector("[data-github-app]");
+  expect(row?.textContent).toContain(detail);
+  expect(row?.querySelector("button")).toBeNull();
+});

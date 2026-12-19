@@ -38,6 +38,29 @@ test("the connection a Cloud chat starts on: on, signed in, serves Cloud; the fa
   expect(pickConnection(undefined, "claude")).toBeUndefined();
 });
 
+test("the bridge skips incompatible Cloud routes before requesting a secret and honors the selected ChatGPT account", async () => {
+  const active = { enabled: true, signed_in: true, serves_cloud: true };
+  const router = { ...active, id: "router", kind: "api-key", provider: "openrouter", families: ["claude", "codex"], default_for: ["claude", "codex"] };
+  const endpoint = { ...active, id: "custom", kind: "endpoint", provider: "anthropic", families: ["claude"] };
+  const plan = { ...active, id: "chatgpt", kind: "chatgpt-plan", provider: "openai", families: ["codex"] };
+  const selected = { ...plan, id: "chatgpt-2", default_for: ["codex"] };
+  const claude = { ...active, id: "token", kind: "claude-token", provider: "anthropic", families: ["claude"] };
+  const connections = [router, endpoint, plan, selected, claude];
+  const requested: unknown[] = [];
+  const source = daemonLogin(async (method, params) => {
+    if (method === "_acpmux/connections") return { connections };
+    requested.push(params.id);
+    return { env: params.id === selected.id ? { CMUX_CHATGPT_ACCESS_TOKEN: CHATGPT } : { ANTHROPIC_AUTH_TOKEN: CLAUDE } };
+  });
+  expect((await source("codex"))?.connection).toBe(selected.id);
+  expect((await source("claude"))?.connection).toBe(claude.id);
+  expect(requested).toEqual([selected.id, claude.id]);
+  expect(pickConnection([router, endpoint], "claude")).toBeUndefined();
+  expect(pickConnection([router, { ...selected, enabled: false }, plan], "codex")).toBe(plan.id);
+  expect(pickConnection([router, { ...plan, kind: "api-key" }], "codex")).toBe(plan.id);
+  expect(pickConnection([router, { ...claude, kind: "api-key" }], "claude")).toBe(claude.id);
+});
+
 test("a daemon's reply becomes what the control plane takes: the agent's names only, seconds to milliseconds", () => {
   expect(loginOf("claude", { family: "claude", kind: "claude-token", env: { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE }, expires_at: null })).toEqual({ env: { CLAUDE_CODE_OAUTH_TOKEN: CLAUDE } });
   // A ChatGPT plan token names its account, and says when it ends.
