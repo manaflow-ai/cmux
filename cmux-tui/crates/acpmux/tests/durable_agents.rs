@@ -14,6 +14,8 @@ mod adoption_unlogged_tail;
 mod ancestor_answer;
 #[path = "durable_agents/answer_link_down.rs"]
 mod answer_link_down;
+#[path = "durable_agents/antigravity_steer_restart.rs"]
+mod antigravity_steer_restart;
 #[path = "durable_agents/bg_caller_restart.rs"]
 mod bg_caller_restart;
 #[path = "durable_agents/bg_cli_stop.rs"]
