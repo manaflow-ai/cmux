@@ -143,7 +143,10 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
             throw PhoneError.driverNotReady(kind: .bluetooth, why: .needsSetup(BluetoothStrings.pair))
         }
         let screen = try await screenPoints(udid)
-        var fields: [String: Any] = ["input": input.wire, "screen": [screen.x, screen.y]]
+        // The phone's language picks the keyboard layout text is typed with (a German phone reads the U.S. Z key as y).
+        var fields: [String: Any] = phone.keyboardFields
+        fields["input"] = input.wire
+        fields["screen"] = [screen.x, screen.y]
         if let mode = pointerMode(udid) { fields["pointer"] = mode }
         let plan: Plan
         do {

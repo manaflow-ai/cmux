@@ -15,6 +15,7 @@
 use serde::Serialize;
 
 use crate::bluetooth_hid::{self, HidInput, PlanError, PointerMode, Step};
+use crate::keyboard_layout::Layout;
 
 /// How far above the bottom edge the Home screen's Search pill sits (points; iOS 26 and 27, the
 /// pill just above the dock: 772 of 932 on a 6.7-inch phone, the same distance on the others).
@@ -82,6 +83,7 @@ pub fn app_name(target: &str) -> Option<String> {
 struct Plan {
     screen: (f64, f64),
     mode: PointerMode,
+    layout: Layout,
     stages: Vec<Stage>,
 }
 
@@ -89,7 +91,7 @@ impl Plan {
     fn add(&mut self, inputs: &[HidInput], after_ms: u32) -> Result<(), PlanError> {
         let mut steps = Vec::new();
         for input in inputs {
-            steps.extend(bluetooth_hid::plan(input, self.screen, self.mode)?);
+            steps.extend(bluetooth_hid::plan(input, self.screen, self.mode, self.layout)?);
         }
         self.stages.push(Stage { steps, after_ms });
         Ok(())
@@ -123,29 +125,36 @@ fn key(name: &str, modifiers: &[&str]) -> HidInput {
     }
 }
 
-/// The stages that open `target` (a bundle id or an app's name) from wherever the phone is.
+/// The stages that open `target` (a bundle id or an app's name) from wherever the phone is, typing
+/// with the phone's keyboard `layout`.
 pub fn launch(
     target: &str,
     screen: (f64, f64),
     mode: PointerMode,
+    layout: Layout,
 ) -> Result<Vec<Stage>, PlanError> {
     let name = app_name(target).ok_or_else(|| {
         PlanError::Unsupported(format!("opening {target} without Developer Mode (give its name)"))
     })?;
-    let mut plan = Plan { screen, mode, stages: Vec::new() };
+    let mut plan = Plan { screen, mode, layout, stages: Vec::new() };
     plan.open_app(&name)?;
     Ok(plan.stages)
 }
 
-/// The stages that open `url` (http or https) in Safari.
-pub fn open_url(url: &str, screen: (f64, f64), mode: PointerMode) -> Result<Vec<Stage>, PlanError> {
+/// The stages that open `url` (http or https) in Safari, typing with the phone's keyboard `layout`.
+pub fn open_url(
+    url: &str,
+    screen: (f64, f64),
+    mode: PointerMode,
+    layout: Layout,
+) -> Result<Vec<Stage>, PlanError> {
     let lower = url.to_ascii_lowercase();
     if !(lower.starts_with("http://") || lower.starts_with("https://")) {
         return Err(PlanError::Unsupported(
             "opening a link that is not a web page without Developer Mode".to_owned(),
         ));
     }
-    let mut plan = Plan { screen, mode, stages: Vec::new() };
+    let mut plan = Plan { screen, mode, layout, stages: Vec::new() };
     plan.open_app("Safari")?;
     plan.add(&[key("l", &["command"])], SPOTLIGHT_SETTLE_MS)?;
     plan.add(&[HidInput::Text { text: url.to_owned() }, key("return", &[])], APP_SETTLE_MS)?;

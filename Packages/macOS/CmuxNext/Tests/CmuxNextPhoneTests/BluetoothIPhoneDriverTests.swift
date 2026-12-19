@@ -118,6 +118,27 @@ import Testing
         }
     }
 
+    /// A phone set to German read the U.S. keys' z as y (iOS reads the keyboard with the language's hardware layout): the
+    /// plan requests carry the phone's language and locale, which pick the layout in cmux-phone-core
+    /// (keyboard_layout.rs; bluetooth_launch_tests.rs the_plan_types_with_the_phone_language); a phone that says neither sends none.
+    @Test func plansCarryThePhonesLanguage() {
+        let german = LockdownValues(bluetoothAddress: "AA:BB:CC:DD:EE:FF", deviceName: "iPhone", language: "de-DE", locale: "de_DE")
+        #expect(german.keyboardFields as? [String: String] == ["language": "de-DE", "locale": "de_DE"])
+        #expect(Self.wired.keyboardFields.isEmpty)
+    }
+
+    /// The driver sends a German phone's text with its language fields; the plan still answers and the helper writes.
+    /// Like the other sends here, needs the pinned FFI to carry `bluetooth_display_points`.
+    @Test func aGermanPhonesTextIsWritten() async throws {
+        let german = LockdownValues(bluetoothAddress: "AA:BB:CC:DD:EE:FF", deviceName: "iPhone", language: "de-DE", locale: "de_DE")
+        let runner = FakePhoneRunner()
+        runner.answer(["devicectl", "device", "info", "displays"],
+                      PhoneCommandResult(status: 0, stdout: Data(BluetoothIPhoneDriverOpenTests.displays.utf8)))
+        let host = FakeBluetoothHost(connected: true)
+        try await Self.driver(host, runner: runner, wired: german).send(.text("Hallo"), to: "UDID")
+        #expect(host.requests.contains { $0["op"] as? String == "write" })
+    }
+
     /// Each gesture from the phone pane read the screen size over the cable first (devicectl, about 1.7 s), so taps and
     /// swipes landed late (2026-12-18): a fresh read is reused.
     @Test func gesturesReuseAFreshScreenSize() async throws {

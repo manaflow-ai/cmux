@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::devices::{PhoneDevice, PhoneDeviceId, PhoneMode};
+use crate::keyboard_layout::Layout;
 use crate::recording::{PhoneInput, Recorder, Recording};
 use crate::{
     android, bluetooth_hid, bluetooth_launch, devices, feedback, input, iphone_use, keys, log_tail,
@@ -75,11 +76,17 @@ enum Request {
         name: String,
     },
     /// The timed HID reports (hex) that perform one input on a real phone's screen (points).
+    /// `language` and `locale`: the phone's (lockdown `com.apple.international`), which pick the
+    /// keyboard layout text is typed with; U.S. without them.
     BluetoothHidPlan {
         input: Value,
         screen: (f64, f64),
         #[serde(default)]
         pointer: bluetooth_hid::PointerMode,
+        #[serde(default)]
+        language: Option<String>,
+        #[serde(default)]
+        locale: Option<String>,
     },
     /// The stages (helper writes) that open an app (`target`: a bundle id or its name) or a web
     /// page (`url`) with the Bluetooth keyboard and pointer, where devicectl's launch is refused.
@@ -91,6 +98,10 @@ enum Request {
         screen: (f64, f64),
         #[serde(default)]
         pointer: bluetooth_hid::PointerMode,
+        #[serde(default)]
+        language: Option<String>,
+        #[serde(default)]
+        locale: Option<String>,
     },
     /// `devicectl device info displays --json-output` output; answers the screen in points.
     BluetoothDisplayPoints {
@@ -406,11 +417,12 @@ fn answer(request: Request) -> Value {
         Request::BluetoothHidRecord { name } => {
             json!({ "record": hex(&bluetooth_hid::sdp_record(&name)) })
         }
-        Request::BluetoothHidPlan { input, screen, pointer } => {
+        Request::BluetoothHidPlan { input, screen, pointer, language, locale } => {
+            let layout = Layout::for_phone(language.as_deref(), locale.as_deref());
             let Ok(input) = serde_json::from_value::<bluetooth_hid::HidInput>(input) else {
                 return json!({ "error": "unsupported", "what": "that input" });
             };
-            match bluetooth_hid::plan(&input, screen, pointer) {
+            match bluetooth_hid::plan(&input, screen, pointer, layout) {
                 Ok(steps) => json!({
                     "steps": steps
                         .iter()
@@ -425,10 +437,11 @@ fn answer(request: Request) -> Value {
                 }
             }
         }
-        Request::BluetoothHidLaunchPlan { target, url, screen, pointer } => {
+        Request::BluetoothHidLaunchPlan { target, url, screen, pointer, language, locale } => {
+            let layout = Layout::for_phone(language.as_deref(), locale.as_deref());
             let stages = match (target, url) {
-                (_, Some(url)) => bluetooth_launch::open_url(&url, screen, pointer),
-                (Some(target), None) => bluetooth_launch::launch(&target, screen, pointer),
+                (_, Some(url)) => bluetooth_launch::open_url(&url, screen, pointer, layout),
+                (Some(target), None) => bluetooth_launch::launch(&target, screen, pointer, layout),
                 (None, None) => return json!({ "error": "unsupported", "what": "that launch" }),
             };
             match stages {
