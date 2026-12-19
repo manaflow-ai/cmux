@@ -1687,12 +1687,42 @@ impl Hub {
         self.queues_resumed.store(true, Ordering::SeqCst);
         // And what a resumed agent pair still held when the daemon stopped (`agent_pairs.rs`).
         self.resume_agent_pair_drains();
+        // A chat whose log is being read holds its load lock for the whole read: waiting for it
+        // here put the daemon's ready line behind the background pass (224 ms of 232 ms at 50
+        // chats, ~1.8 s at 500). Those chats are settled after, by one background pass that
+        // waits for each in turn; a read that began after `queues_resumed` resumes its own.
+        let mut busy = Vec::new();
         for session in self.sessions() {
             // Under its load lock: a log read now resumes its own queue (`log_load.rs`).
-            let loaded = session.log_load.lock().unwrap_or_else(|e| e.into_inner());
+            let loaded = match session.log_load.try_lock() {
+                Ok(loaded) => loaded,
+                Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    busy.push(session.clone());
+                    continue;
+                }
+            };
             if *loaded {
                 self.resume_restored(std::slice::from_ref(&session));
             }
+        }
+        if busy.is_empty() {
+            return;
+        }
+        let hub = self.clone();
+        let settle = move || {
+            for session in busy {
+                // Each chat once: a read that ended meanwhile resumed it already (`resume` mark).
+                let loaded = session.log_load.lock().unwrap_or_else(|e| e.into_inner());
+                if *loaded {
+                    hub.resume_restored(std::slice::from_ref(&session));
+                }
+            }
+        };
+        if tokio::runtime::Handle::try_current().is_ok() {
+            drop(tokio::task::spawn_blocking(settle));
+        } else {
+            settle();
         }
     }
 
@@ -1872,3 +1902,7 @@ fn removed_record(session: &Session, removed: &QueuedPrompt, why: Value) -> Valu
     }
     msg
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "queue_resume_tests.rs"]
+mod resume_tests;
