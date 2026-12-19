@@ -37,7 +37,12 @@ extension CloudTreeOutlineView {
     /// number, never to a name, so a rename would write something no row
     /// shows. Naming ports is its own change, in the row first.
     static func canRenameRemoteView(resource: SurfaceResource, remoteView: SurfaceRemoteView?) -> Bool {
-        remoteView != nil && !resource.id.machine.isDevice
+        // The port exclusion above belongs to this predicate, not to whichever
+        // caller happens to build the menu: a second caller must not have to
+        // re-read the comment to get ports right.
+        remoteView != nil
+            && !resource.id.machine.isDevice
+            && resource.id.forwardedPort == nil
     }
 }
 
