@@ -401,6 +401,9 @@ expect_fail unthemed-card-default unthemed-glass 'public final class DemoCardSur
 expect_fail raw-nsglass unthemed-glass 'final class MediaCard: NSView {
     let glass = NSGlassEffectView(frame: .zero)
 }'
+expect_fail raw-visual-effect unthemed-glass 'final class RestoreOverlay: NSView {
+    let card = NSVisualEffectView(frame: .zero)
+}'
 expect_fail raw-swiftui-glass unthemed-glass 'struct MediaCard: View {
     var body: some View { Text("Now Playing").glassEffect(.regular) }
 }'
@@ -443,6 +446,7 @@ extension FloatingGlassStyle {
 expect_pass unthemed-glass-allowed 'final class SpecialGlass: NSView {
     let raw = NSGlassEffectView(frame: .zero) // glass-unthemed-allow: system-tinted demo
     let levelRaw = NSGlassEffectView(frame: .zero) // glass-level-allow: system control glass
+    let effectRaw = NSVisualEffectView(frame: .zero) // glass-level-allow: window material
     // glass-unthemed-allow: intentional neutral test surface
     let style = FloatingGlassStyle(cornerDepth: 0, darkVeilAlpha: 0.42, lightVeilAlpha: 0.45,
                                    darkRim: (0.22, 0.04), lightRim: (0.8, 0.08), castsShadow: false)
