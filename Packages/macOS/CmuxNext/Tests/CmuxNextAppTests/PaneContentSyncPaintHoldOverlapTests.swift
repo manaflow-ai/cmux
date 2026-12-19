@@ -99,4 +99,41 @@ import Testing
         #expect(termB.isHidden)
         #expect(chatC.isHidden)
     }
+    @Test func completionCanStartTheNextHoldWithoutLosingItsViewsOrCallbacks() {
+        for synchronous in [true, false] {
+            let host = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+            let outgoing = StubParkableView(frame: host.bounds)
+            let first = SyncGatedParkableView(frame: host.bounds)
+            let second = SyncGatedParkableView(frame: host.bounds)
+            first.syncComplete = synchronous
+            second.syncComplete = false
+            host.addSubview(outgoing)
+            host.addSubview(first)
+            host.addSubview(second)
+            let hold = PanePaintHold(owner: "test.pane.reentrant-hold")
+            var secondEnded = 0
+            var secondRetired = 0
+            hold.begin(outgoing: outgoing, incoming: first, in: host, release: { $0.removeFromSuperview() }, ended: {
+                hold.begin(outgoing: first, incoming: second, in: host, release: { $0.removeFromSuperview() },
+                           ended: { secondEnded += 1 })
+                #expect(hold.afterHold(of: first) { secondRetired += 1 })
+            })
+            if !synchronous { first.flushPaint() }
+
+            #expect(outgoing.superview == nil)
+            #expect(hold.kept === first)
+            #expect(first.alphaValue == 1)
+            #expect(second.alphaValue == 0)
+            #expect(secondRetired == 0, "the prior hold drained the newer hold's callback")
+
+            second.flushPaint()
+            #expect(hold.kept == nil)
+            #expect(first.superview == nil)
+            #expect(second.alphaValue == 1)
+            #expect(secondEnded == 1)
+            #expect(secondRetired == 1)
+            hold.cancel()
+        }
+    }
+
 }
