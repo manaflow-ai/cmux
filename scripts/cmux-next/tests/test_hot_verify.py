@@ -3223,6 +3223,65 @@ class VideoTest(unittest.TestCase):
     def test_the_look_clip_name_is_one_a_steps_file_cannot_take(self):
         self.assertIsNone(hv.SHOT_NAME.fullmatch(hv.LOOK_CLIP))
 
+    class FakeCopy:
+        """A copy answering window.record (WindowRecordControl.swift): start writes the movie and its frames."""
+
+        def __init__(self, has_method=True):
+            self.has_method = has_method
+            self.calls = []
+            self.state = {"capturing": False, "written": False}
+            self.path = None
+
+        def rpc(self, sock, method, params=None, timeout=None):
+            if method != hv.SELF_RECORD or not self.has_method:
+                return {"error": "unknown method"}
+            action = (params or {}).get("action")
+            self.calls.append(action)
+            if action == "start":
+                self.path = Path(params["path"])
+                self.state = {"capturing": True, "written": False}
+                return {"starting": True, "width": 3840, "height": 2400, "windows": "app", "fps": params["fps"]}
+            if action == "stop":
+                self.path.write_bytes(b"movie")
+                frames = [[10.0 + i / 120, "complete", True] for i in range(241)]
+                Path(str(self.path) + ".frames.json").write_text(json.dumps({"frames": frames}))
+                Path(str(self.path) + ".scan").write_bytes(b"scan")
+                self.state = {"capturing": False, "written": True, "complete": 241, "same_tick": 0}
+            return dict(self.state)
+
+    def test_a_copy_with_window_record_films_itself_at_120_fps(self):
+        """Leo, 2026-12-14: 120 Hz videos on every UI PR. The copy films its own windows; no recorder process runs."""
+        kit, recorder = self.kit()
+        copy = self.FakeCopy()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with unittest.mock.patch.object(hv, "rpc", side_effect=copy.rpc), \
+                    unittest.mock.patch.object(hv.shutil, "which", return_value=None):
+                video = hv.Video(out, kit, sock="/tmp/copy.sock")
+                self.assertIsNone(video.start(123))
+                self.assertEqual(video.name, hv.SELF_RECORD)
+                self.assertTrue(video.running)
+                mp4 = video.stop()
+            self.assertEqual(mp4, out / "video.mp4")
+            self.assertEqual(mp4.read_bytes(), b"movie")
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["video.mp4"])
+        self.assertEqual(recorder.calls, [])
+        self.assertFalse(video.running)
+        self.assertTrue(video.facts["window"])
+        self.assertEqual(video.facts["fps"], 120)
+        self.assertEqual(video.facts["frames_per_s"], 120.0)
+        self.assertEqual(copy.calls[:2], ["read", "start"])
+
+    def test_a_copy_without_window_record_keeps_the_kit_recorder(self):
+        kit, recorder = self.kit()
+        copy = self.FakeCopy(has_method=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(hv, "rpc", side_effect=copy.rpc):
+                video = hv.Video(Path(tmp), kit, sock="/tmp/copy.sock")
+                self.assertEqual(video.start(123), 4242)
+        self.assertEqual(video.name, "cua-driver")
+        self.assertNotIn("self_record", video.facts)
+
     def test_without_a_kit_record_window_records(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(hv.Video(Path(tmp)).name, "record-window")
