@@ -2579,6 +2579,7 @@
         "CmuxNextActions",
         "CmuxNextCompat",
         "CmuxNextDesign",
+        "CmuxNextDesignTestSupport",
         "CmuxNextDesignTokens",
         "CmuxNextPalette",
         "CmuxNextSidebar",
