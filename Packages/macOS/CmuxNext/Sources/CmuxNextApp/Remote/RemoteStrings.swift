@@ -67,6 +67,7 @@ enum RemoteStrings {
     static var update: String { String(localized: "remote.button.update", defaultValue: "Update", table: "Remote", bundle: .module.inAppLanguage) }
     /// The toast after Forget Machine (its Undo brings the machine back).
     static func forgotToast(_ name: String) -> String { String(format: String(localized: "remote.forgot.toast", defaultValue: "Forgot %@", table: "Remote", bundle: .module.inAppLanguage), name) }
+    static func forgetFailed(_ name: String) -> String { String(format: String(localized: "remote.forget.failed", defaultValue: "Couldn’t forget %@. It’s back in the list.", table: "Remote", bundle: .module.inAppLanguage), name) }
 
     // MARK: Failures
 
