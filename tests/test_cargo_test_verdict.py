@@ -16,8 +16,12 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import gh_expressions  # noqa: E402
 
 SCRIPT = ROOT / "scripts/ci/cargo_test_verdict.py"
-sys.path.insert(0, os.path.dirname(str(SCRIPT)))
-import cargo_test_verdict as verdict  # by name: one module object per file (tests/test_script_module_loads.py)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+verdict = _script_module.load(SCRIPT, "cargo_test_verdict")
 
 JOB = "acpmux tests"
 

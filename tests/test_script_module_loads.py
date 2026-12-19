@@ -608,7 +608,8 @@ class ScriptModuleLoadTests(unittest.TestCase):
                 self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-4000:])
                 result = json.loads(done.stdout.strip().splitlines()[-1])
                 found.update(result["two"])
-                new = {path: names for path, names in result["two"].items() if path not in TWO_OBJECTS_LEFT}
+                new = {path: names for path, names in result["two"].items() if path not in TWO_OBJECTS_LEFT
+                       and Path(path).stem not in PRIVATE_COPIES}  # a private copy is loaded by path on purpose
                 self.assertEqual(new, {}, "a second module object of these files (sys.modules' and a test's): "
                                  "register a path load under the name `import` uses, in sys.modules before "
                                  "exec_module, and reuse the module sys.modules already holds for that file")

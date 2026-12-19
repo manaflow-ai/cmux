@@ -60,7 +60,9 @@ LAYERS = ROOT / "plans/cmux-next/architecture-layers.json"
 
 def load_counts():
     """scripts/cmux-next/arch_counts.py, next to this file (standard library only)."""
-    spec = importlib.util.spec_from_file_location("cmux_next_arch_counts", Path(__file__).resolve().parent / "arch_counts.py")
+    if "arch_counts" in sys.modules:  # one module object per file: the name its import and tests/script_module.py use
+        return sys.modules["arch_counts"]
+    spec = importlib.util.spec_from_file_location("arch_counts", Path(__file__).resolve().parent / "arch_counts.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module  # dataclasses resolve their module through sys.modules
     spec.loader.exec_module(module)

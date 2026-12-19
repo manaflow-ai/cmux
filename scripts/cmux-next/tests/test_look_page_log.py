@@ -26,12 +26,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import look_page_log as plog  # noqa: E402
 
-hv = sys.modules.get('hot_verify')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
-if hv is None:
-    _spec = importlib.util.spec_from_file_location('hot_verify', HERE.parent / "hot-verify.py")
-    hv = importlib.util.module_from_spec(_spec)
-    sys.modules['hot_verify'] = hv
-    _spec.loader.exec_module(hv)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[3] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+hv = _script_module.load(HERE.parent / "hot-verify.py", "hot_verify_page_log_under_test")
 
 TOKEN = "t" * 40
 INDEX = ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8" />\n'

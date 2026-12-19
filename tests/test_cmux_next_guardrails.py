@@ -40,9 +40,12 @@ def _load_git_fixture_env():
 
 git_fixture_env = _load_git_fixture_env()
 # tests/process_gone.py by path, for the same reason.
-_process_gone_spec = importlib.util.spec_from_file_location("process_gone", Path(__file__).resolve().parent / "process_gone.py")
-process_gone = importlib.util.module_from_spec(_process_gone_spec)
-_process_gone_spec.loader.exec_module(process_gone)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+process_gone = _script_module.load(Path(__file__).resolve().parent / "process_gone.py", "process_gone")
 
 SOURCE = Path(__file__).resolve().parents[1]
 PKG = "Packages/macOS/CmuxNext"
@@ -57,12 +60,7 @@ else:
     TOOLS = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "cmux-lint-tools"
 TOOLS = Path(os.environ.get("CMUX_LINT_TOOLS_DIR", TOOLS))
 
-guardrails = sys.modules.get("cmux_next_guardrails")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
-if guardrails is None:
-    _spec = importlib.util.spec_from_file_location("cmux_next_guardrails", SOURCE / "scripts/cmux-next/guardrails.py")
-    guardrails = importlib.util.module_from_spec(_spec)
-    sys.modules["cmux_next_guardrails"] = guardrails
-    _spec.loader.exec_module(guardrails)
+guardrails = _script_module.load(SOURCE / "scripts/cmux-next/guardrails.py", "cmux_next_guardrails")
 
 HOT = """import Foundation
 final class Router {

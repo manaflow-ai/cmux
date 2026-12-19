@@ -22,8 +22,12 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE = ROOT / "scripts" / "ci" / "fresh_home_launch_smoke.py"
 NFL = ROOT / "scripts" / "measure" / "nightly-fresh-launch.py"
-sys.path.insert(0, os.path.dirname(str(SMOKE)))
-import fresh_home_launch_smoke as smoke  # by name: one module object per file (tests/test_script_module_loads.py)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+smoke = _script_module.load(SMOKE, "fresh_home_launch_smoke_forget")
 
 
 class ForgetApps(unittest.TestCase):
