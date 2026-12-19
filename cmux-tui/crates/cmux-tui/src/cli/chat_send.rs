@@ -61,7 +61,7 @@ failed, 2 bad arguments or the agent waits on a permission, 3 --timeout passed
 (chat.wait_timeout, details.answer.timed_out true).
 
 A chat here or on a Cloud VM, by its session id (a UUID or acp:…), or `last`:
-  cmux chat read SESSION|last [--after ID] [--limit N]   Its transcript (`cmux agents chat read`)
+  cmux chat read SESSION|last [--tail | --after ID] [--limit N]   Its transcript (`cmux agents chat read`)
   cmux chat wait SESSION|last [--timeout DURATION]        Wait for its turn to end, print the reply
   (`cmux chat wait HOST/NAME` waits for a chat on another machine too.)
 
@@ -316,8 +316,8 @@ fn on_vm(global: &GlobalArgs, verb: &str, vm: &str, words: &[String]) -> i32 {
         let mut read = vec!["read"];
         read.extend(words.iter().map(String::as_str));
         return match super::agents::chat::parse(&read) {
-            Ok(super::agents::chat::ChatCommand::Read { target, after, limit }) => {
-                cloud_start_chat::read_existing(global, vm, &target, after, limit)
+            Ok(super::agents::chat::ChatCommand::Read { target, from, limit }) => {
+                cloud_start_chat::read_existing(global, vm, &target, from, limit)
             }
             Ok(_) => 2,
             Err(error) => super::app::failure(

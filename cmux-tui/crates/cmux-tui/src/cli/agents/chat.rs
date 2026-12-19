@@ -32,6 +32,8 @@ use super::super::mcp::{self, CallFailure, FailureKind};
 use super::super::{GlobalArgs, UsageError, wire};
 use cmux_json::JsonSet as _;
 
+mod read;
+pub(in crate::cli) use read::{ReadFrom, page_of_events};
 mod route;
 pub(in crate::cli) use route::app_acpmux;
 use route::scoped_chat_on;
@@ -62,7 +64,7 @@ pub(in crate::cli) enum ChatCommand {
     },
     Read {
         target: String,
-        after: u64,
+        from: ReadFrom,
         limit: usize,
     },
     /// Start a GUI agent chat (chat_control.rs); boxed, as the largest variant by far.
@@ -98,7 +100,7 @@ pub(in crate::cli) enum ChatCommand {
     },
 }
 
-/// `chat send <chat> [--] <text>`, `chat read <chat> [--after N]
+/// `chat send <chat> [--] <text>`, `chat read <chat> [--tail | --after N]
 /// [--limit N]`, `chat new ...`, `chat state <chat>`, `chat interrupt
 /// <chat>`, `chat continue <chat> [[--] <text>]` and live setting commands (the words after
 /// `chat`).
@@ -161,55 +163,10 @@ pub(in crate::cli) fn parse(words: &[&str]) -> Result<ChatCommand, UsageError> {
                 .map_err(|error| UsageError::new(format!("agents chat send: {}", error.0)))?;
             Ok(ChatCommand::Send { target, text, attach })
         }
-        ["read", target, rest @ ..] => {
-            let target = chat_word(target)?;
-            let mut after = 0;
-            let mut limit = DEFAULT_READ_LIMIT;
-            let mut index = 0;
-            while index < rest.len() {
-                let (flag, inline) = match rest[index].split_once('=') {
-                    Some((flag, value)) => (flag, Some(value)),
-                    None => (rest[index], None),
-                };
-                let value = match inline {
-                    Some(value) => value,
-                    None => {
-                        index += 1;
-                        rest.get(index).copied().ok_or_else(|| {
-                            UsageError::new(format!("agents chat read: {flag} needs a value"))
-                        })?
-                    }
-                };
-                match flag {
-                    "--after" => {
-                        after = value.parse().map_err(|_| {
-                            UsageError::new("agents chat read: --after must be an item id")
-                        })?;
-                    }
-                    "--limit" => {
-                        limit = value
-                            .parse()
-                            .ok()
-                            .filter(|limit| (1..=MAX_READ_LIMIT).contains(limit))
-                            .ok_or_else(|| {
-                                UsageError::new(format!(
-                                    "agents chat read: --limit must be from 1 to {MAX_READ_LIMIT}"
-                                ))
-                            })?;
-                    }
-                    other => {
-                        return Err(UsageError::new(format!(
-                            "agents chat read: unexpected argument {other:?}"
-                        )));
-                    }
-                }
-                index += 1;
-            }
-            Ok(ChatCommand::Read { target, after, limit })
-        }
+        ["read", target, rest @ ..] => read::parse(chat_word(target)?, rest),
         _ => Err(UsageError::new(
             "agents chat: use `chat new [flags] [<prompt>]`, `chat send <chat> <text>`, \
-             `chat read <chat> [--after N] [--limit N]`, `chat state <chat>`, \
+             `chat read <chat> [--tail | --after N] [--limit N]`, `chat state <chat>`, \
              `chat interrupt <chat>`, `chat continue <chat> [<text>]`, `chat set-model <chat> \
              <model>`, `chat set-mode <chat> <mode>`, `chat set-effort <chat> <effort>` or \
              `chat set-config <chat> <config> <value>`",
@@ -246,7 +203,7 @@ pub(in crate::cli) fn run(
         ChatCommand::Send { target, text, .. } => {
             send(global, target, text, idempotency_key, origin)
         }
-        ChatCommand::Read { target, after, limit } => read(global, target, *after, *limit),
+        ChatCommand::Read { target, from, limit } => read::run(global, target, *from, *limit),
         ChatCommand::New(chat) => super::chat_control::new(global, chat, origin),
         ChatCommand::State { target } => super::chat_control::state(global, target),
         ChatCommand::Interrupt { target } => super::chat_control::interrupt(global, target, origin),
@@ -711,42 +668,6 @@ pub(in crate::cli) fn delivery_failed(receipt: &Value) -> bool {
         || (receipt["action"] == "chat.new" && receipt["result"]["prompt"]["state"] == "failed")
 }
 
-fn read(global: &GlobalArgs, target: &str, after: u64, limit: usize) -> Result<Value, CallFailure> {
-    let found = scoped_chat(global, target)?;
-    let chat = &found.id;
-    let (transcript, more, cursor) =
-        load(after, limit, |cursor| acp::events(chat, cursor, EVENT_PAGE, found.socket()))
-            .map_err(|error| {
-                not_run("chat.unavailable", format!("cannot read chat {chat}: {error}"), json!({}))
-            })?;
-    Ok(transcript.page(chat, after, limit, more, cursor))
-}
-
-/// A read page (`cmux chat read`'s shape) of `events`, a chat's records oldest first that another
-/// place read: a chat on a Cloud VM, whose records its machine prints (cloud_start_chat.rs
-/// `read_existing`). `more_before`: older records exist that `events` does not hold.
-pub(in crate::cli) fn page_of_events(
-    chat: &str,
-    events: &[Value],
-    after: u64,
-    limit: usize,
-    more_before: bool,
-) -> Value {
-    let mut once = Some(json!({"events": events, "hasMore": false}));
-    let read = load(after, limit, |_| {
-        Ok(once.take().unwrap_or_else(|| json!({"events": [], "hasMore": false})))
-    });
-    let (transcript, more, cursor) = match read {
-        Ok(read) => read,
-        Err(_) => (Transcript::default(), false, after),
-    };
-    let mut page = transcript.page(chat, after, limit, more, cursor);
-    if more_before {
-        page.set("older_not_read", json!(true));
-    }
-    page
-}
-
 /// The transcript items of a chat already found (and scope-checked) with [`scoped_chat`] after
 /// `after`, each whole (no per-item cut) and masked as a read masks them: the turn `cmux chat
 /// --wait` waited on, read from its prompt on. It finds its chat once and reads it with no second
@@ -1042,9 +963,17 @@ impl Transcript {
     /// as JSON, escapes included, so the page stays under the MCP result cap
     /// and `fit` never drops items `next_after` passed.
     fn returned(&self, after: u64, limit: usize) -> Vec<usize> {
+        self.bounded(self.items.iter().enumerate().filter(|(_, item)| item.id > after), limit)
+    }
+
+    fn bounded<'a>(
+        &'a self,
+        candidates: impl Iterator<Item = (usize, &'a Item)>,
+        limit: usize,
+    ) -> Vec<usize> {
         let mut indices = Vec::new();
         let mut bytes = 0;
-        for (index, item) in self.items.iter().enumerate().filter(|(_, item)| item.id > after) {
+        for (index, item) in candidates {
             if indices.len() == limit || (!indices.is_empty() && bytes > MAX_READ_TEXT_BYTES) {
                 break;
             }
@@ -1062,10 +991,23 @@ impl Transcript {
     fn page(&self, chat: &str, after: u64, limit: usize, more_events: bool, scanned: u64) -> Value {
         let candidates = self.items.iter().filter(|item| item.id > after).count();
         let returned = self.returned(after, limit);
+        let has_more = returned.len() < candidates || more_events;
+        let scanned = if returned.len() == candidates { scanned } else { after };
+        self.render_page(chat, after, &returned, has_more, scanned)
+    }
+
+    fn render_page(
+        &self,
+        chat: &str,
+        after: u64,
+        returned: &[usize],
+        has_more: bool,
+        scanned: u64,
+    ) -> Value {
         let mut items = Vec::new();
         let mut next_after = after;
         let mut settled = true;
-        for &index in &returned {
+        for &index in returned {
             let item = &self.items[index];
             let complete = self.complete(index);
             settled &= complete;
@@ -1074,8 +1016,7 @@ impl Transcript {
             }
             items.push(item.json(!complete));
         }
-        let returned = returned.len();
-        if settled && returned == candidates {
+        if settled {
             next_after = next_after.max(scanned);
         }
         json!({
@@ -1083,7 +1024,7 @@ impl Transcript {
             "chat": chat,
             "items": items,
             "next_after": next_after,
-            "has_more": returned < candidates || more_events,
+            "has_more": has_more,
         })
     }
 }
@@ -1481,8 +1422,7 @@ pub(in crate::cli) mod acp {
         })
     }
 
-    /// The newest `limit` of the session's events before `before_seq` (newest first), as `acp last`
-    /// reads back from the end.
+    /// The newest `limit` events before `before_seq`, in chronological order within the page.
     pub(in crate::cli) fn events_before(
         session: &str,
         before_seq: u64,

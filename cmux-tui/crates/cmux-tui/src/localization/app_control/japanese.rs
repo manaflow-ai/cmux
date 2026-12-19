@@ -37,6 +37,8 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
     timeout: "cmux アプリが {seconds} 秒以内に応答しませんでした",
     timeout_next: "{path} の cmux アプリは {seconds} 秒以内に {what} に応答しませんでした。`{next}` を実行して cmux が起動して応答しているか確認するか、cmux を開き直してください。",
     waiting_progress: "cmux アプリが {what} を実行するのを待っています ({total} 秒中 {elapsed} 秒経過)",
+    chat_read_help: "\n\n既定では先頭から読みます。--tail で最新の項目を古い順に表示します。\n--limit で件数を指定します（既定は 50、最大 200）。続きは --after に next_after の値を指定します。",
+    chat_read_conflict: "agents chat read: --tail と --after は同時に指定できません",
     agents_waiting_progress: "{what} を待っています ({total} 秒中 {elapsed} 秒経過)",
     app_busy_waiting: "cmux アプリが混み合っています。{what} を引き続き待っています ({elapsed} 秒経過)",
     remote_confirm_still_open: "cmux でまだ応答がありません。ダイアログは開いたままで、そこで許可すると変更されます。反映されたかは `cmux remote-host status` で確認できます。",
