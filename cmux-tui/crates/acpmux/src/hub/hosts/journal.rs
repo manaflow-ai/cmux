@@ -455,11 +455,13 @@ impl WorkFold {
         let work = &mut self.work;
         // A record the fold would leave as it is counts by its head's `hostSeq` alone.
         let last_turn_open = work.turn.as_ref().is_some_and(|t| t.0 >= last_turn);
-        // A Codex extension receipt can follow turn_result. Limit the
-        // extra journal work to its own responses and settlement records.
+        // A refusal on either wire can follow turn_result. Skip the
+        // bodies of ordinary prompts from earlier turns.
         let extension = self.current
-            && ((head.dir == "out" && head.kind == crate::protocol::SESSION_STEERING)
-                || (!work.late_extensions.is_empty()
+            && ((head.dir == "out"
+                && (head.kind == crate::protocol::SESSION_STEERING
+                    || (head.kind == method::SESSION_PROMPT && head.may_contain(&STEER_KEY))))
+                || (!work.late_steers.is_empty()
                     && ((head.dir == "in" && head.kind == "response")
                         || (head.dir == "mux"
                             && matches!(
@@ -565,7 +567,7 @@ impl WorkFold {
                 work.steers.clear();
                 work.steer_prompts.clear();
                 work.extension_steers.clear();
-                work.late_extensions.clear();
+                work.late_steers.clear();
                 // A new harness runs no carried turn of the old one's.
                 work.carry_next = None;
                 work.turn_carried = false;
@@ -643,7 +645,7 @@ impl WorkFold {
                 | "prompt_refused" | "user_message",
             ) if current => {
                 if let Some(prompt) = e.msg.get("promptId").and_then(Value::as_str) {
-                    work.late_extensions.retain(|_, (_, id, _)| id != prompt);
+                    work.late_steers.retain(|_, steer| steer.1 != prompt);
                 }
             }
             ("mux", "turn_result") => {
@@ -788,21 +790,15 @@ impl WorkFold {
                 // answer (Claude Code's `steered`) does not end the turn.
                 let steer =
                     e.msg.pointer("/params/_meta/steer").and_then(Value::as_bool) == Some(true);
-                if e.kind == crate::protocol::SESSION_STEERING
-                    || (steer && (work.prompt_request.is_some() || work.turn_carried))
-                {
-                    if e.kind == crate::protocol::SESSION_STEERING
-                        && let Some(id) = &id
-                    {
+                let extension = e.kind == crate::protocol::SESSION_STEERING;
+                if extension || steer {
+                    if extension && let Some(id) = &id {
                         work.extension_steers.insert(id.to_string());
                     }
                     let prompt = e.msg.pointer("/params/_meta/promptId").and_then(Value::as_str);
                     if let (Some(id), Some(prompt)) = (&id, prompt) {
                         work.steer_prompts.insert(id.to_string(), prompt.to_owned());
-                        if e.kind == crate::protocol::SESSION_STEERING {
-                            work.late_extensions
-                                .insert(id.to_string(), (id.clone(), prompt.to_owned(), None));
-                        }
+                        work.pending_steer(id, prompt, !extension);
                     }
                     work.steers.extend(id.map(|id| (id, None)));
                 } else {
@@ -817,18 +813,7 @@ impl WorkFold {
             }
             ("in", "response") if current => {
                 let id = e.msg.get("id");
-                if !work.late_extensions.is_empty()
-                    && let Some(wire) = id
-                {
-                    let key = wire.to_string();
-                    if let Some((_, _, answer)) = work.late_extensions.get_mut(&key) {
-                        if super::super::unread_steer::refused(&e.msg, true) {
-                            *answer = Some(e.msg.clone());
-                        } else {
-                            work.late_extensions.remove(&key);
-                        }
-                    }
-                }
+                work.late_answer(id, &e.msg);
                 if work.prompt_request.is_some() && id == work.prompt_request.as_ref() {
                     work.prompt_response = Some(e.msg.clone());
                 } else if let Some(steer) =
@@ -981,6 +966,8 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
 }
 
 /// An agent request's keys, each searcher built once (`crate::store::Needle`).
+static STEER_KEY: std::sync::LazyLock<crate::store::Needle> =
+    std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"steer\":"));
 static ID_KEY: std::sync::LazyLock<crate::store::Needle> =
     std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"id\":"));
 static METHOD_KEY: std::sync::LazyLock<crate::store::Needle> =

@@ -279,7 +279,12 @@ impl Hub {
         {
             return Err(super::turn_cap::steer_unavailable(capped));
         }
+        let correction = running
+            .as_ref()
+            .filter(|_| steer && !opts.steer_only)
+            .and_then(|t| session.begin_correction(&t.turn_id));
         let steer_now = steer
+            && (opts.steer_only || correction.is_some())
             && !trigger_held
             && session.steering.load(Ordering::SeqCst)
             && running.is_some()
@@ -320,6 +325,7 @@ impl Hub {
             return Box::pin(self.steer_turn(session, blocks, client, &turn_id, opts, &mut accept))
                 .await;
         }
+        drop(correction);
         // An automatic continuation runs only while its chat still ends on the cut turn.
         let after_turn = opts.after_turn.clone();
         let fired = opts.fired;

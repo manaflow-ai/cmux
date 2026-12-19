@@ -54,7 +54,7 @@ impl OpenWork {
             && self.turn.is_none()
             && self.carry_next.is_none()
             && self.requests.is_empty()
-            && self.late_extensions.is_empty()
+            && self.late_steers.is_empty()
             && self.unwritten.is_empty()
             && !self.compacting
     }
@@ -1219,15 +1219,15 @@ impl Hub {
         }
         // The current turn already registered its own receivers above.
         // A closed turn's late refusal still owns a distinct queued input.
-        for (key, (id, prompt, logged)) in work.late_extensions {
-            if work.extension_steers.contains(&key) {
+        for (key, open_work::LateSteer(id, prompt, logged, native)) in work.late_steers {
+            if work.steer_prompts.contains_key(&key) {
                 continue;
             }
             if let Some(logged) = logged {
-                self.steer_answered_unread(session, Some(&prompt), &logged, true);
+                self.steer_answered_unread(session, Some(&prompt), &logged, !native);
             } else {
                 let answer = child.await_response(id).await;
-                drop(self.unread_steer_runs_next(session, Some(prompt), answer, true));
+                drop(self.unread_steer_runs_next(session, Some(prompt), answer, !native));
             }
         }
         let epoch = session.permission_epoch.load(Ordering::SeqCst);

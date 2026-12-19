@@ -659,6 +659,7 @@ impl Translator {
         if !self.in_turn.load(Ordering::SeqCst)
             || self.prompt_echo.lock().await.is_some()
             || self.prompt_queued.load(Ordering::SeqCst)
+            || self.unread_carry().await
             || self.holding().is_some()
             || self.cancelled.load(Ordering::SeqCst)
             || self.step_stopped.load(Ordering::SeqCst)

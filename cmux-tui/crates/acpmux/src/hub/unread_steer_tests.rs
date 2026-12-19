@@ -325,6 +325,7 @@ async fn a_send_now_on_a_restored_agent_steer_can_be_stopped_again() {
     // send_queued_now sets steer on a held agent message for a live
     // turn, and wakes the waiter without resuming the rest of the queue.
     session.queue.lock().unwrap().iter_mut().find(|q| q.prompt_id == "p-1").unwrap().steer = true;
+    session.steer_now.lock().unwrap().step.insert("p-1".into());
     let ready = tokio::time::timeout(
         std::time::Duration::from_millis(150),
         hub.restored_ready(&session, &q),
@@ -333,4 +334,9 @@ async fn a_send_now_on_a_restored_agent_steer_can_be_stopped_again() {
     assert_eq!(ready.ok(), Some(true));
     hub.hold_agent_messages(&session, "t-2");
     assert!(session.queue().iter().any(|q| q.prompt_id == "p-1" && q.held && !q.steer));
+    // The waiter selected Steer before Stop, but now has to claim
+    // the queued row under the same lock that Stop used to hold it.
+    let stale = session.steer_now.lock().unwrap().step.contains("p-1");
+    let claimed = hub.take_queued(&session, "p-1", "t-new").is_ok_and(|r| r.is_some());
+    assert!(!claimed && !stale, "dequeued after Stop={claimed}, click still armed={stale}");
 }

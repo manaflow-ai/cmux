@@ -44,9 +44,11 @@ async fn codex_recovery_tracks_prompt_required_after_the_turn_result() {
         let work = hub.open_work(&session, "inc");
         hub.shutdown_all().await;
         let _ = std::fs::remove_dir_all(&root);
-        let pending = work.late_extensions.get("78");
+        let pending = work.late_steers.get("78");
         assert_eq!(pending.is_some(), stage != 2);
-        if let Some((_, prompt, answer)) = pending {
+        if let Some(receipt) = pending {
+            let (prompt, answer) = (&receipt.1, &receipt.2);
+            assert!(!receipt.3);
             assert_eq!(prompt, "p-late");
             assert_eq!(answer.is_some(), stage == 1);
         }
@@ -208,6 +210,44 @@ async fn a_delayed_yield_during_recovery_survives_installation_and_a_retryable_c
             assert_eq!(cause, StopCause::RestoredStop);
         } else if receipt == "t0" {
             assert_eq!(cause, StopCause::TextYield);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_native_steer_refusal_survives_a_yielded_result_before_fallback_admission() {
+    for before in [true, false] {
+        let mut log = hosted_log_of(0, 0);
+        log.push(
+            "out",
+            "session/prompt",
+            json!({"jsonrpc":"2.0","id":78,"method":"session/prompt",
+            "params":{"sessionId":"own","_meta":{"steer":true,"promptId":"p-native"}}}),
+            true,
+        );
+        for first in [true, false] {
+            if first == before {
+                log.push("in","response",json!({"jsonrpc":"2.0","id":78,"error":{"code":-32602,"message":crate::claude_stdio::STEER_NO_TURN}}),true);
+            } else {
+                log.push("mux","turn_result",json!({"turnId":"t0","status":"cancelled","stopReason":"cancelled","textYield":true,"stopCause":"requested"}),false);
+            }
+        }
+        for settled in [false, true] {
+            if settled {
+                log.push("mux", "queued", json!({"turnId":"t2","promptId":"p-native"}), false);
+            }
+            let (hub, root) = hub_with(1, &log).await;
+            let session = hub.resolve("chat0").unwrap();
+            let work = hub.open_work(&session, "inc");
+            hub.shutdown_all().await;
+            let _ = std::fs::remove_dir_all(&root);
+            assert_eq!(
+                work.late_steers.get("78").is_some_and(|receipt| receipt.1 == "p-native"
+                    && receipt.2.is_some()
+                    && receipt.3),
+                !settled,
+                "native refusal before end={before}"
+            );
         }
     }
 }

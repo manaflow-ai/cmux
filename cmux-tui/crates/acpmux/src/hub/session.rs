@@ -9,28 +9,7 @@ pub(super) use meta_cell::MetaCell;
 mod short_text;
 pub(crate) use short_text::short_text;
 
-/// The steers of a session's running turn that Send now can hurry (`Session::steer_now`).
-#[derive(Default)]
-pub(super) struct SteerNow {
-    /// Sent to the agent and not answered yet: it reads them when its current step ends. Each
-    /// with the person who sent it (`author.rs`), `None` for the owner.
-    pub(super) waiting: std::collections::HashMap<String, Option<String>>,
-    /// Queued prompts sent now: their steer stops the agent's current step.
-    pub(super) step: std::collections::HashSet<String>,
-    /// The steers of `waiting` that are the person's own words: a Send now on one of them is
-    /// their stop, and nothing may say no one asked for it (`queue_edit.rs` `step_now`,
-    /// `claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`).
-    pub(super) persons: std::collections::HashSet<String>,
-    /// What each steer of `waiting` is, by prompt id: the turn it starts when its agent reads
-    /// it after the turn it was steered into ended (`carried_turn.rs`).
-    pub(super) sent: std::collections::HashMap<String, super::carried_turn::SteerSent>,
-    /// The turns the agent's latest carries started, newest last, by the carry's number: a
-    /// steer it reads in one names it (`carried_turn.rs`).
-    pub(super) carries: std::collections::VecDeque<(u64, String)>,
-    /// Each carried turn after the turn it took the place of (from, to), newest last: a Stop
-    /// that saw the turn before still stops the one its agent runs now (`cancel.rs`).
-    pub(super) successors: std::collections::VecDeque<(String, String)>,
-}
+use super::steer_end::SteerNow;
 
 pub struct Session {
     pub id: String,

@@ -108,6 +108,12 @@ impl Hub {
             }
             turn.turn_id.clone()
         };
+        // While an ordinary correction is crossing acceptance, a
+        // restart may not yet have a durable delivery or refusal.
+        // Never create a local no-turn result in that interval. If
+        // the yield wins, the next correction queues before its ack.
+        let _delivery =
+            session.delivery_gate(&target).try_write_owned().map_err(|_| changed_text())?;
         // Unlike Stop, yielding must never advance the session's cancel
         // epoch. A newer concurrent steer still belongs to its sender.
         let accepted = child

@@ -296,20 +296,25 @@ async fn opencode_acknowledging_after_prompt_completion_does_not_confirm_consump
 
 #[tokio::test]
 async fn an_unsent_person_steer_does_not_inherit_the_prior_text_yield() {
-    yielded_steer(false, false).await;
+    yielded_steer(false, false, false).await;
 }
 
 #[tokio::test]
 async fn a_hard_stop_during_fallback_admission_retires_the_unsent_steer() {
-    yielded_steer(true, false).await;
+    yielded_steer(true, false, false).await;
 }
 
 #[tokio::test]
 async fn a_successful_yield_reply_protects_the_next_steer_before_the_tap_catches_up() {
-    yielded_steer(false, true).await;
+    yielded_steer(false, true, false).await;
 }
 
-async fn yielded_steer(stop_at_admission: bool, delayed_tap: bool) {
+#[tokio::test]
+async fn a_yield_first_enqueues_the_correction_without_sending_a_stale_frame() {
+    yielded_steer(false, false, true).await;
+}
+
+async fn yielded_steer(stop_at_admission: bool, delayed_tap: bool, yield_first: bool) {
     use crate::hub::stop_cause::{StopCause, note_interrupt};
     let (hub, session) = codex_session("fake", "0").await;
     let mut events = hub.subscribe();
@@ -328,12 +333,40 @@ async fn yielded_steer(stop_at_admission: bool, delayed_tap: bool) {
     .await
     .unwrap();
     let old = session.turn().unwrap().turn_id;
-    let (arrived_tx, arrived) = tokio::sync::oneshot::channel();
-    let (release, release_rx) = tokio::sync::oneshot::channel();
-    *hub.copy_seam.lock().unwrap() = Some((arrived_tx, release_rx));
-    let pending = send("ordinary follow-up", true);
-    tokio::time::timeout(WAIT, arrived).await.unwrap().unwrap();
-    let mut release = Some(release);
+    let mut release = None;
+    let pending = if yield_first {
+        let claim = session.delivery_gate(&old).try_write_owned().unwrap();
+        let pending = send("ordinary follow-up", true);
+        tokio::time::timeout(WAIT, async {
+            while session.queue.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("steer was not queued during the yield");
+        let frames = hub.events(&session.id, 0, 100_000).unwrap();
+        assert!(
+            !frames
+                .iter()
+                .any(|r| r.dir == "out" && r.msg.to_string().contains("ordinary follow-up"))
+        );
+        Hub::confirm_text_yield(&session, &old, true).unwrap();
+        drop(claim);
+        pending
+    } else {
+        let (arrived_tx, arrived) = tokio::sync::oneshot::channel();
+        let (resume, release_rx) = tokio::sync::oneshot::channel();
+        *hub.copy_seam.lock().unwrap() = Some((arrived_tx, release_rx));
+        let pending = send("ordinary follow-up", true);
+        tokio::time::timeout(WAIT, arrived).await.unwrap().unwrap();
+        // Even with no frame written yet the correction has been
+        // acknowledged. A real host yield at this seam must be refused.
+        assert!(session.delivery_gate(&old).try_write_owned().is_err());
+        release = Some(resume);
+        pending
+    };
+    // Inject a receipt from an older controller for the remaining
+    // tests. A delayed receipt must preserve the original admission.
     if delayed_tap {
         // No durable interrupt event has reached this daemon yet. Only
         // the successful return from the host can protect the correction.
@@ -389,4 +422,19 @@ async fn yielded_steer(stop_at_admission: bool, delayed_tap: bool) {
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn a_yield_first_claim_is_exclusive_only_for_the_same_turn() {
+    let (hub, session) = codex_session("codex-acp", "1.10.0").await;
+    let hold = session.delivery_gate("T").try_write_owned().unwrap();
+    assert!(session.begin_correction("T").is_none());
+    assert!(session.begin_correction("other").is_some());
+    drop(hold);
+    let claim = session.begin_correction("T").unwrap();
+    assert!(session.begin_correction("T").is_some());
+    assert!(session.delivery_gate("T").try_write_owned().is_err());
+    drop(claim);
+    assert!(session.delivery_gate("T").try_write_owned().is_ok());
+    hub.shutdown_all().await;
 }

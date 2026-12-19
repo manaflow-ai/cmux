@@ -814,3 +814,55 @@ mod tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "steer_end_race_tests.rs"]
 mod race_tests;
+
+/// The steers of a session's running turn that Send now can hurry (`Session::steer_now`).
+#[derive(Default)]
+pub(super) struct SteerNow {
+    /// Sent to the agent and not answered yet: it reads them when its current step ends. Each
+    /// with the person who sent it (`author.rs`), `None` for the owner.
+    pub(super) waiting: std::collections::HashMap<String, Option<String>>,
+    /// Queued prompts sent now: their steer stops the agent's current step.
+    pub(super) step: std::collections::HashSet<String>,
+    /// The steers of `waiting` that are the person's own words: a Send now on one of them is
+    /// their stop, and nothing may say no one asked for it (`queue_edit.rs` `step_now`,
+    /// `claude_stdio/steer_batch.rs` `STEP_STOPPED_NOTE`).
+    pub(super) persons: std::collections::HashSet<String>,
+    /// What each steer of `waiting` is, by prompt id: the turn it starts when its agent reads
+    /// it after the turn it was steered into ended (`carried_turn.rs`).
+    pub(super) sent: std::collections::HashMap<String, super::carried_turn::SteerSent>,
+    /// The turns the agent's latest carries started, newest last, by the carry's number: a
+    /// steer it reads in one names it (`carried_turn.rs`).
+    pub(super) carries: std::collections::VecDeque<(u64, String)>,
+    /// Each carried turn after the turn it took the place of (from, to), newest last: a Stop
+    /// that saw the turn before still stops the one its agent runs now (`cancel.rs`).
+    pub(super) successors: std::collections::VecDeque<(String, String)>,
+    /// Serializes a conditional yield with acknowledging input that
+    /// would need a fresh turn if the agent declined it. Never serialize
+    /// steers against each other, or against a different turn.
+    deliveries: std::collections::HashMap<String, std::sync::Weak<tokio::sync::RwLock<()>>>,
+}
+
+impl Session {
+    pub(super) fn clicked_steer(&self, prompt: &str) -> bool {
+        self.steer_now.lock().unwrap_or_else(|e| e.into_inner()).step.contains(prompt)
+    }
+
+    pub(super) fn delivery_gate(&self, turn: &str) -> Arc<tokio::sync::RwLock<()>> {
+        let mut now = self.steer_now.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(gate) = now.deliveries.get(turn).and_then(std::sync::Weak::upgrade) {
+            return gate;
+        }
+        now.deliveries.retain(|_, weak| weak.strong_count() > 0);
+        let gate = Arc::new(tokio::sync::RwLock::new(()));
+        now.deliveries.insert(turn.to_owned(), Arc::downgrade(&gate));
+        gate
+    }
+
+    pub(super) fn begin_correction(
+        &self,
+        turn: &str,
+    ) -> Option<tokio::sync::OwnedRwLockReadGuard<()>> {
+        let claim = self.delivery_gate(turn).try_read_owned().ok()?;
+        (!super::stop_cause::yielded(self, turn)).then_some(claim)
+    }
+}

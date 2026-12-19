@@ -66,11 +66,10 @@ pub(in crate::hub) struct OpenWork {
     /// Extension replies acknowledge an injection and can never end the turn.
     #[serde(default, alias = "codex_steers")]
     pub(super) extension_steers: std::collections::HashSet<String>,
-    /// An extension can refuse delivery after its original turn has closed.
-    /// Retain its wire id, prompt id and authoritative refusal until the
-    /// fallback is queued (or the sender withdraws it).
-    #[serde(default, alias = "late_codex")]
-    pub(super) late_extensions: std::collections::BTreeMap<String, (Value, String, Option<Value>)>,
+    /// Either ACP wire can send an authoritative refusal after
+    /// the associated turn closed. Keep the receipt through admission.
+    #[serde(default, alias = "late_codex", alias = "late_extensions")]
+    pub(super) late_steers: std::collections::BTreeMap<String, LateSteer>,
     /// Agent requests to this host with no logged answer: (id, method,
     /// params, hostSeq).
     pub(super) requests: Vec<(Value, String, Option<Value>, Option<u64>)>,
@@ -129,4 +128,38 @@ pub(in crate::hub) struct OpenWork {
     /// The first record this fold read: past a resumed checkpoint's, or 0 for the whole log.
     #[serde(skip)]
     pub(in crate::hub) read_from: u64,
+}
+
+/// Checkpoints from the extension-only protocol contain the first
+/// three fields. Never decode a native prompt result as an extension.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct LateSteer(
+    pub(super) Value,
+    pub(super) String,
+    pub(super) Option<Value>,
+    #[serde(default)] pub(super) bool,
+);
+
+impl OpenWork {
+    pub(super) fn pending_steer(&mut self, id: &Value, prompt: &str, native: bool) {
+        self.late_steers
+            .insert(id.to_string(), LateSteer(id.clone(), prompt.to_owned(), None, native));
+    }
+
+    pub(super) fn late_answer(&mut self, id: Option<&Value>, message: &Value) {
+        if self.late_steers.is_empty() {
+            return;
+        }
+        let Some(id) = id else {
+            return;
+        };
+        let key = id.to_string();
+        if let Some(LateSteer(_, _, answer, native)) = self.late_steers.get_mut(&key) {
+            if super::super::unread_steer::refused(message, !*native) {
+                *answer = Some(message.clone());
+            } else {
+                self.late_steers.remove(&key);
+            }
+        }
+    }
 }

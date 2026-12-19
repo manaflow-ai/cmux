@@ -233,6 +233,12 @@ impl Hub {
             .map(|q| {
                 // One sent now waits too: the Stop came after it.
                 (q.held, q.sent_now, q.steer) = (true, false, false);
+                session
+                    .steer_now
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .step
+                    .remove(&q.prompt_id);
                 q.prompt_id.clone()
             })
             .collect();

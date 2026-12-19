@@ -790,13 +790,7 @@ impl Hub {
     ) -> Answer {
         let (control, trust_gate) = (run.control, run.trust_gate);
         let digest = super::digest::inbox_digest::is_digest(run.provenance.as_ref());
-        // The person's Send now (`queue_edit.rs`) marks it in `steer_now.step` until it steers.
-        let persons = session
-            .steer_now
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .step
-            .contains(prompt_id);
+        let persons = session.clicked_steer(prompt_id);
         let (prompt_id, provenance) = (Some(prompt_id.to_owned()), run.provenance.clone());
         let opts = PromptOptions {
             prompt_id,
@@ -1430,8 +1424,9 @@ impl Hub {
             let Some(i) = queue.iter().position(|q| q.turn_id == turn_id) else {
                 return Err(withdrawn_reply(prompt_id, turn_id));
             };
-            if let Some(q) = queue.get_mut(i).filter(|q| q.awaiting_owner) {
-                // Its steer flag goes: once approved it runs in its place, never as a steer.
+            if let Some(q) = queue.get_mut(i).filter(|q| q.awaiting_owner || (q.held && !q.steer)) {
+                // Stop or owner review can intervene after Wait::Steer.
+                // Only an explicit new click can release a held message.
                 q.steer = false;
                 return Ok(None);
             }
