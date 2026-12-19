@@ -3,10 +3,31 @@
 
 use cmux_server_core::units::session_argv;
 
+/// A fresh install invokes the downloaded cmux by absolute path. Its
+/// directory may only be on PATH in the user's *next* shell.
+pub(super) fn install_hint(session: &str) -> String {
+    let binary = std::env::current_exe().ok().and_then(|exe| {
+        if exe.file_name()? != "cmux" {
+            return None;
+        }
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let bin_dir = exe.parent()?;
+        if std::env::split_paths(&path).any(|dir| dir == bin_dir) {
+            return None;
+        }
+        let name = exe.to_str()?;
+        if name.chars().any(char::is_control) {
+            return None;
+        }
+        Some(format!("'{}'", name.replace('\'', "'\\''")))
+    });
+    manual_session(binary.as_deref().unwrap_or("cmux"), session)
+}
+
 /// `session` is the default or a name already validated by the unit renderer.
-pub(crate) fn manual_session(session: &str) -> String {
-    let ensure = format!("cmux daemon ensure --session {session}");
-    let start = session_argv("cmux", session).join(" ");
+pub(crate) fn manual_session(binary: &str, session: &str) -> String {
+    let ensure = format!("{binary} daemon ensure --session {session}");
+    let start = session_argv(binary, session).join(" ");
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .into_iter()
         .find_map(|key| std::env::var(key).ok().filter(|v| !v.is_empty()))

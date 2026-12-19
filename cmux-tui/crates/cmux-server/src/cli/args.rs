@@ -340,6 +340,7 @@ pub fn help() -> String {
     }
     out.push('\n');
     out.push_str(&crate::service::startup::manual_session(
+        "cmux",
         cmux_server_core::units::DEFAULT_SESSION,
     ));
     out.push_str("\n\nGlobal flags: --json --idempotency-key K\n");

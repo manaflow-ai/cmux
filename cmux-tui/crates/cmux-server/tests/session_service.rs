@@ -450,6 +450,36 @@ fn unavailable_user_manager_offers_session_startup_only_on_install() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn fresh_install_startup_uses_the_quoted_cli_outside_path() {
+    if skip_as_root() {
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("user's tools");
+    std::fs::create_dir(&bin).unwrap();
+    let exe = bin.join("cmux");
+    std::fs::copy(env!("CARGO_BIN_EXE_cmux-server"), &exe).unwrap();
+    let install = std::process::Command::new(&exe)
+        .env_clear()
+        .env("HOME", home.path())
+        .env("PATH", home.path())
+        .args(["server", "install", "--session-name", "build.2", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(install.status.code(), Some(4));
+    let error: serde_json::Value = serde_json::from_slice(&install.stderr).unwrap();
+    let message = error["message"].as_str().unwrap();
+    let quoted = format!("'{}/user'\\''s tools/cmux'", home.path().display());
+    for verb in ["ensure", "start"] {
+        assert!(
+            message.contains(&format!("{quoted} daemon {verb} --session build.2")),
+            "{message}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn missing_systemctl_reports_the_same_startup_path_in_help_and_json() {
     use std::process::Command;
 

@@ -111,7 +111,7 @@ fn check_unit(s: &Services<'_>, path: &Path, install_session: Option<&str>) -> R
     // session only for user installs, never on a stop or an ownership refusal.
     let query_failed = |why: String| {
         if let Some(session) = install_session {
-            let hint = super::startup::manual_session(session);
+            let hint = super::startup::install_hint(session);
             return Error::rejected(format!(
                 "Cannot query {name} with `systemctl --user show` ({why}). {hint}"
             ));
