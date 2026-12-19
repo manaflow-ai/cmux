@@ -15,6 +15,7 @@ back) in the same change; that row is then skipped. Adding a row: the pattern mu
   python3 -I scripts/cmux-next/check-removed-ui.py [--root DIR] [--list FILE] [--json]
 """
 import argparse
+import io
 import json
 import os
 import re
@@ -58,11 +59,16 @@ def load(path):
                 else None
             )
             pat_s = row["pattern"]
-            # ASCII-safe bytes prefilter when no unicode character-class shorthand is used.
+            # ASCII-safe bytes prefilter only when raw un-normalized bytes (CRLF, multi-byte UTF-8) cannot diverge.
             if (
                 pat_s.isascii()
                 and row["_re_ml"] is not None
-                and not any(tok in pat_s for tok in ("\\w", "\\W", "\\d", "\\D", "\\s", "\\S", "(?u"))
+                and not any(
+                    tok in pat_s
+                    for tok in ("\\w", "\\W", "\\d", "\\D", "\\s", "\\S", "\\B", "(?u", "^", "$")
+                )
+                and not re.search(r"(?<!\\)(?:\\\\)*\.", pat_s)
+                and not ("[^" in pat_s and "{" in pat_s)
             ):
                 row["_re_b"] = re.compile(pat_s.encode("ascii"), (compiled.flags & ~re.U) | re.M)
             else:
@@ -79,8 +85,7 @@ def tracked(root, paths):
 
 def _line_hits(rel, text, pat):
     found = []
-    lines = (text[:-1] if text.endswith("\n") else text).split("\n") if text else []
-    for n, line in enumerate(lines, 1):
+    for n, line in enumerate(io.StringIO(text), 1):
         if pat.search(line):
             found.append((rel, n, line.strip()[:160]))
     return found
@@ -119,7 +124,7 @@ def _batch_hits(root, active_rows):
     plain = True
     for row in active_rows:
         for p in row["paths"]:
-            if any(ch in p for ch in "*?[:") or p.startswith(":"):
+            if any(ch in p for ch in "*?[:") or p.startswith((":", "./")) or ".." in p.split("/"):
                 plain = False
             if p not in seen_p:
                 seen_p.add(p)

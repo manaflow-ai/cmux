@@ -94,7 +94,7 @@ _SCRIPT_LEX = re.compile(r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^
 _CSS_COMMENT = re.compile(r"/\*[\s\S]*?\*/")
 _NOT_NL_RE = re.compile(r"[^\n]")
 _CSS_VAR_HINT = re.compile(r"--[\w-]")
-_CSS_VAR_HINT_B = re.compile(rb"--[A-Za-z0-9_-]")
+_CSS_VAR_HINT_B = re.compile(rb"--[A-Za-z0-9_\-\x80-\xff]")
 
 
 def _blank(match: re.Match) -> str:

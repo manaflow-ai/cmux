@@ -704,12 +704,14 @@ def scan(tree: Tree) -> list[Unit]:
             swift_declared.setdefault((unit.surface, unit.name), {}).setdefault(module_of(unit.path), []).append(unit)
             swift_action_units.append(unit)
 
-    def swift_lends(surface: str, name: str, module: str) -> bool:
+    def swift_lends(surface: str, name: str, module: str, acted_ids: set[int] | None = None) -> bool:
         modules = swift_declared.get((surface, name))
         if not modules:
             return False
         scope = [modules[module]] if module in modules else list(modules.values())
-        return all(any(u.acted for u in group) for group in scope)
+        if acted_ids is None:
+            return all(any(u.acted for u in group) for group in scope)
+        return all(any(id(u) in acted_ids for u in group) for group in scope)
 
     def swift_drawn_names(unit: Unit) -> list[str]:
         drawn: list[str] = []
@@ -727,7 +729,7 @@ def scan(tree: Tree) -> list[Unit]:
         for u in swift_action_units
         if not u.acted and (d := swift_drawn_names(u))
     ]
-    for _round in range(3):
+    for _round in range(2):
         moved = False
         for unit, module, drawn in swift_action_cands:
             if unit.acted:
@@ -737,6 +739,13 @@ def scan(tree: Tree) -> list[Unit]:
                 moved = True
         if not moved:
             break
+    # Snapshot which DRAWN_ACTION units can lend to non-DRAWN_ACTION callers on round 3 (exact 3-hop bound).
+    swift_lending_acted = {id(u) for u in swift_action_units if u.acted}
+    for unit, module, drawn in swift_action_cands:
+        if unit.acted:
+            continue
+        if any(swift_lends(unit.surface, name, module, swift_lending_acted) for name in drawn):
+            unit.acted = True
 
     def ensure_status(unit: Unit) -> None:
         uid_int = id(unit)
@@ -754,7 +763,7 @@ def scan(tree: Tree) -> list[Unit]:
                 drawn = swift_drawn_names(unit)
                 if drawn:
                     mod = module_of(unit.path)
-                    if any(swift_lends(unit.surface, name, mod) for name in drawn):
+                    if any(swift_lends(unit.surface, name, mod, swift_lending_acted) for name in drawn):
                         unit.acted = True
         if uid_int not in gated_checked:
             gated_checked.add(uid_int)
