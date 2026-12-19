@@ -29,6 +29,8 @@ let package = Package(
         .package(path: "../CmuxEgress"),
     ],
     targets: [
+        // The plugin reads only GlyphTable/, copies of the repo's glyph table and generator: a package the iPhone
+        // archive builds reads nothing outside this folder (tests/test_ios_archive_inputs.py).
         .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin"),
         .target(name: "CmuxDeviceHub", dependencies: [.product(name: "CmuxEgress", package: "CmuxEgress")], swiftSettings: swiftSettings, plugins: ["DeviceGlyphGeneratorPlugin"]),
         .testTarget(name: "CmuxDeviceHubTests", dependencies: ["CmuxDeviceHub"], swiftSettings: swiftSettings),
