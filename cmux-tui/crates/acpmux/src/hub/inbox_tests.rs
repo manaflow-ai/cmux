@@ -46,10 +46,10 @@ fn fyi_flush_is_a_fifteen_minute_austerity_window() {
 }
 
 #[test]
-fn an_unclassified_notice_defaults_to_fyi_without_changing_explicit_classes() {
-    assert_eq!(default_notice_class(None), PromptClass::Fyi);
+fn an_unclassified_agent_message_defaults_to_result_without_changing_explicit_classes() {
+    assert_eq!(default_message_class(None), PromptClass::Result);
     for class in PromptClass::ALL {
-        assert_eq!(default_notice_class(Some(class)), class);
+        assert_eq!(default_message_class(Some(class)), class);
     }
 }
 
@@ -1413,10 +1413,10 @@ async fn an_opened_thread_names_its_senders_plainly_for_the_transcript() {
 /// The lane-gh broker's relay of a lane VM's message, as a chat on another machine logged it
 /// (2026-11-21): a peer daemon's forward of an agent's message with no class. It woke the idle chat
 /// as a turn of its own, which ended with no tool call (cmuxterm-hq#15820); about 84 of 482
-/// no-op wake turns in 48 h were such forwards. Now the inbox takes it and, unclassified, it is
-/// an FYI: it waits for the next notice and wakes no one.
+/// no-op wake turns in 48 h were such forwards. The inbox keeps it as the default result, so an
+/// unrelated idle chat gets the 15-minute deadline without an immediate wake.
 #[test]
-fn a_peers_forward_of_an_unclassified_relay_message_goes_to_the_inbox_and_wakes_no_one() {
+fn a_peers_forward_of_an_unclassified_relay_message_is_a_result_with_a_15_minute_deadline() {
     let provenance = json!({
         "kind": "agent_message", "from": "fromAgent",
         "fromName": "gcp-agent-lane-9/civ2-bench-labels", "fromHarness": "claude",
@@ -1443,8 +1443,12 @@ fn a_peers_forward_of_an_unclassified_relay_message_goes_to_the_inbox_and_wakes_
     .unwrap();
     meta.turn_count = 40;
     meta.delegator = Some("s-leo".into());
-    let class = default_notice_class(None);
-    assert_eq!(class, PromptClass::Fyi);
+    let class = default_message_class(None);
+    assert_eq!(class, PromptClass::Result);
+    assert_eq!(
+        crate::prompt_class::due_at(class, 0, None),
+        crate::prompt_class::RESULT_DEADLINE_MS
+    );
     assert!(
         !wakes_as(&meta, class, is_report(Some(&provenance)), false, None),
         "an idle chat sleeps on"
@@ -2520,12 +2524,15 @@ async fn gathered_fyi_keeps_page_and_surge_holds() {
 
 /// An FYI its sender named (`--class fyi`) wakes nobody even when a peer's outbox resent it or
 /// an ssh carry brought it (`notice_waited`): before, every such resend was marked waited and
-/// woke the idle chat, 124 of 252 co-owner notes a day on one lane host. An unclassed message
+/// woke the idle chat, 124 of 252 co-owner notes a day on one lane host. An unclassed result
 /// that waited still wakes (#55196).
 #[tokio::test]
 async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
     let (hub, session) = hub_with_chat("fyi-waited");
-    for (id, given, wakes_expected) in [("named-fyi", true, false), ("unclassed", false, true)] {
+    for (id, class, given, wakes_expected) in [
+        ("named-fyi", PromptClass::Fyi, true, false),
+        ("unclassed-result", PromptClass::Result, false, true),
+    ] {
         let blocks = [json!({"type": "text", "text": id})];
         let mut provenance = crate::prompt_provenance::named_sender("lane-co-owner", &session.id);
         provenance.set(crate::prompt_provenance::WAITED, json!(true));
@@ -2537,7 +2544,7 @@ async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
             "test",
             id,
             "lane-co-owner",
-            PromptClass::Fyi,
+            class,
             given,
             None,
             None,
@@ -2561,7 +2568,7 @@ async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
         assert_eq!(wakes(&meta, item), wakes_expected, "{id}: wakes");
     }
     assert!(!notice_waited(PromptClass::Fyi, true, Some(&json!({"waited": true}))));
-    assert!(notice_waited(PromptClass::Fyi, false, Some(&json!({"waited": true}))));
+    assert!(notice_waited(PromptClass::Result, false, Some(&json!({"waited": true}))));
     assert!(notice_waited(PromptClass::Question, true, Some(&json!({"waited": true}))));
     assert!(!notice_waited(PromptClass::Fyi, false, None));
 }
@@ -2569,15 +2576,15 @@ async fn a_named_fyi_that_waited_does_not_wake_an_idle_chat() {
 /// A program's FYI the lane-gh broker relayed with no class rides along even when a peer's
 /// outbox resent it (`ride_along::program_fyi_waits_quiet`): before, `notice_waited` took the
 /// resend for a possible question and woke the idle chat at once, 120 of 224 program FYIs in a
-/// day on one lane VM. An agent's unclassed message that waited still wakes (#55196), and so does
+/// day on one lane VM. An agent's unclassed result that waited still wakes (#55196), and so does
 /// a program's question.
 #[tokio::test]
-async fn a_programs_unclassed_fyi_that_waited_rides_along() {
+async fn a_programs_fyi_and_unclassed_result_that_waited_rides_along() {
     let (hub, session) = hub_with_chat("program-waited");
-    for (id, from_name, class, wakes_expected) in [
-        ("program-fyi", "coord-host/coord-successor", PromptClass::Fyi, false),
-        ("agent-fyi", "vm-5/desk-b", PromptClass::Fyi, true),
-        ("program-question", "coord-host/coord-successor", PromptClass::Question, true),
+    for (id, from_name, class, given, wakes_expected) in [
+        ("program-fyi", "coord-host/coord-successor", PromptClass::Fyi, true, false),
+        ("agent-result", "vm-5/desk-b", PromptClass::Result, false, true),
+        ("program-question", "coord-host/coord-successor", PromptClass::Question, true, true),
     ] {
         let blocks = [json!({"type": "text", "text": id})];
         let mut provenance = crate::prompt_provenance::named_sender(from_name, &session.id);
@@ -2586,7 +2593,6 @@ async fn a_programs_unclassed_fyi_that_waited_rides_along() {
         provenance.set(crate::prompt_provenance::WAITED, json!(true));
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let mut accept = |notice| tx.send(notice).unwrap();
-        let given = class != PromptClass::Fyi;
         let prompt = hub.inbox_accept(
             &session,
             &blocks,
