@@ -76,8 +76,7 @@ import Testing
         let counts = ActionMainMenu.allCases.reduce(into: [ActionMainMenu: Int]()) { result, menu in
             result[menu] = Self.topMenu(menu, in: bar)?.items.filter { !$0.isSeparatorItem && !$0.isAlternate && !$0.isHidden }.count ?? 0
         }
-        // Install an Earlier Nightly… (Leo 2026-11-02); one Quit (CMUX-630, Leo 2026-11-15). Customize… and Set Up cmux…
-        // are palette rows only (Lucas 2026-12-09).
+        // Install an Earlier Nightly… (Leo 2026-11-02); one Quit (CMUX-630, Leo 2026-11-15). Set Up cmux… is in Help.
         #expect(counts[.app] == 9)
         // New Terminal Tab (`newSurface`, Leo #60727). Screen Sharing's File item is hidden: it is palette-only (Lawrence 2026-12-07).
         #expect(counts[.file] == 16)
@@ -89,7 +88,8 @@ import Testing
         // Merge All Windows (Leo 2026-10-29); New / Previous / Next Space (2026-11-15); Go to Longest-Waiting Agent and
         // Allow and Go to Next Waiting Agent (`agent.triage.next`, `agent.triage.answer`, Leo #63099).
         #expect(counts[.window] == 15)
-        #expect(counts[.help] == 5)
+        #expect(counts[.help] == 6)
+        #expect(NSApp.helpMenu.map { Self.actionIDs(in: $0).contains("home.showSetup") } == true)
     }
 
     /// The space keys show where a person looks for them (Lawrence, Nov 15: "sidebar needs keyboard shortcuts

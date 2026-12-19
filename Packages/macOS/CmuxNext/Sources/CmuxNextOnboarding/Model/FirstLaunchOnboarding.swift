@@ -1,17 +1,7 @@
 public import CmuxNextCompat
 public import Foundation
 
-/// cmux 2.0's onboarding (the immersive walk, ``ImmersiveOnboardingController``) at a person's first launch of 2.0,
-/// once per channel (Austin 2026-12-06: "no matter what, if they are onto cmux v2.0 we will need them to go through
-/// the onboarding for the first time"). It reads only its own key, which neither classic cmux nor an earlier cmux
-/// NEXT build ever wrote, so an update from classic (same bundle id, same defaults), a fresh download and a NEXT
-/// nightly that ran before all see it once. Classic's workspaces come over right after it ends (the launch's classic
-/// migration waits for it: `WindowManager`'s launch steps).
-///
-/// A person updating from classic cmux never sees it (Austin 2026-12-16: "for classic cmux users when they update we
-/// should restore all of their settings and workspaces, skip the onboarding"): a launch that finds classic's saved
-/// session (``classicSessionExists(in:)``) records a classic upgrade (``classicUpgradeKey``) and ends the walk unseen;
-/// the launch then restores classic's workspaces and settings without asking, with terminal-first and classic's keys.
+/// The demo has its own explicit entry point. Automatic setup uses the main window.
 public struct FirstLaunchOnboarding {
     private let defaults: UserDefaults
 
@@ -19,8 +9,16 @@ public struct FirstLaunchOnboarding {
         self.defaults = defaults
     }
 
-    /// UserDefaults: set once the walk ended this channel, finished or skipped. Unset after a quit or crash
-    /// mid-walk, so the next launch shows it again.
+    /// What a launch should present automatically.
+    public enum LaunchAction: Sendable, Equatable {
+        case none
+        case classicWelcome
+        case setupModal
+        case sidebarNotice
+    }
+
+    /// Legacy completion also covered the full-screen walk. Only the modal's own
+    /// completion proves the person has seen the new work-style choice.
     public static let finishedKey = "onboarding.v2.finished"
     /// UserDefaults: set at the launch that found classic cmux's saved session before the walk ever ended on this
     /// channel. Kept, so a launch cut off before the restore finished still restores without asking.
@@ -28,11 +26,16 @@ public struct FirstLaunchOnboarding {
     /// UserDefaults: set once the classic upgrade's restore ran to its end. Later classic saves (after a downgrade)
     /// are asked about again, as for anyone.
     public static let classicRestoredKey = "onboarding.v2.classicRestored"
+    /// The last NEXT version that evaluated the Classic-upgrade gate. This keeps
+    /// the import specific to the 1.x to 2.0 transition.
+    private static let lastLaunchVersionKey = "onboarding.v2.lastLaunchVersion"
 
-    /// Whether `build` is a shipping channel that auto-opens cmux 2.0 onboarding on first launch.
-    /// Any Debug compile (`isDebugBuild`), side instance (`*.side-*`), DEV/tagged build (`needsBuildSpace`, an extra
-    /// shipped `CMUX_TAG` that alters `build.key`, or a non-shipping suffix), or unbundled identity returns `false`;
-    /// onboarding remains accessible via the Command Palette (`Immersive Onboarding`) or `--onboarding`.
+    // Restoration can finish before a foreground window can show the welcome.
+    private static let classicWelcomePendingKey = "onboarding.v2.classicWelcomePending"
+    public static let demoFinishedKey = "onboarding.v2.demo.finished"
+    public static let setupModalFinishedKey = "onboarding.v2.setupModal.finished"
+    public static let freshInstallClaimedKey = "onboarding.v2.freshInstall"
+
     public static func isShippingChannel(_ build: BuildIdentity, isDebugBuild: Bool = false) -> Bool {
         guard !isDebugBuild,
               let bundleID = build.bundleID,
@@ -51,55 +54,138 @@ public struct FirstLaunchOnboarding {
         }
     }
 
-    /// What a launch reads before it decides.
-    public struct Facts: Sendable, Equatable {
-        /// ``finishedKey`` is set.
+    /// Use this channel’s existing v2 records before the upgrade check writes the new version.
+    /// Copied settings alone do not make a new profile a returning one.
+    public func hasPriorInstall(hasVersionRecord: Bool) -> Bool {
+        if isSetupModalFinished { return true }
+        if defaults.bool(forKey: Self.freshInstallClaimedKey) { return false }
+        return hasVersionRecord || isFinished || defaults.string(forKey: Self.lastLaunchVersionKey) != nil
+            || defaults.bool(forKey: OnboardingWindowPresenter.historyShownKey)
+            || defaults.bool(forKey: OnboardingWindowPresenter.agentsShownKey)
+            || defaults.bool(forKey: OnboardingWindowPresenter.firstChatOpenedKey)
+            || defaults.string(forKey: FirstRunSetup.stateKey) != nil
+    }
+
+    public struct Facts: Sendable {
         public var finished: Bool
-        /// A shipping release, RC, staging or NIGHTLY bundle (``isShippingChannel(_:isDebugBuild:)``). DEV builds,
-        /// Debug compiles, side instances (`cmux app try`, `side-instance.sh`), tagged builds, and unbundled processes
-        /// stay off by default and get it only when asked (`steps == .firstRun`).
         public var shipping: Bool
         public var steps: OnboardingWindowPresenter.LaunchSteps
-        /// Agent and background launches (`CMUX_NEXT_NO_ACTIVATE=1`), screenshot windows, an update relaunch that
-        /// comes back behind the person's app, and a second copy beside a running one never take over the screen.
-        public var noActivate: Bool
-        public var testWindow: Bool
-        public var relaunchBehind: Bool
-        public var secondCopy: Bool
-        /// VoiceOver on: the walk's WebKit pages cannot be pressed with it (manaflow-ai/cmux#37809), so the launch
-        /// does not lock the screen behind it; a later launch without VoiceOver shows it.
-        public var screenReader: Bool
-        /// This Mac ran classic cmux (``classicSessionExists(in:)``): an update from classic goes straight to the
-        /// person's restored work, even with `--onboarding`.
-        public var classicUser: Bool
+        public var hasExistingInstall = false
+        public var noActivate = false
+        public var testWindow = false
+        public var relaunchBehind = false
+        public var secondCopy = false
+        public var screenReader = false
 
-        public init(finished: Bool, shipping: Bool, steps: OnboardingWindowPresenter.LaunchSteps, noActivate: Bool = false,
-                    testWindow: Bool = false, relaunchBehind: Bool = false, secondCopy: Bool = false, screenReader: Bool = false,
-                    classicUser: Bool = false) {
-            (self.finished, self.shipping, self.steps) = (finished, shipping, steps)
-            (self.noActivate, self.testWindow, self.relaunchBehind, self.secondCopy, self.screenReader) =
-                (noActivate, testWindow, relaunchBehind, secondCopy, screenReader)
-            self.classicUser = classicUser
+        public init(finished: Bool, shipping: Bool, steps: OnboardingWindowPresenter.LaunchSteps) {
+            self.finished = finished
+            self.shipping = shipping
+            self.steps = steps
         }
     }
 
-    /// Whether this launch opens the walk.
-    public static func opensAtLaunch(_ facts: Facts) -> Bool {
-        guard !facts.finished, facts.steps != .none, !facts.classicUser else { return false }
-        guard !facts.noActivate, !facts.testWindow, !facts.relaunchBehind, !facts.secondCopy, !facts.screenReader else { return false }
-        return facts.shipping || facts.steps == .firstRun
+    public static func launchAction(_ facts: Facts) -> LaunchAction {
+        guard !facts.finished, facts.steps != .none, !facts.noActivate, !facts.testWindow,
+              !facts.relaunchBehind, !facts.secondCopy, !facts.screenReader else { return .none }
+        if facts.steps == .firstRun { return .setupModal }
+        guard facts.shipping else { return .none }
+        return facts.hasExistingInstall ? .sidebarNotice : .setupModal
+    }
+
+    public static func resolveAtLaunch(
+        build: BuildIdentity,
+        steps: OnboardingWindowPresenter.LaunchSteps,
+        hasExistingInstall: Bool,
+        noActivate: Bool = false,
+        testWindow: Bool = false,
+        relaunchBehind: Bool = false,
+        secondCopy: Bool = false,
+        screenReader: Bool = false,
+        defaults: UserDefaults = .standard,
+        isDebugBuild: Bool = false
+    ) -> LaunchAction {
+        let store = FirstLaunchOnboarding(defaults: defaults)
+        let shipping = isShippingChannel(build, isDebugBuild: isDebugBuild)
+        var facts = Facts(finished: store.isSetupModalFinished, shipping: shipping, steps: steps)
+        facts.hasExistingInstall = hasExistingInstall
+        facts.noActivate = noActivate
+        facts.testWindow = testWindow
+        // A silent update can finish behind another app. Reserve its welcome
+        // until the first window becomes key, without bringing cmux forward.
+        facts.relaunchBehind = relaunchBehind && !store.classicWelcomePending
+        facts.secondCopy = secondCopy
+        facts.screenReader = screenReader
+        if store.isClassicUpgrade {
+            let action = launchAction(facts)
+            guard shipping, action != .none else { return .none }
+            if store.classicWelcomePending { return .classicWelcome }
+            // Older v2 builds finished the restore before the welcome existed.
+            // Only those returning profiles still need the normal sidebar offer.
+            guard action == .sidebarNotice, !store.classicRestorePending,
+                  defaults.object(forKey: classicWelcomePendingKey) == nil else { return .none }
+            return .sidebarNotice
+        }
+        // Preserve the initial classification if a background launch creates settings first.
+        if shipping, !hasExistingInstall, !facts.finished, !secondCopy, !testWindow, steps == .standard {
+            store.claimFreshInstall()
+        }
+        return launchAction(facts)
     }
 
     public var isFinished: Bool { defaults.bool(forKey: Self.finishedKey) }
+    public var isDemoFinished: Bool { defaults.bool(forKey: Self.demoFinishedKey) }
+    public var isSetupModalFinished: Bool { defaults.bool(forKey: Self.setupModalFinishedKey) }
+    public var isFreshInstallClaimed: Bool { defaults.bool(forKey: Self.freshInstallClaimedKey) }
+
+    /// Records that this channel began as a genuinely fresh install (Launch 1).
+    public func claimFreshInstall() {
+        defaults.set(true, forKey: Self.freshInstallClaimedKey)
+    }
+
+    /// Records that Demo ended (completed, skipped, closed via traffic light, or Cmd+Q).
+    public func markDemoFinished() {
+        defaults.set(true, forKey: Self.demoFinishedKey)
+    }
+
+    /// Records that the in-window Onboarding Modal ended (completed, skipped, or closed).
+    public func markSetupModalFinished() {
+        recordClassicWelcomeShown()
+        defaults.removeObject(forKey: Self.freshInstallClaimedKey)
+        defaults.set(true, forKey: Self.setupModalFinishedKey)
+        defaults.set(true, forKey: Self.finishedKey)
+    }
+
+    public var classicWelcomePending: Bool { defaults.bool(forKey: Self.classicWelcomePendingKey) }
+
+    public func recordClassicWelcomeShown() {
+        // Preserve an explicit false after first paint, even if the app quits before dismissal.
+        if classicWelcomePending { defaults.set(false, forKey: Self.classicWelcomePendingKey) }
+    }
 
     /// Whether this channel's update from classic was recorded (``recordClassicUpgrade()``).
     public var isClassicUpgrade: Bool { defaults.bool(forKey: Self.classicUpgradeKey) }
 
     /// Whether this channel is an update from classic. Decided only before the walk ever ended here (a launch that
     /// finds classic's saved session in `classicSessions` records it, `--skip-onboarding` too), then remembered.
-    public func classicUpgrade(steps: OnboardingWindowPresenter.LaunchSteps, classicSessions: URL?) -> Bool {
-        if !isFinished, let classicSessions, Self.classicSessionExists(in: classicSessions) { recordClassicUpgrade() }
+    public func classicUpgrade(steps: OnboardingWindowPresenter.LaunchSteps, classicSessions: URL?, currentVersion: String? = nil) -> Bool {
+        let previousVersion = defaults.string(forKey: Self.lastLaunchVersionKey)
+        let preTwoTransition = previousVersion.map(Self.isBeforeTwo) ?? true
+        if !isFinished, preTwoTransition, let classicSessions, Self.classicSessionExists(in: classicSessions) {
+            recordClassicUpgrade()
+        }
+        if let currentVersion, !currentVersion.isEmpty {
+            defaults.set(currentVersion, forKey: Self.lastLaunchVersionKey)
+        }
         return isClassicUpgrade
+    }
+
+    private static func isBeforeTwo(_ version: String) -> Bool {
+        let core = version.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: true)[0]
+        let parts = core.split(separator: ".", omittingEmptySubsequences: false).compactMap { Int($0) }
+        guard parts.count >= 2 else { return true }
+        if parts[0] < 2 { return true }
+        if parts[0] > 2 || parts[1] > 0 { return false }
+        return parts.count < 3 || (parts[2] == 0 && version.contains("-"))
     }
 
     /// Whether the classic upgrade's own restore is still to run: it brings classic's work over without asking.
@@ -110,6 +196,9 @@ public struct FirstLaunchOnboarding {
 
     /// An update from classic: the walk ends unseen and later launches keep restoring classic without asking.
     public func recordClassicUpgrade() {
+        if !isClassicUpgrade && !isSetupModalFinished {
+            defaults.set(true, forKey: Self.classicWelcomePendingKey)
+        }
         defaults.set(true, forKey: Self.classicUpgradeKey)
         markFinished()
     }

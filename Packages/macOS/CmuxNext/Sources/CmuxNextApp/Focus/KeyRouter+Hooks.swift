@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextApps
 import CmuxNextBrowser
 import CmuxNextFocus
+import CmuxNextSettings
 
 // The places a key can reach after the dispatcher: the window hook, the
 // Chromium hooks and main-menu key equivalents. Each runs nothing for a key
@@ -197,6 +198,9 @@ extension KeyRouter {
     func browserTab(_ tab: any BrowserTab, devToolsKeyEquivalent event: NSEvent) -> BrowserKeyDisposition {
         guard !decided.contains(event), let resolved = registry.resolveShortcut(for: event), Self.devToolsActions.contains(resolved.id),
               let devTools = tab as? any BrowserDevToolsHosting else { return .passToPage }
+        guard ChromeBrowserPolicy.developerToolsDisabled(services?.settings.managedPolicy ?? [:]) == false else {
+            return .handledByHost
+        }
         switch resolved.id.rawValue {
         case "toggleBrowserDeveloperTools": devTools.performDevTools(.toggle)
         case "showBrowserJavaScriptConsole": devTools.performDevTools(.console)

@@ -364,6 +364,8 @@ public final class AppStore {
                 row.isPinned = held.isPinned
                 row.pinIndex = held.pinIndex
                 row.pinItemID = held.pinItemID
+                row.isArchived = held.isArchived
+                row.isPinnedInGroup = held.isPinnedInGroup
                 row.sidebarIndex = held.sidebarIndex
                 row.group = held.group
             }

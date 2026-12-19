@@ -354,5 +354,25 @@ import CmuxTabsKit
         #expect(WorkspaceActionCopy.closeMessage(macName: nil) == "Its tabs close on the Mac.")
         #expect(WorkspaceActionCopy.renameQuestion == "Rename Workspace")
     }
+
+    /// Aziz, 2026-12-18: the phone archives like the Mac. Archive comes after Duplicate only where
+    /// its Mac keeps the sidebar document, and reads Unarchive on an archived workspace.
+    @Test func archiveFollowsTheMacsDocumentAndTheMark() {
+        #expect(Self.row(WorkspaceGridMenu(Self.facts()), "workspace.archive") == nil)
+        var facts = Self.facts()
+        facts.canArchive = true
+        let menu = WorkspaceGridMenu(facts)
+        #expect(menu.sections[2].rows.map(\.title) == ["Rename…", "Appearance", "Pin", "Mark as Unread", "Duplicate", "Archive", "Move to Group…", "Copy Link"])
+        let archive = Self.row(menu, "workspace.archive")
+        #expect(archive?.action == .setArchived(true))
+        #expect(archive?.spoken == "Archive Workspace")
+        #expect(archive?.systemImage == "archivebox")
+        facts.isArchived = true
+        let back = Self.row(WorkspaceGridMenu(facts), "workspace.archive")
+        #expect(back?.title == "Unarchive")
+        #expect(back?.spoken == "Unarchive Workspace")
+        #expect(back?.action == .setArchived(false))
+        #expect(back?.systemImage == "tray.and.arrow.up")
+    }
 }
 #endif

@@ -88,10 +88,11 @@ public final class LaunchShell {
     /// permits, and arms foreground relaunch activation when `relaunchToFront` is true.
     public static func forAppLaunch(bundleID: String?, session: String?, immersiveOnboarding: Bool,
                                     noActivate: Bool, testWindow: Bool, relaunchBehind: Bool, relaunchToFront: Bool,
+                                    classicWelcome: Bool = false,
                                     environment: [String: String] = ProcessInfo.processInfo.environment,
                                     mark: @escaping @Sendable (String) -> Void) -> LaunchShell {
         let readsSaved = !immersiveOnboarding && !testWindow
-        let showsStageZero = readsSaved && shows(noActivate: noActivate, testWindow: testWindow,
+        let showsStageZero = !classicWelcome && readsSaved && shows(noActivate: noActivate, testWindow: testWindow,
                                                  relaunchBehind: relaunchBehind, environment: environment)
         let shell = atLaunch(bundleID: readsSaved ? bundleID : nil, session: session, showsWindow: showsStageZero, mark: mark)
         shell.activatesForRelaunch = relaunchToFront && !noActivate && !relaunchBehind
