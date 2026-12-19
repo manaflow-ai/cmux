@@ -40,7 +40,7 @@ extension NewTabSparePool {
     func splitSizes(for view: AgentPaneView) -> AgentPaneParkedSpares.Splits? {
         guard !refills.isOpening, view === slot.peek, let pane = targetPane, pane.workspace?.layoutView.isInLayoutMotion != true else { return nil }
         let full = Self.newTabContentSize(in: pane), identity = targetIdentity, sizes = [PaneDropZone.right, .bottom].compactMap { Self.splitContentSize(in: pane, zone: $0) }
-        return .init(full: full, sizes: sizes, identity: identity ?? [], renders: { NewPlacementPlan.newTabPrefetch(parked: full, splits: sizes, cached: $0) }, valid: { [weak self, weak view, weak pane] in
+        return .init(full: full, sizes: sizes, identity: identity.map { [AnyHashable($0)] } ?? [], renders: { NewPlacementPlan.newTabPrefetch(parked: full, splits: sizes, cached: $0) }, valid: { [weak self, weak view, weak pane] in
             guard let self, let view, let pane else { return false }
             return !self.refills.isOpening && view === self.slot.peek && view.superview === self.parking && self.targetIdentity == identity && self.targetPaneSize == full && pane.workspace?.layoutView.isInLayoutMotion != true
         })
