@@ -94,12 +94,23 @@ struct EmailSignInSheet: View {
     }
 
     private var isValidEmail: Bool {
-        let trimmed = email.trimmingCharacters(in: .whitespaces)
         #if DEBUG
-        if trimmed == "42" { return true }
+        if email.trimmingCharacters(in: .whitespaces) == "42" { return true }
         #endif
-        let parts = trimmed.split(separator: "@")
-        return parts.count == 2 && parts[1].contains(".") && !parts[0].isEmpty && !trimmed.contains(" ")
+        return Self.isPlausibleEmail(email)
+    }
+
+    /// One "@" between a non-empty name and a domain of dot-separated, non-empty labels
+    /// ("a@b.co"). The step slides in before the code is sent, so an address no code can reach
+    /// ("a@@b.com", "a@.com", "a@b.") must keep Continue off: `split` drops empty pieces, so the
+    /// old check read "a@@b.com" as two parts and passed it.
+    nonisolated static func isPlausibleEmail(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.contains(where: \.isWhitespace) else { return false }
+        let parts = trimmed.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty else { return false }
+        let labels = parts[1].split(separator: ".", omittingEmptySubsequences: false)
+        return labels.count >= 2 && labels.allSatisfy { !$0.isEmpty }
     }
 
     private func send() {
