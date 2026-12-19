@@ -8,7 +8,9 @@ extension AppStore {
         let teams = [
             // Two Macs, one asleep: the Workspaces list's realistic mix.
             Team(id: "team-manaflow", name: "Manaflow", macs: [
-                MacDevice(id: "mac-studio", name: "Aziz's Mac Studio", isOnline: true),
+                // CMUX_MOBILE_MOCK_MAC_NAME: a UI test's own name for it (a long one, for menus).
+                MacDevice(id: "mac-studio", name: ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_MAC_NAME"] ?? "Aziz's Mac Studio",
+                          isOnline: true),
                 MacDevice(id: "mbp", name: "MacBook Pro", isOnline: false, lastSeenAt: now.addingTimeInterval(-2 * 3600)),
             ]),
             Team(id: "personal-mock", name: "Personal", appearance: TeamAppearance(colorHex: "#30D158", emoji: "🌵"), macs: [
