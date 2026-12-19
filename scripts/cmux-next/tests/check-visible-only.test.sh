@@ -120,6 +120,14 @@ check "$MAC\tvisible-only-reload-data\t2\n" "$MAC=$(func '    table.reloadData()
 [[ $code -eq 1 ]] || { echo "FAIL: fewer hits than the row must fail until it is lowered (got $code)" >&2; exit 1; }
 grep -q "lower the baseline, its row in scripts/cmux-next/visible-only-baseline.tsv to 1" "$tmp/err" \
   || { echo "FAIL: fewer hits than the row must ask to lower it" >&2; cat "$tmp/err" >&2; exit 1; }
+# The whole-tree run (the checks job's step): what the push gate cannot see once a hit is on the base.
+MOVED="Packages/macOS/CmuxNext/Sources/CmuxNextFixtureUI/Moved.swift"
+fail "a hit in a new file with no row, beside a baselined file" visible-only-reload-data \
+  "$MAC\tvisible-only-reload-data\t1\n" "$MAC=$(func '    table.reloadData()')" "$MOVED=$(func '    table.reloadData()')"
+fail "a moved file does not take its old path's row" visible-only-reload-data \
+  "$MAC\tvisible-only-reload-data\t1\n" "$MOVED=$(func '    table.reloadData()')"
+grep -q "$MAC now has 0 \[visible-only-reload-data\] hit(s), baseline 1" "$tmp/err" \
+  || { echo "FAIL: a moved file's old row must be reported stale" >&2; cat "$tmp/err" >&2; exit 1; }
 code=0
 check "$MAC\tno-try-bang\t1\n" "$MAC=$(func '    table.reloadData()')" || code=$?
 [[ $code -eq 2 ]] || { echo "FAIL: a row of another rule family is a bad row (got $code)" >&2; exit 1; }
