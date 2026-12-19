@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "bun:test";
+import { describe, expect } from "bun:test";
+import { concurrentTest as test } from "./helpers/concurrent-test";
 import { cmuxTuiWebsocketSmokeScript } from "../scripts/devbox-image-common";
 import { DEVBOX_HOSTNAME } from "../services/vms/images/identity";
 import { DEVBOX_WORK_USER } from "../services/vms/images/workUser";
