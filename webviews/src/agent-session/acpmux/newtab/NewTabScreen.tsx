@@ -20,6 +20,8 @@ import React, {
   useSyncExternalStore,
   useInsertionEffect,
 } from "react";
+import { Button } from "../../../ui/Button";
+import { Tooltip } from "../../../ui/Tooltip";
 import { useScrollEdges } from "../../../ui/scrollEdges";
 import { MODIFIER_KEYS, useKeyStyleSettings, useListKeys } from "../../../ui/useListKeys";
 import type { ConnectKind } from "../environments";
@@ -2849,18 +2851,20 @@ export function NewTabScreen(props: Props) {
       <ComposerContext
         trailing={
           offerTerminal && (
-            <button
-              className="nt-open-terminal ui-ghost ui-ghost-sm"
-              type="button"
-              aria-label={nt("create.terminal")}
-              title={nt("create.terminal")}
-              onClick={(event) => {
-                if (event.detail < 2) void create("terminal", true);
-              }}
-            >
-              <Icon name="terminal" size={14} className="ui-ghost-icon" />
-              <span>{nt("create.terminal")}</span>
-            </button>
+            <Tooltip label={nt("create.terminal")}>
+              <Button
+                className="nt-open-terminal"
+                variant="ghost"
+                size="sm"
+                aria-label={nt("create.terminal")}
+                onClick={(event) => {
+                  if (event.detail < 2) void create("terminal", true);
+                }}
+              >
+                <Icon name="terminal" size={14} />
+                <span>{nt("create.terminal")}</span>
+              </Button>
+            </Tooltip>
           )
         }
         // As the chat composer says it (Composer.tsx): without it the New Tab page's strip never listed Cloud v2's
