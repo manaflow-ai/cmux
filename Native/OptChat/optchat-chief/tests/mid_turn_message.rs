@@ -321,6 +321,47 @@ fn mid_turn_a_turn_that_cannot_be_steered_stops_once_its_running_tool_ends() {
     assert!(host_posts(&h).is_empty(), "{:?}", host_posts(&h));
 }
 
+#[test]
+fn refused_steer_carries_the_finished_terminal_output_to_the_next_prompt_once() {
+    let mut h = Harness::new(long_tool_script());
+    h.agents.inner.lock().unwrap().steering = false;
+    running(&mut h, "collect the receipt once");
+    h.say("user_local", "report the result without rerunning it");
+    for _ in 0..15 {
+        tick(&mut h);
+    }
+    assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+    h.agents.push_events(
+        "s1",
+        vec![
+            update(
+                "tool_call_update",
+                serde_json::json!({"toolCallId":"t0","status":"in_progress",
+                    "_meta":{"terminal_output":{"terminal_id":"t0","data":"PINE-7628"}}}),
+            ),
+            update(
+                "tool_call_update",
+                serde_json::json!({"toolCallId":"t0","status":"completed",
+                    "rawOutput":{"exit_code":0},"_meta":{"terminal_exit":{"terminal_id":"t0","exit_code":0}}}),
+            ),
+        ],
+    );
+    until_cancels(&mut h, 1);
+    h.agents.hold(false);
+    until_prompts(&mut h, 2);
+    let prompt = prompt_text(&h, 1);
+    assert!(prompt.contains("report the result without rerunning it"));
+    assert_eq!(prompt.matches("PINE-7628").count(), 1, "{prompt}");
+    assert_eq!(
+        h.log()
+            .iter()
+            .filter(|(k, t)| k == "echo" && t == "PINE-7628")
+            .count(),
+        1
+    );
+    h.settle_posts();
+}
+
 fn family_harness(name: &str, family: &str) -> Harness {
     use optchat_chief::acpmux::Family;
     use std::sync::{Arc, Mutex};
@@ -825,9 +866,14 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
         state::StateFile,
     };
     let (mut h, _) = codex_waiting_for_receipt(false);
+    // Simulate losing the first host before its cancel is answered.
+    // Otherwise that host and the restored one can both end the same
+    // session while this test is measuring the restored host alone.
+    h.agents.inner.lock().unwrap().ignore_cancels = usize::MAX;
     let (reply, answer) = std::sync::mpsc::channel();
     h.brain.step(Input::Stop { reply });
     assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    h.agents.wait_cancels(1);
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut restored = Brain::new(
         h.chat.clone(),
@@ -853,7 +899,25 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
         inner
             .session_status
             .insert(session.clone(), "running".into());
-        inner.ended.clear();
+        assert!(inner.ended.is_empty(), "cancel has not completed");
+    }
+    restored.step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
+        Vec::new(),
+    )));
+    // The host is ignoring cancels. Re-deliver the durable stop, but
+    // never purge a running journal before its last events can arrive.
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        assert!(a.cancels.iter().filter(|s| **s == session).count() >= 2);
+        assert!(a.ended.is_empty());
+        assert!(
+            restored
+                .state()
+                .orphans
+                .iter()
+                .any(|o| o.session == session && o.owner_stopped)
+        );
+        a.session_status.insert(session.clone(), "idle".into());
     }
     restored.step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
         Vec::new(),
@@ -1051,7 +1115,7 @@ fn restart_during_a_receipt_gap_resumes_only_the_confirmed_correction() {
         };
         h.brain.step(Input::Steered { id, result: Ok(()) });
         let (tx, _rx) = std::sync::mpsc::channel();
-        let restored = Brain::new(
+        let mut restored = Brain::new(
             h.chat.clone(),
             h.agents.clone(),
             settings(h.dir.path()),
@@ -1075,6 +1139,31 @@ fn restart_during_a_receipt_gap_resumes_only_the_confirmed_correction() {
                 .count(),
             1
         );
+        let session = state.orphans[0].session.clone();
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .session_status
+            .insert(session.clone(), "running".into());
+        restored.step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
+            Vec::new(),
+        )));
+        assert_eq!(restored.state().orphans.len(), 1);
+        let (reply, answer) = std::sync::mpsc::channel();
+        restored.step(Input::Stop { reply });
+        assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+        assert!(
+            restored
+                .state()
+                .awaiting
+                .iter()
+                .all(|m| m.id != confirmed.id),
+            "watchdog retained stopped correction"
+        );
+        assert!(!restored.state().carry_answers.contains(&confirmed.id));
+        restored.fire_reply_checks_at(u64::MAX / 2);
+        assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
     }
 }
 
@@ -1122,6 +1211,7 @@ fn a_later_receipt_does_not_skip_a_refusal_or_credit_a_lost_delivery() {
             assert_eq!(ids, &["msg_1".to_string(), first.id, later.id]);
             let text = serde_json::to_string(&inner.prompts[1]).unwrap();
             assert!(text.contains("earlier correction was delayed"));
+            assert!(text.contains("Use the recorded tool results"));
             assert_eq!(text.matches("old correction").count(), 1);
             assert_eq!(text.matches("second correction").count(), 1);
         } else {

@@ -159,6 +159,13 @@ fn a_turn_with_no_carry_ends_at_its_turn_end_as_before() {
 }
 
 fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
+    pending_carry_with_gap(restart_first, None)
+}
+
+fn pending_carry_with_gap(
+    restart_first: bool,
+    gap: Option<std::sync::mpsc::Sender<()>>,
+) -> (Harness, Vec<serde_json::Value>) {
     use std::sync::{Arc, Mutex, mpsc};
     let dir = tempfile::tempdir().unwrap();
     let cfg = settings(dir.path());
@@ -175,6 +182,11 @@ fn pending_carry(restart_first: bool) -> (Harness, Vec<serde_json::Value>) {
         cfg,
         Arc::new(move |s| {
             if s.contains("following it") {
+                let _ = tx.send(());
+            }
+            if s.contains("disconnected")
+                && let Some(tx) = &gap
+            {
                 let _ = tx.send(());
             }
         }),
@@ -294,4 +306,196 @@ fn missing_carry(restart_first: bool, stop: bool) {
         assert_eq!(all.len(), 1);
         assert!(all[0].contains("confirm"), "{all:?}");
     }
+}
+
+#[test]
+fn a_live_carry_survives_missing_history_after_the_receipt() {
+    let (h, later) = pending_carry(false);
+    live_during_gap(h, later, "waiting");
+}
+
+#[test]
+fn a_live_carry_hidden_by_a_receipt_gap_survives_handoff() {
+    hidden_carry(true);
+}
+
+#[test]
+fn a_live_carry_can_start_after_a_readable_old_turn_end() {
+    hidden_carry(false);
+}
+
+fn hidden_carry(gap: bool) {
+    let mut h = Harness::new(default_script());
+    h.agents.hold(true);
+    h.connect();
+    h.say("user_local", "what is 19 times 21?");
+    let first_end = loop {
+        h.poll_step();
+        let inner = h.agents.inner.lock().unwrap();
+        if let Some(e) = inner
+            .events
+            .get("s1")
+            .and_then(|v| v.iter().find(|e| e.kind == "turn_end"))
+        {
+            break e.seq;
+        }
+    };
+    h.agents.push_events("s1", vec![]);
+    while optchat_chief::state::folded(&h.chat, "s1") < first_end {
+        h.poll_step();
+    }
+    // The saved answer is for T1. Neither the carry flag nor the
+    // start of T2 has reached Chief when the daemon changes.
+    h.agents.inner.lock().unwrap().answer =
+        Some(json!({"stopReason":"end_turn","_meta":{"acpmux":{"duplicate":true}}}));
+    if gap {
+        live_during_gap(h, carried_events(), "running");
+    } else {
+        use optchat_chief::acpmux::TurnSignal;
+        {
+            let mut a = h.agents.inner.lock().unwrap();
+            a.session_status.insert("s1".into(), "running".into());
+            a.signals["s1"].send(TurnSignal::Handoff).unwrap();
+        }
+        h.agents.hold(false);
+        let until = std::time::Instant::now() + Duration::from_millis(1250);
+        while std::time::Instant::now() < until && !h.brain.is_idle() {
+            h.poll_step();
+        }
+        assert!(
+            !h.brain.is_idle(),
+            "retired the first turn despite the running successor"
+        );
+        h.agents.push_events("s1", carried_events());
+        h.settle_posts();
+        assert!(posts(&h).join(" ").contains("Corrected: 418."));
+    }
+}
+
+fn live_during_gap(mut h: Harness, later: Vec<serde_json::Value>, status: &str) {
+    use optchat_chief::acpmux::TurnSignal;
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.session_status.insert("s1".into(), status.into());
+        a.events_error = Some("history temporarily unavailable".into());
+        a.signals["s1"].send(TurnSignal::Handoff).unwrap();
+        a.signals["s1"].send(TurnSignal::Noted).unwrap();
+    }
+    h.agents.hold(false);
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < end && !h.brain.is_idle() {
+        h.poll_step();
+    }
+    assert!(
+        !h.brain.is_idle(),
+        "lost a {status} carry with inaccessible history"
+    );
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        assert!(a.ended.is_empty());
+        a.events_error = None;
+    }
+    // The first readable response may still stop at T1's turn_end.
+    // While T2 is running, an empty tail is no proof of completion.
+    h.agents.push_events("s1", vec![]);
+    let end = std::time::Instant::now() + Duration::from_millis(1250);
+    while std::time::Instant::now() < end && !h.brain.is_idle() {
+        h.poll_step();
+    }
+    assert!(!h.brain.is_idle(), "an empty page retired the live carry");
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        // An unrelated background approval can leave a completed
+        // session Waiting even after the authoritative final result.
+        a.session_status.insert("s1".into(), "waiting".into());
+    }
+    h.agents.push_events("s1", later);
+    let end = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < end && !h.brain.is_idle() {
+        h.poll_step();
+    }
+    assert!(
+        h.brain.is_idle(),
+        "a final turn_result must win over a background wait"
+    );
+    h.settle_posts();
+    let text = posts(&h).join(" ");
+    assert_eq!(text.matches("Corrected: 418.").count(), 1, "{text}");
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+}
+
+#[test]
+fn an_idle_carried_session_is_bounded_even_without_a_socket_restart() {
+    let (mut h, _) = pending_carry(false);
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.session_status.insert("s1".into(), "idle".into());
+        a.events_error = Some("lost the end of the carried command".into());
+    }
+    h.agents.push_events("s1", vec![]);
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < end && !h.brain.is_idle() {
+        h.poll_step();
+    }
+    assert!(
+        h.brain.is_idle(),
+        "waiting for a receipt the finished carry will never send"
+    );
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert!(posts(&h).join(" ").contains("confirm"));
+}
+
+#[test]
+fn explicit_stop_survives_failed_retirement_during_a_carry_disconnect() {
+    use optchat_chief::acpmux::{AgentEvent, TurnSignal};
+    use optchat_chief::brain::Input;
+    let (observed, gap) = std::sync::mpsc::channel();
+    let (mut h, _) = pending_carry_with_gap(false, Some(observed));
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.events_error = Some("disconnected".into());
+        a.cancel_errors_once
+            .extend((0..12).map(|_| "disconnected".to_owned()));
+        a.end_error = Some("disconnected".into());
+        a.signals["s1"].send(TurnSignal::Handoff).unwrap();
+        a.signals["s1"].send(TurnSignal::Noted).unwrap();
+    }
+    gap.recv_timeout(Duration::from_secs(5))
+        .expect("the reader observed the disconnect");
+    let (reply, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    assert_eq!(rx.try_recv().unwrap()["stopped"], true);
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while h.brain.state().turn.is_some() && std::time::Instant::now() < end {
+        h.poll_step();
+    }
+    assert!(h.brain.state().turn.is_none());
+    assert!(
+        h.brain
+            .state()
+            .orphans
+            .iter()
+            .any(|o| o.session == "s1" && o.owner_stopped),
+        "forgot the undelivered Stop"
+    );
+    h.brain.step(Input::from(AgentEvent::Down));
+    let cancelled = {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.end_error = None;
+        a.events_error = None;
+        a.cancel_errors_once.clear();
+        a.session_status.insert("s1".into(), "running".into());
+        a.cancels.len()
+    };
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    let end = std::time::Instant::now() + Duration::from_secs(3);
+    while !h.brain.state().orphans.is_empty() && std::time::Instant::now() < end {
+        h.poll_step();
+    }
+    assert!(h.brain.state().orphans.is_empty());
+    let a = h.agents.inner.lock().unwrap();
+    assert!(a.cancels.len() > cancelled);
+    assert!(a.ended.iter().any(|id| id == "s1"));
+    assert_eq!(a.prompts.len(), 1);
 }

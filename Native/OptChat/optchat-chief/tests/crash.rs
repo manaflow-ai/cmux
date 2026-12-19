@@ -157,6 +157,113 @@ fn fold_crash_child() {
 }
 
 #[test]
+fn open_reply_crash_child() {
+    // Only the first page has arrived when the host dies.
+    let first: Script = Box::new(|_, _| turn_events().into_iter().take(2).collect());
+    child(first, |h| {
+        h.connect();
+        h.say("user_local", "hello");
+        h.settle();
+    });
+}
+
+#[test]
+fn a_crash_on_a_page_boundary_preserves_the_uncommitted_reply_once() {
+    if std::env::var_os(CRASH_DIR).is_some() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("open_reply_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    let mut h = restart(&home, default_script(), &["hello"]);
+    // FakeAgents allocates by specs.len(). Reserve the pre-crash
+    // session so a distinct resume turn cannot read its old history.
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.push(Default::default());
+        old.session_status.insert("s1".into(), "idle".into());
+    }
+    let mut events = turn_events();
+    events.insert(
+        2,
+        update(
+            "agent_message_chunk",
+            json!({"content":{"type":"text","text":" And continuing."}}),
+        ),
+    );
+    h.agents.set_events("s1", events);
+    h.connect();
+    h.settle();
+    let log = h.log();
+    assert_eq!(h.agents.inner.lock().unwrap().prompt_sessions, ["s2"]);
+    assert_eq!(log[1], ("talk".into(), "Checking. And continuing.".into()));
+    assert_eq!(
+        count(&log, "talk", "Checking. And continuing."),
+        1,
+        "{log:?}"
+    );
+    // Once more from the separate resume turn, never from replay.
+    assert_eq!(count(&log, "talk", "Checking."), 1, "{log:?}");
+    assert_eq!(count(&log, "echo", "a.txt"), 2);
+    assert!(h.chat.state_prefix("fold-reply/").unwrap().is_empty());
+}
+
+fn repeated_exit() -> Vec<Value> {
+    let exit = update(
+        "tool_call_update",
+        json!({
+            "toolCallId":"job", "status":"completed", "rawOutput":{"exit_code":0},
+            "_meta":{"terminal_output":{"terminal_id":"job","data":"signed receipt 832"}}
+        }),
+    );
+    vec![
+        json!({"dir":"mux","kind":"turn_started","msg":{}}),
+        update(
+            "tool_call",
+            json!({"toolCallId":"job","title":"Bash","rawInput":{"command":"report"}}),
+        ),
+        exit.clone(),
+        exit,
+        json!({"dir":"mux","kind":"turn_end","msg":{}}),
+    ]
+}
+
+#[test]
+fn repeated_exit_crash_child() {
+    child(
+        Box::new(|_, _| repeated_exit().into_iter().take(3).collect()),
+        |h| {
+            h.connect();
+            h.say("user_local", "hello");
+            h.settle();
+        },
+    );
+}
+
+#[test]
+fn a_crash_between_two_exit_pages_keeps_one_terminal_result() {
+    if std::env::var_os(CRASH_DIR).is_some() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("repeated_exit_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    let mut h = restart(&home, default_script(), &["hello"]);
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.push(Default::default());
+        old.session_status.insert("s1".into(), "idle".into());
+    }
+    h.agents.set_events("s1", repeated_exit());
+    h.connect();
+    h.settle();
+    let log = h.log();
+    assert_eq!(count(&log, "echo", "signed receipt 832"), 1, "{log:?}");
+    assert!(h.chat.state_prefix("fold-terminal/").unwrap().is_empty());
+    assert!(h.chat.state_prefix("fold-completed/").unwrap().is_empty());
+}
+
+#[test]
 fn a_crash_while_a_turn_is_folded_logs_each_step_once() {
     if std::env::var_os(CRASH_DIR).is_some() {
         return;
@@ -282,4 +389,293 @@ fn a_pending_turn_and_its_items_survive_a_restart_in_the_database() {
     // The cut turn is resumed and answers once (E23).
     assert_eq!(sends.len(), 1, "{sends:?}");
     assert!(!sends[0].1.starts_with("(interrupted"), "{sends:?}");
+}
+
+fn two_part_reply() -> Vec<Value> {
+    ["ans", "wer"]
+        .into_iter()
+        .map(|s| {
+            update(
+                "agent_message_chunk",
+                json!({"messageId":"same","content":{"type":"text","text":s}}),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn stale_reply_crash_child() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    child(default_script(), |h| {
+        h.chat
+            .put_state(&[
+                ("fold-reply/old".into(), Some("0".into())),
+                ("fold-draft/old".into(), Some("ans".into())),
+            ])
+            .unwrap();
+        let orphan = Orphan {
+            session: "old".into(),
+            after: 1,
+            owner_stopped: false,
+        };
+        h.agents.set_events("old", two_part_reply());
+        h.agents.inner.lock().unwrap().conditional_busy = true;
+        let _ = adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {});
+    });
+}
+
+#[test]
+fn a_crash_after_extending_a_draft_never_purges_its_newer_page_on_stop() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    if std::env::var_os(CRASH_DIR).is_some() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("stale_reply_crash_child", "orphan:after-fold", work.path());
+    assert!(aborted);
+    let h = restart(&home, default_script(), &[]);
+    let orphan = Orphan {
+        session: "old".into(),
+        after: 1,
+        owner_stopped: true,
+    };
+    h.agents.set_events("old", two_part_reply());
+    h.agents.inner.lock().unwrap().events_error = Some("missing first read".into());
+    assert!(adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).is_err());
+    assert_eq!(h.agents.inner.lock().unwrap().cancels, ["old"]);
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    h.agents.inner.lock().unwrap().events_error = None;
+    adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
+    assert_eq!(h.log(), [("talk".into(), "answer".into())]);
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["old"]);
+}
+
+fn pi_receipts() -> Vec<Value> {
+    let note = |text: &str| {
+        update(
+            "agent_message_chunk",
+            json!({"content":{"type":"text","text":text}}),
+        )
+    };
+    vec![
+        json!({"dir":"mux","kind":"turn_started","msg":{}}),
+        update(
+            "tool_call",
+            json!({"toolCallId":"x","title":"Bash","status":"in_progress","rawInput":{"command":"publish-ticket"}}),
+        ),
+        update(
+            "tool_call_update",
+            json!({"toolCallId":"x","status":"completed","rawOutput":{"exit_code":0}}),
+        ),
+        note("Retrying (attempt 1/3, waiting 2s)..."),
+        note("Retry finished, resuming."),
+        json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+    ]
+}
+
+fn crash_in_pi(first: usize) {
+    let Some(dir) = std::env::var_os(CRASH_DIR).map(PathBuf::from) else {
+        return;
+    };
+    let home = tempfile::TempDir::new_in(&dir).unwrap();
+    std::fs::write(dir.join("home.txt"), home.path().display().to_string()).unwrap();
+    let owner = Arc::new(Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Default::default()
+    }));
+    let mut cfg = settings(home.path());
+    cfg.harness = "personal-pi".into();
+    cfg.effort = None;
+    cfg.families
+        .insert("personal-pi".into(), optchat_chief::acpmux::Family::Other);
+    cfg.other_preset = Some("optchat-chief-other-1a2b3c4d".into());
+    let mut h = Harness::configured(
+        home,
+        Box::new(move |_, _| pi_receipts().into_iter().take(first).collect()),
+        owner,
+        cfg,
+        Arc::new(|_| {}),
+    );
+    let mut profiles = catalog();
+    profiles["harnesses"]["personal-pi"] = json!({"kind":"acp","argv":["pi-acp"],"family":"pi"});
+    h.agents.inner.lock().unwrap().catalog = Some(profiles);
+    h.connect();
+    h.say("user_local", "hello");
+    h.settle();
+}
+
+#[test]
+fn pi_terminal_crash_child() {
+    crash_in_pi(6);
+}
+#[test]
+fn pi_prior_page_crash_child() {
+    crash_in_pi(3);
+}
+
+#[test]
+fn a_pi_terminal_failure_after_a_tool_is_not_a_resume_after_restart() {
+    for child in ["pi_terminal_crash_child", "pi_prior_page_crash_child"] {
+        let work = tempfile::tempdir().unwrap();
+        let (aborted, home) = crash_child(child, "turn:after-fold", work.path());
+        assert!(aborted);
+        let mut h = restart(&home, default_script(), &["hello"]);
+        {
+            let mut old = h.agents.inner.lock().unwrap();
+            old.specs.push(Default::default());
+            old.session_status.insert("s1".into(), "idle".into());
+        }
+        assert!(
+            h.chat.state("fold-pi/s1").unwrap().is_some(),
+            "test must span a real Pi profile"
+        );
+        h.agents.set_events("s1", pi_receipts());
+        h.connect();
+        h.settle();
+        let posts = h.owner.lock().unwrap().sends();
+        assert!(
+            h.agents.inner.lock().unwrap().prompt_sessions.is_empty(),
+            "{child}: sent another prompt after tool execution: {posts:?}"
+        );
+        assert_eq!(posts.len(), 1, "{child}: {posts:?}");
+        assert!(posts[0].1.contains("no answer"), "{posts:?}");
+        assert!(h.brain.awaiting_replies().is_empty());
+        assert!(h.brain.state().resumes.is_empty());
+        assert!(h.chat.state_prefix("fold-pi").unwrap().is_empty());
+    }
+}
+
+#[test]
+fn banner_crash_child() {
+    child(
+        Box::new(|_, _| {
+            vec![
+                json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"boot"}}),
+            ]
+        }),
+        |h| {
+            h.connect();
+            h.say("user_local", "hello");
+            h.settle();
+        },
+    );
+}
+
+#[test]
+fn a_live_startup_bracket_is_not_foreground_talk_after_crash() {
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("banner_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    let mut h = restart(&home, default_script(), &["hello"]);
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.push(Default::default());
+        old.session_status.insert("s1".into(), "idle".into());
+    }
+    let mut events = vec![
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"boot"}}),
+        update(
+            "agent_message_chunk",
+            json!({"content":{"type":"text","text":"Startup banner"}}),
+        ),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"boot","reason":"prompt"}}),
+    ];
+    events.extend(turn_events());
+    h.agents.set_events("s1", events);
+    h.connect();
+    h.settle();
+    assert!(!h.log().iter().any(|(_, t)| t.contains("Startup banner")));
+    assert!(
+        !h.owner
+            .lock()
+            .unwrap()
+            .sends()
+            .iter()
+            .any(|(_, t)| t.contains("Startup banner"))
+    );
+}
+
+fn report_after_move(events: &mut Vec<Value>) {
+    events.extend([
+        json!({"dir":"mux","kind":"process_update","msg":{"process":{"origin":"user_backgrounded","toolCallId":"x","id":"s1/x","state":"running"}}}),
+        update("tool_call_update",json!({"toolCallId":"x","status":"completed"})),
+        update("agent_message_chunk", json!({"content":{"type":"text","text":"Foreground response"}})),
+        json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"b1","trigger":"task_notification"}}),
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"First report"}})),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"b1","reason":"result"}}),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"b2","trigger":"task_notification"}}),
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"Adapter notice"},"_meta":{"piAcp":{"notify":{"level":"info"}}}})),
+        update("agent_message_chunk",json!({"content":{"type":"text","text":"Second report"}})),
+        json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"b2","reason":"result"}})
+    ]);
+}
+
+#[test]
+fn a_live_startup_bracket_can_precede_genuine_reports_after_crash() {
+    for pi in [false, true] {
+        let work = tempfile::tempdir().unwrap();
+        let (aborted, home) = crash_child(
+            if pi {
+                "pi_prior_page_crash_child"
+            } else {
+                "banner_crash_child"
+            },
+            "turn:after-fold",
+            work.path(),
+        );
+        assert!(aborted);
+        let mut h = restart(&home, default_script(), &["hello"]);
+        {
+            let mut old = h.agents.inner.lock().unwrap();
+            old.specs.push(Default::default());
+            old.session_status.insert("s1".into(), "idle".into());
+            old.conditional_busy = true;
+        }
+        let mut events = if pi {
+            pi_receipts().into_iter().take(3).collect()
+        } else {
+            vec![
+                json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"boot"}}),
+                update(
+                    "agent_message_chunk",
+                    json!({"content":{"type":"text","text":"Startup banner"}}),
+                ),
+                json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"boot","reason":"prompt"}}),
+                json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                update(
+                    "tool_call",
+                    json!({"toolCallId":"x","title":"Bash","status":"in_progress"}),
+                ),
+            ]
+        };
+        report_after_move(&mut events);
+        h.agents.set_events("s1", events);
+        h.connect();
+        h.settle();
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(6);
+        while !h.brain.state().outbox.is_empty() {
+            let at = h.brain.next_timer().expect("another pending reply");
+            assert!(at <= limit);
+            std::thread::sleep(at.saturating_duration_since(std::time::Instant::now()));
+            h.brain.on_timer();
+        }
+        let posts = h.owner.lock().unwrap().sends();
+        for expected in ["First report", "Second report"] {
+            assert_eq!(
+                posts.iter().filter(|(_, t)| t.contains(expected)).count(),
+                1,
+                "Pi {pi}: {posts:?}"
+            );
+        }
+        assert!(
+            !posts.iter().any(|(_, t)| t.contains("Startup banner")),
+            "Pi {pi}: {posts:?}"
+        );
+        assert_eq!(
+            posts.iter().any(|(_, t)| t.contains("Adapter notice")),
+            !pi,
+            "Pi {pi}: {posts:?}"
+        );
+    }
 }

@@ -1870,14 +1870,19 @@ fn start(
                     .map(|v| format!("{v:#}"))
                     .map_err(late)
             }
-            ControlRequest::RightsHook { phase, payload } => {
+            ControlRequest::RightsHook {
+                phase,
+                payload,
+                session,
+            } => {
                 let (reply, answer) = channel();
-                tx.send(Input::RightsHook {
+                let hook = Input::RightsHook {
                     phase,
                     payload,
                     reply,
-                })
-                .map_err(stopping)?;
+                };
+                tx.send(hook.for_turn_session(session.as_deref()))
+                    .map_err(stopping)?;
                 answer
                     .recv_timeout(Duration::from_secs(10))
                     .map(|v| v.to_string())

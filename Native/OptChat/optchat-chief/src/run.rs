@@ -329,6 +329,13 @@ impl RunSteps {
         merge_locations(tool, update);
     }
 
+    /// The event fold already bounded a streamed result before the run's
+    /// own byte limit was applied.
+    pub(crate) fn mark_output_truncated(&mut self, id: &str) {
+        let step = self.upsert(&step_id("tool", id), "tool");
+        tool_of(&mut step.value).insert("output_truncated".into(), json!(true));
+    }
+
     /// A tool call changed or ended (ACP `tool_call_update`).
     pub fn tool_update(
         &mut self,

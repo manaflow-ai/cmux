@@ -11,6 +11,11 @@ use cmux_conversation::{Op, Part};
 
 use crate::state::OutboxEntry;
 
+/// A delayed report belongs to its original session and cannot cover
+/// the reply to a different foreground turn. The owner dedupes a
+/// replay (including across host upgrades) by this exact key.
+pub(crate) const BACKGROUND_REPLY: &str = "turn:optchat:background:";
+
 /// The longest wait between two tries of one refused message.
 pub const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
@@ -25,6 +30,8 @@ pub fn coalesce(entries: &mut Vec<OutboxEntry>) -> Vec<(String, String)> {
     while i + 1 < entries.len() {
         let mergeable = !entries[i].attempted
             && !entries[i + 1].attempted
+            && !entries[i].idempotency_key.starts_with(BACKGROUND_REPLY)
+            && !entries[i + 1].idempotency_key.starts_with(BACKGROUND_REPLY)
             && entries[i].pending_media.is_empty()
             && entries[i + 1].pending_media.is_empty()
             && entries[i].conversation == entries[i + 1].conversation

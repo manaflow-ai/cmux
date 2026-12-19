@@ -590,6 +590,10 @@ pub struct Agents {
     /// `end_session` fails with this error while set, and ends nothing (acpmux refusing a
     /// purge: an unreadable chat "may be a fork").
     pub end_error: Option<String>,
+    pub conditional_busy: bool,
+    pub retained_work: bool,
+    pub legacy_close: bool,
+    pub before_second_read: Option<(String, usize, Vec<Value>)>,
     /// Each session's system prompt when it started: the text its preset
     /// carried (acpmux `systemPrompt`), None without one.
     pub systems: Vec<Option<String>>,
@@ -618,6 +622,8 @@ pub struct Agents {
     pub lose_always: bool,
     /// `events` fails with this error while set.
     pub events_error: Option<String>,
+    pub failed_event_reads: usize,
+    pub history_reads: Vec<(String, u64)>,
     /// Sessions whose turn was cancelled, in order.
     pub cancels: Vec<String>,
     /// Sessions whose running background processes were ended
@@ -638,6 +644,9 @@ pub struct Agents {
     /// The next this many `cancel` calls are recorded but change nothing
     /// (a cancel that reached acpmux before the prompt did).
     pub ignore_cancels: usize,
+    // An adopted host normally finishes before the next history read.
+    // Set this to model an acknowledged cancel with work still running.
+    pub delay_recovered_stop: bool,
     /// The next `cancel` calls are recorded and fail with these texts, one
     /// each, in order (acpmux refused the cancel).
     pub cancel_errors_once: std::collections::VecDeque<String>,
@@ -684,6 +693,9 @@ pub struct Agents {
     /// Allows are refused as acpmux refuses them from anyone but the
     /// person's app; a deny or a cancel still counts.
     pub refuse_allows: bool,
+    pub reject_answers: usize,
+    pub guard_text: bool,
+    pub checked_interrupts: usize,
     /// Every `_acpmux/prewarm` hint: (harness, preset, cwd).
     pub prewarms: Vec<(String, Option<String>, std::path::PathBuf)>,
     /// Every `set_mode`: (session, mode id, prompts sent before it).
@@ -1103,9 +1115,29 @@ impl AgentPort for FakeAgents {
     }
 
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
-        let inner = self.inner.lock().unwrap();
-        if let Some(e) = &inner.events_error {
-            return Err(e.clone());
+        let successor = {
+            let mut a = self.inner.lock().unwrap();
+            a.history_reads.push((session.to_owned(), after));
+            if let Some((id, n, _)) = &mut a.before_second_read
+                && id == session
+            {
+                *n += 1;
+                if *n == 2 {
+                    a.before_second_read.take().map(|(_, _, events)| events)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(events) = successor {
+            self.append_events(session, events);
+        }
+        let mut inner = self.inner.lock().unwrap();
+        if let Some(e) = inner.events_error.clone() {
+            inner.failed_event_reads += 1;
+            return Err(e);
         }
         if let (Some(made), Some(here)) = (inner.session_daemons.get(session), &inner.daemon)
             && made != here
@@ -1120,6 +1152,78 @@ impl AgentPort for FakeAgents {
             .filter(|e| e.seq > after)
             .cloned()
             .collect())
+    }
+
+    fn interrupt_text(&self, session: &str, revision: u64) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.legacy_close
+            && !inner.conditional_busy
+            && inner
+                .events
+                .get(session)
+                .and_then(|events| events.last())
+                .map_or(0, |e| e.seq)
+                == revision
+            && inner
+                .session_status
+                .get(session)
+                .map_or_else(|| !inner.turn_over.contains(session), |s| s == "running")
+        {
+            inner.cancels.push(session.to_owned());
+            inner
+                .session_status
+                .insert(session.to_owned(), "idle".into());
+        }
+        Ok(())
+    }
+
+    fn retire_session(
+        &self,
+        session: &str,
+        after: u64,
+    ) -> Result<optchat_chief::acpmux::Retirement, String> {
+        use optchat_chief::acpmux::Retirement;
+        if self.end_moved_if_idle(session, after)? {
+            return Ok(Retirement::Closed);
+        }
+        Ok(if self.inner.lock().unwrap().retained_work {
+            Retirement::Retained
+        } else {
+            Retirement::Busy
+        })
+    }
+
+    fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {
+        {
+            let inner = self.inner.lock().unwrap();
+            if inner.legacy_close {
+                return Err("conditional session close unavailable".into());
+            }
+            if inner.conditional_busy
+                || inner
+                    .session_status
+                    .get(session)
+                    .is_some_and(|s| matches!(s.as_str(), "running" | "waiting" | "starting"))
+            {
+                return Ok(false);
+            }
+        }
+        if self
+            .inner
+            .lock()
+            .unwrap()
+            .events
+            .get(session)
+            .and_then(|events| events.last())
+            .is_some_and(|e| e.seq != after)
+        {
+            return Ok(false);
+        }
+        match self.end_session(session) {
+            Ok(()) => Ok(true),
+            Err(e) if e == "busy" => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     fn end_session(&self, session: &str) -> Result<(), String> {
@@ -1269,6 +1373,10 @@ impl AgentPort for FakeAgents {
         option: Option<&str>,
     ) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap();
+        if inner.reject_answers > 0 {
+            inner.reject_answers -= 1;
+            return Err("permission response unavailable".into());
+        }
         if inner.refuse_allows && option.is_some_and(|o| o.starts_with("allow")) {
             return Err("approve this on the Mac app: allowing a permission is accepted only from the cmux app, never from the CLI, a script or an agent".into());
         }
@@ -1365,6 +1473,35 @@ impl AgentPort for FakeAgents {
             .killed_processes
             .push(session.to_owned());
         Ok(1)
+    }
+
+    fn cancel_text(&self, session: &str, revision: u64, original: bool) -> Result<bool, String> {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.guard_text {
+                inner.checked_interrupts += 1;
+                return Ok(false);
+            }
+        }
+        if original {
+            self.cancel(session).map(|()| true)
+        } else {
+            self.interrupt_text(session, revision).map(|()| false)
+        }
+    }
+
+    fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
+        let ignored = self.inner.lock().unwrap().ignore_cancels > 0;
+        self.cancel(session)?;
+        let mut inner = self.inner.lock().unwrap();
+        if !ignored
+            && !inner.delay_recovered_stop
+            && let Some(status) = inner.session_status.get_mut(session)
+            && matches!(status.as_str(), "running" | "waiting" | "starting")
+        {
+            *status = "idle".into();
+        }
+        Ok(())
     }
 
     fn cancel(&self, session: &str) -> Result<(), String> {

@@ -25,6 +25,7 @@ mod approvals;
 mod automations;
 pub use automations::{AutomationsRequest, UPDATE_ACTIONS};
 mod background;
+pub use background::Reports as MovedReports;
 mod budget_hold;
 mod chief_inbox;
 pub use chief_inbox::name as chief_inbox_name;
@@ -109,6 +110,12 @@ pub(crate) const BINARY_REPLACED_WAIT: std::time::Duration =
     std::time::Duration::from_secs(24 * 60 * 60);
 
 pub enum Input {
+    /// Synchronous effects routed by the tools socket. Validate at the
+    /// point of use: a new foreground turn may have started since its gate.
+    TurnTool {
+        session: String,
+        call: Box<Input>,
+    },
     /// The brain's timer is due (`sleep_clock::Timer`, or the wait's timeout
     /// where there is none): everything due fires.
     Tick,
@@ -127,6 +134,20 @@ pub enum Input {
         key: String,
         session_id: String,
         after: u64,
+    },
+    /// The original live worker caught up on a replacement connection.
+    RecoveredAsks {
+        key: String,
+        session: String,
+        connection: u64,
+        asks: Vec<(String, u64, serde_json::Value)>,
+    },
+    /// One complete journal check for all failed denials in a session.
+    CheckedDenials {
+        session: String,
+        connection: u64,
+        expected: Vec<(String, u64, u64)>,
+        asks: Option<Vec<(String, u64, serde_json::Value)>>,
     },
     /// A native turn is between tool calls: the brain logs what is queued
     /// and answers with the texts to deliver (section 7).
@@ -157,6 +178,20 @@ pub enum Input {
     SteerBackgrounded {
         key: String,
         moved: bool,
+    },
+    /// A report may already be in the log when a foreground reader
+    /// hands its session to the background follower.
+    DrainingEvents {
+        session: String,
+        after: u64,
+        events: Vec<cmux_chief::acp::AcpmuxEvent>,
+        complete: bool,
+        gone: bool,
+    },
+    DrainingClosed {
+        session: String,
+        after: u64,
+        result: Result<bool, String>,
     },
     TurnEnded {
         key: String,
@@ -377,6 +412,11 @@ pub enum Input {
     },
     /// `stop()` (wakes.rs): ends the running turn.
     StopTurn {
+        reply: Sender<Result<String, String>>,
+    },
+    /// A model calling stop through a process bound to this Chief.
+    StopSession {
+        session: String,
         reply: Sender<Result<String, String>>,
     },
     /// A check-in's PR check ended (memory.rs): the loops whose PR merged.
@@ -1019,14 +1059,12 @@ pub struct Brain {
     /// The turn (its key) whose running work did move to the background
     /// (`steer.rs`): its session must outlive the turn (`background.rs`).
     moved: Option<String>,
-    /// Turn sessions that are not kept but still run moved work: followed
-    /// until their background turn ends, then ended (`background.rs`).
-    draining: Vec<background::Draining>,
-    /// The followed session (kept or draining) that runs a turn Claude Code
-    /// started on its own now (`background.rs`): `stop` ends that turn.
-    background_live: Option<String>,
-    /// That turn was ended by the Chief's `stop`: its end posts nothing.
-    background_stopped: Option<String>,
+    /// Start sequence of each open Claude report. Several sessions can
+    /// report simultaneously while a new foreground turn runs.
+    background_live: HashMap<String, u64>,
+    /// End sequence last enqueued by this host for recent sessions.
+    /// A retiring follower and a new reader can both see the same page.
+    reported_through: VecDeque<(String, u64)>,
     steer_seq: u64,
     /// A draft could not be published (logged once).
     draft_failed: bool,
@@ -1263,6 +1301,9 @@ pub struct Brain {
     /// Permission requests the host left open, denied once overdue
     /// (`approvals::deny_overdue_permissions_at`).
     unanswered: Vec<approvals::Unanswered>,
+    // A slow journal check owns its current retry token until the
+    // answer is consumed or the connection is replaced.
+    denial_checks: std::collections::HashSet<String>,
     /// Subagent prompts whose refused allow the person was told about
     /// (`control answer`): the line is posted once per prompt.
     approval_told: HashSet<String>,
@@ -1299,9 +1340,28 @@ pub struct Brain {
     /// Refused turns in a row (`TurnOutcome::refused`): each refused reply says how many, so no two
     /// in a row post the same text (first-run findings row 8). Any other ended turn resets it.
     refused_in_row: u32,
-    /// While set, an adopted turn session still runs and no turn starts; at
-    /// this time it is folded and ended anyway (`children::adopt_orphans`).
+    /// Session to which the main conversation's Stop can be delivered.
+    adopted_turn: Option<String>,
+    /// Read through a live command once per connection. These cursors are
+    /// never used to commit output or authorize an interrupt.
+    adopted_tools: HashMap<String, Box<crate::fold::TurnFold>>,
+    /// Answer at most once per permission receipt on a connection,
+    /// including when the live notification and the journal race.
+    turn_asks: HashMap<(String, String), u64>,
+    /// The daemon reissues one agent request under the same permission
+    /// id with a new nonce and sequence. Retry delivery for each receipt,
+    /// count the underlying model request just once this turn.
+    counted_denials: HashSet<(String, String)>,
+    connection_generation: u64,
+    /// A confirmed idle session with a missing receipt gets an immediate
+    /// adoption and a timed retry before it can wait for the next link.
+    idle_misses: HashMap<String, u8>,
+    // One extra Stop on a fresh busy transition, never one per update.
+    stopped_busy: std::collections::HashSet<String>,
+    /// Recheck a busy adopted turn on expiry, even without a status event.
     orphan_wait: Option<Instant>,
+    /// A deadline-forced probe may span several dispatches.
+    force_orphan_read: bool,
     /// Retry failed adoption without shortening a busy session’s grace period.
     orphan_retry: Option<Instant>,
     /// When a turn an upstream error cut may run again (None: now).
@@ -1402,9 +1462,8 @@ impl Brain {
             backgrounded: None,
             waiting_tool: None,
             moved: None,
-            draining: Vec::new(),
-            background_live: None,
-            background_stopped: None,
+            background_live: HashMap::new(),
+            reported_through: VecDeque::new(),
             steer_seq: 0,
             draft_failed: false,
             run_failed: false,
@@ -1503,6 +1562,7 @@ impl Brain {
             tool_stopped: false,
             denial_stopped: None,
             unanswered: Vec::new(),
+            denial_checks: Default::default(),
             approval_told: HashSet::new(),
             previewer: None,
             memory_files: None,
@@ -1519,7 +1579,15 @@ impl Brain {
             cut_ran: false,
             refused_in_row: 0,
             resume_at: None,
+            adopted_turn: None,
+            adopted_tools: HashMap::new(),
+            turn_asks: HashMap::new(),
+            counted_denials: HashSet::new(),
+            connection_generation: 0,
+            idle_misses: HashMap::new(),
+            stopped_busy: Default::default(),
             orphan_wait: None,
+            force_orphan_read: false,
             orphan_retry: None,
             upstream_backoff: turns::UPSTREAM_RESUME_BACKOFF.to_vec(),
             network_poll: crate::auto_resume::NETWORK_POLL,
@@ -1841,6 +1909,7 @@ impl Brain {
             && !self.queue.iter().any(Queued::wakes)
             && self.steering.is_empty()
             && !self.reaction_wake.busy()
+            && !self.state.moved_reports.values().any(|r| r.reading)
     }
 
     /// When the outbox timer fires, if armed.
@@ -1853,6 +1922,14 @@ impl Brain {
             self.handoff_at,
             self.steer_due.as_ref().map(|(at, _)| *at),
             self.reaction_wake.due(),
+            self.kept
+                .as_ref()
+                .and_then(|k| k.retry_read.map(|(at, _)| at)),
+            self.state
+                .moved_reports
+                .values()
+                .filter_map(|r| r.retry_at)
+                .min(),
         ]
         .into_iter()
         .flatten()
@@ -1979,7 +2056,38 @@ impl Brain {
     }
 
     pub fn step(&mut self, input: Input) {
+        let input = match input {
+            Input::TurnTool { session, call } => {
+                if self
+                    .state
+                    .turn
+                    .as_ref()
+                    .and_then(|t| t.session_id.as_deref())
+                    != Some(&session)
+                    || self.background_live.contains_key(&session)
+                {
+                    self.refuse_report_tool(&session, *call);
+                    return;
+                }
+                *call
+            }
+            // An older caller with no verified identity must not guess
+            // the current turn's people or conversation. Stop has its
+            // own ambiguity check, including a single background turn.
+            Input::TurnGate { ref tool, .. }
+                if !self.background_live.is_empty() && tool != "mcp__optchat__stop" =>
+            {
+                self.refuse_report_tool("", input);
+                return;
+            }
+            Input::RightsHook { .. } if !self.background_live.is_empty() => {
+                self.refuse_report_tool("", input);
+                return;
+            }
+            input => input,
+        };
         match input {
+            Input::TurnTool { .. } => {}
             Input::Tick => self.on_tick(),
             Input::Daemon(event) => self.on_daemon(*event),
             Input::Agents(event) => self.on_agents(*event),
@@ -1999,6 +2107,33 @@ impl Brain {
                 session_id,
                 after,
             } => self.progress(&key, session_id, after),
+            Input::RecoveredAsks {
+                key,
+                session,
+                connection,
+                asks,
+            } => {
+                if self.agents_up
+                    && self.connection_generation == connection
+                    && self.state.turn.as_ref().is_some_and(|t| t.key == key)
+                    && self.is_turn_session(&session)
+                {
+                    self.refuse_missed_asks(&session, asks);
+                }
+            }
+            Input::CheckedDenials {
+                session,
+                connection,
+                expected,
+                asks,
+            } => {
+                if self.agents_up && self.connection_generation == connection {
+                    self.denial_checks.remove(&session);
+                    if let Some(asks) = asks {
+                        self.retry_denials(&session, expected, asks);
+                    }
+                }
+            }
             Input::Boundary { key, reply } => {
                 let blocks = self.boundary(&key);
                 let _ = reply.send(blocks);
@@ -2011,6 +2146,18 @@ impl Brain {
             }
             Input::SteersWithdrawn { key, all } => self.steers_withdrawn(&key, all),
             Input::SteerBackgrounded { key, moved } => self.steer_backgrounded(&key, moved),
+            Input::DrainingEvents {
+                session,
+                after,
+                events,
+                complete,
+                gone,
+            } => self.recovered_background(&session, after, &events, complete, gone),
+            Input::DrainingClosed {
+                session,
+                after,
+                result,
+            } => self.draining_closed(&session, after, result),
             Input::TurnEnded { key, outcome } => {
                 if self.steering.iter().any(|s| s.key == key) {
                     // The normal answer and the receipt use separate waiters on
@@ -2211,7 +2358,10 @@ impl Brain {
                 let _ = reply.send(result);
             }
             Input::StopTurn { reply } => {
-                let _ = reply.send(self.stop_turn());
+                let _ = reply.send(self.stop_turn(None));
+            }
+            Input::StopSession { session, reply } => {
+                let _ = reply.send(self.stop_turn(Some(&session)));
             }
             Input::Sleep { call, reply } => {
                 let _ = reply.send(self.sleep(call));
@@ -2325,7 +2475,7 @@ impl Brain {
                 let _ = reply.send(self.engine_control(request));
             }
             Input::Stop { reply } => {
-                let _ = reply.send(self.owner_stop());
+                self.stop_with_reply(Some(reply));
             }
             Input::Continue { reply } => {
                 let _ = reply.send(self.owner_continue());
@@ -2379,7 +2529,11 @@ impl Brain {
         // sessions have been adopted. Check the durable list both before
         // settling and when consuming the queue, including across retries.
         self.fatal.is_none()
-            && self.state.orphans.is_empty()
+            && self
+                .state
+                .orphans
+                .iter()
+                .all(|o| self.idle_misses.get(&o.session).is_some_and(|n| *n >= 2))
             && (matches!(self.settings.engine, Engine::Native(_)) || self.agents_up)
     }
 
@@ -2537,6 +2691,7 @@ impl Brain {
 
     pub fn on_timer(&mut self) {
         let now = Instant::now();
+        self.retry_reports(now);
         if self.handoff_at.is_some_and(|at| at <= now) && self.fatal.is_none() {
             (self.log)("the turn ran past the handoff deadline; stopping, the next host adopts it");
             self.fatal = Some(format!("{HANDOFF_WHEN_IDLE} (deadline)"));
@@ -2550,7 +2705,7 @@ impl Brain {
         self.on_steer_deadline(now);
         self.reaction_timer(now);
         if self.orphan_wait.is_some_and(|at| at <= now) {
-            (self.log)("an adopted turn session ran past its wait; folding and ending it");
+            (self.log)("checking an adopted session after its wait");
             self.adopt_orphans(true);
             self.maybe_start_turn();
         } else if self.orphan_retry.is_some_and(|at| at <= now) {
@@ -2807,14 +2962,10 @@ impl Brain {
         if human && same && wakes {
             self.interrupt_for_newer();
         }
-        // A person's message never waits behind a turn adopted from before
-        // a restart (an update relaunch, `orphan_wait`): that turn cannot
-        // take it, so it is folded and ended as at its deadline, and the
-        // next turn reads the message at once, as a running turn is
-        // interrupted for one (steer.rs; user 2026-10-21). Another agent's
-        // message waits for it, as for any running turn.
+        // An adopted turn cannot accept steering. Let an owner
+        // correction replace text generation once its command is safe.
         if owner && self.orphan_wait.is_some() {
-            (self.log)("a new message: folding and ending the adopted turn session it waited for");
+            (self.log)("a new message: checking the adopted session for running tools");
             self.adopt_orphans(true);
         }
         self.maybe_start_turn();

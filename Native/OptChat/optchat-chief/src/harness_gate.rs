@@ -411,10 +411,17 @@ fn quote(text: &str) -> String {
 /// Admits `requested` against the daemon's current harnesses (asked at each
 /// session, so a daemon restarted with other profiles is seen at once).
 pub fn admit_live(agents: &dyn AgentPort, requested: &str) -> Result<Admitted, String> {
+    admit_and_catalog(agents, requested).map(|(profile, _)| profile)
+}
+
+pub(crate) fn admit_and_catalog(
+    agents: &dyn AgentPort,
+    requested: &str,
+) -> Result<(Admitted, Value), String> {
     let answer = agents
         .harness_catalog()
         .map_err(|e| format!("acpmux did not say what its harnesses are ({e})"))?;
-    admit(&answer, requested)
+    Ok((admit(&answer, requested)?, answer))
 }
 
 /// The harness acpmux actually runs session `id` on: `admitted` when it is

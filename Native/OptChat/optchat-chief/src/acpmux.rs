@@ -15,7 +15,10 @@ use serde_json::{Value, json};
 use crate::rpc::{Notification, RpcClient, RpcError};
 
 mod models;
+mod recovery;
 pub use models::ModelCatalog;
+pub use recovery::HistoryPass;
+pub(crate) use recovery::READING;
 
 /// Longest wait for one steer withdraw (`withdraw_steer`).
 const WITHDRAW_WAIT: Duration = Duration::from_secs(5);
@@ -311,20 +314,36 @@ pub enum AgentEvent {
     SessionChanged(SessionSummary),
     Permission {
         session_id: String,
+        seq: u64,
         permission_id: String,
         request: Value,
     },
+    /// Moved work ended without a promised reporting turn (stop or
+    /// harness exit). The follower re-reads the authoritative record.
+    MovedProcessEnded(String),
     /// A turn Claude Code ran on its own (acpmux `background_turn`: a
     /// background task ended, a wakeup, a hook) in a session no turn of this
     /// host runs now: `state` is `started` or `ended`.
     BackgroundTurn {
         session_id: String,
+        seq: u64,
         state: String,
     },
 }
 
 /// The wait for a steer's answer (`AgentPort::start_steer`).
 pub type SteerWait = Box<dyn FnOnce() -> Result<(), String> + Send>;
+
+pub(crate) const NO_CONDITIONAL_CLOSE: &str = "conditional session close unavailable";
+
+/// Result of trying to retire an observed session. Retained means
+/// only background work or unsaved history prevented cleanup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Retirement {
+    Closed,
+    Busy,
+    Retained,
+}
 
 /// The acpmux operations the Chief needs. Implemented over the socket here
 /// and by in-process fakes in tests.
@@ -367,6 +386,45 @@ pub trait AgentPort: Send + Sync {
     }
     /// The session's recorded events after `after`, oldest first.
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String>;
+    /// Whether a failed history read lost its transport. A live daemon
+    /// can reject a page too. Never block the turn on another RPC here.
+    fn link_down(&self, _session: &str) -> bool {
+        false
+    }
+    /// Stream a live or interrupted turn. Each page is delivered before
+    /// requesting the next one. A later request can fail after delivery.
+    fn visit_event_pages(
+        &self,
+        session: &str,
+        after: u64,
+        until: Option<std::time::Instant>,
+        keep_reading: &dyn Fn() -> bool,
+        visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
+    ) -> Result<(), String> {
+        if until.is_some_and(|by| by <= std::time::Instant::now()) {
+            return Err("events: read deadline elapsed".into());
+        }
+        if !keep_reading() {
+            return Err("events: stopped".into());
+        }
+        visit(self.events(session, after)?);
+        Ok(())
+    }
+    /// A recovery read may yield the event loop while keeping its RPC.
+    /// Each call starts at the caller's durable cursor.
+    fn recovery_pages(
+        &self,
+        session: &str,
+        after: u64,
+        _pass: HistoryPass,
+        progress: &mut crate::fold::TurnFold,
+        visit: &mut dyn FnMut(&mut crate::fold::TurnFold, &[AcpmuxEvent]),
+    ) -> Result<(), String> {
+        self.visit_event_pages(session, after, None, &|| true, &mut |page| {
+            visit(progress, &page)
+        })
+    }
+
     /// The daemon this port talks to (its socket), recorded with each
     /// subagent: one Chief home can meet two daemons (the app's `~/.acpmux`
     /// and the home's own), and a session missing from this one may run on
@@ -393,6 +451,37 @@ pub trait AgentPort: Send + Sync {
     }
     /// Stops routing the session's signals and removes the session.
     fn end_session(&self, session: &str) -> Result<(), String>;
+    /// Retire a drained session only at the revision whose results
+    /// have reached the outbox. False means the session moved or is
+    /// still busy. Ports without this guard must not issue a blind kill.
+    fn end_moved_if_idle(&self, _session: &str, _after: u64) -> Result<bool, String> {
+        Err(NO_CONDITIONAL_CLOSE.into())
+    }
+    fn retire_session(&self, session: &str, after: u64) -> Result<Retirement, String> {
+        self.end_moved_if_idle(session, after).map(|closed| {
+            if closed {
+                Retirement::Closed
+            } else {
+                Retirement::Busy
+            }
+        })
+    }
+    /// Ask to stop generation only if the exact folded revision is
+    /// still text-only. A different or older daemon never gets a Stop.
+    fn interrupt_text(&self, _session: &str, _revision: u64) -> Result<(), String> {
+        Ok(())
+    }
+    /// The live receiver has a stream on the same connection as the
+    /// original request. A busy result is never a cancellation receipt.
+    /// Stand-ins implement one fixed transport. Network ports override
+    /// this and bind the operation to the negotiated connection.
+    fn cancel_text(&self, session: &str, revision: u64, original: bool) -> Result<bool, String> {
+        if original {
+            self.cancel(session).map(|()| true)
+        } else {
+            self.interrupt_text(session, revision).map(|()| false)
+        }
+    }
     /// A session's id by name.
     fn find(&self, name: &str) -> Result<Option<String>, String>;
     /// The names of every session this daemon holds (`_acpmux/sessions`).
@@ -403,11 +492,26 @@ pub trait AgentPort: Send + Sync {
     fn session(&self, _id: &str) -> Result<Option<SessionSummary>, String> {
         Ok(None)
     }
+    /// One bounded liveness probe during a turn. Unlike session(), never
+    /// wait for a paced full session list if the daemon refuses detail.
+    fn recovery_session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
+        self.session(id)
+    }
     /// Stops the session's running turn (`session/cancel`; Claude Code gets an
     /// interrupt). The turn then ends with stop reason `cancelled`.
     fn cancel(&self, _session: &str) -> Result<(), String> {
         Err("cancel is not supported".into())
     }
+    /// Stop during adoption. A slow drain may take multiple dispatches.
+    /// An acknowledgement belongs only to the link that delivered it.
+    fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
+        self.cancel(session)
+    }
+
+    /// An empty ACP response can predate host adoption. Retry a Stop
+    /// after an actual busy result, never just for a slow journal read.
+    fn rearm_recovery_stop(&self, _session: &str) {}
+
     /// Ends every background process of `session` that still runs
     /// (`_acpmux/process/list`, then `_acpmux/process/kill` of each): the
     /// shells a harness started to outlive its turn. How many it ended.
@@ -662,10 +766,24 @@ impl Drop for Receipt {
     }
 }
 
+/// Capabilities and event subscriptions belong to a single transport.
+/// A watch on another daemon only reports session summaries.
+struct ActiveClient {
+    rpc: Arc<RpcClient>,
+    stop_if_idle: bool,
+    interrupt_text: bool,
+    resume: bool,
+    listening: std::collections::HashSet<String>,
+    stopped_during_recovery: std::collections::HashSet<String>,
+}
+
 /// The real port: one connection at a time to the acpmux daemon.
 pub struct Acpmux {
     socket: PathBuf,
-    client: Mutex<Option<Arc<RpcClient>>>,
+    /// Stop support belongs to this particular link. A replacement
+    /// daemon may not understand the conditional close parameters.
+    client: Mutex<Option<ActiveClient>>,
+    recovery: recovery::Reads,
     turns: Arc<Mutex<HashMap<String, TurnRoute>>>,
     receipts: Arc<Receipts>,
     /// The turn sessions' preset, used when installed (else a turn runs with
@@ -705,6 +823,7 @@ impl Acpmux {
         Acpmux {
             socket,
             client: Mutex::new(None),
+            recovery: recovery::Reads::default(),
             turns: Arc::new(Mutex::new(HashMap::new())),
             receipts: Arc::default(),
             preset,
@@ -854,9 +973,80 @@ impl Acpmux {
         self.client
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+            .as_ref()
+            .map(|link| link.rpc.clone())
             .filter(|c| !c.is_closed())
             .ok_or_else(|| "acpmux is not connected".to_owned())
+    }
+
+    /// session/new already attached the original connection. After a
+    /// replacement, subscribe before reading history so neither a carry
+    /// nor a background report can slip through the catch-up window.
+    fn event_client(
+        &self,
+        session: &str,
+        until: Option<std::time::Instant>,
+        keep_reading: &dyn Fn() -> bool,
+    ) -> Result<Arc<RpcClient>, String> {
+        let client = {
+            let guard = self
+                .client
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let link = guard
+                .as_ref()
+                .filter(|l| !l.rpc.is_closed())
+                .ok_or("acpmux is not connected")?;
+            if !link.resume || link.listening.contains(session) {
+                return Ok(link.rpc.clone());
+            }
+            link.rpc.clone()
+        };
+        // No lock is held during the RPC. An event may itself arrive
+        // before the resume answer. This request never sends input.
+        let wait = until.map_or(Duration::from_secs(2), |at| {
+            at.saturating_duration_since(std::time::Instant::now())
+                .min(Duration::from_secs(2))
+        });
+        if !keep_reading() || wait.is_zero() {
+            return Err("events: stopped".into());
+        }
+        client
+            .request_watching(
+                "session/resume",
+                json!({"sessionId":session}),
+                wait,
+                &mut |_| keep_reading(),
+            )
+            .map_err(|e| format!("resume: {e}"))?;
+        self.listening(&client, session);
+        Ok(client)
+    }
+
+    fn listening(&self, client: &Arc<RpcClient>, session: &str) {
+        let mut guard = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(link) = guard
+            .as_mut()
+            .filter(|l| l.resume && Arc::ptr_eq(&l.rpc, client))
+        {
+            link.listening.insert(session.to_owned());
+        }
+    }
+
+    fn forget_listener(&self, session: &str) {
+        self.recovery.remove(session);
+        if let Some(link) = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+        {
+            link.listening.remove(session);
+            link.stopped_during_recovery.remove(session);
+        }
     }
 
     /// A steer into `session`'s running turn (`steerOnly`: refused, never queued, when it
@@ -897,6 +1087,7 @@ impl Acpmux {
                     code: Some(INVALID_PARAMS),
                     kind,
                     message,
+                    ..
                 })) if !matches!(
                     kind.as_deref(),
                     Some(DAEMON_RESTARTING | "steer.receipt_unknown")
@@ -1029,14 +1220,20 @@ impl Acpmux {
                 Some(list) => list,
                 None => sessions(&client)?,
             };
-            Ok::<_, String>((list, builtin_presets(&init)))
+            Ok::<_, String>((
+                list,
+                builtin_presets(&init),
+                has_feature(&init, "stopIfIdle"),
+                has_feature(&init, "cancelTextAtRevision"),
+                has_feature(&init, "sessionResume"),
+            ))
         })();
         match result {
-            Ok((list, builtins)) => {
+            Ok((list, builtins, stop_if_idle, interrupt_text, resume)) => {
                 self.builtins
                     .store(builtins, std::sync::atomic::Ordering::SeqCst);
                 self.install_presets(&client, log, builtins, None);
-                self.link_up(client);
+                self.link_up(client, stop_if_idle, interrupt_text, resume);
                 log(&format!("acpmux connected at {}", self.socket.display()));
                 sink(AgentEvent::Up(list));
                 Ok(closed_rx)
@@ -1114,6 +1311,7 @@ pub use prompt::UNCONFIRMED;
 
 /// A running prompt's signals.
 struct TurnRoute {
+    origin: std::sync::Weak<RpcClient>,
     tx: Sender<TurnSignal>,
     /// The harness streamed output in this prompt already.
     spoke: bool,
@@ -1160,7 +1358,32 @@ fn route(turns: &Mutex<HashMap<String, TurnRoute>>, sink: &Sink, n: Notification
             let mut turns = turns
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if kind == "background_turn" && !turns.contains_key(session) {
+            let stopped = kind == "process_update"
+                && n.params
+                    .pointer("/msg/process/origin")
+                    .and_then(Value::as_str)
+                    == Some("user_backgrounded")
+                && matches!(
+                    n.params
+                        .pointer("/msg/process/state")
+                        .and_then(Value::as_str),
+                    Some("killed" | "lost" | "stopped")
+                );
+            if kind == "background_turn" || stopped {
+                // Kept sessions retain a route until the next prompt or
+                // reconnect. A route whose reader already returned cannot
+                // consume a report owed to the background follower.
+                if let Some(turn) = turns.get(session) {
+                    if turn.tx.send(event_signal(&n.method, &n.params)).is_ok() {
+                        return;
+                    }
+                    turns.remove(session);
+                }
+                if stopped {
+                    drop(turns);
+                    sink(AgentEvent::MovedProcessEnded(session.to_owned()));
+                    return;
+                }
                 let state = n
                     .params
                     .pointer("/msg/state")
@@ -1170,6 +1393,11 @@ fn route(turns: &Mutex<HashMap<String, TurnRoute>>, sink: &Sink, n: Notification
                 drop(turns);
                 sink(AgentEvent::BackgroundTurn {
                     session_id: session.to_owned(),
+                    seq: n
+                        .params
+                        .get("seq")
+                        .and_then(Value::as_u64)
+                        .unwrap_or_default(),
                     state,
                 });
                 return;
@@ -1197,6 +1425,7 @@ fn route(turns: &Mutex<HashMap<String, TurnRoute>>, sink: &Sink, n: Notification
         }
         "_acpmux/permission_pending" => sink(AgentEvent::Permission {
             session_id: session.to_owned(),
+            seq: n.params.get("seq").and_then(Value::as_u64).unwrap_or(0),
             permission_id: n
                 .params
                 .get("permissionId")
@@ -1356,7 +1585,14 @@ enum InfoError {
 /// `waitLogs: false`: only the summary is read, so a daemon still loading chat
 /// logs answers at once.
 fn info(client: &RpcClient, key: &str) -> Result<Resolved, InfoError> {
-    match client.request("_acpmux/info", json!({"sessionId": key, "waitLogs": false})) {
+    resolve_info(
+        key,
+        client.request("_acpmux/info", json!({"sessionId": key, "waitLogs": false})),
+    )
+}
+
+fn resolve_info(key: &str, reply: Result<Value, RpcError>) -> Result<Resolved, InfoError> {
+    match reply {
         Ok(detail) => SessionSummary::deserialize(&detail)
             .map(|s| Resolved::One(Box::new(s)))
             .map_err(|e| InfoError::Refused(format!("info: unreadable answer for {key:?}: {e}"))),
@@ -1452,28 +1688,66 @@ pub fn find_named(client: &RpcClient, name: &str) -> Result<Option<String>, Stri
 
 /// `_acpmux/events` after `after`, every page (`hasMore`: a page ends at the daemon's byte limit).
 pub fn events(client: &RpcClient, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
-    const LIMIT: u64 = 10_000;
     let mut all: Vec<AcpmuxEvent> = Vec::new();
+    visit_event_pages(client, session, after, None, &|| true, &mut |page| {
+        all.extend(page)
+    })?;
+    Ok(all)
+}
+
+const EVENT_LIMIT: u64 = 10_000;
+
+fn event_page(result: &Value, cursor: u64) -> (Vec<AcpmuxEvent>, bool, u64) {
+    let page: Vec<AcpmuxEvent> = result
+        .get("events")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| serde_json::from_value(e.clone()).ok())
+        .collect();
+    let more = result.get("hasMore") == Some(&json!(true)) || page.len() as u64 >= EVENT_LIMIT;
+    let last = page.iter().map(|e| e.seq).max().unwrap_or(cursor);
+    (page, more, last)
+}
+
+fn visit_event_pages(
+    client: &RpcClient,
+    session: &str,
+    after: u64,
+    until: Option<std::time::Instant>,
+    keep_reading: &dyn Fn() -> bool,
+    visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
+) -> Result<(), String> {
     let mut cursor = after;
     loop {
+        // A final catch-up shares one deadline across all pages.
+        let wait = match until {
+            Some(by) => by
+                .checked_duration_since(std::time::Instant::now())
+                .ok_or("events: read deadline elapsed")?
+                .min(crate::rpc::CONTROL_DEADLINE),
+            None => crate::rpc::CONTROL_DEADLINE,
+        };
+        // The previous page may have delivered Stop itself. During a
+        // slow reply, the RPC watcher can also yield to a new Stop.
+        if !keep_reading() {
+            return Err("events: stopped".into());
+        }
         let result = client
-            .request(
+            .request_watching(
                 "_acpmux/events",
-                json!({"sessionId": session, "afterSeq": cursor, "limit": LIMIT}),
+                json!({"sessionId": session, "afterSeq": cursor, "limit": EVENT_LIMIT}),
+                wait,
+                &mut |_| keep_reading(),
             )
             .map_err(|e| format!("events: {e}"))?;
-        let page: Vec<AcpmuxEvent> = result
-            .get("events")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|e| serde_json::from_value(e.clone()).ok())
-            .collect();
-        let more = result.get("hasMore") == Some(&json!(true)) || page.len() as u64 >= LIMIT;
-        let last = page.iter().map(|e| e.seq).max().unwrap_or(cursor);
-        all.extend(page);
-        if !more || last <= cursor {
-            return Ok(all);
+        let (page, more, last) = event_page(&result, cursor);
+        visit(page);
+        if !more {
+            return Ok(());
+        }
+        if last <= cursor {
+            return Err("events: page advertised a successor but made no progress".into());
         }
         cursor = last;
     }
@@ -1738,7 +2012,10 @@ impl AgentPort for Acpmux {
             None if spec.peer.is_some() => None,
             None => self.default_preset_for(&spec.harness, &ready),
         };
-        new_session_watching(&*self.client()?, spec, preset, keep_waiting)
+        let client = self.client()?;
+        let session = new_session_watching(&client, spec, preset, keep_waiting)?;
+        self.listening(&client, &session);
+        Ok(session)
     }
 
     fn new_plain_session(&self, spec: &SessionSpec) -> Result<String, String> {
@@ -1765,8 +2042,35 @@ impl AgentPort for Acpmux {
         self.prompt(session, blocks, prompt_id, signals, true)
     }
 
+    fn link_down(&self, _session: &str) -> bool {
+        self.client().is_err()
+    }
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         events(&*self.client()?, session, after)
+    }
+
+    fn visit_event_pages(
+        &self,
+        session: &str,
+        after: u64,
+        until: Option<std::time::Instant>,
+        keep_reading: &dyn Fn() -> bool,
+        visit: &mut dyn FnMut(Vec<AcpmuxEvent>),
+    ) -> Result<(), String> {
+        let client = self.event_client(session, until, keep_reading)?;
+        visit_event_pages(&client, session, after, until, keep_reading, visit)
+    }
+
+    fn recovery_pages(
+        &self,
+        session: &str,
+        after: u64,
+        pass: HistoryPass,
+        progress: &mut crate::fold::TurnFold,
+        visit: &mut dyn FnMut(&mut crate::fold::TurnFold, &[AcpmuxEvent]),
+    ) -> Result<(), String> {
+        self.recovery
+            .read(self, session, after, pass, progress, visit)
     }
 
     fn daemon(&self) -> Option<String> {
@@ -1821,6 +2125,7 @@ impl AgentPort for Acpmux {
 
     fn end_session(&self, session: &str) -> Result<(), String> {
         self.receipts.drain(session);
+        self.forget_listener(session);
         self.turns
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1829,6 +2134,103 @@ impl AgentPort for Acpmux {
             .request("_acpmux/kill", json!({"sessionId": session, "purge": true}))
             .map(|_| ())
             .map_err(|e| format!("kill: {e}"))
+    }
+
+    fn interrupt_text(&self, session: &str, revision: u64) -> Result<(), String> {
+        self.cancel_text(session, revision, false).map(|_| ())
+    }
+
+    fn cancel_text(&self, session: &str, revision: u64, original: bool) -> Result<bool, String> {
+        // Never use a new client for an operation checked on an older
+        // one. Only the original live request on a legacy connection
+        // can use its legacy cancellation protocol.
+        let (client, guarded) = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|link| (link.rpc.clone(), link.stop_if_idle && link.interrupt_text))
+            .ok_or("acpmux is not connected")?;
+        if !guarded {
+            if !original
+                || !self
+                    .turns
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(session)
+                    .is_some_and(|turn| turn.origin.ptr_eq(&Arc::downgrade(&client)))
+            {
+                return Ok(false);
+            }
+            return client
+                .request_within(
+                    "session/cancel",
+                    json!({"sessionId":session}),
+                    Duration::from_secs(2),
+                )
+                .map(|_| true)
+                .map_err(|e| format!("cancel: {e}"));
+        }
+        match client.request_within(
+            "session/cancel",
+            json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":revision}}}),
+            Duration::from_secs(2),
+        ) {
+            Ok(reply) if reply["accepted"] == true => Ok(true),
+            Ok(_) => Err("text interrupt not acknowledged".to_owned()),
+            Err(RpcError::Remote {
+                code: Some(-32030), ..
+            }) => Ok(false),
+            Err(e) => Err(format!("interrupting text generation: {e}")),
+        }
+    }
+
+    fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {
+        self.retire_session(session, after)
+            .map(|r| r == Retirement::Closed)
+    }
+
+    fn retire_session(&self, session: &str, after: u64) -> Result<Retirement, String> {
+        let (client, supported) = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|link| (link.rpc.clone(), link.stop_if_idle))
+            .ok_or("acpmux is not connected")?;
+        // An older daemon silently ignores ifIdle. Do not send it
+        // a destructive request even after an apparently clean read.
+        if !supported {
+            return Err(NO_CONDITIONAL_CLOSE.into());
+        }
+        match client.request_within(
+            "_acpmux/kill",
+            json!({"sessionId":session,"purge":true,"ifIdle":true,"expectRevision":after}),
+            std::time::Duration::from_secs(5),
+        ) {
+            Ok(_) => {}
+            Err(RpcError::Remote {
+                code: Some(-32030),
+                retained,
+                ..
+            }) => {
+                return Ok(
+                    if retained.is_some_and(|(id, revision)| id == session && revision == after) {
+                        Retirement::Retained
+                    } else {
+                        Retirement::Busy
+                    },
+                );
+            }
+            Err(RpcError::Remote { message, .. }) if message.contains("no session matches") => {}
+            Err(e) => return Err(format!("conditional close: {e}")),
+        }
+        self.turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session);
+        self.forget_listener(session);
+        Ok(Retirement::Closed)
     }
 
     fn find(&self, name: &str) -> Result<Option<String>, String> {
@@ -1846,6 +2248,68 @@ impl AgentPort for Acpmux {
         session_info(&*self.client()?, id)
     }
 
+    fn recovery_session(&self, id: &str) -> Result<Option<SessionSummary>, String> {
+        let reply = self.client()?.request_within(
+            "_acpmux/info",
+            json!({"sessionId": id, "waitLogs": false}),
+            Duration::from_secs(1),
+        );
+        match resolve_info(id, reply) {
+            Ok(Resolved::One(s)) => Ok((s.session_id == id).then_some(*s)),
+            Ok(Resolved::None | Resolved::Several) => Ok(None),
+            Err(InfoError::Refused(e) | InfoError::Unanswered(e)) => Err(e),
+        }
+    }
+
+    fn rearm_recovery_stop(&self, session: &str) {
+        if let Some(link) = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+        {
+            link.stopped_during_recovery.remove(session);
+        }
+    }
+
+    fn cancel_for_recovery(&self, session: &str) -> Result<(), String> {
+        let client = {
+            let live = self
+                .client
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let link = live
+                .as_ref()
+                .filter(|l| !l.rpc.is_closed())
+                .ok_or("acpmux is not connected")?;
+            if link.stopped_during_recovery.contains(session) {
+                return Ok(());
+            }
+            link.rpc.clone()
+        };
+        client
+            .request_within(
+                "session/cancel",
+                json!({"sessionId":session}),
+                Duration::from_secs(1),
+            )
+            .map_err(|e| format!("cancel: {e}"))?;
+        let mut live = self
+            .client
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let link = live
+            .as_mut()
+            .filter(|l| Arc::ptr_eq(&l.rpc, &client) && !client.is_closed())
+            .ok_or("acpmux changed while stopping the adopted session")?;
+        link.stopped_during_recovery.insert(session.to_owned());
+        drop(live);
+        // An earlier, unconfirmed Stop may have issued a drain before
+        // this acknowledgement. Its snapshot no longer covers this Stop.
+        self.recovery.remove(session);
+        Ok(())
+    }
+
     fn cancel(&self, session: &str) -> Result<(), String> {
         self.client()?
             .request("session/cancel", json!({"sessionId": session}))
@@ -1858,7 +2322,8 @@ impl AgentPort for Acpmux {
             .request_within(
                 "_acpmux/process/background",
                 json!({"sessionId": session}),
-                WITHDRAW_WAIT,
+                // The daemon gives the harness up to ten seconds.
+                Duration::from_secs(11),
             )
             .map(|v| v.get("backgrounded").and_then(Value::as_bool) == Some(true))
             .map_err(|e| format!("background work: {e}"))
@@ -2156,6 +2621,72 @@ fn models_params(harness: &str) -> Value {
         json!({})
     } else {
         json!({"localOnly": true})
+    }
+}
+
+#[cfg(test)]
+mod background_route_tests {
+    use super::*;
+
+    #[test]
+    fn a_held_session_reports_after_its_foreground_reader_left() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let turns = Mutex::new(HashMap::from([(
+            "s1".to_string(),
+            TurnRoute {
+                origin: std::sync::Weak::new(),
+                tx,
+                spoke: true,
+                follow: None,
+            },
+        )]));
+        let (events, received) = std::sync::mpsc::channel();
+        let sink: Sink = Arc::new(move |event| {
+            let _ = events.send(event);
+        });
+        let notify = |state: &str| {
+            route(
+                &turns,
+                &sink,
+                Notification {
+                    method: "_acpmux/event".into(),
+                    params: json!({"sessionId":"s1","kind":"background_turn","dir":"mux","msg":{"state":state}}),
+                },
+            )
+        };
+        notify("started");
+        assert!(matches!(rx.try_recv(), Ok(TurnSignal::Noted)));
+        assert!(received.try_recv().is_err());
+        drop(rx);
+        notify("ended");
+        assert!(
+            matches!(received.try_recv(),Ok(AgentEvent::BackgroundTurn{session_id,state,..}) if session_id=="s1" && state=="ended")
+        );
+        assert!(received.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_terminal_moved_process_wakes_the_follower_without_a_bracket() {
+        let turns = std::sync::Mutex::new(std::collections::HashMap::new());
+        let (events, received) = std::sync::mpsc::channel();
+        let sink: Sink = Arc::new(move |event| {
+            let _ = events.send(event);
+        });
+        for state in ["running", "killed", "lost"] {
+            route(
+                &turns,
+                &sink,
+                Notification {
+                    method: "_acpmux/event".into(),
+                    params: json!({"sessionId":"s1","kind":"process_update","dir":"mux","msg":{"process":{"toolCallId":"call","origin":"user_backgrounded","state":state}}}),
+                },
+            );
+            assert_eq!(
+                received.try_recv().is_ok(),
+                state != "running",
+                "a {state} process"
+            );
+        }
     }
 }
 

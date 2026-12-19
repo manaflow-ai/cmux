@@ -37,6 +37,95 @@ pub fn fold_write(session: &str, after: u64) -> StateWrite {
     (fold_key(session), Some(after.to_string()))
 }
 
+/// Only a cursor, never shell output. Keep this outside FOLD_PREFIX so
+/// crash recovery cannot mistake it for another interrupted session.
+pub(crate) fn terminal_key(session: &str) -> String {
+    format!("fold-terminal/{session}")
+}
+
+/// A command may have started before any output or terminal ID arrived.
+pub(crate) fn active_key(session: &str) -> String {
+    format!("fold-active/{session}")
+}
+
+/// A live probe may see a command before the orphan reader can
+/// commit its page. Never use this as a replay or completion cursor.
+pub(crate) fn observed_work_key(session: &str) -> String {
+    format!("observed-work/{session}")
+}
+
+pub(crate) fn uncommitted_work(chat: &OptChat, session: &str) -> bool {
+    match chat.state(&observed_work_key(session)) {
+        Ok(Some(seq)) => seq.parse::<u64>().is_ok_and(|n| n > folded(chat, session)),
+        Ok(None) => false,
+        Err(_) => true,
+    }
+}
+
+pub(crate) fn completed_key(session: &str) -> String {
+    format!("fold-completed/{session}")
+}
+
+pub(crate) fn reply_key(session: &str) -> String {
+    format!("fold-reply/{session}")
+}
+
+pub(crate) fn draft_key(session: &str) -> String {
+    format!("fold-draft/{session}")
+}
+
+pub(crate) fn partial_key(session: &str) -> String {
+    format!("fold-partial/{session}")
+}
+
+pub(crate) fn moved_key(session: &str) -> String {
+    format!("fold-moved/{session}")
+}
+
+pub(crate) fn background_key(session: &str) -> String {
+    format!("fold-background/{session}")
+}
+
+/// Remember the original adapter across a crash without re-resolving a
+/// profile that could have been changed by the time recovery runs.
+pub(crate) fn pi_key(session: &str) -> String {
+    format!("fold-pi/{session}")
+}
+
+/// Written with the final journal page, consumed with the owner's
+/// failure message. A recovered tool must never be run again solely
+/// because the worker died between those two transactions.
+pub(crate) fn pi_failed_key(session: &str) -> String {
+    format!("fold-pi-failure/{session}")
+}
+
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 12] {
+    [
+        (fold_key(session), None),
+        (pi_key(session), None),
+        (pi_failed_key(session), None),
+        (terminal_key(session), None),
+        (active_key(session), None),
+        (observed_work_key(session), None),
+        (completed_key(session), None),
+        (reply_key(session), None),
+        (partial_key(session), None),
+        (draft_key(session), None),
+        (moved_key(session), None),
+        (background_key(session), None),
+    ]
+}
+
+/// A moved session lives until conditional close. Leave any staged
+/// output until then, including when the host is replaced.
+pub(crate) fn hand_off_fold(session: &str) -> Vec<StateWrite> {
+    let keep = [partial_key(session), draft_key(session), pi_key(session)];
+    forget_fold(session)
+        .into_iter()
+        .filter(|(key, _)| !keep.contains(key))
+        .collect()
+}
+
 /// How far `session`'s events are in the log (0: none recorded).
 pub fn folded(chat: &OptChat, session: &str) -> u64 {
     chat.state(&fold_key(session))
@@ -53,6 +142,12 @@ pub struct KeptTurnState {
     pub session: String,
     /// The last event seq the kept turn folded.
     pub after: u64,
+    /// Report starts suppressed by the stop tool, until their ends are folded.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub stopped: std::collections::BTreeSet<u64>,
+    /// A permission may still precede that transcript cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks_after: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -147,6 +242,18 @@ pub struct HostState {
     /// at the next acpmux connect.
     #[serde(default)]
     pub orphans: Vec<crate::turn::Orphan>,
+    /// Sessions with outstanding moved jobs. A clean host handoff
+    /// must not turn them into reaping candidates on the next Up.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub moved_reports: BTreeMap<String, crate::brain::MovedReports>,
+    /// The original destination when the move is first discovered
+    /// during adoption, after an interrupted foreground turn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub orphan_conversations: BTreeMap<String, String>,
+    /// Main reply obligations carried by a specific adopted turn.
+    /// Stop must never dismiss messages queued after that turn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub orphan_replies: BTreeMap<String, AdoptedReply>,
     /// Section 9: each `spawn` call and its subagents, by spawn id.
     #[serde(default)]
     pub spawns: BTreeMap<String, SpawnRecord>,
@@ -1625,5 +1732,11 @@ pub struct Awaiting {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StoppedReply {
     pub messages: Vec<Awaiting>,
+    pub requires_approval: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdoptedReply {
+    pub answers: Vec<String>,
     pub requires_approval: bool,
 }

@@ -188,6 +188,7 @@ fn permission(id: &str, tool: &str, input: Value) -> Input {
 
 fn permission_in(session: &str, id: &str, tool: &str, input: Value) -> Input {
     Input::from(AgentEvent::Permission {
+        seq: 0,
         session_id: session.into(),
         permission_id: id.into(),
         request: json!({
@@ -1883,4 +1884,143 @@ fn a_newer_message_never_cancels_a_pending_home_approval() {
     assert!(!h.owner.lock().unwrap().ops.iter().any(|(_, op)| matches!(op, Op::MessageEdit { parts, .. }
         if matches!(&parts[0], Part::Question(q) if q.state == cmux_conversation::QuestionState::Cancelled))),
         "the card stays answerable");
+}
+
+#[test]
+fn a_missed_turn_ask_without_a_disconnect_is_answered_even_when_guarded_stop_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Arc::new(std::sync::Mutex::new(Owner {
+        summary: Some(members(false)),
+        ..Owner::default()
+    }));
+    let configured = optchat_chief::brain::Settings {
+        turn_idle_limit: Some(Duration::from_secs(1)),
+        ..common::settings(dir.path())
+    };
+    let mut h = Harness::configured(dir, started(), owner, configured, Arc::new(|_: &str| {}));
+    h.connect();
+    h.agents.inner.lock().unwrap().guard_text = true;
+    h.agents.hold(true);
+    deliver(&mut h, false, "deploy it");
+    h.step_to_prompts(1);
+    wait_session(&mut h);
+    let session = h
+        .brain
+        .state()
+        .turn
+        .as_ref()
+        .unwrap()
+        .session_id
+        .clone()
+        .unwrap();
+    h.agents.push_events(
+        &session,
+        vec![
+            update(
+                "tool_call",
+                json!({"toolCallId": "t1", "title": "Bash", "status": "pending",
+                       "rawInput": {"command": "make deploy"}, "_meta": {"claude": {"tool": "Bash"}}}),
+            ),
+            json!({"dir": "mux", "kind": "permission_request",
+                   "msg": {"permissionId": "p9", "request": {"toolCall": {"toolCallId": "t1"}}}}),
+        ],
+    );
+
+    let until = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < until && h.agents.inner.lock().unwrap().responses.is_empty() {
+        if let Ok(input) = h.rx.recv_timeout(Duration::from_millis(25)) {
+            h.brain.step(input);
+        }
+    }
+    assert_eq!(
+        h.agents.inner.lock().unwrap().responses,
+        vec![(session.clone(), "p9".into(), None)]
+    );
+    assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+    h.agents.append_events(&session,vec![json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"p9","outcome":{"outcome":"cancelled"}}})]);
+    h.agents.hold(false);
+    h.agents.release();
+    h.settle();
+}
+
+#[test]
+fn four_missed_turn_asks_count_each_first_foreground_refusal_once() {
+    let mut h = shared(started());
+    teammate_turn(&mut h, "@Chief clean up");
+    for n in 1..=4 {
+        let id = format!("p{n}");
+        let Input::Agents(notice) = permission(&id, "Bash", json!({"command":"rm -rf target"}))
+        else {
+            unreachable!()
+        };
+        let AgentEvent::Permission { request, .. } = *notice else {
+            unreachable!()
+        };
+        h.agents.append_events("s1",vec![json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":id,"request":request}})]);
+        for _ in 0..2 {
+            h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+            while let Ok(input) = h.rx.recv_timeout(Duration::from_millis(90)) {
+                h.brain.step(input);
+            }
+        }
+        assert_eq!(answered(&h, &id), Some(Some("reject".into())));
+        if n < 4 {
+            assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+        }
+        h.agents.append_events("s1",vec![json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":id,"outcome":{"outcome":"selected","optionId":"reject"}}})]);
+    }
+    assert_eq!(h.agents.inner.lock().unwrap().responses.len(), 4);
+    assert!(!h.agents.inner.lock().unwrap().cancels.is_empty());
+    h.agents.hold(false);
+    h.settle();
+}
+
+#[test]
+fn one_missed_request_across_four_real_reconnects_cannot_stop_a_sibling() {
+    a_reconnected_permission(false);
+}
+
+#[test]
+fn one_reissued_request_across_four_real_reconnects_cannot_stop_a_sibling() {
+    a_reconnected_permission(true);
+}
+
+fn a_reconnected_permission(reissued: bool) {
+    let mut h = shared(started());
+    teammate_turn(&mut h, "@Chief clean up");
+    let Input::Agents(notice) = permission("p1", "Bash", json!({"command":"make clean"})) else {
+        unreachable!()
+    };
+    let AgentEvent::Permission { request, .. } = *notice else {
+        unreachable!()
+    };
+    h.agents.inner.lock().unwrap().reject_answers = 3;
+    h.agents.append_events("s1",vec![
+        update("tool_call",json!({"toolCallId":"sibling","title":"Bash","status":"in_progress","rawInput":{"command":"make build"}})),
+        json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"p1","request":request}})
+    ]);
+    for n in 0..4 {
+        h.brain.step(Input::from(AgentEvent::Down));
+        if n > 0 && reissued {
+            // A new daemon assigns a fresh nonce and sequence, preserving
+            // the permission and agent request IDs of the same tool.
+            h.agents.append_events("s1",vec![json!({"dir":"mux","kind":"permission_reissued","msg":{"permissionId":"p1","agentRequestId":18,"decisionNonce":format!("nonce-{n}"),"request":request}})]);
+        }
+        h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        while let Ok(input) = h.rx.recv_timeout(Duration::from_millis(130)) {
+            h.brain.step(input);
+        }
+    }
+    assert!(
+        h.agents.inner.lock().unwrap().cancels.is_empty(),
+        "a single refusal was counted repeatedly"
+    );
+    assert_eq!(answered(&h, "p1"), Some(Some("reject".into())));
+    assert_eq!(h.agents.inner.lock().unwrap().responses.len(), 1);
+    h.agents.append_events("s1",vec![
+        json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"p1","outcome":{"outcome":"selected","optionId":"reject"}}}),
+        update("tool_call_update",json!({"toolCallId":"sibling","status":"completed"})),
+        json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}})
+    ]);
+    finish(&mut h);
 }

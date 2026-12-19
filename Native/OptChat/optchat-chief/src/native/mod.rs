@@ -450,6 +450,10 @@ impl Native {
             orphan: None,
             cancelled: false,
             unstarted: false,
+            no_replay: false,
+            drain_only: false,
+            ordinary_report: false,
+            follow_after: None,
             stats: crate::turn::TurnStats {
                 first: first_usage,
                 totals: Some((totals, "turn total")),
