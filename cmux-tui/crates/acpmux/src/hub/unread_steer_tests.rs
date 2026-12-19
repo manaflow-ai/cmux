@@ -184,3 +184,36 @@ async fn a_live_restore_checks_the_stop_hold_even_when_the_scan_saw_no_pause() {
     let records = hub.events(&session.id, 0, 1_000_000).unwrap();
     assert!(records.iter().any(|e| e.kind == "queue_paused" && e.msg["held"] == json!(["p-1"])));
 }
+
+#[tokio::test]
+async fn a_text_interrupt_honors_stop_while_ending_and_after_the_result() {
+    for timing in ["ending", "after", "unrelated"] {
+        let (hub, session) = hub_with_a_steer();
+        let marker = |turn: &str| {
+            hub.set_ending_for_test(&session, Some(turn));
+            hub.stop_auto_resume(&session);
+            hub.set_ending_for_test(&session, None);
+        };
+        if timing == "ending" {
+            marker("t-1");
+        } else if timing == "unrelated" {
+            marker("older");
+        }
+        hub.append(
+            &session,
+            "mux",
+            "turn_result",
+            json!({"turnId":"t-1","stopReason":"cancelled","status":"cancelled",
+                   "stopCause":"requested","textYield":true}),
+        );
+        if timing == "after" {
+            let _ = hub.cancel(&session).await;
+        }
+        // Adoption has only the journal, not the old cancel epoch.
+        let log = json!({"jsonrpc":"2.0","id":7,"result":{"outcome":"promptRequired"}});
+        for _ in 0..2 {
+            hub.steer_answered_unread(&session, Some("p-1"), &log, true);
+            assert_eq!(queued(&hub, &session), usize::from(timing == "unrelated"), "{timing}");
+        }
+    }
+}

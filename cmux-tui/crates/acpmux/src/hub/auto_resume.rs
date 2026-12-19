@@ -1544,6 +1544,7 @@ impl Hub {
         );
         let mut journal_retry = None;
         let mut journal_prompt = None;
+        let mut journal_yield = None;
         let boundaries = [
             b"auto_resume_scheduled".as_slice(),
             b"auto_resume_stopped",
@@ -1571,6 +1572,17 @@ impl Hub {
                     && e.msg.get("errorText").and_then(Value::as_str).is_some_and(|error| {
                         super::turn_errors::resume_cause(error, error).is_some()
                     });
+                // A yielded turn can still have a pending extension
+                // receipt. An explicit Stop after the result must fence
+                // replay even when the replacement has no cancel epoch.
+                // Only the latest boundary is eligible. A shutdown
+                // sweep never cancels the queued correction.
+                if by.is_none()
+                    && e.kind == "turn_result"
+                    && e.msg.get("textYield") == Some(&Value::Bool(true))
+                {
+                    journal_yield = e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
+                }
                 if e.kind == "auto_resume_scheduled" || retryable_result {
                     journal_retry = e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned);
                     journal_prompt =
@@ -1589,7 +1601,7 @@ impl Hub {
         if session.status() != SessionStatus::Closed
             && !session.replaced.load(std::sync::atomic::Ordering::SeqCst)
         {
-            if let Some(turn_id) = stopping_turn {
+            if let Some(turn_id) = stopping_turn.or(journal_yield) {
                 // Ordinary Stop has no retry state or retry watcher update. Its durable
                 // turn-scoped boundary still forbids recovery if the turn later fails,
                 // or if restart interrupts it before a result was written.

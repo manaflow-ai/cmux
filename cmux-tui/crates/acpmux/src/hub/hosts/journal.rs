@@ -750,11 +750,12 @@ impl WorkFold {
                     }
                 }
             }
-            ("mux", "stopping") => {
-                work.stopped |=
-                    work.turn.as_ref().is_some_and(|t| e.msg["turnId"].as_str() == Some(&t.1));
+            ("mux", "stopping" | "turn_stop_requested") => {
+                work.stopped |= work.turn.as_ref().is_some_and(|t| {
+                    e.msg.get("turnId").and_then(Value::as_str) == Some(t.1.as_str())
+                });
             }
-            ("out", method::SESSION_CANCEL) if current && work.turn.is_some() => {
+            ("out", kind) if current && work.turn.is_some() && method::is_session_cancel(kind) => {
                 work.yielded = e.host_seq.is_some()
                     && work.turn.as_ref().is_some_and(|t| {
                         e.msg.pointer("/params/_meta/acpmux/yieldedTurn").and_then(Value::as_str)
@@ -902,8 +903,9 @@ impl WorkFold {
 }
 
 /// The `mux` kinds `open_work` folds.
-const OPEN_WORK_MUX_KINDS: [&str; 11] = [
+const OPEN_WORK_MUX_KINDS: [&str; 12] = [
     "stopping",
+    "turn_stop_requested",
     "host_started",
     "remote_sandbox",
     "permission_request",
@@ -944,12 +946,10 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
                     head.kind,
                     "response" | agent_host::QUEUED_METHOD | agent_host::WRITTEN_METHOD
                 ) || (turn_open
-                    && matches!(
+                    && (matches!(
                         head.kind,
-                        method::SESSION_PROMPT
-                            | crate::protocol::SESSION_STEERING
-                            | method::SESSION_CANCEL
-                    )))
+                        method::SESSION_PROMPT | crate::protocol::SESSION_STEERING
+                    ) || method::is_session_cancel(head.kind))))
         }
         "in" => {
             // An open turn's records: the model's signs of work, its tools, steers' answers.

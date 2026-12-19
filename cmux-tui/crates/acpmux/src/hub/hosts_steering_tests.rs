@@ -87,3 +87,17 @@ async fn antigravity_stale_handoff_on_adoption_keeps_the_last_prompt_in_charge()
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[tokio::test]
+async fn a_text_interrupt_adopts_a_stop_before_the_cancel_reached_the_host() {
+    for turn in ["t0", "other"] {
+        let mut log = hosted_log_of(0, 0);
+        log.push("mux", "turn_stop_requested", json!({"turnId":turn}), false);
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let work = hub.open_work(&session, "inc");
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(work.stopped, turn == "t0");
+    }
+}

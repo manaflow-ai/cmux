@@ -30,6 +30,7 @@ const STEER_KINDS: &[&str] = &[
     "prompt_refused",
     "turn_result",
     "stopping",
+    "turn_stop_requested",
 ];
 
 impl Hub {
@@ -105,7 +106,9 @@ impl Hub {
         // Unindexed kinds: the whole log, off the runtime's workers (`qos::off_worker`).
         let scanned = crate::qos::off_worker(|| {
             self.scan_for_rebuild(session, STEER_KINDS, &mut |e: EventRecord| {
-                if e.dir == "mux" && matches!(e.kind.as_str(), "turn_result" | "stopping") {
+                if e.dir == "mux"
+                    && matches!(e.kind.as_str(), "turn_result" | "stopping" | "turn_stop_requested")
+                {
                     if let Some(active) = &steer
                         && active.msg.get("turnId").is_some()
                         && active.msg.get("turnId") == e.msg.get("turnId")
@@ -115,7 +118,7 @@ impl Hub {
                         // Stop still wins, including the epoch check below.
                         let yielded = e.msg.get("textYield") == Some(&Value::Bool(true))
                             && e.msg.get("stopCause").and_then(Value::as_str) == Some("requested");
-                        stopped |= e.kind == "stopping"
+                        stopped |= e.kind != "turn_result"
                             || (!yielded
                                 && (e.msg.get("stopReason").and_then(Value::as_str)
                                     == Some("cancelled")
