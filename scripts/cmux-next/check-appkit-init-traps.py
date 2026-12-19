@@ -257,59 +257,94 @@ class ClassInfo:
     designated_inits: frozenset[tuple[str, ...]]
 
 
+_STRIP_TOK = re.compile(r'//|/\*|(#*)("""|")')
+_BLOCK_COMMENT_TOK = re.compile(r"/\*|\*/")
+_PLAIN_CLOSE = re.compile(r'["\\]')
+_MULTI_CLOSE = re.compile(r'"""|\\')
+_NON_NL = re.compile(r"[^\n]+")
+_MATCH_PATTERNS = {
+    ("{", "}"): re.compile(r"[{}]"),
+    ("(", ")"): re.compile(r"[()]"),
+}
+
+
+def _blank_span(chunk: str) -> str:
+    if "\n" not in chunk:
+        return " " * len(chunk)
+    return _NON_NL.sub(lambda m: " " * len(m.group(0)), chunk)
+
+
 def strip_comments_and_strings(text: str) -> str:
     """Blank comments and string literals, keeping offsets and newlines intact."""
-    out = list(text)
+    if "//" not in text and "/*" not in text and '"' not in text:
+        return text
+    out: list[str] = []
+    last = 0
     i, n = 0, len(text)
-
-    def blank(a: int, b: int) -> None:
-        for k in range(a, b):
-            if out[k] != "\n":
-                out[k] = " "
-
     while i < n:
-        if text.startswith("//", i):
-            j = text.find("\n", i)
+        match = _STRIP_TOK.search(text, i)
+        if match is None:
+            break
+        pos = match.start()
+        tok = match.group(0)
+        if pos > last:
+            out.append(text[last:pos])
+        if tok == "//":
+            j = text.find("\n", pos + 2)
             j = n if j < 0 else j
-            blank(i, j)
-            i = j
-        elif text.startswith("/*", i):
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if text.startswith("/*", j):
-                    depth += 1
-                    j += 2
-                elif text.startswith("*/", j):
-                    depth -= 1
-                    j += 2
-                else:
-                    j += 1
-            blank(i, j)
-            i = j
-        elif text[i] == '"' or (text[i] == "#" and re.match(r'#+"', text[i:])):
-            m = re.match(r'(#*)("""|")', text[i:])
-            if not m:
-                i += 1
-                continue
-            hashes, quotes = m.group(1), m.group(2)
-            close = quotes + hashes
-            j = i + len(m.group(0))
-            while j < n:
-                if text[j] == "\\" and not hashes:
-                    j += 2
-                    continue
-                if text.startswith(close, j):
-                    j += len(close)
+            out.append(" " * (j - pos))
+            last = i = j
+        elif tok == "/*":
+            depth, j = 1, pos + 2
+            while depth:
+                bm = _BLOCK_COMMENT_TOK.search(text, j)
+                if bm is None:
+                    j = n
                     break
-                j += 1
-            blank(i, j)
-            i = j
+                depth += 1 if bm.group(0) == "/*" else -1
+                j = bm.end()
+            out.append(_blank_span(text[pos:j]))
+            last = i = j
         else:
-            i += 1
+            hashes, quotes = match.group(1), match.group(2)
+            close = quotes + hashes
+            j = match.end()
+            if hashes:
+                end = text.find(close, j)
+                j = n if end < 0 else end + len(close)
+            else:
+                closer = _MULTI_CLOSE if quotes == '"""' else _PLAIN_CLOSE
+                while j < n:
+                    cm = closer.search(text, j)
+                    if cm is None:
+                        j = n
+                        break
+                    if cm.group(0) == "\\":
+                        j = cm.end() + 1
+                    else:
+                        j = cm.end()
+                        break
+            out.append(_blank_span(text[pos:j]))
+            last = i = j
+    if last == 0:
+        return text
+    if last < n:
+        out.append(text[last:])
     return "".join(out)
 
 
 def find_matching(text: str, open_idx: int, open_ch: str, close_ch: str) -> int:
+    pat = _MATCH_PATTERNS.get((open_ch, close_ch))
+    if pat is not None:
+        depth = 0
+        for m in pat.finditer(text, open_idx):
+            if m.group(0) == open_ch:
+                depth += 1
+            else:
+                depth -= 1
+                if depth == 0:
+                    return m.start()
+        return -1
     depth = 0
     for i in range(open_idx, len(text)):
         c = text[i]
@@ -437,11 +472,12 @@ def iter_designated_inits(own_body: str) -> list[tuple[str, int, str]]:
     return results
 
 
-def extract_class_infos(text: str) -> list[ClassInfo]:
+def extract_class_infos(text: str, *, code: str | None = None) -> list[ClassInfo]:
     """Extract lightweight (name, superclass, designated_init_labels) records for transitive resolution."""
-    if "class" not in text:
+    if "class" not in text or ":" not in text:
         return []
-    code = strip_comments_and_strings(text)
+    if code is None:
+        code = strip_comments_and_strings(text)
     infos: list[ClassInfo] = []
     for match in CLASS_DECL.finditer(code):
         sup = first_superclass(match.group("bases"))
@@ -514,13 +550,16 @@ def hits_in_source(
     text: str,
     rel: str,
     class_map: dict[str, list[ClassInfo]] | None = None,
+    *,
+    code: str | None = None,
 ) -> list[str]:
-    if "super" not in text or "class" not in text:
+    if "super" not in text or "class" not in text or ":" not in text:
         return []
-    code = strip_comments_and_strings(text)
+    if code is None:
+        code = strip_comments_and_strings(text)
     local_map: dict[str, list[ClassInfo]] = {}
     if class_map is None:
-        for info in extract_class_infos(text):
+        for info in extract_class_infos(text, code=code):
             local_map.setdefault(info.name, []).append(info)
         lookup = local_map
     else:
@@ -660,31 +699,45 @@ def check_root(
 
     # Build transitive class map across all scanned Swift files when any target has a non-AppKit superclass.
     target_texts: list[tuple[str, str]] = []
+    text_by_rel: dict[str, str] = {}
     needs_transitive = False
     for path, rel in targets:
         text = path.read_text(encoding="utf-8", errors="replace")
         target_texts.append((rel, text))
-        if "super" in text and "class" in text:
+        text_by_rel[rel] = text
+        if not needs_transitive and "super" in text and "class" in text:
             for m in CLASS_DECL.finditer(text):
                 sup = first_superclass(m.group("bases"))
                 if sup and sup not in ALL_SUPERCLASSES:
                     needs_transitive = True
                     break
 
+    stripped_by_rel: dict[str, str] = {}
     class_map: dict[str, list[ClassInfo]] = {}
     if needs_transitive:
-        for path, _rel in all_files:
-            text = path.read_text(encoding="utf-8", errors="replace")
-            for info in extract_class_infos(text):
+        for path, rel in all_files:
+            text = text_by_rel.get(rel)
+            if text is None:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            if "class" not in text or ":" not in text:
+                continue
+            code = strip_comments_and_strings(text)
+            if rel in text_by_rel:
+                stripped_by_rel[rel] = code
+            for info in extract_class_infos(text, code=code):
                 class_map.setdefault(info.name, []).append(info)
     else:
-        for _rel, text in target_texts:
-            for info in extract_class_infos(text):
+        for rel, text in target_texts:
+            if "class" not in text or ":" not in text:
+                continue
+            code = strip_comments_and_strings(text)
+            stripped_by_rel[rel] = code
+            for info in extract_class_infos(text, code=code):
                 class_map.setdefault(info.name, []).append(info)
 
     findings: list[str] = []
     for rel, text in target_texts:
-        findings.extend(hits_in_source(text, rel, class_map=class_map))
+        findings.extend(hits_in_source(text, rel, class_map=class_map, code=stripped_by_rel.get(rel)))
     return findings
 
 

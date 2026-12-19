@@ -2,14 +2,13 @@
 // Palette standalone "Import from browser" window (ImportStep).
 // All interactive handlers invoke callbacks synchronously inside DOM click / change events so
 // OnboardingPageProvider's strict per-click macOS user-gesture verification is preserved.
-import type { CSSProperties, MouseEvent, ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import { Tooltip } from "../../ui/Tooltip";
 import { Lock, Spinner } from "../../agent-session/acpmux/conversation/icons";
 import {
   browserHeaderIcons,
-  fanSlot,
   useDarkTemplateIcons,
   type BrowserImportIcon,
   type BrowserImportRow,
@@ -221,30 +220,8 @@ export function BrowserImportView({
   return (
     <div className="bi-root" data-variant={variant} data-mode={mode} data-phase={phase}>
       <header className="bi-header">
-        {heroBrowserIcons.length > 0 ? (
+        {heroBrowserIcons.length > 0 || (isDetecting && variant === "standalone") ? (
           <BrowserIconStack icons={heroBrowserIcons} />
-        ) : isDetecting && variant === "standalone" ? (
-          <div className="bi-icon-stack" aria-hidden="true">
-            {[0, 1, 2].map((i) => {
-              const slot = fanSlot(i, 3);
-              return (
-                <span
-                  key={i}
-                  className="bi-stack-icon bi-stack-placeholder"
-                  data-empty=""
-                  style={
-                    {
-                      "--fan-x": `${slot.x}px`,
-                      "--fan-y": `${slot.y}px`,
-                      "--fan-rot": `${slot.rot}deg`,
-                      "--fan-scale": slot.scale,
-                      zIndex: slot.z,
-                    } as CSSProperties
-                  }
-                />
-              );
-            })}
-          </div>
         ) : fallbackIcon ? (
           <img className="bi-fallback-icon" src={fallbackIcon} alt="cmux" draggable={false} />
         ) : (

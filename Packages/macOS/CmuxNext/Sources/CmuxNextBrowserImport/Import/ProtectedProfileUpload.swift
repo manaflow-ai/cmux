@@ -33,9 +33,12 @@ public struct ProtectedProfileUpload: Sendable {
     }
 
     public let home: URL
+    private let safariRead: (@Sendable (String) async -> Data?)?
 
-    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                safariRead: (@Sendable (String) async -> Data?)? = nil) {
         self.home = home
+        self.safariRead = safariRead
     }
 
     /// `url` is under one of the home's protected folders, as written or with its links resolved
@@ -143,7 +146,23 @@ public struct ProtectedProfileUpload: Sendable {
     /// (`tooLarge`: over its cap) throws.
     private func send(_ file: URL, as name: String, to id: String, over transport: BrowserDataReader.Transport) async throws {
         let attributes = try? FileManager.checked.attributesOfItem(atPath: file.path)
-        guard attributes?[.type] as? FileAttributeType == .typeRegular, let handle = try? FileHandle(forReadingFrom: file) else { return }
+        guard attributes?[.type] as? FileAttributeType == .typeRegular, let handle = try? FileHandle(forReadingFrom: file) else {
+            guard let safariRead, let store = safariStore(file) else { return }
+            // Only the helper can distinguish an absent WAL from an unreadable one.
+            // When the app can read the database itself, a genuinely absent WAL is normal.
+            if store == "history-wal", FileManager.checked.isReadableFile(atPath: file.deletingLastPathComponent().appending(path: "History.db").path) {
+                do { _ = try FileManager.checked.attributesOfItem(atPath: file.path) }
+                catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == CocoaError.fileReadNoSuchFile.rawValue { return }
+                catch { /* The protected helper decides whether the sidecar is readable. */ }
+            }
+            guard let data = await safariRead(store) else { throw CocoaError(.fileReadUnknown) }
+            if store == "history-wal", data.isEmpty { return }
+            for start in stride(from: 0, to: max(data.count, 1), by: Self.chunkBytes) {
+                try await append(data.subdata(in: start..<min(start + Self.chunkBytes, data.count)),
+                                 as: name, to: id, over: transport)
+            }
+            return
+        }
         defer { try? handle.close() }
         // The size when it was opened bounds the chunks (a file still growing ends there).
         let size = (attributes?[.size] as? NSNumber)?.intValue ?? 0
@@ -151,6 +170,17 @@ public struct ProtectedProfileUpload: Sendable {
             let chunk = try handle.read(upToCount: Self.chunkBytes) ?? Data()
             try await append(chunk, as: name, to: id, over: transport)
             if chunk.count < Self.chunkBytes { return }
+        }
+    }
+
+    /// The helper accepts store names only. Never forward a path from an import plan.
+    func safariStore(_ file: URL) -> String? {
+        guard file.deletingLastPathComponent().path == home.appending(path: "Library/Safari").path else { return nil }
+        switch file.lastPathComponent {
+        case "Bookmarks.plist": return "bookmarks"
+        case "History.db": return "history"
+        case "History.db-wal": return "history-wal"
+        default: return nil
         }
     }
 

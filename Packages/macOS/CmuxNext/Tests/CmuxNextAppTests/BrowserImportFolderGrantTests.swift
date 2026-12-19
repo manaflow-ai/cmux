@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextBrowserImport
+import CmuxNextPages
 @testable import CmuxNextOnboarding
 import Foundation
 import Testing
@@ -88,6 +89,47 @@ import Testing
                              availability: [.bookmarks: .available, .history: .available, .passwords: passwords])
     }
 
+    @Test func setupOpensOnePanelFromTheListAndKeepsSelectionOnCancel() async throws {
+        let services = MockOnboardingServices()
+        let firefox = Self.profile(.firefox, passwords: .absent)
+        services.sources = [BrowserSource(browser: .firefox, appURL: nil, profiles: [firefox])]
+        services.awaitingAccess = [.chrome]
+        services.grantsAccess = false
+        let model = OnboardingModel(services: services, step: .importData)
+        let state = SetupModalState(model: model)
+        let step = model.importer
+        step.browserFilter = nil // The test uses fixture profiles regardless of installed browsers.
+        state.selectStep(.importData)
+        await Self.until { step.phase == .ready }
+        let provider = SetupModalPageProvider(state: state)
+        func click(_ event: TimeInterval) async throws {
+            let context = PageCallContext(page: "cmux.onboarding", userGesture: true, gestureEvent: event)
+            _ = try await provider.call("cmux.onboarding.import.askAccess", params: ["browser": "chrome"], context: context)
+        }
+
+        step.toggle(firefox)
+        let selection = step.selectedProfiles
+        try await click(1)
+        #expect(step.phase == .ready)
+        #expect(step.explainingAccess == nil)
+        await Self.until { !step.requestingAccess }
+        #expect(services.accessRequests == [.chrome])
+        #expect(services.detections == 1)
+        #expect(step.awaitingAccess == [.chrome])
+        #expect(step.selectedProfiles == selection)
+        #expect(step.canEditSelection)
+
+        services.grantsAccess = true
+        services.awaitingAccess = []
+        services.sources.append(BrowserSource(browser: .chrome, appURL: nil, profiles: [Self.profile(.chrome, passwords: .absent)]))
+        try await click(2)
+        await Self.until { step.phase == .ready && step.awaitingAccess.isEmpty }
+        #expect(services.accessRequests == [.chrome, .chrome])
+        #expect(services.detections == 2)
+        #expect(step.profiles.map(\.browser).contains(.chrome))
+        #expect(services.plans.isEmpty)
+    }
+
     @Test func continueOpensThePanelForThatBrowserThenLooksAgain() async {
         let services = MockOnboardingServices()
         services.awaitingAccess = [.chrome]
@@ -133,6 +175,30 @@ import Testing
         #expect(step.phase == .explainingAccess(.chrome))
         #expect(step.accessNotGranted)
         #expect(services.detections == 1)
+    }
+
+    @Test func setupWaitsForPasswordConsentBeforeAdvancing() async {
+        let services = MockOnboardingServices()
+        services.passwordStore = true
+        services.sources = [BrowserSource(browser: .chrome, appURL: nil, profiles: [Self.profile(.chrome, passwords: .available)])]
+        let locked = BrowserSourceProfile(browser: .safari, directoryName: "Default", displayName: "Safari",
+                                          path: URL(fileURLWithPath: "/mock/Safari"), availability: [.history: .needsFullDiskAccess])
+        services.sources.append(BrowserSource(browser: .safari, appURL: nil, profiles: [locked]))
+        let model = OnboardingModel(services: services, step: .importData)
+        let setup = SetupModalState(model: model)
+        defer { setup.stop() }
+        model.importer.browserFilter = nil
+        setup.selectStep(.importData)
+        await Self.until { model.importer.phase == .ready }
+        setup.advancePrimary()
+        #expect(setup.step == .importData)
+        #expect(model.importer.needsFullDiskAccess)
+        setup.windowBecameKey()
+        #expect(model.importer.isConfirmingPasswords)
+        setup.advancePrimary()
+        #expect(!model.importer.authorizing)
+        #expect(services.authorizationReasons.isEmpty)
+        #expect(services.plans.isEmpty)
     }
 
     @Test func theKeychainExplainerComesRightBeforePasswordsAreRead() async {
@@ -291,7 +357,7 @@ import Testing
 
         BrowserFolderAccess.configurePanel(panel, for: .chrome, folder: chromeFolder)
         #expect(panel.identifier == nil, "NSWindow.identifier persists NSOSPLastRootDirectory and overrides other browsers' directoryURL")
-        #expect(panel.accessibilityIdentifier() == "cmux.browserImport.folderAccess")
+        #expect(panel.contentView?.accessibilityIdentifier() == "cmux.browserImport.folderAccess")
         #expect(panel.directoryURL?.standardizedFileURL.path == chromeFolder.standardizedFileURL.path)
 
         BrowserFolderAccess.configurePanel(panel, for: .arc, folder: arcFolder)

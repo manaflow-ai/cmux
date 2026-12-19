@@ -209,7 +209,23 @@ impl Morph {
         let mut sent = false;
         // Recheck the daemon and resolve the key and endpoint together
         // after queueing. Never keep a revoked provider alive across nodes.
-        let profile = (self.resolve)(owner, &self.model);
+        let mut profile = (self.resolve)(owner, &self.model);
+        // A single inconclusive read (e.g. a busy OpenCode account DB)
+        // would park the node as a setup error. For an explicit API pick
+        // verify the whole profile again before pausing. Don't carry a
+        // decision or credentials across checks, or retry an HTTP attempt.
+        if self.model.starts_with("direct:") {
+            for delay in [50, 150] {
+                if !matches!(profile, Ok(None)) || !current() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(delay));
+                if !current() {
+                    return changed();
+                }
+                profile = (self.resolve)(owner, &self.model);
+            }
+        }
         if !current() {
             return changed();
         }
