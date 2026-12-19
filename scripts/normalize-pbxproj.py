@@ -203,6 +203,41 @@ def validate_object_ids(text: str) -> None:
         raise ValueError("; ".join(duplicates))
 
 
+def one_entry_per_line(lines: list[str], terminator: str) -> bool:
+    """Whether every non-blank line is a whole entry, so sorting lines cannot split one.
+
+    The sorters reorder lines, not entries. A line that leaves a brace, an array, a
+    string or a comment open continues on the next line, and sorting it on its own
+    would break the project apart. Such a section is left in its order instead.
+    """
+    for line in lines:
+        if not line.strip():
+            continue
+        if not line.rstrip().endswith(terminator):
+            return False
+        depth = 0
+        end = 0
+        for match in OPENSTEP_TOKEN_RE.finditer(line):
+            gap = line[end:match.start()]
+            if '"' in gap or "'" in gap:
+                return False
+            end = match.end()
+            token = match.group()
+            if match.lastgroup == "comment":
+                if token.startswith("/*") and not token.endswith("*/"):
+                    return False
+                continue
+            if token in "{(":
+                depth += 1
+            elif token in "})":
+                depth -= 1
+        if '"' in line[end:] or "'" in line[end:]:
+            return False
+        if depth:
+            return False
+    return True
+
+
 def entry_sort_key(line: str) -> tuple[str, str]:
     """Sort lines by their /* comment */ label, then UUID as tie-breaker.
 
@@ -225,6 +260,8 @@ def sort_flat_section(lines: list[str], section: str) -> list[str]:
         return lines
 
     body = lines[start + 1 : stop]
+    if not one_entry_per_line(body, ";"):
+        return lines
     # Separate content lines from blank lines; blanks are collapsed to a
     # trailing group so they don't interleave with the sorted entries.
     entries = [l for l in body if l.strip()]
@@ -255,7 +292,8 @@ def sort_build_phase_files(lines: list[str], section: str) -> list[str]:
             while j < len(body) and body[j].strip() != ");":
                 inner.append(body[j])
                 j += 1
-            inner.sort(key=entry_sort_key)
+            if one_entry_per_line(inner, ","):
+                inner.sort(key=entry_sort_key)
             out.extend(inner)
             i = j
             continue

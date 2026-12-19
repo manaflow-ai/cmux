@@ -255,6 +255,47 @@ class NormalizeProjectTests(unittest.TestCase):
             self.assertEqual(self.run_normalizer(path).returncode, 0)
             self.assertEqual(path.read_text(), normalized)
 
+    def test_a_multi_line_entry_is_never_sorted_apart(self) -> None:
+        # Xcode writes one line per entry, but a hand-edited or tool-generated project can wrap one.
+        # Sorting its lines separately would break the entry, so the section is left in its order.
+        contents = project("""
+/* Begin PBXBuildFile section */
+\t\tZZZZZZZZZZZZZZZZZZZZZZZZ /* Zebra.swift in Sources */ = {isa = PBXBuildFile; fileRef = Z1; };
+\t\tAAAAAAAAAAAAAAAAAAAAAAAA /* Alpha.swift in Sources */ = {
+\t\t\tisa = PBXBuildFile;
+\t\t\tfileRef = A1 /* Alpha.swift */;
+\t\t};
+/* End PBXBuildFile section */
+""")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "project.pbxproj"
+            path.write_text(contents)
+            result = self.run_normalizer(path, "--check")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(self.run_normalizer(path).returncode, 0)
+            self.assertEqual(path.read_text(), contents)
+
+    def test_a_multi_line_entry_in_a_build_phase_is_never_sorted_apart(self) -> None:
+        contents = project("""
+/* Begin PBXSourcesBuildPhase section */
+\t\tPHASE1 = {
+\t\t\tisa = PBXSourcesBuildPhase;
+\t\t\tfiles = (
+\t\t\t\tZZZZZZZZZZZZZZZZZZZZZZZZ /* Zebra.swift in Sources */,
+\t\t\t\tAAAAAAAAAAAAAAAAAAAAAAAA /* Alpha.swift
+\t\t\t\t\tin Sources */,
+\t\t\t);
+\t\t};
+/* End PBXSourcesBuildPhase section */
+""")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "project.pbxproj"
+            path.write_text(contents)
+            result = self.run_normalizer(path, "--check")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(self.run_normalizer(path).returncode, 0)
+            self.assertEqual(path.read_text(), contents)
+
 
 # One built file per case, laid out the ways the old line regex missed: space indentation, two objects on
 # one line, and a 25-character id.
