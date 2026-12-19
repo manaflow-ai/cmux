@@ -16,12 +16,21 @@ public nonisolated struct VerificationFieldAnchor: Sendable, Hashable {
     /// - Parameter value: The script's result as the engine returned it.
     public init?(scriptResult value: BrowserJSValue) {
         guard case .string(let text) = value,
-              let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-              let x = (object["x"] as? NSNumber)?.doubleValue, let y = (object["y"] as? NSNumber)?.doubleValue,
+              let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+        else { return nil }
+        self.init(geometry: object)
+    }
+
+    /// Reads a field's geometry in CSS pixels of the top frame's viewport (`x`, `y`, `width`,
+    /// `height`, `viewportWidth`, `viewportHeight`): nil when a number is missing, the field is
+    /// empty or the viewport is.
+    /// - Parameter object: The geometry as a page script reported it.
+    public init?(geometry object: [String: Any]) {
+        guard let x = (object["x"] as? NSNumber)?.doubleValue, let y = (object["y"] as? NSNumber)?.doubleValue,
               let width = (object["width"] as? NSNumber)?.doubleValue, let height = (object["height"] as? NSNumber)?.doubleValue,
               let viewportWidth = (object["viewportWidth"] as? NSNumber)?.doubleValue, viewportWidth > 0,
               let viewportHeight = (object["viewportHeight"] as? NSNumber)?.doubleValue, viewportHeight > 0,
-              width > 0, height > 0
+              width > 0, height > 0, x.isFinite, y.isFinite, width.isFinite, height.isFinite
         else { return nil }
         rect = CGRect(x: x / viewportWidth, y: y / viewportHeight, width: width / viewportWidth, height: height / viewportHeight)
     }

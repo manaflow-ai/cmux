@@ -1,0 +1,54 @@
+<!doctype html>
+<!-- The one-time code test page (CMUX-1254): the code fields macOS's code list (codes from Messages
+     and Mail) must show under in both engines, and the fields it must never show under.
+     OneTimeCodeFieldScriptTests loads it in a real WKWebView; open it in a cmux browser tab to try it by hand. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>One-time code test page</title>
+<style>
+  body { font: 15px -apple-system, system-ui, sans-serif; margin: 32px; max-width: 560px; }
+  section { margin: 0 0 28px; }
+  h2 { font-size: 14px; margin: 0 0 8px; }
+  input { font: 18px ui-monospace, monospace; padding: 6px 8px; }
+  .boxes input { width: 1.4em; text-align: center; }
+  .note { color: #666; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>One-time code test page</h1>
+<p class="note">Code fields show the code list from Messages and Mail when focused. Other fields never do.</p>
+
+<section>
+  <h2>autocomplete="one-time-code"</h2>
+  <input id="annotated" autocomplete="one-time-code" inputmode="numeric" placeholder="123456">
+</section>
+
+<section class="boxes">
+  <h2>Six one-character boxes</h2>
+  <form id="row">
+    <input id="box0" maxlength="1" inputmode="numeric"><input id="box1" maxlength="1" inputmode="numeric"><input id="box2" maxlength="1" inputmode="numeric"><input id="box3" maxlength="1" inputmode="numeric"><input id="box4" maxlength="1" inputmode="numeric"><input id="box5" maxlength="1" inputmode="numeric">
+  </form>
+</section>
+
+<section>
+  <h2>No autocomplete, labelled</h2>
+  <label for="labelled">Verification code</label>
+  <input id="labelled" name="verification_code" maxlength="6">
+</section>
+
+<section>
+  <h2>No autocomplete, no label, camelCase name</h2>
+  <input id="camel" name="otpCode" inputmode="numeric">
+</section>
+
+<section>
+  <h2>Never a code field</h2>
+  <input id="initial" maxlength="1" placeholder="M.I.">
+  <input id="promo" name="promo_code" placeholder="Promo code">
+  <input id="email" type="email" placeholder="you@example.com">
+  <input id="search" type="search" placeholder="Search">
+  <input id="name" autocomplete="name" placeholder="Name">
+</section>
+</body>
+</html>
