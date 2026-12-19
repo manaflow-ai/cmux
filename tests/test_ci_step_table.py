@@ -44,6 +44,7 @@ LINUX_JOB_CEILING_MINUTES = 4320
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
 import gh_expressions  # noqa: E402
+import cmux_next_expr
 import ci_steps  # noqa: E402
 import crate_results  # noqa: E402
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
@@ -2466,6 +2467,20 @@ class SetupTest(unittest.TestCase):
 class PipelineTest(unittest.TestCase):
     """pr-pipeline.yml runs the table's linux job through ci/run; pr-router.yml starts it from the table."""
 
+    def test_only_routes_do_not_read_an_unused_tooling_verdict(self) -> None:
+        linux = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]["linux"]
+        steps = {step["id"]: step for step in linux["steps"] if "id" in step}
+        context = {"github.event_name": "pull_request", "github.event.pull_request.base.ref": BASE,
+                   "github.event.pull_request.labels.*.name": ["ready-to-land", "full-ci"],
+                   "github.event.action": "labeled", "github.event.label.name": "ready-to-land"}
+        for overrides, expected in [({}, True), ({"inputs.only": "web-tests-1 tooling-tests-1"}, False),
+                                    ({"github.event.label.name": "full-ci"}, False),
+                                    ({"vars.CI_SKIP_WHILE_BASE_RED": "0"}, False),
+                                    ({"github.event_name": "push"}, False)]:
+            for name in ("tooling-tests-base-red-cache", "tooling-tests-base-red"):
+                with self.subTest(step=name, overrides=overrides):
+                    self.assertEqual(cmux_next_expr.evaluate(steps[name]["if"], {**context, **overrides}), expected)
+
     def test_a_step_that_builds_a_ghostty_vt_crate_needs_zig(self) -> None:
         # ghostty-vt-sys builds libghostty-vt from the ghostty-next submodule with Zig, and only the zig tool
         # initializes that submodule. wire-lockstep-peers tested cmux-remote with needs = ["rust"] and passed only
@@ -3035,16 +3050,20 @@ class PipelineTest(unittest.TestCase):
                             'echo "ran: $*"\n')
             fake.chmod(0o755)
 
-            def ran(red: str, route: str) -> str:
+            def ran(red: str, route: str, only: str = "") -> str:
                 env = dict(os.environ, TOOLING_TESTS_BASE_RED=red, ROUTE=route, TIER="pr")
                 # The linux job's own env leaks in on CI: a landing head's ROUTER_ONLY (the nightly gate) took the
                 # other branch of the script under test (#70923's red, run 46580508536).
                 for leaked in ("PATHS_FILE", "ROUTER_ONLY", "CI_PR_PIPELINE_LINUX_PR_SCOPE"):
                     env.pop(leaked, None)
+                env["ROUTER_ONLY"] = only
                 return subprocess.run(["bash", "-e", "-c", run["run"]], cwd=tmp, env=env, capture_output=True,
                                       text=True, check=True).stdout
 
             routed = json.dumps({"linux": ["shellcheck", "tooling-tests-1", "web-tests-1", "tooling-tests-12"]})
+            for verdict in ("", "true"):
+                self.assertIn("ran: run --job linux --only web-tests-1 tooling-tests-1\n",
+                              ran(verdict, routed, "web-tests-1 tooling-tests-1"))
             self.assertIn("ran: run --job linux --tier pr --only shellcheck web-tests-1\n", ran("true", routed))
             self.assertEqual(ran("false", routed), "ran: run --job linux --tier pr\n")
             self.assertEqual(ran("", routed), "ran: run --job linux --tier pr\n")
