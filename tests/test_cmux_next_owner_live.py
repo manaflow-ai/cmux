@@ -528,6 +528,64 @@ class Route(unittest.TestCase):
             route(guardrails, repo, [own2], (rows, None), "host-a/coordinator")
         self.assertEqual(sent[1][2], sent[0][2])
 
+    def test_a_holder_the_send_finds_gone_is_skipped_for_the_next_owner(self):
+        # 2026-12-04: the acpmux row's named holder was listed live on another host's view after its machine shut
+        # down; every push into the crate went to it and bounced ("no session matches HOST/ID") to the dead letters.
+        guardrails = _load("cmux_next_guardrails_owner_live_gone", "scripts/cmux-next/guardrails.py")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = Path(tmp.name)
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t"}
+
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True,
+                                  text=True).stdout.strip()
+
+        git("init", "-q", "-b", "main")
+        owners = repo / "plans/cmux-next/OWNERS.md"
+        owners.parent.mkdir(parents=True)
+        owners.write_text("| Area | Paths | Owner | Read first |\n|---|---|---|---|\n"
+                          "| acpmux daemon | `cmux-tui/crates/acpmux/` | PL-acpmux, else session acpmux-owner | [a.md](a.md) |\n")
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        crate = repo / "cmux-tui/crates/acpmux/src/lib.rs"
+        crate.parent.mkdir(parents=True)
+        crate.write_text("// change\n")
+        git("add", "-A")
+        git("commit", "-qm", "change")
+        own = types.SimpleNamespace(base=base, head=git("rev-parse", "HEAD"))
+        rows = [row("dead-vm/acpmux-owner", "ready", owns="PL-acpmux"), row("host-a/coordinator", "running")]
+        sent = []
+
+        def notify(to, area, key, text):
+            sent.append(to)
+            return "send failed (no session matches dead-vm/01a18a4b)" if to.startswith("dead-vm/") else None
+
+        with mock.patch.object(live, "notify", side_effect=notify):
+            lines = guardrails.owner_route(repo, [own], (rows, None), "host-a/coordinator", worked=NONE)
+        # The next in the chain is the coordinator standing in: no live holder, so the pushing lane owns its push
+        # and nobody else is told (the base's fallback rule).
+        self.assertEqual(sent, ["dead-vm/acpmux-owner"])
+        self.assertEqual(lines, ["owner: acpmux daemon has no live holder (no live lane owns it (owns= tag); the coordinator) "
+                                 "(skipped gone: dead-vm/acpmux-owner); you own this push, nobody told"])
+        # A send that fails for another reason (a timeout) is reported, never a reason to tell someone else.
+        sent.clear()
+        with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a[0]) or "send failed (TimeoutExpired)"):
+            lines = guardrails.owner_route(repo, [own], (rows, None), "host-a/coordinator", worked=NONE)
+        self.assertEqual(sent, ["dead-vm/acpmux-owner"])
+        self.assertIn("not told: send failed (TimeoutExpired)", lines[0])
+        # Every holder gone: one line, bounded tries.
+        sent.clear()
+        with mock.patch.object(live, "notify", side_effect=lambda *a: sent.append(a[0]) or "send failed (no session x)"):
+            lines = guardrails.owner_route(repo, [own], (rows, None), "host-a/coordinator", worked=NONE)
+        self.assertEqual(sent, ["dead-vm/acpmux-owner"])
+        self.assertIn("skipped gone: dead-vm/acpmux-owner", lines[0])
+        self.assertTrue(live.is_gone("send failed (no session matches h/x)"))
+        self.assertFalse(live.is_gone("send failed (TimeoutExpired)"))
+        self.assertFalse(live.is_gone(live.NO_SENDER))
+
     def test_the_pushing_lane_that_holds_the_area_is_told_nothing(self):
         guardrails = _load("cmux_next_guardrails_owner_live_self", "scripts/cmux-next/guardrails.py")
         tmp = tempfile.TemporaryDirectory()

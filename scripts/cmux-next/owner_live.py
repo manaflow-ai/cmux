@@ -36,6 +36,12 @@ whoever holds it now, read from the live sessions at push time, in this order:
    (`CMUX_FLEET_REGISTRY`, else ~/Projects/leo-workspace/machines/fleet-registry.json), followed through
    `coordinators.retired` to its successor, if that session is live.
 
+A listed row is not proof the session is there: a host whose machine was shut down can stay listed live on another
+host's view, and every push into the acpmux crate then went to that row and bounced with "no session matches HOST/ID"
+into the dead letters (2026-12-04, about ten a day for one ended holder). When the send says the session is not
+there (is_gone), the holder is marked gone (drop_gone) and the chain is asked again, so the notice reaches the next
+owner or the coordinator (guardrails.owner_route, GONE_TRIES holders a push).
+
 No step answers with the pushing session itself (steps 1-7 skip its rows): step 0 already says when it holds the row.
 
 The pre-push hook prints the holder on the owner line and sends it one `acpmux send --class action` notice per area
@@ -605,6 +611,22 @@ def tag_hint(area: str, cell: str) -> str:
     if workstreams:
         return workstreams[0]
     return _slug(re.split(r"[,(;]", area or "", maxsplit=1)[0]) or _slug(area) or "AREA"
+
+
+# A send refusal that means the session is not there (its host is gone or it ended), not a slow or broken send.
+GONE = re.compile(r"no session|no such session|session not found|unknown session|unknown (?:host|machine)|"
+                  r"unreachable|not reachable|no route to host|host is down", re.IGNORECASE)
+GONE_TRIES = 4
+
+
+def is_gone(failed: str | None) -> bool:
+    """Whether notify()'s FAILED reason says the holder is not there, so the next holder should be asked."""
+    return bool(failed) and str(failed).startswith("send failed (") and bool(GONE.search(str(failed)))
+
+
+def drop_gone(rows: list[dict], name: str) -> list[dict]:
+    """ROWS with the row(s) called NAME (HOST/NAME as holder() answered it) marked unreachable, so is_live skips them."""
+    return [dict(r, status="unreachable") if _name(r) == name else r for r in rows]
 
 
 def is_fallback(how: str, who: str = "") -> bool:
