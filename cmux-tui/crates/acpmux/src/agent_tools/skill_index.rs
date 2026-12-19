@@ -18,6 +18,9 @@ const SKILL_SERVERS: &[(&str, &str)] = &[
     ("cmux-sudo", crate::secret_mcp::SERVER_NAME),
 ];
 
+/// Not indexed: `cmux-chat`'s rules are `AGENT_GUIDANCE` itself, already in the same block.
+const NOT_INDEXED: &[&str] = &["cmux-chat"];
+
 impl AgentTools {
     /// The session plugin's skills these servers have the tools for, in [`SKILL_FILES`] order,
     /// each with its folder in the plugin. Empty without a plugin folder.
@@ -27,6 +30,9 @@ impl AgentTools {
             .iter()
             .filter_map(|(path, text)| {
                 let name = path.strip_suffix("/SKILL.md")?;
+                if NOT_INDEXED.contains(&name) {
+                    return None;
+                }
                 let needs = SKILL_SERVERS.iter().find(|(skill, _)| *skill == name);
                 if needs.is_some_and(|(_, server)| !self.servers.iter().any(|s| s.name == *server))
                 {
