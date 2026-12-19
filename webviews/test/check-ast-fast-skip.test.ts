@@ -3,7 +3,9 @@ import { rawBlursInCss, rawBlursInScript, rawNativeGlass } from "../scripts/chec
 import { cssKeyHintFindings, keyHintFindings } from "../scripts/check-key-hints";
 
 test("check-key-hints fast-skip preserves escapes, .ts DOM text assignments, and CSS selectors", () => {
-  expect(keyHintFindings("feat/Clean.tsx", 'export const Clean = () => <span>{"\u0000Save"}</span>;')).toEqual([]);
+  expect(
+    keyHintFindings("feat/Clean.tsx", String.raw`export const Clean = () => <span>{"\u0000Save"}</span>;`),
+  ).toEqual([]);
   // Plain .ts file with modifier glyph in data/comment (no textContent/innerText) is clean.
   expect(keyHintFindings("feat/shortcuts.ts", 'export const LABEL = "⌘K";')).toEqual([]);
   // Plain .ts file assigning a modifier glyph to textContent/innerText must still be caught.
@@ -13,13 +15,18 @@ test("check-key-hints fast-skip preserves escapes, .ts DOM text assignments, and
   expect(
     keyHintFindings("feat/dom2.ts", 'export const f = (el: HTMLElement) => { el.innerText = "⌥P"; };'),
   ).toHaveLength(1);
-  // Escaped string literal `\x6bbd` ("kbd") and `\u2318` ("⌘") must not be skipped.
-  expect(keyHintFindings("feat/Esc.tsx", 'export const f = (d: Document) => d.createElement("\x6bbd");')).toHaveLength(
+  // Raw escape sequences (`\x6bbd` = "kbd", `\u2318` = "⌘", `textCont\u0065nt`) must not be skipped.
+  expect(
+    keyHintFindings("feat/Esc.tsx", String.raw`export const f = (d: Document) => d.createElement("\x6bbd");`),
+  ).toHaveLength(1);
+  expect(keyHintFindings("feat/Mod.tsx", String.raw`export const Mod = () => <span>{"\u2318K"}</span>;`)).toHaveLength(
     1,
   );
-  expect(keyHintFindings("feat/Mod.tsx", 'export const Mod = () => <span>{"\u2318K"}</span>;')).toHaveLength(1);
   expect(
-    keyHintFindings("feat/EscTs.ts", 'export const f = (el: HTMLElement) => { el.textCont\u0065nt = "⌘K"; };'),
+    keyHintFindings(
+      "feat/EscTs.ts",
+      String.raw`export const f = (el: HTMLElement) => { el.textCont\u0065nt = "⌘K"; };`,
+    ),
   ).toHaveLength(1);
   expect(cssKeyHintFindings("feat/clean.css", ".card { color: red; }")).toEqual([]);
   expect(cssKeyHintFindings("feat/bad.css", ".card kbd { padding: 2px; }")).toHaveLength(1);
