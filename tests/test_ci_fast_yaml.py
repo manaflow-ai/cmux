@@ -127,5 +127,40 @@ print(json.dumps({
         self.assertEqual(env3["PYTHONPATH"], "/existing/dir")
 
 
+    def test_upgrades_exact_base_and_safe_loaders_without_breaking_subclasses(self) -> None:
+        code = """
+import json, yaml
+class SubBase(yaml.BaseLoader):
+    pass
+class SubSafe(yaml.SafeLoader):
+    pass
+sample = "on: yes\nflag: true\nnum: 42\n"
+doc_base = yaml.load(sample, Loader=yaml.BaseLoader)
+doc_safe = yaml.load(sample, Loader=yaml.SafeLoader)
+docs_base_all = list(yaml.load_all("---\non: yes\n---\nno: false\n", Loader=yaml.BaseLoader))
+docs_safe_all = list(yaml.load_all("---\nx: 1\n---\ny: 2\n", Loader=yaml.SafeLoader))
+doc_sub_base = yaml.load(sample, Loader=SubBase)
+doc_sub_safe = yaml.load(sample, Loader=SubSafe)
+print(json.dumps({
+    "base_loader_name": yaml.BaseLoader.__name__,
+    "doc_base": doc_base,
+    "doc_safe": {str(k): v for k, v in doc_safe.items()},
+    "docs_base_all": docs_base_all,
+    "docs_safe_all": docs_safe_all,
+    "doc_sub_base": doc_sub_base,
+    "doc_sub_safe": {str(k): v for k, v in doc_sub_safe.items()},
+}))
+"""
+        res = _run_py(code, extra_pythonpath=[str(FAST_YAML_DIR)])
+        self.assertEqual(res["base_loader_name"], "BaseLoader")
+        # BaseLoader must keep YAML 1.1 booleans and ints as raw strings.
+        self.assertEqual(res["doc_base"], {"on": "yes", "flag": "true", "num": "42"})
+        self.assertEqual(res["docs_base_all"], [{"on": "yes"}, {"no": "false"}])
+        self.assertEqual(res["doc_sub_base"], {"on": "yes", "flag": "true", "num": "42"})
+        self.assertEqual(res["doc_safe"], {"True": True, "flag": True, "num": 42})
+        self.assertEqual(res["docs_safe_all"], [{"x": 1}, {"y": 2}])
+        self.assertEqual(res["doc_sub_safe"], {"True": True, "flag": True, "num": 42})
+
+
 if __name__ == "__main__":
     unittest.main()
