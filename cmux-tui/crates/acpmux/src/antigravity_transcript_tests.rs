@@ -252,3 +252,153 @@ fn replay_normalizes_run_command_and_file_locations() {
     assert_eq!(calls[0].pointer("/rawInput/command"), Some(&json!("git status")));
     assert_eq!(calls[1].pointer("/locations/0/path"), Some(&json!("/repo/src/lib.rs")));
 }
+
+#[test]
+fn tail_classifies_error_message_failed_and_cancelled_while_ignoring_generic_tool_errors() {
+    // A failed GENERIC tool call does not terminate the child subagent.
+    let mut running = TranscriptTail::default();
+    running.ingest_jsonl(
+        concat!(
+            r#"{"step_index":0,"type":"USER_INPUT","status":"DONE"}"#,
+            "\n",
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command"}]}"#,
+            "\n",
+            r#"{"step_index":2,"type":"GENERIC","status":"ERROR","exit_code":1,"content":"command failed"}"#,
+            "\n"
+        ),
+        None,
+    );
+    assert_eq!(running.snapshot().state, ChildState::Running);
+
+    // ERROR_MESSAGE settles as Failed with its error detail.
+    let mut err_msg = TranscriptTail::default();
+    err_msg.ingest_jsonl(
+        r#"{"step_index":1,"type":"ERROR_MESSAGE","status":"ERROR","error":"rate limited","created_at":"2026-12-18T04:01:00Z"}"#,
+        None,
+    );
+    assert_eq!(err_msg.snapshot().state, ChildState::Failed(Some("rate limited".into())));
+
+    // PLANNER_RESPONSE with FAILED / CANCELLED / CANCELED settles even if tool_calls is present.
+    for (status, expected) in [
+        ("FAILED", ChildState::Failed(Some("aborted".into()))),
+        ("CANCELLED", ChildState::Cancelled),
+        ("CANCELED", ChildState::Cancelled),
+    ] {
+        let mut tail = TranscriptTail::default();
+        let line = json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "status": status,
+            "content": "aborted",
+            "tool_calls": [{"name": "read_file"}]
+        });
+        tail.ingest_line(&line, None);
+        assert_eq!(tail.snapshot().state, expected, "status={status}");
+    }
+}
+
+#[test]
+fn tail_stays_running_while_waiting_for_dependents_across_child_and_timeout_notices() {
+    let mut tail = TranscriptTail::default();
+    let child_1 = "11111111-1111-1111-1111-111111111111";
+
+    tail.ingest_line(
+        &json!({
+            "step_index": 0,
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "content": format!("<SYSTEM_MESSAGE>\n[Message] sender={PARENT} content=Coordinate 2 helpers\n</SYSTEM_MESSAGE>")
+        }),
+        Some(PARENT),
+    );
+    tail.ingest_line(
+        &json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "tool_calls": [
+                {"name": "send_message", "args": {"Recipient": format!("\"{PARENT}\""), "Message": "\"Started 2 helpers\""}},
+                {"name": "invoke_subagent", "args": {"Role": "\"Helper 1\""}},
+                {"name": "invoke_subagent", "args": {"Role": "\"Helper 2\""}}
+            ]
+        }),
+        Some(PARENT),
+    );
+    tail.ingest_line(
+        &json!({
+            "step_index": 2,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": "Waiting for both helpers to finish."
+        }),
+        Some(PARENT),
+    );
+    assert_eq!(tail.snapshot().state, ChildState::Running);
+
+    tail.ingest_line(
+        &json!({
+            "step_index": 3,
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "content": format!("<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-18T05:00:00Z sender={child_1} priority=MESSAGE_PRIORITY_HIGH content=Helper 1 done\n</SYSTEM_MESSAGE>")
+        }),
+        Some(PARENT),
+    );
+    tail.ingest_line(
+        &json!({
+            "step_index": 4,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": "Got Helper 1 update, still waiting on Helper 2."
+        }),
+        Some(PARENT),
+    );
+    assert_eq!(
+        tail.snapshot().state,
+        ChildState::Running,
+        "child/peer SYSTEM_MESSAGE must not clear used_async_waiter"
+    );
+
+    tail.ingest_line(
+        &json!({
+            "step_index": 5,
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "content": "Task id \"child/task-9\" is still running after 30s."
+        }),
+        Some(PARENT),
+    );
+    tail.ingest_line(
+        &json!({
+            "step_index": 6,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": "Still waiting."
+        }),
+        Some(PARENT),
+    );
+    assert_eq!(tail.snapshot().state, ChildState::Running);
+
+    tail.ingest_line(
+        &json!({
+            "step_index": 7,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "tool_calls": [
+                {"name": "send_message", "args": {"Recipient": format!("\"{PARENT}\""), "Message": "\"Both helpers finished.\""}}
+            ]
+        }),
+        Some(PARENT),
+    );
+    tail.ingest_line(
+        &json!({
+            "step_index": 8,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": "All done."
+        }),
+        Some(PARENT),
+    );
+    assert_eq!(tail.snapshot().state, ChildState::Completed);
+    assert_eq!(tail.snapshot().result.as_deref(), Some("Both helpers finished."));
+}

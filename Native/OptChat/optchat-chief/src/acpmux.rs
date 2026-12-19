@@ -230,6 +230,8 @@ pub enum TurnSignal {
     /// prompt or steer we sent, its status), or a timer: fetch them, but
     /// they are no progress of the turn (the idle watchdog, `turn.rs`).
     Noted,
+    /// The Chief's prompt is following its receipt across a lost connection.
+    Handoff,
     /// The prompt's answer: the turn ended (or never started, on an error).
     Done(Result<Value, String>),
     /// The acpmux connection ended during the turn.
@@ -291,6 +293,17 @@ pub trait AgentPort: Send + Sync {
         prompt_id: &str,
         signals: Sender<TurnSignal>,
     ) -> Result<(), String>;
+    /// The Chief's own turn can follow its prompt through a daemon restart.
+    /// Subagents and summaries have separate recovery paths.
+    fn start_turn_prompt(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        signals: Sender<TurnSignal>,
+    ) -> Result<(), String> {
+        self.start_prompt(session, blocks, prompt_id, signals)
+    }
     /// The session's recorded events after `after`, oldest first.
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String>;
     /// The daemon this port talks to (its socket), recorded with each
@@ -535,11 +548,65 @@ pub struct Preset {
     pub system_prompt: Option<String>,
 }
 
+/// The original prompt may finish before an independently acknowledged
+/// steer. The turn worker must not kill its agent before the receipt can
+/// reach the other waiter. This only holds teardown for the same session.
+#[derive(Default)]
+struct Receipts {
+    pending: Mutex<HashMap<String, usize>>,
+    changed: std::sync::Condvar,
+}
+
+struct Receipt(Arc<Receipts>, String);
+
+impl Receipts {
+    fn register(self: &Arc<Self>, session: &str) -> Receipt {
+        let mut counts = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *counts.entry(session.to_owned()).or_default() += 1;
+        Receipt(self.clone(), session.to_owned())
+    }
+
+    fn drain(&self, session: &str) {
+        let counts = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A lost or permanently unanswered receipt cannot hold teardown.
+        drop(
+            self.changed
+                .wait_timeout_while(counts, Duration::from_secs(3), |counts| {
+                    counts.contains_key(session)
+                }),
+        );
+    }
+}
+
+impl Drop for Receipt {
+    fn drop(&mut self) {
+        let mut counts = self
+            .0
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(n) = counts.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                counts.remove(&self.1);
+                self.0.changed.notify_all();
+            }
+        }
+    }
+}
+
 /// The real port: one connection at a time to the acpmux daemon.
 pub struct Acpmux {
     socket: PathBuf,
     client: Mutex<Option<Arc<RpcClient>>>,
     turns: Arc<Mutex<HashMap<String, TurnRoute>>>,
+    receipts: Arc<Receipts>,
     /// The turn sessions' preset, used when installed (else a turn runs with
     /// the harness's own configuration, and host.log says so).
     preset: Option<Preset>,
@@ -578,6 +645,7 @@ impl Acpmux {
             socket,
             client: Mutex::new(None),
             turns: Arc::new(Mutex::new(HashMap::new())),
+            receipts: Arc::default(),
             preset,
             required,
             ready: Mutex::new(HashSet::new()),
@@ -744,22 +812,40 @@ impl Acpmux {
             mux["steerNow"] = json!(true);
         }
         // Written now, on the caller's thread: steers keep their order.
+        let receipt = self.receipts.register(session);
         let answer = self.client()?.start(
             "session/prompt",
             json!({"sessionId": session, "prompt": blocks, "_meta": {"acpmux": mux}}),
         );
         // No timeout: acpmux answers when the harness took the message,
         // however long the running tool (or the codex turn) takes.
-        Ok(Box::new(move || match answer.recv() {
-            // Taken back unread (the person's X in the pane, or the Chief's
-            // own withdraw): not delivered.
-            Ok(Ok(v)) if v.get("stopReason").and_then(Value::as_str) == Some("withdrawn") => {
-                Err("steer: withdrawn before the agent read it".into())
+        Ok(Box::new(move || {
+            let _receipt = receipt;
+            match answer.recv() {
+                // Taken back unread (the person's X in the pane, or the Chief's
+                // own withdraw): not delivered.
+                Ok(Ok(v)) if v.get("stopReason").and_then(Value::as_str) == Some("withdrawn") => {
+                    Err("steer: withdrawn before the agent read it".into())
+                }
+                // Claude Code: `steered` at its echo; codex-acp: its own answer.
+                Ok(Ok(_)) => Ok(()),
+                // Only an admission refusal proves non-delivery. A daemon
+                // error can be synthesised after the agent already ran the
+                // request (a lost journal write or an oversized answer).
+                Ok(Err(RpcError::Remote {
+                    code: Some(INVALID_PARAMS),
+                    kind,
+                    message,
+                })) if !matches!(
+                    kind.as_deref(),
+                    Some(DAEMON_RESTARTING | "steer.receipt_unknown")
+                ) =>
+                {
+                    Err(format!("steer: {message}"))
+                }
+                Ok(Err(e)) => Err(format!("steer.receipt_unknown: {e}")),
+                Err(_) => Err("steer.receipt_unknown: the acpmux connection closed".into()),
             }
-            // Claude Code: `steered` at its echo; codex-acp: its own answer.
-            Ok(Ok(_)) => Ok(()),
-            Ok(Err(e)) => Err(format!("steer: {e}")),
-            Err(_) => Err("steer: the acpmux connection closed".into()),
         }))
     }
 
@@ -794,18 +880,17 @@ impl Acpmux {
                             last_error = e;
                         }
                     }
-                    *this
+                    let disconnected = this
                         .client
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-                    for (_, turn) in this
-                        .turns
-                        .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .drain()
-                    {
-                        let _ = turn.tx.send(TurnSignal::Lost);
-                    }
+                        .take()
+                        .is_some();
+                    let wait = if disconnected && this.link_down() {
+                        crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT
+                    } else {
+                        crate::acpmux_daemon::HANDOFF_WAIT
+                    };
                     sink(AgentEvent::Down);
                     // A joining link (Acpmux::joining) owns no sessions: a
                     // daemon that went away may come back, so it retries.
@@ -813,10 +898,7 @@ impl Acpmux {
                         // A handoff, not an end (cx-ebm.54): the next daemon,
                         // started by the client that handed this one off,
                         // adopted the sessions. Join it; never start one.
-                        if crate::acpmux_daemon::await_next(
-                            &this.socket,
-                            crate::acpmux_daemon::HANDOFF_WAIT,
-                        ) {
+                        if crate::acpmux_daemon::await_next(&this.socket, wait) {
                             log("acpmux daemon was handed off; joining the next one");
                             continue;
                         }
@@ -882,10 +964,7 @@ impl Acpmux {
                 self.builtins
                     .store(builtins, std::sync::atomic::Ordering::SeqCst);
                 self.install_presets(&client, log, builtins, None);
-                *self
-                    .client
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(client);
+                self.link_up(client);
                 log(&format!("acpmux connected at {}", self.socket.display()));
                 sink(AgentEvent::Up(list));
                 Ok(closed_rx)
@@ -958,12 +1037,15 @@ pub fn without_tools_list(args: &[Value]) -> Option<Vec<Value>> {
     dropped.then_some(kept)
 }
 
-/// Sends a notification to the turn that owns its session, or to the brain.
+mod prompt;
+pub use prompt::UNCONFIRMED;
+
 /// A running prompt's signals.
 struct TurnRoute {
     tx: Sender<TurnSignal>,
     /// The harness streamed output in this prompt already.
     spoke: bool,
+    follow: Option<Sender<prompt::Link>>,
 }
 
 /// The first streamed output of a prompt: its response has started (the
@@ -1532,53 +1614,6 @@ pub fn new_session_watching(
 }
 
 impl Acpmux {
-    /// Sends `session/prompt` with `_meta.acpmux` = `meta`; the session's
-    /// signals and the answer go to `signals`.
-    fn prompt_with_meta(
-        &self,
-        session: &str,
-        blocks: Vec<Value>,
-        meta: Value,
-        signals: Sender<TurnSignal>,
-    ) -> Result<(), String> {
-        let client = self.client()?;
-        self.turns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(
-                session.to_owned(),
-                TurnRoute {
-                    tx: signals.clone(),
-                    spoke: false,
-                },
-            );
-        let answer = client.start(
-            "session/prompt",
-            json!({"sessionId": session, "prompt": blocks, "_meta": {"acpmux": meta}}),
-        );
-        std::thread::Builder::new()
-            .name("acpmux-prompt".into())
-            .spawn(move || {
-                let done = match answer.recv() {
-                    Ok(Ok(value)) => TurnSignal::Done(Ok(value)),
-                    // The daemon's stop answers a prompt still running as
-                    // restarting (acpmux `shutdown_drain.rs`, #50947): the
-                    // turn is the session's and the next daemon continues
-                    // it, so this is the link's end, never the turn's answer.
-                    // As a failure it ended subagents acpmux went on running
-                    // (a1381-a1383, 2026-12-01 18:30).
-                    Ok(Err(RpcError::Remote {
-                        kind: Some(kind), ..
-                    })) if kind == DAEMON_RESTARTING => TurnSignal::Lost,
-                    Ok(Err(RpcError::Remote { message, .. })) => TurnSignal::Done(Err(message)),
-                    Ok(Err(RpcError::Closed | RpcError::Timeout(_) | RpcError::Stopped))
-                    | Err(_) => TurnSignal::Lost,
-                };
-                let _ = signals.send(done);
-            })
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
     /// Whether this port's default turn preset (`self.preset`) can be applied
     /// to a session on `harness` when the caller passed `preset: None`.
     ///
@@ -1645,7 +1680,17 @@ impl AgentPort for Acpmux {
         prompt_id: &str,
         signals: Sender<TurnSignal>,
     ) -> Result<(), String> {
-        self.prompt_with_meta(session, blocks, json!({"promptId": prompt_id}), signals)
+        self.prompt(session, blocks, prompt_id, signals, false)
+    }
+
+    fn start_turn_prompt(
+        &self,
+        session: &str,
+        blocks: Vec<Value>,
+        prompt_id: &str,
+        signals: Sender<TurnSignal>,
+    ) -> Result<(), String> {
+        self.prompt(session, blocks, prompt_id, signals, true)
     }
 
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
@@ -1703,6 +1748,7 @@ impl AgentPort for Acpmux {
     }
 
     fn end_session(&self, session: &str) -> Result<(), String> {
+        self.receipts.drain(session);
         self.turns
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

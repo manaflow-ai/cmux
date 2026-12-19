@@ -421,7 +421,11 @@ import { useSummaryCard, useSummaryColumn } from "./summary/cardState";
 import { chatHasSummaryContent } from "./summary/summaryContent";
 import { createWorkflowAdapter, workflowDetailRequest } from "./summary/foldWorkflows";
 import { workflowPaneId, workflowPaneRequest, type SubagentTranscriptRequest } from "./summary/workflowTranscript";
-import { useSubagentTranscript, useWorkflowTranscript } from "./summary/useWorkflowTranscript";
+import {
+  shouldPullSubagentTranscript,
+  useSubagentTranscript,
+  useWorkflowTranscript,
+} from "./summary/useWorkflowTranscript";
 import { SubagentViewCorner } from "./subagents/SubagentViewCorner";
 import { releaseReaderScroll, useHeldWhileScrolling } from "./summary/heldWhileScrolling";
 import type { WorkflowAgent, WorkflowSummary } from "./summary/workflow";
@@ -3026,15 +3030,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     chatFamilyOrHarness.startsWith("antigravity_") ||
     chatFamilyOrHarness.startsWith("agy-") ||
     chatFamilyOrHarness.startsWith("agy_");
-  const subagentPullsTranscript = Boolean(
-    subagentView &&
-    !workflowRequest &&
-    isAntigravityChat &&
-    selectedSubagent &&
-    selectedSubagent.kind !== "workflow" &&
-    selectedSubagent.agentId &&
-    !snapshot.subagentViews?.[subagentView]?.length,
-  );
+  const subagentPullsTranscript = shouldPullSubagentTranscript({
+    paneId: subagentView,
+    isWorkflowRequest: Boolean(workflowRequest),
+    canPullTranscript: isAntigravityChat && Boolean(shownSessionId),
+    kind: selectedSubagent?.kind,
+    agentId: selectedSubagent?.agentId,
+  });
   const awaitingAntigravityAgentId = Boolean(
     subagentView &&
     !workflowRequest &&
@@ -3052,6 +3054,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     selectedSubagent,
     readWorkflowAgent,
     snapshot.connection,
+    subagentView ? snapshot.subagentViews?.[subagentView]?.length : undefined,
   );
   const pulledTranscript = workflowTranscript.rows
     ? workflowTranscript
@@ -8422,6 +8425,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const pendingWake = useRef<ComposerWake | undefined>(undefined);
   /// Where the shown transcript rests now (VirtualTranscript `anchorNow`).
   const transcriptAnchor = useRef<(() => ScrollAnchor | null | undefined) | undefined>(undefined);
+  /// Viewport anchor for Find in Chat: `null` at latest (most recent match), else the visible rows.
+  const readFindAnchor = useCallback(() => {
+    const anchor = transcriptAnchor.current?.();
+    if (anchor === null) return null;
+    return {
+      rowId: anchor?.rowId ?? null,
+      visibleRowIds: transcriptOnScreen.current?.() ?? transcriptInView.current?.() ?? null,
+    };
+  }, []);
   /// Transcript's Toggle Terminal and Chat placement (VirtualTranscript `placeNow`).
   const placeTranscript = useRef<((rowId: string | null) => boolean) | null>(null);
   /// Prompts sent from this pane (every `chat.send`): each puts the transcript at its latest message.
@@ -11823,6 +11835,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                 shown={childRows ? undefined : transcriptRows}
                                                                 openFold={openFold}
                                                                 showHeld={showHeldRuns}
+                                                                readAnchor={childRows ? undefined : readFindAnchor}
                                                                 findRef={findRef}
                                                               >
                                                                 {(find) => (
@@ -13042,12 +13055,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       heldForkPick.model ??
       heldForkPick.name)
     : undefined;
-  const forkPendingLine = snapshot.forkPending && (
-    <ForkPendingLine
-      since={snapshot.forkPending.since}
-      {...(snapshot.forkPending.switching ? { switching: switchingModel ? { model: switchingModel } : {} } : {})}
-      onCancel={() => directClient.current?.cancelFork()}
-    />
+  // Drawn out of flow in an always-present slot (HostLineSlot), as hostLine is, so starting,
+  // ticking or ending a fork never shifts the transcript or composer (Leo, 2026-12-18).
+  const forkPendingLine = (
+    <HostLineSlot>
+      {snapshot.forkPending && (
+        <ForkPendingLine
+          since={snapshot.forkPending.since}
+          {...(snapshot.forkPending.switching ? { switching: switchingModel ? { model: switchingModel } : {} } : {})}
+          onCancel={() => directClient.current?.cancelFork()}
+        />
+      )}
+    </HostLineSlot>
   );
   // The floating chat's compact bar shows working vs waiting on the user, and the reply's last line.
   let lastReply: (typeof snapshot.rows)[number] | undefined;

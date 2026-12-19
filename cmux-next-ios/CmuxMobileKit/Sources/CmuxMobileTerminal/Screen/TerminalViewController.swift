@@ -102,7 +102,16 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Holds the key row; Hide Toolbar folds it to 0 and hides it. The row
     /// keeps its 28 pt layout pinned to the top.
     private let keyBarClip = UIView()
-    private let scrollToBottomButton = UIButton(configuration: .glass())
+    private lazy var scrollToBottomButton: UIButton = {
+        if #available(iOS 26, *) {
+            return UIButton(configuration: .glass())
+        }
+        let button = UIButton(type: .system)
+        button.backgroundColor = .secondarySystemBackground
+        button.layer.cornerRadius = 18
+        button.layer.cornerCurve = .continuous
+        return button
+    }()
     private var scrollButtonVisibility = JumpToBottomVisibility()
     private var keyBarHost: UIHostingController<TerminalKeyBar>!
     private var composerHost: UIHostingController<TerminalComposer>!
@@ -671,8 +680,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         scrollView.indicatorStyle = .white
         scrollView.backgroundColor = .clear
         // Under TabsKit's bar (`.embedded`) on iOS 27, `topShelf` makes the top one `.automatic`.
-        scrollView.topEdgeEffect.style = .soft
-        scrollView.bottomEdgeEffect.style = .soft
+        if #available(iOS 26, *) {
+            scrollView.topEdgeEffect.style = .soft
+            scrollView.bottomEdgeEffect.style = .soft
+        }
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)
         scrollView.addSubview(surface)
@@ -801,7 +812,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // edge container takes the edge's own glass style, which there drew a draft taller than about
         // 70 pt lighter with a bright rim (ComposerTallRimUITests). On iOS 27 the dock is the
         // container (BottomEdgeShelf.isNeeded).
-        if let edgeShelf = BottomEdgeShelf.bottomEdge(following: bottomStack, of: scrollView) {
+        if #available(iOS 26, *), let edgeShelf = BottomEdgeShelf.bottomEdge(following: bottomStack, of: scrollView) {
             edgeShelf.translatesAutoresizingMaskIntoConstraints = false
             bottomStack.insertSubview(edgeShelf, at: 0)
             NSLayoutConstraint.activate([
@@ -877,6 +888,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // (after a rotation the keyboard covered the dock). Away from the
         // bottom the stack rests at the chrome's line instead.
         keyboardDock = MobileKeyboardDock(view: view, usesBottomSafeArea: false, keyboard: keyboardTracker)
+        // A back swipe carried the page away with its keyboard and the hold ended with the keyboard
+        // gone (the pop finished, or the keyboard did not come back): as after a hide UIKit never posted.
+        keyboardDock.onPopHoldReleased = { [weak self] in
+            guard let self, !self.keyboardTracker.isShown else { return }
+            self.keyboardDropped()
+        }
         keyboardDock.trackInteractiveDismissal(of: scrollView)
         // A pull down on the composer takes the keyboard with the finger, as a pull on the terminal
         // does (`MobileComposerPull`); before, it moved nothing. Not the key bar: its joystick takes
@@ -3427,7 +3444,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // The soft scroll edge blurs what is under the composer. At the
         // bottom the last row rests on the card and nothing is under it: no
         // edge effect over the last row (user report 2026-10-14).
-        if scrollView.bottomEdgeEffect.isHidden == under { scrollView.bottomEdgeEffect.isHidden = !under }
+        if #available(iOS 26, *), scrollView.bottomEdgeEffect.isHidden == under {
+            scrollView.bottomEdgeEffect.isHidden = !under
+        }
     }
 
     // MARK: Layout
@@ -4216,7 +4235,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             scrollView.isScrollEnabled = false
             // A full-screen app owns its screen: under the top bar only the terminal's background,
             // no edge effect over it (Aziz, 2026-12-03).
-            scrollView.topEdgeEffect.isHidden = true
+            if #available(iOS 26, *) { scrollView.topEdgeEffect.isHidden = true }
             placesFromReport = false
             tuiClip.isHidden = false
             tuiHost.addSubview(surface)
@@ -4235,7 +4254,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             endGridHold(layout: false)
             apply(replayHold.cancel(), pageWide: true)
             scrollView.isScrollEnabled = true
-            scrollView.topEdgeEffect.isHidden = false
+            if #available(iOS 26, *) { scrollView.topEdgeEffect.isHidden = false }
             tuiClip.isHidden = true
             scrollView.addSubview(surface)
             viewportTop = -1
@@ -5172,6 +5191,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func keyboardWillShow(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away: the dock and the key row stay as they are.
+        guard !keyboardDock.isHoldingForPop else { return }
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd willShow t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
@@ -5183,6 +5204,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func keyboardWillHide(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away: the dock and the key row stay as they are.
+        guard !keyboardDock.isHoldingForPop else { return }
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd willHide t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
@@ -5192,6 +5215,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func keyboardDidHide(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away: the dock and the key row stay as they are.
+        guard !keyboardDock.isHoldingForPop else { return }
         #if DEBUG
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd didHide t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         #endif
@@ -5204,6 +5229,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     @objc private func keyboardDidShow(_ note: Notification) {
+        // A back swipe carries the page and its keyboard away: the dock and the key row stay as they are.
+        guard !keyboardDock.isHoldingForPop else { return }
         // A show a newer hide interrupted (the keyboard key pressed twice).
         guard !isStale(note), !endsOnScreen(note, onScreen: false) else { return }
         keyboardStopped()

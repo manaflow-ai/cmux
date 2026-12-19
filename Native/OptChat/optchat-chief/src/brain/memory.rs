@@ -637,6 +637,8 @@ impl Brain {
         // (reason cost_limit), one that failed says why, else it succeeded.
         let (state, reason) = if outcome.budget_stopped.is_some() {
             ("cancelled", "cost_limit".to_owned())
+        } else if self.stop_wanted && (outcome.cancelled || outcome.error.is_none()) {
+            ("cancelled", "superseded".to_owned())
         } else if let Some(e) = outcome.error.as_deref().filter(|e| !e.trim().is_empty()) {
             (
                 "failed",

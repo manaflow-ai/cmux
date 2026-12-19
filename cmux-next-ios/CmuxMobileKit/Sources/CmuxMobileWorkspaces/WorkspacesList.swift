@@ -612,7 +612,7 @@ public struct WorkspacesList: View {
         switch launchState {
         case .firstLoad:
             Color.clear
-                .navigationSubtitle(subtitle(nil))
+                .cmuxMobileNavigationSubtitle(subtitle(nil))
         case .failed(let offline):
             EmptyState(symbol: offline ? "wifi.slash" : "cloud", title: "Couldn't load workspaces",
                        message: offline ? "This \(CmuxMobileDevice.name) is offline. Workspaces load when it's back online."
@@ -620,7 +620,7 @@ public struct WorkspacesList: View {
                        // The offline pill is status only: Retry stays here (the one on screen).
                        retry: retryLoad == nil ? nil : retry)
                 .accessibilityIdentifier("workspaces.retry")
-                .navigationSubtitle(subtitle(nil))
+                .cmuxMobileNavigationSubtitle(subtitle(nil))
         case .noMacs, .content:
             if macs.isEmpty {
                 ConnectMacEmptyState(
@@ -631,7 +631,7 @@ public struct WorkspacesList: View {
                     noMacsForAccount: store.accountMacCount == 0,
                     openAccount: openAccount
                 )
-                .navigationSubtitle(subtitle(nil))
+                .cmuxMobileNavigationSubtitle(subtitle(nil))
             } else {
                 WorkspacesListRows(host: self)
             }
@@ -654,7 +654,7 @@ public struct WorkspacesList: View {
     func rows() -> some View {
         let inbox = inbox
         return list(inbox)
-            .navigationSubtitle(subtitle(inbox))
+            .cmuxMobileNavigationSubtitle(subtitle(inbox))
     }
 
     private func list(_ inbox: WorkspaceInbox) -> some View {
@@ -1043,7 +1043,8 @@ public struct WorkspacesList: View {
         return WorkspaceRowModel(workspace: ws, status: status, macName: inbox.showsMacNames ? macName : nil,
                                  offlineMacName: status == .offline ? macName : nil, isStale: inbox.stale.contains(ws.id),
                                  tracksMacData: tracks, canManage: canManage, canArrange: canArrange,
-                                 canDuplicate: canManage && !ws.isHome, canMoveUp: moves.up, canMoveDown: moves.down,
+                                 canDuplicate: canManage && !ws.isHome, canArchive: canArrange && creator.canArchive(ws),
+                                 canMoveUp: moves.up, canMoveDown: moves.down,
                                  compact: compactList, isSelected: ws.id == selectedWorkspaceID)
     }
 
@@ -1078,7 +1079,7 @@ public struct WorkspacesList: View {
     @ViewBuilder private func groupAccessibilityActions(_ group: MacWorkspaceGroup, macID: String, canEdit: Bool) -> some View {
         if canEdit {
             Button("Rename Group…") { startRenameGroup(group, macID: macID) }
-            Button("Delete Group") { deletingGroup = GroupTarget(group: group, macID: macID) }
+            Button("Delete Group", role: .destructive) { deletingGroup = GroupTarget(group: group, macID: macID) }
         }
     }
 
@@ -1606,6 +1607,8 @@ struct WorkspaceRowModel: Equatable {
     var canManage: Bool
     var canArrange: Bool
     var canDuplicate: Bool
+    /// Archive / Unarchive Workspace (its Mac keeps the sidebar document).
+    var canArchive = false
     var canMoveUp: Bool
     var canMoveDown: Bool
     /// Settings → Compact Workspace List: the name line only.
@@ -1672,7 +1675,10 @@ struct WorkspaceListRow: View, Equatable {
         .accessibilityActions {
             if model.canManage {
                 if model.canArrange {
-                    Button(ws.isPinned ? "Unpin Workspace" : "Pin Workspace") { host.creator.setPinned(current(), !ws.isPinned) }
+                    Button(WorkspaceActionCopy.pinTitle(pinned: ws.isPinnedAnywhere)) { host.creator.setPinned(current(), !ws.isPinnedAnywhere) }
+                    if model.canArchive {
+                        Button(WorkspaceActionCopy.archiveTitle(archived: ws.isArchived)) { host.creator.setArchived(current(), !ws.isArchived) }
+                    }
                     if model.canMoveUp {
                         Button("Move Workspace Up") {
                             let ws = current()
@@ -1924,9 +1930,12 @@ struct GroupHeaderLabel: View {
                     .foregroundStyle(theme.colors.label2)
             }
         }
+        // An archived group draws its header dimmed, as the Mac's (`GroupHeaderRowView`, archivedAlpha).
+        .opacity(group.isArchived == true ? WorkspaceRow.archivedOpacity : 1)
+        .animation(theme.motion.smooth.animation.unlessReduceMotion, value: group.isArchived)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(group.displayName)
+        .accessibilityLabel(group.isArchived == true ? "\(group.displayName), archived" : group.displayName)
         .accessibilityValue(group.isCollapsed ? "Collapsed, \(count) workspaces" : "Expanded")
     }
 
@@ -2088,6 +2097,7 @@ struct WorkspaceRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 0) {
             mark
+                .opacity(glyphOpacity)
                 .frame(width: gutter)
                 .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + needsYouDisc / 2 }
                 .animation(theme.motion.snap.animation.unlessReduceMotion, value: status)
@@ -2105,10 +2115,11 @@ struct WorkspaceRow: View {
                 if showsStatusLine {
                     StatusLine(workspace: workspace, status: status, macName: macName)
                         .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                        .opacity(status == .offline ? 0.6 : 1)
+                        .opacity(status == .offline ? 0.6 : glyphOpacity)
                 }
             }
         }
+        .animation(theme.motion.smooth.animation.unlessReduceMotion, value: workspace.isArchived)
         .frame(minHeight: showsStatusLine ? 40 : 32, alignment: .center)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
@@ -2156,7 +2167,7 @@ struct WorkspaceRow: View {
     /// alone on a line; else an ordinary space, where it may wrap.
     private func nameText(holdingIcon: Bool) -> Text {
         let title = titleText(workspace.title)
-        guard let icon = iconText else { return title }
+        guard let icon = leadingText else { return title }
         return holdingIcon ? Text("\(icon)\u{00A0}\(title)") : Text("\(icon) \(title)")
     }
 
@@ -2164,7 +2175,7 @@ struct WorkspaceRow: View {
     /// (``WholeWordsText``): held, the icon and the first word are one piece.
     private func nameWords(holdingIcon: Bool) -> [Text] {
         var words = Self.wrapWords(workspace.title).map(titleText)
-        guard let icon = iconText else { return words }
+        guard let icon = leadingText else { return words }
         guard holdingIcon, let first = words.first else { return [icon] + words }
         words[0] = Text("\(icon)\u{00A0}\(first)")
         return words
@@ -2173,16 +2184,42 @@ struct WorkspaceRow: View {
     private func titleText(_ string: String) -> Text {
         Text(verbatim: string)
             .font(theme.type.rowTitle.weight(.semibold))
-            .foregroundStyle(status == .offline ? theme.colors.label3 : theme.colors.label)
+            .foregroundStyle(titleInk)
+    }
+
+    /// The Mac's archived look (`SidebarStyle.archivedAlpha`, archiving-DESIGN.md rule 3): its
+    /// glyphs at this opacity, its title in the secondary ink.
+    static let archivedOpacity = 0.45
+    /// The pin mark of a workspace pinned inside its group, as the Mac's row leads with it
+    /// (`WorkspaceRowView+LeadingPin`).
+    static let pinInGroupSymbol = "pin.fill"
+
+    /// The gutter mark's, icon's, pin's and status line's opacity: dimmed when archived.
+    private var glyphOpacity: Double { workspace.isArchived ? Self.archivedOpacity : 1 }
+
+    /// The title's ink: tertiary on an offline Mac, secondary when archived (the Mac drops an
+    /// archived title to its detail ink, with no opacity of its own).
+    private var titleInk: CmuxMobileColorToken {
+        status == .offline ? theme.colors.label3 : workspace.isArchived ? theme.colors.label2 : theme.colors.label
     }
 
     /// The Mac's workspace icon as text: an SF Symbol the phone draws, else an emoji.
     private var iconText: Text? {
         guard let icon = workspace.icon, !icon.isEmpty else { return nil }
         if WorkspaceSwatch.isSymbol(icon) {
-            return Text(Image(systemName: icon)).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2)
+            return Text(Image(systemName: icon)).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2.color.opacity(glyphOpacity))
         }
         return WorkspaceIcon.emoji(icon) != nil ? Text(verbatim: icon).font(theme.type.rowTitle) : nil
+    }
+
+    /// What leads the name at accessibility sizes: the pin of a workspace pinned in its group,
+    /// then the workspace's icon.
+    private var leadingText: Text? {
+        guard workspace.isPinnedInGroup else { return iconText }
+        let pin = Text(Image(systemName: Self.pinInGroupSymbol)).font(theme.type.meta)
+            .foregroundStyle(theme.colors.label2.color.opacity(glyphOpacity))
+        guard let icon = iconText else { return pin }
+        return Text("\(pin)\u{00A0}\(icon)")
     }
 
     /// Where a name may wrap (Unicode line breaking, UAX #14): at spaces, and after a hyphen that a
@@ -2206,19 +2243,29 @@ struct WorkspaceRow: View {
 
     private var name: some View {
         HStack(spacing: 5) {
+            // Pinned inside its group on the Mac: the row leads with its pin, as the Mac's does.
+            if workspace.isPinnedInGroup {
+                Image(systemName: Self.pinInGroupSymbol).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                    .opacity(glyphOpacity)
+                    .accessibilityIdentifier("workspace.pinned-in-group")
+                    .transition(.opacity.combined(with: .scale(scale: 0.6)))
+            }
             // The Mac's workspace icon: an SF Symbol the phone draws, else an emoji.
             if let icon = workspace.icon, !icon.isEmpty {
                 if WorkspaceSwatch.isSymbol(icon) {
                     Image(systemName: icon).font(theme.type.rowTitle).foregroundStyle(theme.colors.label2)
+                        .opacity(glyphOpacity)
                         .accessibilityIdentifier("workspace.icon")
                 } else if WorkspaceIcon.emoji(icon) != nil {
-                    Text(icon).font(theme.type.rowTitle).accessibilityIdentifier("workspace.icon")
+                    Text(icon).font(theme.type.rowTitle).opacity(glyphOpacity).accessibilityIdentifier("workspace.icon")
                 }
             }
             Text(workspace.title)
                 .font(theme.type.rowTitle.weight(.semibold))
-                .foregroundStyle(status == .offline ? theme.colors.label3 : theme.colors.label)
+                .foregroundStyle(titleInk)
+                .accessibilityIdentifier(workspace.isArchived ? "workspace.archived" : "workspace.title")
         }
+        .animation(theme.motion.smooth.animation.unlessReduceMotion, value: workspace.isPinnedInGroup)
     }
 
     /// Only a real activity time: none for a live workspace with no activity
@@ -2229,6 +2276,7 @@ struct WorkspaceRow: View {
                 .font(theme.type.meta)
                 .monospacedDigit()
                 .foregroundStyle(status == .needsYou ? theme.colors.label : theme.colors.label2)
+                .opacity(glyphOpacity)
                 .fixedSize()
         }
     }
@@ -2257,7 +2305,8 @@ struct WorkspaceRow: View {
 
     private var spoken: String {
         var parts = [workspace.title]
-        if workspace.isPinned { parts.append("pinned") }
+        if workspace.isPinnedAnywhere { parts.append("pinned") }
+        if workspace.isArchived { parts.append("archived") }
         if let color = WorkspaceColor(stored: workspace.colorHex) { parts.append(color.title) }
         let line = StatusLine.words(workspace, status: status, macName: macName)
         parts.append(contentsOf: line)

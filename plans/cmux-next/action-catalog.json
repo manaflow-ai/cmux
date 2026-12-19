@@ -3207,7 +3207,7 @@
       "targets" : [
         "workspace"
       ],
-      "title" : "Open Folder…",
+      "title" : "Open Folder in New Workspace…",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -10099,7 +10099,7 @@
           {
             "context" : "sidebarBackground",
             "folder" : "sort",
-            "group" : "move",
+            "group" : "organize",
             "label" : null,
             "parent" : null,
             "rank" : 100,
@@ -10173,7 +10173,7 @@
           {
             "context" : "sidebarBackground",
             "folder" : "sort",
-            "group" : "move",
+            "group" : "organize",
             "label" : null,
             "parent" : null,
             "rank" : 101,
@@ -10249,7 +10249,7 @@
           {
             "context" : "sidebarBackground",
             "folder" : "sort",
-            "group" : "move",
+            "group" : "organize",
             "label" : null,
             "parent" : null,
             "rank" : 102,
@@ -10864,6 +10864,15 @@
             "label" : null,
             "parent" : null,
             "rank" : 4,
+            "style" : "item"
+          },
+          {
+            "context" : "sidebarBackground",
+            "folder" : null,
+            "group" : "create",
+            "label" : null,
+            "parent" : null,
+            "rank" : 0,
             "style" : "item"
           }
         ],
@@ -64973,15 +64982,6 @@
         "contextMenuExemption" : null,
         "contextMenus" : [
           {
-            "context" : "sidebarBackground",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 103,
-            "style" : "item"
-          },
-          {
             "context" : "sidebarSection",
             "folder" : null,
             "group" : "view",
@@ -71288,7 +71288,7 @@
       "targets" : [
 
       ],
-      "title" : "New Cloud Chat",
+      "title" : "New Cloud Chat Tab",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -74837,6 +74837,15 @@
             "parent" : null,
             "rank" : 199,
             "style" : "item"
+          },
+          {
+            "context" : "tab",
+            "folder" : null,
+            "group" : "create",
+            "label" : null,
+            "parent" : null,
+            "rank" : 1,
+            "style" : "item"
           }
         ],
         "mcpExemption" : null,
@@ -76616,77 +76625,6 @@
 
       ],
       "title" : "Roll Back Chief Move",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "agents",
-      "cliName" : "action chief-open-usage",
-      "computed" : {
-        "canonical_action_id" : "chief.openUsage",
-        "cli" : false,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "AgentActionCatalog",
-      "hint" : null,
-      "id" : "chief.openUsage",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "chief",
-        "usage",
-        "cost",
-        "tokens",
-        "cache",
-        "spend",
-        "stats",
-        "analytics"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : {
-          "exempt" : "guiOnly"
-        },
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette"
-      ],
-      "symbol" : "dollarsign.circle",
-      "targets" : [
-
-      ],
-      "title" : "Chief Usage",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -100239,82 +100177,6 @@
 
       ],
       "category" : "settings",
-      "cliName" : "action usage-open",
-      "computed" : {
-        "canonical_action_id" : "usage.open",
-        "cli" : false,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "SettingsActionCatalog",
-      "hint" : null,
-      "id" : "usage.open",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "usage",
-        "billing",
-        "plan",
-        "upgrade",
-        "cost",
-        "spend",
-        "tokens",
-        "models",
-        "credits",
-        "cloud",
-        "machine hours",
-        "subscription",
-        "limits"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : {
-          "exempt" : "guiOnly"
-        },
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette"
-      ],
-      "symbol" : "chart.bar",
-      "targets" : [
-
-      ],
-      "title" : "Usage & Billing",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "settings",
       "cliName" : "action help-troubleshooting",
       "computed" : {
         "canonical_action_id" : "help.troubleshooting",
@@ -104710,10 +104572,10 @@
           {
             "context" : "sidebarBackground",
             "folder" : null,
-            "group" : "organize",
-            "label" : null,
+            "group" : "view",
+            "label" : "Restore Archived Workspaces",
             "parent" : null,
-            "rank" : 106,
+            "rank" : 109,
             "style" : "item"
           }
         ],
@@ -115470,9 +115332,9 @@
             "context" : "sidebarBackground",
             "folder" : null,
             "group" : "view",
-            "label" : null,
+            "label" : "Add Chief to Sidebar",
             "parent" : null,
-            "rank" : 99,
+            "rank" : 108,
             "style" : "item"
           }
         ],
@@ -115542,16 +115404,25 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : "familyMember",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : null,
+            "group" : "view",
+            "label" : "Remove Chief from Sidebar",
+            "parent" : null,
+            "rank" : 107,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
       },
       "surfaces" : [
         "palette",
-        "keyboard"
+        "keyboard",
+        "contextMenu"
       ],
       "symbol" : "house.slash",
       "targets" : [
@@ -119304,25 +119175,16 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarBackground",
-            "folder" : "options",
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 102,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
       },
       "surfaces" : [
         "palette",
-        "keyboard",
-        "contextMenu"
+        "keyboard"
       ],
       "symbol" : "rectangle.grid.1x2",
       "targets" : [
@@ -119387,25 +119249,16 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "sidebarBackground",
-            "folder" : null,
-            "group" : "view",
-            "label" : null,
-            "parent" : null,
-            "rank" : 100,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
       },
       "surfaces" : [
         "palette",
-        "keyboard",
-        "contextMenu"
+        "keyboard"
       ],
       "symbol" : "square.and.pencil",
       "targets" : [
@@ -129333,6 +129186,7 @@
     "diffViewerScrollToBottom" : "diffViewerGoToBottom",
     "diffViewerScrollToTop" : "diffViewerGoToTop",
     "diffViewerScrollUp" : "diffViewerPreviousLine",
+    "focusRightSidebar" : "window.focusDock",
     "newTab.sameKind" : "newTab.default",
     "openLinkInNewTab" : "browser.link.openInNewTab",
     "palette.goToTab" : "tab.search",
@@ -129375,6 +129229,7 @@
     "tab.new" : "newSurface",
     "tab.next" : "nextSurface",
     "tab.previous" : "prevSurface",
+    "toggleFileExplorer" : "window.toggleDockRight",
     "view.toggleSidebar" : "toggleSidebar",
     "workspace.duplicateToRoom" : "workspace.duplicateToSpace",
     "workspace.moveToRoom" : "workspace.moveToSpace",

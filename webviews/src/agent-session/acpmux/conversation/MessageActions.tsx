@@ -102,6 +102,7 @@ export function ForkButton({
   unavailable?: string;
 }) {
   const t = useT();
+  const { forkPending } = useContext(TurnActionsContext);
   const inFlight = useRef(false);
   const [state, setState] = useState<"idle" | "pending" | "done" | "failed">("idle");
   const readOnly = useTranscriptReadOnly();
@@ -174,7 +175,11 @@ export function ForkButton({
           }}
         >
           {state === "pending" ? (
-            <WaitSpinner size={ROW_ICON} until={<TurnFork size={ROW_ICON} />} />
+            forkPending ? (
+              <TurnFork size={ROW_ICON} />
+            ) : (
+              <WaitSpinner size={ROW_ICON} until={<TurnFork size={ROW_ICON} />} />
+            )
           ) : state === "done" ? (
             <Check size={ROW_ICON} />
           ) : state === "failed" ? (

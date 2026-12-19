@@ -79,6 +79,10 @@ pub struct HostState {
     /// logged once even across restarts.
     #[serde(default)]
     pub logged_seq: u64,
+    /// Acknowledged messages after a gap. Keep their ids until the
+    /// contiguous read cursor catches up, including across a restart.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub logged_ahead: BTreeMap<u64, String>,
     /// Conversation ops not yet confirmed by the owner, in order.
     #[serde(default)]
     pub outbox: Vec<OutboxEntry>,
@@ -295,6 +299,11 @@ pub struct Wake {
 pub const MESSAGE_ROOTS_KEPT: usize = 512;
 
 impl HostState {
+    pub(crate) fn set_logged_seq(&mut self, seq: u64) {
+        self.logged_seq = seq;
+        self.logged_ahead.retain(|at, _| *at > seq);
+    }
+
     /// Records that user message `id` is a reply in the thread of `root`.
     pub fn note_root(&mut self, id: &str, root: &str) {
         if id == root || self.message_roots.iter().any(|(m, _)| m == id) {
@@ -341,6 +350,9 @@ pub const FLOOR_IDS: usize = 64;
 pub struct SideFloor {
     /// Highest seq handled.
     pub seq: u64,
+    /// Like HostState::logged_ahead. A gap can outlive the recent ids list.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub logged_ahead: BTreeMap<u64, String>,
     /// The ids of the last handled messages, newest last (at most `FLOOR_IDS`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ids: Vec<String>,
@@ -353,6 +365,7 @@ impl SideFloor {
     /// Records a handled message.
     pub fn handled(&mut self, seq: u64, id: &str) {
         self.seq = self.seq.max(seq);
+        self.logged_ahead.retain(|at, _| *at > self.seq);
         if !id.is_empty() && !self.ids.iter().any(|i| i == id) {
             self.ids.push(id.to_owned());
             let extra = self.ids.len().saturating_sub(FLOOR_IDS);
@@ -796,6 +809,17 @@ pub struct OutboxEntry {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingTurn {
+    /// Committed before acknowledging Stop, even if the worker is still cancelling.
+    #[serde(default)]
+    pub owner_stopped: bool,
+    /// Unacknowledged steer messages. The source stays in the conversation.
+    /// A process restart cannot safely assume a missing receipt means refusal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_steer: Vec<(u64, String)>,
+    /// Delivery was confirmed, but earlier or later receipts in this
+    /// group are still outstanding. Keyed by the conversation sequence.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub confirmed_steer: BTreeMap<u64, (Item, String)>,
     /// The reply's idempotency key and client_msg_id. Empty while the turn's
     /// messages are being logged (the key needs the first one's stamp).
     pub key: String,

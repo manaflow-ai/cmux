@@ -196,6 +196,8 @@ public struct DaemonTree: Sendable {
             workspaces[i].isPinned = old.isPinned
             workspaces[i].pinIndex = old.pinIndex
             workspaces[i].pinItemID = old.pinItemID
+            workspaces[i].isArchived = old.isArchived
+            workspaces[i].isPinnedInGroup = old.isPinnedInGroup
         }
         return true
     }

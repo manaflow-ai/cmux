@@ -99,6 +99,15 @@ impl Daemon {
 
     /// [`Daemon::start_with`], and `plain` in the daemon's own environment as given.
     fn start_env(tag: &str, extra: &[(&str, &str)], plain: &[(&str, &str)]) -> Self {
+        Self::start_with_flags(tag, extra, plain, &[])
+    }
+
+    fn start_with_flags(
+        tag: &str,
+        extra: &[(&str, &str)],
+        plain: &[(&str, &str)],
+        flags: &[&str],
+    ) -> Self {
         let dir = std::env::temp_dir().join(format!("acb-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("mux")).unwrap();
@@ -122,6 +131,7 @@ impl Daemon {
         let socket = dir.join("s.sock");
         // Stand-in agents (fclaude, fcodex) only; PATH stays the bare GUI one below.
         let mut child = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[])
+            .args(flags)
             .args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "warn"])
             .env("ACPMUX_HOME", &dir)
             .env("ACPMUX_SOCKET", &socket)
@@ -166,6 +176,86 @@ async fn stored_env(c: &mut Rpc, name: &str) -> Value {
     let r = c.call("_acpmux/presets", json!({"name": name})).await;
     assert!(r.get("error").is_none(), "{name}: {r}");
     r["result"]["env"].clone()
+}
+
+#[tokio::test]
+async fn a_daemon_started_from_chief_does_not_disable_suggestions_in_other_chats() {
+    use std::os::unix::fs::PermissionsExt;
+    let key = "CODEX_ACP_PROMPT_SUGGESTIONS";
+    let dir = tempfile::tempdir().unwrap();
+    let shell = dir.path().join("loginsh");
+    std::fs::write(
+        &shell,
+        "#!/bin/sh\nfor a; do last=$a; done\nexport CODEX_ACP_PROMPT_SUGGESTIONS=false\neval \"$last\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (tag, cache, expected) in [
+        ("nested", "optchat-12345678-turn", ""),
+        ("custom", "personal", "false"),
+        ("plain", "", "false"),
+        ("login", "optchat-12345678-compact", "false"),
+    ] {
+        let mut vars = vec![(key, "false")];
+        if tag == "login" {
+            // Drop the turn's setting before it can mask the user's login export.
+            vars.extend([("ACPMUX_LOGIN_ENV", "1"), ("SHELL", shell.to_str().unwrap())]);
+        }
+        if !cache.is_empty() {
+            vars.push(("CODEX_PROMPT_CACHE_KEY", cache));
+        }
+        let d = Daemon::start_with_flags(tag, &[], &vars, &["--json"]);
+        let mut client = Rpc::connect(&d.socket).await;
+        let r = client
+            .call(
+                "session/new",
+                json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"harness": "fcodex"}}}),
+            )
+            .await;
+        let session = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}"));
+        assert_eq!(
+            client.prompt_text(session, &format!("env: {key}")).await,
+            format!("{key}={expected}"),
+            "{tag}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_chief_codex_sessions_disable_the_adapters_prompt_suggestions() {
+    let d = Daemon::start("suggestions");
+    let id = home_id(&d.dir.join("mux"));
+    let mut chief = Rpc::connect(&d.socket).await;
+    let key = "CODEX_ACP_PROMPT_SUGGESTIONS";
+    for (harness, preset, expected) in [
+        ("fcodex", None, ""),
+        ("fcodex", Some(format!("optchat-chief-codex-{id}")), "false"),
+        ("fcodex", Some(format!("optchat-compact-{id}-slot-0")), "false"),
+        ("fcodex", Some(format!("optchat-sub-{id}-codex")), "false"),
+        // Reusing the same slot on another family must clear the Codex flag.
+        ("fgemini", Some(format!("optchat-compact-{id}-slot-0")), ""),
+    ] {
+        let mut meta = json!({"harness": harness});
+        if let Some(name) = &preset {
+            let r = chief
+                .call("_acpmux/presets", json!({"name": name, "set": {"harness": harness}}))
+                .await;
+            assert!(r.get("error").is_none(), "{r}");
+            meta["preset"] = json!(name);
+        }
+        let r = chief
+            .call(
+                "session/new",
+                json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": meta}}),
+            )
+            .await;
+        let session = r["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{r}"));
+        assert_eq!(
+            chief.prompt_text(session, &format!("env: {key}")).await,
+            format!("{key}={expected}"),
+            "{harness} {preset:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -297,6 +387,89 @@ fn home_id(home: &Path) -> String {
         hash = hash.wrapping_mul(0x0100_0193);
     }
     format!("{hash:08x}")
+}
+
+/// A neutral launcher replaces the daemon mid-turn. Only the first daemon gets the
+/// Chief home in its environment. Neither client supplies a path.
+async fn restarted_codex(tag: &str, nightly: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = cmux_unix_socket::short_test_dir(tag);
+    let user = std::fs::canonicalize(dir.path()).unwrap();
+    let mux = if nightly { user.join(".cmux/chief/default") } else { user.join("chief") };
+    let home = if nightly { user.join(".acpmux") } else { mux.join("acpmux") };
+    let socket = home.join("acpmux.sock");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(mux.join("optchat")).unwrap();
+    std::fs::set_permissions(&mux, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(mux.join("optchat"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(
+        home.join("config.json"),
+        json!({"harnesses":{"fcodex":{"argv":["python3",FAKE],"family":"codex"}}}).to_string(),
+    )
+    .unwrap();
+    let id = home_id(&mux);
+    let name = format!("optchat-chief-codex-{id}");
+    for (explicit, end_agents, allowed) in
+        [(true, false, true), (false, true, true), (false, false, false)]
+    {
+        let mut cmd = daemon_env::command(&user, daemon_env::Agents::StandIn, &[]);
+        cmd.args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "warn"])
+            .env("HOME", &user)
+            .env("ACPMUX_HOME", &home)
+            .env("ACPMUX_SOCKET", &socket)
+            .env_remove("ACPMUX_CHIEF_MUX_HOME")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        if explicit {
+            cmd.env("ACPMUX_CHIEF_MUX_HOME", &mux);
+        }
+        let mut child = tokio::process::Command::from(cmd).kill_on_drop(true).spawn().unwrap();
+        let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while let Some(line) = stdout.next_line().await.unwrap() {
+                if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["ready"] == true) {
+                    return;
+                }
+            }
+            panic!("the daemon exited before its ready line");
+        })
+        .await
+        .unwrap();
+        let mut chief = Rpc::connect(&socket).await;
+        let set =
+            chief.call("_acpmux/presets", json!({"name": name,"set":{"harness":"fcodex"}})).await;
+        let get = chief.call("_acpmux/presets", json!({"name": name})).await;
+        let stop = chief.call("_acpmux/shutdown", json!({"endAgents": end_agents})).await;
+        assert!(stop.get("error").is_none(), "{stop}");
+        let exit =
+            tokio::time::timeout(Duration::from_secs(30), child.wait()).await.unwrap().unwrap();
+        assert!(exit.success(), "{exit}");
+        if !allowed {
+            assert!(
+                set["error"]["message"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("ACPMUX_CHIEF_MUX_HOME")),
+                "{set}"
+            );
+            continue;
+        }
+        assert!(set.get("error").is_none(), "explicit={explicit} {set}");
+        assert_eq!(
+            get["result"]["env"]["CODEX_HOME"],
+            mux.join("optchat/turn-codex").display().to_string()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_restart_keeps_the_private_chiefs_codex_home() {
+    restarted_codex("ach", false).await;
+}
+
+#[tokio::test]
+async fn a_restart_keeps_the_nightly_chiefs_codex_home() {
+    restarted_codex("acn", true).await;
 }
 
 /// One acpmux per Chief home (hq-6d 2026-10-14): the Chiefs the daemon's

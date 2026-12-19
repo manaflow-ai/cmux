@@ -213,6 +213,7 @@ if (( kept_path && ! use_cache )); then
   # Every pin resolved from the kept packages: the build fetches nothing either.
   [[ "${xcode_binary_module_guard_offline:-0}" != 1 ]] || package_update_args=(-skipPackageUpdates)
 fi
+cmux_next_record_build_start "$derived_data" "$use_cache" || echo "warning: could not record build start" >&2
 status=0
 build || status=$?
 if (( status && use_cache )) && cmux_next_cas_failed "$log"; then

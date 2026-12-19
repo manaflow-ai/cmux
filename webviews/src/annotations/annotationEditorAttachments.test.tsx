@@ -300,6 +300,7 @@ test("video poster renders as thumbnail and refusal note renders outside the chi
 test("clicking outside in create mode keeps an annotation that has an attached image/video even with empty text", async () => {
   const doc = installDom();
   let removed = false;
+  const opened: Array<{ id: string; mode: "create" | "edit" } | undefined> = [];
   const { render } = mountEditor(
     doc,
     {
@@ -312,6 +313,9 @@ test("clicking outside in create mode keeps an annotation that has an attached i
       remove: () => {
         removed = true;
       },
+      open: (next) => {
+        opened.push(next);
+      },
     },
   );
   await render();
@@ -323,6 +327,7 @@ test("clicking outside in create mode keeps an annotation that has an attached i
   });
 
   expect(removed).toBe(false);
+  expect(opened).toEqual([undefined]);
   const editor = doc.querySelector<HTMLElement>(".cv-annotation-editor")!;
-  expect(editor.hasAttribute("data-shake")).toBe(true);
+  expect(editor.hasAttribute("data-shake")).toBe(false);
 });

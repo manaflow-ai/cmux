@@ -3223,6 +3223,65 @@ class VideoTest(unittest.TestCase):
     def test_the_look_clip_name_is_one_a_steps_file_cannot_take(self):
         self.assertIsNone(hv.SHOT_NAME.fullmatch(hv.LOOK_CLIP))
 
+    class FakeCopy:
+        """A copy answering window.record (WindowRecordControl.swift): start writes the movie and its frames."""
+
+        def __init__(self, has_method=True):
+            self.has_method = has_method
+            self.calls = []
+            self.state = {"capturing": False, "written": False}
+            self.path = None
+
+        def rpc(self, sock, method, params=None, timeout=None):
+            if method != hv.SELF_RECORD or not self.has_method:
+                return {"error": "unknown method"}
+            action = (params or {}).get("action")
+            self.calls.append(action)
+            if action == "start":
+                self.path = Path(params["path"])
+                self.state = {"capturing": True, "written": False}
+                return {"starting": True, "width": 3840, "height": 2400, "windows": "app", "fps": params["fps"]}
+            if action == "stop":
+                self.path.write_bytes(b"movie")
+                frames = [[10.0 + i / 120, "complete", True] for i in range(241)]
+                Path(str(self.path) + ".frames.json").write_text(json.dumps({"frames": frames}))
+                Path(str(self.path) + ".scan").write_bytes(b"scan")
+                self.state = {"capturing": False, "written": True, "complete": 241, "same_tick": 0}
+            return dict(self.state)
+
+    def test_a_copy_with_window_record_films_itself_at_120_fps(self):
+        """Leo, 2026-12-14: 120 Hz videos on every UI PR. The copy films its own windows; no recorder process runs."""
+        kit, recorder = self.kit()
+        copy = self.FakeCopy()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with unittest.mock.patch.object(hv, "rpc", side_effect=copy.rpc), \
+                    unittest.mock.patch.object(hv.shutil, "which", return_value=None):
+                video = hv.Video(out, kit, sock="/tmp/copy.sock")
+                self.assertIsNone(video.start(123))
+                self.assertEqual(video.name, hv.SELF_RECORD)
+                self.assertTrue(video.running)
+                mp4 = video.stop()
+            self.assertEqual(mp4, out / "video.mp4")
+            self.assertEqual(mp4.read_bytes(), b"movie")
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["video.mp4"])
+        self.assertEqual(recorder.calls, [])
+        self.assertFalse(video.running)
+        self.assertTrue(video.facts["window"])
+        self.assertEqual(video.facts["fps"], 120)
+        self.assertEqual(video.facts["frames_per_s"], 120.0)
+        self.assertEqual(copy.calls[:2], ["read", "start"])
+
+    def test_a_copy_without_window_record_keeps_the_kit_recorder(self):
+        kit, recorder = self.kit()
+        copy = self.FakeCopy(has_method=False)
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(hv, "rpc", side_effect=copy.rpc):
+                video = hv.Video(Path(tmp), kit, sock="/tmp/copy.sock")
+                self.assertEqual(video.start(123), 4242)
+        self.assertEqual(video.name, "cua-driver")
+        self.assertNotIn("self_record", video.facts)
+
     def test_without_a_kit_record_window_records(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(hv.Video(Path(tmp)).name, "record-window")
@@ -4273,6 +4332,131 @@ class WarmCaptureFastPathsTest(unittest.TestCase):
             self.assertEqual((out / "after/dark.png").read_bytes(), b"dark-pixels")
             # No direct shoot calls to out/after/{light,dark}.png; only repaint.path was captured.
             self.assertTrue(all(p.endswith("repaint.png") for p in shoot_calls), shoot_calls)
+
+
+class BuildProofRecordTests(unittest.TestCase):
+    @staticmethod
+    def _png(rgb: tuple[int, int, int]) -> bytes:
+        import struct
+        import zlib
+        w, h = 4, 4
+        raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+
+        def chunk(kind: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+        return (b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw))
+                + chunk(b"IEND", b""))
+
+    def _verdict_module(self):
+        ci_dir = str(Path(__file__).resolve().parents[3] / "scripts" / "ci")
+        if ci_dir not in sys.path:
+            sys.path.insert(0, ci_dir)
+        import ui_proof_verdict
+        return ui_proof_verdict
+
+    def test_build_proof_record_collects_flow_after_shots_diffed_against_before(self):
+        u = self._verdict_module()
+        head = "a" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for side, light_rgb, dark_rgb in (("before", (240, 240, 240), (20, 20, 20)),
+                                              ("after", (200, 210, 220), (60, 70, 80))):
+                (out / side).mkdir()
+                (out / side / "light.png").write_bytes(self._png(light_rgb))
+                (out / side / "dark.png").write_bytes(self._png(dark_rgb))
+            flow = out / "flow"
+            flow.mkdir()
+            for stem, after_rgb in (
+                ("transcript-before-reply", (10, 20, 30)),
+                ("transcript-streaming", (100, 110, 120)),
+                ("transcript-streaming-later", (150, 160, 170)),
+                ("transcript-reply-done", (200, 210, 220)),
+            ):
+                (flow / f"before-{stem}.png").write_bytes(self._png((10, 20, 30)))
+                (flow / f"after-{stem}.png").write_bytes(self._png(after_rgb))
+            (out / "video.mp4").write_bytes(b"mp4")
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {"layers": ["web"], "base": "b" * 40}, "app": {"commit": "c" * 40},
+                "steps": [], "errors": [], "phases": {"total": 25.0}}))
+
+            rec = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec["verdict"], "pass")
+            self.assertEqual(rec["visual"], {"screens": 6, "baselined": 6, "changed": 5, "video": True, "diffed": True})
+            names = [c["name"] for c in rec["captures"]]
+            self.assertEqual(names, [
+                "after/dark.png", "after/light.png",
+                "flow/after-transcript-before-reply.png",
+                "flow/after-transcript-reply-done.png",
+                "flow/after-transcript-streaming-later.png",
+                "flow/after-transcript-streaming.png",
+            ])
+            by_name = {c["name"]: c for c in rec["captures"]}
+            self.assertEqual(by_name["flow/after-transcript-before-reply.png"]["verdict"], "same")
+            self.assertEqual(by_name["flow/after-transcript-streaming.png"]["verdict"], "changed")
+            state, desc = u.verdict("web", "Visible-UI: complete", {"web-flows": rec}, ["webviews/src/NewCard.tsx"], 7)
+            self.assertEqual(state, "success", desc)
+
+            # Zero double-counting when ui_proof_verdict.build_record already includes flow/after-*.png.
+            with unittest.mock.patch.object(u, "build_record", return_value=rec):
+                rec_again = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(len(rec_again["captures"]), 6)
+            self.assertEqual(rec_again["visual"]["screens"], 6)
+
+            # A flow/after shot without a flow/before pair is recorded as "new".
+            (flow / "after-extra.png").write_bytes(self._png((1, 2, 3)))
+            rec_new = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec_new["visual"]["screens"], 7)
+            self.assertEqual({c["name"]: c["verdict"] for c in rec_new["captures"]}["flow/after-extra.png"], "new")
+
+    def test_build_proof_record_classifies_startup_control_socket_timeouts_as_infra(self):
+        u = self._verdict_module()
+        head = "a" * 40
+        for why in (
+            "LookError: settings.set appearance.theme: timed out (after 1 tries, 30.0 s)",
+            "LookError: settings.set appearance.theme: timed out (after 3 tries, 77.0 s); app launch: running True\nno output",
+            "before (NIGHTLY's copy, not the change): LookError: settings.set appearance.theme: timed out (after 2 tries, 51.0 s)",
+            "LookError: the copy's control socket: nothing within 120 s; app launch: running True\nno output from the copy",
+        ):
+            with self.subTest(why=why):
+                self.assertTrue(hv.is_control_socket_timeout_infra(u, why))
+        for why in (
+            "LookError: the copy's control socket: nothing within 120 s; app launch: running False\ncrash: Fatal error: boom",
+            "LookError: settings.set appearance.theme: timed out (after 2 tries, 51.0 s); app launch: running False",
+            'flow: flow share step 1 (open): {"error": "settings.set appearance.theme: timed out"}',
+            "step theme: text 'settings.set appearance.theme: timed out' not found",
+        ):
+            with self.subTest(why=why):
+                self.assertFalse(hv.is_control_socket_timeout_infra(u, why))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "after").mkdir()
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {"layers": ["web"]},
+                "errors": [
+                    "LookError: settings.set appearance.theme: timed out (after 3 tries, 77.0 s)",
+                    "flow: flow transcript-streaming: its steps never ran on the copy with the change in",
+                ],
+            }))
+            rec = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec["runs"][0]["result"], "error")
+            self.assertEqual(rec["runs"][0]["reason"], "infra: control socket timeout")
+            self.assertEqual(u.verdict("web", "", {"web-flows": rec}, [], 7)[0], "pending")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "after").mkdir()
+            (out / "receipt.json").write_text(json.dumps({
+                "plan": {"layers": ["web"]},
+                "errors": [
+                    "LookError: the copy's control socket: nothing within 120 s; app launch: running False\ncrash: Fatal error: boom",
+                ],
+            }))
+            rec = hv.build_proof_record(u, out, repo="o/r", pr=7, head=head)
+            self.assertEqual(rec["runs"][0]["result"], "fail")
 
 
 if __name__ == "__main__":

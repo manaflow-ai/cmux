@@ -585,12 +585,26 @@ impl Hub {
             self.touch(&session);
             return;
         }
-        if !self.hibernate_held(&session, link_lost, Some(seen), None).await {
-            return;
+        // Arm daemon-owned replacement waits BEFORE ending the harness so a crash or restart while
+        // the harness is stopping cannot lose them (`wait_handoff.rs`). If arming fails or
+        // hibernation aborts, cancel the armed waits quietly and keep the harness running.
+        match self
+            .hibernate_with_handoffs(
+                &session,
+                ready.unwrap_or_default(),
+                link_lost,
+                Some(seen),
+                None,
+            )
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(()) => {
+                self.touch(&session);
+                return;
+            }
         }
-        // Its waits run on in the daemon, started once the harness is gone: their ends prompt the
-        // chat, which wakes it (`wait_handoff.rs`).
-        self.start_handoffs(&session, ready.unwrap_or_default()).await;
         if moving {
             self.host_move_settled(&session);
         }

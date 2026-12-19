@@ -6188,7 +6188,7 @@
         },
         {
           "command": "cmux workspace open-folder",
-          "title": "Open Folder…",
+          "title": "Open Folder in New Workspace…",
           "id": "openFolder",
           "mcp": true,
           "mcpTool": "app_workspace_open_folder"

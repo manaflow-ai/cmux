@@ -643,6 +643,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     anchorNow,
     placeNow,
     inViewNow,
+    onScreenNow,
     promptAuthor,
   } = props;
 
@@ -3455,6 +3456,27 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     });
     return () => fillRef(inViewNow, undefined);
   }, [inViewNow, virtualApi]);
+
+  useEffect(() => {
+    if (!onScreenNow) return;
+    fillRef(onScreenNow, () => {
+      const el = scroller.current;
+      if (!el || el.clientHeight === 0) return null;
+      const top = el.scrollTop;
+      const bottom = top + el.clientHeight;
+      const items = virtualApi.getVirtualItems();
+      if (items.length === 0) return null;
+      const curRows = rowsRef.current;
+      const ids: string[] = [];
+      for (const item of items) {
+        if (item.end <= top || item.start >= bottom) continue;
+        const row = curRows[item.index];
+        if (row) ids.push(row.id);
+      }
+      return ids.length > 0 ? ids : null;
+    });
+    return () => fillRef(onScreenNow, undefined);
+  }, [onScreenNow, virtualApi]);
 
   useImperativeHandle(
     placeNow,

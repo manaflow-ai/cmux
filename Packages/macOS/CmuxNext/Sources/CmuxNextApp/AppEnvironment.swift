@@ -20,14 +20,18 @@ struct AppEnvironment: Sendable {
     let noActivate: Bool
     /// DEBUG showcase profile requested by `--showcase` or `CMUX_NEXT_SHOWCASE=1`.
     let showcase: Bool
-    /// First-run onboarding is off (Lawrence 2026-11-09) unless `--onboarding`; the showcase and `--skip-onboarding` show nothing (``OnboardingWindowPresenter/LaunchSteps``).
     let launchSteps: OnboardingWindowPresenter.LaunchSteps
-    /// The immersive onboarding opens at launch: a DEBUG `--immersive-onboarding`, or this channel's first launch of
-    /// cmux 2.0 (``openFirstLaunchOnboarding(screenReader:defaults:)``).
+    /// The demo is only opened explicitly.
     var immersiveOnboarding = false
-    /// This channel is an update from classic cmux (``FirstLaunchOnboarding/isClassicUpgrade``): no walk, no first-run
-    /// cards, and the launch restores classic's workspaces and settings without asking, terminal-first with classic's keys.
+    var setupModalOnboarding = false
+    var offersWorkStyle = false
+    /// The upgrade drives automatic restore even when no window can open.
     var classicUpgrade = false
+    /// Only the first visible launch after Classic shows the welcome.
+    var showsClassicWelcome = false
+    /// A new profile can already have settings copied from another build.
+    /// A saved sidebar, not a settings file, identifies a returning window.
+    var needsInitialWorkspace = false
     /// DEBUG-only auth capture fixture. This composes isolated, offline auth
     /// dependencies for fleet captures; it is never enabled in release builds.
     let authCaptureFixture: Bool
@@ -122,9 +126,9 @@ struct AppEnvironment: Sendable {
         let showcase = environment["CMUX_NEXT_SHOWCASE"] == "1" || arguments.contains("--showcase")
         let authCaptureFixture = environment["CMUX_NEXT_AUTH_CAPTURE_FIXTURE"] == "1" || arguments.contains("--auth-capture-fixture")
         let immersiveOnboarding = environment["CMUX_NEXT_IMMERSIVE_ONBOARDING"] == "1" || arguments.contains("--immersive-onboarding")
+        let setupModalOnboarding = environment["CMUX_NEXT_SETUP_MODAL"] == "1" || arguments.contains("--setup-modal") || arguments.contains("--setup-classic")
 #else
-        let (showcase, authCaptureFixture) = (false, false)
-        let immersiveOnboarding = false
+        let (showcase, authCaptureFixture, immersiveOnboarding, setupModalOnboarding) = (false, false, false, false)
 #endif
         let launch = launch ?? LaunchIdentity.current()
         return AppEnvironment(
@@ -132,6 +136,9 @@ struct AppEnvironment: Sendable {
             noActivate: noActivate,
             showcase: showcase, launchSteps: OnboardingWindowPresenter.LaunchSteps(environment: environment, arguments: arguments, showcase: showcase),
             immersiveOnboarding: immersiveOnboarding,
+            setupModalOnboarding: setupModalOnboarding,
+            offersWorkStyle: Self.isDebugCompile && arguments.contains("--setup-notice"),
+            showsClassicWelcome: Self.isDebugCompile && arguments.contains("--setup-classic"),
             authCaptureFixture: authCaptureFixture,
             captureShellHome: captureShellHome(environment),
             testWindow: TestWindowPlacement.parse(environment, noActivate: noActivate),
@@ -143,21 +150,21 @@ struct AppEnvironment: Sendable {
         )
     }
 
-    /// cmux 2.0's onboarding at this channel's first launch of it (``FirstLaunchOnboarding``): the immersive walk
-    /// opens at launch, before the classic migration. Read after ``relaunchBehind`` and ``secondCopy`` are set.
-    /// `classicSessions`: classic's saved-session folder (``BuildStatePaths/classicSessionsDirectory(environment:)``,
-    /// this build's own for a DEV build); nil skips the classic check.
-    mutating func openFirstLaunchOnboarding(screenReader: Bool, defaults: UserDefaults = .standard,
-                                            isDebugBuild: Bool = Self.isDebugCompile,
-                                            classicSessions: URL? = BuildStatePaths.current.classicSessionsDirectory()) {
-        let isShipping = FirstLaunchOnboarding.isShippingChannel(launch.build, isDebugBuild: isDebugBuild)
+    /// Resolve the standard path once before any windows are created.
+    mutating func openFirstLaunchOnboarding(
+        screenReader: Bool, hasExistingInstall: Bool = false, defaults: UserDefaults = .standard,
+        isDebugBuild: Bool = Self.isDebugCompile, classicSessions: URL? = nil
+    ) {
         let onboarding = FirstLaunchOnboarding(defaults: defaults)
-        classicUpgrade = onboarding.classicUpgrade(steps: launchSteps, classicSessions: classicSessions)
-        let facts = FirstLaunchOnboarding.Facts(
-            finished: onboarding.isFinished, shipping: isShipping, steps: launchSteps,
-            noActivate: noActivate, testWindow: testWindow != nil || captureShellHome != nil || authCaptureFixture || showcase,
-            relaunchBehind: relaunchBehind != nil, secondCopy: secondCopy, screenReader: screenReader, classicUser: classicUpgrade)
-        if FirstLaunchOnboarding.opensAtLaunch(facts) { immersiveOnboarding = true }
+        let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        classicUpgrade = onboarding.classicUpgrade(steps: launchSteps, classicSessions: classicSessions, currentVersion: currentVersion)
+        if isDebugBuild && showsClassicWelcome { classicUpgrade = true }
+        // Confirm this against the saved windows after the asynchronous sidebar read.
+        needsInitialWorkspace = !hasExistingInstall && !immersiveOnboarding && !secondCopy
+        let action = FirstLaunchOnboarding.resolveAtLaunch(build: launch.build, steps: launchSteps, hasExistingInstall: hasExistingInstall, noActivate: noActivate, testWindow: testWindow != nil || captureShellHome != nil || authCaptureFixture || showcase, relaunchBehind: relaunchBehind != nil, secondCopy: secondCopy, screenReader: screenReader, defaults: defaults, isDebugBuild: isDebugBuild)
+        if !immersiveOnboarding, action == .classicWelcome { showsClassicWelcome = true }
+        if !immersiveOnboarding, action == .setupModal || showsClassicWelcome { setupModalOnboarding = true }
+        offersWorkStyle = (offersWorkStyle || action == .sidebarNotice) && !immersiveOnboarding && !setupModalOnboarding
     }
 
     /// `CMUX_NEXT_LAUNCH_DISPLAY` for `build`: a tagged DEV build defaults to the built-in display (#51115)
