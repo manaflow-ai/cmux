@@ -25,6 +25,17 @@ import Testing
         if let seq { store.apply(.turnSeq(turnId: id, seq: seq)) }
     }
 
+    @Test func choosingACommandPreservesDraftTextUnlessCompletingASlashQuery() {
+        let draft = "Review the changes\n  keep indentation."
+        #expect(ChatComposer.insertingCommand("review", into: draft, completing: false) == "/review " + draft)
+        #expect(ChatComposer.insertingCommand("review", into: "/rev", completing: true) == "/review ")
+        #expect(ChatComposer.insertingCommand("review", into: "/tmp/test", completing: false) == "/review /tmp/test")
+        #expect(ChatComposer.insertingCommand("review", into: "/review text", completing: false) == "/review text")
+        #expect(ChatComposer.insertingCommand("review", into: "/review\nfile", completing: false) == "/review\nfile")
+        #expect(ChatComposer.insertingCommand("review", into: "/REVIEW text", completing: false) == "/REVIEW text")
+        #expect(ChatComposer.insertingCommand("review", into: "", completing: false) == "/review ")
+    }
+
     @Test func slashCommandsParseOnlyAloneAtTheStart() {
         #expect(CmuxSlashCommand.parse("/status")?.command == .status)
         #expect(CmuxSlashCommand.parse("  /Fork ")?.command == .fork)
@@ -50,6 +61,9 @@ import Testing
     @Test func slashRunsStatusAndFallsBackToHandoffList() async {
         let store = AgentChatStore(source: Recorder())
         let surface = AgentChatSurface()
+        // A refusal leaves the draft intact. Status must never consume the user's text.
+        #expect(await surface.run(.status, args: "keep this", store: store) != nil)
+        #expect(!surface.showStatus)
         #expect(await surface.run(.status, args: "", store: store) == nil)
         #expect(surface.showStatus)
         #expect(await surface.run(.continue, args: "", store: store) == nil)

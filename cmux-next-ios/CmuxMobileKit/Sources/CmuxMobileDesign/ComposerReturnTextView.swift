@@ -173,8 +173,9 @@ open class ComposerReturnTextView: UITextView {
     }
 
     /// Follows a Dynamic Type change.
-    public func refreshPlaceholderFont() {
-        placeholderLabel.font = .preferredFont(forTextStyle: .body)
+    public func refreshPlaceholderFont(color: UIColor = .tertiaryLabel) {
+        placeholderLabel.font = font ?? .preferredFont(forTextStyle: .body)
+        placeholderLabel.textColor = color
         setNeedsLayout()
     }
 

@@ -1,0 +1,18 @@
+{
+  "id": "agent-composer-draft",
+  "title": "Agent chat keeps the draft width across keyboard dismissal, preserves prose on command selection and reserves files before a paste can race Send",
+  "source": ["regression:agent-composer-draft"],
+  "kit": [
+    "CmuxMobileAgentChatTests/ChatComposerPasteTests",
+    "CmuxMobileAgentChatTests/ChatRowsParityTests",
+    "CmuxMobileAgentChatTests/ChatComposerFieldLayoutTests"
+  ],
+  "ui": ["AgentComposerLayoutUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposerField.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/CmuxSlashCommand.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ComposerPasteboard.swift",
+    "cmux-next-ios/UITests/AgentComposerLayoutUITests.swift"
+  ]
+}

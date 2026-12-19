@@ -27,15 +27,25 @@ struct ChatComposerField: UIViewRepresentable {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.chatFaceHidden) private var faceHidden
 
+    /// The SwiftUI host may use a different text size from the app, including
+    /// when the composer moves between displays. Size the draft and hint alike.
+    private var bodyFont: UIFont {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+        return .preferredFont(forTextStyle: .body, compatibleWith: traits)
+    }
+
     func makeUIView(context: Context) -> ChatComposerTextView {
         let view = ChatComposerTextView()
         view.delegate = context.coordinator
         view.onSend = { [weak coordinator = context.coordinator] in coordinator?.parent.onSend() }
-        view.font = .preferredFont(forTextStyle: .body)
+        view.font = bodyFont
         view.adjustsFontForContentSizeCategory = true
         view.backgroundColor = .clear
         view.textColor = .label
-        view.textContainerInset = .zero
+        // The padding belongs to the native editor, so tapping above or below
+        // the first line places the caret, including with a hardware keyboard.
+        let side = ChatComposerMetrics.textInset
+        view.textContainerInset = UIEdgeInsets(top: 14, left: side, bottom: 8, right: side)
         view.textContainer.lineFragmentPadding = 0
         // Prompts are code-like: no autocorrect, no capitals (full verify D5).
         view.autocorrectionType = .no
@@ -62,8 +72,8 @@ struct ChatComposerField: UIViewRepresentable {
         }
         if context.coordinator.lastTypeSize != dynamicTypeSize {
             context.coordinator.lastTypeSize = dynamicTypeSize
-            view.font = .preferredFont(forTextStyle: .body)
-            view.refreshPlaceholderFont()
+            view.font = bodyFont
+            view.refreshPlaceholderFont(color: .label.withAlphaComponent(0.62))
             view.invalidateIntrinsicContentSize()
         }
         if view.text != text {
@@ -108,7 +118,7 @@ struct ChatComposerField: UIViewRepresentable {
     /// Grows a line at a time up to `maxLines`, then scrolls inside
     /// (`ComposerFieldHeight`); measuring changes nothing on the view.
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: ChatComposerTextView, context: Context) -> CGSize? {
-        uiView.fittingSize(proposedWidth: proposal.width)
+        uiView.draftSize(proposal)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -155,6 +165,19 @@ final class ChatComposerTextView: ComposerReturnTextView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Fit whole lines in the space above the keyboard, up to the normal
+    /// six-line limit. Keep one full line and an accessible touch target.
+    func draftSize(_ proposal: ProposedViewSize) -> CGSize {
+        var size = fittingSize(proposedWidth: proposal.width)
+        let rule = fieldHeight
+        if let room = proposal.height, room.isFinite, room < size.height {
+            let lines = max(1, ((room - rule.verticalInset) / rule.lineHeight).rounded(.down))
+            size.height = min(size.height, (lines * rule.lineHeight + rule.verticalInset).rounded(.up))
+        }
+        size.height = max(ChatComposerMetrics.target, size.height)
+        return size
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()

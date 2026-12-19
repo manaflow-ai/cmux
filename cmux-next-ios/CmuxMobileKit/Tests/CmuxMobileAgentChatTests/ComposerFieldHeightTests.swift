@@ -74,6 +74,16 @@ import UIKit
         (1...count).map { "line \($0)" }.joined(separator: "\n")
     }
 
+    @Test func compactRoomCapsGrowthAtWholeLinesWithoutReducingTheTouchTarget() {
+        let field = Self.field(Self.lines(10))
+        field.textContainerInset = UIEdgeInsets(top: 14, left: 16, bottom: 8, right: 16)
+        let rule = field.fieldHeight
+        let two = (2 * rule.lineHeight + rule.verticalInset).rounded(.up)
+        #expect(field.draftSize(.init(width: Self.width, height: two + 2)).height == two)
+        #expect(field.draftSize(.init(width: Self.width, height: 0)).height == max(rule.minHeight, 44))
+        #expect(field.draftSize(.init(width: Self.width, height: nil)).height == rule.maxHeight)
+    }
+
     @Test func everyComposerSharesOneMaximum() {
         #expect(ChatComposerField.maxLines == ComposerFieldHeight.defaultMaxLines)
     }

@@ -47,9 +47,13 @@ final class LinkNoticeCopyUITests: XCTestCase {
     @MainActor private func toast(_ scene: String, says line: String, look: String, dark: Bool, large: Bool) throws {
         let app = launch(scene, dark: dark, large: large)
         defer { app.terminate() }
-        let note = app.descendants(matching: .any)["agentChat.clientError"].firstMatch
+        // These scenes fail a read. A refused send has its own clientError toast.
+        let note = app.descendants(matching: .any)["agentChat.loadFailure"].firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 40), "\(look): the chat's top toast shows\n\(app.debugDescription)")
         pause(0.8) // the toast fades in: its frame shows it settled
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let before = field.frame
         shot(app, "link-notice-\(look)-1-toast")
         let said = app.staticTexts.matching(NSPredicate(format: "label == %@", line)).firstMatch
         XCTAssertTrue(said.exists, "\(look): the toast says \"\(line)\"\n\(note.debugDescription)")
@@ -66,6 +70,8 @@ final class LinkNoticeCopyUITests: XCTestCase {
         note.swipeUp()
         XCTAssertTrue(gone(note, within: 5), "\(look): a swipe up dismisses it")
         pause(0.8)
+        XCTAssertEqual(field.frame.minY, before.minY, accuracy: 1, "\(look): dismissing the notice moved the draft")
+        XCTAssertEqual(field.frame.width, before.width, accuracy: 1, "\(look): dismissing the notice resized the draft")
         shot(app, "link-notice-\(look)-2-dismissed")
     }
 

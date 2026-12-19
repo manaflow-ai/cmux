@@ -22,7 +22,7 @@ struct ChatAgentSwitch {
 }
 
 /// SPEC 4.3 composer for agent chat: glass card with a text row over a
-/// controls row (`+` menu, model pill, voice mode, send/stop), attachment previews,
+/// controls row (`+` menu, model menu, voice mode, send/stop), attachment previews,
 /// queue rows, slash-command suggestions, and the collapsed capsule (same placeholder as the field).
 struct ChatComposer: View {
     let store: AgentChatStore
@@ -67,8 +67,7 @@ struct ChatComposer: View {
     /// yet (the store takes the shown turn in a main-actor turn later): the send button is Stop
     /// already (`shownPrimary`).
     @State private var sentAwaitsTurn = false
-    @State private var planMode = false
-    /// Accessibility sizes give the model pill its own row (`card`).
+    /// Accessibility sizes give the model menu its own row (`card`).
     @Environment(\.dynamicTypeSize) private var typeSize
     #if DEBUG
     @State private var ranOfflineSendDemo = false
@@ -77,8 +76,6 @@ struct ChatComposer: View {
     /// Set by a tap on the collapsed capsule: the text field only exists
     /// when expanded, so focus can only move into it after it is built.
     @State private var expandRequested = false
-    /// Accessibility sizes put a slash command's description under its name.
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var hasContent: Bool { !trimmed.isEmpty || !attachments.isEmpty }
@@ -133,7 +130,7 @@ struct ChatComposer: View {
         .onChange(of: attachments.map(\.id), initial: true) { _, _ in syncUploads() }
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
-            Task { await loadPhotos(items) }
+            loadPhotos(items)
         }
         .cmuxMobileSensoryFeedback(.impact(weight: .light), trigger: sendCount)
         .onChange(of: focus.wrappedValue) { _, focused in
@@ -247,20 +244,37 @@ struct ChatComposer: View {
             }
         } else if board.composerHoldsFileData {
             // A file copied in Files is its bytes on the pasteboard, not a path.
-            let providers = board.itemProviders
-            Task {
-                let pasted = await ComposerPastedFiles.load(providers)
-                attachments += pasted.files.map { file in
-                    let image = file.type.conforms(to: .image) ? file.data.flatMap { UIImage(data: $0) } : nil
-                    return AgentAttachment(kind: image == nil ? .file : .image, name: file.name,
-                                           data: file.data, fileURL: file.fileURL, byteCount: file.byteCount)
-                }
-                if let name = pasted.unreadable.first { store.clientError = "Couldn't read \(name)." }
-            }
+            pasteFiles(board.itemProviders)
         } else if let urls = board.urls?.filter(\.isFileURL), !urls.isEmpty {
             let (files, refused) = Self.readFiles(urls)
             attachments += files
+            for file in files { readVideo(file) }
             if let refused { store.clientError = refused }
+        }
+    }
+
+    /// Reserve every chip during Paste, before yielding to the item provider.
+    /// Otherwise Return can send the text alone and leave files in the next draft.
+    @discardableResult
+    func pasteFiles(_ providers: [NSItemProvider]) -> [Task<Void, Never>] {
+        providers.compactMap { provider in
+            guard let type = ComposerPastedFiles.fileType(of: provider) else { return nil }
+            let name = ComposerPastedFiles.fileName(provider.suggestedName, type: type)
+            let chip = AgentAttachment(kind: type.conforms(to: .image) ? .image : .file, name: name)
+            prepare(chip)
+            // A cancelled provider can outlive its chip. Don't hold later
+            // files or Send behind it. The reserved slots preserve order.
+            return Task { @MainActor in
+                guard attachments.contains(where: { $0.id == chip.id }) else { return }
+                let pasted = await ComposerPastedFiles.load([provider])
+                guard let file = pasted.files.first else {
+                    dropPlaceholder(chip.id, error: "Couldn't read \(chip.name).")
+                    return
+                }
+                let image = file.type.conforms(to: .image) ? file.data.flatMap { UIImage(data: $0) } : nil
+                finishPreparing(AgentAttachment(id: chip.id, kind: image == nil ? .file : .image, name: file.name,
+                                                data: file.data, fileURL: file.fileURL, byteCount: file.byteCount))
+            }
         }
     }
 
@@ -297,7 +311,7 @@ struct ChatComposer: View {
     }
 
     private var card: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        ComposerCardColumn {
             if !collapsed {
                 if !attachments.isEmpty {
                     attachmentStrip
@@ -306,22 +320,17 @@ struct ChatComposer: View {
                 // keyboard's Return sends, Shift-Return starts a new line.
                 ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
                                   onPasteAttachments: pasteAttachments, probe: fieldProbe)
-                    // ChatGPT's draft line: its first baseline 34 pt under the card's top, the
-                    // text 16 pt in (ChatComposerMetrics).
-                    .padding(.horizontal, ChatComposerMetrics.textInset)
-                    .padding(.top, ChatComposerMetrics.textTop)
-                    .padding(.bottom, ChatComposerMetrics.textBottom)
                     .onAppear { if expandRequested { focus.wrappedValue = true } }
-                // At accessibility sizes the pill takes a row of its own over the controls: beside
+                    .layoutValue(key: TakesStackRoom.self, value: true)
+                // At accessibility sizes the model picker takes a row of its own over the controls: beside
                 // them it was cut to "Op…" and the context ring's "24%" was clipped (I35 audit).
-                if pillOwnRow {
+                if pickerOwnRow {
                     pickerMenu
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 4)
+                        .padding(.horizontal, ChatComposerMetrics.textInset)
                 }
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 2) {
                 plusMenu
                 // The Thumb palette style (Developer > Command Palette Style): the palette opens
                 // from beside +, where the thumb already is, and draws its field over this one.
@@ -339,19 +348,22 @@ struct ChatComposer: View {
                 }
                 if collapsed {
                     // One placeholder: the collapsed capsule reads the same as the field it opens.
-                    Text(placeholder)
-                        .lineLimit(1)
-                        .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity, minHeight: ChatComposerMetrics.target, alignment: .leading)
-                        .contentShape(.rect)
-                        .onTapGesture { expand() }
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityLabel(placeholder)
-                        // The label is the chat's name, so tests find the capsule by this id.
-                        .accessibilityIdentifier("agentChat.composer.collapsed")
+                    Button(action: expand) {
+                        Text(placeholder)
+                            .lineLimit(1)
+                            .foregroundStyle(Color.primary.opacity(0.62))
+                            .frame(maxWidth: .infinity, minHeight: ChatComposerMetrics.target, alignment: .leading)
+                            .padding(.trailing, ChatComposerMetrics.textInset)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.cmuxPressFill)
+                    .accessibilityIdentifier("agentChat.composer.collapsed")
                 } else {
-                    if hasPicker, !pillOwnRow { pickerMenu }
-                    Spacer(minLength: 0)
+                    if hasPicker, !pickerOwnRow {
+                        pickerMenu
+                    } else {
+                        Spacer(minLength: 0)
+                    }
                     // Its own view: the reading changes with every usage update while the agent
                     // runs, and read here it redrew the whole card (and rebuilt an open + menu).
                     ChatComposerUsageRing(store: store)
@@ -372,26 +384,15 @@ struct ChatComposer: View {
             // beside it glides rather than jumps; with Reduce Motion it moves at once and only
             // the button fades (its transition carries its own fade).
             .animation(ComposerSendMotion(reduceMotion: false).animation.unlessReduceMotion, value: sendSlot)
-            // The controls' 44 pt targets 1 pt in from the card's edges: `+` and send centred
-            // 23 pt from the side and the bottom, as in ChatGPT's composer (I60). At rest the
-            // capsule is the 44 pt row plus 1 pt each side, 46 pt (CMUX-46: a true capsule, its
-            // row keeping 44 pt targets and growing with Dynamic Type).
             .padding(.horizontal, ChatComposerMetrics.edge)
             .padding(.bottom, ChatComposerMetrics.edge)
             .padding(.top, collapsed ? ChatComposerMetrics.edge : 0)
         }
-        .frame(minHeight: collapsed ? ChatComposerMetrics.restHeight : ChatComposerMetrics.draftHeight, alignment: .bottom)
-        // Its own height whatever it is offered: a min-height frame offered
-        // less takes the offer, and the grown draft ran outside the rounded
-        // card (user report 2026-11-12, the same rule as the terminal composer).
-        .fixedSize(horizontal: false, vertical: true)
         // The card as drawn, for the trace that judges a send's frames (DEBUG, under the trace only).
         .chatSendTransitionMark(ChatSendTransitionMark.card)
-        .glassEffect(.regular, in: .rect(cornerRadius: collapsed ? ChatComposerMetrics.restHeight / 2 : ChatComposerMetrics.cardRadius,
-                                         style: .continuous))
-        // ChatGPT's widths: 24 pt from the screen's sides with the keyboard down, 12 pt with it up.
-        .padding(.horizontal, ChatComposerMetrics.sideMargin(keyboardUp: focus.wrappedValue))
-        .animation(.cmuxMobileSmooth.unlessReduceMotion, value: focus.wrappedValue)
+        .glassEffect(.regular, in: .rect(cornerRadius: ChatComposerMetrics.cardRadius, style: .continuous))
+        // Editing and hiding the keyboard keep the same line breaks, even mid-drag.
+        .padding(.horizontal, ChatComposerMetrics.sideMargin)
     }
 
     private var placeholder: String {
@@ -429,10 +430,7 @@ struct ChatComposer: View {
         actions.camera = { showCamera = true }
         actions.photos = { showPhotos = true }
         actions.files = { showFiles = true }
-        actions.command = { name in
-            text = "/\(name) "
-            focus.wrappedValue = true
-        }
+        actions.command = insertCommand
         return ChatPlusMenu(store: store, commands: commands, actions: actions)
             .equatable()
     }
@@ -445,12 +443,12 @@ struct ChatComposer: View {
             || store.effortOption?.options.isEmpty == false
     }
 
-    /// The pill on its own row: the field is open and the text is an accessibility size.
-    private var pillOwnRow: Bool { !collapsed && hasPicker && typeSize.isAccessibilitySize }
+    /// The model menu on its own row: the field is open and the text is an accessibility size.
+    private var pickerOwnRow: Bool { !collapsed && hasPicker && typeSize.isAccessibilitySize }
 
     /// The one picker button after +: its menu holds three nested submenus, the harness with
     /// its models ("Claude > Opus 5.5", as the Mac's model menu nests them), Mode and Effort, each
-    /// row naming its current value. The button names the model and, when they fit, the effort.
+    /// row naming its current value. The label adapts to the room beside the other actions.
     private var pickerMenu: some View {
         Menu {
             // The model row is there whenever the agent offers models, even when the current one
@@ -469,28 +467,16 @@ struct ChatComposer: View {
             }
             otherAgentsSection
         } label: {
-            // Model and effort when they fit; at large text sizes the model alone.
-            ViewThatFits(in: .horizontal) {
-                pickerLabel(withEffort: true)
-                pickerLabel(withEffort: false)
-            }
-            // Loading: the pill's own shape, its words a placeholder bar until the Mac answers.
-            .redacted(reason: store.newChatPickerLoading ? .placeholder : [])
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(.primary)
-            .lineLimit(pillOwnRow ? 2 : 1)
-            .padding(.leading, 10)
-            .padding(.trailing, 12)
-            .frame(minHeight: 34)
-            .background(Color.cmuxMobileFill, in: .capsule)
-            // 44 pt high target around the 34 pt pill.
-            .frame(minHeight: 44)
-            .contentShape(.rect)
+            ChatPickerLabel(
+                harness: store.newChatHarness ?? store.summary.harness,
+                model: currentModelDisplayName,
+                mode: store.currentModeID,
+                modeName: currentModeName,
+                firstMode: store.modes.first?.id,
+                effort: currentEffortName,
+                loading: store.newChatPickerLoading
+            )
         }
-        .padding(.vertical, -5)
-        // Ahead of the Spacer and the context ring: at large text sizes the button keeps its
-        // width (its name truncates) instead of being squeezed to nothing.
-        .layoutPriority(1)
         // Source order (model, Mode, Effort), not the reversed order of a menu opened near the
         // bottom of the screen.
         .menuOrder(.fixed)
@@ -498,41 +484,9 @@ struct ChatComposer: View {
         .disabled(store.newChatPickerLoading)
         .accessibilityLabel(store.newChatPickerLoading || store.currentModelName != nil || store.currentModelID != nil ? "Model" : "Mode")
         .accessibilityValue(store.newChatPickerLoading ? Text("Loading")
-            : Text([store.currentModelName ?? store.currentModelID, currentModeName, currentEffortName]
+            : Text([currentModelDisplayName, currentModeName, currentEffortName]
                 .compactMap { $0 }.joined(separator: ", ")))
         .accessibilityIdentifier("agentChat.composer.model")
-    }
-
-    /// The pill as the Mac's model chip draws it: the harness's mark, the model in full weight, and
-    /// the rest quieter. A mode other than the agent's first (Plan, Full access) is a small symbol,
-    /// not its name, and the effort a secondary word; a chevron says it opens a menu (issue 51331:
-    /// "Opus 5.5 Bypass permissions Medium" read as one long run of words).
-    private func pickerLabel(withEffort: Bool) -> some View {
-        let hasModel = store.currentModelName != nil || store.currentModelID != nil
-        return HStack(spacing: 6) {
-            if let family = AgentSenderIcon.family(store.newChatHarness ?? store.summary.harness),
-               AgentBrandCatalog.spec(forAgent: family) != nil {
-                AgentBrandMark(agent: family, size: 15, style: .brand)
-                    .accessibilityHidden(true)
-            }
-            Text(store.currentModelName ?? store.currentModelID ?? currentModeName ?? "Model")
-            if hasModel, let mode = store.currentModeID, mode != store.modes.first?.id, currentModeName != nil {
-                Image(systemName: ACPMode.pillSymbol(mode))
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(ACPMode.isFullAccess(mode) ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
-                    .accessibilityHidden(true)
-            }
-            if withEffort, hasModel, let effort = currentEffortName {
-                Text(effort)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            Image(systemName: "chevron.down")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-        }
-        .fixedSize(horizontal: withEffort, vertical: false)
     }
 
     /// The harness the chat runs ("Claude", "Codex"): the model submenu's title, as on the Mac. A
@@ -541,14 +495,56 @@ struct ChatComposer: View {
         store.newChatHarness.map { AgentSessionSummary.displayName(harness: $0) } ?? store.summary.harnessDisplayName
     }
 
+    private var currentModelDisplayName: String? {
+        guard let model = store.currentModelID else { return nil }
+        return store.currentModelName.map(Self.friendlyModelName) ?? Self.friendlyModelName(model)
+    }
+
+    private func modelDisplayName(_ model: ACPModelInfo) -> String {
+        Self.friendlyModelName(model.name == model.id ? model.id : model.name)
+    }
+
+    private static func friendlyModelName(_ raw: String) -> String {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return "Model" }
+        let lower = value.lowercased()
+        if lower == "default" || lower == "default model" { return "Default" }
+        if lower.hasPrefix("claude-opus-") { return "Opus " + modelVersionSuffix(lower, prefix: "claude-opus-") }
+        if lower.hasPrefix("claude-sonnet-") { return "Sonnet " + modelVersionSuffix(lower, prefix: "claude-sonnet-") }
+        if lower.hasPrefix("claude-haiku-") { return "Haiku " + modelVersionSuffix(lower, prefix: "claude-haiku-") }
+        if lower.hasPrefix("gpt-") && !value.contains(where: { $0.isWhitespace }) {
+            let suffix = lower.dropFirst(4).split(separator: "-").map { token in
+                String(token.prefix(1)).uppercased() + String(token.dropFirst())
+            }.joined(separator: " ")
+            return "GPT-" + suffix
+        }
+        if lower.contains("codex") {
+            if lower.contains("gpt-6") { return "GPT-6" }
+            if lower.contains("gpt-5") { return "GPT-5" }
+            return "Codex"
+        }
+        if lower.contains("opus") { return value.replacingOccurrences(of: "Claude ", with: "") }
+        if lower.contains("sonnet") { return value.replacingOccurrences(of: "Claude ", with: "") }
+        if lower.contains("haiku") { return value.replacingOccurrences(of: "Claude ", with: "") }
+        if value.contains("/") || value.contains("\\") {
+            return value.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? value
+        }
+        return value
+    }
+
+    private static func modelVersionSuffix(_ value: String, prefix: String) -> String {
+        String(value.dropFirst(prefix.count)).replacingOccurrences(of: "-", with: ".")
+    }
+
     /// The harness as a submenu of its models, with the current model as the row's subtitle.
     /// With no list (only a current model reported) the submenu would be empty, so the row
     /// names the model alone.
     @ViewBuilder private var modelSubmenu: some View {
         if store.models.isEmpty {
             Button {} label: {
-                Text(harnessName)
-                if let name = store.currentModelName ?? store.currentModelID { Text(name) }
+                HarnessMenuLabel(harness: store.newChatHarness ?? store.summary.harness,
+                                 title: harnessName,
+                                 subtitle: currentModelDisplayName)
             }
             .disabled(true)
         } else {
@@ -556,14 +552,12 @@ struct ChatComposer: View {
                 // Checkable toggles (`checkButton`) rather than an inline picker: an inline picker
                 // inside a menu section drops the section's header.
                 ForEach(store.models) { model in
-                    checkButton(model.name, checked: model.id == store.currentModelID) { store.setModel(model.id) }
+                    checkButton(modelDisplayName(model), checked: model.id == store.currentModelID) { store.setModel(model.id) }
                 }
             } label: {
-                // Two texts, no icon: iOS draws the second as the row's subtitle (a Label with
-                // an icon drops it).
-                Text(harnessName)
-                // The model in force, named as the button names it (its id when the list lacks it).
-                if let name = store.currentModelName ?? store.currentModelID { Text(name) }
+                HarnessMenuLabel(harness: store.newChatHarness ?? store.summary.harness,
+                                 title: harnessName,
+                                 subtitle: currentModelDisplayName)
             }
             .menuOrder(.fixed)
             .accessibilityIdentifier("agentChat.composer.model.harness")
@@ -592,15 +586,17 @@ struct ChatComposer: View {
         if let reason = agent.unavailableReason {
             // The Mac's words for why its launcher can't run now (acpmux `unavailable`).
             Button {} label: {
-                Text(agent.name)
-                Text(reason)
+                HarnessMenuLabel(harness: agent.family.isEmpty ? agent.id : agent.family,
+                                 title: agent.name,
+                                 subtitle: reason)
             }
             .disabled(true)
             .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
         } else if models.isEmpty {
             Button { agentSwitch.pick(agent.id, nil) } label: {
-                Text(agent.name)
-                if agentSwitch.opensNewChat { Text("Opens a new chat") }
+                HarnessMenuLabel(harness: agent.family.isEmpty ? agent.id : agent.family,
+                                 title: agent.name,
+                                 subtitle: agentSwitch.opensNewChat ? "Opens a new chat" : nil)
             }
             .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
         } else {
@@ -609,13 +605,9 @@ struct ChatComposer: View {
                     Button(model.displayName) { agentSwitch.pick(agent.id, model.id) }
                 }
             } label: {
-                Text(agent.name)
-                // Where a pick goes: a new chat, or the model a chat of it starts on.
-                if agentSwitch.opensNewChat {
-                    Text("Opens a new chat")
-                } else if let start = agent.model(agent.offeredDefaultModel) {
-                    Text(start.displayName)
-                }
+                HarnessMenuLabel(harness: agent.family.isEmpty ? agent.id : agent.family,
+                                 title: agent.name,
+                                 subtitle: agentSwitch.opensNewChat ? "Opens a new chat" : agent.model(agent.offeredDefaultModel)?.displayName)
             }
             .menuOrder(.fixed)
             .accessibilityIdentifier("agentChat.composer.agent.\(agent.id)")
@@ -846,12 +838,12 @@ struct ChatComposer: View {
 
     private var attachmentStrip: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
+            HStack(alignment: .top, spacing: 8) {
                 ForEach(attachments) { attachment in
                     AttachmentThumb(attachment: attachment, upload: store.uploads.phase(attachment.id), open: {
                         preview = FilePreviewRequest(files: attachments.map(\.localFile), startingAt: attachment.id)
-                    }, cancel: { store.uploads.cancel(attachment.id) }, retry: { store.uploads.retry(attachment.id) }) {
-                        attachments.removeAll { $0.id == attachment.id }
+                    }, cancel: { cancelUpload(attachment.id) }, retry: { store.uploads.retry(attachment.id) }) {
+                        removeAttachment(attachment.id)
                     }
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
@@ -870,8 +862,23 @@ struct ChatComposer: View {
         return own + store.availableCommands.filter { !names.contains($0.name.lowercased()) }
     }
 
+    private func insertCommand(_ name: String) {
+        text = Self.insertingCommand(name, into: text, completing: !slashMatches.isEmpty)
+        focus.wrappedValue = true
+    }
+
+    /// Add > Commands can also be opened over a draft. Only a slash query
+    /// being completed can be replaced. Keep prose, paths and line breaks.
+    static func insertingCommand(_ name: String, into draft: String, completing: Bool) -> String {
+        let prefix = "/\(name) "
+        if completing || draft.allSatisfy(\.isWhitespace) { return prefix }
+        let command = draft.prefix { !$0.isWhitespace }
+        if command.lowercased() == "/\(name.lowercased())" { return draft }
+        return prefix + draft
+    }
+
     private var slashMatches: [ACPAvailableCommand] {
-        guard text.hasPrefix("/"), !text.contains(" ") else { return [] }
+        guard text.hasPrefix("/"), !text.contains(where: \.isWhitespace) else { return [] }
         let query = text.dropFirst().lowercased()
         let commands = commands
         let prefix = commands.filter { $0.name.lowercased().hasPrefix(query) }
@@ -885,7 +892,7 @@ struct ChatComposer: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(slashMatches) { command in
                     Button {
-                        text = "/\(command.name) "
+                        insertCommand(command.name)
                     } label: {
                         slashRow(command)
                             .padding(.horizontal, 16)
@@ -911,7 +918,7 @@ struct ChatComposer: View {
         let name = Text("/\(command.name)").font(.body.monospaced())
             .lineLimit(1).minimumScaleFactor(0.5).layoutPriority(1)
         let description = Text(command.description).font(.footnote).foregroundStyle(.secondary)
-        if dynamicTypeSize.isAccessibilitySize {
+        if typeSize.isAccessibilitySize {
             VStack(alignment: .leading, spacing: 2) {
                 name
                 description.lineLimit(2)
@@ -955,16 +962,13 @@ struct ChatComposer: View {
 
     /// Each picked item shows at once as a waiting chip while Photos hands over its bytes (an
     /// iCloud original downloads first), then a video uploads and a photo is ready.
-    private func loadPhotos(_ items: [PhotosPickerItem]) async {
+    private func loadPhotos(_ items: [PhotosPickerItem]) {
         photoItems = []
         let placeholders = items.map { item in
             let isMovie = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
             return (item, AgentAttachment(kind: isMovie ? .file : .image, name: isMovie ? "Video" : "Photo"), isMovie)
         }
-        for (_, placeholder, _) in placeholders {
-            store.uploads.prepare(id: placeholder.id)
-            attachments.append(placeholder)
-        }
+        for (_, placeholder, _) in placeholders { prepare(placeholder) }
         // Each read on its own: a large iCloud video does not hold back the photos after it.
         for (item, placeholder, isMovie) in placeholders {
             Task { @MainActor in
@@ -982,18 +986,9 @@ struct ChatComposer: View {
             dropPlaceholder(id, error: String(localized: "Couldn't read the video."))
             return
         }
-        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
         let size = (try? movie.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
-        attachments[index].name = movie.url.lastPathComponent
-        attachments[index].fileURL = movie.url
-        attachments[index].byteCount = size
-        let attachment = attachments[index]
-        if store.uploads.uploader != nil, let payload = attachment.uploadPayload {
-            store.uploads.start(id: id, payload: payload, name: attachment.name)
-        } else {
-            store.uploads.markReady(id)
-        }
-        readVideo(attachment)
+        finishPreparing(AgentAttachment(id: id, kind: .file, name: movie.url.lastPathComponent,
+                                        fileURL: movie.url, byteCount: size))
     }
 
     private func loadPhoto(_ item: PhotosPickerItem, into id: String) async {
@@ -1006,10 +1001,36 @@ struct ChatComposer: View {
            let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) {
             data = jpeg
         }
-        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
-        attachments[index].data = data
-        // A photo goes inside the message: read is ready.
-        store.uploads.markReady(id)
+        finishPreparing(AgentAttachment(id: id, kind: .image, name: "Photo", data: data))
+    }
+
+    private func prepare(_ chip: AgentAttachment) {
+        store.uploads.prepare(id: chip.id)
+        attachments.append(chip)
+    }
+
+    /// Photos and Files may return after a removal. Fill only the original
+    /// slot, so another paste (even one with the same filename) stays intact.
+    private func finishPreparing(_ file: AgentAttachment) {
+        guard let index = attachments.firstIndex(where: { $0.id == file.id }) else { return }
+        attachments[index] = file
+        if store.uploads.uploader != nil, file.uploadsWhenAdded, let payload = file.uploadPayload {
+            store.uploads.start(id: file.id, payload: payload, name: file.name)
+        } else {
+            store.uploads.markReady(file.id)
+        }
+        readVideo(file)
+    }
+
+    func cancelUpload(_ id: String) {
+        guard let file = attachments.first(where: { $0.id == id }) else { return }
+        // During a provider read there are no bytes to retry. Once the upload
+        // has a payload, Cancel keeps the file and offers Retry as usual.
+        if file.uploadPayload == nil {
+            removeAttachment(id)
+        } else {
+            store.uploads.cancel(id)
+        }
     }
 
     #if DEBUG
@@ -1032,40 +1053,155 @@ struct ChatComposer: View {
     }
     #endif
 
-    private func dropPlaceholder(_ id: String, error: String) {
+    private func removeAttachment(_ id: String) {
         attachments.removeAll { $0.id == id }
         store.uploads.remove(id)
+    }
+
+    private func dropPlaceholder(_ id: String, error: String) {
+        guard attachments.contains(where: { $0.id == id }) else { return }
+        removeAttachment(id)
         store.clientError = error
     }
 }
 
-/// The agent chat composer's geometry, measured off ChatGPT's iPhone composer (I60: its empty,
-/// typing and typed states on a 17 Pro Max, in points).
+/// The expanded field and its controls each own a full touch row. The two outer
+/// buttons share their centre line with the corners of the 48 pt resting bar.
 enum ChatComposerMetrics {
-    /// Every control's touch target.
     static let target: CGFloat = 44
-    /// The controls' targets sit this far in from the card's edges, so `+` and send are centred
-    /// 23 pt from the side and the bottom.
-    static let edge: CGFloat = 1
-    /// The capsule at rest: the 44 pt row plus `edge` each side.
+    static let edge: CGFloat = 2
     static let restHeight: CGFloat = target + 2 * edge
-    /// The card with a draft line: the line above the row.
-    static let draftHeight: CGFloat = 92
-    /// The card's corners once it holds a draft.
-    static let cardRadius: CGFloat = 20
-    /// The draft's text: 16 pt in from the sides, its first baseline 34 pt under the card's top.
+    static let cardRadius: CGFloat = restHeight / 2
+    static let sideMargin: CGFloat = 12
     static let textInset: CGFloat = 16
-    static let textTop: CGFloat = 18
-    static let textBottom: CGFloat = 8
-    /// The `+` glyph's point size: an 18 pt cross of 2 pt bars.
+    /// The plus glyph sits on the same axis as the Send arrow.
     static let plusSize: CGFloat = 22
     /// Send's filled circle and its arrow (13 x 15 pt ink, medium weight); stop's square.
     static let sendCircle: CGFloat = 32
     static let arrowSize: CGFloat = 16
     static let stopSize: CGFloat = 13
+}
 
-    /// The card's distance from the screen's sides: 24 pt, 12 pt with the keyboard up.
-    static func sideMargin(keyboardUp: Bool) -> CGFloat { keyboardUp ? 12 : 24 }
+/// Only the name and disclosure indicator are essential. Give a changed mode
+/// priority over effort, and keep its warning even if the name has to truncate.
+private struct ChatPickerLabel: View {
+    let harness: String
+    let model: String?
+    let mode: String?
+    let modeName: String?
+    let firstMode: String?
+    let effort: String?
+    let loading: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var markedMode: String? {
+        guard let mode, model != nil, mode != firstMode || ACPMode.isFullAccess(mode) else { return nil }
+        return mode
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ViewThatFits(in: .horizontal) {
+                if let model, let detail = markedMode == nil ? effort : modeName {
+                    HStack(spacing: 6) {
+                        HarnessMenuLabel(harness: harness, title: model, subtitle: nil, iconSize: 17)
+                        if let markedMode, ACPMode.isFullAccess(markedMode) { modeSymbol }
+                        Text(detail).font(.subheadline).foregroundStyle(Color.primary.opacity(0.62))
+                    }
+                    .fixedSize()
+                }
+                HStack(spacing: 5) {
+                    HarnessMenuLabel(harness: harness, title: model ?? modeName ?? effort ?? "Model", subtitle: nil, iconSize: 17)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .multilineTextAlignment(.leading)
+                        .truncationMode(.middle)
+                    modeSymbol
+                }
+            }
+            Image(systemName: "chevron.down")
+                .font(.caption2.weight(.bold))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .foregroundStyle(Color.primary.opacity(0.6))
+                .accessibilityHidden(true)
+        }
+        .redacted(reason: loading ? .placeholder : [])
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, typeSize.isAccessibilitySize ? 0 : 4)
+        // Take the space between Add and the meter. A competing Spacer made
+        // ViewThatFits choose the abbreviated name even when both fit.
+        .frame(minWidth: ChatComposerMetrics.target, maxWidth: .infinity,
+               minHeight: ChatComposerMetrics.target, alignment: .leading)
+        .contentShape(.rect)
+    }
+
+    @ViewBuilder private var modeSymbol: some View {
+        if let markedMode {
+            Image(systemName: ACPMode.pillSymbol(markedMode))
+                .font(.footnote.weight(.semibold))
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                .foregroundStyle(ACPMode.isFullAccess(markedMode) ? Color.orange : Color.primary.opacity(0.64))
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// A menu row that keeps the harness mark beside the human-readable name. The raw harness id is
+/// intentionally absent from the row so ACP implementation names such as `codex-app-server` never
+/// become the thing a person has to decode.
+private struct HarnessMenuLabel: View {
+    let harness: String
+    let title: String
+    let subtitle: String?
+    var iconSize: CGFloat = 19
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                }
+            }
+        } icon: {
+            HarnessMenuIcon(harness: harness, size: iconSize)
+        }
+        .labelStyle(.titleAndIcon)
+    }
+}
+
+/// SwiftUI menus retain an `Image` icon, while dropping custom Canvas content from a label.
+/// Render the shared brand spec once into a regular image so the mark survives menu extraction.
+private struct HarnessMenuIcon: View {
+    let harness: String
+    let size: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        if let spec = AgentBrandCatalog.spec(forAgent: harness, pointSize: Double(size)),
+           let cgImage = AgentBrandRenderer.image(
+               spec,
+               pixelSize: max(1, Int((size * 3).rounded())),
+               style: .brand,
+               dark: colorScheme == .dark
+           ) {
+            Image(decorative: cgImage, scale: 3, orientation: .up)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: "terminal")
+                .frame(width: size, height: size)
+                .accessibilityHidden(true)
+        }
+    }
 }
 
 /// Messages waiting for the current turn to end, above the composer or the
@@ -1204,10 +1340,12 @@ struct QueuedPromptsView: View {
 
 }
 
-/// 56 x 56 thumbnail (images) or a 56 h chip (files) with an X badge. A tap
+/// An image thumbnail or a file chip that grows with the preferred font. A tap
 /// opens it (`open`) full screen.
 struct AttachmentThumb: View {
     let attachment: AgentAttachment
+    @ScaledMetric(relativeTo: .footnote) private var scaledWidth: CGFloat = 146
+    private var nameWidth: CGFloat { remove == nil ? 110 : min(scaledWidth, 176) }
     /// Its upload to the Mac (``AttachmentUploads``): drawn over the thumbnail. nil: a sent
     /// attachment, or one that needs no upload.
     var upload: AttachmentUploadPhase?
@@ -1228,6 +1366,29 @@ struct AttachmentThumb: View {
         self.remove = remove
     }
 
+    @ViewBuilder private var fileDetails: some View {
+        let details = VStack(alignment: .leading, spacing: 1) {
+            Text(attachment.name).font(.footnote.weight(.medium)).lineLimit(1).truncationMode(.middle)
+            // One line in every phase: the chip's size never changes.
+            Text(AttachmentUploadText.detail(upload, byteCount: attachment.byteCount ?? attachment.data?.count) ?? " ")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(upload.map { if case .failed = $0 { true } else { false } } == true
+                                 ? AnyShapeStyle(Color.red) : AnyShapeStyle(Color.primary.opacity(0.64)))
+                .lineLimit(1)
+                .contentTransition(.numericText())
+        }
+        if remove == nil {
+            details.frame(width: nameWidth, alignment: .leading)
+        } else {
+            // Leave room for an adjacent photo and both remove targets, even
+            // in a narrow split. Insets 24 + photo with gap 70 + file chrome 76.
+            let preferred = nameWidth
+            details.horizontalContainerRelativeFrame(alignment: .leading) { width in
+                min(preferred, max(100, width - 170))
+            }
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Group {
@@ -1245,22 +1406,15 @@ struct AttachmentThumb: View {
                         Image(systemName: AgentVideo.isVideoName(attachment.name) || attachment.name == "Video" ? "film"
                               : attachment.isPDF ? "doc.richtext" : "doc.text")
                             .font(.title3)
-                            .frame(width: 32, height: 32)
+                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            .frame(width: 44, height: 44)
                             .attachmentUpload(upload, cornerRadius: 8, blursContent: false, cancel: cancel, retry: retry)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(attachment.name).font(.footnote).lineLimit(1)
-                            // One line in every phase: the chip's size never changes.
-                            Text(AttachmentUploadText.detail(upload, byteCount: attachment.byteCount ?? attachment.data?.count) ?? " ")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(upload.map { if case .failed = $0 { true } else { false } } == true
-                                                 ? AnyShapeStyle(Color.red) : AnyShapeStyle(.secondary))
-                                .lineLimit(1)
-                                .contentTransition(.numericText())
-                        }
-                        .frame(maxWidth: 110, alignment: .leading)
+                        fileDetails
+                            .padding(.vertical, 6)
                     }
-                    .padding(.horizontal, 12)
-                    .frame(height: 56)
+                    .padding(.leading, 2)
+                    .padding(.trailing, 16)
+                    .frame(minHeight: 56)
                     .background(Color.cmuxMobileFill)
                 }
             }
@@ -1281,13 +1435,14 @@ struct AttachmentThumb: View {
                         .foregroundStyle(.white)
                         .frame(width: 22, height: 22)
                         .cmuxMobilePressBackground(Color(white: 0.18), in: .circle)
-                        .overlay(Circle().strokeBorder(Color(uiColor: .systemBackground), lineWidth: 1.5))
+                        .overlay(Circle().strokeBorder(.white.opacity(0.65), lineWidth: 1.5))
                         .frame(width: 44, height: 44)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressFillInLabel)
                 .offset(x: 17, y: -17)
                 .accessibilityLabel("Remove attachment")
+                .accessibilityValue(Text(verbatim: attachment.name))
             }
         }
         .padding(.top, 6)
@@ -1399,11 +1554,12 @@ struct ChatPlusMenu: View, Equatable {
             // ChatGPT's `+`: an 18 pt cross of 2 pt bars on the card, no circle behind it.
             Image(systemName: "plus")
                 .font(.system(size: ChatComposerMetrics.plusSize, weight: .regular))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color.primary)
                 .frame(width: ChatComposerMetrics.target, height: ChatComposerMetrics.target)
                 .contentShape(.rect)
         }
         .accessibilityLabel("Add")
+        .accessibilityIdentifier("agentChat.composer.add")
     }
 }
 

@@ -229,16 +229,15 @@ public final class AgentChatSurface {
     /// here; nil when it ran (or opened its screen), else the refusal to show (the draft stays).
     func run(_ command: CmuxSlashCommand, args: String, store: AgentChatStore) async -> String? {
         let canFork = tabActions != nil
+        if let refusal = command.refusal(args: args, canFork: canFork, isRunning: store.isRunning, targets: nil) { return refusal }
         switch command {
         case .status:
             showStatus = true
             return nil
         case .fork:
-            if let refusal = command.refusal(args: args, canFork: canFork, isRunning: store.isRunning, targets: nil) { return refusal }
             await tabActions?.fork()
             return nil
         case .continue:
-            if let refusal = command.refusal(args: args, canFork: canFork, isRunning: store.isRunning, targets: nil) { return refusal }
             guard !args.isEmpty else {
                 parityRoute = .handoff
                 return nil

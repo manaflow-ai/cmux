@@ -136,10 +136,31 @@ extension AgentCatalog {
     /// A profile file's `displayName`, else the brand catalog's name for the id or family,
     /// else the id. A variant profile keeps its id visible (`Claude Code (claude-cr)`).
     static func displayName(id: String, family: String, entry: JSONValue) -> String {
-        if let name = entry["displayName"]?.stringValue, !name.isEmpty { return name }
+        if let name = entry["displayName"]?.stringValue, !name.isEmpty,
+           !Self.looksLikeImplementationName(name, id: id) { return name }
         let names = Dictionary(AgentBrandCatalog.agents.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         if let name = names[id] { return name }
-        if let name = names[family] { return "\(name) (\(id))" }
-        return id
+        if let name = names[family] { return name }
+        if let brand = AgentBrandCatalog.brand(for: id) ?? AgentBrandCatalog.brand(for: family),
+           let name = AgentBrandCatalog.agents.first(where: { $0.brand == brand })?.name { return name }
+        return Self.humanize(id)
+    }
+
+    private static func looksLikeImplementationName(_ name: String, id: String) -> Bool {
+        let normalized = name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let binary = normalized.contains("/") || normalized.contains("\\") || normalized.contains("-acp") || normalized.contains("-app-server")
+        return binary || normalized == id.lowercased() || normalized.contains("(\(id.lowercased()))")
+    }
+
+    private static func humanize(_ raw: String) -> String {
+        let words = raw.replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+            .split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return "Agent" }
+        return words.map { word in
+            let lower = word.lowercased()
+            if lower == "v2" || lower == "v3" { return lower }
+            return lower.prefix(1).uppercased() + lower.dropFirst()
+        }.joined(separator: " ")
     }
 }

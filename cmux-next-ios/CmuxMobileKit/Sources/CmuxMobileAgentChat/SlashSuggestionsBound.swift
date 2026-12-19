@@ -63,9 +63,11 @@ struct ComposerSuggestionsLayout: Layout {
         guard let card = subviews.last else { return VerticalColumn(spacing: spacing) }
         let bound = SlashSuggestionsBound(proposal: proposal)
         let ideal = ProposedViewSize(width: proposal.width.flatMap { $0.isFinite ? $0 : nil }, height: nil)
-        let cardHeight = card.sizeThatFits(ideal).height
+        let cardProposal = ProposedViewSize(width: ideal.width, height: bound.room)
+        let cardHeight = card.sizeThatFits(cardProposal).height
         return VerticalColumn(spacing: spacing, proposals: subviews.map { subview in
-            guard subview != card, subview[CappedSuggestionList.self] else { return ideal }
+            if subview == card { return cardProposal }
+            guard subview[CappedSuggestionList.self] else { return ideal }
             let height = min(subview.sizeThatFits(ideal).height, bound.maxHeight(card: cardHeight, spacing: spacing))
             return ProposedViewSize(width: ideal.width, height: height)
         }, subviews: subviews)
@@ -116,7 +118,25 @@ struct BottomStackColumn: Layout {
     }
 }
 
-/// A `VStack`'s geometry for the two layouts above: subviews top to bottom, `spacing` apart,
+/// Inside the card, give the editor the height left after buttons and files.
+/// Reuse the dock's one-way proposal so a compact keyboard layout can never
+/// change its own input by growing the draft.
+struct ComposerCardColumn: Layout {
+    private func measure(_ proposal: ProposedViewSize, _ subviews: Subviews) -> VerticalColumn {
+        let column = BottomStackColumn(room: SlashSuggestionsBound(proposal: proposal).room, spacing: 0)
+        return column.measure(width: proposal.width, subviews: subviews)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        measure(proposal, subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        measure(ProposedViewSize(width: bounds.width, height: proposal.height), subviews).place(subviews, in: bounds)
+    }
+}
+
+/// A `VStack`'s geometry for the layouts above: subviews top to bottom, `spacing` apart,
 /// each centered across the column. Each is placed with the proposal it was measured with, so
 /// it is drawn at the size the column counted.
 struct VerticalColumn {
