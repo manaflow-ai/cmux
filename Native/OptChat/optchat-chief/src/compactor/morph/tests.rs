@@ -223,6 +223,11 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
     let nodes: Vec<_> = events.iter().filter(|v| v["ev"] == "node").collect();
     assert_eq!(nodes.len(), 3);
     let retry = nodes.iter().find(|v| v["prompts"] == 2).unwrap();
+    let step = input(1).split_once("</chat>\n\n").unwrap().1;
+    assert_eq!(retry["context"]["step_bytes"], step.len());
+    assert_eq!(retry["context"]["system_bytes"], system.len());
+    assert_eq!(retry["context"]["room_bytes"], optchat_core::NODE);
+    assert!(!retry["context"].to_string().contains("RC-77"));
     assert_eq!(
         retry["usage"],
         json!({"input": 904, "cache_read": 4096, "cache_write": 0, "output": 390})

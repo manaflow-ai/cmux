@@ -622,6 +622,9 @@ struct Live {
     ours: bool,
     /// The route (harness) the session runs on.
     route: String,
+    /// Capture the requested model at start, before a fallback can change it.
+    model: Option<String>,
+    purpose: Option<crate::brain::reaction_wake::JudgePurpose>,
     opened: Instant,
     prompts: u32,
     /// Token use the harness reported, summed over the node's prompts.
@@ -676,6 +679,7 @@ pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 /// The harness, model, and optional effort one node runs on instead of the compactor's.
 #[derive(Clone, Debug)]
 struct NodeOverride {
+    purpose: crate::brain::reaction_wake::JudgePurpose,
     harness: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -1199,6 +1203,8 @@ impl AcpmuxCompactor {
                     system: system.map(str::to_owned),
                     ours,
                     route,
+                    model,
+                    purpose: overridden.map(|choice| choice.purpose),
                     opened: Instant::now(),
                     prompts: 0,
                     usage: None,
@@ -1877,19 +1883,28 @@ impl AcpmuxCompactor {
         else {
             return;
         };
+        use crate::brain::reaction_wake::JudgePurpose;
+        let (label, what) = match live.purpose {
+            Some(JudgePurpose::Reaction) => {
+                ("reaction".to_owned(), "reaction classifier".to_owned())
+            }
+            Some(JudgePurpose::MemoryReview) => (
+                "memory_review".to_owned(),
+                "memory review request".to_owned(),
+            ),
+            None if node == PROBE_NODE => (node_label(node), "compactor probe".to_owned()),
+            None if is_describe(node) => {
+                (node_label(node), "compactor image description".to_owned())
+            }
+            None => (node_label(node), format!("compactor node {}", node.name())),
+        };
         self.trace.emit(
             "node",
             json!({
-                "node": node_label(node),
+                "node": label,
                 "usage_key": format!("{}:{}", node.name(), live.id),
                 "harness": live.route,
-                // A judge or review call names its own model (node_override).
-                "model": sanitize_model_for_family(
-                    self.spec.family,
-                    self.node_override(node)
-                        .and_then(|ov| sanitize_model_for_family(self.spec.family, ov.model))
-                        .or_else(|| self.model()),
-                ),
+                "model": live.model,
                 "ms": live.opened.elapsed().as_millis() as u64,
                 "prompts": live.prompts,
                 "usage": live.usage.as_ref().map(crate::trace::usage),
@@ -1942,17 +1957,10 @@ impl AcpmuxCompactor {
             None => "tokens not reported".to_owned(),
         };
         let cost = live.cost.map_or(String::new(), |c| format!(", ${c:.3}"));
-        let what = if node == PROBE_NODE {
-            "compactor probe".to_owned()
-        } else if is_describe(node) {
-            "compactor image description".to_owned()
-        } else {
-            format!("compactor node {}", node.name())
-        };
         self.say(&format!(
             "{what} ({}, {}): {:.1} s, {} prompt(s), {tokens}{cost}",
             live.route,
-            self.model().as_deref().unwrap_or("default model"),
+            live.model.as_deref().unwrap_or("default model"),
             live.opened.elapsed().as_secs_f64(),
             live.prompts
         ));
@@ -1960,8 +1968,13 @@ impl AcpmuxCompactor {
 }
 
 fn trace_context(request: &CompactRequest) -> Value {
+    // Distinguish the original history, the per-node instructions/input
+    // and the available answer space without logging their contents.
     json!({
         "bytes": request.context.len(),
+        "system_bytes": request.system.len(),
+        "step_bytes": request.step.len(),
+        "room_bytes": request.room(),
         "hash": crate::trace::hash(&request.context),
         "pieces": crate::trace::pieces(&request.context),
         "system_hash": crate::trace::hash(&request.system),
@@ -2038,6 +2051,14 @@ impl crate::brain::reaction_wake::ReactionJudge for AcpmuxCompactor {
         &self,
         ask: &crate::brain::reaction_wake::JudgeAsk,
     ) -> Result<(String, Option<f64>), String> {
+        self.judge_for(ask, crate::brain::reaction_wake::JudgePurpose::Reaction)
+    }
+
+    fn judge_for(
+        &self,
+        ask: &crate::brain::reaction_wake::JudgeAsk,
+        purpose: crate::brain::reaction_wake::JudgePurpose,
+    ) -> Result<(String, Option<f64>), String> {
         if let Some(h) = ask.harness.as_deref() {
             let mine = self.harness();
             let catalog = self.port.harness_catalog().unwrap_or(Value::Null);
@@ -2056,6 +2077,7 @@ impl crate::brain::reaction_wake::ReactionJudge for AcpmuxCompactor {
             .insert(
                 node,
                 NodeOverride {
+                    purpose,
                     harness: ask.harness.clone(),
                     model: ask.model.clone(),
                     effort: ask.effort.clone(),

@@ -46,6 +46,71 @@ fn answers() -> Script {
 }
 
 #[test]
+fn memory_review_reaction_and_image_keep_distinct_usage_labels() {
+    use optchat_chief::brain::images::Describe;
+    use optchat_chief::brain::{JudgeAsk, ReactionJudge};
+    use optchat_chief::dream::{DreamModel, JudgeDream};
+    use optchat_chief::trace::Trace;
+
+    let dir = tempfile::tempdir().unwrap();
+    let traces = dir.path().join("traces");
+    let agents = FakeAgents::new(answers());
+    let (backend, _) = compactor(dir.path(), &agents);
+    let logs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let output = logs.clone();
+    let backend = Arc::new(
+        backend
+            .with_trace(Trace::open(&traces, false).unwrap())
+            .with_log(Arc::new(move |line| {
+                output.lock().unwrap().push(line.to_owned())
+            })),
+    );
+    backend
+        .describe(vec![json!({"type":"text","text":"image"})])
+        .unwrap();
+    backend
+        .judge(&JudgeAsk {
+            harness: None,
+            model: Some("classifier-choice".to_owned()),
+            effort: None,
+            prompt: "reaction".to_owned(),
+        })
+        .unwrap();
+    let review = JudgeDream {
+        judge: backend,
+        pick_route: Arc::new(|| (None, Some("review-choice".to_owned()))),
+    };
+    review.ask("instructions", "memory").unwrap();
+    let mut labels = Vec::new();
+    for path in std::fs::read_dir(traces).unwrap() {
+        let content = std::fs::read_to_string(path.unwrap().path()).unwrap();
+        for line in content.lines() {
+            let event: serde_json::Value = serde_json::from_str(line).unwrap();
+            if event["ev"] == "node" {
+                labels.push(event["node"].as_str().unwrap().to_owned());
+            }
+        }
+    }
+    labels.sort();
+    assert_eq!(labels, ["describe", "memory_review", "reaction"]);
+    let logs = logs.lock().unwrap();
+    assert_eq!(
+        logs.iter()
+            .filter(|line| line.contains("image description"))
+            .count(),
+        1
+    );
+    assert!(
+        logs.iter()
+            .any(|line| line.contains("reaction") && line.contains("classifier-choice"))
+    );
+    assert!(
+        logs.iter()
+            .any(|line| line.contains("memory review") && line.contains("review-choice"))
+    );
+}
+
+#[test]
 fn a_session_name_acpmux_keeps_taken_gets_a_fresh_name_and_the_node_is_built() {
     let dir = tempfile::tempdir().unwrap();
     let agents = FakeAgents::new(answers());
