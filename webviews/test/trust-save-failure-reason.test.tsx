@@ -52,7 +52,7 @@ const folder = "/tmp/acpmux-peer-scratch-501-01a1/session-01a1c74c14be71d3964c49
 const raw =
   "cwd is refused: a remote WebSocket connection may use only a known project or a configured webRoots folder";
 const refusal =
-  "This folder is outside the folders this machine serves. Check the resolved path in webRoots in its acpmux config.";
+  "This folder is outside the folders this machine serves. Check the resolved path against this machine’s webRoots setting.";
 
 /// A host that reads the folder as unanswered and refuses every save with `error`.
 function refusingHost(error: unknown): TrustSource {

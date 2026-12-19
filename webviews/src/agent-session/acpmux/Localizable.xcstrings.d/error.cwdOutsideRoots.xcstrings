@@ -2,133 +2,133 @@
   "sourceLanguage" : "en",
   "strings" : {
     "error.cwdOutsideRoots" : {
-      "comment" : "A remote folder or trust request was refused. webRoots is the literal acpmux setting.",
+      "comment" : "A remote folder or trust request was refused. webRoots is the literal cmux setting.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "هذا المجلد خارج المجلدات التي يتيحها هذا الجهاز. تحقق من المسار الفعلي في webRoots ضمن إعدادات acpmux عليه."
+            "value" : "هذا المجلد خارج المجلدات التي يتيحها هذا الجهاز. تحقق من المسار الفعلي في webRoots ضمن إعدادات cmux عليه."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ova mapa nije dostupna na ovom računaru. Provjerite stvarnu putanju u webRoots u postavkama acpmux na njemu."
+            "value" : "Ova mapa nije dostupna na ovom računaru. Provjerite stvarnu putanju u webRoots u postavkama cmux na njemu."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Denne mappe er uden for de mapper, som maskinen deler. Kontrollér den faktiske sti i webRoots i maskinens acpmux-konfiguration."
+            "value" : "Denne mappe er uden for de mapper, som maskinen deler. Kontrollér den faktiske sti i webRoots i maskinens cmux-konfiguration."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dieser Ordner liegt außerhalb der freigegebenen Ordner. Prüfe den tatsächlichen Pfad unter webRoots in der acpmux-Konfiguration dieses Rechners."
+            "value" : "Dieser Ordner liegt außerhalb der freigegebenen Ordner. Prüfe den tatsächlichen Pfad unter webRoots in der cmux-Konfiguration dieses Rechners."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This folder is outside the folders this machine serves. Check the resolved path in webRoots in its acpmux config."
+            "value" : "This folder is outside the folders this machine serves. Check the resolved path against this machine’s webRoots setting."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esta carpeta está fuera de las que comparte esta máquina. Revisa la ruta real en webRoots en la configuración de acpmux de la máquina."
+            "value" : "Esta carpeta está fuera de las que comparte esta máquina. Revisa la ruta real en webRoots en la configuración de cmux de la máquina."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ce dossier ne fait pas partie des dossiers partagés. Vérifiez le chemin réel dans webRoots dans la configuration acpmux de cette machine."
+            "value" : "Ce dossier ne fait pas partie des dossiers partagés. Vérifiez le chemin réel dans webRoots dans la configuration cmux de cette machine."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Questa cartella non rientra tra quelle condivise. Verifica il percorso effettivo in webRoots nella configurazione di acpmux su questa macchina."
+            "value" : "Questa cartella non rientra tra quelle condivise. Verifica il percorso effettivo in webRoots nella configurazione di cmux su questa macchina."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このフォルダはこのマシンの共有範囲外です。マシンの acpmux 設定の webRoots で実際のパスを確認してください。"
+            "value" : "このフォルダはこのマシンの共有範囲外です。マシンの cmux 設定の webRoots で実際のパスを確認してください。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ថតនេះនៅក្រៅថតដែលម៉ាស៊ីននេះចែករំលែក។ ពិនិត្យផ្លូវពិតក្នុង webRoots នៅក្នុងការកំណត់ acpmux របស់ម៉ាស៊ីននេះ។"
+            "value" : "ថតនេះនៅក្រៅថតដែលម៉ាស៊ីននេះចែករំលែក។ ពិនិត្យផ្លូវពិតក្នុង webRoots នៅក្នុងការកំណត់ cmux របស់ម៉ាស៊ីននេះ។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 컴퓨터에서 공유하는 폴더가 아닙니다. 해당 컴퓨터의 acpmux 설정에서 webRoots에 실제 경로가 있는지 확인하세요."
+            "value" : "이 컴퓨터에서 공유하는 폴더가 아닙니다. 해당 컴퓨터의 cmux 설정에서 webRoots에 실제 경로가 있는지 확인하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Denne mappen ligger utenfor mappene som maskinen deler. Sjekk den faktiske banen i webRoots i maskinens acpmux-konfigurasjon."
+            "value" : "Denne mappen ligger utenfor mappene som maskinen deler. Sjekk den faktiske banen i webRoots i maskinens cmux-konfigurasjon."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ten folder jest poza zakresem udostępnianym przez ten komputer. Sprawdź ścieżkę docelową w webRoots w konfiguracji acpmux na tym komputerze."
+            "value" : "Ten folder jest poza zakresem udostępnianym przez ten komputer. Sprawdź ścieżkę docelową w webRoots w konfiguracji cmux na tym komputerze."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esta pasta está fora das pastas compartilhadas por esta máquina. Confira o caminho real em webRoots na configuração do acpmux da máquina."
+            "value" : "Esta pasta está fora das pastas compartilhadas por esta máquina. Confira o caminho real em webRoots na configuração do cmux da máquina."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Эта папка не входит в число доступных на машине. Проверьте фактический путь в webRoots в конфигурации acpmux на этой машине."
+            "value" : "Эта папка не входит в число доступных на машине. Проверьте фактический путь в webRoots в конфигурации cmux на этой машине."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "โฟลเดอร์นี้อยู่นอกโฟลเดอร์ที่เครื่องนี้แชร์ ตรวจสอบเส้นทางจริงใน webRoots ในการกำหนดค่า acpmux ของเครื่องนี้"
+            "value" : "โฟลเดอร์นี้อยู่นอกโฟลเดอร์ที่เครื่องนี้แชร์ ตรวจสอบเส้นทางจริงใน webRoots ในการกำหนดค่า cmux ของเครื่องนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu klasör makinenin paylaştığı klasörlerin dışında. Makinenin acpmux yapılandırmasında webRoots altındaki gerçek yolu kontrol edin."
+            "value" : "Bu klasör makinenin paylaştığı klasörlerin dışında. Makinenin cmux yapılandırmasında webRoots altındaki gerçek yolu kontrol edin."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ця папка за межами папок, до яких надає доступ ця машина. Перевірте фактичний шлях у webRoots у конфігурації acpmux на цій машині."
+            "value" : "Ця папка за межами папок, до яких надає доступ ця машина. Перевірте фактичний шлях у webRoots у конфігурації cmux на цій машині."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Thư mục này nằm ngoài các thư mục mà máy này chia sẻ. Kiểm tra đường dẫn thực trong webRoots trong cấu hình acpmux của máy."
+            "value" : "Thư mục này nằm ngoài các thư mục mà máy này chia sẻ. Kiểm tra đường dẫn thực trong webRoots trong cấu hình cmux của máy."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此文件夹超出了这台机器的共享范围。请检查该机器 acpmux 配置中 webRoots 的实际路径。"
+            "value" : "此文件夹超出了这台机器的共享范围。请检查该机器 cmux 配置中 webRoots 的实际路径。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此檔案夾超出這部機器的共享範圍。請檢查這部機器 acpmux 設定中 webRoots 的實際路徑。"
+            "value" : "此檔案夾超出這部機器的共享範圍。請檢查這部機器 cmux 設定中 webRoots 的實際路徑。"
           }
         }
       }

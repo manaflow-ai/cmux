@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "file_section.rs"]
 mod file_section;
+#[path = "web_roots.rs"]
+mod web_roots;
 
 impl Config {
     /// Whether the hub carrier binds its iroh path (`hub_carrier_iroh.rs`): `irohDirect` when it

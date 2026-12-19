@@ -130,9 +130,8 @@ const SESSION_SCOPED_EXCLUDED: &[&str] = &[
     method::MUX_MACHINE_FILES_CALL,
     method::MUX_MACHINE_PORTS_CALL,
     method::MUX_KEYS_MINT,
-    // Names a peer machine, never a session (`vm_host.rs`).
+    // Both name peer machines, never sessions (`vm_host.rs`, `autocloud_enroll.rs`).
     "_acpmux/vm_host",
-    // Names a peer machine, never a session (`autocloud_enroll.rs`).
     "_acpmux/autocloud_enroll",
     // Every live chat on this daemon (`host_notice.rs`).
     "_acpmux/host_notice",

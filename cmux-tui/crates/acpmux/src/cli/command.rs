@@ -1423,20 +1423,18 @@ pub enum Command {
     Config {
         #[arg(long)]
         show_token: bool,
-        /// Set a daemon host-wide setting as KEY=VALUE (for example,
-        /// `permissions.default=yolo` (yolo, standard, ask or default) for the
-        /// permission mode every new chat starts in, `permissions.codex=ask` for
-        /// one harness, `session.memory_mb=6144`, `session.swap_mb=2048`,
+        /// Set KEY=VALUE on this machine. Examples include `permissions.default=yolo`
+        /// (yolo, standard, ask or default), `permissions.codex=ask` for one harness,
+        /// `session.memory_mb=6144`, `session.swap_mb=2048`,
         /// `session.tasks_max=8192`, `session.sessions_tasks_max=131072`,
         /// `session.cpu_class=background`, `remote_daemon=127.0.0.1:PORT` or
         /// `lane_gh_broker=~/.cache/lane-gh-broker/broker.sock`, or on a lane machine
-        /// `lane_gh_carrier=OWNER[,OWNER...]` for lane-gh over the carrier, off by default). A value the
-        /// daemon would refuse to start with is refused and config.json is left as it was:
-        /// `transport.wireguard=true` needs `transport.wireguardStatic` in config.json first.
+        /// `lane_gh_carrier=OWNER[,OWNER...]` for lane-gh over the carrier (off by default).
+        /// Invalid settings leave config.json unchanged. `transport.wireguard=true` needs
+        /// `transport.wireguardStatic` in config.json first.
         /// `webRoots=/path/to/projects` replaces the folders served to remote connections
         /// immediately. Use a JSON array for several folders or `webRoots=none` to clear.
-        /// The hub carrier (`cmux remote ... --via-machine`) needs no setting here: a joined
-        /// machine runs it on its node key.
+        /// The hub carrier (`cmux remote ... --via-machine`) uses a joined machine's node key.
         #[arg(long, value_name = "KEY=VALUE")]
         set: Option<String>,
     },
