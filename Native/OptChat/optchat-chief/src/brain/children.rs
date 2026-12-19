@@ -369,6 +369,7 @@ impl Brain {
     /// (`on_session`) or `ORPHAN_WAIT` passes; `force` (that deadline) folds
     /// and ends it anyway.
     pub(super) fn adopt_orphans(&mut self, force: bool) {
+        self.orphan_stop_retry = None;
         if self.state.orphans.is_empty() {
             self.orphan_wait = None;
             return;
@@ -380,7 +381,8 @@ impl Brain {
         let mut gone = Vec::new();
         let mut running = false;
         for orphan in orphans {
-            let still_runs = !force
+            let still_runs = !orphan.owner_stopped
+                && !force
                 && matches!(
                     self.agents.session(&orphan.session),
                     Ok(Some(s)) if busy(s.status)
@@ -405,6 +407,10 @@ impl Brain {
                 }
                 Err(e) => {
                     (self.log)(&format!("orphan turn session {}: {e}", orphan.session));
+                    if orphan.owner_stopped {
+                        self.orphan_stop_retry =
+                            Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+                    }
                     self.state.orphans.push(orphan);
                 }
             }

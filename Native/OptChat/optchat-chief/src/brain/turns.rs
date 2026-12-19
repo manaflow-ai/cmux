@@ -458,6 +458,10 @@ impl Brain {
             .filter(|_| self.prewarm_ours != Some(false));
         let mut answers = self.state.carry_answers.clone();
         add_answers(&mut answers, self.answers_of(&items));
+        // With mixed receipts, an older refused steer can run after a
+        // newer one was read. Keep the reply anchored to the newest input
+        // and tell the harness the order without replaying the accepted one.
+        let delayed = self.order_delayed_answers(side.as_deref(), &items, &mut answers);
         // A new turn: what it saw and posted starts empty (landed_told.rs),
         // before its items are logged.
         self.turn_landed.clear();
@@ -650,6 +654,7 @@ impl Brain {
             .chain(computer.iter())
             .chain(home.iter())
             .chain(resumes.iter())
+            .chain(delayed.iter())
             .chain(turn_start.iter())
             .chain(checks.iter())
             .cloned()
@@ -976,7 +981,7 @@ impl Brain {
         // Each conversation's floor: every handled seq is logged or needed no
         // log, except what is still queued (other conversations' items wait).
         let handled = self.floor_of(None, self.handled);
-        let side_floors: Vec<(String, u64)> = items
+        let side_floors: std::collections::BTreeMap<String, u64> = items
             .iter()
             .filter_map(|q| q.conversation.clone())
             .map(|c| {
@@ -1001,17 +1006,22 @@ impl Brain {
                 if let Source::Resume { .. } = &item.source {
                     next.resumes.retain(|r| r.conversation != item.conversation);
                 }
-                if let (Some(c), Source::Message { seq, id, .. }) =
-                    (&item.conversation, &item.source)
-                {
-                    next.side.entry(c.clone()).or_default().handled(*seq, id);
+                if let Source::Message { seq, id, .. } = &item.source {
+                    if let Some(c) = &item.conversation {
+                        let saved = next.side.entry(c.clone()).or_default();
+                        saved.handled(side_floors[c], id);
+                        if *seq > saved.seq {
+                            saved.logged_ahead.insert(*seq, id.clone());
+                        }
+                    } else if *seq > handled {
+                        next.logged_ahead.insert(*seq, id.clone());
+                    }
                 }
             }
             for (c, floor) in &side_floors {
-                let saved = next.side.entry(c.clone()).or_default();
-                saved.seq = saved.seq.max(*floor);
+                next.side.entry(c.clone()).or_default().handled(*floor, "");
             }
-            next.logged_seq = handled;
+            next.set_logged_seq(handled);
             update(&mut next, done);
             writes = file.writes(&next);
             writes.clone()
@@ -1866,7 +1876,8 @@ impl Brain {
         self.turn_denied.clear();
         self.repeat_denials = 0;
         self.interrupt.set_gate(false);
-        if let Some(orphan) = outcome.orphan {
+        if let Some(mut orphan) = outcome.orphan {
+            orphan.owner_stopped = owner_stopped;
             self.state.orphans.push(orphan);
         }
         // E22: what this reply answers, and which of those messages still
@@ -2489,6 +2500,40 @@ pub(super) fn add_answers(answers: &mut Vec<String>, more: Vec<String>) {
 }
 
 impl Brain {
+    fn order_delayed_answers(
+        &self,
+        side: Option<&str>,
+        items: &[Queued],
+        answers: &mut [String],
+    ) -> Option<String> {
+        let ahead = match side {
+            Some(c) => &self.state.side.get(c)?.logged_ahead,
+            None => &self.state.logged_ahead,
+        };
+        if ahead.is_empty() {
+            return None;
+        }
+        let mut positions = std::collections::BTreeMap::new();
+        for (seq, id) in ahead {
+            if answers.contains(id) {
+                positions.insert(id.clone(), *seq);
+            }
+        }
+        let last = *positions.values().max()?;
+        let mut earlier = false;
+        for item in items {
+            if let Source::Message { id, seq, .. } = &item.source {
+                positions.insert(id.clone(), *seq);
+                earlier |= *seq < last;
+            }
+        }
+        if !earlier {
+            return None;
+        }
+        answers.sort_by_key(|id| positions.get(id).copied().unwrap_or_default());
+        Some("An earlier correction was delayed. A later correction already reached the previous turn. Keep the later correction where they conflict and do not repeat actions already taken.".into())
+    }
+
     /// E22: the message ids that `items` answer: a human message's own id,
     /// and for a subagent's report the messages of the turn that spawned it.
     pub(super) fn answers_of(&self, items: &[Queued]) -> Vec<String> {

@@ -44,6 +44,7 @@ impl Brain {
                         ));
                         self.handled = cursor;
                         self.state.logged_seq = cursor;
+                        self.state.logged_ahead.clear();
                         // Side conversations' replies stay.
                         self.state.outbox.retain(|e| e.conversation != old);
                         // A receipt in the old conversation grants no readiness
@@ -260,7 +261,7 @@ impl Brain {
             }
             self.reply_not_needed(std::slice::from_ref(&message.id));
             if !self.queued_messages_of(None) {
-                self.state.logged_seq = self.handled;
+                self.state.set_logged_seq(self.handled);
                 self.save();
                 self.set_cursor(self.handled);
                 self.settle_acks();
@@ -395,6 +396,17 @@ impl Brain {
             return;
         }
         self.handled = message.seq;
+        if self.state.logged_ahead.get(&message.seq) == Some(&message.id) {
+            // Already logged beyond an earlier queued message (e.g. Stop).
+            // Never wake it again or advance through the earlier message.
+            if !self.queued_messages_of(None) {
+                self.state.set_logged_seq(self.handled);
+                self.save();
+                self.set_cursor(self.handled);
+                self.settle_acks();
+            }
+            return;
+        }
         self.note_main_message(&message);
         // A reply's parent first, so the log holds what the reply points at and
         // the queued user message carries the inline reply context.
@@ -421,7 +433,7 @@ impl Brain {
         let summary_cmd = summary.clone();
         if self.try_command(&summary_cmd, &message, &text, None) {
             if !self.queued_messages_of(None) {
-                self.state.logged_seq = self.handled;
+                self.state.set_logged_seq(self.handled);
                 self.save();
                 self.set_cursor(self.handled);
                 self.settle_acks();
@@ -447,7 +459,7 @@ impl Brain {
             let lifts_floor = match self.admit(&summary_now, &message, &text, owner_msg, None) {
                 super::rights_gate::Admit::Answered => {
                     if !self.queued_messages_of(None) {
-                        self.state.logged_seq = self.handled;
+                        self.state.set_logged_seq(self.handled);
                         self.save();
                         self.set_cursor(self.handled);
                         self.settle_acks();
@@ -557,7 +569,7 @@ impl Brain {
             return;
         }
         if !self.queued_messages_of(None) {
-            self.state.logged_seq = self.handled;
+            self.state.set_logged_seq(self.handled);
             self.save();
             self.set_cursor(self.handled);
             self.settle_acks();

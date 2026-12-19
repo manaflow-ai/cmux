@@ -191,6 +191,25 @@ impl Brain {
         message: Message,
     ) {
         let handled = self.side_handled.get(conversation).copied().unwrap_or(0);
+        if message.seq > handled
+            && self
+                .state
+                .side
+                .get(conversation)
+                .is_some_and(|f| f.logged_ahead.get(&message.seq) == Some(&message.id))
+        {
+            self.side_handled
+                .insert(conversation.to_owned(), message.seq);
+            if !self.queued_messages_of(Some(conversation)) {
+                self.state
+                    .side
+                    .entry(conversation.to_owned())
+                    .or_default()
+                    .handled(message.seq, &message.id);
+                self.save();
+            }
+            return;
+        }
         let repeat = self
             .state
             .side

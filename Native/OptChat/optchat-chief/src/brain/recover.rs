@@ -107,11 +107,16 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
                 (Some(seq), Some(side)) => {
                     human = true;
                     let id = item.id.as_deref().unwrap_or("");
-                    state.side.entry(side.clone()).or_default().handled(seq, id);
+                    let floor = state.side.entry(side.clone()).or_default();
+                    if !floor.logged_ahead.contains_key(&seq) {
+                        floor.handled(seq, id);
+                    }
                 }
                 (Some(seq), None) => {
                     human = true;
-                    state.logged_seq = state.logged_seq.max(seq);
+                    if !state.logged_ahead.contains_key(&seq) {
+                        state.set_logged_seq(state.logged_seq.max(seq));
+                    }
                 }
                 _ => {}
             }
@@ -136,19 +141,24 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
     } else if !turn.pending_steer.is_empty()
         && let Some(conversation) = &turn.conversation
     {
-        // Only one ordered batch can be in flight. Advance over that batch
+        // The ordered batches on the wire are unresolved. Advance over them
         // without passing newer queued messages. A later reply to the original
         // turn must not claim these IDs.
         let mut ids = Vec::new();
         for (seq, id) in &turn.pending_steer {
             if state.conversation.as_ref() == Some(conversation) {
-                state.logged_seq = state.logged_seq.max(*seq);
+                if *seq > state.logged_seq.saturating_add(1) {
+                    state.logged_ahead.insert(*seq, id.clone());
+                } else {
+                    state.set_logged_seq(state.logged_seq.max(*seq));
+                }
             } else {
-                state
-                    .side
-                    .entry(conversation.clone())
-                    .or_default()
-                    .handled(*seq, id);
+                let floor = state.side.entry(conversation.clone()).or_default();
+                if *seq > floor.seq.saturating_add(1) {
+                    floor.logged_ahead.insert(*seq, id.clone());
+                } else {
+                    floor.handled(*seq, id);
+                }
             }
             ids.push(id.clone());
         }
@@ -202,7 +212,11 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
             // The fold position commits with the folded entries, so it is
             // never behind the log; the pending turn's copy can be.
             let after = turn.after.max(crate::state::folded(chat, &session));
-            state.orphans.push(Orphan { session, after });
+            state.orphans.push(Orphan {
+                session,
+                after,
+                owner_stopped: turn.owner_stopped,
+            });
             Vec::new()
         }
         None => vec![turn.session],

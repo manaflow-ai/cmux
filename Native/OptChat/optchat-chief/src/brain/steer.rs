@@ -43,6 +43,8 @@ pub(super) struct Steering {
     pub(super) id: u64,
     pub(super) key: String,
     pub(super) items: Vec<Queued>,
+    /// Delivery callbacks can arrive in a different order from the writes.
+    receipt: Option<Result<(), String>>,
     /// Revisions that were never part of the serialized request.
     pub(super) edited: std::collections::BTreeSet<String>,
 }
@@ -64,6 +66,12 @@ fn has_person(items: &[Queued]) -> bool {
     items
         .iter()
         .any(|i| matches!(i.source, Source::Message { .. }))
+}
+
+fn uncertain(reason: &str) -> bool {
+    reason.contains("steer.receipt_unknown")
+        || reason.contains("waiting for a steer failed")
+        || reason.contains("acpmux connection closed")
 }
 
 impl Brain {
@@ -100,7 +108,15 @@ impl Brain {
             self.interrupt_for_person("a person took over from a scheduled wake");
             return false;
         }
-        if self.steering.iter().any(|s| s.key == key) {
+        let family = self
+            .turn_engine
+            .as_ref()
+            .map(|e| self.family_of(&e.harness));
+        // The Codex bridges can refuse a steer after the write. Claude
+        // has its own unread-message deadline. Other ACP adapters, such
+        // as OpenCode and Antigravity, may hold every receipt until the
+        // combined turn ends. Serialize their writes, not their replies.
+        if family != Some(Family::Other) && self.steering.iter().any(|s| s.key == key) {
             return false;
         }
         // Unread steers of this turn are being taken back; the turn is cut
@@ -146,20 +162,15 @@ impl Brain {
         self.steer_seq += 1;
         let id = self.steer_seq;
         let prompt_id = format!("optchat-steer:{key}:{id}");
-        // Both Codex bridges can reject an injection after its write succeeded.
-        // Only the acknowledgement makes this part of the running turn.
-        let family = self
-            .turn_engine
-            .as_ref()
-            .map(|e| self.family_of(&e.harness));
         let pending = human_messages(&items);
         if !pending.is_empty()
             && let Some(turn) = self.state.turn.as_mut()
         {
-            turn.pending_steer = pending;
+            let previous = turn.pending_steer.len();
+            turn.pending_steer.extend(pending);
             if let Err(e) = self.file.save(&self.state) {
                 if let Some(turn) = self.state.turn.as_mut() {
-                    turn.pending_steer.clear();
+                    turn.pending_steer.truncate(previous);
                 }
                 for q in items.into_iter().rev() {
                     self.queue.push_front(q);
@@ -187,6 +198,7 @@ impl Brain {
             id,
             key,
             items,
+            receipt: None,
             edited: Default::default(),
         });
         let wait = match started {
@@ -213,28 +225,54 @@ impl Brain {
     /// back to the head of the queue, and a turn that still runs is stopped
     /// so the next one answers them.
     pub(super) fn steered(&mut self, id: u64, result: Result<(), String>) {
-        let Some(at) = self.steering.iter().position(|s| s.id == id) else {
+        let Some(sent) = self
+            .steering
+            .iter_mut()
+            .find(|s| s.id == id && s.receipt.is_none())
+        else {
             return;
         };
-        let mut steer = self.steering.remove(at);
+        sent.receipt = Some(result);
+        // Hold out-of-order callbacks behind earlier writes. A refused
+        // batch returns ahead of later input, including another refusal.
+        if self.steering.iter().any(|s| s.receipt.is_none()) {
+            return;
+        }
+        let mut requeued = 0;
+        let mut refused = false;
+        while !self.steering.is_empty() {
+            let mut steer = self.steering.remove(0);
+            if let Some(result) = steer.receipt.take() {
+                refused |= result.as_ref().is_err_and(|e| !uncertain(e)) && !steer.items.is_empty();
+                self.apply_receipt(steer, result, &mut requeued);
+            }
+        }
+        if !refused && self.phase == Phase::Running {
+            self.try_steer();
+        }
+        self.maybe_start_turn();
+    }
+
+    fn apply_receipt(
+        &mut self,
+        mut steer: Steering,
+        result: Result<(), String>,
+        requeued: &mut usize,
+    ) {
+        let id = steer.id;
         if let Some(turn) = self.state.turn.as_mut().filter(|t| t.key == steer.key) {
-            turn.pending_steer.clear();
+            let answered = human_messages(&steer.items);
+            turn.pending_steer.retain(|entry| !answered.contains(entry));
         }
         let current = self.phase == Phase::Running
             && self.state.turn.as_ref().is_some_and(|t| t.key == steer.key);
         if steer.items.is_empty() {
             // Retracted while awaiting a receipt. Neither a late success nor
             // a late refusal can put those words back in the conversation.
-            if current {
-                self.try_steer();
-            }
-            self.maybe_start_turn();
             return;
         }
         if let Err(reason) = &result
-            && (reason.contains("steer.receipt_unknown")
-                || reason.contains("waiting for a steer failed")
-                || reason.contains("acpmux connection closed"))
+            && uncertain(reason)
         {
             // A transport failure after handoff is not proof of refusal.
             // Replaying may repeat an external action. Retain the person's
@@ -266,10 +304,6 @@ impl Brain {
                 self.save();
                 self.flush_outbox();
             }
-            if current {
-                self.try_steer();
-            }
-            self.maybe_start_turn();
             return;
         }
         match result {
@@ -283,8 +317,9 @@ impl Brain {
                         false
                     } else { true }
                 });
-                for revision in revisions.into_iter().rev() {
-                    self.queue.push_front(revision);
+                for revision in revisions {
+                    self.queue.insert(*requeued, revision);
+                    *requeued += 1;
                 }
                 if current {
                     // Read: a later message may move the next long call too.
@@ -292,7 +327,6 @@ impl Brain {
                     if !steer.items.is_empty() {
                         self.log_delivered(&steer.items);
                     }
-                    self.try_steer();
                 } else {
                     // The turn read them and ended before this arrived.
                     self.log_items(&steer.items, |_, _| {});
@@ -323,8 +357,9 @@ impl Brain {
                 if e.contains("stopped before the agent read it") {
                     self.steer_left = Some(steer.key.clone());
                 }
-                for item in steer.items.into_iter().rev() {
-                    self.queue.push_front(item);
+                for item in steer.items {
+                    self.queue.insert(*requeued, item);
+                    *requeued += 1;
                 }
                 self.save();
                 if person {
@@ -332,7 +367,6 @@ impl Brain {
                 }
             }
         }
-        self.maybe_start_turn();
     }
 
     pub(super) fn release_turn_end(&mut self) {
@@ -387,7 +421,13 @@ impl Brain {
             return;
         }
         if self.deferred_turn_end.is_some() {
-            if let Some(id) = self.steering.iter().find(|s| s.key == key).map(|s| s.id) {
+            let missing: Vec<_> = self
+                .steering
+                .iter()
+                .filter(|s| s.key == key && s.receipt.is_none())
+                .map(|s| s.id)
+                .collect();
+            for id in missing {
                 self.steered(
                     id,
                     Err("steer.receipt_unknown: turn ended before receipt".into()),

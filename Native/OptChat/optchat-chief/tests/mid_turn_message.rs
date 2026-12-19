@@ -515,6 +515,67 @@ fn pending_receipt(
 }
 
 #[test]
+fn end_only_receipts_do_not_delay_the_next_correction() {
+    for name in ["antigravity", "opencode", "pi"] {
+        let (mut h, first) = pending_receipt(name, name, false);
+        let second = h.say("user_local", "second correction");
+        let count = h.agents.inner.lock().unwrap().steers.len();
+        assert_eq!(
+            count, 2,
+            "{name}: second correction must reach the running tool boundary"
+        );
+        let pending = &h.brain.state().turn.as_ref().unwrap().pending_steer;
+        assert_eq!(
+            pending,
+            &[
+                (first.seq, first.id.clone()),
+                (second.seq, second.id.clone())
+            ]
+        );
+        assert!(!h.log().iter().any(|(_, t)| t.contains("correction")));
+        h.agents.hold(false);
+        // Both delivery receipts come at turn end. The last waiter can wake first.
+        let mut receipts = vec![];
+        while receipts.len() < 2 {
+            match h.rx.recv_timeout(WAIT).unwrap() {
+                optchat_chief::brain::Input::Steered { id, result } => receipts.push((id, result)),
+                other => h.brain.step(other),
+            }
+        }
+        receipts.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
+        for (id, result) in receipts {
+            h.brain
+                .step(optchat_chief::brain::Input::Steered { id, result });
+        }
+        h.settle_posts();
+        assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+        let log: Vec<_> = h
+            .log()
+            .into_iter()
+            .filter(|(k, t)| k == "user" && t.contains("correction"))
+            .map(|(_, t)| t)
+            .collect();
+        assert_eq!(log.len(), 2, "{name}: {log:?}");
+        assert!(log[0].contains("old correction") && log[1].contains("second correction"));
+        assert!(h.brain.awaiting_replies().is_empty());
+    }
+}
+
+#[test]
+fn refused_end_only_corrections_are_requeued_in_input_order() {
+    let (mut h, _) = pending_receipt("opencode", "opencode", true);
+    h.say("user_local", "second correction");
+    let count = h.agents.inner.lock().unwrap().steers.len();
+    assert_eq!(count, 2);
+    h.agents.hold(false);
+    h.settle_posts();
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompts.len(), 2);
+    let next = serde_json::to_string(&inner.prompts[1]).unwrap();
+    assert!(next.find("old correction").unwrap() < next.find("second correction").unwrap());
+}
+
+#[test]
 fn codex_pending_stop_covers_already_queued_followups_only() {
     let (mut h, _) = codex_waiting_for_receipt(true);
     let second = h.say("user_local", "second correction");
@@ -756,7 +817,7 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
     h.brain.step(Input::Stop { reply });
     assert_eq!(answer.try_recv().unwrap()["stopped"], true);
     let (tx, _rx) = std::sync::mpsc::channel();
-    let restored = Brain::new(
+    let mut restored = Brain::new(
         h.chat.clone(),
         h.agents.clone(),
         settings(h.dir.path()),
@@ -764,7 +825,40 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
         tx,
         std::sync::Arc::new(|_| {}),
     );
+    let session = h
+        .brain
+        .state()
+        .turn
+        .as_ref()
+        .unwrap()
+        .session_id
+        .clone()
+        .unwrap();
+    assert!(
+        restored
+            .state()
+            .orphans
+            .iter()
+            .any(|o| o.session == session)
+    );
+    {
+        let mut inner = h.agents.inner.lock().unwrap();
+        inner
+            .session_status
+            .insert(session.clone(), "running".into());
+        inner.ended.clear();
+    }
+    restored.step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
+        Vec::new(),
+    )));
+    let ended = h.agents.inner.lock().unwrap().ended.clone();
     h.agents.hold(false);
+    assert_eq!(
+        ended,
+        [session],
+        "a confirmed Stop must survive a reconnect"
+    );
+    assert!(restored.state().orphans.is_empty());
     assert!(restored.state().resumes.is_empty());
     assert!(restored.awaiting_replies().is_empty());
     assert_eq!(
@@ -777,6 +871,67 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
             .len(),
         2
     );
+}
+
+#[test]
+fn stop_and_restart_preserve_an_earlier_restricted_message_once() {
+    use cmux_conversation::{Change, agent_sender::AgentSender};
+    use optchat_chief::{
+        brain::{Brain, Input},
+        daemon::DaemonEvent,
+        state::StateFile,
+    };
+    let (mut h, _) = codex_waiting_for_receipt(false);
+    let agent = AgentSender::new("lane-a", Some("question"), Some("t1")).unwrap();
+    let restricted = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let mut m = message(seq, "user_local", &agent.labelled("a separate question"));
+        m.client_msg_id = agent.client_msg_id("n1");
+        owner.messages.push(m.clone());
+        m
+    };
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message {
+            message: restricted.clone(),
+        },
+    }));
+    let later = h.say("user_local", "discard this correction");
+    let (reply, answer) = std::sync::mpsc::channel();
+    h.brain.step(Input::Stop { reply });
+    assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    assert!(h.brain.state().logged_seq < restricted.seq);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut config = settings(h.dir.path());
+    config.harness = "codex-acp".into();
+    config.codex_preset = Some("optchat-chief-codex-1a2b3c4d".into());
+    config
+        .families
+        .insert(config.harness.clone(), optchat_chief::acpmux::Family::Codex);
+    h.brain = Brain::new(
+        h.chat.clone(),
+        h.agents.clone(),
+        config,
+        StateFile::new(&h.dir.path().join("host.json")),
+        tx.clone(),
+        std::sync::Arc::new(|line| eprintln!("{line}")),
+    );
+    h.tx = tx;
+    h.rx = rx;
+    h.agents.hold(false);
+    assert!(
+        h.brain.state().logged_seq < restricted.seq,
+        "restart jumped over a queued message"
+    );
+    h.connect();
+    h.settle_posts();
+    assert!(h.brain.state().logged_seq >= later.seq);
+    assert!(h.brain.state().logged_ahead.is_empty());
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prompts.len(), 2);
+    assert_eq!(inner.specs.last().unwrap().policy, "ask");
+    assert_eq!(h.brain.state().last_answers, [restricted.id]);
 }
 
 #[test]
@@ -830,6 +985,51 @@ fn restart_preserves_unconfirmed_delivery_without_answering_later_messages() {
     for resume in &restored.state().resumes {
         for message in &resume.messages {
             assert!(!message.contains("old correction"));
+        }
+    }
+}
+
+#[test]
+fn a_later_receipt_does_not_skip_a_refusal_or_credit_a_lost_delivery() {
+    use optchat_chief::brain::Input;
+    for reason in ["steer refused", "steer.receipt_unknown"] {
+        let (mut h, first) = pending_receipt("antigravity", "antigravity", false);
+        let later = h.say("user_local", "second correction");
+        h.brain.step(Input::Steered {
+            id: 2,
+            result: Ok(()),
+        });
+        assert!(h.brain.state().logged_seq < first.seq);
+        h.brain.step(Input::Steered {
+            id: 1,
+            result: Err(reason.into()),
+        });
+        if reason == "steer refused" {
+            assert!(h.brain.state().logged_seq < first.seq);
+            assert_eq!(
+                h.brain.state().logged_ahead.get(&later.seq),
+                Some(&later.id)
+            );
+        }
+        h.agents.hold(false);
+        h.settle_posts();
+        assert!(h.brain.state().logged_seq >= later.seq);
+        assert!(h.brain.state().logged_ahead.is_empty());
+        let inner = h.agents.inner.lock().unwrap();
+        if reason == "steer refused" {
+            assert_eq!(inner.prompts.len(), 2);
+            // The refused steer superseded the turn. Its unanswered
+            // original and already-read correction are carried forward.
+            let ids = &h.brain.state().last_answers;
+            assert_eq!(ids, &["msg_1".to_string(), first.id, later.id]);
+            let text = serde_json::to_string(&inner.prompts[1]).unwrap();
+            assert!(text.contains("earlier correction was delayed"));
+            assert_eq!(text.matches("old correction").count(), 1);
+            assert_eq!(text.matches("second correction").count(), 1);
+        } else {
+            assert_eq!(inner.prompts.len(), 1);
+            assert!(h.brain.state().last_answers.contains(&later.id));
+            assert!(!h.brain.state().last_answers.contains(&first.id));
         }
     }
 }
