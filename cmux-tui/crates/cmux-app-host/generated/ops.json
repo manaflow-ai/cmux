@@ -7,6 +7,7 @@
     "agent.report",
     "agent_chat.list",
     "agent_cli.list",
+    "agent_tree.list",
     "agents.check_updates",
     "agents.cycle_variant",
     "agents.open",
