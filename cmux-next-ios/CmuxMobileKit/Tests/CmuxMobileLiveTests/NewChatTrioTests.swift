@@ -35,7 +35,9 @@ import Testing
         // An older Mac sends none: its last pick, its default, then the agents it can start.
         let older = try catalog("")
         #expect(older.newChatTrio == nil)
-        #expect(older.newChatAgents == ["claude", "codex", "gemini"])
+        // The default first, then the others in the catalog's own order (by name).
+        #expect(older.newChatAgents == ["claude"] + older.harnesses.map(\.id).filter { $0 != "claude" })
+        #expect(Set(older.newChatAgents) == ["claude", "codex", "gemini"])
         var picked = older
         picked.lastPicks = AgentLastPicks(lastAgent: "gemini")
         #expect(picked.newChatAgents == ["gemini", "claude", "codex"])
