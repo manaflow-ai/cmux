@@ -60,7 +60,7 @@ public struct TerminalTextSelection: Equatable, Sendable {
 
     /// What a long press at `point` selects: the whole link under it, its other rows
     /// included (a URL a program broke over rows), else the word (``word(at:line:columns:)``).
-    /// A press on a blank cell takes a link in the same column on the row below or above:
+    /// A press on a blank cell (a space, or past the row's text) takes a link in the same column on the row below or above:
     /// a finger's touch reads a little above where the person aimed, and a short row's blank
     /// end sits right over the long path an agent printed on the next row (T124).
     /// `line` reads a row's text; `link` finds the link that covers a cell.
@@ -68,7 +68,9 @@ public struct TerminalTextSelection: Equatable, Sendable {
                                link: (TerminalCellPoint) -> TerminalLink?) -> TerminalTextSelection {
         if let found = link(point) { return covering(found) }
         let byWord = word(at: point, line: line(point.row) ?? "", columns: columns)
-        guard byWord.anchor == byWord.head, !isWordCharacter(character(of: line(point.row), at: point.column)) else { return byWord }
+        // Only a blank cell (a space, or past the row's text) looks at the rows beside it: a
+        // press on a punctuation mark selects that mark.
+        guard byWord.anchor == byWord.head, character(of: line(point.row), at: point.column).isWhitespace else { return byWord }
         for row in [point.row + 1, point.row - 1] {
             if let found = link(TerminalCellPoint(row: row, column: point.column)) { return covering(found) }
         }

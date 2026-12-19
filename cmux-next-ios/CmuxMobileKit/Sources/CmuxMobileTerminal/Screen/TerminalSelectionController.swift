@@ -114,6 +114,7 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
 
     func clear() {
         stopAutoscroll()
+        pressedSelection = nil
         guard selection != nil else { return }
         selection = nil
         menu?.dismissMenu()
@@ -126,6 +127,12 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
         guard current.start.row + delta >= 0 else { return clear() }
         current.anchor.row += delta
         current.head.row += delta
+        // A press still held keeps what it took on the same text.
+        if var pressed = pressedSelection {
+            pressed.anchor.row += delta
+            pressed.head.row += delta
+            pressedSelection = pressed
+        }
         selection = current
     }
 
@@ -257,7 +264,8 @@ final class TerminalSelectionController: NSObject, @MainActor UIEditMenuInteract
         if !autoscrollMovesHead, let handle = dragging { point.y += handle == .start ? 10 : -10 }
         guard let cell = cellAt(point) else { return }
         if autoscrollMovesHead {
-            current.head = cell
+            // The press's word or link stays whole; the selection grows from it to the finger.
+            if let pressed = pressedSelection { current = pressed.extended(to: cell) } else { current.head = cell }
         } else if let handle = dragging {
             current.move(handle, to: cell)
             dragging = current.headHandle

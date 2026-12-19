@@ -40,6 +40,16 @@ import Testing
         #expect(blank == TerminalTextSelection(anchor: cell(2, 10), head: cell(2, 10)))
     }
 
+    /// Only a blank cell looks at the rows beside it: a press on a punctuation mark above a
+    /// link selects the mark.
+    @Test func aPressOnPunctuationAboveALinkSelectsThePunctuation() {
+        let rows = ["  done !", "  https://cmux.com/docs/ios"]
+        let finder = finder(rows, columns: 40)
+        let pressed = TerminalTextSelection.pressed(at: cell(0, 7), line: { rows.indices.contains($0) ? rows[$0] : nil },
+                                                    columns: 40, link: { finder.link(row: $0.row, column: $0.column) })
+        #expect(pressed == TerminalTextSelection(anchor: cell(0, 7), head: cell(0, 7)))
+    }
+
     /// A finger that trembles on the pressed link keeps the whole link; moving past it extends.
     @Test func aPressThatMovesInsideTheSelectionKeepsIt() {
         let link = TerminalTextSelection(anchor: cell(1, 12), head: cell(1, 55))
