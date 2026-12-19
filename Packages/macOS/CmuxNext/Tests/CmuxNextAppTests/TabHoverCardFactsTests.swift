@@ -234,6 +234,27 @@ struct TabHoverCardFactsTests {
         #expect(TabHoverCardLines.oneLine(" \n\t ") == nil)
     }
 
+
+    @Test func boundedPreviewMatchesFullWhitespaceNormalization() {
+        let limit = TabHoverCardLines.maxLatest
+        let pieces = ["x", "word \n\t", "字", "👩‍💻", "🇨🇦", "a\u{0301}", " \u{0301}x",
+                      "\u{0600}a", "\u{00a0}z", "\u{2003}z", "\r\n", " "]
+        let sizes = [0, 1, 119, 120, limit - 1, limit, limit + 1, 400, 4_000]
+        for piece in pieces {
+            for size in sizes {
+                let input = " \n" + String(repeating: piece, count: size) + "\t "
+                let full = input.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                let expected: String? = full.isEmpty ? nil : full.count <= limit ? full : String(full.prefix(limit - 1)) + "…"
+                let actual = TabHoverCardLines.oneLine(input)
+                #expect(actual.map { Array($0.utf8) } == expected.map { Array($0.utf8) })
+            }
+        }
+        let nearLimit = String(repeating: "a", count: limit - 1)
+        #expect(TabHoverCardLines.oneLine(nearLimit + "x   ") == nearLimit + "x")
+        #expect(TabHoverCardLines.oneLine(nearLimit + "xy") == nearLimit + "…")
+        #expect(TabHoverCardLines.oneLine(String(repeating: " ", count: 100_000) + "x") == "x")
+    }
+
     @Test func aTabsCardDrawsNoSecondSpinnerByItsTitle() {
         var item = TabItem(id: TabID("t-spin"), title: "Chat", subtitle: "~/x", icon: .icon(.agentChat))
         item.indicator = .working
