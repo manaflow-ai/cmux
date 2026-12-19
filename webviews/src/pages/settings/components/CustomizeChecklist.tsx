@@ -19,6 +19,7 @@ import {
   checklistGroups,
   filterGroups,
   setupEntryName,
+  totals,
   SIDEBAR_LOOK_KEY,
   sidebarLookOf,
   toggleRowsByGroup,
@@ -204,6 +205,8 @@ export function CustomizeChecklistView({
   const [standupOpen, setStandupOpen] = useState(standupOpenAtFirst);
   const shown = filterGroups(groups, query);
   const searching = query.trim() !== "";
+  const summary = totals(groups);
+  const active = groups.flatMap((group) => group.items).filter((item) => item.on);
   return (
     <section className="group" data-card="customizeChecklist" data-checklist-layout={layout} id="customize-checklist">
       <div className="checklist-title-row">
@@ -222,6 +225,40 @@ export function CustomizeChecklistView({
         )}
       </div>
       {standupOpen && standup && <StandupPanel standup={standup} />}
+      <div className="customize-overview" data-customize-overview="">
+        <div className="customize-overview-head">
+          <span className="customize-overview-title">{t("settingsPage.customizeChecklist.title")}</span>
+          <span className="customize-overview-count" data-customize-active-count="">
+            {t("settingsPage.customizeChecklist.count", String(summary.on), String(summary.total))}
+          </span>
+        </div>
+        {active.length > 0 && (
+          <div
+            className="customize-active-items"
+            data-customize-active=""
+            aria-label={t("settingsPage.customizeChecklist.title")}
+          >
+            {active.map((item) => {
+              const locked = item.locked !== null;
+              return (
+                <button
+                  type="button"
+                  className="customize-active-item"
+                  data-customize-active-item={item.id}
+                  aria-pressed="true"
+                  disabled={locked}
+                  title={item.locked ?? (item.detail || item.help || undefined)}
+                  key={item.id}
+                  onClick={() => onToggle(item, false)}
+                >
+                  <Icon name="check" />
+                  <span>{item.title}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
       <label className="search checklist-search" htmlFor={searchId}>
         <Icon name="search" />
         <Input

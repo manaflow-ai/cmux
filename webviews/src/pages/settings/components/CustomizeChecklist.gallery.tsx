@@ -41,7 +41,8 @@ async function load() {
   installCatalog((await import("../generated/strings.json")).default);
   const { CustomizeChecklistView } = await import("./CustomizeChecklist");
   const { turnOffTargets } = await import("./turnOffTargets");
-  const { checklistGroups, toggleRowsByGroup, SIDEBAR_LOOK_KEY, sidebarLookOf } = await import("../customizeChecklist");
+  const { checklistGroups, toggleRowsByGroup, SIDEBAR_LOOK_KEY, sidebarLookOf, setupEntryName } =
+    await import("../customizeChecklist");
   const { shippedLooks } = await import("../customizeLooks");
   const { schema } = await import("../schema");
   const { homes } = await import("../categories");
@@ -157,6 +158,22 @@ async function load() {
     const onToggle = (item: ChecklistItem, next: boolean) => {
       const picked = sidebarLookOf(item);
       if (picked !== null) return setLook(next ? picked : "cmux");
+      if (item.group === "library" || item.group === "code") {
+        const name = item.id.slice(8);
+        return setActiveLibrary((before) => ({
+          ...before,
+          entries: before.entries.map((entry) => (entry.name === name ? { ...entry, on: next } : entry)),
+        }));
+      }
+      if (item.group === "looks" && !item.installs) {
+        const look = looks.find((each) => `look:${each.id}` === item.id);
+        if (!look) return;
+        const name = setupEntryName(look.id);
+        return setActiveLibrary((before) => ({
+          ...before,
+          entries: before.entries.map((entry) => (entry.name === name ? { ...entry, on: next } : entry)),
+        }));
+      }
       if (item.group === "experiments" || item.group === "labs" || item.group === "all")
         setOn((before) => ({ ...before, [item.id]: next }));
     };
