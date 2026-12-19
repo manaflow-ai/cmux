@@ -9,6 +9,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextHomeEngine
+import CmuxNextOnboarding
 import CmuxNextSettings
 import CmuxNextTerminal
 import os
@@ -74,10 +75,14 @@ final class QuitCoordinator {
         shortcutGuard.onHeldQuit = { [weak self] in self?.requestQuit(.interactive) }
     }
 
+    /// A window-scoped dialog would appear inside the tour's covered workspace.
+    private var tourIsPresented: Bool { services.onboarding.immersiveController?.isPresented == true }
+
     /// Whether this run of Quit waits instead (`QuitShortcutGuard.holds`): the shortcut's first press
     /// asks "Quit cmux?" in the active window (Quit, Cancel, "Don't ask again").
     func holdsShortcutQuit(_ invocation: ActionInvocation) -> Bool {
-        let enabled = !isQuitting && (services.settings?.snapshot.warnBeforeQuitShortcut ?? CmuxConfigSnapshot.warnBeforeQuitShortcutDefault)
+        let enabled = !isQuitting && !tourIsPresented
+            && (services.settings?.snapshot.warnBeforeQuitShortcut ?? CmuxConfigSnapshot.warnBeforeQuitShortcutDefault)
         return shortcutGuard.holds(invocation, event: services.inputDispatch.event, enabled: enabled,
                                     qwerty: services.registry.matchesQwertyPositions) { [weak self] in self?.askShortcutQuit($0) ?? false }
     }
@@ -173,7 +178,7 @@ final class QuitCoordinator {
 
     /// The unsaved step for `origin` (`QuitUnsavedStep.resolve`).
     private func resolveUnsaved(_ origin: QuitOrigin) async -> Bool {
-        let window = sheetWindow()
+        let window = tourIsPresented ? nil : sheetWindow()
         return await QuitUnsavedStep.resolve(origin, registry: unsaved, scope: window.map { .window($0) } ?? .app,
                                              writeDrafts: { [drafts = services.recoveryDrafts] in await drafts.writePending() })
     }
