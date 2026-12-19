@@ -24,6 +24,8 @@ public nonisolated struct OmnibarPreloadRequest: Equatable, Sendable {
         guard !popup.rows.isEmpty, !popup.stale else { return nil }
         let text = state.edit.userText
         guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        // A web row must never hand the predictor an internal link as its typed text.
+        guard !BrowserURLResolver.containsCmuxLink(text) else { return nil }
         let current = popup.selected.flatMap { popup.rows.indices.contains($0) ? $0 : nil } ?? 0
         guard let first = match(popup.rows[current], index: current) else { return nil }
         var matches = [first]
@@ -67,7 +69,7 @@ public nonisolated struct OmnibarPreloadRequest: Equatable, Sendable {
                 switch reason {
                 case .commit(let url), .open(let url, _): return (url, popupWasOpen && !pasted)
                 case .cancel: return (nil, true)
-                case .blur, .keyword, .switchToTab: return (nil, false)
+                case .blur, .keyword, .switchToTab, .cmuxLink: return (nil, false)
                 }
             default: continue
             }

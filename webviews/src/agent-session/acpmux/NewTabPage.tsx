@@ -15,6 +15,7 @@ import { useLastPick } from "./lastPick";
 import { ArrowUpIcon } from "./ComposerPickers";
 import { ComposerFoot } from "./ComposerFoot";
 import { useRowFit } from "./composerRowFit";
+import { containsPairingLink, isCmuxLink } from "./newTabIntent";
 import { MarkdownField, type MarkdownFieldHandle } from "./MarkdownField";
 import { useComposerSettings } from "./composerSettings";
 import type { AcpmuxSnapshot } from "./model";
@@ -294,6 +295,11 @@ export function NewTabPage({
   const make = (next: TabKind, value: string, folder?: string) => {
     setOpenFailed(undefined);
     const attachments = next === "agent" ? attachmentRef.current : [];
+    const localLink = next === "agent" && !attachments.length && isCmuxLink(value);
+    if (localLink || (next !== "browser" && containsPairingLink(value))) {
+      make("browser", value);
+      return;
+    }
     const chat = next === "agent" && harness ? { harness, ...(chipModel ? { model: chipModel } : {}) } : undefined;
     if (next === "agent" && command.intercept(value, harness, attachments.length)) return;
     // `/customize …` goes as the ask it stands for (customizeCommand.ts). Here, the one place every

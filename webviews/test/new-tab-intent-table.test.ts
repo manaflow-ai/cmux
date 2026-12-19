@@ -32,6 +32,31 @@ test("go/gday opens http://go/gday first, with the web search and Ask still offe
   expect(list.some((row) => row.type === "ask")).toBe(true);
 });
 
+test("a cmux link offers only a local open, including before the host validates the target", () => {
+  const context = { omnibar: EMPTY_OMNIBAR, ask };
+  for (const text of [
+    "cmux-nightly://tab/tab_0123456789abcdef0123456789abcdef",
+    "CMUX-DEV-test://workspace/missing",
+    "cmux-nightly://stashed",
+    "cmux-dev-test://mac-screen",
+    "cmux://unknown",
+    "cmux://tab/%",
+    "https://www.cmux.com/deeplink/artifact?id=demo",
+    "https://cmux.com/ja/deeplink/artifact?id=demo",
+    "https://cmux.com/zh-CN/deeplink/artifact/?id=demo",
+  ]) {
+    expect(screenRows(`  ${text} `, context)).toEqual([{ type: "open", url: text, text }]);
+    expect(isAddress(text)).toBe(true);
+  }
+  const prompt = "explain cmux://tab/example";
+  const rows = screenRows(prompt, context);
+  expect(rows.some((row) => row.type === "search")).toBe(false);
+  expect(rows.some((row) => row.type === "ask")).toBe(true);
+  expect(isAddress(prompt)).toBe(false);
+  expect(screenRows("!echo cmux://tab/example", context)).toEqual([]);
+  expect(screenRows("cmux://tab/example?next=cmux-vnc://pair", context)).toEqual([]);
+});
+
 test("a pasted URL with an encoded query space opens by default", () => {
   const text = "https://example.com/search?q=a b";
   const rows = screenRows(text, { omnibar: EMPTY_OMNIBAR, ask });

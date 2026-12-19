@@ -46,8 +46,6 @@ extension BrowserChromeView {
     func performOmnibarEnd(_ event: OmnibarEvent) {
         let provider = tab as? any BrowserOmniboxKeywordProviding
         switch event {
-        case .didBeginEditing:
-            break
         case .didEndEditing(.commit(let url)):
             // The person's own navigation replaces the address the page slept on.
             wakingAddress = nil
@@ -63,9 +61,11 @@ extension BrowserChromeView {
             provider?.omniboxKeywordEntered(extensionID, text: text, disposition: disposition)
         case .didEnterKeywordInBackground(let extensionID, let text):
             provider?.omniboxKeywordEntered(extensionID, text: text, disposition: .newBackgroundTab)
+        case .didEndEditing(.cmuxLink(let text, let background)):
+            addressBar.suggestionEngine.openCmuxLink(text, background)
         case .didEndEditing(.switchToTab(let key)):
             addressBar.suggestionEngine.revealTab(key)
-        case .didEndEditing(.cancel), .didEndEditing(.blur):
+        case .didBeginEditing, .didEndEditing(.cancel), .didEndEditing(.blur):
             break
         }
     }

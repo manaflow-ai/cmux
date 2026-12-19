@@ -18,6 +18,8 @@ public nonisolated struct OmniboxRemoteSuggestions {
         guard !trimmed.isEmpty, trimmed.utf16.count <= OmniboxText.maxInputLength else { return false }
         // A pairing link's room secret never reaches a search engine, wherever it sits in the text.
         if BrowserURLResolver.containsPairingLink(trimmed) { return false }
+        // Keep a partial or malformed app link local even before both slashes are present.
+        if BrowserURLResolver.containsCmuxLink(trimmed) { return false }
         if case .url = resolver.destination(for: trimmed) { return false }
         let lowered = trimmed.lowercased()
         if lowered.hasPrefix("/") || lowered.hasPrefix("~") || lowered.hasPrefix("file:") || lowered.contains("://") { return false }

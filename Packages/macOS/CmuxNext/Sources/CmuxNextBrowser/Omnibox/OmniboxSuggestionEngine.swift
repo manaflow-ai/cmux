@@ -52,6 +52,10 @@ public final class OmniboxSuggestionEngine {
     private var openTabTask: Task<Void, Never>?
     /// Reveals the tab of a chosen Switch to Tab row (the App's tab search path).
     public var revealTab: (String) -> Void = { _ in }
+    /// Handles a deliberate commit in the app, outside browser navigation.
+    public var openCmuxLink: (String, Bool) -> Void = { _, _ in }
+    /// A local destination's strip title and workspace. Nil for a target the app can't name here.
+    public var cmuxLinkPreview: (URL) -> (title: String, workspace: String?)? = { _ in nil }
     /// Phase B: remote search suggestions (off until the App gives a fetcher).
     public var remote = OmniboxRemoteConfiguration()
     /// Checks whether a bare typed word is an intranet host (`wiki`); nil
@@ -133,11 +137,32 @@ public final class OmniboxSuggestionEngine {
         }
     }
 
+    /// Retain the full destination, even for open tabs. Selection goes through the same link
+    /// handler as Return (including session turn anchors and recovery if the tab closed).
+    private func cmuxLinkRow(_ url: URL) -> BrowserSuggestion {
+        let preview = remote.isPrivate ? nil : cmuxLinkPreview(url)
+        let detail = preview?.workspace.map { "\(Strings.switchToTab) · \($0)" } ?? "cmux"
+        var row = BrowserSuggestion(kind: .navigate, title: preview?.title ?? BrowserURLDisplay.displayText(for: url),
+                                    detail: detail, url: url, score: 1000)
+        row.isWhatYouTyped = true
+        row.inlineCompletable = false
+        return row
+    }
+
     /// Rows of `request` as they become ready. Cancelling the iteration
     /// (the controller's next query) cancels the work.
     public func deliveries(for request: OmniboxRequest) -> AsyncStream<OmniboxDelivery> {
         let (stream, continuation) = AsyncStream.makeStream(of: OmniboxDelivery.self, bufferingPolicy: .bufferingNewest(8))
         let text = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // An app link only needs a local description. Never pass the input to providers, DNS or search.
+        if BrowserURLResolver.containsCmuxLink(text) {
+            if request.gate.isCurrent(request.generation) {
+                let rows = BrowserURLResolver.cmuxLinkURL(text).map { [cmuxLinkRow($0)] } ?? []
+                continuation.yield(.local(rows))
+            }
+            continuation.finish()
+            return stream
+        }
         var resolver = self.resolver
         resolver.urlResolver.allowsChromiumSchemes = request.allowsChromiumSchemes
         let query = OmniboxLocalQuery(

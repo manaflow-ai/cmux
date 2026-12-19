@@ -1,3 +1,5 @@
+import CmuxNextBrowser
+import CmuxNextDaemon
 import CmuxNextActions
 import CmuxNextLayout
 import CmuxNextPages
@@ -82,5 +84,50 @@ enum CmuxAppLinks {
     /// The link `url` opens in this app (``DeepLink/appLink(for:linkScheme:chiefHost:)``).
     static func link(for url: URL, linkScheme: String, chiefHost: String?) -> DeepLink? {
         DeepLink.appLink(for: url, linkScheme: linkScheme, chiefHost: chiefHost)
+    }
+}
+
+@MainActor
+extension CmuxAppLinks {
+    /// Install browser suggestions and route user submissions through link.open.
+    static func installOmnibarLinks(on engine: OmniboxSuggestionEngine, profile: BrowserProfileID, services: AppServices) {
+        let bookmarks = services.bookmarks
+        BookmarkSuggestionFeed.follow(bookmarks, profile: bookmarks.profile(of: profile), into: engine)
+        engine.openCmuxLink = { [weak services] text, background in
+            guard let services else { return }
+            NewTabSubmit.openTyped(text, registry: services.registry, linkScheme: services.linkScheme, background: background)
+        }
+        engine.cmuxLinkPreview = { [weak services] url in
+            guard let services else { return nil }
+            return preview(url, profile: profile, services: services)
+        }
+    }
+
+    private static func preview(_ url: URL, profile: BrowserProfileID, services: AppServices) -> (title: String, workspace: String?)? {
+        guard let link = CmuxAppLinks.link(for: url, linkScheme: services.linkScheme, chiefHost: services.agentTabs.chiefHost) else { return nil }
+        let key: String
+        switch link.target {
+        case .tab(let id):
+            key = id
+        case .session(let id, _):
+            guard let shown = services.agentTabs.tab(showing: id) else { return nil }
+            key = shown
+        case .pane(let id):
+            guard let pane = services.pane(id: id), let selected = DeepLinkNavigator(services: services).selectedTab(of: pane) else { return nil }
+            key = selected
+        case .workspace(let id):
+            guard let workspace = services.machines.daemons.workspace(resourceID: id)?.0, !services.windows.isIncognito(workspace: workspace.id) else { return nil }
+            return (workspace.displayName, nil)
+        default:
+            return nil
+        }
+        guard let (tab, pane) = services.locateTab(key),
+              let workspace = services.daemon(for: pane).store.workspace(containing: pane.handle),
+              !services.windows.isIncognito(workspace: workspace.id),
+              !services.cache.browserTabs.isIncognitoTab(tab.id),
+              tab.kind != .browser || services.browserProfiles.engineProfile(for: tab, incognito: false) == profile else { return nil }
+        let title = TabTitleResolver(services: services).title(tab, incognito: false)
+        let order = workspace.screens.flatMap(\.columns).flatMap { $0.layout.paneIDs }
+        return (title, NewTabSubmit.location(workspace.displayName, panes: order, selected: pane.handle, label: RightSidebarStrings.untitledPane))
     }
 }

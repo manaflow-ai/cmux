@@ -95,7 +95,7 @@ nonisolated extension OmnibarStep {
     mutating func keywordQuery(_ keyword: OmnibarKeyword) {
         state.generation &+= 1
         // A search engine session has no rows: Enter searches with the engine.
-        guard keyword.searchEngine == nil else {
+        guard keyword.searchEngine == nil, !BrowserURLResolver.containsCmuxLink(state.edit.userText) else {
             closePopup()
             effects.append(.cancelQuery)
             return
