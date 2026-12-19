@@ -21,7 +21,7 @@ import { useT } from "./i18n";
 export function DictationMic({ dictation, strip = true }: { dictation: Dictation; strip?: boolean }) {
   const { dictation: item } = useComposerChrome();
   const running = isActive(dictation.state);
-  const sources = useDictationSourceItems();
+  const sources = useDictationSourceItems(dictation);
   return (
     // A session still running ends with its button.
     <HideableChrome className="acpmux-mic-menu" item={item} menuItems={sources} onHide={() => dictation.cancel()}>
@@ -33,7 +33,7 @@ export function DictationMic({ dictation, strip = true }: { dictation: Dictation
 
 /// The mic menu's sources, the picked one checked: cmux, macOS Dictation, then each app this Mac
 /// has. A picked app this Mac no longer lists stays, so the pick can be seen and changed.
-function useDictationSourceItems(): ContextMenuItem[] {
+function useDictationSourceItems(dictation: Dictation): ContextMenuItem[] {
   const t = useT();
   const { dictationSource } = useComposerSettings();
   const apps = useDictationApps();
@@ -44,7 +44,9 @@ function useDictationSourceItems(): ContextMenuItem[] {
       id: `dictation-source-${id}`,
       label: t("dictation.dictateWith", { name: dictationSourceName(id, t) }),
       checked: dictationSource === id,
-      onSelect: () => setDictationSource(id),
+      onSelect: () => {
+        void setDictationSource(id).finally(() => dictation.startWithSource?.(id));
+      },
     }));
-  }, [t, dictationSource, apps]);
+  }, [t, dictationSource, apps, dictation]);
 }

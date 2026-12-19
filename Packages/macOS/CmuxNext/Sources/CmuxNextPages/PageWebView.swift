@@ -54,8 +54,8 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     var storedPassesScrollWheel = false
     var storedFileDrop: PageFileDrop?
     var storedContextMenuEditor: (@MainActor (NSMenu) -> Void)?
-    /// Delivers router envelopes in order, rendering large ones off the main actor.
-    let scripts: PageScriptPipeline
+    public var onContextMenuPick: (@MainActor (String) -> Void)?
+    let scripts: PageScriptPipeline // delivers router envelopes in order, rendering large ones off main
     /// The bridge the script FIFO and ``evaluateInPage(_:)`` use: WebKit's, or Chromium's while a
     /// Chromium page shows the document.
     let scriptTarget: PageScriptTarget

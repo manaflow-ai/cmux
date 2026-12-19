@@ -190,7 +190,7 @@ extension AgentPaneView {
                 if AgentPaneContextMenu.popUpAnchor(report: body) == nil { self?.menuReports.reported() }
             }
             page.chromiumMenuWait = { [weak self] in await self?.menuReports.untilReported() }
-            page.contextMenuEditor = edit
+            installDictationHandoffHooks(on: page, editor: edit)
             return
         }
         if let view = webView as? AgentPaneWKWebView { (view.onFilesDropped, view.onPaste) = (dropped, pasted) }
@@ -212,7 +212,7 @@ extension AgentPaneView {
         }
         page?.removeMessageHandler(Self.contextMenuHandler)
         page?.chromiumMenuWait = nil
-        page?.contextMenuEditor = nil
+        removeDictationHandoffHooks()
         page?.onFilesDropped = nil
         page?.onPaste = nil
         page?.onFilesChosen = nil
