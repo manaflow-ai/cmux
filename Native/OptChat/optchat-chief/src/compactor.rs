@@ -1921,8 +1921,13 @@ impl AcpmuxCompactor {
 }
 
 fn trace_context(request: &CompactRequest) -> Value {
+    // Distinguish the original history, the per-node instructions/input
+    // and the available answer space without logging their contents.
     json!({
         "bytes": request.context.len(),
+        "system_bytes": request.system.len(),
+        "step_bytes": request.step.len(),
+        "room_bytes": request.room(),
         "hash": crate::trace::hash(&request.context),
         "pieces": crate::trace::pieces(&request.context),
         "system_hash": crate::trace::hash(&request.system),

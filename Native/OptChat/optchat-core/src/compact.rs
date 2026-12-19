@@ -228,6 +228,13 @@ impl std::fmt::Display for MissingNode {
 
 impl std::error::Error for MissingNode {}
 
+// Give the model an everyday unit as well as the hard byte limit. Keep
+// this in the per-node step so saved prompts and marked cache prefixes
+// are unchanged.
+const FIT: &str = "Use short clauses, about 60 English words or 150 Japanese characters. \
+Keep each topic, exact IDs, latest decisions, limits and blockers. \
+Save space by combining repeated facts and omitting filler. The byte limit is this wide:";
+
 /// The call that builds `node`. Its view is the compaction view, up to the
 /// node, and stops at the first unbuilt line, so no call ever sees a
 /// placeholder or half a message (spec 4).
@@ -258,11 +265,7 @@ pub fn compact_request(
         None => {
             let (kind, text) = store.message(node.i);
             let total = text.chars().count();
-            let head = format!(
-                "Compaction: compress message {} into one line of at most {NODE} bytes\n\
-                 (about 70 words), the length of this ruler:\n{RULER}\n",
-                node.i
-            );
+            let head = CompactRequest::message_heading(node.i);
             if total > STEP_MESSAGE {
                 // Deviation (README): the spec sends the message whole, which
                 // a paste larger than the model's context fails on every try.
@@ -288,7 +291,7 @@ pub fn compact_request(
             let tb = store.node(b).ok_or(MissingNode(b))?;
             format!(
                 "Compaction: merge lines {} and {}, adjacent, into one line of at most\n\
-                 {NODE} bytes (about 70 words), the length of this ruler:\n{RULER}\n\
+                 {NODE} bytes. {FIT}\n{RULER}\n\
                  <chat> may hold their messages, {} to {}, in more detail: take details\n\
                  of them from there too.\n<input>\n{}\n{}\n</input>",
                 a.name(),
@@ -322,6 +325,14 @@ fn cut_middle(text: &str, keep: usize) -> String {
 }
 
 impl CompactRequest {
+    /// The same size instructions for a real leaf and a full-view probe.
+    pub fn message_heading(index: u64) -> String {
+        format!(
+            "Compaction: compress message {index} into one line of at most {NODE} bytes.\n\
+             {FIT}\n{RULER}\n"
+        )
+    }
+
     /// The bytes the model may write: NODE, less the cut prefix the host
     /// adds in front of a cut message's line.
     pub fn room(&self) -> usize {
@@ -442,12 +453,28 @@ pub fn size_check_for(tries: &[String], limit: usize, input: &str) -> SizeCheck 
             last.len()
         ));
     }
+    // A fresh retry sees the complete input. Repeating a cut-off copy of
+    // the draft used to anchor it on the first part of a merge, often at
+    // the same size. Estimate a usable word count from this draft's actual
+    // density. A line without word boundaries gets a character count.
+    let words = last.split_whitespace().count();
+    let chars = last.chars().count();
+    let (count, unit) = if words.saturating_mul(12) >= chars {
+        (words, "words")
+    } else {
+        (chars, "characters")
+    };
+    // Give the next draft a little more headroom after each overshoot.
+    // This is a writing aid. The byte check and final choice stay exact.
+    let percent = 92 - 5 * tries.len().saturating_sub(1).min(3);
+    let target = limit.saturating_mul(percent) / 100;
+    let aim = (count.saturating_mul(target) / last.len()).max(1);
     SizeCheck::Retry(format!(
-        "Too long: your last line for this <input> was {} bytes,\n\
-         over the {limit}-byte limit. Write the whole line again, cutting just\n\
-         enough of the least valuable items to fit before this cut:\n{}| ← LIMIT",
-        last.len(),
-        cut_at_bytes(last, limit)
+        "Too long: your last line was {} bytes ({count} {unit}), over the {limit}-byte limit. \
+         Rewrite the whole <input> in about {aim} {unit} ({target} bytes). \
+         Keep both ends, latest corrections, prohibitions and exact identifiers. \
+         Use short clauses and drop repeated details. Output only the line.",
+        last.len()
     ))
 }
 
