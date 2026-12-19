@@ -1585,17 +1585,46 @@ def test_production_release_credential_scope() -> None:
     workflow = (ROOT / ".github" / "workflows" / "ios-app-store.yml").read_text(encoding="utf-8")
     step = workflow.split("      - name: Check release credential scope", 1)[1].split("      - name:", 1)[0]
     guard = textwrap.dedent(step.split("run: |", 1)[1].split("          umask", 1)[0])
-    release = dict(SHA="8dd29490c77346eebd4ecf967c16c026fe9c3503", VERSION="1.0.3",
-                   FINAL_BUILD_NUMBER="20261217234039", ASC_API_KEY_ID="EXAMPLE123",
-                   ASC_API_ISSUER_ID="94d76068-119d-45cd-8700-86eb7a1a6235", ASC_API_KEY_P8_BASE64="fixture")
-    for change, allowed in [({}, True), ({"SHA": "b" * 40}, False), ({"VERSION": "1.0.2"}, False),
-                            ({"FINAL_BUILD_NUMBER": "20261217234040"}, False), ({"ASC_API_KEY_ID": ""}, False),
-                            ({"ASC_API_KEY_ID": "../invalid"}, False), ({"ASC_API_ISSUER_ID": "wrong"}, False),
-                            ({"ASC_API_KEY_P8_BASE64": ""}, False),
-                            ({"ASC_API_KEY_ID": "RUML2V4CW7", "VERSION": "1.0.3"}, True),
-                            ({"ASC_API_KEY_ID": "RUML2V4CW7", "ASC_API_ISSUER_ID": "wrong"}, False)]:
-        result = subprocess.run(["bash", "-c", guard], env={**release, **change}, capture_output=True)
-        _check((result.returncode == 0) == allowed, f"release credential scope for {list(change)}")
+    _check("ref: ${{ github.sha }}" in workflow and "path: .workflow-src" in workflow
+           and "            .github/ios-app-store" in workflow, "checkout includes the approval from main")
+    _check("run-name: cmux iOS ${{ inputs.version }} (${{ inputs.build_number }}) at ${{ inputs.sha }}" in workflow,
+           "the release owner can identify a run by version, build and source")
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        trusted = root / ".workflow-src"
+        subprocess.run(["git", "init", "-q", str(trusted)], check=True)
+        relative = ".github/ios-app-store/approved-build"
+        approval = trusted / relative
+        approval.parent.mkdir(parents=True)
+        source, version, build = "a" * 40, "1.2.3", "20261218012345"
+        expected = f"{version} {build} {source}\n"
+
+        def record(value: str) -> str:
+            approval.write_text(value)
+            subprocess.run(["git", "add", relative], cwd=trusted, check=True)
+            subprocess.run(["git", "-c", "user.name=ci", "-c", "user.email=ci@example.org", "commit",
+                            "--no-gpg-sign", "-qm", "scope"], cwd=trusted, check=True)
+            return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=trusted, text=True).strip()
+
+        approved = record(expected)
+        extra = record(expected + expected)
+        current = record(f"{version} {build} {'b' * 40}\n")
+        # Neither the working tree nor the checked-out app can supply approval.
+        approval.write_text(expected)
+        (root / relative).parent.mkdir(parents=True)
+        (root / relative).write_text(expected)
+        release = dict(SHA=source, VERSION=version, FINAL_BUILD_NUMBER=build, GITHUB_SHA=approved,
+                       ASC_API_KEY_ID="EXAMPLE123", ASC_API_ISSUER_ID="94d76068-119d-45cd-8700-86eb7a1a6235",
+                       ASC_API_KEY_P8_BASE64="fixture", PATH=os.environ["PATH"])
+        for change, allowed in [({}, True), ({"SHA": "b" * 40}, False), ({"VERSION": "1.2.4"}, False),
+                                ({"FINAL_BUILD_NUMBER": "20261218012346"}, False), ({"GITHUB_SHA": current}, False),
+                                ({"GITHUB_SHA": extra}, False), ({"GITHUB_SHA": "0" * 40}, False),
+                                ({"ASC_API_KEY_ID": ""}, False), ({"ASC_API_KEY_ID": "../invalid"}, False),
+                                ({"ASC_API_ISSUER_ID": "wrong"}, False), ({"ASC_API_KEY_P8_BASE64": ""}, False),
+                                ({"ASC_API_KEY_ID": "RUML2V4CW7", "GITHUB_SHA": current}, True),
+                                ({"ASC_API_KEY_ID": "RUML2V4CW7", "ASC_API_ISSUER_ID": "wrong"}, False)]:
+            result = subprocess.run(["bash", "-c", guard], env={**release, **change}, cwd=root, capture_output=True)
+            _check((result.returncode == 0) == allowed, f"release credential scope for {list(change)}")
 
 
 def test_production_dispatch_inputs() -> None:
