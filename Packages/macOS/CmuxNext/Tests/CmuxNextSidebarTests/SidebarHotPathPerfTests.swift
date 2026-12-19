@@ -307,16 +307,16 @@ import Testing
         #expect(firstResolved[LayoutItemID("itm-account")]?.title == "Leo")
         #expect(model.resolvedItemInfo == firstResolved)
 
-        let revBeforeAvatar = model.itemInfoRevision
+        let revBeforeAvatar = model.modelCaches.itemInfoRevision
         model.profileAvatar = SidebarAvatar(name: "Alex", color: .green)
-        #expect(model.itemInfoRevision != revBeforeAvatar)
+        #expect(model.modelCaches.itemInfoRevision != revBeforeAvatar)
         #expect(model.resolvedItemInfo[LayoutItemID("itm-account")]?.title == "Alex")
         sidebar.renderNow()
         #expect(sidebar.drawnItemInfo[LayoutItemID("itm-account")]?.title == "Alex")
 
-        let revBeforeInfo = model.itemInfoRevision
+        let revBeforeInfo = model.modelCaches.itemInfoRevision
         model.itemInfo[LayoutItemID("itm-home")] = SidebarItemInfo(title: "Home Updated", symbol: "house", badge: 3)
-        #expect(model.itemInfoRevision != revBeforeInfo)
+        #expect(model.modelCaches.itemInfoRevision != revBeforeInfo)
         sidebar.renderNow()
         #expect(sidebar.drawnItemInfo[LayoutItemID("itm-home")]?.badge == 3)
 

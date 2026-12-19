@@ -52,9 +52,7 @@ public final class SidebarModel {
     /// The settled chats of `contentRevision` (`settledChats()`): one Rust call per change of the rows, not per layout.
     @ObservationIgnored var settleCache: (revision: UInt64, settled: Set<WorkspaceID>)?
     @ObservationIgnored var parentTitlesCache: (revision: UInt64, parents: [WorkspaceID: WorkspaceID], titles: [WorkspaceID: String])? // `parentTitles(_:)`
-    @ObservationIgnored var dayBoundsCache: (start: Date, end: Date, timeZone: TimeZone, calendar: Calendar.Identifier)?
-    @ObservationIgnored var resolvedItemInfoCache: (revision: UInt64, infos: [LayoutItemID: SidebarItemInfo])?
-    @ObservationIgnored var profilesRevision: UInt64 = 0, layoutRevision: UInt64 = 0, itemInfoRevision: UInt64 = 0, transientTopItemsRevision: UInt64 = 0
+    @ObservationIgnored var modelCaches = SidebarModelCaches()
     /// Each row's base content, and Rust's fold and machine-mark replies, across layout passes (``RowContentCache``,
     /// ``RustReplyCache``): a relayout for one row remakes only that row and asks Rust only for its list.
     let rowContents = RowContentCache()
@@ -214,30 +212,16 @@ public final class SidebarModel {
         set { selectedItem = newValue.map(SidebarItem.workspace) }
     }
     /// Profiles in order (the bar at the bottom center). The bar hides while there is at most one.
-    public var profiles: [SidebarProfile] = [] { didSet { if profiles != oldValue { profilesRevision &+= 1 } } }
-    /// The profile this window shows.
+    public var profiles: [SidebarProfile] = [] { didSet { if profiles != oldValue { modelCaches.profilesRevision &+= 1 } } }
     public var activeProfileID: ProfileKey?
-    /// The section layout to draw (plans/cmux-next/sidebar-sections.md): the App fills it with the store's document
-    /// plus pending intents. A whole read wakes on every document batch (its revision moves): read ``layoutRefs``.
     public var layout: SidebarLayoutDocument = .defaults {
-        didSet { layoutRefs.note(layout); if layout != oldValue { layoutRevision &+= 1; if profileAvatar != nil { itemInfoRevision &+= 1; resolvedItemInfoCache = nil } } }
+        didSet { layoutRefs.note(layout); if layout != oldValue { modelCaches.layoutRevision &+= 1; if profileAvatar != nil { modelCaches.itemInfoRevision &+= 1; modelCaches.resolvedItemInfo = nil } } }
     }
-    /// Whether `layout` holds an item of a ref, one observed cell per ref read (Chief, Home): a batch that places no such item wakes no reader.
     @ObservationIgnored public let layoutRefs = SidebarLayoutRefs()
-    /// References hidden from list rows after the document arranges machine and group items.
     @ObservationIgnored public var hiddenItemRefs: Set<LayoutItemRef> = []
-    /// How layout items draw, by item id. Built-ins without an entry draw
-    /// their own title and symbol.
-    public var itemInfo: [LayoutItemID: SidebarItemInfo] = [:] { didSet { if itemInfo != oldValue { itemInfoRevision &+= 1; resolvedItemInfoCache = nil } } }
-    /// Client-only items above the top band's sections (the What's New item
-    /// after an update). Never in `layout`: they cannot be moved, edited or
-    /// hidden, and activate like any item (`SidebarIntent.activateItem`).
-    /// An item with an anchor (`SidebarTransientItem.after`) draws right after it instead
-    /// (`placingTransientItems`): the Channels entry after Home.
-    public var transientTopItems: [SidebarTransientItem] = [] { didSet { if transientTopItems != oldValue { transientTopItemsRevision &+= 1 } } }
-    /// The current profile's avatar: the account item draws it as the
-    /// profile control (`resolvedItemInfo`; SIDEBAR-FOOTER-AND-SPACE-MENU amendment 2).
-    public var profileAvatar: SidebarAvatar? { didSet { if profileAvatar != oldValue { itemInfoRevision &+= 1; resolvedItemInfoCache = nil } } }
+    public var itemInfo: [LayoutItemID: SidebarItemInfo] = [:] { didSet { if itemInfo != oldValue { modelCaches.itemInfoRevision &+= 1; modelCaches.resolvedItemInfo = nil } } }
+    public var transientTopItems: [SidebarTransientItem] = [] { didSet { if transientTopItems != oldValue { modelCaches.transientTopItemsRevision &+= 1 } } }
+    public var profileAvatar: SidebarAvatar? { didSet { if profileAvatar != oldValue { modelCaches.itemInfoRevision &+= 1; modelCaches.resolvedItemInfo = nil } } }
     /// Apps whose sections and items draw nothing (installed but hidden or
     /// disabled, D55); the App fills it from its one presence rule
     /// (`AppsService.presence`). The layout keeps their places.
@@ -839,7 +823,7 @@ public final class SidebarModel {
     func listOptions() -> SidebarLayoutOptions {
         var o = rowOptions()
         o.activeWorkspaceID = activeWorkspaceID
-        applyRowPresentationOptions(to: &o)
+        SidebarRowPatchOptions.applyPresentation(from: self, to: &o)
         o.hidesWorkspaces = hidesWorkspaces
         if listsArchived { (o.archiveSection, o.foldsArchived) = (false, false) }
         return o

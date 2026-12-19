@@ -143,7 +143,7 @@ extension SidebarListView {
     /// Lightweight options for in-place row patches: avoids structural-only work (`blockHeights`, `settledChats`,
     /// `workspaceKeycaps`, full `parentTitles`) that `patchRowsNow` never reads.
     func patchRowOptions(drawnTree: SidebarSessionTreeState?) -> SidebarLayoutOptions {
-        var o = model.rowPatchOptions()
+        var o = SidebarRowPatchOptions.make(from: model)
         o.pullRequests = SidebarSessionTree.shared.pullRequests
         o.sessionTree = drawnTree
         return o
