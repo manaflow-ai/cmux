@@ -6,7 +6,7 @@ import Dispatch
 import Foundation
 
 /// Why a helper did not finish the handshake, in terms a helper's author can act on.
-nonisolated enum RemoteLayerHandshakeFailure: Equatable, Sendable {
+nonisolated enum RemoteLayerHandshakeFailure: Error, Equatable, Sendable {
     /// The process ended before it finished the handshake: it crashed, was killed, or exited on launch.
     case ended(RemoteLayerHelperExit)
     /// The process is running but the pane channel closed: it never reached, or closed, CMUX_REMOTE_LAYER_FD.
@@ -129,7 +129,7 @@ nonisolated final class RemoteLayerDoctorProbe: Sendable {
     /// The exit, once the helper ends or `timeout` passes (nil: still running).
     func waitForExit(timeout: Duration) async -> RemoteLayerHelperExit? {
         if let exit = seen.exit.withLock({ $0 }) { return exit }
-        let wake = AsyncStream.makeStream(of: Void.self)
+        let wake = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingOldest(1))
         seen.waiters.withLock { $0.append(wake.continuation) }
         // The exit may have landed between the first read and registering.
         if let exit = seen.exit.withLock({ $0 }) { wake.continuation.finish(); return exit }
