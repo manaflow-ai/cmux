@@ -10,9 +10,9 @@ package final class LinkDragGhost {
     private static let maxWidth: CGFloat = 320
 
     package init(title: String) {
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: TypeScale.body, weight: TypeScale.emphasis)
-        label.textColor = .labelColor
+        let label = ThemedLabel(labelWithString: title)
+        label.font = Typography.bodyEmphasized
+        label.ink = .primary
         label.lineBreakMode = .byTruncatingMiddle
         label.maximumNumberOfLines = 1
         let height: CGFloat = 28

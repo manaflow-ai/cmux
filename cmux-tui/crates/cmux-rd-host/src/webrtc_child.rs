@@ -75,7 +75,7 @@ pub fn run(args: &[String]) -> i32 {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use std::ffi::{CString, c_char, c_void};
+    use std::ffi::{c_char, c_void, CString};
     use std::ptr;
 
     type CFTypeRef = *const c_void;
@@ -156,7 +156,11 @@ mod platform {
 
     impl Owned {
         fn new(object: CFTypeRef, what: &str) -> Result<Self, String> {
-            if object.is_null() { Err(format!("{what} failed")) } else { Ok(Self(object)) }
+            if object.is_null() {
+                Err(format!("{what} failed"))
+            } else {
+                Ok(Self(object))
+            }
         }
     }
 
@@ -168,7 +172,11 @@ mod platform {
     }
 
     fn status(result: OSStatus, what: &str) -> Result<(), String> {
-        if result == 0 { Ok(()) } else { Err(format!("{what} returned {result}")) }
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(format!("{what} returned {result}"))
+        }
     }
 
     /// Spawns `executable` suspended on this process's stdio, checks its code, lets it run and
