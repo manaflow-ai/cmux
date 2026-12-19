@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50489788524",
+  "recorded_at": "2026-12-19T13:04:25Z",
+  "reason": "cmux-tui f2c10d1c06b4 changes the image's cmux-tui (pinned 43ba72d2092c)",
+  "dry_run": false,
+  "cmux_tui": "f2c10d1c06b4ca8ef6ac15bbd19e0b8c5c332a85",
+  "fixes": [
+    {
+      "sha": "f2c10d1c06b4ca8ef6ac15bbd19e0b8c5c332a85",
+      "mergedAt": "2026-12-19T12:39:48Z",
+      "subject": "build(cmux-tui-util): gate rusqlite and user-settings behind default features (#86965)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T13:04:25Z",
+    "snapshot_id": "sh-0cf2b10c2e6044ed95572cf07ffb339f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50489788524): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ccb92f22b6aaee334244d6c5802c4fc068e1911a",
+    "image": "cloud-native-auto-f2c10d1c-50489788524-1",
+    "revision": "ci-50489788524-1",
+    "at": "2026-12-19T13:04:25Z"
+  },
+  "rolled_back": false
+}
