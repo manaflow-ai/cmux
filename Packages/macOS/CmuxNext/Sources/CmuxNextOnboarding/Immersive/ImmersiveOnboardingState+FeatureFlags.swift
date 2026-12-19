@@ -174,7 +174,7 @@ public extension ImmersiveOnboardingState {
         onRefreshFeatureFlags = { [weak self] in self?.isSignedInToCmux = isSignedIn(); refresh() }
         onRecordFeatureFlagExposure = recordExposure
         onTrackAnalyticsEvent = OnboardingAnalytics.deduplicatedTracker(trackEvent)
-        let openCheckout = openCheckoutURL ?? { _ = NSWorkspace.shared.openInForeground($0) }
+        let openCheckout = openCheckoutURL ?? { [weak self] in self?.model.services.openExternal($0) }
         onOpenBilling = { [weak self] plan in
             self?.onTrackAnalyticsEvent?("onboarding_cta_clicked", OnboardingAnalytics.ctaProps(stage: self?.stage ?? .pricingWall, action: "open_billing", plan: plan ?? "default"))
             // task-owner: one checkout start; it can fetch the URL before the browser opens.
