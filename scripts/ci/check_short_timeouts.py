@@ -12,9 +12,12 @@ from __future__ import annotations
 import argparse
 import bisect
 import json
+import multiprocessing
 import os
 import re
 import subprocess
+import sys
+import threading
 from pathlib import Path
 from typing import Iterable
 
@@ -66,7 +69,10 @@ def _mask(text: str) -> str:
     """Blank comments and string literals while preserving line positions."""
 
     def blank(match: re.Match[str]) -> str:
-        return "".join("\n" if char == "\n" else " " for char in match.group(0))
+        chunk = match.group(0)
+        if "\n" not in chunk:
+            return " " * len(chunk)
+        return "\n".join(" " * len(part) for part in chunk.split("\n"))
 
     return _MASK_TOKEN.sub(blank, text)
 
@@ -181,9 +187,12 @@ def _hit(hits: list[dict], pattern: str, line: int, source: str, lines: list[str
 def scan_source(text: str, rel: str) -> list[dict]:
     """Return short-timeout hits for one repository-relative source file."""
 
-    if Path(rel).suffix not in SOURCE_SUFFIXES or not any(rel.startswith(p) for p in PATH_PREFIXES):
+    dot = rel.rfind(".")
+    if dot == -1 or rel[dot:] not in SOURCE_SUFFIXES or not rel.startswith(PATH_PREFIXES):
         return []
     if _rust_test_file(rel):
+        return []
+    if CANDIDATE.search(text) is None:
         return []
     raw_lines = text.splitlines()
     masked = _mask(text)
@@ -191,7 +200,10 @@ def scan_source(text: str, rel: str) -> list[dict]:
         masked = _strip_rust_test_modules(masked)
     lines = masked.splitlines()
     line_starts = [0]
-    line_starts.extend(index + 1 for index, char in enumerate(masked) if char == "\n")
+    pos = masked.find("\n")
+    while pos != -1:
+        line_starts.append(pos + 1)
+        pos = masked.find("\n", pos + 1)
     hits: list[dict] = []
 
     for index, line in enumerate(lines):
@@ -269,18 +281,42 @@ def scan_tree(root: Path = ROOT) -> dict[str, int]:
     return {key: len(lines) for key, lines in scan_tree_lines(root).items()}
 
 
+def _scan_timeout_file(item: tuple[str, str]) -> list[tuple[str, int]]:
+    rel, full = item
+    try:
+        with open(full, "r", encoding="utf-8") as handle:
+            text = handle.read()
+    except (OSError, UnicodeDecodeError):
+        return []
+    hits = scan_source(text, rel)
+    return [(f"{rel}:{hit['pattern']}", hit["line"]) for hit in hits]
+
+
 def scan_tree_lines(root: Path = ROOT) -> dict[str, list[int]]:
     """Like scan_tree, but each file:pattern key maps to the line numbers of its hits."""
 
+    work = [(rel, str(path)) for rel, path in source_files(root)]
     counts: dict[str, list[int]] = {}
-    for rel, path in source_files(root):
-        try:
-            hits = scan_source(path.read_text(encoding="utf-8"), rel)
-        except (OSError, UnicodeDecodeError):
-            continue
-        for hit in hits:
-            key = f"{rel}:{hit['pattern']}"
-            counts.setdefault(key, []).append(hit["line"])
+    if (
+        len(work) >= 64
+        and sys.modules.get(__name__) is not None
+        and len(threading.enumerate()) == 1
+    ):
+        workers = min(os.cpu_count() or 1, 8)
+        if workers > 1:
+            try:
+                ctx = multiprocessing.get_context("fork")
+                chunk = max(8, min(64, len(work) // (workers * 4)))
+                with ctx.Pool(processes=workers) as pool:
+                    for group in pool.map(_scan_timeout_file, work, chunksize=chunk):
+                        for key, line in group:
+                            counts.setdefault(key, []).append(line)
+                return dict(sorted(counts.items()))
+            except Exception:
+                pass
+    for item in work:
+        for key, line in _scan_timeout_file(item):
+            counts.setdefault(key, []).append(line)
     return dict(sorted(counts.items()))
 
 

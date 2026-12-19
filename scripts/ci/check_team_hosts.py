@@ -20,11 +20,15 @@ each team name and address.
 """
 from __future__ import annotations
 
+from collections import Counter
 import hashlib
 import json
+import multiprocessing
+import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,27 +43,93 @@ TEAM_HOST_SHA256 = frozenset({
 })
 
 
+_TEAM_HOST_DIGESTS = frozenset(bytes.fromhex(h) for h in TEAM_HOST_SHA256)
+
+
 def matches(text: str, hashes: frozenset[str] = TEAM_HOST_SHA256) -> int:
-    return sum(1 for word in WORD.findall(text) if hashlib.sha256(word.encode()).hexdigest() in hashes)
+    digests = _TEAM_HOST_DIGESTS if hashes is TEAM_HOST_SHA256 else frozenset(bytes.fromhex(h) for h in hashes)
+    sha256 = hashlib.sha256
+    total = 0
+    for word, count in Counter(WORD.findall(text)).items():
+        if sha256(word.encode()).digest() in digests:
+            total += count
+    return total
 EXEMPT = re.compile(
     r"(^|/)(tests?|fixtures?|testdata|evals?|measure|examples)/|_tests?\.(rs|py)$|(^|/)tests\.rs$|^cmux-tui/crates/cmux-egress/hosts\.txt$|(^|/)test_[^/]*\.py$|\.md$"
 )
 
 
-def counts(root: Path = ROOT) -> dict[str, int]:
-    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", *TREES],
-                         check=True, capture_output=True).stdout.decode().split("\0")
-    found: dict[str, int] = {}
-    for rel in filter(None, out):
-        if EXEMPT.search(rel):
-            continue
+_WORD_B = re.compile(rb"\d{1,3}(?:\.\d{1,3}){3}|[A-Za-z0-9][A-Za-z0-9-]*")
+_POOL_ROOT = ""
+_POOL_DIGESTS: frozenset[bytes] = frozenset()
+
+
+def _scan_team_host_chunk(rels: list[str]) -> list[tuple[str, int]]:
+    root_str = _POOL_ROOT
+    digests = _POOL_DIGESTS
+    sha256 = hashlib.sha256
+    word_hit_b: dict[bytes, bool] = {}
+    out_hits: list[tuple[str, int]] = []
+    for rel in rels:
         try:
-            text = (root / rel).read_text(errors="replace")
-        except (OSError, UnicodeError):
+            with open(os.path.join(root_str, rel), "rb") as handle:
+                raw = handle.read()
+        except OSError:
             continue
-        n = matches(text)
+        n = 0
+        if raw.isascii():
+            for word_b, count in Counter(_WORD_B.findall(raw)).items():
+                hit = word_hit_b.get(word_b)
+                if hit is None:
+                    hit = sha256(word_b).digest() in digests
+                    word_hit_b[word_b] = hit
+                if hit:
+                    n += count
+        else:
+            text = raw.decode("utf-8", errors="replace")
+            for word, count in Counter(WORD.findall(text)).items():
+                word_b = word.encode()
+                hit = word_hit_b.get(word_b)
+                if hit is None:
+                    hit = sha256(word_b).digest() in digests
+                    word_hit_b[word_b] = hit
+                if hit:
+                    n += count
         if n:
-            found[rel] = n
+            out_hits.append((rel, n))
+    return out_hits
+
+
+def counts(root: Path = ROOT) -> dict[str, int]:
+    global _POOL_ROOT, _POOL_DIGESTS
+    root_str = str(root)
+    out = subprocess.run(["git", "-C", root_str, "ls-files", "-z", "--", *TREES],
+                         check=True, capture_output=True).stdout.decode("utf-8", errors="replace").split("\0")
+    rels = [rel for rel in out if rel and not EXEMPT.search(rel)]
+    digests = frozenset(bytes.fromhex(h) for h in TEAM_HOST_SHA256)
+    _POOL_ROOT = root_str
+    _POOL_DIGESTS = digests
+    found: dict[str, int] = {}
+    if (
+        len(rels) >= 128
+        and sys.modules.get(__name__) is not None
+        and len(threading.enumerate()) == 1
+    ):
+        workers = min(os.cpu_count() or 1, 8)
+        if workers > 1:
+            try:
+                ctx = multiprocessing.get_context("fork")
+                chunk_size = max(32, (len(rels) + workers - 1) // workers)
+                chunks = [rels[i:i + chunk_size] for i in range(0, len(rels), chunk_size)]
+                with ctx.Pool(processes=workers) as pool:
+                    for group in pool.map(_scan_team_host_chunk, chunks):
+                        for rel, n in group:
+                            found[rel] = n
+                return found
+            except Exception:
+                pass
+    for rel, n in _scan_team_host_chunk(rels):
+        found[rel] = n
     return found
 
 

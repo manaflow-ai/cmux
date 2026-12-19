@@ -1089,7 +1089,8 @@ def go_eval(expression: str, consts: dict[str, str]) -> str | None:
 def load_yaml(path: Path):
     import yaml  # noqa: PLC0415 - the one dependency; CI installs PyYAML
 
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=loader)
 
 
 def mapping(value) -> dict:

@@ -334,11 +334,12 @@ def jobs(trees: Iterable[tuple[str, Path]]) -> list[tuple[str, str, str]]:
     # Imported here, not at the top: the runners job runs `--list-runners` on a bare Python with no PyYAML.
     import yaml  # noqa: PLC0415
 
+    loader = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
     found = []
     for branch, directory in trees:
         for path in sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")]):
             # BaseLoader keeps every scalar a string, as GitHub reads them.
-            doc = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader) or {}
+            doc = yaml.load(path.read_text(encoding="utf-8"), Loader=loader) or {}
             for job_id, job in ((doc.get("jobs") or {}) if isinstance(doc, dict) else {}).items():
                 if isinstance(job, dict):
                     found.append((f"{branch}:{path.name}", job_id, runs_on_text(job)))

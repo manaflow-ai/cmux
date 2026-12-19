@@ -90,10 +90,11 @@ def job_hits(job: dict) -> list[str]:
 def hits(files: list[Path]) -> list[tuple[str, str, list[str]]]:
     import yaml  # noqa: PLC0415
 
+    loader = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
     found = []
     for path in files:
         text = path.read_text(encoding="utf-8")
-        doc = yaml.load(text, Loader=yaml.BaseLoader) or {}
+        doc = yaml.load(text, Loader=loader) or {}
         jobs = doc.get("jobs") if isinstance(doc, dict) else None
         # A provenance job frozen to GitHub-hosted Ubuntu (`# github-hosted-required:`): npm provenance, PyPI trusted
         # publishing and artifact attestations accept only GitHub's OIDC from a hosted runner (.github/runners.json

@@ -23,9 +23,13 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import multiprocessing
+import os
 import re
+import stat
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,24 +72,71 @@ FAST_TOKENS = (
 )
 
 
+_SOURCE_EXTS = frozenset((
+    "rs", "swift", "ts", "tsx", "js", "mjs", "cjs", "py", "go", "sh",
+    "kt", "java", "c", "cc", "cpp", "m", "mm", "h",
+))
+_FAST_TOKENS_B = tuple(tok.encode("ascii") for tok in FAST_TOKENS)
+
+
+def _scan_crypto_file(item: tuple[str, str]) -> tuple[str, int] | None:
+    root_str, rel = item
+    full = os.path.join(root_str, rel)
+    try:
+        st = os.lstat(full)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    try:
+        with open(full, "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        return None
+    if not any(tok in raw for tok in _FAST_TOKENS_B):
+        return None
+    text = raw.decode("utf-8", errors="replace")
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    n = sum(1 for _ in COMPILED.finditer(text))
+    return (rel, n) if n else None
+
+
 def counts(root: Path = ROOT) -> dict[str, int]:
-    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], check=True, capture_output=True).stdout
+    root_str = str(root)
+    out = subprocess.run(["git", "-C", root_str, "ls-files", "-z"], check=True, capture_output=True).stdout
+    work: list[tuple[str, str]] = []
+    for rel in out.decode("utf-8", errors="replace").split("\0"):
+        if not rel:
+            continue
+        dot = rel.rfind(".")
+        if dot == -1 or rel[dot + 1:] not in _SOURCE_EXTS:
+            continue
+        if EXEMPT.search(rel):
+            continue
+        work.append((root_str, rel))
     found: dict[str, int] = {}
-    for rel in filter(None, out.decode().split("\0")):
-        if not SOURCE.search(rel) or EXEMPT.search(rel):
-            continue
-        path = root / rel
-        if path.is_symlink() or not path.is_file():
-            continue
-        try:
-            text = path.read_text(errors="replace")
-        except FileNotFoundError:
-            continue
-        if not any(tok in text for tok in FAST_TOKENS):
-            continue
-        n = sum(1 for _ in COMPILED.finditer(text))
-        if n:
-            found[rel] = n
+    if (
+        len(work) >= 128
+        and sys.modules.get(__name__) is not None
+        and len(threading.enumerate()) == 1
+    ):
+        workers = min(os.cpu_count() or 1, 8)
+        if workers > 1:
+            try:
+                ctx = multiprocessing.get_context("fork")
+                chunk = max(32, min(256, len(work) // (workers * 8)))
+                with ctx.Pool(processes=workers) as pool:
+                    for res in pool.map(_scan_crypto_file, work, chunksize=chunk):
+                        if res is not None:
+                            found[res[0]] = res[1]
+                return found
+            except Exception:
+                pass
+    for item in work:
+        res = _scan_crypto_file(item)
+        if res is not None:
+            found[res[0]] = res[1]
     return found
 
 

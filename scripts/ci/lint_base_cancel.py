@@ -51,12 +51,12 @@ KNOWN_OK = {
 }
 
 
-class _Loader(yaml.SafeLoader):
+class _Loader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):
     pass
 
 
 def _construct_mapping(loader, node, deep=False):
-    mapping = yaml.SafeLoader.construct_mapping(loader, node, deep=deep)
+    mapping = _Loader.__mro__[1].construct_mapping(loader, node, deep=deep)
     mapping["__line__"] = node.start_mark.line + 1
     return mapping
 
@@ -64,7 +64,7 @@ def _construct_mapping(loader, node, deep=False):
 _Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
 # YAML 1.1 reads a bare `on` as True; keep it a string.
 _Loader.yaml_implicit_resolvers = {k: [(t, r) for t, r in v if t != "tag:yaml.org,2002:bool"]
-                                   for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()}
+                                   for k, v in _Loader.__mro__[1].yaml_implicit_resolvers.items()}
 
 
 # ---------------------------------------------------------------- GitHub expression evaluation
@@ -393,8 +393,17 @@ def callers_of(files):
     """callee file name -> the docs of the workflows that call it (`uses: ./.github/workflows/<name>`)."""
     out = {}
     for f in files:
-        doc = load(f)
-        if not doc:
+        try:
+            text = f.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if "./.github/workflows/" not in text:
+            continue
+        try:
+            doc = yaml.load(text, Loader=_Loader)
+        except yaml.YAMLError:
+            continue
+        if not isinstance(doc, dict):
             continue
         for job_id, job in (doc.get("jobs") or {}).items():
             uses = job.get("uses") if isinstance(job, dict) else None

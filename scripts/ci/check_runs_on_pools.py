@@ -207,18 +207,20 @@ def workflow_files(args: list[str]) -> list[Path]:
 def hits(files: list[Path]) -> list[tuple[str, str, list[str]]]:
     import yaml  # noqa: PLC0415
 
+    loader = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
     found = []
     for path in files:
         text = path.read_text(encoding="utf-8")
-        doc = yaml.load(text, Loader=yaml.BaseLoader) or {}
+        doc = yaml.load(text, Loader=loader) or {}
         jobs = doc.get("jobs") if isinstance(doc, dict) else None
-        marked = marked_jobs(text, EPHEMERAL_MARK) | marked_jobs(text, HOSTED_MARK)
+        hosted_marked = marked_jobs(text, HOSTED_MARK)
+        marked = marked_jobs(text, EPHEMERAL_MARK) | hosted_marked
         one_job = marked_jobs(text, ONE_JOB_MARK)
         for job_id, job in (jobs or {}).items():
             if not isinstance(job, dict) or (path.name, job_id) in EXCEPTIONS:
                 continue
             labels = [label for label in job_hits(job)
-                      if not (job_id in marked and (label.startswith("blacksmith-") or job_id in marked_jobs(text, HOSTED_MARK)))
+                      if not (job_id in marked and (label.startswith("blacksmith-") or job_id in hosted_marked))
                       and not (job_id in one_job and HOSTED_ONE_JOB.match(label))]
             if labels:
                 found.append((path.name, job_id, labels))

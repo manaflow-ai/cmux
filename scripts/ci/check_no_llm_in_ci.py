@@ -32,6 +32,7 @@ Exit 1 lists each offending file, line and rule.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -84,29 +85,82 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 
+_SCRIPT_SUFFIXES = frozenset((".py", ".sh", ".bash", ".ts", ".js", ".mjs", ".cjs", ".yml", ".yaml", ""))
+# Lossless literal supersets per rule: each branch of RULES[i] requires at least one substring in its tuple.
+_R1_NEEDLES_L = (
+    "anthropics/", "openai/codex-action", "actions/ai-inference",
+    "google-github-actions/run-gemini-cli", "github/ai-", "coderabbitai/ai-pr-reviewer",
+)
+_R2_NEEDLES = ("-p", "--print", "exec", "--prompt", "cursor-agent", "opencode", "--message", "-x", "--execute")
+_R4_NEEDLES_L = (
+    "api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com",
+    "openrouter.ai", "api.x.ai", "models.github.ai", "models.inference.ai.azure.com",
+    "bedrock-runtime", "anthropic_base_url", "openai_base_url",
+    ":31415", ":4016", "sr.cmux.com",
+)
+
+
 def candidate_files(root: Path) -> list[Path]:
-    files: list[Path] = []
-    for pattern in (".github/workflows/*.yml", ".github/workflows/*.yaml"):
-        files.extend(root.glob(pattern))
-    for pattern in ("action.yml", "action.yaml"):
-        files.extend((root / ".github/actions").rglob(pattern))
+    files: set[Path] = set()
+    wf_dir = root / ".github/workflows"
+    if wf_dir.is_dir():
+        for entry in os.scandir(wf_dir):
+            if entry.name.endswith((".yml", ".yaml")):
+                files.add(Path(entry.path))
+    actions_dir = root / ".github/actions"
+    if actions_dir.is_dir():
+        for dirpath, _dirnames, filenames in os.walk(actions_dir):
+            for fname in filenames:
+                if fname in ("action.yml", "action.yaml"):
+                    files.add(Path(dirpath, fname))
     for directory in ("scripts/ci", ".github/scripts"):
         base = root / directory
         if base.is_dir():
-            files.extend(p for p in base.rglob("*") if p.is_file() and p.suffix in {
-                ".py", ".sh", ".bash", ".ts", ".js", ".mjs", ".cjs", ".yml", ".yaml", ""})
+            for dirpath, _dirnames, filenames in os.walk(base):
+                if "/tests/" in (dirpath + "/"):
+                    continue
+                for fname in filenames:
+                    if fname.startswith("test_"):
+                        continue
+                    dot = fname.rfind(".")
+                    suffix = fname[dot:] if dot > 0 else ""
+                    if suffix not in _SCRIPT_SUFFIXES:
+                        continue
+                    full = Path(dirpath, fname)
+                    if full.is_file():
+                        files.add(full)
     this = Path(__file__).resolve()
-    return sorted({p for p in files if p.resolve() != this and "/tests/" not in p.as_posix()
-                   and not p.name.startswith("test_")})
+    this_name = this.name
+    return sorted(
+        p for p in files
+        if (p.name != this_name or p.resolve() != this)
+        and "/tests/" not in p.as_posix()
+        and not p.name.startswith("test_")
+    )
 
 
 def scan(root: Path) -> list[str]:
     findings: list[str] = []
+    root_str = str(root).rstrip(os.sep) + os.sep
+    prefix_len = len(root_str)
+    r1_name, r1_pat = RULES[0]
+    r2_name, r2_pat = RULES[1]
+    r3_name, r3_pat = RULES[2]
+    r4_name, r4_pat = RULES[3]
     for path in candidate_files(root):
         try:
             text = path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
+        low = text.lower()
+        check_r1 = "uses:" in low and any(n in low for n in _R1_NEEDLES_L)
+        check_r2 = any(n in text for n in _R2_NEEDLES)
+        check_r3 = "secrets." in low
+        check_r4 = any(n in low for n in _R4_NEEDLES_L)
+        if not (check_r1 or check_r2 or check_r3 or check_r4):
+            continue
+        full_str = str(path)
+        rel = full_str[prefix_len:] if full_str.startswith(root_str) else path.relative_to(root).as_posix()
         for number, line in enumerate(text.splitlines(), 1):
             if ALLOW_MARKER in line:
                 continue
@@ -114,11 +168,18 @@ def scan(root: Path) -> list[str]:
             # A YAML or shell comment line only describes; it calls nothing.
             if stripped.startswith("#"):
                 continue
-            for rule, pattern in RULES:
-                if pattern.search(line):
-                    rel = path.relative_to(root).as_posix()
-                    findings.append(f"{rel}:{number}: {rule}: {stripped[:160]}")
-                    break
+            line_low = line.lower() if (check_r1 or check_r3 or check_r4) else ""
+            matched_rule = None
+            if check_r1 and "uses:" in line_low and r1_pat.search(line):
+                matched_rule = r1_name
+            elif check_r2 and any(n in line for n in _R2_NEEDLES) and r2_pat.search(line):
+                matched_rule = r2_name
+            elif check_r3 and "secrets." in line_low and r3_pat.search(line):
+                matched_rule = r3_name
+            elif check_r4 and any(n in line_low for n in _R4_NEEDLES_L) and r4_pat.search(line):
+                matched_rule = r4_name
+            if matched_rule is not None:
+                findings.append(f"{rel}:{number}: {matched_rule}: {stripped[:160]}")
     return findings
 
 
