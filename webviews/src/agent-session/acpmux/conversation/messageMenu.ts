@@ -314,7 +314,7 @@ function inline(tokens: Token[]): string {
         case "image":
           return token.text;
         case "html":
-          return "";
+          return /^<br\s*\/?>$/i.test(token.raw.trim()) ? "\n" : "";
         case "codespan":
         case "escape":
           return token.text;

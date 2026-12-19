@@ -83,6 +83,16 @@ function closedMath(line: string): string {
   return open < 0 ? line : line.slice(0, open);
 }
 
+/// Holds back a half-typed `<br>` / `<br/>` / `<br />` tag at the end of a streaming line
+/// (outside backtick code spans and escapes) so `<br` never flashes before turning into a break.
+const PARTIAL_BR = /<[bB](?:[rR](?:\s*\/?)?)?$/;
+function holdPartialBreak(line: string): string {
+  const masked = line.replace(/`[^`]*`|\\./g, (match) => " ".repeat(match.length));
+  if (masked.includes("`")) return line;
+  const match = PARTIAL_BR.exec(masked);
+  return match ? line.slice(0, match.index) : line;
+}
+
 export function safeTail(tail: string): string {
   const display = openDisplay(tail.split("\n"));
   const lines = display.open >= 0 ? tail.split("\n").slice(0, display.open).concat("") : tail.split("\n");
@@ -114,6 +124,7 @@ export function safeTail(tail: string): string {
     const open = last.lastIndexOf("[");
     if (open >= 0 && /^\[[^\]]*(?:\](?:\([^)]*)?)?$/.test(last.slice(open)))
       last = last.slice(0, open > 0 && last[open - 1] === "!" ? open - 1 : open);
+    last = holdPartialBreak(last);
   }
   lines[lines.length - 1] = last;
   let text = lines.join("\n");
