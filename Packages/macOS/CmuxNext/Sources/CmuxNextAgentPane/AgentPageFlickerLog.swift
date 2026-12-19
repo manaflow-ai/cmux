@@ -98,6 +98,23 @@ nonisolated private let flickerLogger = Logger(subsystem: "com.cmuxterm.app.next
         if !lines.isEmpty { append(lines) }
     }
 
+    /// A page's `diag.flicker` batch, the one route for both page hosts: its events to the focus log
+    /// and the ring file, and a `long-frame` among them to app health (`busy`), whether or not the
+    /// ring file is on. Only the old host reported `busy`: on the page host (every Chromium chat) a
+    /// visible chat drawing 77 long frames in its last minute read as "Not answering for 60 s" and
+    /// was reloaded under Leo (2026-12-01 13:10:57Z; Leo, 2026-11-29: "every now and then the entire
+    /// chat re-renders ... we can't be having these weird intermittent refreshes").
+    static func route(
+        _ params: [String: Any]?,
+        focusLost: ([String: Any]?) -> Void,
+        record: ([String: Any]?) -> Void,
+        busy: () -> Void
+    ) {
+        focusLost(params)
+        record(params)
+        if hasLongFrame(params) { busy() }
+    }
+
     /// Whether the page's events (`{events: [...]}`) hold a `long-frame`.
     nonisolated static func hasLongFrame(_ params: [String: Any]?) -> Bool {
         (params?["events"] as? [Any])?.contains { ($0 as? [String: Any])?["kind"] as? String == "long-frame" } ?? false
