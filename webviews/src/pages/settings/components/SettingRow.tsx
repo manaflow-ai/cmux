@@ -24,6 +24,8 @@ import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
 import { RowNotes } from "./RowNotes";
 import { RowNotice } from "./RowNotice";
+import { MotionSurfaceGrid } from "./MotionSurfaceGrid";
+import { MOTION_SURFACE_ANCHOR_KEY, MOTION_SURFACE_KEY_SET } from "./motionSurfaceKeys";
 
 /**
  * The menu of a setting's title and summary (right-click): copy its cmux.json key, or reset it. The
@@ -174,6 +176,11 @@ const SettingRowBody = memo(function SettingRowBody({
  * A setting row, or nothing while the Labs feature flag that gates it is off (labsGates.ts).
  */
 export const SettingRow = memo(function SettingRow(props: ComponentProps<typeof SettingRowBody>) {
+  if (!props.searching && MOTION_SURFACE_KEY_SET.has(props.row.key)) {
+    return props.row.key === MOTION_SURFACE_ANCHOR_KEY ? (
+      <MotionSurfaceGrid focusKey={props.focused ? props.row.key : null} />
+    ) : null;
+  }
   const gate = labsGateOf(props.row.key);
   const flag = useRowState(gate ?? props.row.key);
   // A row behind a release flag (cmux Cloud's) is hidden the same way while the flag is off.
