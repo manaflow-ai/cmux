@@ -482,6 +482,15 @@ fi
 browser_alone_jobs="${CMUX_WEB_TEST_BROWSER_ALONE_JOBS:-$((dev_jobs > browser_jobs ? dev_jobs : browser_jobs))}"
 [[ "$browser_alone_jobs" =~ ^[1-9][0-9]*$ ]] || browser_alone_jobs="$browser_jobs"
 if [ "$browser_alone_jobs" -gt "$jobs" ]; then browser_alone_jobs="$jobs"; fi
+# Once the browser pool is done (or when there are no browser files at all), the plain files left reclaim
+# the browser slots and run CMUX_WEB_TEST_PLAIN_ALONE_JOBS wide (default: jobs, capped at jobs, never
+# narrower than plain_jobs): nothing else runs beside them then. On a 4-vCPU runner (jobs=2, browser_jobs=1,
+# plain_jobs=1) this doubles plain-test throughput once browser files finish (or from the start when
+# browser == 0) while keeping both pools together strictly within jobs whenever browser files are active.
+plain_alone_jobs="${CMUX_WEB_TEST_PLAIN_ALONE_JOBS:-$jobs}"
+[[ "$plain_alone_jobs" =~ ^[1-9][0-9]*$ ]] || plain_alone_jobs="$jobs"
+if [ "$plain_alone_jobs" -lt "$plain_jobs" ]; then plain_alone_jobs="$plain_jobs"; fi
+if [ "$plain_alone_jobs" -gt "$jobs" ]; then plain_alone_jobs="$jobs"; fi
 xargs_grows=0
 if xargs --version 2> /dev/null | grep -q 'GNU findutils'; then xargs_grows=1; fi
 shard="${CMUX_WEB_TEST_SHARD:-}"
@@ -627,10 +636,19 @@ fi
 browser="$(tr -cd '\0' < "$results/browser" | wc -c | tr -d ' ')"
 shard_note=""
 if [ -n "$shard" ]; then shard_note=", shard $shard/$shard_count"; fi
-if [ "$plain_jobs" -ge 1 ]; then pool_note="$plain_jobs at a time, beside $browser browser files $browser_jobs at a time"
-else pool_note="$jobs at a time, then $browser browser files $browser_alone_jobs at a time"; fi
-if [ "$plain_jobs" -ge 1 ] && [ "$xargs_grows" = 1 ] && [ "$browser_alone_jobs" -gt "$browser_jobs" ]; then
-  pool_note="$pool_note, $browser_alone_jobs once the plain pool is done"
+if [ "$browser" -eq 0 ]; then
+  plain_jobs="$plain_alone_jobs"
+  pool_note="$plain_jobs at a time, beside 0 browser files"
+elif [ "$plain_jobs" -ge 1 ]; then
+  pool_note="$plain_jobs at a time, beside $browser browser files $browser_jobs at a time"
+  if [ "$xargs_grows" = 1 ] && [ "$browser_alone_jobs" -gt "$browser_jobs" ]; then
+    pool_note="$pool_note, $browser_alone_jobs once the plain pool is done"
+  fi
+  if [ "$xargs_grows" = 1 ] && [ "$plain_alone_jobs" -gt "$plain_jobs" ]; then
+    pool_note="$pool_note, $plain_alone_jobs plain once the browser pool is done"
+  fi
+else
+  pool_note="$plain_alone_jobs at a time, then $browser browser files $browser_alone_jobs at a time"
 fi
 echo "running $count webviews test files${shard_note}, $pool_note ($serial dev server files after, $dev_jobs at a time), ${timeout_seconds}s each"
 : > "$results/summary"
@@ -738,34 +756,59 @@ gallery_stages() {
 }
 if [ "$plain_jobs" -ge 1 ] && [ -s "$results/browser" ] && [ -s "$results/plain" ]; then
   # The plain jsdom files start at once; the browser files wait for the warm, beside them.
-  # The browser pool widens to browser_alone_jobs once the plain pool is done (plain-pool-done), still in this order.
+  # Each pool widens once the other finishes (plain-pool-done / browser-pool-done), still bounded by jobs.
   {
     warm_transforms
     gallery_stages
+    browser_status=0
     xargs -0 -P "$browser_jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/browser" &
     browser_xargs=$!
+    browser_grower=""
     if [ "$xargs_grows" = 1 ] && [ "$browser_alone_jobs" -gt "$browser_jobs" ]; then
-      # The 1 s before the first look also lets xargs set its SIGUSR1 handler before any signal reaches it.
-      sleep 1
-      while kill -0 "$browser_xargs" 2> /dev/null && [ ! -e "$results/plain-pool-done" ]; do sleep 1; done
-      if kill -0 "$browser_xargs" 2> /dev/null; then
-        ( trap '' PIPE; echo "plain pool done: the browser files left run $browser_alone_jobs at a time" ) || true
-        # One signal per worker, apart: two pending at once are one signal, so one worker.
-        for ((grow = browser_jobs; grow < browser_alone_jobs; grow++)); do kill -USR1 "$browser_xargs" 2> /dev/null || true; sleep 0.2; done
-      fi
+      {
+        # The 1 s before the first look also lets xargs set its SIGUSR1 handler before any signal reaches it.
+        sleep 1
+        while [ ! -e "$results/browser-pool-done" ] && [ ! -e "$results/plain-pool-done" ]; do sleep 0.2; done
+        if [ ! -e "$results/browser-pool-done" ] && kill -0 "$browser_xargs" 2> /dev/null; then
+          ( trap '' PIPE; echo "plain pool done: the browser files left run $browser_alone_jobs at a time" ) || true
+          # One signal per worker, apart: two pending at once are one signal, so one worker.
+          for ((grow = browser_jobs; grow < browser_alone_jobs; grow++)); do kill -USR1 "$browser_xargs" 2> /dev/null || true; sleep 0.2; done
+        fi
+      } &
+      browser_grower=$!
     fi
-    wait "$browser_xargs"
+    wait "$browser_xargs" || browser_status=$?
+    : > "$results/browser-pool-done"
+    if [ -n "$browser_grower" ]; then wait "$browser_grower" 2> /dev/null || true; fi
+    exit "$browser_status"
   } &
   browser_pool=$!
   # A failed plain pool still waits for the browser pool, so no worker outlives the results directory.
   plain_status=0
-  xargs -0 -P "$plain_jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/plain" || plain_status=$?
+  xargs -0 -P "$plain_jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/plain" &
+  plain_xargs=$!
+  plain_grower=""
+  if [ "$xargs_grows" = 1 ] && [ "$plain_alone_jobs" -gt "$plain_jobs" ]; then
+    {
+      # The 1 s before the first look also lets xargs set its SIGUSR1 handler before any signal reaches it.
+      sleep 1
+      while [ ! -e "$results/plain-pool-done" ] && [ ! -e "$results/browser-pool-done" ]; do sleep 0.2; done
+      if [ ! -e "$results/plain-pool-done" ] && kill -0 "$plain_xargs" 2> /dev/null; then
+        ( trap '' PIPE; echo "browser pool done: the plain files left run $plain_alone_jobs at a time" ) || true
+        # One signal per worker, apart: two pending at once are one signal, so one worker.
+        for ((grow = plain_jobs; grow < plain_alone_jobs; grow++)); do kill -USR1 "$plain_xargs" 2> /dev/null || true; sleep 0.2; done
+      fi
+    } &
+    plain_grower=$!
+  fi
+  wait "$plain_xargs" || plain_status=$?
   : > "$results/plain-pool-done"
+  if [ -n "$plain_grower" ]; then wait "$plain_grower" 2> /dev/null || true; fi
   wait "$browser_pool"
   [ "$plain_status" -eq 0 ] || exit "$plain_status"
 else
   if [ -s "$results/plain" ]; then
-    xargs -0 -P "$jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/plain"
+    xargs -0 -P "$plain_alone_jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/plain"
   fi
   if [ -s "$results/browser" ]; then
     warm_transforms
