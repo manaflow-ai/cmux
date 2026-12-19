@@ -43,6 +43,10 @@ pub(crate) fn terminal_key(session: &str) -> String {
     format!("fold-terminal/{session}")
 }
 
+pub(crate) fn completed_key(session: &str) -> String {
+    format!("fold-completed/{session}")
+}
+
 pub(crate) fn reply_key(session: &str) -> String {
     format!("fold-reply/{session}")
 }
@@ -51,10 +55,11 @@ pub(crate) fn partial_key(session: &str) -> String {
     format!("fold-partial/{session}")
 }
 
-pub(crate) fn forget_fold(session: &str) -> [StateWrite; 4] {
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 5] {
     [
         (fold_key(session), None),
         (terminal_key(session), None),
+        (completed_key(session), None),
         (reply_key(session), None),
         (partial_key(session), None),
     ]

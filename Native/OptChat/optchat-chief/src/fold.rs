@@ -136,6 +136,9 @@ pub struct TurnFold {
     /// One cursor per active terminal. Distinct first output events have
     /// distinct sequence numbers. Completed calls are never scanned.
     terminal_cursors: std::collections::BTreeSet<u64>,
+    /// Earliest output needed on crash recovery to recognize a repeat
+    /// exit at a new sequence. Store one offset, never an ID list.
+    pub(crate) completed_after: Option<u64>,
     /// Permission requests of the turn's session that wait for an answer
     /// (acpmux `permission_request` with no `permission_decision` yet).
     asking: std::collections::BTreeSet<String>,
@@ -227,7 +230,9 @@ impl TurnFold {
         self.talk_after
     }
 
-    /// Restore unfinished buffers only. The prefix's completed entries
+    /// Restore open buffers and remember terminal results we already
+    /// logged, so a repeated exit cannot publish a second result.
+    /// The prefix's completed entries
     /// already belong to the previous host. A lost link can have flushed
     /// the reply even when a terminal still needs its earlier output.
     pub(crate) fn restore_pending(&mut self, prior: Self, reply: bool) {
@@ -235,10 +240,11 @@ impl TurnFold {
             self.talk = prior.talk;
             self.talk_after = prior.talk_after;
         }
+        self.completed_after = prior.completed_after;
         self.tools = prior
             .tools
             .into_iter()
-            .filter(|(_, tool)| !tool.done && tool.terminal.has_output())
+            .filter(|(_, tool)| tool.used_terminal || (!tool.done && tool.terminal.has_output()))
             .collect();
         self.terminal_cursors = self
             .tools
@@ -761,6 +767,7 @@ impl TurnFold {
             self.terminal_cursors.remove(&cursor);
         }
         let failed = status == "failed";
+        let first_output = tool.terminal.after;
         let preview = ended
             .then(|| std::mem::take(&mut tool.terminal))
             .filter(|stream| stream.has_output() && terminal::exit_only(update))
@@ -768,6 +775,7 @@ impl TurnFold {
         let (mut text, suffix, truncated) = match preview {
             Some(preview) => {
                 tool.used_terminal = true;
+                self.completed_after = self.completed_after.into_iter().chain(first_output).min();
                 (preview.text, preview.status, preview.truncated)
             }
             None => (result_text(update), String::new(), false),

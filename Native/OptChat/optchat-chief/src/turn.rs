@@ -981,6 +981,14 @@ pub fn run_with_drafts(
     let over_budget: std::cell::Cell<Option<f64>> = std::cell::Cell::new(None);
     let last_event = std::cell::Cell::new(Instant::now());
     let missing_page = std::cell::Cell::new(None::<Instant>);
+    // An unread page is neither proof that a tool is busy nor proof
+    // that cancelling it is safe. Give one outage its own deadline,
+    // independent of notifications or the optional wall-clock limit.
+    let recover_by = std::cell::Cell::new(None::<Instant>);
+    let recovery = start
+        .idle_limit
+        .unwrap_or(crate::acpmux_daemon::ACTIVE_LINK_WAIT)
+        .clamp(ANSWER_WAIT, crate::acpmux_daemon::ACTIVE_LINK_WAIT);
     let history_gap = std::cell::Cell::new(false);
     // Yield regularly to queued receipts and corrections, even if
     // the socket stays open and one history response never arrives.
@@ -1042,18 +1050,27 @@ pub fn run_with_drafts(
             });
         if read.is_ok() {
             missing_page.set(None);
+            recover_by.set(None);
             interrupt.set_tool_running(fold.tool_running());
         } else {
             // Even the first page could hide work or an approval.
             // Only a complete read proves that it is safe to interrupt.
             history_gap.set(true);
             interrupt.set_tool_running(true);
-            missing_page.set(Some(Instant::now() + CANCEL_RESEND));
+            let now = Instant::now();
+            if recover_by.get().is_none() {
+                recover_by.set(Some(now + recovery));
+            }
+            missing_page.set(Some(now + CANCEL_RESEND));
         }
         read
     };
     let fetch = |fold: &mut TurnFold| {
-        let end = Instant::now() + LIVE_READ;
+        // A responsive but slow local daemon may never make the
+        // first, short deadline. Allow the next read to catch up.
+        let end = recover_by
+            .get()
+            .unwrap_or_else(|| Instant::now() + LIVE_READ);
         fetch_before(fold, deadline.map_or(end, |at| at.min(end)))
     };
     let mut last_fetch = Instant::now();
@@ -1102,6 +1119,7 @@ pub fn run_with_drafts(
         }
         false
     };
+    let mut read_for_cancel = false;
     loop {
         // A newer human message: stop the model at once, but let a running
         // tool call finish (Claude Code's interrupt would abort it), and
@@ -1110,8 +1128,13 @@ pub fn run_with_drafts(
         let requested =
             interrupt.is_set() && (fold.ended().is_none() || missing_page.get().is_some());
         let due = last_cancel.is_none_or(|t| t.elapsed() >= CANCEL_RESEND);
+        // A read begun after this request is the safety check. Doing
+        // another immediately would discard a slow successful retry.
+        let checked = std::mem::take(&mut read_for_cancel);
         if requested
             && due
+            && !checked
+            && missing_page.get().is_none_or(|at| Instant::now() >= at)
             && !interrupt.is_hard()
             && refresh(&mut fold, answered, &mut ended_at, &mut carry_by)
         {
@@ -1161,16 +1184,25 @@ pub fn run_with_drafts(
         }
         let answer_by = ended_at.map(|t| (t + ANSWER_WAIT).max(handoff_until.unwrap_or(t)));
         let read_due = stream_due.into_iter().chain(missing_page.get()).min();
-        let wake = [deadline, resend, read_due, idle_at, answer_by, carry_by]
-            .into_iter()
-            .flatten()
-            .min();
+        let wake = [
+            deadline,
+            resend,
+            read_due,
+            idle_at,
+            answer_by,
+            carry_by,
+            recover_by.get(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let signal = match wake {
             None => rx.recv().unwrap_or(TurnSignal::Lost),
             Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
                 Ok(signal) => signal,
                 Err(RecvTimeoutError::Timeout)
-                    if read_due.is_some_and(|due| Instant::now() >= due) =>
+                    if read_due.is_some_and(|due| Instant::now() >= due)
+                        || recover_by.get().is_some_and(|by| Instant::now() >= by) =>
                 {
                     TurnSignal::Noted
                 }
@@ -1266,7 +1298,28 @@ pub fn run_with_drafts(
             TurnSignal::Streamed => {}
             TurnSignal::Changed | TurnSignal::Noted => {
                 stream_due = None;
+                // Coalescing above gives already queued receipts priority.
+                // If the link is still blind, leave the session for adoption.
+                // Never cancel unseen work or start a replacement prompt.
+                if recover_by.get().is_some_and(|by| Instant::now() >= by) {
+                    orphan = Some(Orphan {
+                        session: session.clone(),
+                        after: durable.get(),
+                        owner_stopped: interrupt.ends_session(),
+                    });
+                    unconfirmed = true;
+                    log(&format!(
+                        "turn {}: history unavailable; leaving the session for recovery",
+                        start.key
+                    ));
+                    finish(&mut fold, Some(crate::acpmux::UNCONFIRMED.into()));
+                    break;
+                }
+                if missing_page.get().is_some_and(|due| Instant::now() < due) {
+                    continue;
+                }
                 last_fetch = Instant::now();
+                read_for_cancel = interrupt.is_set();
                 if refresh(&mut fold, answered, &mut ended_at, &mut carry_by) {
                     break;
                 }
@@ -1341,18 +1394,19 @@ pub fn run_with_drafts(
                 if let Err(e) = &fetched {
                     log(&format!("turn {}: {e}", start.key));
                 }
-                // The recovered history may prove that a tool ran
-                // without proving how its turn ended. A transport error
-                // must not resubmit the original prompt in that case.
+                // The daemon can record a retryable turn_error as well
+                // as returning the transport error to the prompt. Neither
+                // proves a recovered tool had no effects.
+                let error = receipt::error(answer, fetched);
                 if history_gap.get()
-                    && answer.is_err()
                     && fold.saw_tool()
-                    && fold.ended().is_none()
                     && !interrupt.is_set()
+                    && (error.is_some() || fold.ended().is_some_and(|e| e.error.is_some()))
+                    && !is_cancelled(error.as_deref())
+                    && !is_cancelled(fold.ended().and_then(|e| e.error.as_deref()))
                 {
                     unconfirmed = true;
                 }
-                let error = receipt::error(answer, fetched);
                 unconfirmed |= error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
                 answer_failed |= unconfirmed;
                 finish(&mut fold, error);
@@ -1396,6 +1450,9 @@ pub fn run_with_drafts(
         commit(&entries, fold.seq(), before.changes(&session, &fold));
         answer_failed = true;
     }
+    // A session kept for a storage retry can still be reached. Only
+    // a missing link prevents verifying the final harness.
+    let link_unavailable = orphan.is_some();
     // Do not purge the only copy of a receipt when SQLite refused
     // its transaction. The next host can continue from the last commit.
     if failed_write.get() && !interrupt.ends_session() {
@@ -1432,9 +1489,9 @@ pub fn run_with_drafts(
     let (tools, tool_errors) = fold.tool_counts();
     // A fallback can move a session onto another profile mid-turn: what it
     // ran on at the end is recorded, and a refused one is said.
-    let (admitted, moved) = match &orphan {
-        Some(_) => (admitted, None),
-        None => match crate::harness_gate::session_harness(agents, &session, &admitted) {
+    let (admitted, moved) = match link_unavailable {
+        true => (admitted, None),
+        false => match crate::harness_gate::session_harness(agents, &session, &admitted) {
             Ok(actual) => (actual, None),
             Err(reason) => {
                 log(&format!("turn {}: {reason}", start.key));
@@ -1525,7 +1582,12 @@ pub fn run_with_drafts(
     // restricted Codex turn can end at a denial without a final answer.
     // Its earlier progress text is not a reply and must not be replayed.
     let (reply, error) = if unconfirmed {
-        ((!refused).then(|| fold.final_text()).flatten(), error)
+        (
+            (!refused && !link_unavailable)
+                .then(|| fold.final_text())
+                .flatten(),
+            error,
+        )
     } else if !refused && orphan.is_none() {
         turn_reply(&fold, admitted.family, interrupt, error)
     } else {

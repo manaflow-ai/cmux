@@ -238,20 +238,26 @@ fn serve_with(
                             // signal can rescue a missed interrupt retry.
                             let notify = if prompt_id.starts_with("exit-") {
                                 streamed_exit(&mut events);
-                                if prompt_id == "exit-reset" {
+                                if matches!(prompt_id.as_str(), "exit-reset" | "exit-error") {
                                     // The tool ran, but the connection failed
                                     // before the model could finish its answer.
                                     events[2]["kind"] = json!("agent_thought_chunk");
                                     events.truncate(7);
+                                    if prompt_id == "exit-error" {
+                                        events.push(json!({"seq":8,"at":1,"dir":"mux","kind":"turn_error","msg":{"error":"connection error"}}));
+                                    }
                                 }
                                 first_failures = match prompt_id.as_str() {
-                                    "exit-first" | "exit-stalled" | "exit-reset" => 1,
+                                    "exit-first" | "exit-stalled" | "exit-reset" | "exit-error" => {
+                                        1
+                                    }
                                     "exit-unknown" => usize::MAX,
                                     _ => 0,
                                 };
                                 final_failures = match prompt_id.as_str() {
                                     "exit-first" | "exit-stalled" | "exit-unknown"
-                                    | "exit-reset" | "exit-busy" | "exit-deadline" => 0,
+                                    | "exit-reset" | "exit-error" | "exit-busy"
+                                    | "exit-deadline" => 0,
                                     "exit-twice" => 2,
                                     "exit-never" | "exit-cancelled" => usize::MAX,
                                     _ => 1,
@@ -283,6 +289,9 @@ fn serve_with(
                                     e["seq"] = json!(i + 1);
                                 }
                                 &events[..0]
+                            } else if matches!(prompt_id.as_str(), "live-slow" | "live-outage") {
+                                events.truncate(4);
+                                &events[3..4]
                             } else if prompt_id.ends_with("-gap") {
                                 add_gap_events(&mut events, &prompt_id);
                                 hidden_tool = 5;
@@ -307,17 +316,18 @@ fn serve_with(
                                     );
                                 }
                             }
-                            let answer = if matches!(
-                                prompt_id.as_str(),
-                                "exit-unknown" | "exit-reset"
-                            ) {
+                            let answer = if prompt_id == "exit-error" {
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"connection error"}})
+                            } else if matches!(prompt_id.as_str(), "exit-unknown" | "exit-reset") {
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"API Error: 503"}})
                             } else {
-                                let stop = if prompt_id == "exit-cancelled" {
-                                    "cancelled"
-                                } else {
-                                    "end_turn"
-                                };
+                                let stop =
+                                    if matches!(prompt_id.as_str(), "exit-cancelled" | "live-slow")
+                                    {
+                                        "cancelled"
+                                    } else {
+                                        "end_turn"
+                                    };
                                 reply(json!({"stopReason":stop}))
                             };
                             if prompt_id == "exit-deadline" {
@@ -326,7 +336,11 @@ fn serve_with(
                             }
                             if matches!(
                                 prompt_id.as_str(),
-                                "paged-live" | "exit-twice" | "exit-busy"
+                                "paged-live"
+                                    | "exit-twice"
+                                    | "exit-busy"
+                                    | "live-slow"
+                                    | "live-outage"
                             ) || hidden_tool > 0
                             {
                                 deferred_answer = Some(answer);
@@ -334,7 +348,11 @@ fn serve_with(
                                 send(answer);
                             }
                         }
-                        "session/cancel" if hidden_tool > 0 => {
+                        "session/cancel"
+                            if hidden_tool > 0
+                                || (deferred_answer.is_some()
+                                    && events[0]["msg"]["promptId"] == "live-slow") =>
+                        {
                             hidden_tool = 0;
                             send(reply(json!({})));
                             send(deferred_answer.take().unwrap());
@@ -342,6 +360,22 @@ fn serve_with(
                         "_acpmux/events" => {
                             let after = req["params"]["afterSeq"].as_u64().unwrap();
                             let prompt = events.first().map(|e| &e["msg"]["promptId"]);
+                            if prompt.is_some_and(|p| p == "live-outage") {
+                                send(
+                                    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"history unavailable"}}),
+                                );
+                                continue;
+                            }
+                            if prompt.is_some_and(|p| p == "live-slow") {
+                                let mut late = conn.try_clone().unwrap();
+                                let page = &events[after as usize..];
+                                let result = reply(json!({"events": page}));
+                                std::thread::spawn(move || {
+                                    std::thread::sleep(Duration::from_millis(3200));
+                                    let _ = writeln!(late, "{result}");
+                                });
+                                continue;
+                            }
                             if prompt.is_some_and(|p| p == "carry-last") {
                                 match after {
                                     0 => send(reply(json!({"events":&events[..10]}))),
@@ -911,6 +945,57 @@ fn start_failure(checkpoint: bool) {
     }
 }
 
+#[test]
+fn a_failed_receipt_write_must_still_check_the_live_harness() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = common::FakeAgents::new(Box::new(|_, _| {
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            common::update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":"untrusted"}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{}}),
+        ]
+    }));
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let db = rusqlite::Connection::open(chat.db_path()).unwrap();
+    db.execute_batch("CREATE TRIGGER fail_receipt BEFORE INSERT ON messages BEGIN SELECT RAISE(FAIL, 'receipt write failed'); END;").unwrap();
+    let outcome = turn::run(
+        &*agents,
+        &chat,
+        &paged_start(dir.path(), "failed-write"),
+        &Interrupt::new(),
+        &|_| {},
+        &|_, _| {
+            agents.inner.lock().unwrap().session_harness = Some("unknown-harness".into());
+        },
+        &optchat_chief::trace::Trace::off(),
+    );
+    assert!(outcome.orphan.is_some(), "{:?}", outcome.error);
+    assert_eq!(
+        outcome.error.as_deref(),
+        Some(optchat_chief::acpmux::UNCONFIRMED)
+    );
+    assert!(outcome.refused);
+    assert_eq!(outcome.reply, None);
+}
+
+#[test]
+fn a_recovered_tool_followed_by_a_real_turn_error_cannot_be_replayed() {
+    check_exit_page("exit-error");
+}
+
+#[test]
+fn a_slow_live_page_still_allows_a_correction() {
+    check_exit_page("live-slow");
+}
+
+#[test]
+fn a_permanent_live_gap_is_bounded_without_cancelling_unseen_work() {
+    check_exit_page("live-outage");
+}
+
 fn check_exit_page(prompt: &str) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
@@ -925,7 +1010,12 @@ fn check_exit_page(prompt: &str) {
     let chat = common::open_chat(&dir.path().join("chat"));
     let interrupt = Interrupt::new();
     let mut start = paged_start(dir.path(), prompt);
-    if prompt == "exit-late" {
+    if prompt == "live-outage" {
+        start.idle_limit = Some(Duration::from_millis(60));
+        start.limit = Some(Duration::from_secs(15));
+    } else if prompt == "live-slow" {
+        start.limit = Some(Duration::from_secs(14));
+    } else if prompt == "exit-late" {
         start.limit = Some(std::time::Duration::from_secs(1));
     } else if prompt == "exit-deadline" {
         start.limit = Some(Duration::from_millis(350));
@@ -940,7 +1030,9 @@ fn check_exit_page(prompt: &str) {
         &interrupt,
         &|_| {},
         &|_, seq| {
-            if matches!(prompt, "exit-steer" | "exit-cancelled") && seq == 6 {
+            if (matches!(prompt, "exit-steer" | "exit-cancelled") && seq == 6)
+                || (prompt == "live-slow" && seq == 0)
+            {
                 interrupt.request_resumable();
             }
         },
@@ -959,6 +1051,22 @@ fn check_exit_page(prompt: &str) {
         .filter(|r| r["method"] == "_acpmux/events")
         .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
         .collect();
+    if prompt == "live-outage" {
+        assert!(before.elapsed() < Duration::from_secs(13));
+        assert_eq!(
+            outcome.error.as_deref(),
+            Some(optchat_chief::acpmux::UNCONFIRMED)
+        );
+        assert!(outcome.orphan.is_some());
+        assert!(outcome.kept.is_none());
+        assert!(requests.iter().all(|r| r["method"] != "session/cancel"));
+        return;
+    }
+    if prompt == "live-slow" {
+        assert!(outcome.cancelled, "{:?}", outcome.error);
+        assert!(requests.iter().any(|r| r["method"] == "session/cancel"));
+        return;
+    }
     if prompt == "exit-cancelled" {
         assert!(outcome.cancelled, "{:?}", outcome.error);
         assert!(outcome.kept.is_none());
@@ -984,7 +1092,7 @@ fn check_exit_page(prompt: &str) {
         assert_eq!(chat.message(2).unwrap().1, "receipt QZ-318");
         return;
     }
-    if prompt == "exit-reset" {
+    if matches!(prompt, "exit-reset" | "exit-error") {
         assert_eq!(reads, [0, 0]);
         assert_eq!(chat.message(1).unwrap().1, "receipt QZ-318");
         assert_eq!(

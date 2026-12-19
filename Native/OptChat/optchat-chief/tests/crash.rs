@@ -208,6 +208,61 @@ fn a_crash_on_a_page_boundary_preserves_the_uncommitted_reply_once() {
     assert!(h.chat.state_prefix("fold-reply/").unwrap().is_empty());
 }
 
+fn repeated_exit() -> Vec<Value> {
+    let exit = update(
+        "tool_call_update",
+        json!({
+            "toolCallId":"job", "status":"completed", "rawOutput":{"exit_code":0},
+            "_meta":{"terminal_output":{"terminal_id":"job","data":"signed receipt 832"}}
+        }),
+    );
+    vec![
+        json!({"dir":"mux","kind":"turn_started","msg":{}}),
+        update(
+            "tool_call",
+            json!({"toolCallId":"job","title":"Bash","rawInput":{"command":"report"}}),
+        ),
+        exit.clone(),
+        exit,
+        json!({"dir":"mux","kind":"turn_end","msg":{}}),
+    ]
+}
+
+#[test]
+fn repeated_exit_crash_child() {
+    child(
+        Box::new(|_, _| repeated_exit().into_iter().take(3).collect()),
+        |h| {
+            h.connect();
+            h.say("user_local", "hello");
+            h.settle();
+        },
+    );
+}
+
+#[test]
+fn a_crash_between_two_exit_pages_keeps_one_terminal_result() {
+    if std::env::var_os(CRASH_DIR).is_some() {
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let (aborted, home) = crash_child("repeated_exit_crash_child", "turn:after-fold", work.path());
+    assert!(aborted);
+    let mut h = restart(&home, default_script(), &["hello"]);
+    {
+        let mut old = h.agents.inner.lock().unwrap();
+        old.specs.push(Default::default());
+        old.session_status.insert("s1".into(), "idle".into());
+    }
+    h.agents.set_events("s1", repeated_exit());
+    h.connect();
+    h.settle();
+    let log = h.log();
+    assert_eq!(count(&log, "echo", "signed receipt 832"), 1, "{log:?}");
+    assert!(h.chat.state_prefix("fold-terminal/").unwrap().is_empty());
+    assert!(h.chat.state_prefix("fold-completed/").unwrap().is_empty());
+}
+
 #[test]
 fn a_crash_while_a_turn_is_folded_logs_each_step_once() {
     if std::env::var_os(CRASH_DIR).is_some() {

@@ -1,5 +1,5 @@
-//! Commit turn history page by page. Rebuild only the unfinished
-//! buffers on restart, then retire the session after the data is safe.
+//! Commit turn history page by page. Rebuild pending buffers and
+//! recognize duplicate exits on restart before retiring the session.
 use optchat_core::Kind;
 use optchat_host::{NewMessage, OptChat};
 
@@ -10,6 +10,7 @@ use crate::fold::{Entry, TurnFold};
 #[derive(Clone, Copy)]
 pub(super) struct Pending {
     terminal: Option<u64>,
+    completed: Option<u64>,
     reply: Option<u64>,
 }
 
@@ -17,6 +18,7 @@ impl Pending {
     pub(super) fn of(fold: &TurnFold) -> Self {
         Self {
             terminal: fold.terminal_after(),
+            completed: fold.completed_after,
             reply: fold.reply_after(),
         }
     }
@@ -35,6 +37,7 @@ impl Pending {
         };
         Ok(Self {
             terminal: read(crate::state::terminal_key(session))?,
+            completed: read(crate::state::completed_key(session))?,
             reply: read(crate::state::reply_key(session))?,
         })
     }
@@ -45,6 +48,12 @@ impl Pending {
             writes.push((
                 crate::state::terminal_key(session),
                 fold.terminal_after().map(|n| n.to_string()),
+            ));
+        }
+        if self.completed != fold.completed_after {
+            writes.push((
+                crate::state::completed_key(session),
+                fold.completed_after.map(|n| n.to_string()),
             ));
         }
         if self.reply != fold.reply_after() {
@@ -156,7 +165,12 @@ fn fold_orphan(
     let mut fold = TurnFold::after(after);
     let mut entries = Vec::new();
     let pending = Pending::read(chat, &orphan.session, after)?;
-    let replay = pending.terminal.into_iter().chain(pending.reply).min();
+    let replay = pending
+        .terminal
+        .into_iter()
+        .chain(pending.reply)
+        .chain(pending.completed)
+        .min();
     let mut prefix = replay.map(TurnFold::after);
     agents.visit_event_pages(
         &orphan.session,
