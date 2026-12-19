@@ -51,6 +51,10 @@ pub(crate) fn reply_key(session: &str) -> String {
     format!("fold-reply/{session}")
 }
 
+pub(crate) fn draft_key(session: &str) -> String {
+    format!("fold-draft/{session}")
+}
+
 pub(crate) fn partial_key(session: &str) -> String {
     format!("fold-partial/{session}")
 }
@@ -63,13 +67,14 @@ pub(crate) fn background_key(session: &str) -> String {
     format!("fold-background/{session}")
 }
 
-pub(crate) fn forget_fold(session: &str) -> [StateWrite; 7] {
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 8] {
     [
         (fold_key(session), None),
         (terminal_key(session), None),
         (completed_key(session), None),
         (reply_key(session), None),
         (partial_key(session), None),
+        (draft_key(session), None),
         (moved_key(session), None),
         (background_key(session), None),
     ]
@@ -78,10 +83,10 @@ pub(crate) fn forget_fold(session: &str) -> [StateWrite; 7] {
 /// A moved session lives until conditional close. Leave any staged
 /// output until then, including when the host is replaced.
 pub(crate) fn hand_off_fold(session: &str) -> Vec<StateWrite> {
-    let keep = partial_key(session);
+    let keep = [partial_key(session), draft_key(session)];
     forget_fold(session)
         .into_iter()
-        .filter(|(key, _)| key != &keep)
+        .filter(|(key, _)| !keep.contains(key))
         .collect()
 }
 

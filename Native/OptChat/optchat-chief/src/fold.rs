@@ -138,12 +138,14 @@ pub struct TurnFold {
     /// A correction can be read before the final token of the old
     /// message. Keep those tokens with their original draft.
     talk_message: Option<String>,
-    /// Codex can announce another item during commentary, then
-    /// deliver its first token after a steer has already been read.
-    announced_message: Option<String>,
+    /// First appearance of each provider item in this open reply, even
+    /// an empty Codex phase. A second steer can overtake its first delta.
+    items: HashMap<String, usize>,
     /// Antigravity sends no message ID. The hub stamps its segments.
     talk_segment: Option<String>,
-    steer_read: bool,
+    /// Item count at the latest acknowledged correction. A phase
+    /// arriving later cannot move this boundary without a new receipt.
+    steer_read: Option<usize>,
     /// Replay floor for an open reply. It has no log entry until the
     /// segment closes, even if a page boundary commits its sequence.
     talk_after: Option<u64>,
@@ -260,7 +262,7 @@ impl TurnFold {
         if reply {
             self.talk = prior.talk;
             self.talk_message = prior.talk_message;
-            self.announced_message = prior.announced_message;
+            self.items = prior.items;
             self.talk_segment = prior.talk_segment;
             self.steer_read = prior.steer_read;
             self.talk_after = prior.talk_after;
@@ -653,7 +655,7 @@ impl TurnFold {
                     .and_then(Value::as_str)
                     .is_some_and(|id| id.starts_with("optchat-steer:"))
                 {
-                    self.steer_read = self.talk_after.is_some();
+                    self.steer_read = self.talk_after.map(|_| self.items.len());
                 }
             }
             (_, "agent_message_chunk") => {
@@ -669,14 +671,11 @@ impl TurnFold {
                         .and_then(Value::as_str)
                         .filter(|id| !id.is_empty());
                     if text.is_empty() {
-                        // Before the steer, retain the latest announcement
-                        // alongside the draft. Afterwards, a phase alone
-                        // cannot consume the steer or move its boundary.
-                        if !self.steer_read
-                            && let Some(id) = message
+                        if let Some(id) = message
                             && update.is_some_and(|u| u.pointer("/_meta/codex/phase").is_some())
                         {
-                            self.announced_message = Some(id.to_owned());
+                            let position = self.items.len();
+                            self.items.entry(id.to_owned()).or_insert(position);
                             // Recovery must replay the announcement and
                             // receipt even before we have any text.
                             self.talk_after.get_or_insert(event.seq.saturating_sub(1));
@@ -684,13 +683,14 @@ impl TurnFold {
                     } else {
                         if let Some(id) = message {
                             if self.talk_message.as_deref() != Some(id) {
-                                if self.steer_read
-                                    && (self.talk_message.is_some()
-                                        || self.announced_message.is_some())
-                                    && self.announced_message.as_deref() != Some(id)
+                                if let Some(count) = self.steer_read
+                                    && count > 0
+                                    && self.items.get(id).is_none_or(|index| *index >= count)
                                 {
                                     self.finish_talk(&mut out);
                                 }
+                                let position = self.items.len();
+                                self.items.entry(id.to_owned()).or_insert(position);
                                 self.talk_message = Some(id.to_owned());
                             }
                         } else if let Some(segment) = event
@@ -703,7 +703,7 @@ impl TurnFold {
                         {
                             // Only compare like identities. A provider
                             // ID wins when both are available.
-                            if self.steer_read
+                            if self.steer_read.is_some()
                                 && self.talk_message.is_none()
                                 && self.talk_segment.is_some()
                             {
@@ -889,6 +889,18 @@ impl TurnFold {
         self.carries
     }
 
+    /// A correction has been read, but a later history page may still
+    /// carry the last of this draft and the entire corrected reply.
+    pub(crate) fn steered_draft(&self) -> Option<&str> {
+        self.steer_read.map(|_| self.talk.trim())
+    }
+
+    /// Seal only the local error. The interrupted reply must still be
+    /// replayed by its next owner, beginning before the steer.
+    pub(crate) fn defer_reply(&mut self, error: Option<String>) {
+        self.ended.get_or_insert(Ended { error });
+    }
+
     /// The turn is over without a `turn_end` (the prompt failed or the
     /// connection was lost): what is pending becomes final.
     pub fn finish(&mut self, error: Option<String>) -> Vec<Entry> {
@@ -933,9 +945,9 @@ impl TurnFold {
 
     fn finish_talk(&mut self, out: &mut Vec<Entry>) {
         self.talk_message = None;
-        self.announced_message = None;
+        self.items.clear();
         self.talk_segment = None;
-        self.steer_read = false;
+        self.steer_read = None;
         self.talk_after = None;
         let raw = std::mem::take(&mut self.talk);
         let text = raw.trim();

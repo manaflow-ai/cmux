@@ -356,6 +356,8 @@ fn publish_saved(chat: &OptChat, session: &str, retain: Option<u64>) -> Result<(
     let writes = if let Some(after) = retain {
         vec![
             (crate::state::partial_key(session), None),
+            (crate::state::draft_key(session), None),
+            (crate::state::reply_key(session), None),
             (crate::state::terminal_key(session), None),
             (crate::state::fold_key(session), Some(after.to_string())),
         ]
@@ -365,21 +367,36 @@ fn publish_saved(chat: &OptChat, session: &str, retain: Option<u64>) -> Result<(
     let staged = chat
         .state(&crate::state::partial_key(session))
         .map_err(|e| format!("reading interrupted terminal results: {e}"))?;
-    let Some(staged) = staged else {
+    let draft = chat
+        .state(&crate::state::draft_key(session))
+        .map_err(|e| format!("reading interrupted reply: {e}"))?;
+    if staged.is_none() && draft.is_none() {
         if retain.is_some() {
             return Ok(());
         }
         return chat.put_state(&writes).map_err(|e| e.to_string());
-    };
-    let pending: Vec<String> =
-        serde_json::from_str(&staged).map_err(|e| format!("reading terminal preview: {e}"))?;
+    }
+    let pending: Vec<String> = staged
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|e| format!("reading terminal preview: {e}"))?
+        .unwrap_or_default();
     let messages: Vec<_> = pending
         .iter()
         .map(|text| NewMessage::new(Kind::Echo, text))
+        .chain(draft.iter().map(|text| NewMessage::new(Kind::Talk, text)))
         .collect();
     chat.append_with(&messages, |_| writes)
         .map(|_| ())
         .map_err(|e| format!("saving interrupted terminal results: {e}"))
+}
+
+pub(super) fn stage_draft(session: &str, text: &str) -> optchat_host::StateWrite {
+    (
+        crate::state::draft_key(session),
+        (!text.is_empty()).then(|| text.to_owned()),
+    )
 }
 
 /// Stage bounded previews without clearing the replay cursor. A
@@ -462,6 +479,9 @@ fn fold_orphan(
             if saved.terminal.is_some() {
                 cursors.push((crate::state::partial_key(&orphan.session), None));
             }
+            if saved.reply.is_some() && saved.reply != fold.reply_after() {
+                cursors.push((crate::state::draft_key(&orphan.session), None));
+            }
             write = append_folded(chat, &orphan.session, &entries, fold.seq(), cursors, log);
             saved = Pending::of(&fold);
         },
@@ -475,13 +495,21 @@ fn fold_orphan(
         fold.restore_pending(prior, pending.reply.is_some(), pending.terminal.is_some());
     }
     let working = fold.tool_running() || fold.terminal_after().is_some();
-    // Do not finalize a reply halfway through a recoverable read.
-    let entries = if read.is_ok() || orphan.owner_stopped {
+    // Retirement may still report Busy after a successful read.
+    // Preserve a pending correction across that gap just as on a
+    // failed read. A real turn_end already closed the reply.
+    let defer = !orphan.owner_stopped && fold.steered_draft().is_some();
+    let entries = if (read.is_ok() && !defer) || orphan.owner_stopped {
         fold.finish(None)
     } else {
         Vec::new()
     };
     let mut cursors = saved.changes(&orphan.session, &fold);
+    if let Some(text) = fold.steered_draft() {
+        cursors.push(stage_draft(&orphan.session, text));
+    } else if saved.reply.is_some() && saved.reply != fold.reply_after() {
+        cursors.push((crate::state::draft_key(&orphan.session), None));
+    }
     if fold.terminal_after().is_some() || saved.terminal.is_some() {
         cursors.push(stage_terminal(&mut fold, &orphan.session)?);
     }

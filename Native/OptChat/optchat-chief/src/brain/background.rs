@@ -160,20 +160,20 @@ impl Reports {
     fn result(&mut self, start: &serde_json::Map<String, Value>, mut notified: BTreeSet<String>) {
         let cause = start.get("cause").unwrap_or(&Value::Null);
         let trigger = start.get("trigger").and_then(Value::as_str);
-        // After restart acpmux may only know that this was a system
-        // turn. The matching final notifications are still authoritative.
-        if trigger == Some("system") {
+        // The heaviest cause can belong to a monitor, not to the shells
+        // that also finished. As with a recovered system turn, retire only
+        // the explicit final notifications in this group.
+        let other_cause = cause["status"] == "interim"
+            || cause["weight"] == "silent"
+            || matches!(cause["kind"].as_str(), Some("monitor" | "subagent_step"));
+        if trigger == Some("system") || (trigger == Some("task_notification") && other_cause) {
             for tool in notified {
                 self.reported |= self.pending.remove(&tool);
                 self.running.remove(&tool);
             }
             return;
         }
-        if trigger != Some("task_notification")
-            || cause["status"] == "interim"
-            || cause["weight"] == "silent"
-            || matches!(cause["kind"].as_str(), Some("monitor" | "subagent_step"))
-        {
+        if trigger != Some("task_notification") {
             return;
         }
         if let Some(tool) = cause["origin"].as_str().filter(|v| !v.is_empty()) {

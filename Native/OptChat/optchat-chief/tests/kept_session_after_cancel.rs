@@ -1164,6 +1164,21 @@ fn a_moved_report_after_a_busy_close_is_still_delivered() {
 
 #[test]
 fn a_moved_report_can_cover_multiple_notifications_but_not_a_later_one() {
+    aggregated_report(
+        serde_json::json!({"kind":"shell","status":"completed","weight":"result","origin":"two"}),
+    );
+}
+
+#[test]
+fn a_moved_report_still_covers_matching_shells_when_a_failed_monitor_wins() {
+    for kind in ["monitor", "subagent_step"] {
+        aggregated_report(
+            serde_json::json!({"kind":kind,"status":"failed","weight":"failed","origin":"three"}),
+        );
+    }
+}
+
+fn aggregated_report(cause: Value) {
     let (mut h, input) = move_before_registration(false, &["one", "two", "three"]);
     h.brain.step(input);
     for tool in ["one", "two", "three"] {
@@ -1175,7 +1190,7 @@ fn a_moved_report_can_cover_multiple_notifications_but_not_a_later_one() {
     report(
         &h,
         "task_notification",
-        serde_json::json!({"kind":"shell","status":"completed","weight":"result","origin":"two"}),
+        cause,
         "Two shells finished together.",
     );
     report_ended(&mut h);
@@ -1624,7 +1639,9 @@ fn interrupted_background_report(ask: bool) {
                 .session_status
                 .insert("s1".into(), "waiting".into());
             h.connect();
+            h.settle();
             h.connect();
+            h.settle();
             assert_eq!(
                 h.agents.inner.lock().unwrap().responses,
                 vec![("s1".to_string(), "late".to_string(), Some("decline".into()))]

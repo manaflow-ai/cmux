@@ -969,7 +969,17 @@ pub fn run_with_drafts(
         durable.set(seq);
         true
     };
-    let finish = |fold: &mut TurnFold, error| {
+    let finish = |fold: &mut TurnFold, error, recoverable: bool| {
+        if recoverable
+            && !interrupt.ends_session()
+            && let Some(text) = fold.steered_draft()
+        {
+            // A lost tail is not a message boundary. Leave the reply
+            // cursor intact and stage a fallback for a vanished session.
+            commit(&[], fold.seq(), vec![history::stage_draft(&session, text)]);
+            fold.defer_reply(error);
+            return;
+        }
         let before = Pending::of(fold);
         let entries = fold.finish(error);
         commit(&entries, fold.seq(), before.changes(&session, fold));
@@ -1352,7 +1362,7 @@ pub fn run_with_drafts(
                 || (history_gap.get() && fold.saw_tool());
             let limit = start.idle_limit.unwrap_or_default();
             log(&format!("turn {}: {}", start.key, idle_error(limit)));
-            finish(&mut fold, Some(idle_error(limit)));
+            finish(&mut fold, Some(idle_error(limit)), unconfirmed);
             break;
         }
         let answer_by = ended_at.map(|t| (t + ANSWER_WAIT).max(handoff_until.unwrap_or(t)));
@@ -1414,6 +1424,7 @@ pub fn run_with_drafts(
                             "the turn ran past its limit of {} minutes and was stopped",
                             limit.as_secs() / 60
                         )),
+                        unconfirmed,
                     );
                     break;
                 }
@@ -1509,7 +1520,7 @@ pub fn run_with_drafts(
                         "turn {}: history unavailable; leaving the session for recovery",
                         start.key
                     ));
-                    finish(&mut fold, Some(crate::acpmux::UNCONFIRMED.into()));
+                    finish(&mut fold, Some(crate::acpmux::UNCONFIRMED.into()), true);
                     break;
                 }
                 if missing_page.get().is_some_and(|due| Instant::now() < due) {
@@ -1663,7 +1674,7 @@ pub fn run_with_drafts(
                         .map(str::to_owned);
                 }
                 answer_failed |= unconfirmed;
-                finish(&mut fold, error);
+                finish(&mut fold, error, orphan.is_some() || unconfirmed);
                 break;
             }
             // The connection closed after the turn ended: as before, only
@@ -1683,7 +1694,7 @@ pub fn run_with_drafts(
                     after: fold.seq(),
                     owner_stopped: false,
                 });
-                finish(&mut fold, Some(CONNECTION_LOST.into()));
+                finish(&mut fold, Some(CONNECTION_LOST.into()), true);
                 break;
             }
         }
@@ -1944,7 +1955,9 @@ pub fn run_with_drafts(
     // Keep the cancellation for session retirement and supersession. A
     // restricted Codex turn can end at a denial without a final answer.
     // Its earlier progress text is not a reply and must not be replayed.
-    let (reply, error) = if unconfirmed {
+    let (reply, error) = if orphan.is_some() && fold.steered_draft().is_some() {
+        (None, error)
+    } else if unconfirmed {
         (
             (!refused && !link_unavailable)
                 .then(|| fold.final_text())

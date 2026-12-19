@@ -108,6 +108,31 @@ fn add_gap_events(events: &mut Vec<Value>, prompt: &str) {
     }
 }
 
+fn interrupted_reply_events() -> Vec<Value> {
+    let mut events = turn_events("exit-draft-gap");
+    events.truncate(2);
+    let chunk = |seq: u64, id: &str, text: &str| {
+        json!({"seq":seq,"at":1,"dir":"in","kind":"agent_message_chunk",
+        "msg":{"method":"session/update","params":{"sessionId":"agent-1","update":{
+            "sessionUpdate":"agent_message_chunk","messageId":id,
+            "_meta":{"codex":{"phase":"final_answer"}},
+            "content":{"type":"text","text":text}
+        }}}})
+    };
+    events.extend([
+        chunk(3, "old", ""),
+        chunk(4, "old", "draft"),
+        json!({"seq":5,"at":1,"dir":"mux","kind":"steer_read",
+            "msg":{"promptId":"optchat-steer:turn:paged:5"}}),
+        chunk(6, "old", " old"),
+        chunk(7, "old", " tail"),
+        chunk(8, "new", ""),
+        chunk(9, "new", "answer"),
+        json!({"seq":10,"at":1,"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}),
+    ]);
+    events
+}
+
 fn streamed_exit(events: &mut Vec<Value>) {
     let mut chunk = events[5].clone();
     chunk["msg"]["params"]["update"] = json!({
@@ -341,7 +366,11 @@ fn serve_with_history(
                             }
                             // One notification wakes the reader. No further
                             // signal can rescue a missed interrupt retry.
-                            let notify = if prompt_id.starts_with("exit-") {
+                            let notify = if prompt_id == "exit-draft-gap" {
+                                events = interrupted_reply_events();
+                                final_failures = usize::MAX;
+                                &events[..0]
+                            } else if prompt_id.starts_with("exit-") {
                                 streamed_exit(&mut events);
                                 let failure = exit_failure(&prompt_id);
                                 if prompt_id == "exit-reset" || failure.is_some() {
@@ -1266,6 +1295,87 @@ fn live_catch_up_persists_page_one_before_a_failed_second_page_then_resumes() {
         .map(|r| r["params"]["afterSeq"].as_u64().unwrap())
         .collect();
     assert!(cursors.starts_with(&[0, 5, 5]), "{cursors:?}");
+}
+
+#[test]
+fn a_steered_reply_survives_a_missing_final_page_and_a_busy_retirement() {
+    recover_interrupted_draft(false, true);
+}
+
+#[test]
+fn a_steered_reply_survives_a_complete_tail_on_the_first_reconnect() {
+    recover_interrupted_draft(false, false);
+}
+
+#[test]
+fn a_steered_draft_is_saved_once_if_the_session_is_gone() {
+    recover_interrupted_draft(true, true);
+}
+
+fn recover_interrupted_draft(gone: bool, busy: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    serve(
+        UnixListener::bind(&socket).unwrap(),
+        requests.clone(),
+        false,
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let start = paged_start(dir.path(), "exit-draft-gap");
+    let outcome = turn::run(
+        &*port,
+        &chat,
+        &start,
+        &Interrupt::new(),
+        &|_| {},
+        &|_, _| {},
+        &optchat_chief::trace::Trace::off(),
+    );
+    let orphan = outcome
+        .orphan
+        .as_ref()
+        .expect("must retain missing reply page");
+    let other = common::FakeAgents::new(common::default_script());
+    let events = interrupted_reply_events();
+    other.append_events(&orphan.session, events[..7].to_vec());
+    let adopt = || turn::adopt_orphan(&*other, &chat, orphan, &|_| {});
+    assert_eq!(outcome.reply, None);
+    if busy {
+        other.inner.lock().unwrap().conditional_busy = true;
+        assert!(adopt().unwrap_err().contains("still active"));
+        assert!(adopt().unwrap_err().contains("still active"));
+        other.inner.lock().unwrap().conditional_busy = false;
+    }
+    if gone {
+        other.inner.lock().unwrap().events_error = Some("events: no session matches s-1".into());
+    } else {
+        other.append_events(&orphan.session, events[7..].to_vec());
+    }
+    adopt().unwrap();
+    for key in ["fold-reply", "fold-draft"] {
+        let key = format!("{key}/{}", orphan.session);
+        assert!(chat.state(&key).unwrap().is_none(), "{key}");
+    }
+    let texts: Vec<_> = (0..chat.status().messages)
+        .map(|i| chat.message(i).unwrap().1)
+        .collect();
+    if gone {
+        assert_eq!(texts, ["draft old tail"]);
+    } else {
+        assert_eq!(texts, ["draft old tail", "answer"]);
+    }
+    assert_eq!(
+        requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r["method"] == "session/prompt")
+            .count(),
+        1
+    );
 }
 
 #[test]

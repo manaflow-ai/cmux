@@ -189,3 +189,21 @@ fn a_provider_message_id_takes_precedence_over_a_new_acp_segment() {
     fold.apply(&last);
     assert_eq!(finish(&mut fold), "kept together");
 }
+
+#[test]
+fn a_second_steer_covers_an_item_announced_after_the_first() {
+    let mut fold = TurnFold::new();
+    for event in [
+        token(1, "a", "draft "),
+        receipt(2, "steer_read"),
+        token(3, "b", ""),
+        receipt(4, "steer_read"),
+        token(5, "b", "tail"),
+        token(6, "c", ""),
+        token(7, "c", "answer"),
+    ] {
+        fold.apply(&event);
+    }
+    assert_eq!(finish(&mut fold), "answer");
+    assert_eq!(fold.take_segments().0[0].1, "draft tail");
+}
