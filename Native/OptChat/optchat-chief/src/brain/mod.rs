@@ -1115,8 +1115,12 @@ pub struct Brain {
     cloud_ticked_at: Option<Instant>,
     /// How long a keyed subagent stays done before its key is revoked.
     agent_key_grace: std::time::Duration,
-    /// Most subagents at work at once (`subagents::live_limit`); None: no cap.
+    /// Most subagents at work at once (`subagents::live_limit`); the native
+    /// host defaults to `subagents::DEFAULT_LIVE_LIMIT`.
     max_live: Option<usize>,
+    /// The native host's safe default when no explicit environment cap is set.
+    /// Kept separate so the machine pressure limit still applies underneath it.
+    default_max_live: Option<usize>,
     /// The machine's helper limit (machine_limits.rs): its ceiling and how
     /// it reads the machine's load; None (tests, `OPTCHAT_MACHINE_HELPERS=0`): none.
     machine_limit: Option<MachineLimit>,
@@ -1454,6 +1458,7 @@ impl Brain {
             cloud_ticked_at: None,
             agent_key_grace: crate::agent_keys::REVOKE_AFTER_DONE,
             max_live: None,
+            default_max_live: None,
             machine_limit: None,
             machine_over: None,
             clock: Arc::new(now_ms),
@@ -1791,9 +1796,14 @@ impl Brain {
         crate::sleep_clock::late_reason(due_ms, now_ms, self.born_ms, self.sleeps.spans())
     }
 
-    /// Caps the subagents at work at once (None: no cap, the default).
+    /// Caps the subagents at work at once (None: no cap).
     pub fn set_max_live(&mut self, limit: Option<usize>) {
         self.max_live = limit;
+    }
+
+    /// Applies the native host's safe default when no explicit cap is set.
+    pub fn set_default_max_live(&mut self, limit: Option<usize>) {
+        self.default_max_live = limit;
     }
 
     /// Limits local helpers to `ceiling` at once, holding new starts while

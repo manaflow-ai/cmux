@@ -452,7 +452,7 @@ pub enum SubStatus {
     #[default]
     Starting,
     /// It waits for a free slot (`OPTCHAT_MAX_LIVE_SUBAGENTS` run at once;
-    /// no cap by default).
+    /// four by default).
     Queued,
     /// A turn runs, or one ended and was not read yet.
     Running,
