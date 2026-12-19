@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50477362846",
+  "recorded_at": "2026-12-19T10:52:49Z",
+  "reason": "cmux-tui ef00ddafa573 changes the image's cmux-tui (pinned 3d88952ca637)",
+  "dry_run": false,
+  "cmux_tui": "ef00ddafa573233553059c64de4e9f0d02dfb89d",
+  "fixes": [
+    {
+      "sha": "ef00ddafa573233553059c64de4e9f0d02dfb89d",
+      "mergedAt": "2026-12-19T02:25:24-08:00",
+      "subject": "fix(acpmux): preserve Antigravity steer handoff state across host adoption (#86776)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T10:52:49Z",
+    "snapshot_id": "sh-e353aac455554581b717ad34cd2d9215",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50477362846): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "65b1dbdadd959aa8a1f1c9dd49883a963cbaff82",
+    "image": "cloud-native-auto-ef00ddaf-50477362846-1",
+    "revision": "ci-50477362846-1",
+    "at": "2026-12-19T10:52:49Z"
+  },
+  "rolled_back": false
+}
