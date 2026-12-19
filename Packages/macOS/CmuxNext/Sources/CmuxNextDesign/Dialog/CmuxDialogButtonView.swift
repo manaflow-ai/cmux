@@ -140,9 +140,16 @@ public final class CmuxDialogButtonView: ClickableButton {
         return resigned
     }
 
+    /// Runs when an Accessibility press reaches a `personOnly` button, which it never activates: its owner may say
+    /// why (the join consent sheet, ``JoinConsentAskPanel``). Nothing it runs may answer the dialog.
+    public var onRefusedPress: (@MainActor () -> Void)?
+
     /// Accessibility presses never activate `personOnly` buttons (only hardware mouse clicks do).
     public override func accessibilityPerformPress() -> Bool {
-        guard !button.personOnly else { return false }
+        guard !button.personOnly else {
+            onRefusedPress?()
+            return false
+        }
         return super.accessibilityPerformPress()
     }
 
