@@ -80,46 +80,6 @@ final class ChiefTabUITests: XCTestCase {
         attach(app, "chief-root-reply")
     }
 
-    /// Regression for the Chief send-flight/inset race from the iPhone recording. The sent bubble
-    /// must stay at its drawn screen position while the keyboard/composer is dismissed and shown
-    /// again. The old controller-coordinate overlay dropped with the inset and then moved again
-    /// when the keyboard returned.
-    @MainActor
-    func testChiefSentBubbleStaysAnchoredDuringKeyboardInsetHandoff() {
-        for look in ["light", "dark"] {
-            let app = launch(["-cmux-mobile-tab", "chief"], look: look)
-            let field = app.textViews["conversation.composer.text"].firstMatch
-            XCTAssertTrue(field.waitForExistence(timeout: 30), "\(look): Chief composer\n\(app.debugDescription)")
-            field.tap()
-            field.typeText("keep this bubble anchored")
-            let send = app.buttons["conversation.composer.send"].firstMatch
-            XCTAssertTrue(send.waitForExistence(timeout: 5), "\(look): Chief Send\n\(app.debugDescription)")
-            send.tap()
-            // Capture the overlay before waiting for the real row. The flight is deliberately
-            // short, and the row appears immediately while its bubble copy is still in flight.
-            let flight = app.descendants(matching: .any)["conversation.send-flight"].firstMatch
-            XCTAssertTrue(flight.waitForExistence(timeout: 2), "\(look): active Chief send flight\n\(app.debugDescription)")
-            let mine = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "conversation.message.", "keep this bubble anchored")).firstMatch
-            XCTAssertTrue(mine.waitForExistence(timeout: 10), "\(look): sent Chief bubble\n\(app.debugDescription)")
-            let beforeDismiss = flight.frame.minY
-            let rowBeforeDismiss = mine.frame.minY
-            attach(app, "chief-send-\(look)-before-dismiss")
-            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.40))
-            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.995))
-            from.press(forDuration: 0.01, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
-            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
-            XCTAssertTrue(flight.exists, "\(look): send flight should overlap the inset handoff\n\(app.debugDescription)")
-            let afterDismiss = flight.frame.minY
-            let rowAfterDismiss = mine.frame.minY
-            attach(app, "chief-send-\(look)-after-dismiss")
-            // The bubble may travel with the interactive dismissal. Its drawn copy must never
-            // separate from the hidden row it is flying toward.
-            XCTAssertLessThan(abs((afterDismiss - beforeDismiss) - (rowAfterDismiss - rowBeforeDismiss)), 24,
-                              "\(look): active Chief bubble diverged from its row by \((afterDismiss - beforeDismiss) - (rowAfterDismiss - rowBeforeDismiss)) pt during keyboard dismissal\n\(app.debugDescription)")
-            app.terminate()
-        }
-    }
-
     /// The root in light and in dark.
     @MainActor
     func testRootLightAndDark() {

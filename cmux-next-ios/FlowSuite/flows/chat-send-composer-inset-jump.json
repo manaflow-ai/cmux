@@ -4,15 +4,12 @@
   "source": [
     "regression:chat-send-composer-inset-jump"
   ],
-  "kit": [],
-  "ui": [
-    "ComposerSendTransitionUITests",
-    "ChiefTabUITests"
-  ],
+  "kit": ["CmuxConversationGeometryTests/ConversationSendFlightAnchorTests"],
+  "ui": [],
   "paths": [
-    "cmux-next-ios/UITests/ComposerSendTransitionUITests.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationSendFlightAnchor.swift",
+    "Packages/iOS/CmuxConversation/Tests/CmuxConversationGeometryTests/ConversationSendFlightAnchorTests.swift",
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
-    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Send.swift",
-    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ChatSendTransitionMeter.swift"
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Send.swift"
   ]
 }
