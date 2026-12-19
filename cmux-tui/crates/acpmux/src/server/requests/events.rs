@@ -20,7 +20,7 @@ pub(super) async fn dispatch(
     crate::qos::off_worker(|| handle(hub, method, params, caller))
 }
 
-pub(super) fn handle(
+pub(in crate::server) fn handle(
     hub: &Arc<Hub>,
     m: &str,
     params: &Value,

@@ -429,12 +429,59 @@ impl std::io::Write for ByteCounter {
 }
 
 /// About what a record adds to a page's JSON: the record as written, escapes and all, plus the
-/// `sessionId` the page adds. Uses a zero-allocation counting writer instead of allocating a
-/// serialized String per candidate record.
+/// `sessionId` the page adds. Its envelope goes through a zero-allocation counting writer, its
+/// `msg` through [`json_bytes`]: written out only to be counted, a page's records were most of
+/// its read after the log's own parse (2026-12-18: a long Codex chat read back whole, 578 of
+/// 3,206 samples in this count's escaping).
 pub(super) fn record_bytes(rec: &EventRecord) -> usize {
+    let envelope = EventRecord {
+        seq: rec.seq,
+        at: rec.at,
+        dir: rec.dir.clone(),
+        kind: rec.kind.clone(),
+        msg: Value::Null,
+        host_seq: rec.host_seq,
+    };
     let mut counter = ByteCounter(0);
-    let len = if serde_json::to_writer(&mut counter, rec).is_ok() { counter.0 } else { 0 };
-    len + 120
+    let len = if serde_json::to_writer(&mut counter, &envelope).is_ok() { counter.0 } else { 0 };
+    // `null` stands where the `msg` goes.
+    len - 4 + json_bytes(&rec.msg) + 120
+}
+
+/// The bytes of `value` as `serde_json` writes it compactly, counted without writing it.
+pub(super) fn json_bytes(value: &Value) -> usize {
+    match value {
+        Value::Null => 4,
+        Value::Bool(true) => 4,
+        Value::Bool(false) => 5,
+        Value::Number(n) => {
+            let mut counter = ByteCounter(0);
+            if serde_json::to_writer(&mut counter, n).is_ok() { counter.0 } else { 0 }
+        }
+        Value::String(s) => string_bytes(s),
+        Value::Array(items) => {
+            2 + items.len().saturating_sub(1) + items.iter().map(json_bytes).sum::<usize>()
+        }
+        Value::Object(map) => {
+            2 + map.len().saturating_sub(1)
+                + map.iter().map(|(k, v)| string_bytes(k) + 1 + json_bytes(v)).sum::<usize>()
+        }
+    }
+}
+
+/// A JSON string's bytes as `serde_json` escapes it: `"` and `\` and the short control escapes
+/// (`\b \f \n \r \t`) take two bytes, every other control byte six (`\u00XX`), the rest one.
+fn string_bytes(s: &str) -> usize {
+    let extra: usize = s
+        .as_bytes()
+        .iter()
+        .map(|&b| match b {
+            b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 1,
+            0..=0x1f => 5,
+            _ => 0,
+        })
+        .sum();
+    s.len() + 2 + extra
 }
 
 /// The most JSON one page holds when the caller names no `maxBytes`, and the most it may

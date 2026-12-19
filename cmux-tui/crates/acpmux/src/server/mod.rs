@@ -92,6 +92,8 @@ mod delivery;
 pub(crate) mod dual_requests;
 mod durable_gate;
 mod ephemeral;
+#[cfg(test)]
+mod events_read_bench;
 mod fanout;
 #[cfg(test)]
 #[path = "fanout_encode_tests.rs"]

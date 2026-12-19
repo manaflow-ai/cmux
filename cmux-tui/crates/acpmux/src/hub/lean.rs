@@ -72,11 +72,6 @@ fn drop_delta(update: &mut Map<String, Value>) {
     drop_empty_meta(update);
 }
 
-/// Whether the update carries an increment.
-pub(super) fn has_delta(rec: &EventRecord) -> bool {
-    rec.msg.pointer("/params/update/_meta").and_then(|m| m.get(DELTA)).is_some()
-}
-
 /// `rec` as a lean page carries it; false when it carries nothing a reader folds, and the page
 /// leaves it out. Only what this record holds is asked; what newer records hold is
 /// [`after_fold`]'s and [`Newest`]'s.
