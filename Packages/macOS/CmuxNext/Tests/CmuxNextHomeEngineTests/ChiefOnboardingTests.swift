@@ -416,4 +416,24 @@ import Testing
         #expect(HomeChiefOnboardingCard.harness(named: "use claude, feel free to start") == ChiefBackend.claude.id)
         #expect(HomeChiefOnboardingCard.harness(named: "carefree octopus") == nil)
     }
+
+    /// Chief onboarding bubbles reuse the transcript's iMessage bubble outline: the tail hangs below the bottom
+    /// corner inside the body's horizontal span (never jutting past the left or right edge), and the card gap
+    /// clears the hanging tail.
+    @Test(arguments: [(true, 1.0), (false, 1.0), (true, 1.25), (false, 1.25)] as [(Bool, CGFloat)])
+    func onboardingBubbleUsesTranscriptTailGeometry(outgoing: Bool, scale: CGFloat) {
+        let body = CGRect(x: 0, y: 0, width: 35 * scale, height: 30 * scale)
+        let plain = HomeChiefOnboardingBubble.path(body: body, outgoing: outgoing, tail: false, scale: scale).boundingBoxOfPath
+        let tailed = HomeChiefOnboardingBubble.path(body: body, outgoing: outgoing, tail: true, scale: scale).boundingBoxOfPath
+        #expect(abs(plain.maxY - body.maxY) < 0.05)
+        #expect(abs(tailed.minX - body.minX) < 0.05 && abs(tailed.maxX - body.maxX) < 0.05)
+        let drop = tailed.maxY - body.maxY
+        #expect(drop > 5.0 * scale && drop < 5.5 * scale)
+        #expect(HomeChiefOnboardingCard.cardGap > drop / scale)
+        let path = HomeChiefOnboardingBubble.path(body: body, outgoing: outgoing, tail: true, scale: scale)
+        let tailX = outgoing ? body.maxX - 7.5 * scale : body.minX + 7.5 * scale
+        let otherX = outgoing ? body.minX + 7.5 * scale : body.maxX - 7.5 * scale
+        #expect(path.contains(CGPoint(x: tailX, y: body.maxY + 2.5 * scale)))
+        #expect(!path.contains(CGPoint(x: otherX, y: body.maxY + 2.5 * scale)))
+    }
 }

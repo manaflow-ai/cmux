@@ -30,11 +30,13 @@
 //! compactors (one `Slots` gate).
 
 mod morph;
+pub(crate) use morph::DirectModels;
+pub(crate) use morph::configured_models;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -161,17 +163,11 @@ pub struct CompactorSpec {
     pub slot_offset: usize,
 }
 
-/// Compactor sessions that live at once across the main and fallback
-/// compactors (one `Slots` gate): fewer than the core's `JOBS` (64), which
-/// the other calls wait behind. Each session is a Claude Code process
-/// (about 200-400 MB), and every node of one Chief goes to one sticky
-/// subrouter account, whose subscription limits concurrent requests; 16
-/// keeps both bounded while a burst still runs 2x the old width.
-pub const COMPACTOR_SESSIONS: usize = 16;
+/// Bound both the live sessions and the requests prepared for them.
+/// The host reduces new admissions to two during an interactive turn.
+/// OPTCHAT_COMPACTOR_SESSIONS still sets the idle width (1..=JOBS).
+pub const COMPACTOR_SESSIONS: usize = 4;
 
-/// The compactor sessions this host runs: `OPTCHAT_COMPACTOR_SESSIONS`
-/// (1 to the core's JOBS, 64), else `COMPACTOR_SESSIONS`. For measuring an
-/// import at other widths; the default stays 16 until those numbers are in.
 pub fn compactor_sessions() -> usize {
     compactor_sessions_from(std::env::var("OPTCHAT_COMPACTOR_SESSIONS").ok().as_deref())
 }
@@ -331,6 +327,9 @@ struct SlotState {
     max_active: usize,
     /// Warm sessions, each holding its slot, waiting for a node.
     warm: Vec<Warm>,
+    /// The first user of each warm name range reaps abandoned sessions.
+    /// All models and tiers on that range must finish that sweep before use.
+    sweeps: HashMap<(String, usize), Arc<std::sync::Once>>,
     /// Warm sessions being started (their slots held).
     warming: usize,
     /// Nodes blocked in `acquire`.
@@ -719,7 +718,7 @@ pub struct AcpmuxCompactor {
     /// until when it is (`with_alternate_harness`).
     alternate: Option<String>,
     exhausted_until: Mutex<Option<Instant>>,
-    reaped: AtomicBool,
+    sweep: Arc<std::sync::Once>,
     /// Probe sessions this host started: each gets its own name (cx-oqnw3).
     probes: std::sync::atomic::AtomicU64,
     /// This compactor, when shared (`shared`): a warm session then starts on
@@ -745,6 +744,12 @@ impl AcpmuxCompactor {
         slots: Arc<Slots>,
     ) -> AcpmuxCompactor {
         let model = Mutex::new(sanitize_model_for_family(spec.family, spec.model.clone()));
+        let sweep = slots
+            .lock()
+            .sweeps
+            .entry((spec.name.clone(), spec.slot_offset))
+            .or_insert_with(|| Arc::new(std::sync::Once::new()))
+            .clone();
         AcpmuxCompactor {
             port,
             spec,
@@ -767,7 +772,7 @@ impl AcpmuxCompactor {
             alternate: None,
             exhausted_until: Mutex::new(None),
             warm: 0,
-            reaped: AtomicBool::new(false),
+            sweep,
             probes: std::sync::atomic::AtomicU64::new(0),
             me: std::sync::Weak::new(),
             log: None,
@@ -1086,6 +1091,7 @@ impl AcpmuxCompactor {
         std::hash::Hash::hash(&self.model(), &mut h);
         // ...and the route it started on.
         std::hash::Hash::hash(&self.harness(), &mut h);
+        std::hash::Hash::hash(&self.spec.fast, &mut h);
         std::hash::Hasher::finish(&h)
     }
 
@@ -1345,7 +1351,18 @@ impl AcpmuxCompactor {
                     }
                 }
             })
-            .map_err(|e| ModelError::new(format!("starting a compactor session: {e}")))?;
+            .map_err(|e| {
+                // An adapter that cannot enforce deny-all cannot be fixed
+                // by retrying or by granting more access in the background.
+                if e.contains("cannot ask before tools") {
+                    ModelError::setup(format!(
+                        "{} cannot run a tool-free summary session. Choose an available API summary model or another harness in Memory summaries.",
+                        admitted.profile
+                    ))
+                } else {
+                    ModelError::new(format!("starting a compactor session: {e}"))
+                }
+            })?;
         Ok((id, cwd, preset))
     }
 
@@ -1396,19 +1413,23 @@ impl AcpmuxCompactor {
         }
     }
 
-    /// Once per host: ends the warm sessions a stopped host left (by name).
+    /// A borrowed warm session is no longer in the idle pool. A second
+    /// sweep after a model switch would mistake it for a previous host's
+    /// orphan. Never hold the slots mutex while talking to the daemon.
     fn reap_warm(&self) {
-        if self.warm == 0 || self.reaped.swap(true, Ordering::SeqCst) {
+        if self.warm == 0 {
             return;
         }
-        let slots = self.slots.lock().free.len();
-        for k in 0..slots {
-            if let Ok(Some(old)) = self.port.find(&self.warm_name(k))
-                && !self.slots.holds_warm(&old)
-            {
-                let _ = self.port.end_session(&old);
+        self.sweep.call_once(|| {
+            let slots = self.slots.lock().free.len();
+            for k in 0..slots {
+                if let Ok(Some(old)) = self.port.find(&self.warm_name(k))
+                    && !self.slots.holds_warm(&old)
+                {
+                    let _ = self.port.end_session(&old);
+                }
             }
-        }
+        });
     }
 
     /// Ends a warm session no node will prompt; its slot stays the caller's.
@@ -1770,6 +1791,18 @@ impl CompactModel for AcpmuxCompactor {
         {
             return result;
         }
+        // A direct API selection names the global file. Never silently
+        // switch to an agent account when it cannot be used.
+        if self
+            .spec
+            .model
+            .as_deref()
+            .is_some_and(|m| m.starts_with("direct:morph-ultra/"))
+        {
+            return Err(ModelError::setup(
+                "The selected Morph Ultra API route is unavailable. Check the memory summary model.",
+            ));
+        }
         let route = self.harness();
         let result = match self.call_inner(request, followups, started) {
             // The account cannot use the model: the node again, fresh, on the fallback.
@@ -1803,6 +1836,12 @@ impl CompactModel for AcpmuxCompactor {
             }
         }
         result
+    }
+
+    fn route_changed(&self) {
+        if let Some(morph) = &self.morph {
+            morph.route_changed();
+        }
     }
 
     fn end(&self, request: &CompactRequest) {
@@ -2647,7 +2686,7 @@ pub fn compact_route(choice: Option<&str>, config: &Config) -> Result<CompactRou
 #[cfg(test)]
 mod over_budget_tests {
     use super::*;
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     /// 2026-12-07: 16 compactor sessions on a machine at load 66-370; 90 of
     /// 244 nodes timed out with no prompt. Over budget, two work; when the

@@ -5,7 +5,7 @@ import SwiftUI
 private let theme = CmuxMobileTheme.standard
 
 /// Settings → Appearance → App Icon: every Home Screen icon the app ships, each as the Home Screen
-/// draws it, the chosen one ringed in the accent (as Appearance's theme cards are). Automatic is
+/// draws it, the chosen one ringed in the accent. Automatic is
 /// drawn half light, half dark: it follows the Home Screen's look.
 struct AppIconPage: View {
     let store: AppIconStore
@@ -86,27 +86,35 @@ private struct AppIconGrid: View {
     }
 }
 
-/// An icon at 60 pt as the Home Screen draws it (the rendered previews carry its mask), with the
-/// selection ring outside it. Automatic: its light look on the leading half, its dark look on the trailing.
+/// An icon at 60 pt exactly as the Home Screen draws it: the rendered previews carry iOS's own mask,
+/// edge and glass, so nothing is drawn on them. Selected, a ring outside it follows its corners
+/// concentrically. Automatic: its light look on the leading half, its dark look on the trailing.
 struct AppIconPreview: View {
     let choice: AppIconChoice
     var selected = false
     var side: CGFloat = 60
 
+    /// The Home Screen mask's corner radius over the icon's side: SwiftUI's continuous rounded rectangle
+    /// fits the previews' alpha (ictool's renditions) best here, 16 of 32,400 px off at 180 px; the old
+    /// 22.4% stood out past the icon's corners (AppIconPreviewGeometryTests).
+    static let cornerFraction: CGFloat = 0.2575
+    /// The clear gap between the icon and the ring, and the ring's width: a hairline-plus ring as iOS's
+    /// own swatch and wallpaper pickers draw, in whole points so both edges land on pixels at 2x and 3x.
     static let ringGap: CGFloat = 3
-    static let ringWidth: CGFloat = 2.5
+    static let ringWidth: CGFloat = 2
+
+    /// The ring's outer corner radius: the icon's plus the gap and width, so the ring stays the same
+    /// distance from the icon all the way round (concentric).
+    static func ringCornerRadius(side: CGFloat) -> CGFloat {
+        side * cornerFraction + ringGap + ringWidth
+    }
 
     var body: some View {
         let ringInset = Self.ringGap + Self.ringWidth
         image
             .frame(width: side, height: side)
-            // A hairline on the icon's mask, so a light icon still has an edge on the light card.
             .overlay {
-                RoundedRectangle(cornerRadius: side * 0.224, style: .continuous)
-                    .strokeBorder(theme.colors.separator, lineWidth: 0.5)
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: side * 0.224 + ringInset, style: .continuous)
+                RoundedRectangle(cornerRadius: Self.ringCornerRadius(side: side), style: .continuous)
                     .strokeBorder(theme.colors.accent, lineWidth: Self.ringWidth)
                     .padding(-ringInset)
                     .opacity(selected ? 1 : 0)

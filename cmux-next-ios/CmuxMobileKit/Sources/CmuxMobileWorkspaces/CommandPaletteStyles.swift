@@ -161,7 +161,7 @@ struct SpotlightPalette: View {
             VStack(spacing: 10) {
                 HStack(spacing: 10) {
                     PaletteField(query: $query, focus: $focused, scope: scope) { source.pickFirst(rows) } close: { source.palette = nil }
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
                     Button("Cancel") { source.palette = nil }
                         .font(.body.weight(.medium))
                         .foregroundStyle(theme.colors.label.color)
@@ -174,7 +174,7 @@ struct SpotlightPalette: View {
                                        ? AnyView(PaletteChips(commands: source.paletteSuggestions(limit: 4)) { source.pick($0) }.padding(.bottom, 6))
                                        : nil,
                                    bottom: AnyView(PaletteStylePicker().padding(.vertical, 8))) { source.pick($0) }
-                .glassEffect(.regular, in: .rect(cornerRadius: 28))
+                .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 28))
                 .padding(.horizontal, 10)
                 .offset(y: shown ? 0 : -18)
                 .scaleEffect(shown ? 1 : 0.97, anchor: .top)
@@ -212,7 +212,7 @@ struct ThumbPalette: View {
                                    actionsTitle: typed ? nil : "Suggested",
                                    top: AnyView(PaletteStylePicker().padding(.vertical, 8))) { source.pick($0) }
                     .frame(maxHeight: PaletteResultsList.height(rows, scope: scope, max: 420) + 48)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 26))
+                    .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 26))
                     .offset(y: shown ? 0 : 24)
                     .opacity(shown ? 1 : 0)
                 HStack(spacing: 8) {
@@ -223,7 +223,7 @@ struct ThumbPalette: View {
                             .frame(width: 46, height: 46)
                     }
                     .buttonStyle(.cmuxPressGlass)
-                    .glassEffect(.regular.interactive(), in: .circle)
+                    .cmuxMobileGlassEffect(.regular.interactive(), in: .circle)
                     .paletteOpaqueUnderlay(in: .circle)
                     .accessibilityLabel("Close")
                     .accessibilityIdentifier("palette.close")
@@ -241,7 +241,7 @@ struct ThumbPalette: View {
                             source.pickFirst(rows)
                         } close: { source.palette = nil }
                     }
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
                     // Drawn over the agent composer: through bare glass its placeholder and its
                     // send/stop button read behind the typed text and the clear button.
                     .paletteOpaqueUnderlay(in: .capsule)
@@ -280,7 +280,7 @@ struct GridPalette: View {
                     PaletteField(query: $query, focus: $focused, scope: scope) {
                         source.pickFirst(source.paletteRows(query, scope: scope))
                     } close: { source.palette = nil }
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
                     Button("Cancel") { source.palette = nil }
                         .font(.body.weight(.medium))
                         .foregroundStyle(theme.colors.label.color)
@@ -290,7 +290,7 @@ struct GridPalette: View {
                 .padding(.horizontal, 14)
                 if typed || scope == .tabs {
                     PaletteResultsList(rows: source.paletteRows(query, scope: scope), query: query, scope: scope) { source.pick($0) }
-                        .glassEffect(.regular, in: .rect(cornerRadius: 26))
+                        .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 26))
                         .padding(.horizontal, 10)
                 } else {
                     // Top-aligned cells: every square on one line and every name starting under it, whether
@@ -313,7 +313,7 @@ struct GridPalette: View {
                     PaletteResultsList(rows: source.paletteTabs(matching: "", limit: 30), query: "", scope: .tabs, showsHeaders: false) {
                         source.pick($0)
                     }
-                    .glassEffect(.regular, in: .rect(cornerRadius: 26))
+                    .cmuxMobileGlassEffect(.regular, in: .rect(cornerRadius: 26))
                     .padding(.horizontal, 10)
                 }
                 PaletteStylePicker()
@@ -375,12 +375,12 @@ struct DetentPaletteSheet: View {
         .frame(maxHeight: .infinity)
         // The field bar over the lists' bottom edge (a bar of the one stable stack, so it keeps
         // its focus as the lists switch), with the system's scroll edge effect under it.
-        .safeAreaBar(edge: .bottom, spacing: 0) {
+        .cmuxMobileSafeAreaBar(edge: .bottom, spacing: 0) {
             VStack(spacing: 8) {
                 PaletteField(query: $query, focus: $focused, scope: scope) {
                     source.pickFirst(source.paletteRows(query, scope: scope))
                 } close: { source.palette = nil }
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
                     // Rows scroll under this bar: through bare glass they read behind the field's text.
                     .paletteOpaqueUnderlay(in: .capsule)
                 PaletteStylePicker()
@@ -389,7 +389,7 @@ struct DetentPaletteSheet: View {
             .padding(.top, 8)
             .padding(.bottom, 6)
         }
-        .scrollEdgeEffectStyle(.soft, for: .bottom)
+        .cmuxMobileScrollEdgeEffect(.soft, for: .bottom)
         .presentationDetents([.medium, .large], selection: $detent)
         .presentationDragIndicator(.visible)
         // Focusing the field grows the sheet to large; typing never moves it again.
@@ -533,8 +533,8 @@ extension View {
     @ViewBuilder
     func paletteStyleMenuBar() -> some View {
         #if DEBUG
-        safeAreaBar(edge: .bottom) { PaletteStylePicker().padding(.bottom, 4) }
-            .scrollEdgeEffectStyle(.soft, for: .vertical)
+        cmuxMobileSafeAreaBar(edge: .bottom) { PaletteStylePicker().padding(.bottom, 4) }
+            .cmuxMobileScrollEdgeEffect(.soft, for: .vertical)
         #else
         self
         #endif
@@ -550,9 +550,9 @@ extension View {
     /// card's own bars (`top`, `bottom`) or a thin band where it has none. The effect shows only
     /// while rows are under an edge; a list at rest at that edge shows none.
     func paletteScrollEdges(top: AnyView? = nil, bottom: AnyView? = nil) -> some View {
-        safeAreaBar(edge: .top, spacing: 0) { top ?? AnyView(PaletteEdgeBand()) }
-            .safeAreaBar(edge: .bottom, spacing: 0) { bottom ?? AnyView(PaletteEdgeBand()) }
-            .scrollEdgeEffectStyle(.soft, for: .vertical)
+        cmuxMobileSafeAreaBar(edge: .top, spacing: 0) { top ?? AnyView(PaletteEdgeBand()) }
+        .cmuxMobileSafeAreaBar(edge: .bottom, spacing: 0) { bottom ?? AnyView(PaletteEdgeBand()) }
+            .cmuxMobileScrollEdgeEffect(.soft, for: .vertical)
     }
 }
 
@@ -669,7 +669,7 @@ private struct PaletteChips: View {
                             .frame(height: 36)
                     }
                     .buttonStyle(.cmuxPressGlass)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
                     .accessibilityIdentifier("palette.chip.\(command.id)")
                 }
             }
@@ -692,7 +692,7 @@ private struct PaletteTile: View {
                     .font(.system(size: 24))
                     .foregroundStyle(theme.colors.label.color)
                     .frame(width: 62, height: 62)
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 18, style: .continuous))
+                    .cmuxMobileGlassEffect(.regular.interactive(), in: .rect(cornerRadius: 18, style: .continuous))
                 Text(command.title.replacingOccurrences(of: "…", with: ""))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(theme.colors.label.color)
@@ -754,7 +754,7 @@ struct PaletteStylePicker: View {
             .foregroundStyle(theme.colors.label2.color)
             .padding(.horizontal, 12)
             .frame(height: 32)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .cmuxMobileGlassEffect(.regular.interactive(), in: .capsule)
         }
         .accessibilityIdentifier("palette.style")
         #else

@@ -409,7 +409,7 @@ impl Hub {
             // none, as before.
             let since = e.msg.get(EDITED_AT).and_then(Value::as_u64).unwrap_or(e.at);
             let device = self.restored_phone(&e.msg, control, since);
-            queue.push(QueuedPrompt {
+            let mut recovered = QueuedPrompt {
                 prompt_id: prompt_id.clone(),
                 turn_id,
                 client: field("client"),
@@ -449,7 +449,24 @@ impl Hub {
                 sent_now: false,
                 joined: Arc::new(StdMutex::new(None)),
                 requeued: e.msg.get("requeued") == Some(&Value::Bool(true)),
-            });
+            };
+            // A Stop can land after the journal scan and before a refused
+            // agent steer rejoins the live queue. Recheck under the queue
+            // lock shared with hold_agent_messages and persist the hold.
+            if only.is_some()
+                && !recovered.held
+                && recovered.goes_in_by_itself()
+                && session.stop_hold.load(Ordering::SeqCst) != 0
+            {
+                recovered.held = true;
+                self.append(
+                    session,
+                    "mux",
+                    "queue_paused",
+                    json!({"held":[prompt_id],"reason":"stop"}),
+                );
+            }
+            queue.push(recovered);
             restored_any = true;
             session.queued.fetch_add(1, Ordering::SeqCst);
             ledger.push_back((prompt_id, Arc::new(tokio::sync::watch::channel(None).0)));

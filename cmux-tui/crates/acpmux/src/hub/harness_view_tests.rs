@@ -373,3 +373,85 @@ async fn a_chat_that_changes_the_trio_announces_it() {
     assert!(changes.try_recv().is_err(), "an unchanged trio announces nothing");
     hub.shutdown_all().await;
 }
+
+#[test]
+fn pi_compaction_requires_the_stock_profile_and_effective_home() {
+    let mut cfg = Config::default();
+    let profile = serde_json::from_value(json!({"argv": ["/bin/pi-acp"]})).unwrap();
+    cfg.harnesses.insert("pi".into(), profile);
+    assert_eq!(plain_pi(&cfg, false), Some("/bin/pi-acp"));
+    assert!(plain_pi(&cfg, true).is_none());
+    cfg.harnesses.get_mut("pi").unwrap().argv.push("--custom".into());
+    assert!(plain_pi(&cfg, false).is_none());
+    let mut env = std::collections::BTreeMap::from([("HOME".into(), "/home/test".into())]);
+    let mut settings = crate::agent_env::AgentEnv::default();
+    env.insert("PI_ACP_PI_COMMAND".into(), "work-account".into());
+    assert!(pi_dirs(&env, &settings).is_none());
+    env.remove("PI_ACP_PI_COMMAND");
+    assert_eq!(pi_dirs(&env, &settings).unwrap()["home"], "/home/test");
+    env.insert("PI_CODING_AGENT_DIR".into(), "/override".into());
+    assert!(pi_dirs(&env, &settings).is_none());
+    env.remove("PI_CODING_AGENT_DIR");
+    settings.exclude.push("PI_*".into());
+    assert!(pi_dirs(&env, &settings).is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pi_compaction_rechecks_the_daemon_without_sharing_credentials() {
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("node_modules/pi-acp");
+    std::fs::create_dir_all(package.join("dist")).unwrap();
+    let wrapper = tmp.path().join("pi-acp");
+    let script = package.join("dist/index.js");
+    std::fs::write(&script, "#!/usr/bin/env node").unwrap();
+    std::os::unix::fs::symlink(&script, &wrapper).unwrap();
+    let exe = wrapper.to_str().unwrap();
+    assert!(!stock_pi(exe));
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"pi-acp","bin":{"pi-acp":"dist/index.js"}}"#,
+    )
+    .unwrap();
+    assert!(stock_pi(exe));
+    let mut cfg = Config::default();
+    cfg.harnesses.insert("pi".into(), serde_json::from_value(json!({"argv": [exe]})).unwrap());
+    let hub = Hub::new(cfg, Box::new(crate::store::MemoryStore::default()));
+    let dirs = current_pi_dirs(exe);
+    let params = json!({"piCompaction": dirs});
+    let denied = json!({"piCompaction": false});
+    assert_eq!(hub.harnesses_reply(&params, true).await.unwrap(), denied);
+    let allowed = dirs.is_some() && crate::lockdown::current().is_none();
+    assert_eq!(
+        hub.harnesses_reply(&params, false).await.unwrap(),
+        json!({"piCompaction": allowed})
+    );
+    let other = json!({"piCompaction": {"home": "/other"}});
+    assert_eq!(hub.harnesses_reply(&other, false).await.unwrap(), denied);
+    hub.config.write().await.harnesses.remove("pi");
+    assert_eq!(hub.harnesses_reply(&params, false).await.unwrap(), denied);
+}
+
+#[cfg(unix)]
+#[test]
+fn pi_compaction_requires_the_companion_on_the_adapters_path() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let package = tmp.path().join("node_modules/@earendil-works/pi-coding-agent");
+    std::fs::create_dir_all(package.join("dist/bundle")).unwrap();
+    std::fs::write(
+        package.join("package.json"),
+        r#"{"name":"@earendil-works/pi-coding-agent","bin":{"pi":"dist/bundle/cli.js"}}"#,
+    )
+    .unwrap();
+    let script = package.join("dist/bundle/cli.js");
+    std::fs::copy("/usr/bin/false", &script).unwrap();
+    symlink(&script, tmp.path().join("pi")).unwrap();
+    let stock = tmp.path().display().to_string();
+    let custom = tmp.path().join("work");
+    std::fs::create_dir(&custom).unwrap();
+    std::fs::copy("/usr/bin/false", custom.join("pi")).unwrap();
+    assert!(stock_pi_companion(&stock));
+    assert!(!stock_pi_companion(&format!("{}:{stock}", custom.display())));
+    assert!(!stock_pi_companion(&format!("relative:{stock}")));
+}

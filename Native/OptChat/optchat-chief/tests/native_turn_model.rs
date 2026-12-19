@@ -150,3 +150,89 @@ fn native_brain_ignores_saved_model_unless_turn_routing_is_on() {
     }
     assert_eq!(model.0.lock().unwrap().len(), 4);
 }
+
+enum AcpmuxCrash {
+    Adopted,
+    Pending,
+    FoldOnly,
+}
+
+#[test]
+fn native_replacement_still_waits_for_an_adopted_acpmux_session() {
+    wait_for_cleanup(AcpmuxCrash::Adopted);
+}
+
+#[test]
+fn native_replacement_adopts_a_pending_acpmux_session_on_restart() {
+    wait_for_cleanup(AcpmuxCrash::Pending);
+}
+
+#[test]
+fn native_replacement_adopts_a_session_before_its_first_progress_update() {
+    wait_for_cleanup(AcpmuxCrash::FoldOnly);
+}
+
+fn wait_for_cleanup(crash: AcpmuxCrash) {
+    use common::*;
+    use optchat_chief::acpmux::AgentEvent;
+    use optchat_chief::brain::{Brain, Engine, Input};
+    use optchat_chief::state::StateFile;
+    use optchat_chief::turn::Orphan;
+
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(RecordingModel::default());
+    let initial = settings(dir.path());
+    let mut h = Harness::configured(
+        dir,
+        default_script(),
+        Arc::new(Mutex::new(Owner {
+            summary: Some(summary()),
+            ..Owner::default()
+        })),
+        initial,
+        Arc::new(|_| {}),
+    );
+    let file = StateFile::new(&h.dir.path().join("host.json")).attach(h.chat.clone());
+    let mut state = file.load();
+    match crash {
+        AcpmuxCrash::Adopted => state.orphans.push(Orphan {
+            session: "old".into(),
+            after: 0,
+            owner_stopped: false,
+        }),
+        AcpmuxCrash::Pending | AcpmuxCrash::FoldOnly => {
+            state.turn = Some(optchat_chief::state::PendingTurn {
+                session: "old-name".into(),
+                session_id: matches!(crash, AcpmuxCrash::Pending).then(|| "old".into()),
+                ..Default::default()
+            });
+            if matches!(crash, AcpmuxCrash::FoldOnly) {
+                h.chat
+                    .put_state(&[optchat_chief::state::fold_write("old", 1)])
+                    .unwrap();
+            }
+        }
+    }
+    file.save(&state).unwrap();
+    let mut s = settings(h.dir.path());
+    s.engine = Engine::Native(Arc::new(native_in(h.dir.path(), model.clone())));
+    h.brain = Brain::new(
+        h.chat.clone(),
+        h.agents.clone(),
+        s,
+        file,
+        h.tx.clone(),
+        Arc::new(|_| {}),
+    );
+    h.agents.inner.lock().unwrap().end_error = Some("retry cleanup".into());
+    h.connect();
+    h.say("user_local", "now switch to the native engine");
+    while let Ok(input) = h.rx.recv_timeout(Duration::from_millis(200)) {
+        h.brain.step(input);
+    }
+    assert!(model.0.lock().unwrap().is_empty());
+    h.agents.inner.lock().unwrap().end_error = None;
+    h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+    h.settle_posts();
+    assert_eq!(model.0.lock().unwrap().len(), 1);
+}

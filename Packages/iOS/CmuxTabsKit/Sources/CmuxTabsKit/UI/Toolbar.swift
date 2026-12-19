@@ -370,7 +370,7 @@ struct TabsToolbar: View {
         .buttonStyle(.plain)
         .opacity(chrome.menuDim)
         .frame(width: r.width, height: r.height)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(theme.metrics.exitLabel)
         .accessibilityHint(theme.metrics.exitHint)
     }
@@ -383,7 +383,7 @@ struct TabsToolbar: View {
             exitCircle(CGRect(x: 0, y: 0, width: control, height: r.height))
             if pc.splitCapsule {
                 pageArrows(height: r.height, each: theme.metrics.forwardExtra, back: "arrow.left", forward: "arrow.right", size: 16)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+                    .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
                     .transition(.opacity.combined(with: .offset(x: -24)).combined(with: .scale(scale: 0.8, anchor: .leading)))
             }
         }
@@ -430,7 +430,7 @@ struct TabsToolbar: View {
         .buttonStyle(.plain)
         .opacity(chrome.menuDim)
         .frame(width: control, height: r.height)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
         .frame(width: r.width, height: r.height, alignment: .leading)
         .accessibilityLabel("Back")
         .accessibilityHint(pageControls.holdDot ? "Leaves the tab. Touch and hold for the page's history." : "Leaves the tab")
@@ -478,7 +478,7 @@ struct TabsToolbar: View {
         let r = ToolbarLayout.dock(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard,
                                    leadingCorner: leadingCorner, safeLeading: safeLeading)
         pageArrows(height: r.height, each: r.width / 2, back: "chevron.left", forward: "chevron.right", size: 19)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
             .opacity(collapsed ? 0.0 : 1)
             .allowsHitTesting(!collapsed)
             .position(x: r.midX, y: r.midY)
@@ -528,7 +528,7 @@ struct TabsToolbar: View {
         .frame(width: r.width, height: r.height, alignment: .leading)
         .accessibilityElement(children: .contain)
         .clipShape(.capsule)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
     }
 
     /// A back or forward button; with history menus, a menu whose tap is
@@ -578,7 +578,7 @@ struct TabsToolbar: View {
         }
         .buttonStyle(.plain)
         .frame(width: r.width, height: r.height)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(chrome.editing ? "Cancel" : "Tabs")
     }
 
@@ -684,7 +684,7 @@ struct TabsToolbar: View {
                 .opacity(chrome.editing ? 0 : progressOpacity)
         }
         .clipShape(.capsule)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .cmuxTabsGlassEffect(.regular.interactive(), in: .capsule)
         .contentShape(.capsule)
         .simultaneousGesture(swipe, including: chrome.editing || collapsed ? .subviews : .all)
         .onChange(of: swipeDown) { _, down in

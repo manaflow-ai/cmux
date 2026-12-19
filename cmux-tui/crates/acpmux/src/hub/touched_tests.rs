@@ -26,7 +26,11 @@ async fn fixture() -> Fixture {
     use crate::config::{Config, StoreMode};
     let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["/usr/bin/env", "FAKE_CLAUDE_STEER=1", "python3", fake]}},
+        // These assertions check the whole notice, including the header that
+        // command fixtures normally strip before matching the message.
+        "harnesses": {"fake": {"argv": [
+            "/usr/bin/env", "FAKE_CLAUDE_STEER=1", "FAKE_ECHO_WRAPPERS=1", "python3", fake
+        ]}},
         "defaultHarness": "fake",
         // The inbox on, as a daemon has it by default: the gated turn is then the person's own,
         // which takes no other agent's steer but takes acpmux's own notice (`touched.rs`).

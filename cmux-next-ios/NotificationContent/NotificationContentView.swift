@@ -528,7 +528,7 @@ struct AttachTray: View {
                     .font(.system(.body, weight: .semibold))
                     .foregroundStyle(.primary)
                     .frame(width: 36, height: 36)
-                    .glassEffect(.regular.interactive(), in: Circle())
+                    .notificationGlassEffect(interactive: true, in: Circle())
             }
             .accessibilityLabel(model.attachmentKinds.contains(.files) ? String(localized: "Attach Photos or Files") : String(localized: "Attach Photos"))
             .accessibilityIdentifier("cmux.push.attach")

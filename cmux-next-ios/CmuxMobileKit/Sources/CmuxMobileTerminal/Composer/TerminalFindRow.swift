@@ -10,7 +10,7 @@ struct TerminalFindRow: View {
     @Bindable var model: TerminalModel
 
     var body: some View {
-        GlassEffectContainer(spacing: 0) {
+        cmuxMobileGlassContainer(spacing: 0) {
             HStack(spacing: 8) {
                 Button {
                     model.hideFind()

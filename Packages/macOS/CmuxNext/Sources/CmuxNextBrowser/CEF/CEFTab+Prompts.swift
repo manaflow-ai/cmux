@@ -30,6 +30,7 @@ extension CEFTab {
         let settings = pageInfoSettings  // the engine's registry (the App's one), also after the tab is gone
         return AutomaticDownloadGate(
             permissions: { settings.permissions(for: profile) },
+            managedBlockAllDownloads: { settings.managedBlockAllDownloads },
             ask: { [weak self] site, answer in
                 // Fail closed: a tab that is closed or in no window cannot
                 // show the prompt bar, so nothing waits for it.

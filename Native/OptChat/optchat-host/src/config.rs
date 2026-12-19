@@ -67,6 +67,9 @@ pub struct Config {
     pub http_timeout: Duration,
     /// The view's byte budget.
     pub budget: usize,
+    /// Optional total active summary workers across live and imported messages.
+    /// None preserves the core's per-side JOBS scheduling for other hosts.
+    pub compactor_jobs: Option<usize>,
     /// The turns' tool list for the API compactor (spec 4: a compaction
     /// sends the turns' system prompt and tools, never called, so it reads
     /// them from the turns' cache entry). None sends no tools.
@@ -97,6 +100,7 @@ impl Default for Config {
             max_tokens: 16_000,
             http_timeout: Duration::from_secs(240),
             budget: VIEW,
+            compactor_jobs: None,
             tools: None,
             retry: RETRY_BASE,
             reporter: stderr_reporter(),
