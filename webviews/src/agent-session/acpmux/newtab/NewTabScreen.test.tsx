@@ -148,7 +148,7 @@ function promptValue(field = container.querySelector<MarkdownFieldElement>(".nt-
   return (field?.acpmuxMarkdownField?.plainText() ?? "").replace(/\n$/, "");
 }
 
-test.each(["minimal", "default"] as const)("%s home offers a terminal until typing switches to matching suggestions", async (template) => {
+test.each(["minimal", "default"] as const)("%s shows New terminal until typing", async (template) => {
   const creates: string[] = [];
   const asks: unknown[][] = [];
   await act(async () =>
