@@ -201,4 +201,24 @@ describe("SealedPages", () => {
     expect(pages.size).toBe(0);
     expect(pages.bytes).toBe(0);
   });
+
+  // Found by sealedPages.property.test.ts: the shape index kept insertion order while `touch` moved
+  // a read page to the end of `kept`, so a slice answered from another page than before #84175.
+  test("a slice answers from the least recently used page that holds the cursor", () => {
+    const pages = new SealedPages();
+    const run = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => ({ seq: from + i, kind: "t" }));
+    const older = { sessionId: "a", beforeSeq: 4, limit: 5, kinds: ["t"] };
+    const newer = { sessionId: "a", beforeSeq: 3, limit: 6, kinds: ["t"] };
+    pages.note(older, { events: run(-1, 3), lastSeq: 65, hasMore: true });
+    pages.note(newer, { events: run(-3, 2), lastSeq: 66, hasMore: true });
+    // Reading `older` again makes `newer` the least recently used page: it answers the slice.
+    pages.get(older);
+    const slice = pages.get({ sessionId: "a", beforeSeq: 2, limit: 3, kinds: ["t"] }) as {
+      lastSeq: number;
+      events: { seq: number }[];
+    };
+    expect(slice.lastSeq).toBe(66);
+    expect(slice.events.map((event) => event.seq)).toEqual([-1, 0, 1]);
+  });
 });
