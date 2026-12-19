@@ -67,6 +67,33 @@ fn turn_events(prompt_id: &str) -> Vec<Value> {
         .collect()
 }
 
+// A page ends after the first tool finishes or after it asks permission.
+// Its successor includes the work that is already happening unseen.
+fn add_gap_events(events: &mut Vec<Value>, prompt: &str) {
+    if prompt == "permission-gap" {
+        let permission =
+            |kind: &str, msg: Value| json!({"seq":0, "at":1, "dir":"mux", "kind":kind, "msg":msg});
+        let request = permission(
+            "permission_request",
+            json!({"permissionId":"p", "request":{"toolCall":{"toolCallId":"tc1"}}}),
+        );
+        let approved = permission(
+            "permission_decision",
+            json!({"permissionId":"p","outcome":{"outcome":"selected","optionId":"yes"}}),
+        );
+        events.splice(5..5, [request, approved]);
+    } else {
+        let mut next = events[4..6].to_vec();
+        for e in &mut next {
+            e["msg"]["params"]["update"]["toolCallId"] = json!("tc2");
+        }
+        events.splice(6..6, next);
+    }
+    for (i, e) in events.iter_mut().enumerate() {
+        e["seq"] = json!(i + 1);
+    }
+}
+
 fn serve(listener: UnixListener, requests: Arc<Mutex<Vec<Value>>>, fail_presets: bool) {
     serve_with(listener, requests, fail_presets, &[]);
 }
@@ -187,6 +214,7 @@ fn serve_with(
                             // One notification wakes the reader. No further
                             // signal can rescue a missed interrupt retry.
                             let notify = if prompt_id.ends_with("-gap") {
+                                add_gap_events(&mut events, &prompt_id);
                                 hidden_tool = 5;
                                 &events[4..5]
                             } else {
@@ -226,7 +254,7 @@ fn serve_with(
                             if hidden_tool > 0 {
                                 match after {
                                     0 => {
-                                        let more = events[0]["msg"]["promptId"] == "watch-gap";
+                                        let more = events[0]["msg"]["promptId"] != "cancel-gap";
                                         send(reply(
                                             json!({"events": &events[..5], "hasMore":more}),
                                         ));
@@ -241,20 +269,8 @@ fn serve_with(
                                         );
                                     }
                                     6 => {
-                                        // The unread page held a second tool.
-                                        // It has finished by the successful retry.
-                                        let mut next = events[4..].to_vec();
-                                        for (i, e) in next.iter_mut().enumerate() {
-                                            e["seq"] = json!(i + 7);
-                                            if i < 2 {
-                                                e["msg"]["params"]["update"]["toolCallId"] =
-                                                    json!("tc2");
-                                            }
-                                        }
-                                        events.truncate(6);
-                                        events.extend_from_slice(&next);
                                         hidden_tool = 0;
-                                        send(reply(json!({"events":next})));
+                                        send(reply(json!({"events":&events[6..]})));
                                         send(deferred_answer.take().unwrap());
                                     }
                                     _ => unreachable!(),
@@ -358,6 +374,11 @@ fn partial_live_delivery_retries_without_a_correction_or_another_notification() 
 }
 
 #[test]
+fn an_approval_on_the_missing_page_cannot_trigger_an_idle_cancel() {
+    interrupt_during_a_gap(GapAction::Approval, Some(Duration::from_millis(150)));
+}
+
+#[test]
 fn explicit_stop_can_cancel_before_a_safety_read() {
     interrupt_during_a_gap(GapAction::Stop, None);
 }
@@ -370,6 +391,7 @@ fn explicit_stop_overrides_an_incomplete_safety_read() {
 #[derive(Clone, Copy, PartialEq)]
 enum GapAction {
     Watch,
+    Approval,
     Correct,
     Stop,
     Escalate,
@@ -388,10 +410,10 @@ fn interrupt_during_a_gap(action: GapAction, idle_limit: Option<Duration>) {
     connect(&port);
     let chat = common::open_chat(&dir.path().join("chat"));
     let interrupt = Interrupt::new();
-    let prompt = if action == GapAction::Watch {
-        "watch-gap"
-    } else {
-        "cancel-gap"
+    let prompt = match action {
+        GapAction::Watch => "watch-gap",
+        GapAction::Approval => "permission-gap",
+        _ => "cancel-gap",
     };
     let mut start = paged_start(dir.path(), prompt);
     start.idle_limit = idle_limit;
@@ -408,7 +430,7 @@ fn interrupt_during_a_gap(action: GapAction, idle_limit: Option<Duration>) {
         &|_, seq| {
             if seq == 5 {
                 match action {
-                    GapAction::Watch => {}
+                    GapAction::Watch | GapAction::Approval => {}
                     GapAction::Stop => interrupt.request_hard(),
                     GapAction::Correct | GapAction::Escalate => interrupt.request_resumable(),
                 }
@@ -436,7 +458,8 @@ fn interrupt_during_a_gap(action: GapAction, idle_limit: Option<Duration>) {
         assert_eq!(cancel, None, "a partial read does not prove tool safety");
         assert_eq!(outcome.error, None);
         assert_eq!(reads.len(), 5, "recover even without new notifications");
-        assert_eq!(chat.status().messages, 6);
+        let expected = if action == GapAction::Approval { 4 } else { 6 };
+        assert_eq!(chat.status().messages, expected);
     }
 }
 

@@ -1070,7 +1070,9 @@ pub fn run_with_drafts(
         let idle_at = start
             .idle_limit
             .filter(|_| {
-                ((!fold.tool_running() && missing_page.get().is_none()) || fold.awaits_permission())
+                // A permission decision may be on the missing page too.
+                missing_page.get().is_none()
+                    && (!fold.tool_running() || fold.awaits_permission())
                     && last_cancel.is_none()
                     && fold.ended().is_none()
             })
