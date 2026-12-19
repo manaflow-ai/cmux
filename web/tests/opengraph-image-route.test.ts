@@ -1,4 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test as bunTest } from "bun:test";
+
+type ConcurrentTest = typeof bunTest & { concurrent?: typeof bunTest };
+const test = bunTest;
+const concurrentTest: typeof bunTest =
+  (bunTest as ConcurrentTest).concurrent ?? bunTest;
 import { readFile } from "fs/promises";
 import { NextRequest } from "next/server";
 import { join } from "path";
@@ -20,10 +25,53 @@ import { routing } from "../i18n/routing";
 import middleware from "../proxy";
 import { fontSupportsCodePoint } from "./font-cmap";
 
-function renderLocaleOpenGraphImage(locale: string): Promise<Response> {
-  return GET(new Request(`https://cmux.com/${locale}/opengraph-image`), {
-    params: Promise.resolve({ locale }),
-  });
+type RenderedImage = {
+  status: number;
+  contentType: string | null;
+  cacheControl: string | null;
+  body: Uint8Array;
+};
+
+async function readImageResponse(responsePromise: Promise<Response>): Promise<RenderedImage> {
+  const response = await responsePromise;
+  const body = new Uint8Array(await response.arrayBuffer());
+  return {
+    status: response.status,
+    contentType: response.headers.get("content-type"),
+    cacheControl: response.headers.get("cache-control"),
+    body,
+  };
+}
+
+const localeImageCache = new Map<string, Promise<RenderedImage>>();
+const fontFileCache = new Map<string, Promise<Buffer>>();
+let browserImagePromise: Promise<RenderedImage> | undefined;
+
+function renderLocaleOpenGraphImage(locale: string): Promise<RenderedImage> {
+  const cached = localeImageCache.get(locale);
+  if (cached) return cached;
+  const pending = readImageResponse(
+    GET(new Request(`https://cmux.com/${locale}/opengraph-image`), {
+      params: Promise.resolve({ locale }),
+    }),
+  );
+  localeImageCache.set(locale, pending);
+  return pending;
+}
+
+function renderBrowserOpenGraphImage(): Promise<RenderedImage> {
+  browserImagePromise ??= readImageResponse(getBrowserImage());
+  return browserImagePromise;
+}
+
+function readCachedFontFile(filename: string): Promise<Buffer> {
+  const cached = fontFileCache.get(filename);
+  if (cached) return cached;
+  const pending = readFile(
+    join(process.cwd(), "app", "lib", "open-graph-fonts", filename),
+  );
+  fontFileCache.set(filename, pending);
+  return pending;
 }
 
 describe("Open Graph image discovery", () => {
@@ -67,40 +115,44 @@ describe("Open Graph image discovery", () => {
     }
   });
 
-  test("caches every immutable image route", async () => {
-    const responses = await Promise.all([
+  concurrentTest("caches every immutable image route", async () => {
+    const [defaultResp, jaImage, browserImage] = await Promise.all([
       getDefaultImage(),
       renderLocaleOpenGraphImage("ja"),
-      getBrowserImage(),
+      renderBrowserOpenGraphImage(),
     ]);
 
-    for (const response of responses) {
-      expect(response.headers.get("cache-control")).toBe(
+    for (const cacheControl of [
+      defaultResp.headers.get("cache-control"),
+      jaImage.cacheControl,
+      browserImage.cacheControl,
+    ]) {
+      expect(cacheControl).toBe(
         "public, max-age=0, s-maxage=31536000, immutable",
       );
     }
   });
 
-  test("serves a platform-neutral browser social card", async () => {
+  concurrentTest("serves a platform-neutral browser social card", async () => {
     const advertisedUrl = browserOpenGraphImage("cmux Browser").url;
-    const response = await getBrowserImage();
-    const body = new Uint8Array(await response.arrayBuffer());
+    const response = await renderBrowserOpenGraphImage();
+    const { body } = response;
 
     expect(advertisedUrl).toBe("https://cmux.com/browser-opengraph-image");
     expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(response.contentType).toBe("image/png");
     expect([...body.slice(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
   }, 10_000);
 
   for (const locale of routing.locales) {
-    test(
+    concurrentTest(
       `renders the ${locale} image response body`,
       async () => {
         const response = await renderLocaleOpenGraphImage(locale);
-        const body = new Uint8Array(await response.arrayBuffer());
+        const { body } = response;
 
         expect(response.status).toBe(200);
-        expect(response.headers.get("content-type")).toBe("image/png");
+        expect(response.contentType).toBe("image/png");
         expect([...body.slice(0, 8)]).toEqual([
           137, 80, 78, 71, 13, 10, 26, 10,
         ]);
@@ -126,25 +178,13 @@ describe("Open Graph image discovery", () => {
   }
 
   for (const locale of routing.locales) {
-    test(`bundled fonts cover every ${locale} tagline code point`, async () => {
+    concurrentTest(`bundled fonts cover every ${locale} tagline code point`, async () => {
       const localeFont = openGraphLocaleFonts[locale];
       const filenames = [
         openGraphTaglineFallbackFont,
         ...(localeFont ? [localeFont.filename] : []),
       ];
-      const fonts = await Promise.all(
-        filenames.map(async (filename) =>
-          readFile(
-            join(
-              process.cwd(),
-              "app",
-              "lib",
-              "open-graph-fonts",
-              filename,
-            ),
-          ),
-        ),
-      );
+      const fonts = await Promise.all(filenames.map(readCachedFontFile));
       const missingCharacters = [...openGraphImageTagline(locale)].filter(
         (character) =>
           !/^\s$/u.test(character) &&
@@ -157,9 +197,8 @@ describe("Open Graph image discovery", () => {
     });
   }
 
-  test("insets the screenshot from the card edges", async () => {
-    const response = await renderLocaleOpenGraphImage("en");
-    const body = new Uint8Array(await response.arrayBuffer());
+  concurrentTest("insets the screenshot from the card edges", async () => {
+    const { body } = await renderLocaleOpenGraphImage("en");
     const { data } = await sharp(body)
       .extract({ left: 16, top: 16, width: 32, height: 32 })
       .removeAlpha()
