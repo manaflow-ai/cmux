@@ -126,6 +126,8 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 security-framework = "3"
 
 [dependencies]
+# Read-only SQLite access for Antigravity conversation history timestamps (`hub/antigravity_history.rs`).
+rusqlite.workspace = true
 # The sampled heap profile's stacks (`heap_sample.rs`): walked without allocating, symbolized when
 # `acpmux daemon heap-dump` asks.
 backtrace = "0.3"

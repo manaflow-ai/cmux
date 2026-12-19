@@ -15,7 +15,11 @@
 //!   person's message, is that turn. A block of the message that is cmux's own context for the
 //!   agent (`<cmux-…-context>`, `prompt_context.rs`) is left out, as a transcript's is.
 //! - The agent's updates are logged as it sent them, so its thoughts, tool calls, diffs and plan
-//!   show as they do live. The replay names no time, so each record has the time of the adopt.
+//!   show as they do live. The replay names no time: for Antigravity, per-turn and tool-call
+//!   timestamps are read from its SQLite conversation store (`antigravity_history.rs`); when no
+//!   timestamps are available (e.g. OpenCode or an unreadable store), each record takes the time
+//!   of the adopt and `turn_end` / `turn_result` carry `untimed: true` so clients never display a
+//!   synthetic `Worked for 0s`.
 //! - A tool call the replay left unsettled (a turn cut off mid-tool) is settled as failed: a
 //!   past turn runs nothing.
 //! - Only the newest [`MAX_TURNS`](crate::adopt_replay::MAX_TURNS) turns are logged.
@@ -28,6 +32,7 @@
 //! Only those two loads hold their replay (`lifecycle_cold_start.rs`): any other start of a chat
 //! replays what the chat shows already, and holds and adds nothing.
 
+use super::antigravity_history::TurnTiming;
 use super::native_history::TurnRecord;
 use super::*;
 
@@ -141,46 +146,109 @@ pub(super) fn unsettled(turn: &LoadedTurn) -> Vec<String> {
     ordered.into_iter().map(|(id, _)| id.to_owned()).collect()
 }
 
+/// The timestamp for one replayed update of a timed turn, advancing `cursor` monotonically
+/// within `[started, ended]`. Tool calls and tool completions take their own DB step timestamps
+/// when present so the turn waterfall and time breakdown reflect real durations too.
+fn update_at(
+    kind: &str,
+    msg: &Value,
+    timing: &TurnTiming,
+    cursor: &mut u64,
+    started: u64,
+    ended: u64,
+) -> u64 {
+    if matches!(kind, "tool_call" | "tool_call_update")
+        && let Some(update) = update_of(msg)
+        && let Some(id) = update.get("toolCallId").and_then(Value::as_str)
+        && let Some(&(tool_start, tool_end)) = timing.tools.get(id)
+    {
+        let finished =
+            matches!(update.get("status").and_then(Value::as_str), Some("completed" | "failed"));
+        let raw = if kind == "tool_call_update" && finished {
+            tool_end.or(tool_start)
+        } else {
+            tool_start.or(tool_end)
+        };
+        if let Some(ts) = raw {
+            let clamped = ts.clamp(started, ended);
+            *cursor = (*cursor).max(clamped);
+            return clamped;
+        }
+    }
+    *cursor
+}
+
 /// The records `turn` shows as, oldest first, `turn_started` first (as `native_history`'s
-/// `turn_records` builds a transcript's turn).
+/// `turn_records` builds a transcript's turn), with no known timestamps (`untimed: true`).
+#[cfg(test)]
 pub(super) fn records(
     turn: &LoadedTurn,
     agent_sid: &str,
     turn_id: &str,
     prompt_id: &str,
 ) -> Vec<TurnRecord> {
-    let record = |dir, kind, msg| TurnRecord { dir, kind, msg, at: None, names_turn: false };
+    records_timed(turn, agent_sid, turn_id, prompt_id, None)
+}
+
+/// The records `turn` shows as, oldest first, `turn_started` first. When `timing` is `Some`,
+/// records carry their recovered wall-clock timestamps; when `None`, records are stamped at adopt
+/// time and `turn_end` / `turn_result` carry `untimed: true` so clients omit a bogus `0s`.
+pub(super) fn records_timed(
+    turn: &LoadedTurn,
+    agent_sid: &str,
+    turn_id: &str,
+    prompt_id: &str,
+    timing: Option<&TurnTiming>,
+) -> Vec<TurnRecord> {
+    let record = |dir, kind, msg, at| TurnRecord { dir, kind, msg, at, names_turn: false };
+    let started = timing.map(|t| t.started_at);
+    let ended = timing.map(|t| t.ended_at.max(t.started_at));
     let mut out = vec![record(
         "mux",
         "turn_started",
         json!({"prompt": turn.prompt.chars().take(200).collect::<String>(), "client": "adopt", "promptId": prompt_id, "turnId": turn_id, "control": "local"}),
+        started,
     )];
     if !turn.prompt.is_empty() {
         out.push(record(
             "mux",
             "user_message",
             json!({"text": turn.prompt, "client": "adopt", "promptId": prompt_id, "turnId": turn_id}),
+            started,
         ));
     }
+    let mut cursor = started.unwrap_or(0);
     for (kind, msg) in &turn.updates {
-        out.push(record("in", kind, msg.clone()));
+        let at = timing.map(|t| {
+            let turn_end = t.ended_at.max(t.started_at);
+            update_at(kind, msg, t, &mut cursor, t.started_at, turn_end)
+        });
+        out.push(record("in", kind, msg.clone(), at));
     }
     for id in unsettled(turn) {
         out.push(record(
             "in",
             "tool_call_update",
             json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": agent_sid, "update": {"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "failed"}}}),
+            ended,
         ));
     }
-    let mut end = record("mux", "turn_end", json!({"stopReason": "end_turn", "turnId": turn_id}));
+    let (end_msg, result_msg) = if timing.is_none() {
+        (
+            json!({"stopReason": "end_turn", "turnId": turn_id, "untimed": true}),
+            json!({"status": "completed", "stopReason": "end_turn", "turnId": turn_id, "promptId": prompt_id, "untimed": true}),
+        )
+    } else {
+        (
+            json!({"stopReason": "end_turn", "turnId": turn_id}),
+            json!({"status": "completed", "stopReason": "end_turn", "turnId": turn_id, "promptId": prompt_id}),
+        )
+    };
+    let mut end = record("mux", "turn_end", end_msg, ended);
     end.names_turn = true;
     out.push(end);
     // A settled turn: clients and restart recovery read `turn_result`, not `turn_end`.
-    let mut result = record(
-        "mux",
-        "turn_result",
-        json!({"status": "completed", "stopReason": "end_turn", "turnId": turn_id, "promptId": prompt_id}),
-    );
+    let mut result = record("mux", "turn_result", result_msg, ended);
     result.names_turn = true;
     out.push(result);
     out
@@ -263,12 +331,21 @@ pub(super) fn take(session: &Session) -> Replayed {
 }
 
 impl Hub {
-    /// Logs `turns` as past turns of `session`, their ids under `label`.
-    fn log_loaded(&self, session: &Session, turns: &[LoadedTurn], agent_sid: &str, label: &str) {
+    /// Logs `turns` as past turns of `session`, their ids under `label`, stamping each turn with
+    /// its recovered `timings` entry when available.
+    fn log_loaded(
+        &self,
+        session: &Session,
+        turns: &[LoadedTurn],
+        timings: &[Option<TurnTiming>],
+        agent_sid: &str,
+        label: &str,
+    ) {
         self.count_past_turns(session, turns.iter().map(|t| t.prompt.as_str()));
         for (i, turn) in turns.iter().enumerate() {
             let ids = (format!("{label}-{i}"), format!("{label}-prompt-{i}"));
-            self.append_past_turn(session, records(turn, agent_sid, &ids.0, &ids.1));
+            let timing = timings.get(i).and_then(Option::as_ref);
+            self.append_past_turn(session, records_timed(turn, agent_sid, &ids.0, &ids.1, timing));
         }
     }
 
@@ -277,7 +354,7 @@ impl Hub {
     /// takes the replay's newest turns as its past (an adopt). A chat that shows some takes the
     /// turns after its own newest prompt, the ones a terminal ran while it had the conversation;
     /// none when that prompt is not in the replay.
-    pub(super) fn show_loaded(&self, session: &Arc<Session>) {
+    pub(super) async fn show_loaded(&self, session: &Arc<Session>) {
         let replayed = take(session);
         if replayed.is_empty() {
             return;
@@ -286,7 +363,8 @@ impl Hub {
         if !self.shows_history(session) {
             let turns = turns(replayed, &agent_sid, crate::adopt_replay::MAX_TURNS);
             if !turns.is_empty() {
-                self.log_loaded(session, &turns, &agent_sid, "adopted");
+                let timings = self.antigravity_turn_timings(session, &agent_sid, &turns).await;
+                self.log_loaded(session, &turns, &timings, &agent_sid, "adopted");
             }
             return;
         }
@@ -320,7 +398,8 @@ impl Hub {
         if !turns.is_empty() {
             // The log's place of this load names its turns: no two loads share one.
             let label = format!("loaded-{}", Self::revision(session));
-            self.log_loaded(session, &turns, &agent_sid, &label);
+            let timings = self.antigravity_turn_timings(session, &agent_sid, &turns).await;
+            self.log_loaded(session, &turns, &timings, &agent_sid, &label);
         }
     }
 }
