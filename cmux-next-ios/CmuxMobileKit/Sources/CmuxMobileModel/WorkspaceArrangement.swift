@@ -661,7 +661,9 @@ extension WorkspaceCreator {
     public func setUnread(_ workspace: Workspace, _ unread: Bool) {
         guard canArrange(workspace), let arranger else { return }
         let old = store.updateWorkspace(workspace.id) { $0.hasUnread = unread }
-        if !unread { store.markSeen(workspace.id) }
+        // The row reads this device's open too (`Workspace.showsUnread`): Mark as Unread forgets
+        // it, or a workspace opened here since its last activity still showed read.
+        if unread { store.clearSeen(workspace.id) } else { store.markSeen(workspace.id) }
         arrange(workspace, old: old, failure: unread ? "Couldn't mark \(workspace.title) as unread" : "Couldn't mark \(workspace.title) as read") {
             try await arranger.setUnread(workspace, unread)
         }

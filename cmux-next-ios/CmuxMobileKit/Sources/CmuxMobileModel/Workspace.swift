@@ -79,6 +79,16 @@ public struct Workspace: Identifiable, Hashable, Sendable, Codable {
 }
 
 extension Workspace {
+    /// Whether this phone shows the workspace unread, having last opened it at `seenAt`: the Mac's
+    /// flag (`hasUnread`), unless the phone opened it since its last activity. The row's Done
+    /// (`WorkspaceStatus`) and every Mark as Read / Unread read this one answer, so the toggle
+    /// always offers the opposite of what the row shows.
+    public func showsUnread(seenAt: Date?) -> Bool {
+        hasUnread && (seenAt.map { $0 < lastActivityAt } ?? true)
+    }
+}
+
+extension Workspace {
     enum CodingKeys: String, CodingKey {
         case id, macID, title, directory, branch, tabs, lastActivityAt, hasActivityTime, focusOrder, activeTabID
         case needsAttention, isWorking, hasUnread, colorHex, icon
