@@ -481,6 +481,12 @@ fn apply_part(
                                 merged.push_str(line);
                             }
                         }
+                        // A file created without a heading can have no lines
+                        // left after a verified withdrawal. Persist the empty
+                        // rules note instead of checkpointing the stale file.
+                        if merged.trim().is_empty() && !repairs.revoked.is_empty() {
+                            merged = "# Standing rules".into();
+                        }
                         if merged == old.trim_end() {
                             continue;
                         }

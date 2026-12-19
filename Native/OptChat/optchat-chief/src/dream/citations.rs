@@ -272,8 +272,10 @@ pub(super) fn citation_repairs(
             !rules(old).any(|l| l == *line) && !crate::agent_memory::notes::looks_secret(line)
         })
         .collect();
-    let reconcile = !prior.is_empty()
-        && (!proposed.is_empty() || !pending.is_empty())
+    // At least one proposed rule must be plausible. A body made up
+    // entirely of unsafe or untraceable quotes cannot change this file.
+    let reconcile = (rules(&kept).next().is_some() || !pending.is_empty())
+        && !prior.is_empty()
         && (!repaired.is_empty() || !rejected.is_empty());
     repairs.reconciled = reconcile;
     if !reconcile && pending.is_empty() {
@@ -291,7 +293,9 @@ pub(super) fn citation_repairs(
         repairs.over_limit = true;
         return Ok(repairs);
     };
-    if allowed.is_empty() && !reconcile {
+    // A withdrawal may be the only change. It still needs an exact
+    // owner message, even if all new bullets were rejected locally.
+    if allowed.is_empty() && (!reconcile || (proposed.is_empty() && evidence.is_empty())) {
         return Ok(repairs);
     }
     let model = verify.ok_or("dream: citation review needs another pass")?;

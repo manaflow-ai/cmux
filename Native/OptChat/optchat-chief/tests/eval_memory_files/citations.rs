@@ -698,6 +698,16 @@ fn a_grouped_message_can_remove_a_prior_rule_and_confirm_a_new_one() {
     reconcile("revoked_group");
 }
 
+#[test]
+fn revoking_the_last_rule_clears_a_file_with_no_heading() {
+    reconcile("last");
+}
+
+#[test]
+fn copied_rules_and_a_rejected_line_do_not_prevent_an_explicit_revocation() {
+    reconcile("bad_date");
+}
+
 fn reconcile(case: &str) {
     use optchat_chief::dream::{self, DreamModel};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -727,9 +737,9 @@ fn reconcile(case: &str) {
                             {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)","msg":4,"evidence":evidence}
                         ]}).to_string()
                     }
-                    "revoked" | "forged" => {
+                    "revoked" | "last" | "bad_date" | "forged" => {
                         assert!(prompt.contains("Revoke my short dates rule."));
-                        let evidence=if self.2=="revoked" {"Revoke my short dates rule."} else {"I prefer long dates."};
+                        let evidence=if self.2!="forged" {"Revoke my short dates rule."} else {"I prefer long dates."};
                         json!({"confirmed":[],"superseded":[],"revoked":[
                             {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)","msg":3,"evidence":evidence}
                         ]}).to_string()
@@ -756,6 +766,8 @@ fn reconcile(case: &str) {
                 "confirmed" => {
                     format!("# Standing rules\n{replacement}\n- \"Use UTC.\" (4, {day})")
                 }
+                "last"=>format!("# Standing rules\n- \"Use UTC.\" (4, {day})"),
+                "bad_date"=>"# Standing rules\n- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use UTC.\" (4, 2020-05-05)".into(),
                 "no_replacements" | "copied_full" | "revoked" | "revoked_group" | "forged" => {
                     format!("- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use UTC.\" (4, {day})")
                 }
@@ -780,6 +792,7 @@ fn reconcile(case: &str) {
             | "no_replacements"
             | "copied_full"
             | "revoked"
+            | "bad_date"
             | "revoked_group"
             | "forged"
     ) {
@@ -796,7 +809,18 @@ fn reconcile(case: &str) {
             )
             .unwrap();
     }
-    if matches!(case, "revoked" | "forged") {
+    if case == "last" {
+        files
+            .write(
+                path,
+                "preferences",
+                "- \"Use short dates.\" (msg 2, 2026-12-16)",
+                Trust::Person,
+                "earlier",
+            )
+            .unwrap();
+    }
+    if matches!(case, "revoked" | "last" | "bad_date" | "forged") {
         rusqlite::Connection::open(&db)
             .unwrap()
             .execute(
@@ -836,6 +860,16 @@ fn reconcile(case: &str) {
     match case {
         "forget" => assert!(rules.is_none()),
         "fenced" => assert!(rules.unwrap().body.contains("Use UTC.")),
+        "last" => assert_eq!(rules.unwrap().body.trim(), "# Standing rules"),
+        "bad_date" => {
+            let body = rules.unwrap().body;
+            assert!(
+                body.contains("Always CC Leo.")
+                    && !body.contains("Use short dates.")
+                    && !body.contains("Use UTC."),
+                "{body}"
+            );
+        }
         "revoked" | "revoked_group" | "forged" => {
             let body = rules.unwrap().body;
             assert_eq!(
