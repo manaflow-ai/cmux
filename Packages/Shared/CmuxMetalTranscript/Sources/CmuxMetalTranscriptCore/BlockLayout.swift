@@ -1,0 +1,468 @@
+import CoreGraphics
+import CoreText
+import Foundation
+
+/// One glyph to draw, relative to its block's top-left, in points. 16 bytes.
+public struct PlacedGlyph: Sendable {
+    public var x: Float
+    /// The baseline.
+    public var y: Float
+    public var glyph: UInt16
+    public var font: UInt16
+    public var role: ColorRole
+    public var pad: UInt8 = 0
+    public var pad2: UInt16 = 0
+}
+
+/// A filled rectangle (backgrounds, bars, rules, status dots), relative to its block's top-left.
+public struct PlacedRect: Sendable {
+    public var rect: CGRect
+    public var role: ColorRole
+    public var radius: Float
+    /// Which corners are round: 1 top-left, 2 top-right, 4 bottom-right, 8 bottom-left.
+    public var corners: UInt8
+}
+
+/// A laid-out line: where it sits, and its CoreText line for hit testing and selection.
+public struct LaidLine: @unchecked Sendable {
+    public var origin: CGPoint
+    public var ascent: CGFloat
+    public var descent: CGFloat
+    public var top: CGFloat
+    public var bottom: CGFloat
+    public var line: CTLine
+    public var range: NSRange
+}
+
+/// A block, laid out at one width: everything a frame needs to draw it, plus what selection, links and
+/// accessibility read. Built off the main thread; immutable after.
+public final class LaidBlock: @unchecked Sendable {
+    public let height: CGFloat
+    public let glyphs: [PlacedGlyph]
+    public let rects: [PlacedRect]
+    public let lines: [LaidLine]
+    /// The display string (what copy and VoiceOver read).
+    public let text: String
+    public let links: [String]
+    public let linkRanges: [(NSRange, Int)]
+    /// An image block's frame.
+    public let imageFrame: CGRect?
+
+    init(height: CGFloat, glyphs: [PlacedGlyph], rects: [PlacedRect], lines: [LaidLine], text: String,
+         links: [String], linkRanges: [(NSRange, Int)], imageFrame: CGRect?) {
+        self.height = height; self.glyphs = glyphs; self.rects = rects; self.lines = lines; self.text = text
+        self.links = links; self.linkRanges = linkRanges; self.imageFrame = imageFrame
+    }
+
+    /// The UTF-16 index nearest `point` (block coordinates).
+    public func index(at point: CGPoint) -> Int {
+        guard !lines.isEmpty else { return 0 }
+        var line = lines[lines.count - 1]
+        if point.y < lines[0].top {
+            line = lines[0]
+        } else {
+            for candidate in lines where point.y < candidate.bottom {
+                line = candidate
+                break
+            }
+        }
+        let index = CTLineGetStringIndexForPosition(line.line, CGPoint(x: point.x - line.origin.x, y: 0))
+        if index == kCFNotFound { return line.range.location }
+        return max(line.range.location, min(index, line.range.location + line.range.length))
+    }
+
+    /// The link under `point`, if any.
+    public func link(at point: CGPoint) -> String? {
+        guard !linkRanges.isEmpty else { return nil }
+        guard let line = lines.first(where: { point.y >= $0.top && point.y < $0.bottom }) else { return nil }
+        let width = CTLineGetTypographicBounds(line.line, nil, nil, nil)
+        guard point.x >= line.origin.x, point.x <= line.origin.x + width else { return nil }
+        let index = CTLineGetStringIndexForPosition(line.line, CGPoint(x: point.x - line.origin.x, y: 0))
+        for (range, link) in linkRanges where NSLocationInRange(index, range) || index == NSMaxRange(range) - 1 {
+            return links[link]
+        }
+        return nil
+    }
+
+    /// Selection rectangles for the UTF-16 range `lower..<upper`, block coordinates.
+    public func selectionRects(_ lower: Int, _ upper: Int, contentWidth: CGFloat) -> [CGRect] {
+        var rects: [CGRect] = []
+        for line in lines {
+            let lineStart = line.range.location
+            let lineEnd = line.range.location + line.range.length
+            guard upper > lineStart, lower < lineEnd || (lower == lineEnd && lineEnd == lineStart) else { continue }
+            let from = max(lower, lineStart)
+            let to = min(upper, lineEnd)
+            let x0 = CTLineGetOffsetForStringIndex(line.line, from, nil)
+            var x1 = CTLineGetOffsetForStringIndex(line.line, to, nil)
+            if upper > lineEnd { x1 = max(x1, contentWidth - line.origin.x) }
+            rects.append(CGRect(x: line.origin.x + x0, y: line.top, width: max(2, x1 - x0), height: line.bottom - line.top))
+        }
+        return rects
+    }
+}
+
+/// Lays out one block with CoreText at a width: line breaks (CTTypesetter), glyph runs with the fonts CoreText
+/// picked (fallbacks for emoji and other scripts included), bidi, and the block's decoration rectangles.
+public struct BlockLayoutContext: @unchecked Sendable {
+    public var width: CGFloat
+    public var metrics: TranscriptMetrics
+    public var fonts: TranscriptFonts
+
+    public init(width: CGFloat, metrics: TranscriptMetrics, fonts: TranscriptFonts) {
+        self.width = width; self.metrics = metrics; self.fonts = fonts
+    }
+
+    /// The column text sits in: centered under `maxContentWidth`, inset on both sides.
+    public var contentLeft: CGFloat {
+        let column = min(width - 2 * metrics.horizontalInset, metrics.maxContentWidth)
+        return max(metrics.horizontalInset, (width - column) / 2)
+    }
+
+    public var contentWidth: CGFloat { max(40, min(width - 2 * metrics.horizontalInset, metrics.maxContentWidth)) }
+}
+
+enum BlockLayout {
+    static func layout(_ block: Block, item: TranscriptItem, context: BlockLayoutContext) -> LaidBlock {
+        item.text.withUnsafeBufferPointer { bytes in
+            layout(block, item: item, bytes: bytes, context: context)
+        }
+    }
+
+    // swiftlint:disable:next function_body_length cyclomatic_complexity
+    private static func layout(_ block: Block, item: TranscriptItem, bytes: UnsafeBufferPointer<UInt8>,
+                               context: BlockLayoutContext) -> LaidBlock {
+        let metrics = context.metrics
+        let fonts = context.fonts
+        let range = Int(block.start)..<min(Int(block.end), bytes.count)
+        let first = block.flags.contains(.firstInItem)
+        let last = block.flags.contains(.lastInItem)
+        let carded = item.role == .user || item.kind == .tool || item.kind == .diff
+        let cardRole: ColorRole = item.role == .user ? .userCard : .toolCard
+        let pad = carded ? metrics.cardPadding : 0
+
+        var top: CGFloat = first ? metrics.itemGap : 0
+        var left = context.contentLeft + pad
+        var textWidth = context.contentWidth - 2 * pad
+        var bottomPad: CGFloat = 0
+        var rects: [PlacedRect] = []
+        var builder = DisplayBuilder()
+        var extraGlyphs: [(String, CTFont, ColorRole, CGFloat)] = []
+        var lineBackgrounds: ColorRole?
+        var wrap = true
+        var imageFrame: CGRect?
+        let baseRole: ColorRole = item.kind == .thought ? .secondary : .text
+
+        if carded && first { top += pad }
+        if carded && last { bottomPad += pad }
+
+        switch block.kind {
+        case .paragraph:
+            InlineMarkdown.append(bytes, range, fonts: fonts, base: item.kind == .thought ? fonts.italic : nil,
+                                  role: baseRole, into: &builder)
+            bottomPad += last ? 0 : metrics.blockGap
+        case .heading:
+            var start = range.lowerBound
+            while start < range.upperBound, bytes[start] == 32 || bytes[start] == UInt8(ascii: "#") { start += 1 }
+            let level = max(1, min(6, Int(block.meta)))
+            if !first { top += metrics.blockGap * 0.75 }
+            InlineMarkdown.append(bytes, start..<range.upperBound, fonts: fonts, base: fonts.headings[level - 1],
+                                  role: baseRole, into: &builder)
+            bottomPad += metrics.blockGap * 0.75
+        case .listItem:
+            var start = range.lowerBound
+            while start < range.upperBound, bytes[start] == 32 || bytes[start] == 9 { start += 1 }
+            var markerEnd = start
+            while markerEnd < range.upperBound, bytes[markerEnd] != 32 { markerEnd += 1 }
+            let marker = block.flags.contains(.ordered)
+                ? String(decoding: UnsafeBufferPointer(rebasing: bytes[start..<markerEnd]), as: UTF8.self)
+                : (block.meta % 2 == 0 ? "•" : "◦")
+            let depth = CGFloat(block.meta)
+            left += metrics.listIndent * (depth + 1)
+            textWidth -= metrics.listIndent * (depth + 1)
+            extraGlyphs.append((marker, fonts.body, .secondary, left - metrics.listIndent + 2))
+            InlineMarkdown.append(bytes, min(markerEnd + 1, range.upperBound)..<range.upperBound, fonts: fonts,
+                                  role: baseRole, into: &builder)
+            bottomPad += last ? 0 : metrics.blockGap * 0.4
+        case .quote:
+            var lineStart = range.lowerBound
+            var firstLine = true
+            while lineStart < range.upperBound {
+                var lineEnd = lineStart
+                while lineEnd < range.upperBound, bytes[lineEnd] != 10 { lineEnd += 1 }
+                var start = lineStart
+                while start < lineEnd, bytes[start] == 32 { start += 1 }
+                if start < lineEnd, bytes[start] == UInt8(ascii: ">") { start += 1 }
+                if start < lineEnd, bytes[start] == 32 { start += 1 }
+                if !firstLine { builder.append("\n", font: fonts.body, role: .secondary) }
+                InlineMarkdown.append(bytes, start..<lineEnd, fonts: fonts, role: .secondary, into: &builder)
+                firstLine = false
+                lineStart = lineEnd + 1
+            }
+            left += 14
+            textWidth -= 14
+            bottomPad += last ? 0 : metrics.blockGap
+        case .table:
+            appendTable(bytes, range, fonts: fonts, into: &builder)
+            wrap = false
+            bottomPad += last ? 0 : metrics.blockGap
+        case .rule:
+            builder.append(" ", font: fonts.body, role: .text)
+            bottomPad += metrics.blockGap
+        case .codeLine:
+            appendCode(bytes, range, language: CodeLanguage(rawValue: block.meta) ?? .plain, font: fonts.mono,
+                       role: .codeText, into: &builder)
+            left += 10
+            textWidth -= 20
+            if block.flags.contains(.firstInGroup) { top += 8 }
+            if block.flags.contains(.lastInGroup) { bottomPad += 8 + (last ? 0 : metrics.blockGap) }
+        case .toolHeader:
+            let title = item.kind == .diff ? (item.title.isEmpty ? "Edit" : item.title) : item.title
+            let titleBytes = Array(title.utf8)
+            titleBytes.withUnsafeBufferPointer { buffer in
+                InlineMarkdown.append(buffer, 0..<buffer.count, fonts: fonts, base: fonts.smallBold, role: .text,
+                                      into: &builder)
+            }
+            left += 16
+            textWidth -= 16
+            bottomPad += 4
+        case .toolLine, .diffLine:
+            var role: ColorRole = .codeText
+            if block.kind == .diffLine, range.lowerBound < range.upperBound {
+                switch bytes[range.lowerBound] {
+                case UInt8(ascii: "+"):
+                    if !(range.count >= 3 && bytes[range.lowerBound + 1] == UInt8(ascii: "+")) {
+                        lineBackgrounds = .diffAddedBackground; role = .diffAddedText
+                    }
+                case UInt8(ascii: "-"):
+                    if !(range.count >= 3 && bytes[range.lowerBound + 1] == UInt8(ascii: "-")) {
+                        lineBackgrounds = .diffRemovedBackground; role = .diffRemovedText
+                    }
+                case UInt8(ascii: "@"): role = .diffHunk
+                default: break
+                }
+            }
+            appendCode(bytes, range, language: block.kind == .diffLine ? .rust : .plain, font: fonts.mono, role: role,
+                       into: &builder)
+        case .toolMore:
+            builder.append("… \(block.extra) more lines", font: fonts.small, role: .secondary)
+        case .image:
+            let size = item.imageSize
+            let maxWidth = min(textWidth, 480)
+            let scale = size.width > 0 ? min(1, maxWidth / size.width) : 1
+            let frame = CGRect(x: left, y: top, width: max(40, size.width * scale), height: max(40, size.height * scale))
+            imageFrame = frame
+            rects.append(PlacedRect(rect: frame, role: .imageFill, radius: 8, corners: 15))
+            let label = "\(String(decoding: item.text, as: UTF8.self))  \(Int(size.width))×\(Int(size.height))"
+            builder.append(label, font: fonts.small, role: .secondary)
+        }
+
+        // Break lines.
+        let attributed = builder.string as CFAttributedString
+        var lines: [LaidLine] = []
+        var glyphs: [PlacedGlyph] = []
+        var cursorY = top
+        let length = CFAttributedStringGetLength(attributed)
+        let lineHeightFactor = metrics.lineSpacing
+        if length > 0 {
+            let typesetter = CTTypesetterCreateWithAttributedString(attributed)
+            var start = 0
+            while start < length {
+                let count = wrap ? CTTypesetterSuggestLineBreak(typesetter, start, Double(max(20, textWidth)))
+                    : forcedBreak(builder.string.string as NSString, from: start)
+                let lineRange = CFRange(location: start, length: max(1, count))
+                let line = CTTypesetterCreateLine(typesetter, lineRange)
+                var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
+                _ = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+                let natural = ascent + descent
+                let height = ceil(natural * lineHeightFactor)
+                let lineTop = cursorY
+                let baseline = lineTop + (height - natural) / 2 + ascent
+                var originX = left
+                if block.kind == .image, let frame = imageFrame {
+                    let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+                    originX = frame.midX - width / 2
+                }
+                let laid = LaidLine(origin: CGPoint(x: originX, y: baseline), ascent: ascent, descent: descent,
+                                    top: lineTop, bottom: lineTop + height, line: line,
+                                    range: NSRange(location: start, length: max(1, count)))
+                if block.kind != .image { lines.append(laid) }
+                appendGlyphs(of: line, origin: laid.origin, fonts: fonts, into: &glyphs, rects: &rects,
+                             lineTop: lineTop, lineHeight: height)
+                if block.kind == .image, let frame = imageFrame {
+                    // Center the label in the image placeholder.
+                    let shift = frame.midY - (lineTop + height / 2)
+                    for index in glyphs.indices { glyphs[index].y += Float(shift) }
+                    lines.append(LaidLine(origin: CGPoint(x: originX, y: baseline + shift), ascent: ascent,
+                                          descent: descent, top: lineTop + shift, bottom: lineTop + shift + height,
+                                          line: line, range: laid.range))
+                }
+                cursorY += height
+                start += max(1, count)
+            }
+        }
+        if block.kind == .image, let frame = imageFrame { cursorY = frame.maxY }
+        if block.kind == .rule {
+            rects.append(PlacedRect(rect: CGRect(x: left, y: top + (cursorY - top) / 2, width: textWidth, height: 1),
+                                    role: .rule, radius: 0, corners: 0))
+        }
+        for (text, font, role, x) in extraGlyphs {
+            let marker = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+                TranscriptAttribute.role: NSNumber(value: role.rawValue),
+            ]) as CFAttributedString)
+            let baseline = lines.first?.origin.y ?? (top + CTFontGetAscent(font))
+            var unusedRects: [PlacedRect] = []
+            appendGlyphs(of: marker, origin: CGPoint(x: x, y: baseline), fonts: fonts, into: &glyphs, rects: &unusedRects,
+                         lineTop: 0, lineHeight: 0)
+        }
+        let height = ceil(cursorY + bottomPad)
+
+        // Decorations behind the text.
+        var background: [PlacedRect] = []
+        let columnLeft = context.contentLeft
+        let columnWidth = context.contentWidth
+        if carded {
+            var corners: UInt8 = 0
+            if first { corners |= 3 }
+            if last { corners |= 12 }
+            let cardTop = first ? metrics.itemGap : 0
+            background.append(PlacedRect(rect: CGRect(x: columnLeft, y: cardTop, width: columnWidth, height: height - cardTop),
+                                         role: cardRole, radius: 10, corners: corners))
+        }
+        switch block.kind {
+        case .codeLine:
+            var corners: UInt8 = 0
+            let isFirst = block.flags.contains(.firstInGroup)
+            let isLast = block.flags.contains(.lastInGroup)
+            if isFirst { corners |= 3 }
+            if isLast { corners |= 12 }
+            let y0 = isFirst ? top - 8 : 0
+            let y1 = isLast ? height - (bottomPad - 8) : height
+            background.append(PlacedRect(rect: CGRect(x: left - 10, y: y0, width: textWidth + 20, height: y1 - y0),
+                                         role: .codeBackground, radius: 8, corners: corners))
+        case .quote:
+            background.append(PlacedRect(rect: CGRect(x: left - 14, y: top, width: 3, height: cursorY - top),
+                                         role: .quoteBar, radius: 1.5, corners: 15))
+        case .toolHeader:
+            let statusRole: ColorRole
+            switch item.status {
+            case .failed: statusRole = .statusFailed
+            case .running: statusRole = .statusRunning
+            case .completed, .none: statusRole = .statusCompleted
+            }
+            let lineMid = lines.first.map { ($0.top + $0.bottom) / 2 } ?? (top + 8)
+            background.append(PlacedRect(rect: CGRect(x: left - 14, y: lineMid - 4, width: 8, height: 8),
+                                         role: statusRole, radius: 4, corners: 15))
+        default:
+            break
+        }
+        if let lineBackgrounds {
+            background.append(PlacedRect(rect: CGRect(x: columnLeft + pad - 4, y: 0, width: columnWidth - 2 * pad + 8, height: height),
+                                         role: lineBackgrounds, radius: 0, corners: 0))
+        }
+
+        var linkRanges: [(NSRange, Int)] = []
+        if !builder.links.isEmpty {
+            builder.string.enumerateAttribute(TranscriptAttribute.link, in: NSRange(location: 0, length: length)) { value, range, _ in
+                if let number = value as? NSNumber { linkRanges.append((range, number.intValue)) }
+            }
+        }
+
+        return LaidBlock(height: height, glyphs: glyphs, rects: background + rects, lines: lines,
+                         text: builder.string.string, links: builder.links, linkRanges: linkRanges, imageFrame: imageFrame)
+    }
+
+    private static func forcedBreak(_ string: NSString, from start: Int) -> Int {
+        let found = string.rangeOfCharacter(from: .newlines, options: [], range: NSRange(location: start, length: string.length - start))
+        if found.location == NSNotFound { return string.length - start }
+        return found.location - start + 1
+    }
+
+    private static func appendGlyphs(of line: CTLine, origin: CGPoint, fonts: TranscriptFonts,
+                                     into glyphs: inout [PlacedGlyph], rects: inout [PlacedRect],
+                                     lineTop: CGFloat, lineHeight: CGFloat) {
+        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
+        for run in runs {
+            let count = CTRunGetGlyphCount(run)
+            guard count > 0 else { continue }
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            let font = attributes[kCTFontAttributeName as String] as! CTFont
+            let fontID = fonts.id(of: font)
+            let role = ColorRole(rawValue: (attributes[TranscriptAttribute.role.rawValue] as? NSNumber)?.uint8Value ?? 0) ?? .text
+            var runGlyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(location: 0, length: count), &runGlyphs)
+            CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+            for index in 0..<count {
+                glyphs.append(PlacedGlyph(x: Float(origin.x + positions[index].x), y: Float(origin.y - positions[index].y),
+                                          glyph: runGlyphs[index], font: fontID, role: role))
+            }
+            if lineHeight > 0, attributes[TranscriptAttribute.inlineCode.rawValue] != nil {
+                let width = CTRunGetTypographicBounds(run, CFRange(location: 0, length: 0), nil, nil, nil)
+                let ascent = CTFontGetAscent(font)
+                let descent = CTFontGetDescent(font)
+                rects.append(PlacedRect(rect: CGRect(x: origin.x + positions[0].x - 3, y: origin.y - ascent - 2,
+                                                     width: width + 6, height: ascent + descent + 4),
+                                        role: .inlineCodeBackground, radius: 4, corners: 15))
+            }
+        }
+    }
+
+    private static func appendCode(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, language: CodeLanguage,
+                                   font: CTFont, role: ColorRole, into builder: inout DisplayBuilder) {
+        guard !range.isEmpty else {
+            builder.append(" ", font: font, role: role)
+            return
+        }
+        var ascii = true
+        for i in range where bytes[i] >= 128 || bytes[i] == 9 { ascii = false; break }
+        let tokens = ascii ? SyntaxHighlighter.tokens(bytes, range, language: language) : []
+        guard ascii, !tokens.isEmpty else {
+            let text = String(decoding: UnsafeBufferPointer(rebasing: bytes[range]), as: UTF8.self)
+                .replacingOccurrences(of: "\t", with: "    ")
+            builder.append(text, font: font, role: role)
+            return
+        }
+        var cursor = range.lowerBound
+        for (tokenRange, tokenRole) in tokens {
+            if tokenRange.lowerBound > cursor { builder.append(bytes: bytes, cursor..<tokenRange.lowerBound, font: font, role: role) }
+            builder.append(bytes: bytes, tokenRange, font: font, role: role == .codeText ? tokenRole : role)
+            cursor = tokenRange.upperBound
+        }
+        if cursor < range.upperBound { builder.append(bytes: bytes, cursor..<range.upperBound, font: font, role: role) }
+    }
+
+    private static func appendTable(_ bytes: UnsafeBufferPointer<UInt8>, _ range: Range<Int>, fonts: TranscriptFonts,
+                                    into builder: inout DisplayBuilder) {
+        var rows: [[String]] = []
+        var lineStart = range.lowerBound
+        while lineStart < range.upperBound {
+            var lineEnd = lineStart
+            while lineEnd < range.upperBound, bytes[lineEnd] != 10 { lineEnd += 1 }
+            let line = String(decoding: UnsafeBufferPointer(rebasing: bytes[lineStart..<lineEnd]), as: UTF8.self)
+            var cells = line.split(separator: "|", omittingEmptySubsequences: false).map {
+                $0.trimmingCharacters(in: .whitespaces)
+            }
+            if cells.first == "" { cells.removeFirst() }
+            if cells.last == "" { cells.removeLast() }
+            let isSeparator = !cells.isEmpty && cells.allSatisfy { cell in
+                !cell.isEmpty && cell.allSatisfy { $0 == "-" || $0 == ":" }
+            }
+            if !isSeparator { rows.append(cells) }
+            lineStart = lineEnd + 1
+        }
+        let columns = rows.map(\.count).max() ?? 0
+        var widths = [Int](repeating: 0, count: columns)
+        for row in rows { for (index, cell) in row.enumerated() { widths[index] = max(widths[index], cell.count) } }
+        for (rowIndex, row) in rows.enumerated() {
+            if rowIndex > 0 { builder.append("\n", font: fonts.mono, role: .text) }
+            var text = ""
+            for column in 0..<columns {
+                let cell = column < row.count ? row[column] : ""
+                text += cell + String(repeating: " ", count: widths[column] - cell.count + (column + 1 < columns ? 3 : 0))
+            }
+            builder.append(text, font: rowIndex == 0 ? fonts.monoBold : fonts.mono, role: rowIndex == 0 ? .text : .codeText)
+        }
+    }
+}

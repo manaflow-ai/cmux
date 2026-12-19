@@ -1,0 +1,153 @@
+import CmuxMetalTranscriptCore
+import CoreGraphics
+import CoreText
+import Metal
+
+/// Glyphs rasterized once by CoreText into two textures, the way a terminal renderer (Ghostty's included) keeps
+/// its glyphs: a one-channel coverage atlas for text and a BGRA atlas for color glyphs (emoji), each packed in
+/// shelves. A glyph is keyed by font, glyph id and its x position's quarter pixel, so text keeps CoreText's
+/// subpixel positioning without blurring.
+///
+/// When an atlas fills, it is cleared and `generation` moves on; glyphs are rasterized again as frames need them.
+final class GlyphAtlas {
+    struct Entry {
+        /// The glyph's pixels in the atlas.
+        var x: UInt16, y: UInt16, width: UInt16, height: UInt16
+        /// The glyph's top-left relative to the pen (left) and the baseline (up), in pixels.
+        var left: Int16, top: Int16
+        var color: Bool
+    }
+
+    let device: MTLDevice
+    private(set) var mono: MTLTexture
+    private(set) var color: MTLTexture
+    private(set) var generation = 0
+    private var entries: [UInt64: Entry] = [:]
+    private var monoPacker: ShelfPacker
+    private var colorPacker: ShelfPacker
+    private let fonts: TranscriptFonts
+    var scale: CGFloat
+    private var scratch: [UInt8] = []
+    private(set) var rasterized = 0
+
+    static let subpixelSteps = 4
+
+    init(device: MTLDevice, fonts: TranscriptFonts, scale: CGFloat, size: Int = 2048) {
+        self.device = device
+        self.fonts = fonts
+        self.scale = scale
+        mono = Self.texture(device, .r8Unorm, size)
+        color = Self.texture(device, .bgra8Unorm, size)
+        monoPacker = ShelfPacker(size: size)
+        colorPacker = ShelfPacker(size: size)
+    }
+
+    private static func texture(_ device: MTLDevice, _ format: MTLPixelFormat, _ size: Int) -> MTLTexture {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: size, height: size,
+                                                                  mipmapped: false)
+        descriptor.usage = .shaderRead
+        descriptor.storageMode = .shared
+        return device.makeTexture(descriptor: descriptor)!
+    }
+
+    func reset(scale newScale: CGFloat? = nil) {
+        if let newScale { scale = newScale }
+        entries.removeAll(keepingCapacity: true)
+        monoPacker = ShelfPacker(size: mono.width)
+        colorPacker = ShelfPacker(size: color.width)
+        generation += 1
+    }
+
+    @inline(__always)
+    static func key(font: UInt16, glyph: UInt16, subpixel: Int) -> UInt64 {
+        UInt64(font) << 32 | UInt64(glyph) << 8 | UInt64(subpixel)
+    }
+
+    /// The atlas entry of a glyph, rasterizing it the first time. Nil for a glyph with no pixels (a space).
+    func entry(font: UInt16, glyph: UInt16, subpixel: Int) -> Entry? {
+        let key = Self.key(font: font, glyph: glyph, subpixel: subpixel)
+        if let entry = entries[key] { return entry.width == 0 ? nil : entry }
+        let entry = rasterize(font: fonts.font(font), glyph: glyph, subpixel: subpixel)
+        entries[key] = entry ?? Entry(x: 0, y: 0, width: 0, height: 0, left: 0, top: 0, color: false)
+        return entry
+    }
+
+    private func rasterize(font: CTFont, glyph: UInt16, subpixel: Int) -> Entry? {
+        var cgGlyph = CGGlyph(glyph)
+        var bounds = CGRect.zero
+        CTFontGetBoundingRectsForGlyphs(font, .horizontal, &cgGlyph, &bounds, 1)
+        guard !bounds.isEmpty else { return nil }
+        rasterized += 1
+        let isColor = CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs)
+        let shift = CGFloat(subpixel) / CGFloat(Self.subpixelSteps)
+        let pad: CGFloat = 1
+        let x0 = floor(bounds.minX * scale + shift) - pad
+        let x1 = ceil(bounds.maxX * scale + shift) + pad
+        let y0 = floor(bounds.minY * scale) - pad
+        let y1 = ceil(bounds.maxY * scale) + pad
+        let width = Int(x1 - x0)
+        let height = Int(y1 - y0)
+        guard width > 0, height > 0, width < 1024, height < 1024 else { return nil }
+
+        var slot = isColor ? colorPacker.place(width, height) : monoPacker.place(width, height)
+        if slot == nil {
+            // Full: start over. Glyphs of the frame in progress rasterize again into the empty atlas.
+            reset()
+            slot = isColor ? colorPacker.place(width, height) : monoPacker.place(width, height)
+        }
+        guard let (ax, ay) = slot else { return nil }
+
+        let bytesPerPixel = isColor ? 4 : 1
+        let rowBytes = width * bytesPerPixel
+        let needed = rowBytes * height
+        if scratch.count < needed { scratch = [UInt8](repeating: 0, count: needed) } else {
+            scratch.withUnsafeMutableBufferPointer { _ = memset($0.baseAddress!, 0, needed) }
+        }
+        scratch.withUnsafeMutableBytes { raw in
+            let space = isColor ? CGColorSpace(name: CGColorSpace.sRGB)! : CGColorSpaceCreateDeviceGray()
+            let info: UInt32 = isColor
+                ? CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+                : CGImageAlphaInfo.none.rawValue
+            guard let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: rowBytes, space: space, bitmapInfo: info) else { return }
+            context.setAllowsFontSmoothing(false)
+            context.setShouldSmoothFonts(false)
+            context.setAllowsFontSubpixelPositioning(true)
+            context.setShouldSubpixelPositionFonts(true)
+            context.setAllowsAntialiasing(true)
+            context.setShouldAntialias(true)
+            if !isColor { context.setFillColor(gray: 1, alpha: 1) }
+            context.scaleBy(x: scale, y: scale)
+            var position = CGPoint(x: (-x0 + shift) / scale, y: -y0 / scale)
+            CTFontDrawGlyphs(font, &cgGlyph, &position, 1, context)
+            let texture = isColor ? color : mono
+            texture.replace(region: MTLRegionMake2D(ax, ay, width, height), mipmapLevel: 0,
+                            withBytes: raw.baseAddress!, bytesPerRow: rowBytes)
+        }
+        return Entry(x: UInt16(ax), y: UInt16(ay), width: UInt16(width), height: UInt16(height),
+                     left: Int16(x0), top: Int16(y1), color: isColor)
+    }
+}
+
+/// Rows ("shelves") of glyphs, each as tall as its tallest glyph.
+struct ShelfPacker {
+    let size: Int
+    private var shelfY = 0
+    private var shelfHeight = 0
+    private var cursorX = 0
+
+    init(size: Int) { self.size = size }
+
+    mutating func place(_ width: Int, _ height: Int) -> (Int, Int)? {
+        if cursorX + width > size {
+            shelfY += shelfHeight
+            shelfHeight = 0
+            cursorX = 0
+        }
+        guard shelfY + height <= size, width <= size else { return nil }
+        let origin = (cursorX, shelfY)
+        cursorX += width
+        shelfHeight = max(shelfHeight, height)
+        return origin
+    }
+}

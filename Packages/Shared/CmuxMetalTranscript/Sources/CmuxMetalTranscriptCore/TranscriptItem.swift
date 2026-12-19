@@ -1,0 +1,63 @@
+import Foundation
+
+/// One entry of an agent chat transcript, as the Metal transcript draws it. Hosts map their own rows (the Mac's
+/// acpmux records, the phone's `ChatTranscriptRows`) onto these; the fixtures make them directly.
+///
+/// `text` is kept as UTF-8 bytes: a 100 MB answer is never one Swift `String`, and blocks are byte ranges into it.
+public struct TranscriptItem: Sendable {
+    public enum Role: UInt8, Sendable { case user, assistant }
+
+    public enum Kind: UInt8, Sendable {
+        /// Markdown.
+        case text
+        /// The agent's reasoning: markdown, drawn quieter.
+        case thought
+        /// A tool call: `title`, `status`, and its output in `text` (drawn monospaced, folded after a few lines).
+        case tool
+        /// A file edit: `title`, `status`, and a unified diff in `text`.
+        case diff
+        /// An image: `imageSize` in pixels; `text` is its name (the alt text VoiceOver reads).
+        case image
+    }
+
+    public enum Status: UInt8, Sendable { case none, running, completed, failed }
+
+    public var id: String
+    public var role: Role
+    public var kind: Kind
+    public var title: String
+    public var status: Status
+    public var text: [UInt8]
+    public var imageSize: CGSize
+
+    public init(
+        id: String,
+        role: Role,
+        kind: Kind,
+        title: String = "",
+        status: Status = .none,
+        text: [UInt8],
+        imageSize: CGSize = .zero
+    ) {
+        self.id = id
+        self.role = role
+        self.kind = kind
+        self.title = title
+        self.status = status
+        self.text = text
+        self.imageSize = imageSize
+    }
+
+    public init(
+        id: String,
+        role: Role,
+        kind: Kind,
+        title: String = "",
+        status: Status = .none,
+        string: String,
+        imageSize: CGSize = .zero
+    ) {
+        self.init(id: id, role: role, kind: kind, title: title, status: status, text: Array(string.utf8),
+                  imageSize: imageSize)
+    }
+}

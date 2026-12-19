@@ -1,0 +1,243 @@
+#if os(iOS)
+import CmuxMetalTranscriptCore
+import QuartzCore
+import UIKit
+
+/// The layer the transcript draws into, behind the scroll view.
+private final class MetalLayerView: UIView {
+    override class var layerClass: AnyClass { CAMetalLayer.self }
+    var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+}
+
+/// The phone host: a CAMetalLayer under a transparent UIScrollView, so scrolling is UIKit's own (its physics,
+/// rubber band, status-bar tap to top, VoiceOver's three-finger scroll) while every pixel of the transcript is
+/// Metal. The scroll view's content is empty; its content size is the document's height. Redraws on a 120 Hz
+/// display link only while something changes.
+public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMenuInteractionDelegate {
+    public let surface: TranscriptSurface
+    public let scrollView = UIScrollView()
+    public var onOpenLink: ((URL) -> Void)?
+    private let metalView = MetalLayerView()
+    private var link: CADisplayLink?
+    private var idleTicks = 0
+    /// Set while this view moves the scroll view itself (anchoring, following the bottom), so the delegate does
+    /// not read it as the reader's scroll.
+    private var settingOffset = false
+    private var lastSyncedOffset: Double = 0
+    private var editMenu: UIEditMenuInteraction?
+    private var accessibilityCache: [UIAccessibilityElement]?
+
+    public init?(metrics: TranscriptMetrics = .phone) {
+        guard let surface = TranscriptSurface(metrics: metrics, scale: UIScreen.main.scale) else { return nil }
+        self.surface = surface
+        super.init(frame: .zero)
+        addSubview(metalView)
+        addSubview(scrollView)
+        surface.configure(metalView.metalLayer)
+        scrollView.delegate = self
+        scrollView.backgroundColor = .clear
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.alwaysBounceVertical = true
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.scrollsToTop = true
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        scrollView.addGestureRecognizer(tap)
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
+        scrollView.addGestureRecognizer(press)
+        let menu = UIEditMenuInteraction(delegate: self)
+        scrollView.addInteraction(menu)
+        editMenu = menu
+        surface.onFrame = { [weak self] in self?.frameDrawn() }
+        updatePalette()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    // MARK: Frame loop
+
+    public func setNeedsRedraw() {
+        surface.setNeedsDraw()
+        startLink()
+    }
+
+    private func startLink() {
+        if link == nil, window != nil {
+            let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+        link?.isPaused = false
+        idleTicks = 0
+    }
+
+    public private(set) var refreshInterval: CFTimeInterval = 1.0 / 120
+    public var onTick: ((CADisplayLink) -> Void)? {
+        didSet { if onTick != nil { startLink() } }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        refreshInterval = link.targetTimestamp - link.timestamp
+        onTick?(link)
+        let moving = scrollView.isTracking || scrollView.isDecelerating
+        surface.inMotion = moving || onTick != nil
+        if surface.drawIfNeeded(layer: metalView.metalLayer, showsIndicator: false) || moving {
+            idleTicks = 0
+        } else {
+            idleTicks += 1
+            if idleTicks > 4 { link.isPaused = true }
+        }
+    }
+
+    override public func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            link?.invalidate()
+            link = nil
+        } else {
+            metalView.metalLayer.contentsScale = window?.screen.scale ?? UIScreen.main.scale
+            setNeedsRedraw()
+        }
+    }
+
+    override public func layoutSubviews() {
+        super.layoutSubviews()
+        metalView.frame = bounds
+        scrollView.frame = bounds
+        let scale = metalView.metalLayer.contentsScale
+        metalView.metalLayer.drawableSize = CGSize(width: max(1, bounds.width * scale), height: max(1, bounds.height * scale))
+        surface.resize(width: bounds.width, height: bounds.height)
+        syncScrollView()
+        setNeedsRedraw()
+    }
+
+    override public func traitCollectionDidChange(_ previous: UITraitCollection?) {
+        super.traitCollectionDidChange(previous)
+        updatePalette()
+    }
+
+    private func updatePalette() {
+        surface.palette = traitCollection.userInterfaceStyle == .dark ? .dark : .light
+        setNeedsRedraw()
+    }
+
+    /// After a frame: the content size follows the document's height (estimates turned exact), and the offset
+    /// follows the viewport's anchoring.
+    private func frameDrawn() {
+        syncScrollView()
+        accessibilityCache = nil
+    }
+
+    private func syncScrollView() {
+        let height = CGFloat(surface.document.totalHeight)
+        settingOffset = true
+        if abs(scrollView.contentSize.height - height) > 0.5 || scrollView.contentSize.width != bounds.width {
+            scrollView.contentSize = CGSize(width: bounds.width, height: height)
+        }
+        // The viewport moved on its own (anchoring, following the bottom, a jump): move the scroll view by the same
+        // amount, which keeps a rubber band's overshoot and a fling's momentum.
+        let moved = surface.viewport.offset - lastSyncedOffset
+        if abs(moved) > 0.25 {
+            scrollView.contentOffset.y += CGFloat(moved)
+        }
+        lastSyncedOffset = surface.viewport.offset
+        surface.overscroll = Double(scrollView.contentOffset.y) - surface.viewport.offset
+        settingOffset = false
+    }
+
+    // MARK: Content
+
+    public func setItems(_ items: [TranscriptItem]) { surface.setItems(items); syncScrollView(); setNeedsRedraw() }
+    public func append(_ items: [TranscriptItem]) { surface.append(items); syncScrollView(); setNeedsRedraw() }
+    public func appendText(_ text: [UInt8]) { surface.appendText(text); syncScrollView(); setNeedsRedraw() }
+    public func replaceItem(at index: Int, with item: TranscriptItem) {
+        surface.replaceItem(at: index, with: item)
+        syncScrollView()
+        setNeedsRedraw()
+    }
+    public func scrollToBottom() { surface.viewport.scrollToBottom(); syncScrollView(); setNeedsRedraw() }
+
+    // MARK: UIScrollViewDelegate
+
+    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !settingOffset else { return }
+        surface.setOffset(Double(scrollView.contentOffset.y), byReader: true)
+        lastSyncedOffset = surface.viewport.offset
+        // Past an edge (the rubber band), the viewport stays clamped and the frame is drawn shifted.
+        surface.overscroll = Double(scrollView.contentOffset.y) - surface.viewport.offset
+        startLink()
+    }
+
+    public func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { true }
+
+    // MARK: Gestures, selection, copy
+
+    @objc private func tapped(_ gesture: UITapGestureRecognizer) {
+        let point = gesture.location(in: self)
+        if surface.selection != nil {
+            surface.selection = nil
+            setNeedsRedraw()
+            return
+        }
+        guard let url = surface.link(at: point) else { return }
+        if let onOpenLink { onOpenLink(url) } else { UIApplication.shared.open(url) }
+    }
+
+    @objc private func pressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        let point = gesture.location(in: self)
+        surface.selectBlock(at: point)
+        setNeedsRedraw()
+        let configuration = UIEditMenuConfiguration(identifier: nil, sourcePoint: gesture.location(in: scrollView))
+        editMenu?.presentEditMenu(with: configuration)
+    }
+
+    public func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                                    suggestedActions: [UIMenuElement]) -> UIMenu? {
+        let copy = UIAction(title: String(localized: "Copy"), image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+            guard let self, let text = self.surface.selectedText else { return }
+            UIPasteboard.general.string = text
+            self.surface.selection = nil
+            self.setNeedsRedraw()
+        }
+        return UIMenu(children: [copy])
+    }
+
+    // MARK: Accessibility
+
+    override public var isAccessibilityElement: Bool {
+        get { false }
+        set {}
+    }
+
+    override public var accessibilityElements: [Any]? {
+        get {
+            if let accessibilityCache { return accessibilityCache }
+            let elements = surface.accessibilityItems(width: bounds.width).map { item -> UIAccessibilityElement in
+                let element = UIAccessibilityElement(accessibilityContainer: self)
+                element.accessibilityLabel = item.label
+                element.accessibilityTraits = item.links.isEmpty ? .staticText : [.staticText, .link]
+                element.accessibilityFrameInContainerSpace = item.frame
+                return element
+            }
+            accessibilityCache = elements
+            return elements
+        }
+        set {}
+    }
+
+    override public func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        let page = Double(bounds.height) * 0.8
+        switch direction {
+        case .up: surface.scroll(by: -page)
+        case .down: surface.scroll(by: page)
+        default: return false
+        }
+        syncScrollView()
+        setNeedsRedraw()
+        UIAccessibility.post(notification: .pageScrolled, argument: nil)
+        return true
+    }
+}
+#endif

@@ -1,0 +1,257 @@
+import CmuxMetalTranscriptCore
+import CoreGraphics
+import Metal
+import MetalKit
+import QuartzCore
+import simd
+
+/// One quad, as the shader reads it (64 bytes; `TranscriptShaders.Instance`).
+struct QuadInstance {
+    var origin: SIMD2<Float>
+    var size: SIMD2<Float>
+    var uv: SIMD4<Float>
+    var color: SIMD4<Float>
+    var radius: Float
+    var corners: UInt32
+    var kind: UInt32
+    var pad: Float = 0
+}
+
+/// Draws a viewport's visible blocks into a CAMetalLayer: one instanced draw for every rectangle and glyph, one
+/// more per visible image. The CPU work of a frame is a copy of cached glyph positions plus an atlas lookup each.
+final class TranscriptRenderer {
+    let device: MTLDevice
+    private let queue: MTLCommandQueue
+    private let pipeline: MTLRenderPipelineState
+    let atlas: GlyphAtlas
+    private var buffers: [MTLBuffer] = []
+    private var bufferIndex = 0
+    private let inFlight = DispatchSemaphore(value: 3)
+    private var instances: [QuadInstance] = []
+    private var imageQuads: [(QuadInstance, MTLTexture)] = []
+    private let emptyTexture: MTLTexture
+    private let textureLoader: MTKTextureLoader
+    private var imageTextures: [String: MTLTexture] = [:]
+
+    var palette = TranscriptPalette.light
+    let stats = FrameStats()
+
+    init?(fonts: TranscriptFonts, scale: CGFloat) {
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
+        self.device = device
+        self.queue = queue
+        do {
+            let library = try device.makeLibrary(source: TranscriptShaders.source, options: nil)
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = library.makeFunction(name: "transcript_vertex")
+            descriptor.fragmentFunction = library.makeFunction(name: "transcript_fragment")
+            let attachment = descriptor.colorAttachments[0]!
+            attachment.pixelFormat = .bgra8Unorm
+            attachment.isBlendingEnabled = true
+            attachment.rgbBlendOperation = .add
+            attachment.alphaBlendOperation = .add
+            attachment.sourceRGBBlendFactor = .one
+            attachment.sourceAlphaBlendFactor = .one
+            attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        } catch {
+            return nil
+        }
+        atlas = GlyphAtlas(device: device, fonts: fonts, scale: scale)
+        let emptyDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 1, height: 1,
+                                                                       mipmapped: false)
+        emptyTexture = device.makeTexture(descriptor: emptyDescriptor)!
+        textureLoader = MTKTextureLoader(device: device)
+    }
+
+    func configure(_ layer: CAMetalLayer) {
+        layer.device = device
+        layer.pixelFormat = .bgra8Unorm
+        layer.framebufferOnly = true
+        layer.isOpaque = true
+        layer.maximumDrawableCount = 3
+        #if os(macOS)
+        layer.displaySyncEnabled = true
+        #endif
+    }
+
+    /// Images by item id (the host's loader); a missing one draws as its placeholder.
+    func setImage(_ image: CGImage?, for id: String) {
+        guard let image else { imageTextures[id] = nil; return }
+        imageTextures[id] = try? textureLoader.newTexture(cgImage: image, options: [.SRGB: false])
+    }
+
+    struct Overlay {
+        var selection: TranscriptSelection?
+        var scrollIndicator: CGRect?
+        /// Points to move every block down by (the phone's rubber band).
+        var shift: Float = 0
+    }
+
+    /// Builds and presents one frame. Returns false when no drawable was available.
+    @discardableResult
+    func draw(layer: CAMetalLayer, viewport: TranscriptViewport, overlay: Overlay, active: Bool) -> Bool {
+        let started = CACurrentMediaTime()
+        let (visible, syncLayouts) = viewport.frame()
+        let layoutDone = CACurrentMediaTime()
+        let scale = Float(layer.contentsScale)
+        if CGFloat(scale) != atlas.scale { atlas.reset(scale: CGFloat(scale)) }
+
+        var generation = atlas.generation
+        build(visible, document: viewport.document, overlay: overlay, scale: scale, width: Float(layer.bounds.width))
+        if atlas.generation != generation {
+            // The atlas filled mid-frame and started over: entries placed before that point are stale.
+            generation = atlas.generation
+            build(visible, document: viewport.document, overlay: overlay, scale: scale, width: Float(layer.bounds.width))
+        }
+
+        inFlight.wait()
+        guard let drawable = layer.nextDrawable() else {
+            inFlight.signal()
+            return false
+        }
+        let buffer = instanceBuffer(count: instances.count)
+        if !instances.isEmpty {
+            instances.withUnsafeBytes { raw in
+                buffer.contents().copyMemory(from: raw.baseAddress!, byteCount: raw.count)
+            }
+        }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = drawable.texture
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        let background = palette[.background]
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: Double(background.r), green: Double(background.g),
+                                                            blue: Double(background.b), alpha: 1)
+        guard let commands = queue.makeCommandBuffer(),
+              let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else {
+            inFlight.signal()
+            return false
+        }
+        var uniforms = SIMD2<Float>(Float(drawable.texture.width), Float(drawable.texture.height))
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setVertexBuffer(buffer, offset: 0, index: 0)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<SIMD2<Float>>.size, index: 1)
+        encoder.setFragmentTexture(atlas.mono, index: 0)
+        encoder.setFragmentTexture(atlas.color, index: 1)
+        encoder.setFragmentTexture(emptyTexture, index: 2)
+        if !instances.isEmpty {
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: instances.count)
+        }
+        for (quad, texture) in imageQuads {
+            var quad = quad
+            encoder.setVertexBytes(&quad, length: MemoryLayout<QuadInstance>.stride, index: 0)
+            encoder.setFragmentTexture(texture, index: 2)
+            encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: 1)
+        }
+        encoder.endEncoding()
+        let encoded = CACurrentMediaTime()
+        let stats = stats
+        let semaphore = inFlight
+        let quadCount = instances.count
+        commands.addCompletedHandler { buffer in
+            let gpu = (buffer.gpuEndTime - buffer.gpuStartTime) * 1000
+            stats.recordGPU(gpu)
+            semaphore.signal()
+        }
+        if active {
+            drawable.addPresentedHandler { drawable in
+                stats.recordPresented(drawable.presentedTime)
+            }
+        }
+        commands.present(drawable)
+        commands.commit()
+        stats.recordFrame(cpuMs: (encoded - started) * 1000, layoutMs: (layoutDone - started) * 1000,
+                          syncLayouts: syncLayouts, quads: quadCount, active: active)
+        return true
+    }
+
+    private func instanceBuffer(count: Int) -> MTLBuffer {
+        let bytes = max(1, count) * MemoryLayout<QuadInstance>.stride
+        if buffers.count < 3 {
+            let buffer = device.makeBuffer(length: max(bytes, 256 * 1024), options: .storageModeShared)!
+            buffers.append(buffer)
+            bufferIndex = buffers.count - 1
+            return buffer
+        }
+        bufferIndex = (bufferIndex + 1) % buffers.count
+        if buffers[bufferIndex].length < bytes {
+            buffers[bufferIndex] = device.makeBuffer(length: bytes * 2, options: .storageModeShared)!
+        }
+        return buffers[bufferIndex]
+    }
+
+    private func color(_ role: ColorRole) -> SIMD4<Float> {
+        let c = palette[role]
+        return SIMD4(c.r, c.g, c.b, c.a)
+    }
+
+    private func build(_ visible: [TranscriptViewport.VisibleBlock], document: TranscriptDocument, overlay: Overlay,
+                       scale: Float, width: Float) {
+        instances.removeAll(keepingCapacity: true)
+        imageQuads.removeAll(keepingCapacity: true)
+        // Rectangles under text.
+        let shift = overlay.shift
+        for block in visible {
+            let top = Float(block.y) + shift
+            for rect in block.block.rects {
+                instances.append(QuadInstance(
+                    origin: SIMD2(Float(rect.rect.minX) * scale, (top + Float(rect.rect.minY)) * scale),
+                    size: SIMD2(Float(rect.rect.width) * scale, Float(rect.rect.height) * scale),
+                    uv: .zero, color: color(rect.role), radius: rect.radius * scale, corners: UInt32(rect.corners),
+                    kind: 2))
+            }
+            if let frame = block.block.imageFrame {
+                let id = document.items[Int(document.blocks[block.index].item)].id
+                if let texture = imageTextures[id] {
+                    imageQuads.append((QuadInstance(
+                        origin: SIMD2(Float(frame.minX) * scale, (top + Float(frame.minY)) * scale),
+                        size: SIMD2(Float(frame.width) * scale, Float(frame.height) * scale),
+                        uv: .zero, color: SIMD4(1, 1, 1, 1), radius: 8 * scale, corners: 15, kind: 3), texture))
+                }
+            }
+        }
+        // Selection.
+        if let selection = overlay.selection, !selection.isEmpty {
+            let selectionColor = color(.selection)
+            for block in visible {
+                let length = (block.block.text as NSString).length
+                guard let (lower, upper) = selection.range(in: block.index, length: length) else { continue }
+                for rect in block.block.selectionRects(lower, upper, contentWidth: CGFloat(width)) {
+                    instances.append(QuadInstance(
+                        origin: SIMD2(Float(rect.minX) * scale, (Float(block.y) + shift + Float(rect.minY)) * scale),
+                        size: SIMD2(Float(rect.width) * scale, Float(rect.height) * scale),
+                        uv: .zero, color: selectionColor, radius: 3 * scale, corners: 15, kind: 2))
+                }
+            }
+        }
+        // Glyphs.
+        var roleColors: [SIMD4<Float>] = ColorRole.allCases.map { color($0) }
+        let steps = Float(GlyphAtlas.subpixelSteps)
+        for block in visible {
+            let top = Float(block.y) + shift
+            for glyph in block.block.glyphs {
+                let penX = glyph.x * scale
+                let whole = penX.rounded(.down)
+                let subpixel = min(GlyphAtlas.subpixelSteps - 1, Int(((penX - whole) * steps).rounded(.down)))
+                guard let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, subpixel: subpixel) else { continue }
+                let baseline = ((top + glyph.y) * scale).rounded()
+                instances.append(QuadInstance(
+                    origin: SIMD2(whole + Float(entry.left), baseline - Float(entry.top)),
+                    size: SIMD2(Float(entry.width), Float(entry.height)),
+                    uv: SIMD4(Float(entry.x), Float(entry.y), Float(entry.width), Float(entry.height)),
+                    color: entry.color ? SIMD4(1, 1, 1, 1) : roleColors[Int(glyph.role.rawValue)],
+                    radius: 0, corners: 0, kind: entry.color ? 1 : 0))
+            }
+        }
+        roleColors.removeAll()
+        if let indicator = overlay.scrollIndicator {
+            instances.append(QuadInstance(
+                origin: SIMD2(Float(indicator.minX) * scale, Float(indicator.minY) * scale),
+                size: SIMD2(Float(indicator.width) * scale, Float(indicator.height) * scale),
+                uv: .zero, color: color(.scrollIndicator), radius: Float(indicator.width) * scale / 2, corners: 15,
+                kind: 2))
+        }
+    }
+}
