@@ -49,7 +49,7 @@ cmux-bookmarks-ops = { workspace = true }
 cmux-unix-socket.workspace = true
 cmux-url-input.workspace = true
 cmux-pty.workspace = true
-cmux-terminal-host-protocol.workspace = true
+cmux-terminal-host-protocol = { workspace = true, features = ["snapshot"] }
 cmux-holder.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
