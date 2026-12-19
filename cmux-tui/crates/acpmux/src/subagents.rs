@@ -318,6 +318,14 @@ impl SubagentTree {
         }
         let mut events =
             params.get("update").map(|u| self.events(u, owner.as_deref())).unwrap_or_default();
+        // `parentMessages` is copied onto `_meta.acpmux.subagents[*].parentMessages`, which is the
+        // sole place clients read it; strip the duplicate copy from `params.update` so large
+        // subagent reports are never stored or transmitted twice.
+        if events.iter().any(|e| e.get("parentMessages").is_some())
+            && let Some(update) = params.get_mut("update").and_then(Value::as_object_mut)
+        {
+            update.remove("parentMessages");
+        }
         for event in &mut events {
             let Some(id) = event.get("id").and_then(Value::as_str) else { continue };
             self.mark_background_work(id.to_owned(), event);
