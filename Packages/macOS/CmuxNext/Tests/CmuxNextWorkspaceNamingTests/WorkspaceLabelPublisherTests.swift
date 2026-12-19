@@ -195,17 +195,17 @@ struct WorkspaceLabelPublisherTests {
     /// request, no loop. When the daemon's label changes (that Mac renamed it, or left and its label went), this
     /// Mac sends its own again.
     @Test func aRowAnotherMacHoldsIsAskedForOncePerChange() {
-        let fixture = Fixture(tabs: [Self.terminal(1, title: "zsh")])
-        fixture.update(label: .some("vim"))
+        let fixture = Fixture(tabs: [Self.terminal(1, title: "vim notes.md")])
+        fixture.update(label: .some("npm test"))
         fixture.publish()
         fixture.publish()
-        #expect(fixture.sent == ["zsh"])
+        #expect(fixture.sent == ["vim notes.md"])
         fixture.update(label: .some(nil))
         fixture.publish()
-        #expect(fixture.sent == ["zsh", "zsh"])
+        #expect(fixture.sent == ["vim notes.md", "vim notes.md"])
         fixture.confirm()
         fixture.publish()
-        #expect(fixture.sent == ["zsh", "zsh"])
+        #expect(fixture.sent == ["vim notes.md", "vim notes.md"])
     }
 
     /// The label is compared as the daemon stores it (first non-blank line, trimmed, 512 scalars), so a row name

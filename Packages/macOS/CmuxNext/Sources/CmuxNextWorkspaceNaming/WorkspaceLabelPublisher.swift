@@ -67,8 +67,9 @@ public final class WorkspaceLabelPublisher {
     /// `maxLabelCharacters`. Compared in that form, a name the daemon trims still matches its copy.
     static func wireLabel(_ name: String) -> String {
         // Rust's `lines()` splits at "\n" (dropping a "\r" before it) and counts `char`s, Unicode scalars.
-        let line = name.split(separator: "\n", omittingEmptySubsequences: false).lazy
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        // Split the scalars: as a `Character`, "\r\n" is one grapheme and never equals "\n".
+        let line = name.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false).lazy
+            .map { String(String.UnicodeScalarView($0)).trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty } ?? ""
         return String(String.UnicodeScalarView(line.unicodeScalars.prefix(maxLabelCharacters)))
     }
