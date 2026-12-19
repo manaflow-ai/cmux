@@ -33,7 +33,7 @@ impl StreamRead {
     /// one at a time (a frame of envelopes never expands all at once).
     pub(crate) fn ready(&mut self) -> Result<Option<Vec<u8>>, String> {
         match self {
-            Self::Zstd(reader) => reader.next().map_err(|error| error.to_string()),
+            Self::Zstd(reader) => reader.next_message().map_err(|error| error.to_string()),
             _ => Ok(None),
         }
     }
@@ -50,7 +50,7 @@ impl StreamRead {
             }
             Self::Zstd(reader) => {
                 reader.push(frame).map_err(|error| error.to_string())?;
-                reader.next().map_err(|error| error.to_string())
+                reader.next_message().map_err(|error| error.to_string())
             }
         }
     }

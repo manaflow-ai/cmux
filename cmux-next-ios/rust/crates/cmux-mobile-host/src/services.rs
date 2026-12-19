@@ -2579,7 +2579,8 @@ mod tests {
                 "cloud-acpmux-v1",
                 "needs-you-v1",
                 "appearance-v1",
-                DAEMON_DEFLATE_STREAM
+                DAEMON_DEFLATE_STREAM,
+                cmux_mobile_link::stream_zstd::NAME
             ]
         );
         let launcher: crate::browser::Launcher = std::sync::Arc::new(|_| {
@@ -2597,6 +2598,7 @@ mod tests {
                 "needs-you-v1",
                 "appearance-v1",
                 DAEMON_DEFLATE_STREAM,
+                cmux_mobile_link::stream_zstd::NAME,
                 BROWSER_STREAM,
                 BROWSER_VIDEO_TRACK,
                 BROWSER_PREVIEW

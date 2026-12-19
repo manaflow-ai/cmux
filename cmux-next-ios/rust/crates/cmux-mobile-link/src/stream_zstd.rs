@@ -261,7 +261,7 @@ impl StreamReader {
         self.chose
     }
 
-    /// Take one data frame; [`next`](Self::next) then hands over what it completes. Nothing is
+    /// Take one data frame; [`next_message`](Self::next_message) then hands over what it completes. Nothing is
     /// decoded here: a frame of envelopes that each expand to [`MAX_TEXT`] costs the phone one
     /// message at a time, as its reader takes them, never the frame's whole expansion at once.
     /// After an error every call fails with it.
@@ -285,7 +285,7 @@ impl StreamReader {
 
     /// The next whole message (None: none until more frames come), decoding one envelope at
     /// most. An error loses the stream: every later call fails with it.
-    pub fn next(&mut self) -> Result<Option<Vec<u8>>, StreamError> {
+    pub fn next_message(&mut self) -> Result<Option<Vec<u8>>, StreamError> {
         if let Some(error) = &self.failed {
             return Err(error.clone());
         }
@@ -338,10 +338,10 @@ impl StreamReader {
 
     /// [`push`](Self::push), then every message the frame completes appended to `out`. This
     /// decodes the whole frame at once: for tests and the Swift tests' reader only. The phone's
-    /// channels use `push` and `next`, one message at a time.
+    /// channels use `push` and `next_message`, one message at a time.
     pub fn feed(&mut self, frame: &[u8], out: &mut Vec<Vec<u8>>) -> Result<(), StreamError> {
         self.push(frame)?;
-        while let Some(message) = self.next()? {
+        while let Some(message) = self.next_message()? {
             out.push(message);
         }
         Ok(())
@@ -473,7 +473,7 @@ mod tests {
     }
 
     /// A frame packed with envelopes that each expand a lot is kept as bytes when it comes in,
-    /// and decoded one message per `next`, in order: the phone never holds the frame's whole
+    /// and decoded one message per `next_message`, in order: the phone never holds the frame's whole
     /// expansion at once (review of 2026-12-19: one 256 KiB frame of 64 MiB messages was
     /// several GiB decoded in one call).
     #[test]
@@ -486,14 +486,14 @@ mod tests {
         reader.push(&frame).unwrap();
         assert_eq!(reader.chose_stream(), Some(true));
         for text in &texts {
-            let message = reader.next().unwrap().expect("the next envelope is whole");
+            let message = reader.next_message().unwrap().expect("the next envelope is whole");
             assert_eq!(&message, text);
         }
-        assert_eq!(reader.next().unwrap(), None);
+        assert_eq!(reader.next_message().unwrap(), None);
         // A frame after it starts a fresh buffer and still reads.
         reader.push(&encoder.envelope(b"{}").unwrap()).unwrap();
-        assert_eq!(reader.next().unwrap().as_deref(), Some(&b"{}"[..]));
-        assert_eq!(reader.next().unwrap(), None);
+        assert_eq!(reader.next_message().unwrap().as_deref(), Some(&b"{}"[..]));
+        assert_eq!(reader.next_message().unwrap(), None);
     }
 
     /// The link cuts a message into frames of at most this much (`DATA_CHUNK`).

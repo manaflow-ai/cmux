@@ -102,7 +102,7 @@ async fn read(mut receiver: ChannelReceiver, inbound: mpsc::Sender<Inbound>, zst
                 // One message decoded at a time, each handed on before the next: a frame of
                 // envelopes never expands all at once on the phone.
                 loop {
-                    let item = match reader.next() {
+                    let item = match reader.next_message() {
                         Ok(Some(item)) => item,
                         Ok(None) => break,
                         Err(error) => {
