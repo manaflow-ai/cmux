@@ -1120,13 +1120,23 @@ impl AcpmuxCompactor {
         // (harness_gate), checked before a slot is taken.
         let admitted = self.admit(node)?;
         let overridden = self.node_override(node);
-        let model = sanitize_model_for_family(
-            self.spec.family,
-            overridden
-                .as_ref()
-                .and_then(|ov| sanitize_model_for_family(self.spec.family, ov.model.clone()))
-                .or_else(|| self.model()),
-        );
+        // An unselected Pi review means the adapter's own default.
+        // A model or effort pinned for summaries (including a direct
+        // HTTP selector) is not a default for a deny-all review.
+        let pi_review = overridden.as_ref().is_some_and(|ov| {
+            matches!(
+                ov.purpose,
+                crate::brain::reaction_wake::JudgePurpose::MemoryReview
+            ) && ov.harness.as_deref().unwrap_or(&self.spec.harness) == "pi"
+        });
+        let chosen = overridden
+            .as_ref()
+            .and_then(|ov| sanitize_model_for_family(self.spec.family, ov.model.clone()));
+        let model = if pi_review {
+            chosen
+        } else {
+            sanitize_model_for_family(self.spec.family, chosen.or_else(|| self.model()))
+        };
         self.work.fetch_add(1, Ordering::SeqCst);
         self.reap_warm();
         let route = overridden
@@ -1171,10 +1181,12 @@ impl AcpmuxCompactor {
                     Acquired::Slot(k) => k,
                     Acquired::Warm(_) => unreachable!(),
                 };
-                let effort = overridden
-                    .as_ref()
-                    .and_then(|ov| ov.effort.clone())
-                    .or_else(|| self.spec.effort.clone());
+                let effort = overridden.as_ref().and_then(|ov| ov.effort.clone());
+                let effort = if pi_review {
+                    effort
+                } else {
+                    effort.or_else(|| self.spec.effort.clone())
+                };
                 let name = self.session_name(node);
                 match self.start(
                     slot,

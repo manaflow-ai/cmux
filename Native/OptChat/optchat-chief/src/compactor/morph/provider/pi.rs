@@ -35,8 +35,23 @@ fn plain_project(home: &Path, cwd: &Path) -> Option<bool> {
     if !cwd.is_absolute() {
         return None;
     }
-    for dir in std::iter::once(home.join(".pi/agent")).chain(cwd.ancestors().map(|p| p.join(".pi")))
-    {
+    // Pi runs in the physical directory even when a Chief home is
+    // a symlink. Check both paths. A summary slot may not exist yet,
+    // so resolve its nearest existing ancestor. A dangling link or
+    // any other lookup error cannot prove a stock account.
+    let mut existing = cwd;
+    loop {
+        match std::fs::symlink_metadata(existing) {
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => existing = existing.parent()?,
+            Err(_) => return None,
+        }
+    }
+    let resolved = existing.canonicalize().ok()?;
+    let projects = cwd
+        .ancestors()
+        .chain(resolved.ancestors().filter(|path| !cwd.starts_with(path)));
+    for dir in std::iter::once(home.join(".pi/agent")).chain(projects.map(|p| p.join(".pi"))) {
         let extensions = dir.join("extensions");
         if extensions.try_exists().ok()? && std::fs::read_dir(extensions).ok()?.next().is_some() {
             return Some(false);
@@ -172,6 +187,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plain_project(root, &work.join("shared")), Some(false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_chief_checks_both_project_ancestor_chains() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let actual = root.join("work/chiefs/one");
+        let link = root.join("home/chief");
+        std::fs::create_dir_all(actual.join("session")).unwrap();
+        std::fs::create_dir_all(root.join("home")).unwrap();
+        symlink(&actual, &link).unwrap();
+        let cwd = link.join("session");
+        let slots = link.join("summary/shared");
+        assert_eq!(plain_project(root, &cwd), Some(true));
+        assert_eq!(plain_project(root, &slots), Some(true));
+        for parent in ["work", "home"] {
+            let ext = root.join(parent).join(".pi/extensions");
+            std::fs::create_dir_all(&ext).unwrap();
+            let file = ext.join("account.ts");
+            std::fs::write(&file, "pi.registerProvider('morph-ultra', {})").unwrap();
+            assert_eq!(plain_project(root, &cwd), Some(false), "{parent}");
+            assert_eq!(plain_project(root, &slots), Some(false), "{parent}");
+            std::fs::remove_file(file).unwrap();
+        }
+        let missing = root.join("home/unresolved");
+        symlink(root.join("missing"), &missing).unwrap();
+        assert_ne!(plain_project(root, &missing.join("session")), Some(true));
     }
 
     fn config() -> Value {
