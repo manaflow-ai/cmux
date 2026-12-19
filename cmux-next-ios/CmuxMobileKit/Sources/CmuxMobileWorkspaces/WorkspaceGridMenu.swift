@@ -36,20 +36,22 @@ enum WorkspaceActionCopy {
 }
 
 /// The tab grid's More (the top-right ellipsis): every action on the workspace as a whole, in
-/// four sections (Aziz, 2026-12-17: "the top right ellipsis should have more things, all
+/// three sections (Aziz, 2026-12-17: "the top right ellipsis should have more things, all
 /// intra-workspace level actions in particular"):
 ///
-/// 1. Create: the grid's (+) options: one is a New Tab row; several, a New submenu (the (+)
-///    menu's own name, and the Mac row's New folder).
-/// 2. Organize: Select Tabs, as from a card's menu.
-/// 3. The workspace, under its name: Rename…, Appearance (its color, Set Icon…), Pin, Mark as Read /
+/// 1. Organize: Select Tabs, as from a card's menu.
+/// 2. The workspace, under its name: Rename…, Appearance (its color, Set Icon…), Pin, Mark as Read /
 ///    Unread, Move to Group…, Remove from Group, Duplicate, Copy Link. The Mac's workspace row
 ///    menu in its order, with Archive after Duplicate where its Mac keeps the sidebar document; each row offered only where the workspace's row in Workspaces offers
 ///    it: nothing for a Mac that is offline or a workspace still being made, pin, appearance, read
 ///    mark and group only on a Mac that arranges, Duplicate never for Home.
-/// 4. Destructive: Close All Tabs, then Close Workspace, last.
+/// 3. Destructive: Close All Tabs, then Close Workspace, last.
 ///
-/// New Tab, Select Tabs and Close All Tabs are the kit's own steps, asked through
+/// No New: the grid's (+) at the bottom left of the same screen offers every new tab, so a New
+/// submenu here only repeated it (Aziz, 2026-12-19: "having a new button here is redundant since we
+/// already have a button bottom left").
+///
+/// Select Tabs and Close All Tabs are the kit's own steps, asked through
 /// `TabsKitOverviewRequest`; the rest are the workspace row's `WorkspaceCreator` calls. The
 /// workspace's rows are short under its name ("Rename…", "Pin": the row's full words wrapped to
 /// two lines in a menu this wide) and VoiceOver reads the full words (`Row.spoken`).
@@ -60,8 +62,6 @@ enum WorkspaceActionCopy {
 struct WorkspaceGridMenu: Equatable {
     /// What a row does.
     enum Action: Hashable {
-        /// The (+) option with this id.
-        case newTab(String)
         case selectTabs
         case rename
         /// Nil: Reset Color.
@@ -116,8 +116,6 @@ struct WorkspaceGridMenu: Equatable {
         var isGrouped: Bool
         /// The Mac's groups it can move into (not its own), in the Mac's order.
         var groupChoices: [Group]
-        /// The grid's (+) options, in its order.
-        var newTabOptions: [NewTab] = []
         var tabCount = 0
         /// Its palette color. Nil for none, or a color of the Mac's own (`#RRGGBB`): `hasColor`.
         var color: WorkspaceColor? = nil
@@ -135,20 +133,12 @@ struct WorkspaceGridMenu: Equatable {
             var id: String
             var name: String
         }
-
-        struct NewTab: Equatable {
-            var id: String
-            var title: String
-            var systemImage: String
-        }
     }
 
     var sections: [Section]
 
     // The rows' words. The workspace's rows are short, under its name; each has its full words
     // for VoiceOver.
-    static var newTabTitle: String { String(localized: "mobile.workspaceGridMenu.newTab", defaultValue: "New Tab", bundle: .module) }
-    static var newTitle: String { String(localized: "mobile.workspaceGridMenu.new", defaultValue: "New", bundle: .module) }
     static var selectTabsTitle: String { String(localized: "mobile.workspaceGridMenu.selectTabs", defaultValue: "Select Tabs", bundle: .module) }
     static var renameTitle: String { String(localized: "mobile.workspaceGridMenu.rename", defaultValue: "Rename…", bundle: .module) }
     static var renameSpoken: String { String(localized: "mobile.workspaceGridMenu.rename.spoken", defaultValue: "Rename Workspace", bundle: .module) }
@@ -204,14 +194,6 @@ struct WorkspaceGridMenu: Equatable {
 
     init(_ facts: Facts) {
         var sections: [Section] = []
-        // Create: the grid's (+), here too.
-        let options = facts.newTabOptions
-        if options.count == 1, let only = options.first {
-            sections.append(Section(rows: [Row(id: "workspace.newTab", title: Self.newTabTitle, systemImage: "plus", action: .newTab(only.id))]))
-        } else if !options.isEmpty {
-            let kinds = options.map { Row(id: "workspace.newTab.\($0.id)", title: $0.title, systemImage: $0.systemImage, action: .newTab($0.id)) }
-            sections.append(Section(rows: [Row(id: "workspace.newTab", title: Self.newTitle, systemImage: "plus", children: [kinds])]))
-        }
         // Organize: Select Tabs, while there is a tab to choose.
         if facts.tabCount > 0 {
             sections.append(Section(rows: [Row(id: "workspace.selectTabs", title: Self.selectTabsTitle, systemImage: "checkmark.circle", action: .selectTabs)]))
