@@ -61,7 +61,7 @@ import Testing
             ws("loose", "sec_m_r", "L"),
             group("itm_g_feedback", "sec_m_r", "M"),
             ws("gmail", "sec_m_r", "V", parent: "itm_g_feedback", extra: pin("gmail")),
-            ws("other", "sec_m_r", "W", parent: "itm_g_feedback"),
+            ws("other", "sec_m_r", "W", parent: "itm_g_feedback", extra: pin("other")),
             group("itm_g_ios", "sec_m_r", "N"),
             ws("composer", "sec_m_r", "1l", parent: "itm_g_ios", extra: pin("composer")),
             ws("tail", "sec_m_r", "0", parent: "itm_g_ios"),
@@ -94,7 +94,8 @@ import Testing
     /// band (band moves never anchor on it), as yesterday's marks (`SidebarDocumentMarksTests`) read it.
     @Test func aGroupPinKeepsItsGroupAndMarkAndIsNoBandTile() throws {
         let parsed = try #require(SidebarArrangement.document(Self.sample()))
-        #expect(parsed.pins.map(\.inGroup) == [false, false, true, true])
+        // The band's closed row is a pin too (the phone lists only live ones).
+        #expect(parsed.pins.map(\.inGroup) == [false, false, false, true, true])
         var list = Self.live.map { id in
             var ws = Workspace(id: id, macID: "mac", title: id, directory: "~", tabs: [], lastActivityAt: Date(timeIntervalSince1970: 0))
             ws.resourceID = id

@@ -323,12 +323,13 @@ extension AppStore {
     }
 
     /// The Mac Studio's sidebar document for the Pinned parity captures, read by the phone's own parser
-    /// (`SidebarArrangement.document`, then `apply`): cmux and release 0.64 at the top of the Pinned band,
-    /// a pinned group "Launch" holding ghostty (its member's order key sorts before the band's), and in
-    /// the machine section Ship (cmux.com, cmux-next-ios pinned in the group, fleet) and Docs (design
-    /// system, blog pinned in the group). The Mac's `workspace list --pinned`: cmux, release 0.64,
-    /// cmux-next-ios, blog. `reordered`: release 0.64 moved above cmux on the Mac; `unpinned`:
-    /// cmux-next-ios unpinned on the Mac.
+    /// (`SidebarArrangement.document`, then `apply`), over rows no agent waits on (a waiting row lists
+    /// in Needs You): release 0.64 and design system at the top of the Pinned band, a pinned group
+    /// "Launch" holding fleet (its member's order key sorts before the band's), and in the machine
+    /// section Ship (cmux.com, cmux-next-ios pinned in the group) and Docs (blog pinned in the group).
+    /// The Mac's `workspace list --pinned`: release 0.64, design system, cmux-next-ios, blog.
+    /// `reordered`: design system moved above release 0.64 on the Mac; `unpinned`: cmux-next-ios
+    /// unpinned on the Mac.
     public static func mockPinnedParityDocument(variant: String) -> [String: Any] {
         func ws(_ id: String, _ section: String, _ order: String, parent: String? = nil, pinned: Bool = false) -> [String: Any] {
             var item: [String: Any] = ["id": "itm_w_\(id)", "section": section, "order": order,
@@ -342,16 +343,14 @@ extension AppStore {
         }
         let machine = "sec_m_studio"
         let items: [[String: Any]] = [
-            ws("ws-cmux", "sec_pinned", "WW"),
-            ws("ws-release", "sec_pinned", variant == "reordered" ? "V" : "X"),
+            ws("ws-release", "sec_pinned", "WW"),
+            ws("ws-design", "sec_pinned", variant == "reordered" ? "V" : "X"),
             group("grp_mock_launch", "Launch", "sec_pinned", "e"),
-            ws("ws-ghostty", "sec_pinned", "G", parent: "itm_g_grp_mock_launch"),
+            ws("ws-infra", "sec_pinned", "G", parent: "itm_g_grp_mock_launch"),
             group("grp_mock_ship", "Ship", machine, "M"),
             ws("ws-web", machine, "V", parent: "itm_g_grp_mock_ship"),
             ws("ws-ios", machine, "W", parent: "itm_g_grp_mock_ship", pinned: variant != "unpinned"),
-            ws("ws-infra", machine, "X", parent: "itm_g_grp_mock_ship"),
             group("grp_mock_docs", "Docs", machine, "N"),
-            ws("ws-design", machine, "V", parent: "itm_g_grp_mock_docs"),
             ws("ws-blog", machine, "W", parent: "itm_g_grp_mock_docs", pinned: true),
         ]
         return ["revision": "1", "sections": [["id": "sec_pinned"], ["id": machine]], "items": items]
