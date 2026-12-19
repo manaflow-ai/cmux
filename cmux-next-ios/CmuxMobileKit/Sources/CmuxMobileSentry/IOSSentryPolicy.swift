@@ -55,7 +55,7 @@ public struct IOSSentryPolicy: Sendable, Equatable {
     /// Whether Sentry should be running now.
     public var allowsSentry: Bool {
         if let userChoice { return userChoice }
-        switch config {
+        return switch config {
         case .debug, .testFlight: true
         case .production: audience == .team
         case .appStore: audience == .team || appStoreShares

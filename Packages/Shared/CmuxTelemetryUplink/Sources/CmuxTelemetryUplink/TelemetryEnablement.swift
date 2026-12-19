@@ -38,7 +38,7 @@ public struct TelemetryEnablement: Sendable, Equatable {
     public var isEnabled: Bool {
         if config == .debug, developerSwitch { return true }
         if let userChoice { return userChoice }
-        switch config {
+        return switch config {
         // A dev build is quiet unless asked: tests, simulators and CI sign in as team accounts too.
         case .debug: developerSwitch
         case .testFlight: true
