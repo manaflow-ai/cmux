@@ -84,19 +84,19 @@ extension SidebarBridge {
         // Also observed: Labs (the App Store item shows only with it on), `experiments.forum` and `experiments.feed` (the Forum and Feed items likewise), the apps client (installs, hides), the unread count, Home's unread conversations, the built-ins' shortcuts (tooltips) and
         // the workspaces tiles and top rows name. The selected item comes from the one selection.
         // The built-ins listed in a group or a machine list (a Chief dragged there) draw their band look too.
-        sectionsPass = SidebarSectionsPass(model: model, hold: hold, read: { () -> Inputs in
-            _ = (apps.apps, ChiefSidebar.shared.status, DesignSettings.shared.appLanguage, RemoteViewDebugMethods.collabHost(in: services)?.store.state) // the language & opt-in collab items
+        sectionsPass = SidebarSectionsPass(model: model, hold: hold, read: { [weak services] () -> Inputs in
+            _ = (apps.apps, ChiefSidebar.shared.status, DesignSettings.shared.appLanguage, services.flatMap(RemoteViewDebugMethods.collabHost(in:))?.store.state) // the language & opt-in collab items
             return (service.document, NotificationCenterService.unreadCount(store), home.unreadConversations.count,
                     Self.builtInShortcuts(registry), SidebarWorkspaceItems.workspaceInfos(service.document, refs: WorkspaceLayoutRefs(machines: machines), autoNames: settings?.snapshot.sidebarSections.autoNamesWorkspaces ?? true, pageFace: pageFace, showsUnread: DesignSettings.shared.attention.showsOnSidebar, faces: faces), settings?.snapshot.showsAppStore == true, settings?.snapshot.showsForum == true, settings?.snapshot.showsFeed == true,
                     model.listedBuiltIns)
-        }, values: { (inputs: Inputs) in
+        }, values: { [weak services] (inputs: Inputs) in
             let (layout, unread, homeUnread, shortcuts, workspaces, showsStore, showsForum, showsFeed, listed) = inputs
             // `model.layout` is written with the rows it projects (SidebarBridge.show).
             var infos = Self.itemInfo(for: SidebarRows.visibleLayout(layout), registered: { registry.action(for: $0) != nil },
                                       unread: unread, homeUnread: homeUnread, showsStore: showsStore, showsForum: showsForum, showsFeed: showsFeed,
                                       app: SidebarAppItemInfo(client: apps, showsStore: showsStore).info, shortcut: { shortcuts[$0] },
                                       workspace: { workspaces[$0] }, listed: listed)
-            if let extra = RemoteViewDebugMethods.collabHost(in: services)?.sidebarItemInfos() { infos.merge(extra) { _, new in new } }; return (infos, AppPresence(apps.apps).suppressed)
+            if let extra = services.flatMap(RemoteViewDebugMethods.collabHost(in:))?.sidebarItemInfos() { infos.merge(extra) { _, new in new } }; return (infos, AppPresence(apps.apps).suppressed)
         })
     }
 
