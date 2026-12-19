@@ -126,10 +126,10 @@ public final class SidebarModel {
         userMoveRevision = sectionsRevision
         noteUserIntent()
     }
-    /// When this app's user last asked for a sidebar change (`noteUserIntent`): only a change
-    /// that follows within `userIntentWindow` moves rows on a spring (calm-sidebar-movement).
+    /// When this app's user last asked for a change (`noteUserIntent`: one within `userIntentWindow` moves rows on a spring,
+    /// calm-sidebar-movement), the workspaces they asked for (`noteRequested`), and the clock both read (tests fix it).
     @ObservationIgnored var userIntentAt: ContinuousClock.Instant?
-    /// The clock `noteUserIntent` reads; tests inject a fixed instant.
+    @ObservationIgnored var requestedWorkspaces: [WorkspaceID: ContinuousClock.Instant] = [:]
     @ObservationIgnored public var userIntentClock: @MainActor () -> ContinuousClock.Instant = { .now }
     /// True once: at the first structural set after the user's move.
     public func takeUserMove() -> Bool {
