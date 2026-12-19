@@ -13,8 +13,11 @@ inputs = [
   "Native/IPhoneCoreDevice/**",
   "scripts/cmux-next/bundle-iphone-cable-helper.sh",
 ]
+# It builds into the checkout so `cmux-ci run --step iphone-cable-check-symbols --artifact
+# Native/IPhoneCoreDevice/.build/iphone-coredevice` returns the helper to try on a phone.
 run = '''
-out="$(mktemp -d)"
+out=Native/IPhoneCoreDevice/.build/iphone-coredevice
+rm -rf "$out"
 bash Native/IPhoneCoreDevice/build.sh "$out"
 bash Native/IPhoneCoreDevice/check-symbols.sh "$out/libIPhoneCoreDeviceShim.dylib"
 # The helper fails soft without its shim: it answers hello with the stage, never crashes.
