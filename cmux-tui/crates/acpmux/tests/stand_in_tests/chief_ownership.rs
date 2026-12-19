@@ -244,7 +244,19 @@ pub(super) async fn private_compactor(chief: &mut Rpc, user: &Path, id: &str) {
     let contacted = mint.await.unwrap();
     std::fs::remove_file(wrong).unwrap();
     assert!(!contacted, "compactor contacted the restart daemon");
-    for k in ["CMUX_TUI_SOCKET", "CMUX_CHIEF_OWNER_SOCKET", "CMUX_LAUNCH_CREDENTIAL"] {
+    for k in [
+        "CMUX_TUI_SOCKET",
+        "CMUX_CHIEF_OWNER_SOCKET",
+        "CMUX_LAUNCH_CREDENTIAL",
+        "CMUX_CLOUD_V2_TOKEN",
+        "CMUX_CLOUD_V2_TOKEN_COMMAND",
+        "CMUX_CLOUD_V2_TOKEN_SEED",
+        "CMUX_CLOUD_V2_CREDENTIALS_COMMAND",
+        "CMUX_CLOUD_V2_URL",
+        "CMUX_CLOUD_V2_TEAM",
+        "CMUX_BUILD_SPACE",
+        "CMUX_MOBILE_BUILD_SPACE",
+    ] {
         assert_eq!(chief.prompt_text(session, &format!("env: {k}")).await, format!("{k}="));
     }
     assert_eq!(chief.prompt_text(session, "env: ACPMUX_AGENT_TOOLS").await, "ACPMUX_AGENT_TOOLS=0");

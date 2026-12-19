@@ -180,6 +180,9 @@ if env.get("CMUX_CHIEF_HOME"):
     assert not env.get("CMUX_CLOUD_V2_TEAM"), "other team"
     assert env.get("CMUX_BUILD_SPACE")=="dev:owner", "other space"
     assert env.get("CMUX_MOBILE_BUILD_SPACE","dev:owner")=="dev:owner", "other mobile space"
+else:
+    assert not env.get("CMUX_BUILD_SPACE"), "unrelated terminal space"
+    assert not env.get("CMUX_MOBILE_BUILD_SPACE"), "unrelated mobile space"
 print('{"status":"moved","place":"cloud"}')
 "#,
     )
@@ -203,6 +206,10 @@ print('{"status":"moved","place":"cloud"}')
                 .env("CMUX_CLOUD_V2_TEAM", "wrong")
                 .env("CMUX_BUILD_SPACE", "dev:other")
                 .env("CMUX_MOBILE_BUILD_SPACE", "dev:other");
+        }
+        if !in_chief {
+            cmd.env("CMUX_BUILD_SPACE", "dev:terminal")
+                .env("CMUX_MOBILE_BUILD_SPACE", "dev:terminal");
         }
         if !in_chief || pin {
             cmd.arg(if socket { "--socket" } else { "--app-socket" }).arg(control);

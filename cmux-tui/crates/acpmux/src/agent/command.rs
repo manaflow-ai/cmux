@@ -714,7 +714,10 @@ fn build_harness_command(
     let credential_session = if compactor {
         // The daemon's launcher can belong to another app. Do not
         // contact it to mint a credential, even to discard it later.
-        for &key in crate::config::chief_builtins::ROUTE_KEYS {
+        for &key in crate::config::chief_builtins::ROUTE_KEYS
+            .iter()
+            .chain(crate::config::chief_builtins::cloud::LAUNCHER_KEYS)
+        {
             cmd.env_remove(key);
         }
         None

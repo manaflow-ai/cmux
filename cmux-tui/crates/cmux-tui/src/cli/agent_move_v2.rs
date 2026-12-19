@@ -343,10 +343,10 @@ pub(super) fn run_if_routed(global: &GlobalArgs, ask: &Ask<'_>) -> Option<i32> {
             // The minted token selects the team. No overrides from the
             // launching terminal may outlive an explicit app selection.
             command.env_remove("CMUX_CLOUD_V2_TEAM");
-            if app.is_some() {
-                command.env_remove(cmux_build_space::ENV);
-                command.env_remove(cmux_build_space::MOBILE_ENV);
-            }
+            // Only a matching Chief supplies an owner space below.
+            // An explicit different app cannot use the caller's space.
+            command.env_remove(cmux_build_space::ENV);
+            command.env_remove(cmux_build_space::MOBILE_ENV);
         }
         for (key, value) in &env {
             command.env(key, value);

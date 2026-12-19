@@ -64,7 +64,7 @@ impl Restored {
 pub(super) fn check_owner() -> Result<(), String> {
     if let Some(previous) = RESTORED.get() {
         if previous.awaiting_app() {
-            return Err("Waiting for the original Chief app links after upgrade".into());
+            return Err("Waiting for the original Chief app links after upgrade. Reopen the original app, or restart standalone Chief with its original home and sockets.".into());
         }
         if let Some((mark, pins)) = &previous.standalone
             && *mark != direct_marker(pins)

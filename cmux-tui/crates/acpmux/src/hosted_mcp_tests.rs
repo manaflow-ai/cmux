@@ -367,6 +367,11 @@ printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","
 
 #[test]
 fn a_chief_gateway_has_its_own_team_space_and_issuer() {
+    check_gateway_scope("state/app.sock");
+    check_gateway_scope("custom-control.sock");
+}
+
+fn check_gateway_scope(control: &str) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     std::fs::create_dir_all(root.join("tui")).unwrap();
@@ -374,7 +379,7 @@ fn a_chief_gateway_has_its_own_team_space_and_issuer() {
     let run = || {
         let env = std::collections::HashMap::from([
             ("CMUX_CHIEF_HOME".into(), root.display().to_string()),
-            ("CMUX_SOCKET_PATH".into(), root.join("state/app.sock").display().to_string()),
+            ("CMUX_SOCKET_PATH".into(), root.join(control).display().to_string()),
             (
                 "CMUX_CHIEF_OWNER_SOCKET".into(),
                 root.join("optchat/owner.sock").display().to_string(),

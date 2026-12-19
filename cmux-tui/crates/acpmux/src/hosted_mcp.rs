@@ -312,6 +312,14 @@ async fn mint(cmux: &std::ffi::OsStr, origin: Option<&str>) -> Result<Minted, St
     // The selected CLI can predate Chief's fail-closed socket routing.
     // Pass the pin it already supports when the app is relaunching.
     command.args(crate::tool_env::chief_app_args());
+    if let Some(app) = crate::config::chief_builtins::cloud::App::from_env(crate::tool_env::var) {
+        for &key in crate::config::chief_builtins::cloud::LAUNCHER_KEYS {
+            command.env_remove(key);
+        }
+        if let Some(space) = app.space()? {
+            command.env(cmux_build_space::ENV, space.as_str());
+        }
+    }
     command
         // A gateway serves many chats from one process. The mint
         // belongs to this chat's app, not the one that restarted us.

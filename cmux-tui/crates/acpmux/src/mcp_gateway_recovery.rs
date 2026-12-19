@@ -36,6 +36,17 @@ pub(crate) fn server_env(
         .filter(|(key, _)| !own.iter().any(|(k, _)| key == k.as_str()))
         .collect();
     env.extend(own.iter().map(|(k, v)| (k.into(), v.into())));
+    // A gateway can outlive the app that launched it. Resolve the
+    // owner's space at spawn, including for a saved tools-mcp launch.
+    use crate::config::chief_builtins::cloud;
+    if let Some(app) =
+        cloud::App::from_env(|key| own.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.clone()))
+    {
+        env.retain(|(k, _)| !cloud::LAUNCHER_KEYS.iter().any(|key| k == *key));
+        if let Some(space) = app.child_space() {
+            env.push((cmux_build_space::ENV.into(), space.into()));
+        }
+    }
     env
 }
 
@@ -404,6 +415,40 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_chief_route_only_exports_the_owner_space_to_the_mcp_child() {
+        use crate::config::chief_builtins::cloud::LAUNCHER_KEYS;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("tui")).unwrap();
+        let record = root.join("tui/build-space");
+        let route = [
+            ("CMUX_CHIEF_HOME".into(), root.display().to_string()),
+            ("CMUX_CHIEF_OWNER_SOCKET".into(), "/direct/owner.sock".into()),
+            ("CMUX_SOCKET_PATH".into(), "/direct/control.sock".into()),
+        ];
+        let ambient = || LAUNCHER_KEYS.iter().map(|&k| (k.into(), "launcher".into()));
+        let get = |expected: Option<&str>| {
+            let env = super::server_env(ambient(), &route);
+            for &key in LAUNCHER_KEYS {
+                let value = env.iter().find(|(k, _)| k == key).and_then(|(_, v)| v.to_str());
+                assert_eq!(
+                    value,
+                    if key == cmux_build_space::ENV { expected } else { None },
+                    "{key}"
+                );
+            }
+        };
+        std::fs::write(&record, "dev:owner").unwrap();
+        get(Some("dev:owner"));
+        std::fs::write(&record, "").unwrap();
+        get(None);
+        std::fs::remove_file(&record).unwrap();
+        get(Some("unavailable"));
+        let normal = super::server_env(ambient(), &[]);
+        assert_eq!(normal.len(), LAUNCHER_KEYS.len());
+    }
+
+    #[test]
     fn a_chief_route_rebinds_a_pre_upgrade_launch_and_its_own_tools_only() {
         let owned = tempfile::tempdir().unwrap();
         let cli = owned.path().join("cmux");
@@ -572,6 +617,8 @@ mod tests {
             &saved,
             r#"#!/bin/sh
 [ "$*" = "--app-socket $CMUX_CHIEF_HOME/state/app.sock --json auth token" ] || exit 21
+[ -z "$CMUX_CLOUD_V2_TOKEN" ] && [ -z "$CMUX_CLOUD_V2_TEAM" ] || exit 22
+[ "$CMUX_BUILD_SPACE" = "dev:running" ] || exit 23
 printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","expires_in":540,"api_origin":"https://cmux-api-development.debussy.workers.dev"}'
 "#,
         );

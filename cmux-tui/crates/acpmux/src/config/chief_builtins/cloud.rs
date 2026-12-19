@@ -26,12 +26,26 @@ impl App {
         get("CMUX_CHIEF_OWNER_SOCKET").filter(|v| !v.trim().is_empty())?;
         let home = PathBuf::from(get("CMUX_CHIEF_HOME")?);
         let control = PathBuf::from(get("CMUX_SOCKET_PATH")?);
-        (home.is_absolute() && control == home.join("state/app.sock"))
-            .then_some(Self { home, control })
+        // A standalone Chief may pin a direct control socket. Its
+        // token has the same issuer and space requirements as an app
+        // link. Never fall back to a gateway's ambient Cloud route.
+        (home.is_absolute() && control.is_absolute()).then_some(Self { home, control })
     }
 
     pub fn space(&self) -> Result<Option<BuildSpace>, String> {
         recorded_space(&self.home)
+    }
+
+    /// Local workspace tools remain available without a readable
+    /// record. Cloud rejects this marker instead of using production.
+    pub(crate) fn child_space(&self) -> Option<String> {
+        match self.space() {
+            Ok(space) => space.map(|s| s.as_str().to_owned()),
+            Err(error) => {
+                tracing::warn!(%error, "Chief Cloud scope is unavailable");
+                Some("unavailable".into())
+            }
+        }
     }
 }
 

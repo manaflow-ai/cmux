@@ -353,17 +353,9 @@ pub(crate) fn restore_app_route(
     for key in cloud::LAUNCHER_KEYS {
         env.remove(*key);
     }
-    match cloud::recorded_space(root) {
-        Ok(Some(space)) => {
-            env.insert(cmux_build_space::ENV.into(), space.as_str().to_owned());
-        }
-        Ok(None) => {}
-        Err(error) => {
-            tracing::warn!(%error, "Chief Cloud scope is unavailable");
-            // Invalid by construction: Cloud callers fail closed while
-            // offline workspace tools remain available.
-            env.insert(cmux_build_space::ENV.into(), "unavailable".into());
-        }
+    let app = cloud::App::from_env(|k| env.get(k).cloned()).ok_or("missing Chief app route")?;
+    if let Some(space) = app.child_space() {
+        env.insert(cmux_build_space::ENV.into(), space);
     }
     for key in ["CMUX_BUNDLE_ID", "CMUX_TAG", "CMUX_BROWSER_HOST_SOCKET"] {
         env.insert(key.to_owned(), String::new());
