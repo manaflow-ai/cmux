@@ -295,7 +295,12 @@ final class ClassicRestoreProgressHandle: NSObject {
         guard let host else { return }
         if panel.parent != host { host.addChildWindow(panel, ordered: .above) }
         let frame = host.frame
-        panel.setFrameOrigin(NSPoint(x: frame.minX + 24, y: frame.minY + 24))
+        panel.setFrameOrigin(
+            NSPoint(
+                x: frame.midX - panel.frame.width / 2,
+                y: frame.midY - panel.frame.height / 2
+            )
+        )
         panel.orderFrontRegardless()
     }
 
