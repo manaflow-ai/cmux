@@ -1,0 +1,429 @@
+#!/bin/sh
+# cmux-claude-update [--check-only]: keep Claude Code in /opt/cmux/current/bin/claude up to date on
+# long-lived cmux Cloud machines without disrupting running sessions or colliding with cmux-host.
+#
+#   1. Exit 0 immediately if /etc/cmux/no-self-update exists or CMUX_CLAUDE_SELF_UPDATE=0
+#      (/etc/cmux/claude-update.env), so bakes, repros and smokes stay deterministic and offline.
+#   2. Acquire an exclusive flock on $STATE_ROOT/update.lock so only one Claude updater runs at a
+#      time without starving `cmux host update` during the network download.
+#   3. Fetch <RELEASES_BASE>/<channel> (default https://downloads.claude.ai/claude-code-releases/latest)
+#      and <RELEASES_BASE>/<version>/manifest.json for the official linux-x64 sha256 and byte size.
+#   4. Skip if /opt/cmux/current/bin/claude already points to /opt/cmux/store/<sha256>/claude, or if
+#      the target version is older than the currently installed `claude --version` (unless
+#      CMUX_CLAUDE_ALLOW_DOWNGRADE=1).
+#   5. Download the binary onto the store filesystem, verify exact size, sha256, and `--version`
+#      (bounded by timeout, isolated HOME, non-root when invoked as root) before touching the store.
+#   6. Acquire /var/lib/cmux/self-update/lock (shared with `cmux host update`), defer if
+#      /var/lib/cmux/self-update/pending.json exists, install read-only into
+#      /opt/cmux/store/<sha256>/claude (recording /var/lib/cmux-claude/managed/<sha256> only for
+#      entries installed by this updater), build /opt/cmux/profiles/<N+1> preserving all sibling
+#      symlinks, and atomically swap /opt/cmux/current to relative `profiles/<N+1>` via `mv -T`.
+#   7. Prune superseded profile generations beyond {baked gen 1, current, previous, latest 3} and
+#      unreferenced cmux-claude-update-managed store entries not open in /proc/*/exe.
+set -eu
+umask 022
+
+STORE_ROOT="${CMUX_STORE_ROOT:-/opt/cmux}"
+STATE_ROOT="${CMUX_CLAUDE_STATE_ROOT:-/var/lib/cmux-claude}"
+HOST_UPDATE_DIR="${CMUX_HOST_SELF_UPDATE_DIR:-/var/lib/cmux/self-update}"
+NO_SELF_UPDATE="${CMUX_NO_SELF_UPDATE_FILE:-/etc/cmux/no-self-update}"
+RELEASES_BASE="${CMUX_CLAUDE_RELEASES_URL:-https://downloads.claude.ai/claude-code-releases}"
+CHANNEL="${CMUX_CLAUDE_CHANNEL:-latest}"
+ALLOW_DOWNGRADE="${CMUX_CLAUDE_ALLOW_DOWNGRADE:-0}"
+PROC_ROOT="${CMUX_PROC_ROOT:-/proc}"
+
+log() { echo "cmux-claude-update: $*"; }
+
+if [ "${1:-}" = "--check-only" ]; then
+  test -d "$STORE_ROOT/store"
+  test -d "$STORE_ROOT/profiles"
+  test -L "$STORE_ROOT/current"
+  test -x "$STORE_ROOT/current/bin/claude"
+  log "check-only ok (current=$(readlink -f "$STORE_ROOT/current/bin/claude"))"
+  exit 0
+fi
+
+if [ -n "${1:-}" ]; then
+  echo "usage: cmux-claude-update [--check-only]" >&2
+  exit 2
+fi
+
+if [ -e "$NO_SELF_UPDATE" ] || [ "${CMUX_CLAUDE_SELF_UPDATE:-1}" = "0" ]; then
+  log "self-update disabled; skipping"
+  exit 0
+fi
+
+case "$CHANNEL" in
+  latest|stable) ;;
+  *) log "invalid CMUX_CLAUDE_CHANNEL=$CHANNEL (expected latest or stable)" >&2; exit 2 ;;
+esac
+
+mkdir -p "$STATE_ROOT/managed"
+exec 9>"$STATE_ROOT/update.lock"
+if ! flock -n 9; then
+  log "another update is already running; skipping"
+  exit 0
+fi
+
+STORE_ROOT_REAL="$(readlink -f "$STORE_ROOT")"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/cmux-claude-update.XXXXXX")"
+chmod 0755 "$tmp"
+mkdir -p "$tmp/home"
+chmod 0777 "$tmp/home"
+
+dl_file=""
+stage=""
+stage_profile=""
+current_new=""
+cleanup() {
+  rm -rf "$tmp" 2>/dev/null || true
+  if [ -n "$dl_file" ]; then rm -f "$dl_file" 2>/dev/null || true; fi
+  if [ -n "$stage" ] && [ -e "$stage" ]; then
+    chmod -R u+w "$stage" 2>/dev/null || true
+    rm -rf "$stage" 2>/dev/null || true
+  fi
+  if [ -n "$stage_profile" ] && [ -e "$stage_profile" ]; then
+    chmod -R u+w "$stage_profile" 2>/dev/null || true
+    rm -rf "$stage_profile" 2>/dev/null || true
+  fi
+  if [ -n "$current_new" ]; then rm -f "$current_new" 2>/dev/null || true; fi
+}
+trap cleanup EXIT
+trap 'cleanup; exit 130' HUP INT TERM
+
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+run_claude_version() {
+  bin_path="$1"
+  if [ "$(id -u)" = "0" ] && command -v runuser >/dev/null 2>&1 && runuser -u nobody -- test -x "$bin_path" 2>/dev/null; then
+    timeout 30 runuser -u nobody -- env -i PATH="/usr/bin:/bin" HOME="$tmp/home" "$bin_path" --version </dev/null 9>&- 2>&1 || true
+  elif command -v timeout >/dev/null 2>&1; then
+    timeout 30 env -i PATH="/usr/bin:/bin" HOME="$tmp/home" "$bin_path" --version </dev/null 9>&- 2>&1 || true
+  else
+    env -i PATH="/usr/bin:/bin" HOME="$tmp/home" "$bin_path" --version </dev/null 9>&- 2>&1 || true
+  fi
+}
+
+curl_fetch() {
+  max_bytes="$1"
+  retries="$2"
+  max_time="$3"
+  out_path="$4"
+  url="$5"
+  case "$url" in
+    https://*)
+      curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 \
+        --retry "$retries" --retry-max-time "$max_time" \
+        --connect-timeout 15 --max-time "$max_time" --max-filesize "$max_bytes" \
+        -o "$out_path" "$url"
+      ;;
+    *)
+      curl -fsSL \
+        --retry "$retries" --retry-max-time "$max_time" \
+        --connect-timeout 15 --max-time "$max_time" --max-filesize "$max_bytes" \
+        -o "$out_path" "$url"
+      ;;
+  esac
+}
+
+base="${RELEASES_BASE%/}"
+if ! curl_fetch 1024 2 30 "$tmp/version" "$base/$CHANNEL"; then
+  log "channel check failed ($base/$CHANNEL); will retry next timer tick"
+  exit 0
+fi
+version="$(tr -d '[:space:]' < "$tmp/version")"
+if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+  log "invalid version from channel: $version" >&2
+  exit 1
+fi
+
+if ! curl_fetch 1048576 2 30 "$tmp/manifest.json" "$base/$version/manifest.json"; then
+  log "manifest fetch failed ($base/$version/manifest.json); will retry next timer tick"
+  exit 0
+fi
+
+fields="$(python3 -I -c '
+import json, re, sys
+ver = sys.argv[1]
+m = json.load(open(sys.argv[2]))
+if not isinstance(m, dict) or m.get("version") != ver:
+    raise SystemExit("manifest version mismatch")
+p = (m.get("platforms") or {}).get("linux-x64")
+if not isinstance(p, dict):
+    raise SystemExit("missing linux-x64 platform")
+if p.get("binary") not in (None, "claude"):
+    raise SystemExit("unexpected binary name")
+sha = str(p.get("checksum") or "").strip().lower()
+size = p.get("size")
+if not re.fullmatch(r"[0-9a-f]{64}", sha):
+    raise SystemExit("invalid checksum")
+if not isinstance(size, int) or isinstance(size, bool) or size <= 0 or size > (2 << 30):
+    raise SystemExit("invalid size")
+print(sha, size)
+' "$version" "$tmp/manifest.json")"
+sha="${fields%% *}"
+size="${fields#* }"
+
+current_bin="$STORE_ROOT_REAL/current/bin/claude"
+target_entry="$STORE_ROOT_REAL/store/$sha"
+target_bin="$target_entry/claude"
+
+if [ -x "$current_bin" ]; then
+  current_real="$(readlink -f "$current_bin" 2>/dev/null || true)"
+  if [ "$current_real" = "$target_bin" ]; then
+    log "up to date ($version, $sha)"
+    exit 0
+  fi
+  if [ "$ALLOW_DOWNGRADE" != "1" ]; then
+    installed_raw="$(run_claude_version "$current_bin")"
+    if ! python3 -I -c '
+import re, sys
+target = tuple(int(x) for x in sys.argv[1].split("."))
+m = re.search(r"(?<![0-9.])(\d+\.\d+\.\d+)(?![0-9.])", sys.argv[2])
+if m:
+    cur = tuple(int(x) for x in m.group(1).split("."))
+    if target < cur:
+        sys.exit(3)
+' "$version" "$installed_raw"; then
+      log "refusing downgrade to $version (installed: $installed_raw)"
+      exit 0
+    fi
+  fi
+fi
+
+# Verify whether $target_entry already holds a valid, checksum-verified claude binary.
+need_download=1
+if [ -x "$target_bin" ] && [ ! -L "$target_entry" ]; then
+  existing_sha="$(sha256_file "$target_bin" 2>/dev/null || true)"
+  if [ "$existing_sha" = "$sha" ]; then
+    need_download=0
+  fi
+fi
+
+if [ "$need_download" = "1" ]; then
+  # Require enough free space on the store filesystem before downloading (~2x binary + 128 MiB).
+  if ! python3 -I -c '
+import os, sys
+st = os.statvfs(sys.argv[1])
+avail = st.f_bavail * st.f_frsize
+need = int(sys.argv[2]) * 2 + 128 * 1024 * 1024
+if avail < need:
+    print(f"insufficient disk space on {sys.argv[1]}: {avail} < {need}", file=sys.stderr)
+    sys.exit(1)
+' "$STORE_ROOT_REAL/store" "$size"; then
+    log "skipping download due to low disk space"
+    exit 0
+  fi
+
+  dl_file="$STORE_ROOT_REAL/store/.download-$sha-$$"
+  rm -f "$dl_file"
+  if ! curl_fetch "$size" 3 600 "$dl_file" "$base/$version/linux-x64/claude"; then
+    log "binary download failed ($base/$version/linux-x64/claude); will retry next timer tick"
+    exit 0
+  fi
+  got_size="$(stat -c %s "$dl_file" 2>/dev/null || stat -f %z "$dl_file")"
+  got_sha="$(sha256_file "$dl_file")"
+  if [ "$got_size" != "$size" ] || [ "$got_sha" != "$sha" ]; then
+    log "download verification failed (size $got_size/$size, sha256 $got_sha/$sha)" >&2
+    exit 1
+  fi
+  chmod 0555 "$dl_file"
+  ver_out="$(run_claude_version "$dl_file")"
+  if ! python3 -I -c '
+import re, sys
+ver, out = sys.argv[1], sys.argv[2]
+if not re.search(r"(?<![0-9.])" + re.escape(ver) + r"(?![0-9.])", out):
+    sys.exit(1)
+' "$version" "$ver_out"; then
+    log "downloaded claude --version did not match $version: $ver_out" >&2
+    exit 1
+  fi
+
+  stage="$STORE_ROOT_REAL/store/$sha.partial.$$"
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  mv "$dl_file" "$stage/claude"
+  dl_file=""
+  chmod 0555 "$stage/claude" "$stage"
+fi
+
+# Critical section: serialize profile creation, flip, and GC with `cmux host update` via its lock.
+mkdir -p "$HOST_UPDATE_DIR"
+exec 8>"$HOST_UPDATE_DIR/lock"
+if ! flock -w 30 8; then
+  log "cmux host self-update lock is busy; will retry next timer tick"
+  exit 0
+fi
+
+if [ -e "$HOST_UPDATE_DIR/pending.json" ]; then
+  log "cmux host self-update pending; deferring Claude profile switch"
+  exit 0
+fi
+
+if [ -x "$current_bin" ]; then
+  current_real="$(readlink -f "$current_bin" 2>/dev/null || true)"
+  if [ "$current_real" = "$target_bin" ]; then
+    log "up to date ($version, $sha)"
+    exit 0
+  fi
+fi
+
+if [ "$need_download" = "1" ]; then
+  if [ -e "$target_entry" ] || [ -L "$target_entry" ]; then
+    existing_sha=""
+    if [ -x "$target_bin" ] && [ ! -L "$target_entry" ]; then
+      existing_sha="$(sha256_file "$target_bin" 2>/dev/null || true)"
+    fi
+    if [ "$existing_sha" = "$sha" ]; then
+      chmod -R u+w "$stage" 2>/dev/null || true
+      rm -rf "$stage"
+      stage=""
+    else
+      # Existing store entry is corrupt or incomplete: replace it atomically via backup+move.
+      corrupt_entry="$STORE_ROOT_REAL/store/$sha.corrupt.$$"
+      rm -rf "$corrupt_entry"
+      mv "$target_entry" "$corrupt_entry"
+      mv "$stage" "$target_entry"
+      stage=""
+      : > "$STATE_ROOT/managed/$sha"
+      chmod -R u+w "$corrupt_entry" 2>/dev/null || true
+      rm -rf "$corrupt_entry"
+    fi
+  else
+    mv "$stage" "$target_entry"
+    stage=""
+    : > "$STATE_ROOT/managed/$sha"
+  fi
+fi
+
+# Build the next profile generation preserving every non-claude symlink from the active generation.
+cur_profile="$(readlink -f "$STORE_ROOT_REAL/current")"
+cur_gen="$(basename "$cur_profile")"
+next_gen="$(python3 -I -c '
+import os, sys
+profiles = sys.argv[1]
+nums = []
+for name in os.listdir(profiles):
+    if name.isascii() and name.isdigit():
+        nums.append(int(name))
+print((max(nums) if nums else 0) + 1)
+' "$STORE_ROOT_REAL/profiles")"
+
+new_profile="$STORE_ROOT_REAL/profiles/$next_gen"
+stage_profile="$STORE_ROOT_REAL/profiles/.tmp-$next_gen-$$"
+rm -rf "$stage_profile"
+python3 -I -c '
+import os, sys
+cur_profile, stage_profile, target_bin = sys.argv[1:4]
+os.makedirs(os.path.join(stage_profile, "bin"), mode=0o755, exist_ok=True)
+for root, dirs, files in os.walk(cur_profile):
+    rel_root = os.path.relpath(root, cur_profile)
+    dst_root = stage_profile if rel_root == "." else os.path.join(stage_profile, rel_root)
+    os.makedirs(dst_root, mode=0o755, exist_ok=True)
+    for name in files:
+        src = os.path.join(root, name)
+        rel = os.path.normpath(os.path.join(rel_root, name))
+        if rel == os.path.join("bin", "claude"):
+            continue
+        if not os.path.islink(src):
+            raise SystemExit(f"profile entry {src} is not a symlink")
+        os.symlink(os.readlink(src), os.path.join(dst_root, name))
+    for name in list(dirs):
+        src = os.path.join(root, name)
+        if os.path.islink(src):
+            os.symlink(os.readlink(src), os.path.join(dst_root, name))
+            dirs.remove(name)
+os.symlink(target_bin, os.path.join(stage_profile, "bin", "claude"))
+' "$cur_profile" "$stage_profile" "$target_bin"
+
+mv -T "$stage_profile" "$new_profile"
+stage_profile=""
+
+# Atomic profile switch with relative symlink (matches cmux-host store::flip).
+current_new="$STORE_ROOT_REAL/.current-claude-new.$$"
+ln -sfn "profiles/$next_gen" "$current_new"
+mv -T "$current_new" "$STORE_ROOT_REAL/current"
+current_new=""
+log "updated claude to $version ($sha) in profile generation $next_gen (previous: $cur_gen)"
+
+# Prune superseded profile generations beyond {baked gen 1, current, previous, latest 3}
+# and cmux-claude-update-managed store entries not referenced by any remaining profile or /proc.
+python3 -I -c '
+import os, re, shutil, sys
+store_root, state_root, cur_gen, prev_gen, proc_root = sys.argv[1:6]
+KEEP_PROFILES = 3
+store_root = os.path.realpath(store_root)
+profiles_dir = os.path.join(store_root, "profiles")
+
+gens = sorted(
+    (int(name) for name in os.listdir(profiles_dir) if name.isascii() and name.isdigit()),
+    reverse=True,
+)
+keep_gens = {"1", cur_gen, prev_gen} | {str(g) for g in gens[:KEEP_PROFILES]}
+for g in gens:
+    name = str(g)
+    if name not in keep_gens:
+        shutil.rmtree(os.path.join(profiles_dir, name), ignore_errors=True)
+
+# Collect referenced store dirs from ALL remaining profiles (matches cmux-host store::gc).
+referenced = set()
+for name in os.listdir(profiles_dir):
+    if not (name.isascii() and name.isdigit()):
+        continue
+    pdir = os.path.join(profiles_dir, name)
+    if not os.path.isdir(pdir) or os.path.islink(pdir):
+        continue
+    for root, _dirs, files in os.walk(pdir):
+        for entry in files:
+            full = os.path.join(root, entry)
+            real = os.path.realpath(full)
+            referenced.add(os.path.realpath(os.path.dirname(real)))
+
+in_use = set()
+if os.path.isdir(proc_root):
+    for pid in os.listdir(proc_root):
+        if not (pid.isascii() and pid.isdigit()):
+            continue
+        try:
+            exe = os.readlink(os.path.join(proc_root, pid, "exe")).replace(" (deleted)", "")
+            in_use.add(os.path.realpath(os.path.dirname(exe)))
+        except OSError:
+            pass
+
+managed_dir = os.path.join(state_root, "managed")
+store_dir = os.path.realpath(os.path.join(store_root, "store"))
+for sha in os.listdir(managed_dir):
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        continue
+    entry_dir = os.path.join(store_dir, sha)
+    if entry_dir in referenced or entry_dir in in_use:
+        continue
+    if os.path.islink(entry_dir):
+        continue
+    if os.path.isdir(entry_dir):
+        try:
+            os.chmod(entry_dir, 0o755)
+            for root, dirs, files in os.walk(entry_dir):
+                for d in dirs:
+                    dp = os.path.join(root, d)
+                    if not os.path.islink(dp):
+                        os.chmod(dp, 0o755)
+                for f in files:
+                    fp = os.path.join(root, f)
+                    if not os.path.islink(fp):
+                        os.chmod(fp, 0o644)
+            shutil.rmtree(entry_dir)
+        except OSError:
+            continue
+    try:
+        os.remove(os.path.join(managed_dir, sha))
+    except OSError:
+        pass
+' "$STORE_ROOT_REAL" "$STATE_ROOT" "$next_gen" "$cur_gen" "$PROC_ROOT" || true
+exec 8>&-
