@@ -101,6 +101,7 @@ export function prepareDiagramSvg(source: SVGSVGElement, prefix: string): SVGSVG
   if (viewBox) {
     clone.setAttribute("width", String(viewBox.width));
     clone.setAttribute("height", String(viewBox.height));
+    clone.style.aspectRatio = `${viewBox.width} / ${viewBox.height}`;
   }
   clone.style.removeProperty("max-width");
   clone.style.removeProperty("width");
