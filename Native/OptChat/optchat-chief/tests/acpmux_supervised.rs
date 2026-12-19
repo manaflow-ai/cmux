@@ -84,13 +84,23 @@ fn a_kept_listener_is_not_a_daemon_even_while_its_old_pid_exists() {
 
 #[test]
 fn a_cold_harness_read_does_not_wait_out_a_stopping_daemons_lock() {
+    read_during_handoff(false);
+}
+
+#[test]
+fn a_late_successor_has_time_to_take_the_listener_and_answer() {
+    read_during_handoff(true);
+}
+
+fn read_during_handoff(late: bool) {
     use std::io::{BufRead, BufReader, Write};
     use std::sync::mpsc::channel;
 
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
     let listener = UnixListener::bind(&socket).unwrap();
-    let _keeper = UnixListener::bind(dir.path().join("listeners-held.sock")).unwrap();
+    let marker = dir.path().join("listeners-held.sock");
+    let _keeper = UnixListener::bind(&marker).unwrap();
     let lock = std::fs::File::create(dir.path().join("daemon.lock")).unwrap();
     lock.try_lock().unwrap();
     let (tx, rx) = channel();
@@ -113,7 +123,20 @@ fn a_cold_harness_read_does_not_wait_out_a_stopping_daemons_lock() {
                     // The first peer remains open without answering. The
                     // replacement accepts on a fresh connection.
                     queued = Some(stream);
+                    if late {
+                        // The previous process releases its lock after the
+                        // host queued initialize. A service manager takes
+                        // longer than two short attempts to restart it.
+                        lock.unlock().unwrap();
+                        std::thread::sleep(Duration::from_secs(5));
+                        lock.lock().unwrap();
+                        std::fs::remove_file(&marker).unwrap();
+                    }
                     break;
+                }
+                if late && method == "initialize" {
+                    // The successor must receive its ordinary deadline.
+                    std::thread::sleep(Duration::from_millis(2500));
                 }
                 let answer = serde_json::json!({"jsonrpc":"2.0","id":req["id"],"result":{}});
                 writeln!(stream, "{answer}").unwrap();
@@ -124,7 +147,10 @@ fn a_cold_harness_read_does_not_wait_out_a_stopping_daemons_lock() {
         }
         unreachable!()
     });
-    rx.recv_timeout(Duration::from_secs(7)).unwrap().unwrap();
+    let limit = if late { 15 } else { 7 };
+    rx.recv_timeout(Duration::from_secs(limit))
+        .unwrap()
+        .unwrap();
     assert_eq!(
         serve.join().unwrap(),
         ["initialize", "initialize", "_acpmux/harnesses"]

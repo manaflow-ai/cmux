@@ -234,6 +234,15 @@ pub(crate) const ACTIVE_HANDOFF_WAIT: Duration = Duration::from_secs(25);
 pub(crate) const ACTIVE_LINK_WAIT: Duration =
     ACTIVE_HANDOFF_WAIT.saturating_add(Duration::from_secs(2));
 
+/// A host's first harness lookup may find the old daemon still releasing
+/// its sockets. Give the replacement the same time to arrive as on a link.
+pub(crate) fn startup_wait() -> Duration {
+    match mode() {
+        Mode::Local => ACTIVE_HANDOFF_WAIT,
+        Mode::Supervised => SUPERVISED_WAIT,
+    }
+}
+
 /// Whether a daemon answers on `socket` within `wait`; never starts one
 /// (the next daemon of a handoff is its starter's, cx-ebm.54).
 pub fn await_next(socket: &Path, wait: Duration) -> bool {

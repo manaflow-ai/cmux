@@ -167,17 +167,43 @@ pub fn harness_family(answer: &Value, harness: &str) -> Result<Family, String> {
 /// `_acpmux/harnesses` from the daemon at `socket` (started when it does not
 /// answer, as the link starts it), on a connection of its own.
 pub fn query_harnesses(socket: &std::path::Path, log: &dyn Fn(&str)) -> Result<Value, String> {
+    let until = std::time::Instant::now() + crate::acpmux_daemon::startup_wait();
     crate::acpmux_daemon::ensure(socket, log)?;
-    let Some(wait) = crate::acpmux_daemon::keeper_wait(socket) else {
-        return read_harnesses(socket, crate::rpc::CONTROL_DEADLINE);
+    // A keeper can overlap both the old lock holder and its successor.
+    // A short probe is not the deadline for the replacement to arrive.
+    // Check the peer on every attempt. Only retry initialization.
+    let remaining = || until.saturating_duration_since(std::time::Instant::now());
+    let (client, init) = loop {
+        let probe = crate::acpmux_daemon::keeper_wait(socket);
+        let wait = probe.map_or(crate::rpc::CONTROL_DEADLINE, |t| t.min(remaining()));
+        match connect_for_query(socket, wait) {
+            Ok(link) => break link,
+            Err(error) => {
+                if probe.is_none() || remaining().is_zero() {
+                    return Err(error);
+                }
+                // A refused or stale peer can fail immediately.
+                std::thread::sleep(remaining().min(Duration::from_millis(250)));
+                if !crate::acpmux_daemon::await_next(socket, remaining()) {
+                    return Err(error);
+                }
+            }
+        }
     };
-    // The old holder may stop between the readiness probe and this first
-    // connection. Only retry this read. Each attempt checks its own peer.
-    let first = read_harnesses(socket, wait);
-    if first.is_err() && crate::acpmux_daemon::await_next(socket, wait) {
-        return read_harnesses(socket, wait);
+    let answer = client.request("_acpmux/harnesses", json!({}));
+    client.close();
+    let mut answer = answer.map_err(|e| format!("harnesses: {e}"))?;
+    // What the daemon can do, for the brains (brain_home.rs `prepare`).
+    if let Some(map) = answer.as_object_mut() {
+        map.insert(
+            DAEMON_FEATURES.to_owned(),
+            json!({
+                "builtinPresets": builtin_presets(&init),
+                "brainPresets": has_feature(&init, BRAIN_PRESETS_FEATURE),
+            }),
+        );
     }
-    first
+    Ok(answer)
 }
 
 fn initialize(client: &RpcClient, wait: Duration) -> Result<Value, String> {
@@ -190,27 +216,16 @@ fn initialize(client: &RpcClient, wait: Duration) -> Result<Value, String> {
         .map_err(|e| format!("initialize: {e}"))
 }
 
-fn read_harnesses(socket: &Path, wait: Duration) -> Result<Value, String> {
+fn connect_for_query(socket: &Path, wait: Duration) -> Result<(Arc<RpcClient>, Value), String> {
     let client = crate::acpmux_peer::connect(socket, |_| {})
         .map_err(|e| format!("connect {}: {e}", socket.display()))?;
-    let result = initialize(&client, wait).and_then(|init| {
-        let mut answer = client
-            .request("_acpmux/harnesses", json!({}))
-            .map_err(|e| format!("harnesses: {e}"))?;
-        // What the daemon can do, for the brains (brain_home.rs `prepare`).
-        if let Some(map) = answer.as_object_mut() {
-            map.insert(
-                DAEMON_FEATURES.to_owned(),
-                json!({
-                    "builtinPresets": builtin_presets(&init),
-                    "brainPresets": has_feature(&init, BRAIN_PRESETS_FEATURE),
-                }),
-            );
+    match initialize(&client, wait) {
+        Ok(init) => Ok((client, init)),
+        Err(error) => {
+            client.close();
+            Err(error)
         }
-        Ok(answer)
-    });
-    client.close();
-    result
+    }
 }
 
 /// The key `query_harnesses` adds to its answer: `{builtinPresets, brainPresets}`.
