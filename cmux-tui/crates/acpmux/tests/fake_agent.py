@@ -1452,6 +1452,9 @@ def handle_prompt(rid, params):
             with open(text[5:].split("<", 1)[0].strip() + ".plan") as plan:
                 plan.read()
             update(sid, {"sessionUpdate": "plan", "entries": []})
+            with open(text[5:].split("<", 1)[0].strip() + ".resume") as resume:
+                resume.read()
+            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "after-plan"}})
         # The path ends where a hidden context block (`<cmux-rules-context>`) starts.
         with open(text[5:].split("<", 1)[0].strip()) as gate:
             gate.read()

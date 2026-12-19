@@ -353,6 +353,8 @@ async fn a_text_interrupt_after_a_filtered_plan_requires_a_fresh_turn() {
     let gate = daemon.home.join("plan-yield");
     let plan = gate.with_extension("plan");
     make_fifo(&plan);
+    let resume = gate.with_extension("resume");
+    make_fifo(&resume);
     make_fifo(&gate);
     let prompt = |text: &str| json!({"sessionId":session, "prompt":[{"type":"text","text":text}]});
     let mut first = daemon.rpc().await;
@@ -388,6 +390,18 @@ async fn a_text_interrupt_after_a_filtered_plan_requires_a_fresh_turn() {
     let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
     let refusal = client.reply("session/cancel", interrupt(&info)).await;
     assert_eq!(refusal["error"]["code"], -32030, "pre-gap text is unsafe: {refusal}");
+    // Once a newer chunk is logged the previous hole lies inside the
+    // journal. A second adoption must still respect that hole.
+    std::fs::write(&resume, b"chunk").unwrap();
+    daemon.wait_event(&session, "newer text", |e| chunk(e, "after-plan"));
+    daemon.sigterm();
+    drop(client);
+    daemon.start();
+    let mut client = daemon.rpc().await;
+    until_turn_restored(&daemon, &session).await;
+    let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+    let refusal = client.reply("session/cancel", interrupt(&info)).await;
+    assert_eq!(refusal["error"]["code"], -32030, "lost gap on second adoption: {refusal}");
     std::fs::write(gate, b"finish").unwrap();
     daemon.wait_event(&session, "previous prompt ends", |e| e["kind"] == "turn_result");
     let mut second = daemon.rpc().await;

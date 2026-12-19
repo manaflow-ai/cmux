@@ -1682,6 +1682,10 @@ impl State {
         match frame {
             ControllerFrame::Hello { .. } | ControllerFrame::Custody { .. } => {}
             ControllerFrame::Resume { after } => {
+                // An earlier owner acknowledged something the journal
+                // cannot prove. Keep the hole even after newer text and
+                // another adoption make the high-water mark look intact.
+                self.uncertain_output |= after < self.acked_h;
                 // The controller logged everything through `after`.
                 self.drop_through(after);
                 let backlog: Vec<Arc<[u8]>> =

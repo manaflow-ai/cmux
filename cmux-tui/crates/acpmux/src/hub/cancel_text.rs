@@ -38,13 +38,6 @@ impl Hub {
                         && Self::drain_inbound(session).await
                         && child.is_alive().await
                         && child.prompt_pending().await
-                        // The harness may start a shell before it reports a tool.
-                        // Use a fresh process reading, allowing known MCP servers
-                        // only. A timeout or unknown ancestry leaves work alone.
-                        && matches!(
-                            self.idle_census(child.pid, self.sidecars(session, &child).await, false).await,
-                            idle_census::Census::Clear
-                        )
                 })
                 .await,
                 Ok(true)

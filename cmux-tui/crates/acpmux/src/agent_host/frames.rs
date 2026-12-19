@@ -69,6 +69,41 @@ pub struct TextInterrupt {
     pub session_id: String,
     pub turn_id: String,
     pub through: u64,
+    /// Absolute deadline on this machine, including time queued on a
+    /// stopped host. Missing deadlines can never authorize a write.
+    #[serde(default)]
+    pub deadline_ns: u64,
+}
+
+impl TextInterrupt {
+    /// Controller and host are local processes on the same machine.
+    /// Use a clock shared across processes, independent of wall time.
+    pub(super) fn now_ns() -> Option<u64> {
+        #[cfg(unix)]
+        {
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            let clock = libc::CLOCK_BOOTTIME;
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
+            let clock = libc::CLOCK_MONOTONIC;
+            let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+            // SAFETY: clock_gettime writes one correctly aligned timespec.
+            if unsafe { libc::clock_gettime(clock, &mut ts) } != 0 {
+                return None;
+            }
+            u64::try_from(ts.tv_sec)
+                .ok()?
+                .checked_mul(1_000_000_000)?
+                .checked_add(u64::try_from(ts.tv_nsec).ok()?)
+        }
+        #[cfg(not(unix))]
+        None
+    }
+
+    #[cfg(unix)]
+    pub(super) fn remaining(&self) -> Option<std::time::Duration> {
+        let left = self.deadline_ns.checked_sub(Self::now_ns()?)?;
+        (left > 0).then(|| std::time::Duration::from_nanos(left))
+    }
 }
 
 /// Host to controller.

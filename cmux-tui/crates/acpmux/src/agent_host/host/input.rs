@@ -46,13 +46,13 @@ impl State {
     /// Both writers are unbuffered, nonblocking Unix pipes. A single
     /// write within the POSIX minimum PIPE_BUF either fits now or writes
     /// nothing. Never leave a stale cancellation on the writer queue.
-    fn write_now(&self, line: &str) -> bool {
+    fn write_now(&self, check: &TextInterrupt, line: &str) -> bool {
         use futures::FutureExt;
         let Some(pipe) = self.interrupt_writer.upgrade() else { return false };
         let Ok(mut pipe) = pipe.try_lock() else { return false };
         line.len() <= 512
             && self.interrupt_reader.while_quiet(|| {
-                matches!(pipe.write(line.as_bytes()).now_or_never(), Some(Ok(n)) if n == line.len())
+                check.remaining().is_some() && matches!(pipe.write(line.as_bytes()).now_or_never(), Some(Ok(n)) if n == line.len())
             })
     }
 
@@ -106,6 +106,22 @@ impl State {
         {
             return false;
         }
+        // A paused host can receive the query after the harness has
+        // started work in silence. Sample here, within the caller's
+        // original budget, then check output and expiry again at write.
+        let (Some(pid), Some(left)) = (self.record.harness_pid, check.remaining()) else {
+            return false;
+        };
+        if !crate::sidecar_census::clear_for_interrupt(
+            pid,
+            self.spec.orphan_exit.clone(),
+            self.orphan.given_servers.clone(),
+            left,
+        )
+        .await
+        {
+            return false;
+        }
         let cancel = Message::notification(
             crate::rpc::method::SESSION_CANCEL,
             serde_json::json!({"sessionId": check.session_id}),
@@ -116,13 +132,15 @@ impl State {
         };
         params.insert("_meta".into(), serde_json::json!({"acpmux":{"yieldedTurn":check.turn_id}}));
         let extra = if let Some(tr) = self.translator.clone() {
-            let Some(line) = tr.yield_text_step(|v| self.write_now(&format!("{v}\n"))).await else {
+            let Some(line) =
+                tr.yield_text_step(|v| self.write_now(&check, &format!("{v}\n"))).await
+            else {
                 return false;
             };
             Some(Message::notification("claude.stdin", line))
         } else if self.codex.is_some() {
             let mut turns = std::mem::take(&mut self.codex_turns);
-            let line = turns.interrupt(&check.session_id, |s| self.write_now(s));
+            let line = turns.interrupt(&check.session_id, |s| self.write_now(&check, s));
             self.codex_turns = turns;
             let Some(line) = line else { return false };
             Some(Message::notification(
@@ -130,7 +148,7 @@ impl State {
                 crate::codex_app_server::redact(&line),
             ))
         } else {
-            if !self.write_now(&cancel.to_line()) {
+            if !self.write_now(&check, &cancel.to_line()) {
                 return false;
             }
             None

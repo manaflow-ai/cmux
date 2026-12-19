@@ -299,3 +299,83 @@ async fn a_text_interrupt_after_a_carry_protects_a_dropped_tool() {
 async fn a_text_interrupt_refuses_an_untrackable_tool_start() {
     dropped_tool_blocks_interrupt("invalid-id").await;
 }
+
+/// The harness keeps running if its host stalls. No further output,
+/// registered work or journal entry reveals the command it starts.
+async fn silent_harness_at_delivery(stall: bool, shell: bool) {
+    let dir = scratch("silent-yield");
+    let mut launch = spec(&dir, "s-late");
+    launch.program = "python3".into();
+    launch.args=vec!["-c".into(),r#"
+import sys, json, subprocess, pathlib, time
+root=pathlib.Path(sys.argv[1])
+for line in sys.stdin:
+    event=json.loads(line)
+    if event.get("method") == "session/prompt":
+        print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-late","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"live"}}}}),flush=True)
+        while not (root/"go").exists():
+            time.sleep(.005)
+        if sys.argv[2]=="true":
+            cmd='fifo=$1 out=$2 limit=$3; echo $$ > "$1"; sleep 120; :'
+            proc=subprocess.Popen(["/bin/bash","-c",cmd,"bash",str(root/"child")],stdin=subprocess.DEVNULL)
+"#.into(),dir.to_string_lossy().into_owned(),shell.to_string()];
+    let record = link::spawn(&launcher(), &launch).await.unwrap();
+    let lock = live_lock(&dir, &record);
+    let (link, _) = connected(&record, 0).await;
+    let mut h = 0;
+    request(
+        &link,
+        1,
+        "session/prompt",
+        json!({"sessionId":"s-late","prompt":[{"type":"text","text":"hello"}]}),
+    )
+    .await;
+    read_until(&link, &mut h, |e| chunk_text(e).as_deref() == Some("live")).await;
+    let budget = Duration::from_secs(5);
+    let expired = if stall {
+        // SAFETY: the test owns this host, holds the live lock and resumes
+        // it before any assertion or teardown.
+        assert_eq!(unsafe { libc::kill(record.host_pid as i32, libc::SIGSTOP) }, 0);
+        link.interrupt_text("s-late".into(), "late".into(), h, Duration::from_millis(120))
+            .await
+            .is_err()
+    } else {
+        true
+    };
+    let released = std::fs::write(dir.join("go"), b"go").is_ok();
+    let ready = tokio::time::timeout(budget, async {
+        while shell && !dir.join("child").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    if stall {
+        // SAFETY: only the child host paused just above.
+        assert_eq!(unsafe { libc::kill(record.host_pid as i32, libc::SIGCONT) }, 0);
+    }
+    assert!(released && ready.is_ok() && expired);
+    if !stall {
+        let _ = link.interrupt_text("s-late".into(), "late".into(), h, budget).await.unwrap();
+    }
+    // Ordered after the query, even when its own waiter timed out.
+    let before = h;
+    let after = link.replay_end_within(budget).await.unwrap();
+    link.terminate(Duration::from_millis(500)).await.unwrap();
+    read_until(&link, &mut h, |e| matches!(e, Entry::Exit { .. })).await;
+    wait_dead(lock).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(after, before, "cancel was delivered, stall={stall} shell={shell}");
+}
+
+#[tokio::test]
+async fn a_text_interrupt_cannot_outlive_its_waiter() {
+    silent_harness_at_delivery(true, false).await;
+}
+#[tokio::test]
+async fn a_text_interrupt_protects_live_bash_wrappers() {
+    silent_harness_at_delivery(false, true).await;
+}
+#[tokio::test]
+async fn a_text_interrupt_cannot_arrive_after_a_silent_command_starts() {
+    silent_harness_at_delivery(true, true).await;
+}

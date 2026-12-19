@@ -23,7 +23,12 @@ impl Link {
         through: u64,
         budget: std::time::Duration,
     ) -> Result<bool> {
-        let check = TextInterrupt { session_id, turn_id, through };
+        let Some(deadline_ns) = TextInterrupt::now_ns()
+            .and_then(|now| now.checked_add(u64::try_from(budget.as_nanos()).ok()?))
+        else {
+            return Ok(false);
+        };
+        let check = TextInterrupt { session_id, turn_id, through, deadline_ns };
         Ok(self.conditional_query(Some(check), budget).await?.interrupted == Some(true))
     }
 

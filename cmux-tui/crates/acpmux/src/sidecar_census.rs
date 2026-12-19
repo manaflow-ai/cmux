@@ -119,28 +119,10 @@ pub(crate) enum Census {
     Unknown,
 }
 
-/// The idle pass's census for an agent host whose daemon is gone (`agent_host/host/orphan.rs`,
-/// `agent_host::OrphanExit`): true when nothing but `pid`, the harness, and its MCP servers runs
-/// under it. Its servers are `exit`'s, read before it started, and the ACP `given` ones its
-/// sessions opened with. A census that fails or is not whole says false.
 #[cfg(unix)]
-pub(crate) async fn host_census(
-    pid: u32,
-    exit: crate::agent_host::OrphanExit,
-    given: Option<Value>,
-) -> bool {
-    let crate::agent_host::OrphanExit { mut servers, path, cwd, .. } = exit;
-    // Off the host's one runtime thread, within the budget: resolving a server's name stats
-    // each `PATH` folder, which a slow mount can hold.
-    let found = tokio::task::spawn_blocking(move || {
-        servers.extend(resolved(from_json(given.as_ref()), &path, &cwd));
-        let found = crate::agent_host::tree::under(pid)?;
-        let census =
-            classify(&found, pid, &servers, Some(&path), crate::agent_host::tree::identity);
-        Some(matches!(census, Census::Clear))
-    });
-    matches!(tokio::time::timeout(under_load(CENSUS_BUDGET), found).await, Ok(Ok(Some(true))))
-}
+mod host;
+#[cfg(unix)]
+pub(crate) use host::{clear_for_interrupt, host_census};
 
 /// What the idle census knows of a harness's MCP servers (`ChildAgent::launch`).
 #[derive(Debug, Clone)]
@@ -1303,6 +1285,18 @@ pub(crate) fn unknowns<'a>(
     path: Option<&str>,
     identity_of: impl Fn(u32) -> Option<crate::agent_host::tree::Identity>,
 ) -> Vec<&'a crate::agent_host::tree::Under> {
+    unaccounted(found, leader, sidecars, path, identity_of, true)
+}
+
+#[cfg(unix)]
+fn unaccounted<'a>(
+    found: &'a [crate::agent_host::tree::Under],
+    leader: u32,
+    sidecars: &[Sidecar],
+    path: Option<&str>,
+    identity_of: impl Fn(u32) -> Option<crate::agent_host::tree::Identity>,
+    idle: bool,
+) -> Vec<&'a crate::agent_host::tree::Under> {
     use crate::agent_host::tree::Identity;
     let leader_identity = identity_of(leader);
     let launched = leader_identity.as_ref().and_then(|who| launcher(who, path));
@@ -1363,7 +1357,7 @@ pub(crate) fn unknowns<'a>(
             if harness.contains(&p.pid) || parts.contains(&p.pid) || allowed.contains(&p.pid) {
                 continue;
             }
-            if allowed.contains(&p.ppid) {
+            if idle && allowed.contains(&p.ppid) {
                 allowed.push(p.pid);
                 grew = true;
                 continue;
@@ -1451,7 +1445,7 @@ pub(crate) fn unknowns<'a>(
                     let named = program.with_file_name(w.agent);
                     harness_programs.push(named.to_string_lossy().into_owned());
                 }
-            } else if is_tool_shell(who) {
+            } else if idle && is_tool_shell(who) {
                 // A leftover Bash-tool shell of the harness: ends with it, with what runs under it.
                 allowed.push(p.pid);
             } else if part_of(who, &harness_programs) {
