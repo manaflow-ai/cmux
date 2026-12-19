@@ -91,11 +91,18 @@ extension WorkspacesList {
     private func arrangeMenu(_ ws: Workspace, inbox: WorkspaceInbox) -> UIMenu {
         let order = inbox.macOrder(of: ws)
         var items: [UIMenuElement] = [
-            action(WorkspaceActionCopy.pinTitle(pinned: ws.isPinned), WorkspaceActionCopy.pinSymbol(pinned: ws.isPinned)) {
+            action(WorkspaceActionCopy.pinTitle(pinned: ws.isPinnedAnywhere), WorkspaceActionCopy.pinSymbol(pinned: ws.isPinnedAnywhere)) {
                 theme.haptics.selection()
-                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setPinned(ws, !ws.isPinned) }
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setPinned(ws, !ws.isPinnedAnywhere) }
             },
         ]
+        // Archive / Unarchive Workspace, beside Pin as in the Mac's row menu.
+        if creator.canArchive(ws) {
+            items.append(action(WorkspaceActionCopy.archiveTitle(archived: ws.isArchived), WorkspaceActionCopy.archiveSymbol(archived: ws.isArchived)) {
+                theme.haptics.selection()
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { creator.setArchived(ws, !ws.isArchived) }
+            })
+        }
         let colors = WorkspaceColor.allCases.map { color in
             WorkspaceColor(stored: ws.colorHex) == color
                 ? action(color.title, "checkmark") { creator.setColor(ws, color) }
