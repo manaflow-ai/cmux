@@ -23,6 +23,37 @@ mod handoff;
 use handoff::HandoffOutcome;
 pub(super) use handoff::{HandoffSlot, adopt_handoffs, adopted_handoff_answer};
 
+/// Records `init_supports_steering(init)` on `session` and wakes queued `steer_on_start`
+/// waiters when steering becomes available.
+pub(super) fn record_init_steering(session: &Session, init: &Value) -> bool {
+    let steering = init_supports_steering(init);
+    session.steering.store(steering, std::sync::atomic::Ordering::SeqCst);
+    if steering {
+        session.queue_moved.notify_waiters();
+    }
+    steering
+}
+
+/// Whether a person's steer queued before a turn opens should carry `steer_on_start`: true when
+/// steering is already known supported, or before the harness's first `initialize` has populated
+/// `agent_info` (`steer_ready` gates the actual steer once `initialize` settles).
+pub(super) fn may_steer_on_start(session: &Session) -> bool {
+    session.steering.load(std::sync::atomic::Ordering::SeqCst)
+        || session.read_meta(|m| m.agent_info.is_none())
+}
+
+/// Whether a queued `steer_on_start` entry can steer into the running turn now.
+pub(super) fn steer_ready(
+    session: &Session,
+    q: &super::queue::QueuedPrompt,
+    turn_runs: bool,
+) -> bool {
+    q.steer_on_start
+        && turn_runs
+        && !q.held
+        && session.steering.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// Whether an agent's answer to a steer says that the turn ended.
 fn ends_turn(answer: &Value) -> bool {
     answer.get("stopReason").and_then(Value::as_str).is_some_and(|reason| reason != "steered")
