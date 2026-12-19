@@ -625,6 +625,8 @@ pub(crate) struct Pacer {
     /// The stack was told the path changed (see [`Pacer::path_changed`]):
     /// what it sends again now is forced, not lost.
     forced: bool,
+    /// The session is on a direct LAN route ([`Pacer::set_lan`]).
+    lan: bool,
     /// Ranks by TCP port, either end's ([`Pacer::set_port_rank`]). Empty: every connection
     /// is [`UNRANKED`], and nothing is held for rank.
     port_ranks: Vec<(u16, u8)>,
@@ -689,6 +691,12 @@ impl Pacer {
             .iter()
             .find(|(flow, _)| flow.1 == local && flow.3 == remote)
             .and_then(|(_, connection)| connection.delay.base())
+    }
+
+    /// Test support: every connection's delay window.
+    #[cfg(test)]
+    pub(crate) fn delay_windows(&self) -> Vec<&DelayWindow> {
+        self.connections.values().map(|connection| &connection.delay).collect()
     }
 
     pub(crate) fn has_room(&self) -> bool {
@@ -813,9 +821,11 @@ impl Pacer {
         }
         let rank = rank_of(&self.port_ranks, flow.1, flow.3);
         let vclock = self.vclock;
+        let lan = self.lan;
         let connection = self.connections.entry(flow).or_insert_with(|| {
             let mut connection = Connection::new(now);
             connection.rank = rank;
+            connection.delay.set_lan(lan);
             connection
         });
         // One that had no backlog banks no credit for the time it sent nothing.
@@ -875,6 +885,19 @@ impl Pacer {
             connection.backlog = Some(now);
         }
         fresh
+    }
+
+    /// The session's route is (or is no longer) a direct LAN path
+    /// ([`crate::Underlay::on_direct_lan`]): bulk connections, new ones too, aim their delay
+    /// window at [`crate::delay_window::LAN_TARGET`] on it.
+    pub(crate) fn set_lan(&mut self, lan: bool) {
+        if self.lan == lan {
+            return;
+        }
+        self.lan = lan;
+        for connection in self.connections.values_mut() {
+            connection.delay.set_lan(lan);
+        }
     }
 
     /// Until [`Pacer::path_settled`], segments sent again are not counted
