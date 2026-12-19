@@ -227,6 +227,11 @@ import Testing
         let dialog = PairInviteDialog(model: fake.provider(source))
         dialog.open(over: nil)
         await settle()
+        let intro = try #require(dialog.panel.dialogView)
+        #expect(fake.mints == 0)
+        #expect(intro.spec.fields.isEmpty)
+        intro.dialog.press("newCode")
+        await settle()
         fake.push(.arrived(code: MockServerScenario.offerCode))
         await settle()
         let card = try #require(dialog.panel.dialogView)
@@ -300,8 +305,12 @@ import Testing
         _ = NSApplication.shared
         let fake = Fake()
         var made = 0
-        let menu = ServerMenuBarController(makeInvite: { made += 1; return PairInviteDialog(model: fake.provider()) })
+        let provider = fake.provider()
+        let menu = ServerMenuBarController(makeInvite: { made += 1; return PairInviteDialog(model: provider) })
         menu.openInvite()
+        await settle()
+        #expect(fake.mints == 0)
+        provider.newCode()
         await settle()
         #expect(fake.mints == 1)
         #expect(fake.watches.count == 1)
@@ -310,7 +319,8 @@ import Testing
         menu.openInvite()
         await settle()
         #expect(made == 1, "the card is made once and kept")
-        #expect(fake.mints == 2, "a later opening mints a new invite")
+        #expect(fake.mints == 1, "reopening waits for a new request")
+        #expect(!provider.copy(.code))
     }
 
     @Test func stoppingServingForgetsTheFoundServer() async throws {
@@ -366,6 +376,11 @@ import Testing
         let source = MockServerSource()
         let provider = fake.provider(source)
         provider.opened(again: false)
+        await settle()
+        #expect(fake.mints == 0)
+        #expect(!provider.isWatching)
+        #expect(!provider.copy(.line))
+        provider.newCode()
         await settle()
         #expect(fake.mints == 1)
         provider.opened(again: true)
