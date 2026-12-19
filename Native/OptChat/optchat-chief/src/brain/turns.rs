@@ -2633,7 +2633,7 @@ fn ended_turn_text(
         (None, Some(error), Some((asked, in_row))) => {
             crate::harness_gate::refused_reply(&error, asked, in_row)
         }
-        (reply, Some(error), _) if error == crate::acpmux::UNCONFIRMED => {
+        (reply, Some(error), _) if error.starts_with(crate::acpmux::UNCONFIRMED) => {
             match reply
                 .filter(|text| !text.trim().is_empty() && !crate::membership::is_no_reply(text))
             {

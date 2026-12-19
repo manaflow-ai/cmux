@@ -18,7 +18,7 @@ const WEEKLY: &str = "API Error: You've hit your weekly limit · resets Oct 30, 
 
 fn exit_failure(prompt: &str) -> Option<&'static str> {
     match prompt {
-        "exit-quota" | "exit-direct-limit" => Some(WEEKLY),
+        "exit-quota" | "exit-quota-gap" | "exit-direct-limit" => Some(WEEKLY),
         "exit-error" => Some("connection error"),
         "exit-provider" => Some("API Error: 503"),
         _ => None,
@@ -280,7 +280,9 @@ fn serve_with_history(
                                     | "exit-reset" | "exit-busy" | "exit-edge"
                                     | "exit-deadline" => 0,
                                     "exit-twice" => 2,
-                                    "exit-never" | "exit-cancelled" => usize::MAX,
+                                    "exit-never" | "exit-cancelled" | "exit-quota-gap" => {
+                                        usize::MAX
+                                    }
                                     _ => usize::from(failure.is_none()),
                                 };
                                 if matches!(
@@ -508,7 +510,12 @@ fn serve_with_history(
                             }
                             if final_failures > 0 {
                                 if after == 0 {
-                                    send(reply(json!({"events": &events[..6], "hasMore":true})));
+                                    let n = if prompt.is_some_and(|p| p == "exit-quota-gap") {
+                                        7
+                                    } else {
+                                        6
+                                    };
+                                    send(reply(json!({"events": &events[..n], "hasMore":true})));
                                 } else {
                                     final_failures -= 1;
                                     send(
@@ -1298,6 +1305,17 @@ fn check_exit_page(prompt: &str) {
         assert_eq!(chat.message(2).unwrap().1, "receipt QZ-318");
         return;
     }
+    if prompt == "exit-quota-gap" {
+        assert!(outcome.no_replay);
+        assert!(outcome.kept.is_none());
+        let error = outcome.error.unwrap();
+        assert!(error.contains(WEEKLY), "{error}");
+        assert!(
+            error.contains(optchat_chief::acpmux::UNCONFIRMED),
+            "{error}"
+        );
+        return;
+    }
     if prompt == "exit-reset" || exit_failure(prompt).is_some() {
         assert_eq!(reads, [0, 0]);
         assert_eq!(chat.message(1).unwrap().1, "receipt QZ-318");
@@ -1999,4 +2017,65 @@ fn completed_exit_replay_cannot_republish_a_flushed_partial() {
     };
     turn::adopt_orphan(&*agents, &chat, &orphan, &|_| {}).unwrap();
     assert_eq!(chat.status().messages, before);
+}
+
+#[test]
+fn a_final_gap_keeps_a_confirmed_usage_limit_without_repeating_work() {
+    check_exit_page("exit-quota-gap");
+}
+
+#[test]
+fn a_queued_successor_invalidates_the_cancellation_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = common::FakeAgents::new(Box::new(|_, _| {
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            common::update(
+                "tool_call",
+                json!({"toolCallId":"a","title":"Bash","status":"in_progress"}),
+            ),
+            common::update(
+                "tool_call_update",
+                json!({"toolCallId":"a","status":"completed"}),
+            ),
+        ]
+    }));
+    agents.hold(true);
+    let interrupt = Interrupt::new();
+    let seen = Mutex::new(None);
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let outcome = turn::run(
+        &*agents,
+        &chat,
+        &paged_start(dir.path(), "queued-successor"),
+        &interrupt,
+        &|_| {},
+        &|id, seq| match seq {
+            0 => interrupt.request_resumable(),
+            // The next tool is now in the log and its notification is in
+            // the queue while the older snapshot is being committed.
+            3 => agents.push_events(
+                id,
+                vec![common::update(
+                    "tool_call",
+                    json!({"toolCallId":"b","title":"Bash","status":"in_progress"}),
+                )],
+            ),
+            4 => {
+                *seen.lock().unwrap() = Some(agents.inner.lock().unwrap().cancels.len());
+                agents.push_events(
+                    id,
+                    vec![common::update(
+                        "tool_call_update",
+                        json!({"toolCallId":"b","status":"completed"}),
+                    )],
+                );
+            }
+            _ => {}
+        },
+        &optchat_chief::trace::Trace::off(),
+    );
+    assert_eq!(*seen.lock().unwrap(), Some(0), "cancelled before folding B");
+    assert!(outcome.cancelled, "{:?}", outcome.error);
+    assert_eq!(agents.inner.lock().unwrap().prompts.len(), 1);
 }

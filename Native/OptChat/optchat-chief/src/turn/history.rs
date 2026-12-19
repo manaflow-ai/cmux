@@ -181,7 +181,7 @@ fn fold_orphan(
             for event in page {
                 if event.seq <= after {
                     if let Some(prior) = &mut prefix {
-                        prior.apply(&event);
+                        prior.apply_history(&event);
                     }
                     continue;
                 }
@@ -192,7 +192,7 @@ fn fold_orphan(
                         pending.terminal.is_some(),
                     );
                 }
-                entries.extend(fold.apply(&event));
+                entries.extend(fold.apply_history(&event));
             }
         },
     )?;

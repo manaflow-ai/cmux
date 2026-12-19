@@ -255,6 +255,23 @@ impl TurnFold {
             .collect();
     }
 
+    /// Orphan recovery consumes log entries, never the old host's run,
+    /// images, draft segments or telemetry. Release those as we advance
+    /// rather than accumulating copies from every preceding page.
+    pub(crate) fn apply_history(&mut self, event: &AcpmuxEvent) -> Vec<Entry> {
+        let entries = self.apply(event);
+        self.run = Default::default();
+        self.closed.clear();
+        self.answered.clear();
+        self.requests.clear();
+        for trace in self.traces.drain(..) {
+            if let Some(tool) = self.tools.get_mut(&trace.id) {
+                tool.input = Value::Null;
+            }
+        }
+        entries
+    }
+
     /// An orphan must sometimes end before the adapter reports an exit.
     /// Preserve receipts already printed without claiming the call succeeded.
     pub(crate) fn take_incomplete_terminals(&mut self) -> Vec<String> {
@@ -643,6 +660,12 @@ impl TurnFold {
             && (self.carries == 0 || self.result_after_end)
     }
 
+    /// A final turn_result proves this turn is over even while
+    /// another background request keeps the session Waiting.
+    pub(crate) fn final_result(&self) -> bool {
+        self.result_after_end && self.settled(true)
+    }
+
     /// Whether a carried turn was announced and has not started (the turn
     /// may still run in the session).
     pub fn expects_carry(&self) -> bool {
@@ -930,4 +953,54 @@ fn result_text(update: &Value) -> String {
         }
     }
     parts.join("\n")
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_history_discards_published_media_and_tool_inputs() {
+        let mut live = TurnFold::new();
+        let mut replay = TurnFold::new();
+        for i in 0..32 {
+            for (offset, kind, fields) in [
+                (
+                    1,
+                    "tool_call",
+                    json!({"status":"in_progress","title":"diagram","rawInput":{"text":"a".repeat(4096)}}),
+                ),
+                (
+                    2,
+                    "tool_call_update",
+                    json!({"status":"completed","content":[{"type":"image","mimeType":"image/png","data":"b".repeat(16384)}]}),
+                ),
+            ] {
+                let mut update = fields;
+                update["sessionUpdate"] = json!(kind);
+                update["toolCallId"] = json!(i.to_string());
+                let event = serde_json::from_value(json!({"seq":2*i+offset,"dir":"in","kind":kind,
+                    "msg":{"method":"session/update","params":{"update":update}}}))
+                .unwrap();
+                let live_entries = live.apply(&event);
+                let recovered = replay.apply_history(&event);
+                assert_eq!(
+                    live_entries
+                        .iter()
+                        .map(|e| (&e.kind, &e.text))
+                        .collect::<Vec<_>>(),
+                    recovered
+                        .iter()
+                        .map(|e| (&e.kind, &e.text))
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+        assert_eq!(live.take_run_images().len(), 32);
+        assert!(replay.take_run_images().is_empty());
+        assert!(replay.take_tool_traces().is_empty());
+        assert_eq!(replay.tools.len(), 32);
+        assert!(replay.tools.values().all(|t| t.done && t.input.is_null()));
+    }
 }

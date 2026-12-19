@@ -1089,6 +1089,7 @@ pub fn run_with_drafts(
     let mut answer_failed = false;
     let mut unconfirmed = false;
     let mut acknowledged_cancel = false;
+    let mut usage_limit = None;
     let mut recorded_failure = false;
     let mut handoff_until = None;
     let mut carry_by = None;
@@ -1115,7 +1116,8 @@ pub fn run_with_drafts(
             // but still empty read can end at the previous turn. Wait for
             // the new result or a positive idle observation. In particular,
             // don't send a soft cancel into a tool in the unpublished tail.
-            if let Some(by) = *carry_by
+            if !fold.final_result()
+                && let Some(by) = *carry_by
                 && !interrupt.is_hard()
                 && Instant::now() < by
             {
@@ -1130,6 +1132,11 @@ pub fn run_with_drafts(
                 return false;
             }
             return true;
+        }
+        // There is no separate prompt waiter for a carry. Each new
+        // gap needs a finite deadline, including on the original link.
+        if answered && fetched.is_err() {
+            carry_by.get_or_insert_with(receipt::deadline);
         }
         if let Some(by) = *carry_by {
             *carry_by = if interrupt.is_hard() {
@@ -1169,7 +1176,15 @@ pub fn run_with_drafts(
         let stopping = requested
             && (fold.ended().is_none() || missing_page.get().is_some())
             && (interrupt.is_hard() || (missing_page.get().is_none() && !fold.tool_running()));
-        if stopping && due {
+        // A read can finish committing A's exit while B's start is
+        // already in the queue. Process that notification before using
+        // the snapshot as permission to cancel. Stop always wins.
+        let queued = if stopping && due && !interrupt.is_hard() {
+            rx.try_recv().ok()
+        } else {
+            None
+        };
+        if stopping && due && queued.is_none() {
             if last_cancel.is_none() {
                 log(&format!(
                     "turn {}: a new message arrived; interrupting session {session}",
@@ -1194,7 +1209,7 @@ pub fn run_with_drafts(
                     && fold.ended().is_none()
             })
             .map(|limit| (last_event.get() + limit).max(handoff_until.unwrap_or(last_event.get())));
-        if idle_at.is_some_and(|at| Instant::now() >= at) {
+        if queued.is_none() && idle_at.is_some_and(|at| Instant::now() >= at) {
             let cancelled = agents.cancel(&session);
             let fetched = fetch(&mut fold);
             // An idle retry gets a fresh prompt id. Never issue it after
@@ -1222,9 +1237,11 @@ pub fn run_with_drafts(
         .into_iter()
         .flatten()
         .min();
-        let signal = match wake {
-            None => rx.recv().unwrap_or(TurnSignal::Lost),
-            Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+        let signal = match (queued, wake) {
+            (Some(next), _) => next,
+            (None, None) => rx.recv().unwrap_or(TurnSignal::Lost),
+            (None, Some(at)) => match rx.recv_timeout(at.saturating_duration_since(Instant::now()))
+            {
                 Ok(signal) => signal,
                 Err(RecvTimeoutError::Timeout)
                     if read_due.is_some_and(|due| Instant::now() >= due)
@@ -1406,17 +1423,21 @@ pub fn run_with_drafts(
                 // The saved T1 answer may precede both the carry marker
                 // and T2's first event. Never retire a live T2 just
                 // because those events are on an unreadable page.
-                if fetched.is_err()
+                if (history_gap.get() || handoff_until.is_some())
+                    && !fold.final_result()
                     && !forced_end
                     && !interrupt.is_hard()
                     && deadline.is_none_or(|at| Instant::now() < at)
                     && answer.as_ref().is_ok_and(|v| {
                         v.get("stopReason").and_then(Value::as_str) == Some("end_turn")
                     })
+                    && (fetched.is_err() || fold.settled(true))
                     && receipt::active(agents, &session) == Ok(true)
                 {
                     ended_at = None;
                     carry_by = Some(receipt::deadline());
+                    missing_page.set(Some(Instant::now() + CANCEL_RESEND));
+                    interrupt.set_tool_running(true);
                     continue;
                 }
                 // A saved outcome may omit Claude's carried metadata. Its
@@ -1434,12 +1455,7 @@ pub fn run_with_drafts(
                     // The handoff can precede the receipt. An idle session
                     // may have only a failed turn_result for its carry.
                     if fetched.is_err() {
-                        // The first answer is not an answer for the
-                        // correction. A carried command on a live
-                        // connection still has its own Done events.
-                        if handoff_until.is_some() || agents.link_down(&session) {
-                            carry_by = Some(receipt::deadline());
-                        }
+                        carry_by = Some(receipt::deadline());
                     } else if handoff_until.is_some() {
                         carry_by =
                             receipt::carry_deadline(agents, &session, true, receipt::deadline());
@@ -1479,6 +1495,21 @@ pub fn run_with_drafts(
                 recorded_failure = fold.ended().is_some_and(|e| e.error.is_some());
                 let error = receipt::error(answer, fetched);
                 unconfirmed |= error.as_deref() == Some(crate::acpmux::UNCONFIRMED);
+                if unconfirmed {
+                    // Keep a confirmed quota diagnosis and reset time.
+                    // The missing tail still forbids replay and reuse.
+                    usage_limit = error
+                        .as_deref()
+                        .into_iter()
+                        .chain(fold.ended().and_then(|e| e.error.as_deref()))
+                        .find(|message| {
+                            matches!(
+                                crate::auto_resume::classify_error(error_head(message)),
+                                crate::auto_resume::StopKind::UsageLimit(_)
+                            )
+                        })
+                        .map(str::to_owned);
+                }
                 answer_failed |= unconfirmed;
                 finish(&mut fold, error);
                 break;
@@ -1596,7 +1627,10 @@ pub fn run_with_drafts(
     let error = if acknowledged_cancel && !unconfirmed {
         crate::fold::stop_error("cancelled")
     } else if unconfirmed {
-        Some(crate::acpmux::UNCONFIRMED.to_owned())
+        Some(match usage_limit {
+            Some(detail) => format!("{}\n\n{detail}", crate::acpmux::UNCONFIRMED),
+            None => crate::acpmux::UNCONFIRMED.to_owned(),
+        })
     } else {
         fold.ended().and_then(|e| e.error.clone())
     };
@@ -1690,7 +1724,7 @@ pub fn run_with_drafts(
         done_draft,
         cancelled,
         unstarted: false,
-        no_replay,
+        no_replay: no_replay || unconfirmed,
         error,
         orphan,
         harness: Some(Box::new(admitted)),

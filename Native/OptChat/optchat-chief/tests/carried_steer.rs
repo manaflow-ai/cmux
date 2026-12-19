@@ -304,6 +304,15 @@ fn a_live_carry_survives_missing_history_after_the_receipt() {
 
 #[test]
 fn a_live_carry_hidden_by_a_receipt_gap_survives_handoff() {
+    hidden_carry(true);
+}
+
+#[test]
+fn a_live_carry_can_start_after_a_readable_old_turn_end() {
+    hidden_carry(false);
+}
+
+fn hidden_carry(gap: bool) {
     let mut h = Harness::new(default_script());
     h.agents.hold(true);
     h.connect();
@@ -327,7 +336,28 @@ fn a_live_carry_hidden_by_a_receipt_gap_survives_handoff() {
     // start of T2 has reached Chief when the daemon changes.
     h.agents.inner.lock().unwrap().answer =
         Some(json!({"stopReason":"end_turn","_meta":{"acpmux":{"duplicate":true}}}));
-    live_during_gap(h, carried_events(), "running");
+    if gap {
+        live_during_gap(h, carried_events(), "running");
+    } else {
+        use optchat_chief::acpmux::TurnSignal;
+        {
+            let mut a = h.agents.inner.lock().unwrap();
+            a.session_status.insert("s1".into(), "running".into());
+            a.signals["s1"].send(TurnSignal::Handoff).unwrap();
+        }
+        h.agents.hold(false);
+        let until = std::time::Instant::now() + Duration::from_millis(1250);
+        while std::time::Instant::now() < until && !h.brain.is_idle() {
+            h.poll_step();
+        }
+        assert!(
+            !h.brain.is_idle(),
+            "retired the first turn despite the running successor"
+        );
+        h.agents.push_events("s1", carried_events());
+        h.settle_posts();
+        assert!(posts(&h).join(" ").contains("Corrected: 418."));
+    }
 }
 
 fn live_during_gap(mut h: Harness, later: Vec<serde_json::Value>, status: &str) {
@@ -363,11 +393,43 @@ fn live_during_gap(mut h: Harness, later: Vec<serde_json::Value>, status: &str) 
     assert!(!h.brain.is_idle(), "an empty page retired the live carry");
     {
         let mut a = h.agents.inner.lock().unwrap();
-        a.session_status.insert("s1".into(), "idle".into());
+        // An unrelated background approval can leave a completed
+        // session Waiting even after the authoritative final result.
+        a.session_status.insert("s1".into(), "waiting".into());
     }
     h.agents.push_events("s1", later);
+    let end = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < end && !h.brain.is_idle() {
+        h.poll_step();
+    }
+    assert!(
+        h.brain.is_idle(),
+        "a final turn_result must win over a background wait"
+    );
     h.settle_posts();
     let text = posts(&h).join(" ");
     assert_eq!(text.matches("Corrected: 418.").count(), 1, "{text}");
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+}
+
+#[test]
+fn an_idle_carried_session_is_bounded_even_without_a_socket_restart() {
+    let (mut h, _) = pending_carry(false);
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.session_status.insert("s1".into(), "idle".into());
+        a.events_error = Some("lost the end of the carried command".into());
+    }
+    h.agents.push_events("s1", vec![]);
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < end && !h.brain.is_idle() {
+        h.poll_step();
+    }
+    assert!(
+        h.brain.is_idle(),
+        "waiting for a receipt the finished carry will never send"
+    );
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    assert!(posts(&h).join(" ").contains("confirm"));
 }
