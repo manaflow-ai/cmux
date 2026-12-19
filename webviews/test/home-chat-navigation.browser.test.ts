@@ -66,6 +66,11 @@ await requireBrowserLane("home-chat-navigation.browser.test.ts", async () => {
             document.querySelector(".lg-main .hc-jump-latest")?.hasAttribute("data-shown"),
           );
           expect(await jump.getAttribute("data-shown")).toBe("");
+          if (process.env.CHAT_NAVIGATION_CAPTURE) {
+            const output = path.resolve(process.env.CHAT_NAVIGATION_CAPTURE);
+            await mkdir(output, { recursive: true });
+            await page.screenshot({ path: path.join(output, `${width}-${colorScheme}-scrolled-up.png`), fullPage: true });
+          }
           await page.keyboard.press("Meta+ArrowDown");
           await page.waitForFunction(
             () => !document.querySelector(".lg-main .hc-jump-latest")?.hasAttribute("data-shown"),
