@@ -82,6 +82,12 @@ public struct LoginEnvironment: Sendable {
         LoginEnvironmentStore.standard().load()?["PATH"]
     }
 
+    /// The values of `keys` in the login env the app last captured, without running the shell: what a
+    /// terminal has for them (an agent's config folder: `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, ...).
+    public func remembered(_ keys: Set<String>) -> [String: String] {
+        (LoginEnvironmentStore.standard().load() ?? [:]).filter { keys.contains($0.key) }
+    }
+
     private func userShell() -> String? {
         guard let entry = getpwuid(getuid()), let shell = entry.pointee.pw_shell else { return nil }
         let path = String(cString: shell)

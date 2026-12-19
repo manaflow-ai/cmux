@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.terminalMcp.empty.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install Claude Code, Codex, OpenCode, Gemini CLI, Cursor or Qwen Code and it shows up here."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ثبّت Claude Code أو Codex أو OpenCode أو Gemini CLI أو Cursor أو Qwen Code وسيظهر هنا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalirajte Claude Code, Codex, OpenCode, Gemini CLI, Cursor ili Qwen Code i pojavit će se ovdje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installer Claude Code, Codex, OpenCode, Gemini CLI, Cursor eller Qwen Code, så vises den her."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installiere Claude Code, Codex, OpenCode, Gemini CLI, Cursor oder Qwen Code, dann erscheint er hier."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instala Claude Code, Codex, OpenCode, Gemini CLI, Cursor o Qwen Code y aparecerá aquí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installez Claude Code, Codex, OpenCode, Gemini CLI, Cursor ou Qwen Code et il apparaîtra ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installa Claude Code, Codex, OpenCode, Gemini CLI, Cursor o Qwen Code e comparirà qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code、Codex、OpenCode、Gemini CLI、Cursor、Qwen Code のいずれかをインストールすると、ここに表示されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ដំឡើង Claude Code, Codex, OpenCode, Gemini CLI, Cursor ឬ Qwen Code ហើយវានឹងបង្ហាញនៅទីនេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code, Codex, OpenCode, Gemini CLI, Cursor 또는 Qwen Code를 설치하면 여기에 표시됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installer Claude Code, Codex, OpenCode, Gemini CLI, Cursor eller Qwen Code, så vises den her."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zainstaluj Claude Code, Codex, OpenCode, Gemini CLI, Cursor lub Qwen Code, a pojawi się tutaj."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instale Claude Code, Codex, OpenCode, Gemini CLI, Cursor ou Qwen Code e ele aparecerá aqui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установите Claude Code, Codex, OpenCode, Gemini CLI, Cursor или Qwen Code, и агент появится здесь."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ติดตั้ง Claude Code, Codex, OpenCode, Gemini CLI, Cursor หรือ Qwen Code แล้วจะแสดงที่นี่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code, Codex, OpenCode, Gemini CLI, Cursor veya Qwen Code yükleyin, burada görünür."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установіть Claude Code, Codex, OpenCode, Gemini CLI, Cursor або Qwen Code, і агент з’явиться тут."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cài Claude Code, Codex, OpenCode, Gemini CLI, Cursor hoặc Qwen Code và nó sẽ hiện ở đây."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装 Claude Code、Codex、OpenCode、Gemini CLI、Cursor 或 Qwen Code 后会显示在这里。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝 Claude Code、Codex、OpenCode、Gemini CLI、Cursor 或 Qwen Code 後會顯示在這裡。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
