@@ -38,7 +38,7 @@ public nonisolated struct AcpmuxChiefHandoff: Sendable {
     var hasOnlyListenerKeeper: Bool {
         let home = environment.home
         return environment.socketPath == AcpmuxEnvironment.socketPath(home: home)
-            && FileManager.default.fileExists(atPath: home.appendingPathComponent("listeners-held.sock").path)
+            && FileManager.checked.fileExists(atPath: home.appendingPathComponent("listeners-held.sock").path)
             && AcpmuxQuitProof.lockState(home.appendingPathComponent("daemon.lock")) == .free
     }
 
