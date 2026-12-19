@@ -1124,3 +1124,66 @@ fn turn_tools_the_brain_loop_fires_a_due_wake_from_its_own_timer() {
     assert!(fatal.contains("signal 15"), "{fatal}");
     drop((dir, chat, owner));
 }
+
+#[test]
+fn a_person_interrupts_a_scheduled_wake_without_steering_the_automation() {
+    let mut h = Harness::new(endless_first_turn());
+    h.agents.inner.lock().unwrap().steering = true;
+    let files = Arc::new(
+        optchat_chief::memory_files::MemoryFiles::open_in(&h.dir.path().join("optchat")).unwrap(),
+    );
+    h.brain.set_memory_files(files.clone());
+    h.agents.hold(true);
+    h.connect();
+    let sp = spawner(&h);
+    run(&mut h, move || {
+        sp.sleep(SleepCall {
+            seconds: 300,
+            note: Some("check scheduled task".into()),
+            until: None,
+        })
+    })
+    .unwrap();
+    h.brain.fire_wakes_at(h.brain.pending_wakes()[0].at_ms);
+    while h.agents.inner.lock().unwrap().prompts.is_empty() {
+        h.poll_step();
+    }
+    h.say("user_local", "look at my change now");
+    h.say("user_local", "only review it");
+    while h.agents.inner.lock().unwrap().cancels.is_empty() {
+        assert!(h.agents.inner.lock().unwrap().steers.is_empty());
+        h.poll_step();
+    }
+    h.agents.hold(false);
+    h.settle_posts();
+    let inner = h.agents.inner.lock().unwrap();
+    assert!(
+        inner.steers.is_empty(),
+        "a wake must not consume human input"
+    );
+    assert_eq!(inner.prompts.len(), 2);
+    let second = serde_json::to_string(&inner.prompts[1]).unwrap();
+    assert!(second.contains("look at my change now") && second.contains("only review it"));
+    drop(inner);
+    for line in ["look at my change now", "only review it"] {
+        assert_eq!(
+            h.log()
+                .iter()
+                .filter(|(k, t)| k == "user" && t.contains(line))
+                .count(),
+            1
+        );
+    }
+    assert!(
+        h.owner
+            .lock()
+            .unwrap()
+            .sends()
+            .iter()
+            .all(|(_, t)| !t.contains("turn failed"))
+    );
+    let runs = files.wake_runs(5).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].state, "cancelled");
+    assert_eq!(runs[0].reason, "superseded");
+}
