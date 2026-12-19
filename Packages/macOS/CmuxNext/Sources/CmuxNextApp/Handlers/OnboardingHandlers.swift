@@ -165,9 +165,6 @@ enum ClassicImportStrings {
 
     @MainActor static func restoringToast(in window: NSWindow?, progress: ClassicImportProgress? = nil) -> ClassicRestoreProgressHandle? {
         guard let host = window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
-        // A floating progress panel would cover the welcome's footer.
-        if let controller = host.windowController as? WindowController,
-           controller.services.onboarding.setupModalController?.isPresented == true { return nil }
         let handle = ClassicRestoreProgressHandle(host: host)
         handle.update(progress ?? ClassicImportProgress(fraction: 0, handled: 0, total: 0))
         handle.show()
