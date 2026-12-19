@@ -2012,13 +2012,27 @@ jobs:
             exit 0
           fi
           python3 -I scripts/ci/cmux_tui_queued_leg_watch.py
+      # The cancel goes on the watch's pool token first (the pool Apps hold actions: write), then the job token,
+      # whose hour every workflow in the repository shares and is often spent: on 2026-12-14 a stalled leg's
+      # cancel had no job-token budget left, so the run was never cancelled, the retry never ran and the
+      # feat-cmux-next channel fell over an hour behind main
+      # (tests/test_cmux_tui_queued_leg_watch_cancel_token.py).
       - name: Cancel the run so the retry reruns the stalled leg
         if: ${{ failure() && steps.watch.outputs.stalled == 'true' }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          POOL_TOKEN: ${{ steps.watch-token.outputs.token }}
+          JOB_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-        run: gh api -X POST "repos/$REPOSITORY/actions/runs/$RUN_ID/cancel"
+        run: |
+          for token in "$POOL_TOKEN" "$JOB_TOKEN"; do
+            [[ -n "$token" ]] || continue
+            if GH_TOKEN="$token" gh api -X POST "repos/$REPOSITORY/actions/runs/$RUN_ID/cancel"; then
+              exit 0
+            fi
+          done
+          echo "::error title=queued-leg watch::the run could not be cancelled on the pool token or the job token"
+          exit 1
 
   build:
     if: >-
