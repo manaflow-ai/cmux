@@ -28,6 +28,7 @@
 //! Every git run is bounded and confined by `cmux-git`: no hook, filter,
 //! fsmonitor or transport from the repository runs.
 
+pub mod admit;
 pub mod archive;
 pub mod budget;
 pub mod caches;
@@ -55,6 +56,7 @@ pub mod schedule;
 pub mod store;
 pub mod transcripts;
 pub mod vm_images;
+pub mod volume;
 pub mod walk_memo;
 
 pub use inventory::{Facts, Repo, Worktree};

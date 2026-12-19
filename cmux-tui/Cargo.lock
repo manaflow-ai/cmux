@@ -2411,6 +2411,7 @@ name = "cmux-git"
 version = "0.1.0"
 dependencies = [
  "cmux-file-lock",
+ "cmux-home-rules",
  "libc",
  "proptest",
  "serde_json",
@@ -4061,6 +4062,7 @@ dependencies = [
  "cmux-unix-socket",
  "cmux-url-input",
  "cmux-usage-patterns",
+ "cmux-worktree-care",
  "crossbeam-channel",
  "fancy-regex 0.16.2",
  "flate2",
@@ -4806,6 +4808,7 @@ dependencies = [
  "cmux-cas",
  "cmux-file-lock",
  "cmux-git",
+ "cmux-process",
  "flate2",
  "libc",
  "serde",
