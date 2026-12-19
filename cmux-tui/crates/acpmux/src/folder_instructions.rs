@@ -67,6 +67,10 @@ fn native(family: &str) -> &'static [&'static str] {
         "antigravity" => &["GEMINI.md", "AGENTS.md"],
         // opencode reads AGENTS.md, and CLAUDE.md when there is none.
         "opencode" => &["AGENTS.md", "CLAUDE.md"],
+        // pi-acp launches Pi in RPC mode. Its project context already
+        // contains the folder's instructions, including Chief's AGENTS.md.
+        // Pasting a fallback would put a cut copy after the latest request.
+        "pi" => &["AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD", "AGENTS.override.md"],
         _ => &[],
     }
 }
