@@ -349,8 +349,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         let connecting = macs.contains { store.macConnection[$0.id] == .connecting }
         metadata.pairedMacAppVersion = connected.compactMap { store.macAppVersions[$0.id] }.first
             ?? macs.compactMap { store.macAppVersions[$0.id] }.first ?? ""
-        metadata.connectionState = store.isOffline ? "Offline" : connected.isEmpty
-            ? (connecting ? "Connecting" : "Not connected") : "Connected"
+        metadata.connectionState = store.isOffline ? "offline" : connected.isEmpty
+            ? (connecting ? "connecting" : "not connected") : "connected"
         var codes: [String] = []
         for mac in macs {
             if case .failed = store.macConnection[mac.id] { codes.append("connection_failed") }

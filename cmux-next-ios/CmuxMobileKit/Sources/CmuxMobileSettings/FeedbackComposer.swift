@@ -442,7 +442,7 @@ enum FeedbackStrings {
     static let files = String(localized: "mobile.feedback.files", defaultValue: "Files", bundle: .module)
     static let uploading = String(localized: "mobile.feedback.uploading", defaultValue: "Uploading attachments…", bundle: .module)
     static let metadataDisclosure = String(localized: "mobile.feedback.metadataDisclosure", defaultValue: "What’s included", bundle: .module)
-    static let metadataBody = String(localized: "mobile.feedback.metadataBody", defaultValue: "Your cmux app version, build, device OS, and language are included to help us reproduce the issue. Photos and videos are sent only when you attach them.", bundle: .module)
+    static let metadataBody = String(localized: "mobile.feedback.metadataBody", defaultValue: "Includes app version, build, device OS, and language to help reproduce issues. Photos and videos are sent only when attached.", bundle: .module)
     static let tooManyAttachments = String(localized: "mobile.feedback.tooManyAttachments", defaultValue: "Add up to 10 photos or videos.", bundle: .module)
     static let attachmentTooLarge = String(localized: "mobile.feedback.attachmentTooLarge", defaultValue: "Each attachment must be 4 MB or smaller.", bundle: .module)
     static let attachmentsTooLarge = String(localized: "mobile.feedback.attachmentsTooLarge", defaultValue: "Attachments must total 4 MB or less.", bundle: .module)
