@@ -3,7 +3,8 @@ public import CmuxNextCloud
 import Foundation
 
 /// The stable action result shape shared by `cmux cloud list-machines` and VM shortcuts.
-public enum CloudMachineListReply {
+public struct CloudMachineListReply {
+    public init() {}
     public static func diagnosticsSummary(unavailable: String?, signedIn: Bool, accountLabel: String, machines: [CloudMachine]) -> String {
         let facts: [String: Any] = ["unavailable": unavailable as Any, "signedIn": signedIn,
                                     "accountLabel": accountLabel, "machines": machines.map { ["id": $0.id, "title": $0.title, "status": $0.shownStatus.rawValue] }]
