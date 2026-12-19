@@ -32,16 +32,19 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, AhoCorasickKind};
-use memchr::{memchr, memchr3, memrchr, memrchr3};
+use memchr::{memchr, memrchr};
 use regex::bytes::{Regex, RegexBuilder, RegexSet};
 
 #[path = "secret_scan_fast.rs"]
 mod fast;
+#[path = "secret_scan_labels.rs"]
+mod labels;
 use fast::{
-    BitSet, LABEL_EDGE_CHAR, LABEL_RUN_CHAR, Stopwords, compile_set, contains_ascii_ci,
-    for_each_cap1, inside_data, line_windows, merge_closed_spans, point_in_merged,
-    scan_entropy_candidates,
+    BitSet, Stopwords, compile_set, contains_ascii_ci, inside_data, scan_entropy_candidates,
 };
+#[cfg(test)]
+use labels::in_mask;
+use labels::labelled_values;
 use serde::Deserialize;
 
 /// One secret: the rule that found it, what it is, and its byte range.
@@ -55,8 +58,8 @@ pub struct Found {
 }
 
 static GITLEAKS: cmux_embed::PackedStr =
-    cmux_embed::packed_str!(include_str!("../rules/secrets/gitleaks.toml"));
-const LABELS: &str = include_str!("../rules/secrets/labels.toml");
+    cmux_embed::packed_str!(include_str!("../../acpmux/rules/secrets/gitleaks.toml"));
+const LABELS: &str = include_str!("../../acpmux/rules/secrets/labels.toml");
 
 // Shared by assignment scanning and structured tool-input redaction. The structured
 // form also treats header/bare key names as sensitive without requiring a token shape.
@@ -67,12 +70,12 @@ static SENSITIVE_FIELD: LazyLock<Option<Regex>> =
 
 /// Structured field names supply secret context even for short/non-string values.
 /// Callers bounding previews must bound the key before invoking this matcher.
-pub(crate) fn sensitive_field_name(key: &str) -> bool {
+pub fn sensitive_field_name(key: &str) -> bool {
     // Failure to compile a future pattern must redact every field, not leak values.
     SENSITIVE_FIELD.as_ref().is_none_or(|pattern| pattern.is_match(key.as_bytes()))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct Config {
     #[serde(default)]
     allowlist: AllowConfig,
@@ -106,7 +109,7 @@ struct AllowConfig {
     condition: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct LabelsConfig {
     labels: HashMap<String, String>,
 }
@@ -193,7 +196,7 @@ struct Rules {
     /// cmux's own: hex (git SHAs, hashes) and UUIDs are ids, not secrets, as the
     /// value of a `NAME=value` whose name does not say secret or password
     /// (`GIT_COMMIT=<sha>`). A rule that names a header or a key keeps them.
-    ids: Allow,
+    ids: Option<Allow>,
     /// Every rule's keywords plus label/data-URI triggers in one ASCII-case-insensitive
     /// automaton, so a text is scanned once in place without lowercasing or copying.
     /// `None` only if the automaton cannot be built; then every rule is tried (slower, same answer).
@@ -289,18 +292,18 @@ fn compile(pattern: &str) -> Option<Regex> {
     RegexBuilder::new(&translate(pattern)).unicode(false).size_limit(1 << 24).build().ok()
 }
 
-fn own(id: &str, label: &str, pattern: &str, group: usize, keywords: &[&str]) -> Rule {
-    Rule {
+fn own(id: &str, label: &str, pattern: &str, group: usize, keywords: &[&str]) -> Option<Rule> {
+    Some(Rule {
         is_assignment: id == "cmux-assignment",
         is_generic: id.starts_with("generic"),
         id: id.to_owned(),
         label: label.to_owned(),
-        re: compile(pattern).expect("constant pattern"), // crash-allow: constant pattern
+        re: compile(pattern)?,
         group,
         entropy: 0.0,
         keywords: keywords.iter().map(|k| k.to_ascii_lowercase()).collect(),
         allow: Vec::new(),
-    }
+    })
 }
 
 /// Every branch of `LABEL` contains at least one of these ASCII substrings (case-insensitively).
@@ -311,8 +314,8 @@ const DATA_URI_TRIGGER: &str = "data:";
 /// gitleaks' rules in file order, then cmux's own, then gitleaks' `generic-*`,
 /// so a known shape names its kind where a generic match overlaps it.
 static RULES: LazyLock<Rules> = LazyLock::new(|| {
-    let config: Config = toml::from_str(&GITLEAKS.inflate()).expect("constant pattern"); // crash-allow: constant pattern
-    let labels: LabelsConfig = toml::from_str(LABELS).expect("constant pattern"); // crash-allow: constant pattern
+    let config: Config = toml::from_str(&GITLEAKS.inflate()).unwrap_or_default();
+    let labels: LabelsConfig = toml::from_str(LABELS).unwrap_or_default();
     let mut rules: Vec<Rule> = config
         .rules
         .iter()
@@ -337,8 +340,9 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
         })
         .collect();
     let generic: Vec<Rule> = rules.extract_if(.., |rule| rule.id.starts_with("generic")).collect();
-    rules.extend([
-        own(
+    rules.extend(
+        [
+            own(
             "cmux-private-key",
             "Private Key",
             r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?s:.*?)(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)",
@@ -397,7 +401,10 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
                 "accesskey",
             ],
         ),
-    ]);
+        ]
+        .into_iter()
+        .flatten(),
+    );
     rules.extend(generic);
     let global: Vec<Allow> = Allow::of(&config.allowlist).into_iter().collect();
     let ids = Allow::of(&AllowConfig {
@@ -406,8 +413,7 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
             r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$".into(),
         ],
         ..AllowConfig::default()
-    })
-    .expect("constant pattern"); // crash-allow: constant pattern
+    });
 
     let mut keywords: Vec<String> = Vec::new();
     let mut keyword_index: HashMap<String, usize> = HashMap::new();
@@ -467,283 +473,11 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
     Rules { rules, global, ids, keyword_search, keyword_rules, keyword_flags, always_on_rules }
 });
 
-/// A credential label in words, any case, a space, `_` or `-` inside it ("Client secret", "API
-/// key", "access token"). The label shapes: a credential label followed by its value, or alone
-/// on its line with the value below, so a value a person gives after one in prose is masked
-/// (card d-08bd4815d1: a "Client secret" label alone on its line with the value below it, and an
-/// "API key: ..." line, reached the chat index in clear; the assignment rule reads only
-/// `client_secret=` / `api_key:` spellings).
-const LABEL: &str = r"(?:client|app|consumer|api|signing|webhook|shared)[ _-]?secret|secret(?:[ _-]?key)?|api[ _-]?key|access[ _-]?key|private[ _-]?key|(?:access|refresh|auth|bearer|api|personal[ _-]access)[ _-]?token|token|password|passwd|passphrase|bearer";
-// The label rule's patterns are constants the `labelled` tests compile: one that did not would
-// only leave the rule finding nothing (`CODE_VALUE` none: nothing is taken as code).
-
-/// The label alone on its line (a `:` or `=` after it allowed), up to two blank lines, then one
-/// word alone on its line: the word.
-static LABEL_LINE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    compile(&format!(
-        r"(?im)^[ \t]*(?:[-*>#]+[ \t]*)?(?:{LABEL})[ \t]*[:=]?[ \t]*\n(?:[ \t]*\n){{0,2}}[ \t]*([^\s]{{6,512}})[ \t]*$"
-    ))
-});
-/// The label, then `:` or `=` (or "is"/"was"), then the value, maybe in brackets or quotes.
-static LABEL_INLINE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    compile(&format!(
-        r#"(?i)(?:^|[^\w-])(?:{LABEL})\b["']?[ \t]*(?:[:=][ \t]*|[ \t]+(?:is|was)[ \t]+)[(\[<"'`]?([^\s)\]>"'`]{{8,512}})"#
-    ))
-});
-/// The label as a word, for the high-entropy runs near it.
-static LABEL_WORD: LazyLock<Option<Regex>> =
-    LazyLock::new(|| compile(&format!(r"(?i)(?:^|[^\w-])((?:{LABEL}))(?:[^\w-]|$)")));
-/// A code expression after a label (`secret = compute_secret(input)`, `token = self.config.token`),
-/// not its value, matched whole; a known token prefix is never code.
-static CODE_VALUE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    compile(concat!(
-        r"^(?:(?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*[(\[].*",
-        r"|(?:[A-Za-z_]+\.)+[A-Za-z_]+[)\],;:]*",
-        r"|[a-z]+(?:_[a-z]+)+[)\],;:]*",
-        r#"|f["'](?:\{[^{}]*\})+(?:["'].*)?)$"#,
-    ))
-});
-static TOKEN_PREFIX: LazyLock<Option<Regex>> =
-    LazyLock::new(|| compile(r"^(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-|AKIA|eyJ)"));
-/// How far from a label, on its line, a high-entropy run is taken as its value.
-const NEAR_LABEL: usize = 40;
-/// Words that follow a label in prose ("the api key is missing"), not its value.
-const NOT_A_VALUE: &[&str] = &[
-    "required",
-    "optional",
-    "missing",
-    "expired",
-    "changed",
-    "invalid",
-    "rotated",
-    "revoked",
-    "redacted",
-    "unchanged",
-    "unknown",
-    "needed",
-    "elsewhere",
-    "attached",
-    "included",
-];
-
-/// A path or ref (`/usr/bin`, `~/x`, `./a`, `a/b/c`, `docs/x.md`, `@scope/pkg`), not a value
-/// with a slash in it.
-fn path_like(word: &str) -> bool {
-    if !word.contains('/') {
-        return false;
-    }
-    if word.starts_with(['/', '~', '.', '@']) || word.matches('/').count() >= 2 {
-        return true;
-    }
-    word.split('/').any(|seg| {
-        seg.rsplit_once('.').is_some_and(|(_, ext)| {
-            (1..=6).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphabetic())
-        })
-    })
-}
-
-/// A file name or `file:line` (`DevTestPassword.swift:12`), an email, or an env var's name.
-fn names_a_thing(word: &str) -> bool {
-    let file = {
-        let base = word.split(':').next().unwrap_or(word);
-        let rest = word.get(base.len()..).unwrap_or_default();
-        base.contains('.')
-            && base
-                .split('.')
-                .skip(1)
-                .all(|e| (1..=6).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphabetic()))
-            && base.split('.').next().is_some_and(|n| {
-                !n.is_empty()
-                    && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            })
-            && rest
-                .split(':')
-                .skip(1)
-                .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    };
-    let email = word
-        .split_once('@')
-        .is_some_and(|(u, d)| !u.is_empty() && d.contains('.') && !d.contains('@'));
-    let bare = word.trim_start_matches('$').trim_start_matches('{').trim_end_matches('}');
-    let env = bare.contains('_')
-        && bare.starts_with(|c: char| c.is_ascii_uppercase())
-        && bare.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
-    file || email || env
-}
-
-/// Whether `value`, given right after a credential label, is the credential: anything with a
-/// letter and a digit, a URL (a share link), or a long random-looking run. `alone`: it sits on
-/// its own line under the label, where a long run of digits is one too.
-fn labelled(value: &str, alone: bool) -> bool {
-    let core = value.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
-    if core.is_empty()
-        || NOT_A_VALUE.iter().any(|w| core.eq_ignore_ascii_case(w))
-        || is_placeholder(core)
-    {
-        return false;
-    }
-    if core.contains("://") {
-        return true;
-    }
-    if path_like(core) || names_a_thing(core) {
-        return false;
-    }
-    let b = core.as_bytes();
-    if b.iter().any(u8::is_ascii_digit) && b.iter().any(u8::is_ascii_alphabetic) {
-        return true;
-    }
-    (core.len() >= 16 && entropy(b) >= 3.0)
-        || (alone && core.len() >= 6 && b.iter().all(u8::is_ascii_digit))
-}
-
-/// Whether `range` sits inside a `[...]` on one line, the shape `mask` writes.
-fn in_mask(text: &[u8], range: &Range<usize>) -> bool {
-    let open = text.get(..range.start).and_then(|t| memrchr3(b'[', b']', b'\n', t).map(|i| t[i]));
-    let close = text.get(range.end..).and_then(|t| memchr3(b'[', b']', b'\n', t).map(|i| t[i]));
-    open == Some(b'[') && close == Some(b']')
-}
-
-static LABEL_TRIGGER_AC: LazyLock<Option<AhoCorasick>> = LazyLock::new(|| {
-    AhoCorasickBuilder::new().ascii_case_insensitive(true).build(LABEL_TRIGGERS).ok()
-});
-
-/// A value after a credential label in words, and a high-entropy run near one on its line.
-fn labelled_values(text: &str) -> Vec<Range<usize>> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::new();
-    let check_value = |start: usize, end: usize, alone: bool, out: &mut Vec<Range<usize>>| {
-        let slice = &bytes[start..end];
-        let Ok(value) = std::str::from_utf8(slice) else { return };
-        // An unquoted code expression is not a value; a quoted one is a literal.
-        let quoted =
-            start.checked_sub(1).and_then(|i| bytes.get(i)).is_some_and(|b| b"\"'`".contains(b));
-        let code = !quoted
-            && !TOKEN_PREFIX.as_ref().is_some_and(|re| re.is_match(slice))
-            && CODE_VALUE.as_ref().is_some_and(|re| re.is_match(slice));
-        if labelled(value, alone) && !code {
-            // Trailing punctuation stays: it is the sentence's, not the value's.
-            let core = value.trim_end_matches(['.', ',', ';', ':', '!', '?', ')']);
-            out.push(start..start + core.len());
-        }
-    };
-    if memchr(b'\n', bytes).is_some()
-        && let Some(re) = &*LABEL_LINE
-    {
-        let mut locs = re.capture_locations();
-        for_each_cap1(re, &mut locs, bytes, 0, |s, e| check_value(s, e, true, &mut out));
-    }
-    // Only build line windows when the buffer is large enough to amortize windowing.
-    let windows = (bytes.len() >= 512)
-        .then(|| LABEL_TRIGGER_AC.as_ref().map(|ac| line_windows(ac, bytes)))
-        .flatten();
-    if let Some(re) = &*LABEL_INLINE {
-        let mut locs = re.capture_locations();
-        match &windows {
-            Some(ws) => {
-                for w in ws {
-                    for_each_cap1(re, &mut locs, &bytes[w.clone()], w.start, |s, e| {
-                        check_value(s, e, false, &mut out);
-                    });
-                }
-            }
-            None => {
-                for_each_cap1(re, &mut locs, bytes, 0, |s, e| check_value(s, e, false, &mut out));
-            }
-        }
-    }
-    let Some(label_word) = &*LABEL_WORD else { return out };
-    let mut spans: Vec<Range<usize>> = Vec::new();
-    let mut push_span = |s: usize, e: usize| {
-        let r = s..e;
-        if !in_mask(bytes, &r) {
-            let line = line_of(bytes, &r);
-            spans
-                .push(s.saturating_sub(NEAR_LABEL).max(line.start)..(e + NEAR_LABEL).min(line.end));
-        }
-    };
-    let mut word_locs = label_word.capture_locations();
-    match &windows {
-        Some(ws) => {
-            for w in ws {
-                for_each_cap1(
-                    label_word,
-                    &mut word_locs,
-                    &bytes[w.clone()],
-                    w.start,
-                    &mut push_span,
-                );
-            }
-        }
-        None => for_each_cap1(label_word, &mut word_locs, bytes, 0, &mut push_span),
-    }
-    if spans.is_empty() {
-        return out;
-    }
-    let merged = merge_closed_spans(spans);
-    let mut scanned_end = 0usize;
-    for span in &merged {
-        if span.end < scanned_end {
-            continue;
-        }
-        let mut pos = span.start.max(scanned_end);
-        // A maximal run ending inside (or at the start of) `span` may begin before `span.start`.
-        if pos == span.start && pos > 0 && LABEL_RUN_CHAR[bytes[pos - 1] as usize] {
-            let mut back = pos;
-            while back > 0 && LABEL_RUN_CHAR[bytes[back - 1] as usize] {
-                back -= 1;
-            }
-            if back < scanned_end {
-                pos = scanned_end;
-            } else {
-                pos = back;
-            }
-        }
-        while pos <= span.end && pos < bytes.len() {
-            if !LABEL_RUN_CHAR[bytes[pos] as usize] {
-                pos += 1;
-                continue;
-            }
-            let run_start = pos;
-            let mut has_digit = false;
-            let mut has_alpha = false;
-            while pos < bytes.len() && LABEL_RUN_CHAR[bytes[pos] as usize] {
-                let b = bytes[pos];
-                has_digit |= b.is_ascii_digit();
-                has_alpha |= b.is_ascii_alphabetic();
-                pos += 1;
-            }
-            let run_end = pos;
-            if run_end - run_start < 24 || !has_digit || !has_alpha {
-                continue;
-            }
-            if !(point_in_merged(&merged, run_start) || point_in_merged(&merged, run_end)) {
-                continue;
-            }
-            let before_edge = run_start > 0 && LABEL_EDGE_CHAR[bytes[run_start - 1] as usize];
-            let after_edge = run_end < bytes.len() && LABEL_EDGE_CHAR[bytes[run_end] as usize];
-            if before_edge || after_edge {
-                continue;
-            }
-            let w = &bytes[run_start..run_end];
-            let Ok(word) = std::str::from_utf8(w) else { continue };
-            // A name built of short parts (CMUX_E2E_ANTHROPIC_API_KEY) is not a credential.
-            let part = word.split(['-', '_', '/', '.']).map(str::len).max().unwrap_or(0);
-            if part >= 16 && !path_like(word) && entropy(w) >= 3.5 {
-                out.push(run_start..run_end);
-            }
-        }
-        if pos > scanned_end {
-            scanned_end = pos;
-        }
-    }
-    out
-}
-
-static DATA_URI: LazyLock<Regex> = LazyLock::new(|| {
-    compile(r"data:[A-Za-z]+/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+").expect("constant pattern") // crash-allow: constant pattern
-});
+static DATA_URI: LazyLock<Option<Regex>> =
+    LazyLock::new(|| compile(r"data:[A-Za-z]+/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+"));
 
 /// Shannon entropy in bits per byte, as gitleaks measures a secret.
+#[allow(clippy::indexing_slicing, reason = "counts has 256 slots indexed by u8")]
 fn entropy(s: &[u8]) -> f64 {
     let mut counts = [0u32; 256];
     for &b in s {
@@ -764,19 +498,19 @@ fn is_placeholder(value: &str) -> bool {
         || v.starts_with("&lt;")
         || v.ends_with(':')
         || v.chars().all(|c| c == '*' || c == 'x' || c == 'X')
-        || PLACEHOLDER.is_match(v.as_bytes())
-        || CODE_PATH.is_match(v.as_bytes())
+        || PLACEHOLDER.as_ref().is_some_and(|re| re.is_match(v.as_bytes()))
+        || CODE_PATH.as_ref().is_some_and(|re| re.is_match(v.as_bytes()))
 }
 
-static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
-    compile(r"^(?:\$\{\{.*|\$\{?(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)\}?|#\{[^}]*\}|\[[A-Za-z][A-Za-z .-]*\]?)$").expect("constant pattern") // crash-allow: constant pattern
+static PLACEHOLDER: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    compile(
+        r"^(?:\$\{\{.*|\$\{?(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)\}?|#\{[^}]*\}|\[[A-Za-z][A-Za-z .-]*\]?)$",
+    )
 });
 
 /// `process.env.TOKEN`, `config.password`, `os.environ`: a name, not a value.
-static CODE_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+(?:\(\))?$")
-        .expect("constant pattern") // crash-allow: constant pattern
-});
+static CODE_PATH: LazyLock<Option<Regex>> =
+    LazyLock::new(|| compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+(?:\(\))?$"));
 
 /// An assignment's value that can be a secret: not a placeholder, not a
 /// path (`secret_scan::mask`, `/en/docs`), not a call (`compute_secret(x)`),
@@ -805,6 +539,10 @@ fn strong_name(whole: &[u8]) -> bool {
 /// to the value): a bare `key`, a cache, restore or idempotency key, an etag
 /// or a commit. Any other key name (`encryption_key`, `DD_APP_KEY`, "the
 /// signing key") may hold a real key, which is often hex.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "end/start/from are bounded by before.len() and buf has capacity 32 >= raw_token.len()"
+)]
 fn names_an_id(before: &[u8]) -> bool {
     let end = before.iter().rposition(|b| !b" \t:=\"'`,>|?".contains(b)).map_or(0, |i| i + 1);
     let name = &before[..end];
@@ -837,6 +575,7 @@ fn names_an_id(before: &[u8]) -> bool {
 }
 
 /// The line of `text` around `range`.
+#[allow(clippy::indexing_slicing, reason = "range bounds come from regex matches on text")]
 fn line_of(text: &[u8], range: &Range<usize>) -> Range<usize> {
     let start = memrchr(b'\n', &text[..range.start]).map_or(0, |i| i + 1);
     let end = memchr(b'\n', &text[range.end..]).map_or(text.len(), |i| range.end + i);
@@ -862,15 +601,22 @@ pub fn scans() -> u64 {
 }
 
 /// Every secret in `text`, in order, with overlapping finds merged into one.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "ranges come from regex matches and byte-bounded line/entropy scans on bytes"
+)]
 pub fn find(text: &str) -> Vec<Found> {
     SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     watched::count(text);
     let rules = &*RULES;
     let bytes = text.as_bytes();
     let pre = rules.prefilter(bytes);
     let data: Vec<Range<usize>> = if pre.has_data_uri {
-        DATA_URI.find_iter(bytes).map(|m| m.range()).collect()
+        DATA_URI
+            .as_ref()
+            .map(|re| re.find_iter(bytes).map(|m| m.range()).collect())
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -918,7 +664,7 @@ pub fn find(text: &str) -> Vec<Found> {
             // token's or a signing key's hex is its secret.
             let id_name = (assignment && !strong)
                 || (rule.is_generic && names_an_id(&bytes[line_range.start..secret_range.start]));
-            if id_name && rules.ids.allows(s, whole_bytes, line) {
+            if id_name && rules.ids.as_ref().is_some_and(|ids| ids.allows(s, whole_bytes, line)) {
                 continue;
             }
             let range = on_chars(text, secret_range);
@@ -955,7 +701,7 @@ pub fn find(text: &str) -> Vec<Found> {
     for (_, f) in all {
         match merged.last_mut() {
             Some(last) if f.range.start < last.range.end => {
-                last.range.end = last.range.end.max(f.range.end)
+                last.range.end = last.range.end.max(f.range.end);
             }
             _ => merged.push(f),
         }
@@ -983,10 +729,10 @@ pub fn mask(text: &str) -> String {
 }
 
 /// Scans of texts starting with a marker a test watches: `SCANS` counts every test's scans at once.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "secret_scan_watched_tests.rs"]
-pub(crate) mod watched;
+pub mod watched;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "secret_scan_tests.rs"]
 mod tests;

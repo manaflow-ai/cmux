@@ -165,6 +165,7 @@ cmux-tailnet-local.workspace = true
 acpmux-book = { path = "../acpmux-book" }
 # The model catalog, RPC schema, secret rules and web page compiled in compressed.
 cmux-embed.workspace = true
+cmux-redact = { path = "../cmux-redact" }
 # The list's read and follow for the CLI and MCP list callers (`cli/list_read.rs`).
 acpmux-client = { path = "../acpmux-client", features = ["tokio"] }
 acpmux-core = { path = "../acpmux-core" }
@@ -377,6 +378,7 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+cmux-redact = { path = "../cmux-redact", features = ["test-support"] }
 # The wire lockstep: the manifest snapshot and the old-against-new runs (tests/wire_lockstep.rs).
 cmux-wire-lockstep.workspace = true
 cmux-build-space = { workspace = true, features = ["testing"] }
