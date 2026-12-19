@@ -63,6 +63,27 @@
  "reads": ["status", "show", "info", "get", "view", "describe", "inspect", "list", "ls", "search", "find", "wait", "watch", "check", "log", "logs", "history", "help", "diff", "who", "path", "outcome", "outcomes", "read", "report"],
  "cli": {
   "acpmux": {
+   "aliases": [
+    {
+     "from": [
+      "machines"
+     ],
+     "to": [
+      "machine",
+      "ls"
+     ]
+    },
+    {
+     "from": [
+      "session",
+      "last"
+     ],
+     "to": [
+      "session",
+      "last-message"
+     ]
+    }
+   ],
    "exact": [
     "dispatch",
     "task new",
@@ -158,6 +179,10 @@
     "worktree restore",
     "process start",
     "process background"
+   ],
+   "safe": [
+    "last",
+    "last-message"
    ]
   },
   "agent-forum": {
@@ -183,7 +208,6 @@
    ]
   },
   "asks_reconciler.py": {
-   "safe": ["trace"],
    "aliases": [
     {
      "from": [
@@ -209,6 +233,9 @@
     "receipt",
     "reason",
     "install"
+   ],
+   "safe": [
+    "trace"
    ]
   },
   "cmux": {
@@ -270,10 +297,53 @@
     "setup account"
    ]
   },
+  "cmux-ci": {
+   "aliases": [
+    {
+     "from": [
+      "logs"
+     ],
+     "to": [
+      "log"
+     ]
+    },
+    {
+     "from": [
+      "show"
+     ],
+     "to": [
+      "log"
+     ]
+    },
+    {
+     "from": [
+      "job"
+     ],
+     "to": [
+      "log"
+     ]
+    }
+   ]
+  },
   "fleet-state": {
    "exact": [
     "drop",
     "forget"
+   ]
+  },
+  "gh-quota": {
+   "aliases": [
+    {
+     "from": [
+      "status"
+     ],
+     "to": [
+      "usage"
+     ]
+    }
+   ],
+   "safe": [
+    "usage"
    ]
   },
   "glaeda-disk": {
@@ -304,6 +374,16 @@
       "land",
       "status"
      ]
+    },
+    {
+     "count": 3,
+     "from": [
+      "status"
+     ],
+     "to": [
+      "status",
+      "pr"
+     ]
     }
    ],
    "default": {
@@ -323,6 +403,18 @@
     "flaky"
    ]
   },
+  "goal": {
+   "aliases": [
+    {
+     "from": [
+      "check"
+     ],
+     "to": [
+      "show"
+     ]
+    }
+   ]
+  },
   "leo-asks": {
    "exact": [
     "done",
@@ -331,6 +423,17 @@
    ]
   },
   "pr-owner": {
+   "aliases": [
+    {
+     "count": 4,
+     "from": [
+      "show"
+     ],
+     "to": [
+      "who"
+     ]
+    }
+   ],
    "exact": [
     "claim",
     "tidy",
@@ -352,9 +455,22 @@
    ]
   },
   "tbd-leo": {
+   "aliases": [
+    {
+     "from": [
+      "show"
+     ],
+     "to": [
+      "card"
+     ]
+    }
+   ],
    "exact": [
     "answer",
     "drop"
+   ],
+   "safe": [
+    "card"
    ]
   },
   "wt": {
