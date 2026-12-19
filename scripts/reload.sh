@@ -943,6 +943,26 @@ reload_skips_app_module_emission() {
   return 0
 }
 
+# The fleet compile cache's xcodebuild settings for this build, one per line, or nothing
+# (reload_compilation_cache_settings HELPER DERIVED_DATA). A Mac of the CI fleet carries the
+# fleet-cas node; a dev build there (a warm slot's live-code push) reads and writes the CAS that
+# CI's and nightly's builds fill, so its package modules replay what those compiled. HELPER is
+# scripts/ci/fleet-compilation-cache.sh, CI's own settings (prefix maps of this checkout and its
+# DerivedData, one file per cached Swift job, the node's CAS, plugin and service); this adds the
+# switch. The app targets stay off, as in CI: under the cache a body-only edit recompiled every
+# app file (compile-app-host-test-product.sh). A Mac without the node (a developer's) builds as
+# before. CMUX_RELOAD_COMPILATION_CACHE=0 turns it off.
+reload_compilation_cache_settings() {
+  [[ "${CMUX_RELOAD_COMPILATION_CACHE:-1}" != 0 ]] || return 0
+  local said
+  said="$(CMUX_FLEET_CAS_DERIVED_DATA="${2:-}" bash "$1" 2>/dev/null)" || return 0
+  [[ "$said" == *COMPILATION_CACHE_REMOTE_SERVICE_PATH=/* ]] || return 0
+  # shellcheck disable=SC2016 # Xcode expands $(TARGET_NAME), not the shell
+  printf '%s\n' "$said" \
+    'COMPILATION_CACHE_ENABLE_CACHING=$(CMUX_RELOAD_COMPILATION_CACHE_$(TARGET_NAME):default=YES)' \
+    CMUX_RELOAD_COMPILATION_CACHE_cmux=NO CMUX_RELOAD_COMPILATION_CACHE_CmuxNextApp=NO
+}
+
 tagged_derived_data_path() {
   local slug="$1"
   echo "$HOME/Library/Developer/Xcode/DerivedData/cmux-${slug}"
@@ -2222,6 +2242,15 @@ if [[ -n "${CMUX_RELOAD_SWIFT_FLAGS:-}" ]]; then
 fi
 if [[ "$SWIFT_OTHER_FLAGS" != '$(inherited)' ]]; then
   XCODEBUILD_ARGS+=("OTHER_SWIFT_FLAGS=$SWIFT_OTHER_FLAGS")
+fi
+FLEET_COMPILATION_CACHE=0
+while IFS= read -r _setting; do
+  [[ -n "$_setting" ]] || continue
+  XCODEBUILD_ARGS+=("$_setting")
+  FLEET_COMPILATION_CACHE=1
+done < <(reload_compilation_cache_settings "$SCRIPT_DIR/ci/fleet-compilation-cache.sh" "$DERIVED_DATA")
+if [[ "$FLEET_COMPILATION_CACHE" -eq 1 ]]; then
+  echo "==> fleet compile cache on (package targets; the app targets stay off)"
 fi
 # Extra build settings for this one build, space-separated SETTING=VALUE words (no spaces inside a value):
 # scripts/measure/dev-loop/debug_link.sh A/Bs Debug link and compile settings through it on one Mac.
