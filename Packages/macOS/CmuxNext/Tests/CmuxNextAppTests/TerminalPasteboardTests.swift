@@ -29,4 +29,18 @@ struct TerminalPasteboardTests {
             TerminalClipboardItem(mime: "text/html", text: "<b>x</b>"),
         ]))
     }
+
+    /// Ghostty supplies an HTML representation for styled terminal selections. cmux keeps only
+    /// the plain item so rich-text destinations do not inherit terminal foreground/background colors.
+    @Test func terminalCopyPublishesPlainTextOnly() {
+        let items = [
+            TerminalClipboardItem(mime: "text/plain", text: "red on black"),
+            TerminalClipboardItem(mime: "text/html", text: "<span style=\"color:red;background:black\">red on black</span>"),
+        ]
+
+        let plainTextItems = TerminalPasteboard.plainTextItems(from: items)
+        #expect(plainTextItems.map(\.mime) == ["text/plain"])
+        #expect(plainTextItems.map(\.text) == ["red on black"])
+        #expect(TerminalPasteboard.plainTextItems(from: [items[1]]).isEmpty)
+    }
 }
