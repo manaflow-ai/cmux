@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { mcpCall } from "./mcpCalls";
-import { renderCall, renderId, renderPages, renderVersions, type RenderPage } from "./renderCall";
+import { renderCall, renderContentKey, renderId, renderPages, renderVersions, type RenderPage } from "./renderCall";
 import { noteKeptPrefix } from "./prefixFlatMap";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -86,6 +86,58 @@ describe("renderCall", () => {
     const pages = renderPages(rows);
     expect(pages.get("call-1")).toBe(pages.get("call-2"));
     expect(pages.get("call-1")?.calls.map((c) => c.path)).toEqual(["/tmp/v1.html", "/tmp/v2.html"]);
+  });
+
+  test("retains separate versions for repeated writes to the same file", () => {
+    const path = "/tmp/preview.html";
+    const id = "r0000000110";
+    const a = "a".repeat(64);
+    const b = "b".repeat(64);
+    const first = tool({
+      id: "first",
+      inputSummary: JSON.stringify({ path }),
+      output: JSON.stringify({ rendered: true, id, path, content_id: a }),
+    });
+    const update = tool({
+      id: "second",
+      inputSummary: JSON.stringify({ path, id }),
+      output: JSON.stringify({ rendered: true, id, path, updated: true, content_id: b }),
+    });
+    const renamed = tool({
+      ...update,
+      id: "renamed",
+      inputSummary: JSON.stringify({ path, id, title: "Renamed" }),
+    });
+    const rows: AcpmuxRow[] = [
+      {
+        id: "row",
+        version: 1,
+        at: 0,
+        kind: "activity",
+        items: [first, update, renamed].map((tool) => ({ kind: "tool", text: "", tool })),
+      },
+    ];
+    const versions = renderPages(rows).get("first")?.calls ?? [];
+    expect(versions.map((call) => call.contentId)).toEqual([a, b]);
+    expect(versions.map((call) => call.path)).toEqual([path, path]);
+    expect(versions[1]?.title).toBe("Renamed");
+    expect(renderContentKey(renderCall(first)!)).not.toBe(renderContentKey(renderCall(update)!));
+    expect(renderContentKey(renderCall(update)!)).toBe(renderContentKey(renderCall(renamed)!));
+  });
+
+  test("reads content identity from compact code-mode metadata", () => {
+    const contentId = "c".repeat(64);
+    const call = renderCall(
+      tool({
+        title: "cmux_exec",
+        output: JSON.stringify({
+          call_log: [{ name: "render", ok: true, shown: { path: "/tmp/preview.html", id: "card", contentId } }],
+        }),
+      }),
+    );
+    expect(call?.contentId).toBe(contentId);
+    expect(call?.id).toBe("card");
+    expect(call?.update).toBe(true);
   });
 
   test("ignores refused render calls", () => {

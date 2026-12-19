@@ -16,6 +16,8 @@ export type RenderCall = {
   html: string;
   /// Local `.html` path for file-backed render calls (`render({ path })`), loaded via `render.load`.
   path?: string;
+  /// SHA-256 of the bytes recorded by a file-backed render receipt (not its card id).
+  contentId?: string;
   /// The card's heading, when the call names one.
   title?: string;
   /// The page's render id (`renderId`): the id an update named, else the page's own. A fence has none.
@@ -174,9 +176,17 @@ function buildRenderCall(
       : typeof input?.renderId === "string" && input.renderId
         ? input.renderId
         : undefined;
+  const digest = output?.content_id ?? input?.contentId;
+  const version = typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest) ? { contentId: digest } : {};
   return update
-    ? { html: "", path, title, id: update, update: true }
-    : { html: "", path, title, id: outputId ?? renderId(path) };
+    ? { html: "", path, title, id: update, update: true, ...version }
+    : { html: "", path, title, id: outputId ?? renderId(path), ...version };
+}
+
+/// The content identity used for a card instance. Older receipts retain their path-only identity.
+export function renderContentKey(call: RenderCall): string {
+  if (!call.path) return call.html;
+  return call.contentId ? `path:${call.path}\u0000${call.contentId}` : `path:${call.path}`;
 }
 
 /// The id `cmux mcp`'s render returns for a page (cmux-tui render_tool.rs `render_id`): `r`, FNV-1a 32
@@ -242,8 +252,9 @@ function buildRenderPages(found: readonly [string, RenderCall][]): Map<string, R
     if (card) {
       // The same page again (a new title) replaces the last; another page is the next version.
       const prev = card.calls.at(-1)!;
-      if (prev.html === call.html && prev.path === call.path) card.calls[card.calls.length - 1] = call;
-      else card.calls.push(call);
+      if (prev.html === call.html && prev.path === call.path && prev.contentId === call.contentId) {
+        card.calls[card.calls.length - 1] = call;
+      } else card.calls.push(call);
       pages.set(id, card);
       continue;
     }
