@@ -89,5 +89,25 @@ class RelinkKeepsOutput(unittest.TestCase):
         self.assertNotIn("relink failed", result.stderr)
 
 
+class BuildLogCompletion(unittest.TestCase):
+    def test_immediate_final_line_check_after_build_exit(self):
+        source = RELOAD.read_text()
+        after_build = source.split('"${XCODEBUILD_COMMAND[@]}" "${XCODEBUILD_ARGS[@]}"', 1)[1]
+        check = after_build.split('POST_BUILD_START=', 1)[0]
+        for marker, status in (("BUILD SUCCEEDED", 0), ("BUILD INTERRUPTED", 65)):
+            with self.subTest(marker=marker), tempfile.TemporaryDirectory() as tmp:
+                script = r'''
+set -eu
+RELOAD_LOG=reload.log
+sleep() { exit 99; }
+bash -c 'printf "** %s **" "$1"' build "$1" >>"$RELOAD_LOG" 2>&1
+''' + check
+                result = subprocess.run(["bash", "-c", script, "reload", marker], cwd=tmp,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, status, result.stderr)
+                if status:
+                    self.assertIn("refusing to reuse", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
