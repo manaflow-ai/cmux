@@ -25,7 +25,9 @@
 	     records carry that id; an App Store person's records carry only the random per-install code. Never used for
 	     tracking, no free text, no terminal, message, file or screen content (Sentry's MobileSentryEventGate also
 	     strips the user). Always sent for cmux team accounts and cmux INTERNAL. Regular App Store users
-	     opt in through Settings, Share diagnostics (TelemetryPreference.appStoreDefaultOn is false).
+	     send crash reports (Sentry) until they turn off Settings, Send crash reports
+	     (TelemetryPreference.crashReportsDefaultOn is true), and opt in to usage and performance records
+	     through Settings, Share diagnostics (TelemetryPreference.appStoreDefaultOn is false).
 	     Explicit choices persist across updates.
 	     No analytics SDK.
 	     Sentry also derives an approximate location (country, region, city: the event's user.geo) from the connection's

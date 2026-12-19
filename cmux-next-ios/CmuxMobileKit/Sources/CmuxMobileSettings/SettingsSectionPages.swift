@@ -100,8 +100,8 @@ struct AppearancePage: View {
     }
 }
 
-/// Settings → Privacy & Security: the app lock, which Macs' folders this iPhone may browse, and (where the
-/// person has the choice) diagnostics sharing.
+/// Settings → Privacy & Security: the app lock and which Macs' folders this iPhone may browse. Share
+/// diagnostics is on the Settings root (``DiagnosticsSharingRow``).
 struct PrivacyPage: View {
     let settings: SettingsStore
     let store: AppStore
@@ -122,13 +122,6 @@ struct PrivacyPage: View {
                 .accessibilityIdentifier("settings.folderAccess")
             } header: {
                 Text("This iPhone")
-            }
-            if HelpPage.currentSharing == .choice {
-                Section {
-                    DiagnosticsSharingRow()
-                } footer: {
-                    DiagnosticsSharingPolicyLink()
-                }
             }
         }
         .settingsPage("Privacy & Security")

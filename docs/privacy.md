@@ -23,11 +23,14 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
   checks that none of them is left in the report as it is sent.
 - The iPhone app has its own rule (`cmux-next-ios/docs/OBSERVABILITY.md`, "Who sends"), not `sendAnonymousTelemetry`. It
   sends two things: diagnostic and usage records, and crash, app-hang and out-of-memory reports. Both are always enabled for cmux
-  team accounts and cmux INTERNAL. In the main app, including when installed through TestFlight, everyone else can opt in under
-  Settings > Share diagnostics. Sharing defaults to off for new installs and upgrades without a saved choice
-  (`TelemetryPreference.appStoreDefaultOn` is `false`). Updates preserve the saved `diagnostics.share` choice. Turning it off stops collection and Sentry reporting and
-  deletes the records not yet sent; a crash report an earlier run already wrote to the device is not deleted and is not
-  sent while the control is off. The records go to `mobile-api.cmux.dev` (`POST /v1/diagnostics/telemetry`), which exports them to
+  team accounts and cmux INTERNAL. In the main app, including when installed through TestFlight, everyone else controls each with
+  its own switch on the Settings root. Settings > Send crash reports (Sentry) is on until you turn it off
+  (`TelemetryPreference.crashReportsDefaultOn` is `true`; someone who turned Share diagnostics off before the two switches
+  were split keeps crash reports off). Settings > Share diagnostics (diagnostic and usage records) is off until you turn it
+  on (`TelemetryPreference.appStoreDefaultOn` is `false`). Updates preserve the saved `diagnostics.crashReports` and
+  `diagnostics.share` choices. Turning Share diagnostics off stops collection and deletes the records not yet sent.
+  Turning Send crash reports off stops Sentry; a crash report an earlier run already wrote to the device is not deleted
+  and is not sent while that switch is off. The records go to `mobile-api.cmux.dev` (`POST /v1/diagnostics/telemetry`), which exports them to
   cmux's telemetry store (Axiom); the phone never contacts Axiom. A record holds only numbers, flags, short fixed
   codes and histograms (the field catalogs in `cmux-next-ios/contract/telemetry/` are the whole vocabulary, and the
   service refuses any key they do not list). By kind:

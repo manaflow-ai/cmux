@@ -51,6 +51,8 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     @State private var notificationPermission: NotificationPermission?
     /// The search field's text (Search Settings, at the bottom).
     @State private var query = ""
+    /// Whether the search field is active; a jump to a root setting ends the search (keyboard down).
+    @State private var searching = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     // The v1-hidden features' developer switches (UnfinishedFeature): read so a flip redraws the rows.
@@ -182,6 +184,18 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     }
                     .accessibilityIdentifier("settings.privacy")
                 }
+                // Send crash reports and Share diagnostics: the root's only switches, every other row opens a page. Inline so the person
+                // sees the choice (App Store and cmux β accounts outside the team) without looking for it.
+                if diagnosticsSharing != .none {
+                    Section {
+                        DiagnosticsCrashReportsRow(sharing: diagnosticsSharing)
+                            .id("diagnostics.crashReports")
+                        DiagnosticsSharingRow(sharing: diagnosticsSharing)
+                    } footer: {
+                        DiagnosticsSharingNotice(sharing: diagnosticsSharing)
+                    }
+                    .id("diagnostics")
+                }
                 if showsDeveloper || InternalSettings.isAvailable {
                     Section {
                         if showsDeveloper {
@@ -220,11 +234,23 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 // Search: every page and setting this launch can show, each pushing the pages that hold it.
                 SettingsSearchResults(results: SettingsSearchIndex.results(searchText, in: SettingsSearchIndex.entries(searchAvailability)),
                                       query: searchText) { entry in
-                    path = entry.path
+                    guard entry.path.isEmpty else {
+                        path = entry.path
+                        return
+                    }
+                    // A setting on the root itself (Send crash reports, Share diagnostics): back to the root, at
+                    // its row, once the root's rows are drawn again, with the search ended so the keyboard
+                    // does not cover the row.
+                    query = ""
+                    searching = false
+                    Task { @MainActor in
+                        await Task.yield()
+                        withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(entry.id, anchor: .center) }
+                    }
                 }
               }
             }
-            .searchable(text: $query, placement: .toolbar, prompt: Text("Search Settings"))
+            .searchable(text: $query, isPresented: $searching, placement: .toolbar, prompt: Text("Search Settings"))
             // 20 pt from the search field to the first card (SPEC 2.3: the inset groups' 20 pt margin, on
             // the 4 pt grid). The margin adds to the list's own top inset, so it is the difference.
             .contentMargins(.top, SettingsRootMetrics.searchToFirstCard - SettingsRootMetrics.listTopInset,
@@ -293,8 +319,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             team: store.activeTeam?.name, screenSharing: screenSharing != nil, chiefCalls: showsChiefCalls,
             longPressMenus: showsLongPressMenus, matchMacTheme: showsMatchMacTheme, cloud: cloudPages != nil && CloudGate.enabled,
             internalSettings: InternalSettings.isAvailable, developer: showsDeveloper,
-            diagnosticsChoice: HelpPage.currentSharing == .choice)
+            diagnostics: diagnosticsSharing != .none)
     }
+
+    /// Share diagnostics on this build and account: the root's switch, on for the team, or no row.
+    private var diagnosticsSharing: HelpPage.Sharing { HelpPage.currentSharing }
 
     /// Settings → Developer: always in DEBUG, else only for an account granted the session timeline.
     private var showsDeveloper: Bool { DeveloperPage.isAvailable }
@@ -415,7 +444,7 @@ private struct PathAccess {
 /// Pushed settings pages.
 public enum SettingsRoute: Hashable, Sendable {
     case account, team, transport, devices, terminal, composer, notifications, acknowledgements
-    /// Help: the help links, Send feedback, and Diagnostics (Share diagnostics, the diagnostic code, Copy Logs).
+    /// Help: the help links, Send feedback, and Diagnostics (the diagnostic code, Copy Logs).
     case help
     /// Browser → Open New Pages: on this iPhone, streamed from the Mac, or Automatic.
     case browser
@@ -443,7 +472,7 @@ public enum SettingsRoute: Hashable, Sendable {
     /// Long-Press Menus: the menu items the person hid (General → Long-Press Menus).
     case longPressMenus
     /// The root's section pages: General (lists, haptics), Appearance (mode, accent), Privacy & Security
-    /// (Face ID, Folders on Macs, diagnostics), Developer (DEBUG, or a granted session timeline) and About.
+    /// (Face ID, Folders on Macs), Developer (DEBUG, or a granted session timeline) and About.
     case general, appearance, privacy, developer, about
     /// Developer → Switches: every developer switch (``DevSwitches``) with its picker (DEBUG and Demo builds).
     case devSwitches

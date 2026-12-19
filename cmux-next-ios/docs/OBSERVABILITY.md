@@ -7,9 +7,12 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
   **Sentry**. MetricKit feeds the metrics Sentry does not see (exit reasons, CPU and disk-write exceptions, the OS's
   own daily aggregates) into Axiom; its crash and hang reports are ignored.
 - No analytics SDK. Sentry is linked for crashes, app hangs and out-of-memory terminations only (see "Sentry").
-- **Who sends:** In the main app (`com.cmux.app`, including its TestFlight distribution), Share diagnostics
-  defaults to off for new installations and upgrades without a saved choice. An explicit choice survives an update
-  (`TelemetryPreference.appStoreDefaultOn`, `diagnostics.share`). Find the switch in Settings or Settings → Help → Diagnostics.
+- **Who sends:** In the main app (`com.cmux.app`, including its TestFlight distribution) and cmux β (`com.cmux.app.beta`,
+  the public TestFlight beta, config `Beta`), two switches on the Settings root itself (its only switches; every other
+  row opens a page) decide what a regular account sends. Send crash reports (Sentry) is on for new installations and
+  upgrades without a saved choice (`TelemetryPreference.crashReportsDefaultOn`, `diagnostics.crashReports`; an explicit
+  Share diagnostics off from before the split keeps it off). Share diagnostics (the uplink to Axiom) is off for them
+  (`TelemetryPreference.appStoreDefaultOn`, `diagnostics.share`). An explicit choice survives an update.
   Sharing is always on for cmux team accounts and the separate cmux INTERNAL build (`dev.cmux.app.internal`).
   Here, `TestFlight` in a build configuration means cmux INTERNAL.
 - **Identification and retention:** The mobile service verifies the account and attaches an account ID only for
@@ -44,7 +47,7 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 | MetricKit subscriber, resource sampler, unclean-exit sentinel | `CmuxMobileModel` / app | resources |
 | Latency windows (link, RPC, terminal, streams) and usage counters | per surface | latency |
 | Workspaces list fetch (`workspace_list_fetch`, `ttu` `ws_list_*`) | `CmuxMobileModel` (`WorkspaceListLoad`, `WorkspaceListLoadTelemetry`) | list telemetry |
-| Settings → Help → Diagnostics (Copy Logs, Share diagnostics, diagnostic id) | `CmuxMobileSettings` | settings |
+| Settings → Send crash reports and Share diagnostics (the root's switches); Settings → Help → Diagnostics (Copy Logs, diagnostic id) | `CmuxMobileSettings` | settings |
 | Verbose session timeline (`timeline_event`), manaflow.ai accounts only | `CmuxTelemetryUplink` `Timeline/`, hooks per surface, `cmux-mobile-host` `timeline.rs` | timeline |
 
 ## Wire
@@ -428,9 +431,10 @@ say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location
   no Sentry: the SDK is linked and never started. The DSN is never in the repository; the INTERNAL and App Store signer
   jobs read it from the secret `CMUX_IOS_SENTRY_DSN`, a local build from `CMUX_SENTRY_DSN=... xcodebuild ...`.
 - **Who runs it** (`IOSSentryPolicy`, with a DSN): Debug and Demo builds always; Production and Release the team's accounts
-  only; TestFlight always; App Store the team's accounts, or everyone else when they share diagnostics
-  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `false`). The account
-  (`RootView`) and the Share switch (`UserDefaults.didChangeNotification`) re-evaluate it: a change starts or stops the SDK
+  only; TestFlight always; App Store the team's accounts, or everyone else when they send crash reports
+  (`TelemetryPreference.appStoreSendsCrashReports()`: their choice, else an explicit Share diagnostics choice from before
+  the split, else `crashReportsDefaultOn`, which is `true`). The account
+  (`RootView`) and the Send crash reports switch (`UserDefaults.didChangeNotification`) re-evaluate it: a change starts or stops the SDK
   (`SentrySDK.close()`) at once, with no relaunch. A report an earlier launch left on disk is sent when Sentry next starts.
   Leaving the team forgets the team's breadcrumbs.
 - **dSYMs:** `testflight-build.sh` uploads the archive's dSYMs with `sentry-cli debug-files upload` (in CI on the signer,
