@@ -164,7 +164,7 @@ public final class RemoteLayerHelper {
         } else {
             channel.send(.ready(.init(version: 2, pid: getpid(), name: name)))
         }
-        onConnection?(true)
+        if makeSurface == nil { onConnection?(true) }
     }
 
     /// The pid of the process on the other end of a Unix socket.
@@ -226,7 +226,10 @@ public final class RemoteLayerHelper {
             active = hello.active
             if makeSurface == nil { NSApp.appearance = NSAppearance(named: hello.appearance.dark ? .darkAqua : .aqua) }
             if makeSurface == nil { legacy.handle(message); theme = legacy.theme }
-            else { apply(hello.appearance) }
+            else {
+                apply(hello.appearance)
+                onConnection?(true)
+            }
         case .access(let access): cmux.apply(access)
         case .surfaceOpen(let open):
             guard let makeSurface, surfaces[open.id] == nil else { return }

@@ -13,6 +13,14 @@ struct RemoteLayerSurfaceTests {
         _ = NSApplication.shared
         var pair: [Int32] = [-1, -1]
         try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0)
+        let control = try FakeControlSocket { line in
+            if line.contains("events.stream") {
+                return [#"{"type":"ack","subscription_id":"s1","replay_count":0}"#,
+                        #"{"type":"event","seq":1,"name":"workspace.created","category":"workspace","payload":{"id":"w1"}}"#]
+            }
+            return [#"{"id":1,"ok":true,"result":{"enabled":true}}"#]
+        }
+        defer { control.close() }
         var opened: [[String]] = []
         var idle: [Bool] = []
         var states: [Message.SurfaceStateValue] = []
@@ -23,6 +31,11 @@ struct RemoteLayerSurfaceTests {
             #expect(cmux.access == .see)
             return RemoteLayerSurface(view: NSView())
         }
+        var connections: [Bool] = []
+        helper.onConnection = { [weak helper] connected in
+            connections.append(connected)
+            if connected { #expect(helper?.cmux.access == .see) }
+        }
         helper.onIdle = { idle.append($0) }
         helper.onWillQuit = { quits += 1 }
         helper.onSurfaceState = { states.append($0.state) }
@@ -31,10 +44,13 @@ struct RemoteLayerSurfaceTests {
         helper.connect(fd: pair[0], exitWhenClosed: false)
         let rect = Message.Geometry(width: 180, height: 95, screenX: 0, screenY: 0, scale: 2)
         let look = Message.Appearance(dark: true, background: "#111111", foreground: "#eeeeee", accent: "#aa1177")
-        host.send(.hello(.init(version: 1, geometry: rect, appearance: look, focused: false, active: false, cmux: .init(access: .see))))
+        host.send(.hello(.init(version: 1, geometry: rect, appearance: look, focused: false, active: false, cmux: .init(access: .see, socket: control.path))))
         host.send(.lifecycle(.init(event: .idle)))
         try await until { idle == [true] }
         #expect(helper.surfaces.isEmpty)
+        #expect(connections == [true])
+        let (events, _) = await RemoteLayerCmuxRequestTests.drain(helper.cmux.events(["workspace"]))
+        #expect(events.first?["name"].stringValue == "workspace.created")
         helper.requestSurface(args: ["first"])
         try await until { messages.contains(.surfaceRequest(.init(args: ["first"]))) }
         for id in ["a", "b"] {
@@ -63,10 +79,14 @@ struct RemoteLayerSurfaceTests {
         host.send(.surfaceState(.init(id: "a", state: .visible)))
         host.send(.surfaceState(.init(id: "a", state: .closed)))
         host.send(.surfaceClose(.init(id: "b")))
-        host.send(.lifecycle(.init(event: .accessChanged, access: .init(access: .control))))
+        host.send(.lifecycle(.init(event: .accessChanged, access: .init(access: .control, socket: control.path))))
         try await until { helper.cmux.access == .control }
         #expect(helper.surfaces.isEmpty)
         #expect(states == [.hidden, .visible, .closed])
+        #expect(connections == [true])
+        let permission = try await helper.cmux.call("notifications.status")
+        #expect(permission["enabled"].boolValue == true)
+        #expect(control.requests.last?.contains("notifications.status") == true)
         host.send(.lifecycle(.init(event: .willQuit)))
         host.send(.quit)
         try await until { host.isClosed }

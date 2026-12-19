@@ -286,7 +286,9 @@ public final class RemoteLayerPaneSession {
             if ackedSeq < sentSeq { armHangCheck() }
             if !ready.name.isEmpty { name = ready.name }
             // The pid the kernel reports for the socket's other end, which sent this `ready`; not `ready.pid`.
-            resizing.ready(fenceInbox: ready.fenceInbox, peer: channel?.peerPID)
+            if let runtime, ready.version == 1 { _ = resizing.started(answers: runtime.legacyAnswers) }
+            // A v1 fence inbox has no way to distinguish two surfaces' fence numbers.
+            resizing.ready(fenceInbox: runtime == nil || ready.version == 1 ? ready.fenceInbox : nil, peer: channel?.peerPID)
             onTitle?(tabTitle)
             view.showPhase(phase, name: name)
         case .context(let context):

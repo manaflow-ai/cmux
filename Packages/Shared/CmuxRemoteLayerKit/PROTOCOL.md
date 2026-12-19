@@ -606,7 +606,7 @@ Hooks and calls:
 | `onTheme: (Theme) -> Void` | cmux's look changed (and once on connect). `NSApp.appearance` already follows it. |
 | `onFocus: (Bool) -> Void` | The pane got or lost the keyboard. |
 | `onResize: (NSSize) -> Void` | The pane's size changed; the view is already resized. |
-| `onConnection: (Bool) -> Void` | A pane connected or closed. |
+| `onConnection: (Bool) -> Void` | The helper connected or disconnected. In version 2, the initial access grant is available on connection. |
 | `setTitle(_:)` | Sets the tab's title, any time (before `run()` too): each pane that connects gets the last one; an empty string goes back to the helper's name. |
 | `contentDidChange()` | The view changed on its own (a timer, finished work, a menu opened): sends the accessibility tree and text state again. Input and layout already do this. |
 | `onPicture: () -> CGImage?` | Your own picture for cmux's screenshots of its window. Without it the SDK answers `snapshot` with the view as AppKit draws it (`cacheDisplay`), which leaves out content AppKit does not draw: Metal, video, layers with raw contents. |
@@ -714,7 +714,7 @@ forever. Narrowing is never asked for this way.
 | --- | --- |
 | `access: Access` | The level in effect: `.none`, `.see` or `.control` (they compare: `access >= .see`). `.none` until cmux says otherwise. |
 | `blocked: String?` | `"preview"`, `"not_sealed"`, or nil. |
-| `isAvailable: Bool` | False with an older cmux, and while no pane is connected. |
+| `isAvailable: Bool` | False with an older cmux, and while the helper is disconnected. |
 | `onAccess: ((Access) -> Void)?` | Called when `access` or `blocked` changed. |
 | `call(_ method: String, _ params: [String: CmuxJSON] = [:]) async throws -> CmuxJSON` | Calls a control method and returns its `result`. |
 | `run(_ arguments: String...) async throws -> String` | Runs `cmux ARGUMENTS` and returns its standard output. Also takes an array. Cancelling the task ends the command. |
@@ -755,9 +755,9 @@ for try await event in helper.cmux.events(["workspace"]) {
 }
 ```
 
-`requestAccess` returns at once when the helper already has that much, when no pane is connected, and with an older
+`requestAccess` returns at once when the helper already has that much, when the helper is disconnected, and with an older
 cmux. Otherwise it waits for cmux's answer and returns the level in effect then: a declined request returns the level
-as it was. It also returns when the pane closes, when cmux gives that much another way, and after about three minutes
+as it was. It also returns when the helper disconnects, when cmux gives that much another way, and after about three minutes
 without an answer (an older cmux, which skips the message). It never changes the level itself.
 
 `call` and `run` never block the main thread. Both pass through to this cmux's control methods and command line, and
@@ -775,7 +775,7 @@ anyone can have written it.
 | --- | --- |
 | `helper_access` | The helper's level is too low. The message names the level needed. With no access at all the SDK throws it before anything is sent. |
 | `person_only` | Only the person may do this, at any level. |
-| `unavailable` | This cmux offers helpers nothing (an older cmux), no pane is connected, or cmux could not be reached. |
+| `unavailable` | This cmux offers helpers nothing (an older cmux), the helper is disconnected, or cmux could not be reached. |
 | `failed` | The command line exited with an error and named no code. The message is what it printed. |
 | `closed` | cmux ended an event stream. |
 

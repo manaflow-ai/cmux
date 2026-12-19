@@ -239,7 +239,7 @@ public final class RemoteLayerPaneView: NSView {
         frameNudge.host(hidden ? nil : remote)
         sizePacer.discard()
         seenGeometry = nil
-        if !hidden { reportGeometry() }
+        if !hidden { lastGeometry = nil; reportGeometry() }
     }
 
     func reportGeometry() {

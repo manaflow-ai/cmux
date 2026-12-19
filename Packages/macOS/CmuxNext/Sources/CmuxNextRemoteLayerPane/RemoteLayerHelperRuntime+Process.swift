@@ -11,6 +11,11 @@ extension RemoteLayerHelperRuntime {
         retry.cancel()
         generation += 1
         let run = generation
+        let launcher: any RemoteLayerHelperLaunching
+        if supervising, let helperID, var checked = self.launcher as? RemoteLayerHelperLauncher {
+            checked.backgroundID = helperID
+            launcher = checked
+        } else { launcher = self.launcher }
         // task-owner: invalidate cancels an outstanding launch and reaps a late child.
         let task = Task { [weak self, launcher, source] in
             let started = try await launcher.start(source, once: once)
@@ -36,7 +41,8 @@ extension RemoteLayerHelperRuntime {
         exit = nil
         let ending = RemoteLayerHelperEnding(pid: started.pid)
         self.ending = ending
-        channel = RemoteLayerMainChannel(fd: started.fd, label: "cmux.remote-layer.helper-runtime",
+        legacyAnswers = RemoteLayerFenceAnswers()
+        channel = RemoteLayerMainChannel(fd: started.fd, label: "cmux.remote-layer.helper-runtime", peek: legacyAnswers.peek,
             onMessage: { [weak self] message in
                 guard let self, self.generation == run else { return }
                 self.receive(message)
@@ -130,6 +136,10 @@ extension RemoteLayerHelperRuntime {
                     if let state = surface.state { surface.send(.surfaceState(state)) }
                     if let activation = surface.activation { surface.send(.activation(activation)) }
                 }
+            } catch RemoteLayerHelperLauncher.Failure.backgroundDisabled {
+                self.supervising = false
+                for surface in Array(self.surfaces.values) { surface.onClose(.endOfStream) }
+                self.stop()
             } catch {
                 if self.supervising, !self.quitting, self.channel == nil { self.scheduleRestart() }
             }

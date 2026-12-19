@@ -82,6 +82,7 @@ public final class RemoteLayerHelperRuntime {
     public let source: RemoteLayerHelperSource
     let launcher: any RemoteLayerHelperLaunching
     var channel: RemoteLayerMainChannel?
+    var legacyAnswers = RemoteLayerFenceAnswers()
     var handle: RemoteLayerHelperHandle?
     var ending: RemoteLayerHelperEnding?
     var startTask: Task<Void, Error>?

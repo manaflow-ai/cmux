@@ -172,3 +172,53 @@ extension RemoteLayerRuntimeLifecycleTests {
         #expect(runtime.handle?.pid == pid)
     }
 }
+
+extension RemoteLayerRuntimeLifecycleTests {
+    @Test func disabledLaunchIsRecheckedAtSpawnAndNeverRunsTheChild() async throws {
+        let path = try RemoteLayerHelperAccessTests.helper("watch", access: nil, background: true)
+        let signer = try RemoteLayerCode.file(path).get().signer
+        let panes = RemoteLayerPanes()
+        let entry = await panes.approvals.add(signer, name: "Watch")
+        var launcher = RemoteLayerHelperLauncher(running: panes.helpers, approvals: panes.approvals)
+        launcher.backgroundID = entry.id
+        await panes.approvals.setOpenAtLaunch(entry.id, to: false)
+        do {
+            _ = try await launcher.start(.launch(path: path, arguments: []))
+            Issue.record("started a helper after its launch grant was removed")
+        } catch RemoteLayerHelperLauncher.Failure.backgroundDisabled {}
+        #expect(panes.helpers.current.isEmpty)
+    }
+
+    @Test func aCrashReopensSurvivingSurfacesAndTheirLastState() async throws {
+        let clock = ManualClock()
+        let launcher = Stand.StandInLauncher()
+        let runtime = RemoteLayerHelperRuntime(source: Stand.source, launcher: launcher, clock: clock)
+        try await runtime.startInBackground()
+        defer { runtime.stop() }
+        let open = runtime.backgroundGreeting
+        let pane = try await runtime.registerSurface(id: "panel", args: ["activity"], onMessage: { _ in }, onClose: { _ in })
+        pane.channel.send(.hello(open))
+        let hidden = RemoteLayerMessage.surfaceState(.init(id: "panel", state: .hidden, reason: .appHidden))
+        pane.channel.send(hidden)
+        let first = try #require(launcher.helpers.first)
+        first.send(.ready(.init(pid: 0, name: "Watch")))
+        try await Stand.until { first.messages.contains(hidden) }
+        launcher.exit(.signaled(11))
+        try await Stand.until { StandReady.asleep(clock, until: .seconds(1)) }
+        clock.advance(by: .seconds(1))
+        try await Stand.until { launcher.helpers.count == 2 && runtime.isRunning }
+        let second = try #require(launcher.helpers.last)
+        second.send(.ready(.init(pid: 0, name: "Watch")))
+        try await Stand.until { second.messages.contains(hidden) }
+        let reopened = second.messages.compactMap { message -> RemoteLayerMessage.SurfaceOpen? in
+            if case .surfaceOpen(let value) = message { return value }
+            return nil
+        }
+        #expect(reopened.map(\.id) == ["panel"])
+        #expect(reopened.first?.args == ["activity"])
+        #expect(reopened.first?.geometry == open.geometry)
+        pane.channel.close()
+    }
+
+    typealias StandReady = RemoteLayerPaneReadyTests
+}
