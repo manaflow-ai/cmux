@@ -141,8 +141,27 @@ import Testing
     /// A measurement for the report: printed, and kept as the test's attachment (the evidence's
     /// `kit-attachments`), since the simulator step keeps no test's standard output.
     static func timing(_ line: String) {
+        let line = line + " [wire \(wireLabel)]"
         print(line)
         Attachment.record(line, named: "LONGTURN_TIMING.txt")
+    }
+
+    /// A link shape the run asks for in place of a test's own: `wire=RTT_MS:BYTES_PER_SECOND` on
+    /// the simulator step (`CMUX_MOBILE_WIRE_RTT_MS`, `CMUX_MOBILE_WIRE_BPS`), to time the reads at a
+    /// link measured on a phone. Nil when the run names none.
+    static let askedWire: MockMacLink.Shape? = {
+        let env = ProcessInfo.processInfo.environment
+        guard let rtt = env["CMUX_MOBILE_WIRE_RTT_MS"].flatMap(Double.init), rtt >= 0,
+              let bps = env["CMUX_MOBILE_WIRE_BPS"].flatMap(Double.init), bps > 0 else { return nil }
+        return MockMacLink.Shape(roundTrip: .milliseconds(rtt), bytesPerSecond: bps)
+    }()
+
+    /// The shape a test runs at: the run's asked one, else the test's own.
+    static func wire(_ own: MockMacLink.Shape?) -> MockMacLink.Shape? { askedWire ?? own }
+
+    static var wireLabel: String {
+        guard let asked = askedWire else { return "test's own" }
+        return "asked: \(Self.ms(asked.roundTrip)) ms round trip, \(Int(asked.bytesPerSecond)) B/s"
     }
 
     /// Where a fill's time went: each step of it, when the fake Mac took each read, and how long
@@ -232,9 +251,10 @@ import Testing
     @Test func aStuckReadOfTheMiddleIsAskedAgainAndTheTurnEndsWhole() async throws {
         let steps = 600, log = Self.makeLog(steps: steps, payload: 2_000)
         let wire = Wire()
-        let link = Self.fake(wire, log: log, stamp: nil)
+        let link = Self.fake(wire, log: log, stamp: nil, shape: Self.wire(nil))
         let hub = AcpmuxHub()
-        hub.stallAfter = .milliseconds(300)
+        // On an asked link the app's own stall time: a slow reply is not a lost one.
+        hub.stallAfter = Self.askedWire == nil ? .milliseconds(300) : AcpmuxHub.defaultStallAfter
         hub.onStall = { await hub.bind(try? await link.openChannel(service: "acpmux", args: [:])) }
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
         let store = AgentChatStore(source: hub.source(sessionID: "s1", summary: Ahead.summary))
@@ -263,7 +283,7 @@ import Testing
         let steps = 600, log = Self.makeLog(steps: steps, payload: 2_000)
         let wire = Wire()
         let hub = AcpmuxHub()
-        let relay = MockMacLink.Shape(roundTrip: .milliseconds(200), bytesPerSecond: 20_000_000 / 8)
+        let relay = Self.wire(MockMacLink.Shape(roundTrip: .milliseconds(200), bytesPerSecond: 20_000_000 / 8))
         await hub.bind(try await Self.fake(wire, log: log, stamp: nil, shape: relay).openChannel(service: "acpmux", args: [:]))
         let source = hub.source(sessionID: "s1", summary: Ahead.summary)
         let store = AgentChatStore(source: source)
@@ -289,7 +309,7 @@ import Testing
     /// 20 Mbps) when nothing is on disk, and within 1 s once the read-ahead ran. The turn's
     /// middle here is about 6 MB, as a long Codex turn's is after the output cut.
     @Test func theNextScreenAboveComesWithinThreeSecondsColdAndOneSecondFromDisk() async throws {
-        let relay = MockMacLink.Shape(roundTrip: .milliseconds(300), bytesPerSecond: 20_000_000 / 8)
+        let relay = Self.wire(MockMacLink.Shape(roundTrip: .milliseconds(300), bytesPerSecond: 20_000_000 / 8))
         let steps = 3_000, log = Self.makeLog(steps: steps, payload: 2_000)
 
         // Cold: nothing on disk (a Mac that says no log stamp keeps nothing ahead).
