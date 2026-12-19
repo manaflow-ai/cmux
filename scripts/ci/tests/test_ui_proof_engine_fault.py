@@ -65,5 +65,52 @@ class EngineFaultTests(unittest.TestCase):
         self.assertEqual(record["runs"][0]["result"], "fail")
 
 
+    def test_startup_control_socket_and_theme_timeouts_are_infra_when_not_crashed(self) -> None:
+        for why in (
+            "LookError: settings.set appearance.theme: timed out (after 1 tries, 30.0 s)",
+            "LookError: settings.set appearance.theme: timed out (after 3 tries, 77.0 s); app launch: running True\nno output",
+            "before (NIGHTLY's copy, not the change): LookError: settings.set appearance.theme: timed out (after 2 tries, 51.0 s)",
+            "LookError: the copy's control socket: nothing within 120 s; app launch: running True\nno output from the copy",
+            "step 9f2 failed (exit 1) after 40 s in the queue: LookError: settings.set appearance.theme: timed out (after 1 tries, 30.0 s)",
+        ):
+            with self.subTest(why=why):
+                self.assertEqual(ui_proof_verdict.infra_reason(why), "control socket timeout")
+        for why in (
+            "LookError: the copy's control socket: nothing within 120 s; app launch: running False\ncrash: Fatal error: boom",
+            "LookError: settings.set appearance.theme: timed out (after 2 tries, 51.0 s); app launch: running False",
+            'flow: flow share step 1 (open): {"error": "settings.set appearance.theme: timed out"}',
+            "step theme: text 'settings.set appearance.theme: timed out' not found",
+        ):
+            with self.subTest(why=why):
+                self.assertEqual(ui_proof_verdict.infra_reason(why), "")
+        record = self.record([
+            "LookError: settings.set appearance.theme: timed out (after 3 tries, 77.0 s)",
+            "flow: flow transcript-streaming: its steps never ran on the copy with the change in",
+        ])
+        self.assertEqual(record["runs"][0]["result"], "error")
+        self.assertEqual(record["runs"][0]["reason"], "infra: control socket timeout")
+        state, desc = ui_proof_verdict.verdict("web", "", {"web-flows": record}, [], 85321)
+        self.assertEqual(state, "pending", desc)
+
+    def test_crashed_control_socket_launch_stays_a_failure(self) -> None:
+        record = self.record([
+            "LookError: the copy's control socket: nothing within 120 s; app launch: running False\ncrash: Fatal error: boom",
+        ])
+        self.assertEqual(record["runs"][0]["result"], "fail")
+        state, _ = ui_proof_verdict.verdict("web", "", {"web-flows": record}, [], 85321)
+        self.assertEqual(state, "failure")
+
+    def test_load_check_scans_flow_after_shots(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "flow").mkdir()
+            (out / "flow" / "after-transcript-streaming.png").write_bytes(b"png")
+            (out / "text.json").write_text(json.dumps({
+                "flow/after-transcript-streaming.png": {"text": UNREACHABLE},
+            }))
+            failures, _ = ui_proof_verdict.load_check(out)
+            self.assertTrue(any("flow/after-transcript-streaming.png" in f for f in failures), failures)
+
+
 if __name__ == "__main__":
     unittest.main()

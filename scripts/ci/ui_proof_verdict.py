@@ -193,6 +193,12 @@ INFRA_LOOK = (
     # '.../work/engine/scripts/cmux-next/web-overlay.sh'" before one frame of the change, and the record's "fail"
     # turned cmux/ui-proof red on a change no look had seen.
     ("look engine could not run", re.compile(r"PermissionError: \[Errno 13\] Permission denied: '[^'\n]*/work/engine/")),
+    # A freshly launched side copy on a busy fleet Mac whose control socket or theme RPC timed out while still
+    # alive (not crashed: running False or crash: stays the change's failure).
+    ("control socket timeout", re.compile(
+        r"(?!.*(?:\bapp launch: running False\b|\bcrash:))"
+        r"(?:LookError: )?(?:settings\.set appearance\.(?:theme|mode)\b[^:\n]{0,40}: timed out\b|"
+        r"the copy's control socket: nothing within [0-9.]+ s\b)", re.I | re.S)),
 )
 # The prefixes put before an error that is passed on: hot-verify's "flow: ", "flow NAME step N (STEP): ", "video: ",
 # "before (NIGHTLY's copy, not the change): ", a step's answer {"error": "..."} (cut at 200 characters, so read as a
@@ -970,7 +976,7 @@ def load_check(out: Path) -> tuple[list[str], list[str]]:
     texts = texts if isinstance(texts, dict) else {}
     failures, unverified = [], []
     for shot in sorted([*(out / "after").glob("*.png"), *(out / "steps").glob("*.png"),
-                        *(out / "flows").glob("*.png")]):
+                        *(out / "flow").glob("after-*.png"), *(out / "flows").glob("*.png")]):
         name = f"{shot.parent.name}/{shot.name}"
         read, hit = False, None
         entry = texts.get(name)
