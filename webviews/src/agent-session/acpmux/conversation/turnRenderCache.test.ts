@@ -250,6 +250,40 @@ describe("turnRenderCache", () => {
     expect(asked.map((keys) => keys.length).slice(5)).toEqual([3]);
   });
 
+  test("a divider drag reuses both Markdown keys while heights follow each width", async () => {
+    const disk = createSimulatedDisk();
+    let asked: readonly string[] = [];
+    const cache = new TurnRenderCache({
+      backend: {
+        ...disk,
+        getMany: (keys) => {
+          asked = keys;
+          return disk.getMany(keys);
+        },
+      },
+    });
+    const rows = Array.from({ length: 256 }, (_, i) => ({
+      id: String(i),
+      version: 1,
+      text: `${i} ${"a".repeat(2048)}`,
+      kind: "assistant",
+      at: i % 2 ? 1000 + i : undefined,
+    }));
+    await cache.hydrateRows(rows, 760, 1, "look");
+    for (let width = 759; width >= 740; width--) {
+      await cache.hydrateRows(rows, width, 1, "look");
+      expect(asked.length).toBe(rows.length);
+      expect(rowHeightCacheKey(rows[0]!, width, 1, "look")).toBe(asked[0]!);
+    }
+    expect(cache.stats.mdKeyRows).toBe(rows.length);
+    // Restoring a timestamp changes the Markdown key even while the row object survives.
+    const row = rows[0]!;
+    row.at = 1234;
+    await cache.hydrateRows(rows, 740, 1, "look");
+    expect(asked).toEqual([markdownCacheKey(row.text, row.at)]);
+    expect(cache.stats.mdKeyRows).toBe(rows.length + 1);
+  });
+
   test("a disk read that failed leaves its keys to ask again", async () => {
     const disk = createSimulatedDisk();
     let fails = true;
