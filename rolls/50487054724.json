@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50487054724",
+  "recorded_at": "2026-12-19T12:42:02Z",
+  "reason": "cmux-tui f576da5829d0 changes the image's cmux-tui (pinned c0c3c6d3f49e)",
+  "dry_run": false,
+  "cmux_tui": "f576da5829d0c8f481b46276e08006165c8f4317",
+  "fixes": [
+    {
+      "sha": "1ed471890f4b1d4a5697fe3289df3613be853e89",
+      "mergedAt": "2026-12-19T11:54:33+00:00",
+      "subject": "build(cmux-pty): gate portable-pty behind default pty feature (#86942)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T12:42:02Z",
+    "snapshot_id": "sh-3e93e942650147ba8ad143dc20564dae",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50487054724): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4da4dc625b5e21c9c69fd83ad099e942b9244fbc",
+    "image": "cloud-native-auto-f576da58-50487054724-1",
+    "revision": "ci-50487054724-1",
+    "at": "2026-12-19T12:42:02Z"
+  },
+  "rolled_back": false
+}
