@@ -531,7 +531,7 @@ fn a_try_on_says_its_time_and_reverts_at_the_first_look_after_it() {
 /// try-on (`try pr:N --minutes M`) just like a profile try-on.
 #[test]
 fn keep_and_revert_settle_a_code_try_on() {
-    use cmux_customize::library::{CodeKind, CodeLayer, LAYER_MANIFEST};
+    use cmux_customize::library::code::{CodeKind, CodeLayer, LAYER_MANIFEST};
 
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir_all(dir.path().join("config")).unwrap();
