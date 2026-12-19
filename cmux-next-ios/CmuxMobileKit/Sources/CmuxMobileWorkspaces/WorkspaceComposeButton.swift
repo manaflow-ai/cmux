@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxAgentBrands
+import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileSupport
 import CmuxMobileModel
@@ -368,6 +369,7 @@ struct WorkspaceComposeButton: View, Equatable {
             ComposeDisclosureRow(symbol: "bubble.left.and.bubble.right", title: "New Agent Chat",
                                  detail: destinations.count == 1 ? "In a folder on \(displayName(destinations[0].mac))"
                                      : "In a folder on one of your Macs",
+                                 agents: NewChatTrios.shared.agents(mac: destinations.first?.mac.id),
                                  isExpanded: expanded == .agentChat) { toggle(.agentChat) }
                 .accessibilityIdentifier("workspaces.newAgentChatOn")
                 .id(ComposeSection.agentChat)
@@ -648,12 +650,14 @@ private struct ComposeDisclosureRow: View {
     let symbol: String
     let title: String
     let detail: String
+    /// New Agent Chat: the person's most used agents' trio in place of `symbol` (empty: the symbol).
+    var agents: [String] = []
     let isExpanded: Bool
     let toggle: () -> Void
 
     var body: some View {
         Button(action: toggle) {
-            ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: isExpanded)
+            ComposeOptionLabel(symbol: symbol, title: title, detail: detail, disclosure: isExpanded, agents: agents)
         }
         .buttonStyle(ComposeOptionStyle())
         .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
@@ -669,6 +673,8 @@ private struct ComposeOptionLabel: View {
     let disclosure: Bool?
     /// A harness whose brand mark the tile draws instead of `symbol`.
     var agent: String? = nil
+    /// A trio of agents' marks (``AgentTrioMark``) drawn instead of `symbol`, with no tile.
+    var agents: [String] = []
     /// Slack's rows measured at 1 pt per pixel: a 56 pt pitch, a 30 pt icon tile, a 16 pt semibold title.
     @ScaledMetric(relativeTo: .callout) private var tile: CGFloat = 30
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -716,7 +722,8 @@ private struct ComposeOptionLabel: View {
     }
 
     private var tileView: some View {
-        ComposeOptionIcon(symbol: symbol, style: style, family: ComposeGlyphFamily(glyphSwitch), agent: agent, column: tile)
+        ComposeOptionIcon(symbol: symbol, style: style, family: ComposeGlyphFamily(glyphSwitch), agent: agent, agents: agents,
+                          column: tile)
     }
 
     private var words: some View {
@@ -770,11 +777,22 @@ struct ComposeOptionIcon: View {
     var family: ComposeGlyphFamily = .symbols
     /// A harness (`claude`, `codex`): its own brand mark, in its colors, instead of `symbol`.
     var agent: String? = nil
+    /// New Agent Chat: the person's most used agents as one trio mark, in every style. Its tiles are
+    /// its own, so it takes no style tile; it overhangs the column evenly, keeping titles aligned.
+    var agents: [String] = []
     let column: CGFloat
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        icon.accessibilityHidden(true)
+        Group {
+            if agents.isEmpty {
+                icon
+            } else {
+                AgentTrioMark(agents: agents, size: (column * 0.5).rounded())
+                    .frame(width: column, height: column)
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     /// The custom glyph family's mark for this row; empty for none. The agent rows keep buddy

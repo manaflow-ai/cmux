@@ -24,9 +24,14 @@
 // code outside the signed bundle. A page's own folder is read from disk by Chromium's shim, which
 // is why the entry moves. The --keep pages (Home and what the first window shows with it) and
 // everything they import statically stay as they were: first paint reads no packed byte.
-import { deflateRawSync } from "node:zlib";
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
+import { deflateRaw, deflateRawSync } from "node:zlib";
+
+const deflateRawAsync = promisify(deflateRaw);
 
 /** The suffix of a packed file; PagePackedFile.swift and cmux-tui's page_files.rs read it. */
 export const PACKED_SUFFIX = ".deflate";
@@ -100,6 +105,15 @@ export function packFile(file) {
   return [raw.length, packed.length];
 }
 
+async function packFileAsync(file) {
+  const raw = await readFile(file);
+  const packed = await deflateRawAsync(raw, { level: 9 });
+  if (packed.length >= raw.length) return [raw.length, raw.length];
+  await writeFile(file + PACKED_SUFFIX, packed);
+  await rm(file);
+  return [raw.length, packed.length];
+}
+
 /** Saves a cold page's inline stylesheet as a packed sibling of the shared stylesheet. */
 function packInlineStyle(outdir, page) {
   const document = path.join(outdir, page, "index.html");
@@ -118,7 +132,48 @@ function packInlineStyle(outdir, page) {
   return saved;
 }
 
-export function packPages({ outdir, metafile, keep, pages, cwd = process.cwd() }) {
+async function packInlineStyleAsync(outdir, page) {
+  const document = path.join(outdir, page, "index.html");
+  const html = await readFile(document, "utf8");
+  const match = INLINE_STYLE.exec(html);
+  if (!match || STYLE_RESOURCE_REFERENCE.test(match[1])) return 0;
+
+  const name = `page-${page}.css`;
+  const link = `<link rel="stylesheet" href="../__shared/${name}" />`;
+  const packed = await deflateRawAsync(match[1], { level: 9 });
+  const saved = Buffer.byteLength(match[0]) - Buffer.byteLength(link) - packed.length;
+  if (saved <= 0) return 0;
+
+  await writeFile(path.join(outdir, "__shared", name + PACKED_SUFFIX), packed, { flag: "wx" });
+  await writeFile(document, html.replace(INLINE_STYLE, link));
+  return saved;
+}
+
+function resolvePackConcurrency(concurrencyOption) {
+  if (typeof concurrencyOption === "number" && Number.isFinite(concurrencyOption)) {
+    return Math.max(1, Math.floor(concurrencyOption));
+  }
+  const parallelism = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
+  return Math.max(4, Math.min(parallelism, 8));
+}
+
+async function mapConcurrent(items, limit, fn) {
+  const results = Array.from({ length: items.length });
+  let next = 0;
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (next < items.length) {
+        const index = next;
+        next += 1;
+        results[index] = await fn(items[index], index);
+      }
+    }),
+  );
+  return results;
+}
+
+function validateAndCollect(outdir, metafile, keep, pages, cwd) {
   // What first paint can read: the kept pages' entries and their static imports.
   const graph = importGraph(metafile, cwd, { staticOnly: true });
   const shared = path.join(outdir, "__shared");
@@ -131,10 +186,15 @@ export function packPages({ outdir, metafile, keep, pages, cwd = process.cwd() }
       throw new Error(`pack-pages: kept page ${page} has no entry in the metafile`);
     }
   }
+  const coldPages = pages.filter((page) => !keep.includes(page));
+  return { shared, kept, coldPages };
+}
+
+export function packPages({ outdir, metafile, keep, pages, cwd = process.cwd() }) {
+  const { shared, kept, coldPages } = validateAndCollect(outdir, metafile, keep, pages, cwd);
   let moved = 0;
   let styleBytesSaved = 0;
-  for (const page of pages) {
-    if (keep.includes(page)) continue;
+  for (const page of coldPages) {
     moveEntry(outdir, page);
     styleBytesSaved += packInlineStyle(outdir, page);
     moved += 1;
@@ -153,6 +213,34 @@ export function packPages({ outdir, metafile, keep, pages, cwd = process.cwd() }
   return { moved, files, raw, stored, styleBytesSaved };
 }
 
+/** Async version of `packPages` that runs level-9 raw DEFLATE concurrently across native zlib threads. */
+export async function packPagesAsync({ outdir, metafile, keep, pages, cwd = process.cwd(), concurrency } = {}) {
+  const { shared, kept, coldPages } = validateAndCollect(outdir, metafile, keep, pages, cwd);
+  for (const page of coldPages) {
+    moveEntry(outdir, page);
+  }
+  const limit = resolvePackConcurrency(concurrency);
+  const styleSavings = await mapConcurrent(coldPages, limit, (page) => packInlineStyleAsync(outdir, page));
+  const styleBytesSaved = styleSavings.reduce((sum, saved) => sum + saved, 0);
+
+  const scriptFiles = [];
+  for (const name of readdirSync(shared).sort()) {
+    const file = path.join(shared, name);
+    if (!name.endsWith(".js") || kept.has(file) || !statSync(file).isFile()) continue;
+    scriptFiles.push(file);
+  }
+  const packedStats = await mapConcurrent(scriptFiles, limit, (file) => packFileAsync(file));
+  let raw = 0;
+  let stored = 0;
+  let files = 0;
+  for (const [before, after] of packedStats) {
+    raw += before;
+    stored += after;
+    if (after < before) files += 1;
+  }
+  return { moved: coldPages.length, files, raw, stored, styleBytesSaved };
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const keepAt = args.indexOf("--keep");
@@ -160,7 +248,7 @@ if (import.meta.main) {
   const keep = args[keepAt + 1].split(",").filter(Boolean);
   const rest = args.filter((_, index) => index !== keepAt && index !== keepAt + 1);
   const [outdir, metafilePath, ...pages] = rest;
-  const result = packPages({
+  const result = await packPagesAsync({
     outdir: path.resolve(outdir),
     metafile: JSON.parse(readFileSync(metafilePath, "utf8")),
     keep,

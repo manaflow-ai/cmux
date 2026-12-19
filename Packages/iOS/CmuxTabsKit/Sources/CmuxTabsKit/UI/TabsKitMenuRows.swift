@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxAgentBrands
 import CmuxMobileSupport
 import SwiftUI
 
@@ -102,6 +103,9 @@ struct OverviewNewTabMenu: View, Equatable {
         a.options == b.options && a.side == b.side && a.actions === b.actions
     }
 
+    /// The trio image is drawn for the scheme the menu shows in (a scheme change runs it again).
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         Group {
             if options.count > 1 {
@@ -113,7 +117,14 @@ struct OverviewNewTabMenu: View, Equatable {
                         // `Image(tabsSymbol:)`: the app's own symbols (the agent's mark, Claude's and
                         // Codex's logos) too, which `systemImage:` does not load.
                         Button { actions(.newTab(option)) } label: {
-                            Label { Text(option.title) } icon: { Image(tabsSymbol: option.systemImage) }
+                            Label { Text(option.title) } icon: {
+                                // A system menu flattens its rows' views: the trio as an image.
+                                if let trio = AgentTrio(option.agents).uiImage(size: 15, dark: colorScheme == .dark) {
+                                    Image(uiImage: trio)
+                                } else {
+                                    Image(tabsSymbol: option.systemImage)
+                                }
+                            }
                         }
                     }
                 } label: {

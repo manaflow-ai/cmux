@@ -21,9 +21,21 @@
 // scrolled-up reader's anchor) keeps everything in view still. The turn's "Worked for" still always
 // closes (Lucas, 2026-11-11), never under the reader's eyes.
 import type { AcpmuxRow } from "../model";
+import { SUBAGENT_DONE } from "../subagents/subagentRows";
+import { opensTurn } from "../turnStart";
+import { messageRunRowId } from "./messageRuns";
 import { isThought } from "./thoughts";
 import { isRunning } from "./toolGroups";
 import { CLOSED_TURN_FOLD, isStopped, WORKED } from "./turns";
+
+/// Work rows a closed turn fold tucks away: tool calls/thoughts, completed/stopped subagent and
+/// background-command ends, and subagent replies back to the parent.
+const isFoldableWork = (row: AcpmuxRow): boolean =>
+  row.kind === "activity" ||
+  (row.kind === SUBAGENT_DONE && row.subagents?.[0]?.state !== "failed") ||
+  (row.kind === "backgroundTask" &&
+    (row.backgroundTask?.state === "completed" || row.backgroundTask?.state === "stopped")) ||
+  (row.kind === "user" && row.incoming?.kind === "message" && row.incoming.message.lineOrigin === "subagent");
 
 /// Rows of the running turn whose last thought the live view draws (thoughts.ts `keepLast`): the
 /// last row, and any row the turns mark `live`. The walk stops at the turn's prompt, so it is bounded
@@ -32,7 +44,7 @@ export function liveThoughtRows(rows: readonly AcpmuxRow[]): Set<string> {
   const ids = new Set<string>();
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
-    if (row.kind === "user") break;
+    if (opensTurn(row)) break;
     if ((index === rows.length - 1 || row.live === true) && row.items?.some(isThought)) ids.add(row.id);
   }
   return ids;
@@ -45,7 +57,7 @@ export function liveCallRows(rows: readonly AcpmuxRow[]): Set<string> {
   const ids = new Set<string>();
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
-    if (row.kind === "user") break;
+    if (opensTurn(row)) break;
     // A running call draws in the live line, not as a row of its own (`codexRuns`): it is not kept.
     if (
       row.kind === "activity" &&
@@ -61,7 +73,7 @@ export function liveCallRows(rows: readonly AcpmuxRow[]): Set<string> {
 export function endedFooter(rows: readonly AcpmuxRow[]): string | undefined {
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
-    if (row.kind === "user") return undefined;
+    if (opensTurn(row)) return undefined;
     if (row.kind === "turnSummary") return row.id;
   }
   return undefined;
@@ -74,7 +86,7 @@ export function stoppedFoldClosed(rows: readonly AcpmuxRow[]): string | undefine
   let stopped = false;
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
-    if (row.kind === "user") return stopped ? `${CLOSED_TURN_FOLD}${WORKED}-${row.id}` : undefined;
+    if (opensTurn(row)) return stopped ? `${CLOSED_TURN_FOLD}${WORKED}-${row.id}` : undefined;
     if (row.kind === "turnSummary" && !stopped) {
       if (!isStopped(row)) return undefined;
       stopped = true;
@@ -98,9 +110,9 @@ export function undrawnTurnRows(
   const seen = new Set<string>();
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
-    if (row.kind === "user") break;
-    if (drawn.has(row.id)) seen.add(row.id);
-    else if (row.kind === "activity" && !live.has(row.id)) hidden.add(row.id);
+    if (opensTurn(row)) break;
+    if (drawn.has(row.id) || drawn.has(messageRunRowId(row.id))) seen.add(row.id);
+    else if (isFoldableWork(row) && !live.has(row.id)) hidden.add(row.id);
   }
   return { hidden, seen };
 }
@@ -165,13 +177,21 @@ export class TurnEndKeep {
       this.working = false;
       this.ended = true;
       this.footerDue = true;
-      if (this.live.size > 0) this.kept = new Set([...this.kept, ...this.live]);
       if (onScreen) for (const id of onScreen) this.drawn.add(id);
+      // When the live turn reported what was on screen (`this.drawn`), only rows that were actually
+      // drawn on screen stay in `live`/`kept`. Under default `liveTurnWork: "folded"`, completed tool
+      // calls (e.g. `send_message`) were never drawn on screen, so they must stay hidden at turn end
+      // instead of popping into a held-open Worked for and causing a layout shift.
+      const live =
+        this.drawn.size > 0
+          ? new Set([...this.live].filter((id) => this.drawn.has(id) || this.drawn.has(messageRunRowId(id))))
+          : this.live;
+      if (live.size > 0) this.kept = new Set([...this.kept, ...live]);
       // Only a pass that knows what was on screen hides anything: with no transcript to read, the
       // end draws as it shapes.
       const { hidden, seen } =
         this.drawn.size > 0
-          ? undrawnTurnRows(rows, this.drawn, this.live)
+          ? undrawnTurnRows(rows, this.drawn, live)
           : { hidden: new Set<string>(), seen: new Set<string>() };
       if (hidden.size > 0) {
         this.hidden = new Set([...this.hidden, ...hidden]);
@@ -210,6 +230,24 @@ export class TurnEndKeep {
   /// Whether anything is kept.
   get holding(): boolean {
     return this.kept.size > 0 || this.folds.size > 0 || this.hidden.size > 0;
+  }
+
+  /// The reader toggled a turn's "Worked for" fold: drops any turn-end hold on that fold and clears
+  /// hidden undrawn work rows so closing a held-open fold collapses on the first click, and opening
+  /// a closed fold reveals all tucked work rows immediately.
+  releaseFold(id: string): "closed" | "released" | false {
+    const closedKey = `${CLOSED_TURN_FOLD}${id}`;
+    const wasHeldOpen = this.folds.has(id);
+    const wasHeldClosed = this.folds.has(closedKey);
+    if (!wasHeldOpen && !wasHeldClosed && this.hidden.size === 0) return false;
+    if (wasHeldOpen || wasHeldClosed) {
+      const next = new Set(this.folds);
+      next.delete(id);
+      next.delete(closedKey);
+      this.folds = next;
+    }
+    if (this.hidden.size > 0) this.hidden = new Set();
+    return wasHeldOpen ? "closed" : "released";
   }
 
   /// Lets go of what is kept once no kept or watched row is on screen (`onScreen`, the rows truly in

@@ -5,13 +5,15 @@ import XCTest
 /// and dark, at small, default, large and Accessibility text sizes; the screenshots
 /// (`buddy-<surface>-<look>-<size>`) are the review set:
 ///
-/// - `compose`: the New Workspace panel with New Agent Chat, and New Agent Workspace opened to its
+/// - `compose`: the New Workspace panel with New Agent Chat (since 2026-12-17 the trio of the
+///   person's most used agents, `AgentTrioMark`, not buddy), and New Agent Workspace opened to its
 ///   agents (Claude and Codex draw their own marks).
 /// - `rowmenu`: a workspace row's long-press menu, which lists its tabs by symbol.
 /// - `strip`, `drawer`, `palette`: an agent tab's chip, its tab drawer, and the Command Palette's
 ///   tab rows and Ask in New Agent Chat. A Claude or Codex tab draws its agent's logo
 ///   (`cmux.agent.claude`, `cmux.agent.codex`); buddy is the mark of an agent without one.
-/// - `newtab`: the Safari layout's tab overview with its (+) menu open.
+/// - `newtab`: the Safari layout's tab overview with its (+) menu open (New Agent Chat draws the
+///   agents' trio; buddy stays the mark of an agent tab with no logo).
 /// - `feed`: the Feed's "Asked you" caption over an agent's quoted request.
 final class AgentBuddySymbolUITests: XCTestCase {
     private static let sizes = [
@@ -105,7 +107,7 @@ final class AgentBuddySymbolUITests: XCTestCase {
         newTab(look, size, category)
     }
 
-    /// The Safari layout's tab overview, its (+) opened: New Agent Chat with buddy, Launch Claude
+    /// The Safari layout's tab overview, its (+) opened: New Agent Chat with the agents' trio, Launch Claude
     /// Teams and Launch Codex Teams with their logos (each drawn by `Image(tabsSymbol:)`).
     @MainActor
     private func newTab(_ look: String, _ size: String, _ category: String) {

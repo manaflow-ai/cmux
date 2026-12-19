@@ -153,6 +153,18 @@ jobs:
         timeout-minutes: 20
         with:
           persist-credentials: false
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitmodules
+            /.gitignore
+            /.github/actions/
+            /.node-version-22
+            /.cargo/
+            /scripts/ci/
+            /cmux-tui/
+            /workers/cmux-vm/cli/
+            /first-party-apps/cloud/server/
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: ./.github/actions/ci-infra-lay

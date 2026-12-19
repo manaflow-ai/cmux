@@ -118,46 +118,92 @@ def prefix_of(expr: str, param: str, text: str) -> str | None:
 def wrappers(files: dict[str, str]) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], str]]:
     """(caller -> prefix, caller -> declaring file): HomeRules' own calls and every static wrapper that
     forwards its op parameter to a known caller, to a fixed point."""
+    candidates: list[tuple[str, str, str, str, str, str]] = []
+    for path, text in files.items():
+        if "static" not in text or "String" not in text:
+            continue
+        func_matches = list(STATIC_FUNC_RE.finditer(text))
+        if not func_matches:
+            continue
+        type_matches = [(tm.start(), tm.group(1)) for tm in TYPE_RE.finditer(text)]
+        t_idx = 0
+        owner: str | None = None
+        for m in func_matches:
+            pos = m.start()
+            while t_idx < len(type_matches) and type_matches[t_idx][0] < pos:
+                owner = type_matches[t_idx][1]
+                t_idx += 1
+            if not owner:
+                continue
+            candidates.append((path, owner, m.group(1), m.group(2), text[m.end(): m.end() + 600], text))
+
     callers = dict(BASE_CALLERS)
     where: dict[tuple[str, str], str] = {}
+    caller_res: dict[tuple[str, str], re.Pattern[str]] = {
+        key: re.compile(r"\b" + key[0] + r"\." + key[1] + r"\(\s*([^,()]+(?:\\\([^)]*\))?[^,()]*)\s*,")
+        for key in callers
+    }
     changed = True
     while changed:
         changed = False
-        for path, text in files.items():
-            for m in STATIC_FUNC_RE.finditer(text):
-                func, param = m.group(1), m.group(2)
-                owner = enclosing_type(text, m.start())
-                if not owner or (owner, func) in callers:
+        for path, owner, func, param, body, text in candidates:
+            if (owner, func) in callers:
+                continue
+            for key, cprefix in list(callers.items()):
+                ctype, cfunc = key
+                if ctype not in body or cfunc not in body:
                     continue
-                body = text[m.end(): m.end() + 600]
-                for (ctype, cfunc), cprefix in list(callers.items()):
-                    call = re.search(r"\b" + ctype + r"\." + cfunc + r"\(\s*([^,()]+(?:\\\([^)]*\))?[^,()]*)\s*,", body)
-                    if not call:
-                        continue
-                    own = prefix_of(call.group(1), param, text)
-                    if own is None:
-                        continue
-                    callers[(owner, func)] = cprefix + own
-                    where[(owner, func)] = path
-                    changed = True
-                    break
+                call = caller_res[key].search(body)
+                if not call:
+                    continue
+                own = prefix_of(call.group(1), param, text)
+                if own is None:
+                    continue
+                new_key = (owner, func)
+                callers[new_key] = cprefix + own
+                where[new_key] = path
+                caller_res[new_key] = re.compile(
+                    r"\b" + owner + r"\." + func + r"\(\s*([^,()]+(?:\\\([^)]*\))?[^,()]*)\s*,"
+                )
+                changed = True
+                break
     return callers, where
 
 
 def called_ops(files: dict[str, str]) -> list[tuple[str, int, str, str]]:
     """(file, line, op as called, caller) for every literal op name passed to a known caller."""
     callers, where = wrappers(files)
+    compiled = [
+        (
+            ctype,
+            cfunc,
+            prefix,
+            where.get((ctype, cfunc)),
+            re.compile(r"\b" + ctype + r"\." + cfunc + r'\(\s*"((?:[^"\\]|\\.)*)"\s*[,)]'),
+            re.compile(r"\bSelf\." + cfunc + r'\(\s*"((?:[^"\\]|\\.)*)"\s*[,)]'),
+            f"{ctype}.{cfunc}",
+        )
+        for (ctype, cfunc), prefix in callers.items()
+    ]
     out = []
     for path, text in files.items():
-        for (ctype, cfunc), prefix in callers.items():
-            names = [ctype] + (["Self"] if where.get((ctype, cfunc)) == path else [])
-            for name in names:
-                for m in re.finditer(r"\b" + name + r"\." + cfunc + r'\(\s*"((?:[^"\\]|\\.)*)"\s*[,)]', text):
+        if '"' not in text:
+            continue
+        for ctype, cfunc, prefix, decl_path, type_re, self_re, label in compiled:
+            if ctype in text and cfunc in text:
+                for m in type_re.finditer(text):
                     literal = m.group(1)
                     if "\\(" in literal:
                         continue  # an interpolated name: not a fixed op
                     line = text.count("\n", 0, m.start()) + 1
-                    out.append((path, line, prefix + literal, f"{ctype}.{cfunc}"))
+                    out.append((path, line, prefix + literal, label))
+            if decl_path == path and "Self." in text and cfunc in text:
+                for m in self_re.finditer(text):
+                    literal = m.group(1)
+                    if "\\(" in literal:
+                        continue  # an interpolated name: not a fixed op
+                    line = text.count("\n", 0, m.start()) + 1
+                    out.append((path, line, prefix + literal, label))
     return out
 
 

@@ -3,9 +3,29 @@
 //! Strict: an unknown key is an error, so a misspelt key never silently falls
 //! back. Every error names the value it is about with a JSON pointer.
 
+// The crash ratchet keeps this crate at zero production panics
+// (plans/cmux-next/crash-elimination.md section 6), as in cmux-wallpaper.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented,
+        clippy::exit,
+        clippy::indexing_slicing
+    )
+)]
+
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::fmt;
+
+/// The largest WGSL shader program accepted (`program::MAX_SOURCE_BYTES` in
+/// `cmux-wallpaper`, available here without the `naga` shader compiler).
+pub const MAX_SOURCE_BYTES: usize = 64 * 1024;
 
 /// At most this many params (two `vec4<f32>` in `Frame.params`).
 pub const MAX_PARAMS: usize = 8;
@@ -123,7 +143,8 @@ impl fmt::Display for ManifestError {
 
 impl std::error::Error for ManifestError {}
 
-pub(crate) fn err(
+#[doc(hidden)]
+pub fn err(
     kind: ManifestErrorKind,
     pointer: impl Into<String>,
     message: impl Into<String>,
@@ -131,17 +152,21 @@ pub(crate) fn err(
     ManifestError { kind, pointer: pointer.into(), message: message.into() }
 }
 
-pub(crate) type Result<T> = std::result::Result<T, ManifestError>;
+#[doc(hidden)]
+pub type Result<T> = std::result::Result<T, ManifestError>;
 
-pub(crate) fn escape(key: &str) -> String {
+#[doc(hidden)]
+pub fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
-pub(crate) fn object<'a>(v: &'a Value, at: &str) -> Result<&'a Map<String, Value>> {
+#[doc(hidden)]
+pub fn object<'a>(v: &'a Value, at: &str) -> Result<&'a Map<String, Value>> {
     v.as_object().ok_or_else(|| err(ManifestErrorKind::WrongType, at, "must be an object"))
 }
 
-pub(crate) fn only_keys(o: &Map<String, Value>, at: &str, allowed: &[&str]) -> Result<()> {
+#[doc(hidden)]
+pub fn only_keys(o: &Map<String, Value>, at: &str, allowed: &[&str]) -> Result<()> {
     match o.keys().find(|k| !allowed.contains(&k.as_str())) {
         Some(k) => Err(err(
             ManifestErrorKind::UnknownKey,
@@ -152,11 +177,13 @@ pub(crate) fn only_keys(o: &Map<String, Value>, at: &str, allowed: &[&str]) -> R
     }
 }
 
-pub(crate) fn required<'a>(o: &'a Map<String, Value>, at: &str, key: &str) -> Result<&'a Value> {
+#[doc(hidden)]
+pub fn required<'a>(o: &'a Map<String, Value>, at: &str, key: &str) -> Result<&'a Value> {
     o.get(key).ok_or_else(|| err(ManifestErrorKind::Missing, at, format!("{key} is required")))
 }
 
-pub(crate) fn string(v: &Value, at: &str, max_chars: usize) -> Result<String> {
+#[doc(hidden)]
+pub fn string(v: &Value, at: &str, max_chars: usize) -> Result<String> {
     let s = v.as_str().ok_or_else(|| err(ManifestErrorKind::WrongType, at, "must be a string"))?;
     let n = s.chars().count();
     if n == 0 || n > max_chars {
@@ -172,7 +199,8 @@ pub(crate) fn string(v: &Value, at: &str, max_chars: usize) -> Result<String> {
     Ok(s.to_string())
 }
 
-pub(crate) fn number(v: &Value, at: &str, min: f64, max: f64) -> Result<f32> {
+#[doc(hidden)]
+pub fn number(v: &Value, at: &str, min: f64, max: f64) -> Result<f32> {
     let n = v.as_f64().ok_or_else(|| err(ManifestErrorKind::WrongType, at, "must be a number"))?;
     // Compare at the precision the value is stored in: a param's `min` of 0.1 is kept as
     // 0.1f32 (0.10000000149...), so a `default` or variant value of 0.1 must compare as
@@ -209,7 +237,8 @@ fn is_param_name(s: &str) -> bool {
 }
 
 /// A relative path inside the folder: no leading `/`, no `..`, no backslash.
-pub(crate) fn is_relative_path(s: &str) -> bool {
+#[doc(hidden)]
+pub fn is_relative_path(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 256
         && !s.starts_with('/')

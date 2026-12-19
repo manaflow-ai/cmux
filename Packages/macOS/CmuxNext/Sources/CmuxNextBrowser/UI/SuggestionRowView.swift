@@ -33,17 +33,19 @@ final class SuggestionRowView: NSView {
     private(set) var suggestion: BrowserSuggestion
     /// The site icon of a row that names a site (Chrome draws each match's favicon), from
     /// the address bar (`AddressBarView.rowFavicon`). Nil: kind glyphs only.
-    var faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)?
+    var faviconSource: ((_ url: URL, _ fetching: Bool, _ onUpdate: @escaping @MainActor (NSImage) -> Void) async -> NSImage?)?
     /// The page whose icon shows (or loads) now, and the load.
     private var faviconURL: URL?
     private var faviconFetched = false
+    private var faviconGeneration: UInt64 = 0
     private(set) var faviconTask: Task<Void, Never>?
     /// Called when this highlighted row finishes loading its site icon so the bar chip updates in sync.
     var onFaviconLoaded: (() -> Void)?
     /// True while the row draws a site icon instead of its kind glyph.
     private(set) var showsFavicon = false
 
-    init(suggestion: BrowserSuggestion, faviconSource: ((_ url: URL, _ fetching: Bool) async -> NSImage?)? = nil) {
+    init(suggestion: BrowserSuggestion, detail: String? = nil,
+         faviconSource: ((_ url: URL, _ fetching: Bool, _ onUpdate: @escaping @MainActor (NSImage) -> Void) async -> NSImage?)? = nil) {
         self.suggestion = suggestion
         self.faviconSource = faviconSource
         super.init(frame: .zero)
@@ -58,7 +60,7 @@ final class SuggestionRowView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilitySelected(false)
-        show(suggestion, force: true)
+        show(suggestion, detail: detail, force: true)
         // A density or `browser.omnibar.*` size change while the card is open redraws the row's
         // text and glyph at the new size (the card re-lays out the rows' height).
         density.update { [weak self] in
@@ -98,6 +100,8 @@ final class SuggestionRowView: NSView {
         if page != faviconURL || needsUpgradeFetch {
             faviconTask?.cancel()
             faviconTask = nil
+            faviconGeneration &+= 1
+            let generation = faviconGeneration
             if page != faviconURL {
                 // Another page: its glyph until its icon arrives.
                 faviconURL = page
@@ -109,8 +113,11 @@ final class SuggestionRowView: NSView {
                 faviconFetched = request.fetching
                 // task-owner: this row; cancelled when the row shows another page or upgrades to fetch.
                 faviconTask = Task { [weak self] in
-                    let image = await source(request.url, request.fetching)
-                    guard !Task.isCancelled, let self, self.faviconURL == page else { return }
+                    let image = await source(request.url, request.fetching) { [weak self] fresh in
+                        guard let self, self.faviconGeneration == generation, self.faviconURL == page else { return }
+                        self.showFavicon(fresh)
+                    }
+                    guard !Task.isCancelled, let self, self.faviconGeneration == generation, self.faviconURL == page else { return }
                     self.faviconTask = nil
                     if let image { self.showFavicon(image) }
                 }
@@ -186,9 +193,15 @@ final class SuggestionRowView: NSView {
     }
 
     private func showFavicon(_ image: NSImage) {
-        let sized = image.copy() as? NSImage ?? image
         let side = OmnibarStyle.iconSide
-        sized.size = NSSize(width: side, height: side)
+        let target = NSSize(width: side, height: side)
+        let sized: NSImage
+        if image.size == target {
+            sized = image
+        } else {
+            sized = image.copy() as? NSImage ?? image
+            sized.size = target
+        }
         showsFavicon = true
         iconKind = nil
         icon.image = sized

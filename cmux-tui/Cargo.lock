@@ -107,7 +107,7 @@ dependencies = [
  "cmux-usage-patterns",
  "cmux-usage-share",
  "cmux-vault-egress",
- "cmux-wallpaper",
+ "cmux-wallpaper-signature",
  "cmux-web-route",
  "cmux-wg",
  "cmux-wire-lockstep",
@@ -1579,9 +1579,11 @@ name = "cmux-app-manifest"
 version = "0.1.0"
 dependencies = [
  "cmux-action-catalog",
+ "cmux-app-manifest",
  "cmux-config",
  "cmux-embed",
  "cmux-wallpaper",
+ "cmux-wallpaper-manifest",
  "hex",
  "jsonschema",
  "regex",
@@ -4515,7 +4517,23 @@ dependencies = [
 name = "cmux-wallpaper"
 version = "0.1.0"
 dependencies = [
+ "cmux-wallpaper-manifest",
+ "cmux-wallpaper-signature",
  "naga",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-wallpaper-manifest"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-wallpaper-signature"
+version = "0.1.0"
+dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",

@@ -254,12 +254,6 @@ public struct WorkspaceScreen: View {
             // composer field read `workspace.<id>` instead of `chat.composer.field`.
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("workspace.\(source.workspaceID)")
-            // New Agent Chat With…: the Mac's agents and models.
-            .sheet(isPresented: Binding(get: { source.choosingAgent }, set: { source.choosingAgent = $0 })) {
-                AgentChooser(load: { [source] in try await source.agentCatalog() },
-                             start: { [source] start in source.startAgentChat(start) })
-                    .presentationDetents([.medium, .large])
-            }
             // + › Screen Sharing: the account's Macs; this workspace's Mac connects at once.
             .sheet(isPresented: Binding(get: { source.showingScreenSharing }, set: { source.showingScreenSharing = $0 })) {
                 if let screenSharing {
@@ -429,7 +423,6 @@ public struct WorkspaceScreen: View {
         case .close(let id): Task { _ = await source.close(id) }
         case .exit: source.exit()
         case .palette(let shown): source.palette = shown ? .actions : nil
-        case .agentChooser(let shown): source.choosingAgent = shown
         case .agentChats(let shown): source.showsAgentChats = shown
         case .chatFace(let id, let chat): source.swapTerminalChat(id, to: chat ? .chat : .terminal)
         case .rename(let id, let shown): source.renamingTab = shown ? source.workspaceTab(id) : nil
@@ -457,8 +450,6 @@ public final class WorkspaceDemoDirector {
         case exit
         /// The command palette's sheet, open or closed.
         case palette(Bool)
-        /// New Agent Chat With…'s sheet, open or closed.
-        case agentChooser(Bool)
         /// The Chats list pushed over the workspace, or popped.
         case agentChats(Bool)
         /// A Claude Code or Codex terminal tab's chat face (true) or terminal face.

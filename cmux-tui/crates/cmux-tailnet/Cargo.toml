@@ -9,7 +9,7 @@ build = "build.rs"
 links = "tailscale"
 
 [dependencies]
-cmux-egress = { workspace = true, features = ["blocking"] }
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["blocking"] }
 serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true

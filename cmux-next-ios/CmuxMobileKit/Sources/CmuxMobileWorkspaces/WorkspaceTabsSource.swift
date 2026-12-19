@@ -512,15 +512,17 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// What the Mac can open in this workspace right now, then what it can't
     /// yet with why (a tap says why instead of opening). Every option that
     /// opens becomes a real tab on the Mac. Agent chats are one model-agnostic
-    /// entry, as on the Mac (New Agent Chat: its default agent), plus a chooser
-    /// for another agent or model.
+    /// entry, as on the Mac (New Agent Chat: its default agent); another agent or
+    /// model is the new chat's own composer picker.
     public var newTabOptions: [TabsKitNewTabOption] {
         guard let workspace = workspaceSnapshot, let creator else { return [] }
         let kinds = creator.backend.tabKinds(on: workspace.macID)
         var options: [TabsKitNewTabOption] = []
         for kind in kinds {
-            options.append(Self.option(kind))
-            if case .agent = kind { options.append(Self.chooseAgentOption) }
+            var option = Self.option(kind)
+            // The Mac's default agent: the person's most used agents' trio (none: buddy stays).
+            if kind == .agentChat { option.agents = newChatTrios.agents(mac: workspace.macID) }
+            options.append(option)
         }
         // Launch Claude Teams and Launch Codex Teams (the Mac's palette rows): a terminal that
         // runs the team, while this Mac opens terminals for the phone. Each only while its
@@ -536,6 +538,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if offersScreenSharing { options.append(Self.screenSharingOption) }
         return options
     }
+
+    /// Each Mac's New Agent Chat trio (+ › New Agent Chat, the palette's rows); tests set their own.
+    @ObservationIgnored var newChatTrios: NewChatTrios = .shared
 
     static let teamsPrefix = "teams:"
     /// Where the unfinished features' DEV switches are read (`UnfinishedFeature`); tests set their own.
@@ -579,8 +584,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
     static let unavailablePrefix = "unavailable:"
     /// The Mac's wording for an agent chat (`palette.newAgentChat`).
     static let newAgentChatTitle = "New Agent Chat"
-    static let chooseAgentOption = TabsKitNewTabOption(id: "agent-choose", title: "New Agent Chat With…",
-                                                       systemImage: "slider.horizontal.3", kind: TabsKitTabKind("agent"))
 
     static func option(_ kind: NewTabKind) -> TabsKitNewTabOption {
         switch kind {
@@ -607,10 +610,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return option.id == "browser" ? .browser : .terminal
     }
 
-    // MARK: Agent chooser
-
-    /// The agent chooser is up (New Agent Chat With…): the screen shows it as a sheet.
-    public var choosingAgent = false
+    // MARK: The Mac's agents
 
     /// The Mac's agents as this workspace read them last (``agentChoices()``), when, the read in
     /// flight, and the chats reading them.
@@ -619,15 +619,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored private var agentsReader: NewChatPicker?
     @ObservationIgnored private var agentListeners: [UUID: AsyncStream<[AgentHarnessChoice]>.Continuation] = [:]
 
-    /// The Mac's agents for the chooser.
+    /// The Mac's agents and their models (``agentChoices()``).
     public func agentCatalog() async throws -> AgentCatalog {
         guard let workspace, let creator else { throw WorkspaceCreationError("Connect to \(macName) first.") }
         return try await creator.backend.agentCatalog(on: workspace.macID)
     }
 
-    /// The chooser's Start Chat: a chat with that agent and model.
+    /// A chat with that agent and model (a started chat's pick of another agent's model).
     public func startAgentChat(_ start: AgentChatStart) {
-        choosingAgent = false
         beginTab(Self.option(.agent(start)))
     }
 
@@ -781,7 +780,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if pendingLayoutUndo != nil { pendingLayoutUndo = nil }
         if showsAgentChats { showsAgentChats = false }
         if palette != nil { palette = nil }
-        if choosingAgent { choosingAgent = false }
         if showingScreenSharing { showingScreenSharing = false }
         if movingTab != nil { movingTab = nil }
         if addingToGroupTab != nil { addingToGroupTab = nil }
@@ -1111,10 +1109,6 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     @discardableResult
     func beginTab(_ option: TabsKitNewTabOption) -> TabsKitTab.ID? {
-        if option.id == Self.chooseAgentOption.id {
-            choosingAgent = true
-            return nil
-        }
         if option.id == Self.screenSharingOption.id {
             // Hidden (UnfinishedFeature.screenSharing) or signed out: + never lists it; a stale
             // option opens nothing.
@@ -1312,8 +1306,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             },
             // The composer's Fork Conversation…: the tab menu's question of where the copy opens.
             forkTo: { [weak self] in self?.askForkDestination(id) },
-            // A started chat's pick of another agent's model: a new chat on it, as New Agent Chat
-            // With… starts one (the Mac's `chat.new {harness}`).
+            // A started chat's pick of another agent's model: a new chat on it (the Mac's
+            // `chat.new {harness}`).
             newChat: { [weak self] start in self?.startAgentChat(start) },
             agents: { [weak self] in self?.agentChoices() ?? AsyncStream { $0.finish() } }
         )
@@ -2185,8 +2179,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == opened.id }) != true {
                 store.appendTab(opened, to: workspaceID)
             }
-            // The terminal sent it to the Mac on purpose (Open on Mac, a Mac-only address): no rule moves it.
-            native.keepWhereItIs(tab: opened.id, macID: workspace.macID)
+            // A browser tab like any other: Open New Pages places it (a Mac-only address streams
+            // under every choice).
+            if streamed.isLive {
+                var linked = opened
+                if linked.url == nil { linked.url = url }
+                placeNewBrowserTab(linked, announce: true)
+            }
             activate(opened.id)
             openedTab = opened.id
         } catch {
