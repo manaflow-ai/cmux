@@ -12,7 +12,7 @@ extension ServerMachineSession {
         let compatibility = machines.compatibility(of: session.daemon)
         let status: SidebarMachine.Status
         if let link = session.link {
-            status = switch SidebarBridge.sshStatus(link, compatibility: compatibility) {
+            status = switch SidebarBridge.sshStatus(link, compatibility: compatibility, headers: machines.headers) {
             // Nothing to install from here: the brain's binaries belong to its installer.
             case .installRequired, .installing: .unreachable
             case let other: other
