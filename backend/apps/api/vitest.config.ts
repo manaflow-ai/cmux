@@ -3,6 +3,7 @@ import { exportJWK, exportPKCS8, generateKeyPair } from "jose"
 import { createHash } from "node:crypto"
 import { defineConfig } from "vitest/config"
 import { cloudAllowedTeams } from "./test/setup/cloud-teams.ts"
+import { NODE_COMPATIBLE_API_TESTS } from "./test/setup/node-compatible-tests.ts"
 import { tmpdir } from "node:os"
 import { writeChiefVmSource } from "./scripts/gen-chief-vm-source.ts"
 
@@ -46,12 +47,10 @@ const testUser = (sub: string) => `user_${createHash("sha256").update(`stack:454
 const fakeJwt = (exp: number) => ["e30", Buffer.from(JSON.stringify({ exp })).toString("base64url"), "sig"].join(".")
 const kek = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64")
 
+const nodeCompatibleTests = [...NODE_COMPATIBLE_API_TESTS]
+
 export default defineConfig({
   test: {
-    // test-node/ runs under Node (vitest.node.config.ts): tests there spawn local programs, which workerd cannot.
-    include: ["test/**/*.test.ts"],
-    // Loads the Worker once per test file before any test runs (test/setup/warm-worker.ts).
-    setupFiles: ["./test/setup/warm-worker.ts"],
     // The full parallel run of every file (309 s on a 32 vCPU Freestyle VM, 2026-10-16) makes each case about 9x
     // slower than when its file runs alone: cases of 0.5 s alone took 4.5 to 5.8 s, past the 5 s default. 20 s keeps
     // over 3x headroom over the slowest case without its own timeout. It hides nothing: the slow-tests reporter lists
@@ -72,10 +71,29 @@ export default defineConfig({
       ...(process.env.GITHUB_ACTIONS === "true" ? ["github-actions"] : []),
       ...(process.env.VITEST_JSON_OUT ? ["json"] : [])
     ],
-    ...(process.env.VITEST_JSON_OUT ? { outputFile: { json: process.env.VITEST_JSON_OUT } } : {})
-  },
-  plugins: [
-    cloudflareTest({
+    ...(process.env.VITEST_JSON_OUT ? { outputFile: { json: process.env.VITEST_JSON_OUT } } : {}),
+    // Pure unit tests under test/ run in Node without paying per-file workerd isolate startup or warm-worker.ts;
+    // Worker/DO integration tests run in the cloudflareTest workerd project. test-node/ stays on vitest.node.config.ts.
+    projects: [
+      {
+        test: {
+          name: "node",
+          environment: "node",
+          include: nodeCompatibleTests,
+          testTimeout: 20_000
+        }
+      },
+      {
+        test: {
+          name: "workerd",
+          include: ["test/**/*.test.ts"],
+          exclude: nodeCompatibleTests,
+          // Loads the Worker once per test file before any test runs (test/setup/warm-worker.ts).
+          setupFiles: ["./test/setup/warm-worker.ts"],
+          testTimeout: 20_000
+        },
+        plugins: [
+          cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
         bindings: {
@@ -174,5 +192,8 @@ export default defineConfig({
         }
       }
     })
-  ]
+        ]
+      }
+    ]
+  }
 })
