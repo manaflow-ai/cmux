@@ -206,7 +206,7 @@ struct NativeBrowserProblem: View {
                     .padding(.top, copy.primary == nil ? 20 : 8)
             }
             if mirrorFailed {
-                Text("Couldn't reach the Mac to mirror this tab. Try again.")
+                Text("Couldn't reach the Mac to mirror this tab.")
                     .font(theme.type.meta)
                     .foregroundStyle(theme.colors.dangerText)
                     .multilineTextAlignment(.center)
