@@ -19,7 +19,7 @@ on:
         type: string
         default: ""
       only:
-        description: "The one job id to run (a bisect probe): tooling-tests. Empty: every job."
+        description: "The one job id to run (a bisect probe): tooling-tests or manual-lane. Empty: every job."
         type: string
         default: ""
   workflow_dispatch:
@@ -705,3 +705,110 @@ jobs:
           path: ${{ runner.temp }}/tooling-reuse/tooling-passed.json
           retention-days: 3  # retention-class: report
           if-no-files-found: ignore
+
+  # Every test whose registry lane is `manual`: no pull-request step runs those files, so one went red and stayed red
+  # unseen (tests/test_ci_fork_runner_routing.py, parked manual while red at b8a52340). This runs them at the merged
+  # tip once a batch window; the batch's judge reads each `FAILED: path` line as its own test and bisects a new one.
+  # A pull request never runs this job, so it never blocks one (the warn-only registry rule, Leo 2026-11-05).
+  manual-lane:
+    name: manual-lane
+    if: ${{ (inputs.only == '' || inputs.only == 'manual-lane') && github.repository == 'manaflow-ai/cmux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    permissions:
+      contents: read
+    timeout-minutes: 40
+    steps:
+      # A persistent pool VM keeps the last job's checkout as a git cache. One left sparse (patterns, skip-worktree
+      # bits) or with a ref to a missing object makes actions/checkout leave files out or fail (runs 44739498261 and
+      # 44733869883, 2026-11-20); remove it so checkout clones fresh. Its manual test: test_ci_reused_sparse_checkout.py.
+      - name: Remove a reused workspace left sparse or broken (self-hosted Linux)
+        id: setup-reused-workspace
+        working-directory: ${{ github.workspace }}
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && [ -e "$GITHUB_WORKSPACE/.git" ] || exit 0
+          cd "$GITHUB_WORKSPACE"
+          why=""
+          if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
+            why="sparse"
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
+            why="skip-worktree entries"
+          elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
+            why="HEAD does not resolve"
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
+            why="a ref names a missing object"
+          else
+            exit 0
+          fi
+          echo "reused workspace on ${RUNNER_NAME:-this runner}: $why; removing it so checkout starts clean"
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
+        with:
+          ref: ${{ inputs.sha || '' }}
+          persist-credentials: false
+          # HEAD^1: a pull request's base for the registry check.
+          fetch-depth: 2
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: tests
+          what: tests
+      # A self-hosted Linux host reuses its workspace: drop the submodule checkouts a previous job
+      # left there (a no-op on Blacksmith, which starts with none).
+      - name: Drop stale submodule checkouts (self-hosted reused workspace)
+        id: setup-submodules
+        run: scripts/ci/reset-stale-submodules.sh
+
+      # Four of these tests and the registry check read workflows with PyYAML. Fleet Linux and Blacksmith images
+      # carry it, but a mini's python3 does not (ModuleNotFoundError: yaml on cmux14, 2026-11-03), so the job
+      # puts its own copy first on PATH wherever it lands. pytest-xdist runs the two slowest files (the
+      # webviews runner's and the web lint hook's tests, about 80 s each, nearly all of it waiting on
+      # subprocesses and their timeouts at about 0.2 cores) four tests at a time; every test still runs,
+      # each in its own temporary directory. A persistent host (the cmux-linux pool, a mini) keeps the venv
+      # below ~/.cache, named for the pins and the interpreter, so a later job reuses it instead of a pip
+      # install (4 to 10 s on every job, 2026-11-24); one that no longer imports is built again.
+      - name: Prepare tooling-test Python (PyYAML, pytest-xdist)
+        id: setup-python
+        run: |
+          set -euo pipefail
+          pins=(PyYAML==6.0.3 pytest==8.3.5 pytest-xdist==3.6.1)
+          key="$( { python3 -c 'import sys; print(sys.version, sys.executable)'; printf '%s\n' "${pins[@]}"; } | sha256sum | cut -c1-16)"
+          cache="${XDG_CACHE_HOME:-$HOME/.cache}/cmux-ci"
+          mkdir -p "$cache" 2>/dev/null && [ -w "$cache" ] || cache="$RUNNER_TEMP"
+          venv="$cache/tooling-tests-venv-$key"
+          build() {
+            rm -rf "$1"
+            bash scripts/ci/venv-with-packages.sh "$1" "${pins[@]}"
+            touch "$1/.complete"
+          }
+          if [ -e "$venv/.complete" ] && "$venv/bin/python" -c 'import yaml, pytest, xdist' 2>/dev/null; then
+            echo "reusing $venv"
+          else
+            # A venv's scripts name its own path, so it is built where it stays, by one job at a time (a lock over
+            # 15 minutes old is a dead job's); a job that finds another building it builds its own in RUNNER_TEMP.
+            find "$cache" -maxdepth 1 -name "tooling-tests-venv-$key.lock" -mmin +15 -exec rmdir {} + 2>/dev/null || true
+            if mkdir "$venv.lock" 2>/dev/null; then
+              trap 'rmdir "$venv.lock" 2>/dev/null || true' EXIT
+              build "$venv"
+            else
+              venv="$RUNNER_TEMP/tooling-tests-venv"
+              build "$venv"
+            fi
+          fi
+          echo "$venv/bin" >> "$GITHUB_PATH"
+
+      - name: Validate the manual-lane sweep selection
+        run: python3 tests/test_ci_manual_lane_sweep.py
+
+      - name: Run every manual-lane test
+        timeout-minutes: 30
+        run: python3 scripts/ci/run_python_test_lane.py --manual-sweep --jobs 4 --timeout 300
