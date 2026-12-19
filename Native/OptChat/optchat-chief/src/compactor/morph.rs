@@ -107,6 +107,7 @@ struct Charge {
 
 struct Stats {
     generation: u64,
+    served_model: Option<String>,
     opened: Instant,
     wait: Duration,
     prompts: u32,
@@ -202,6 +203,7 @@ impl Morph {
         };
         let wait = opened.elapsed();
         let mut charge = None;
+        let mut served_model = None;
         let mut sent = false;
         // Recheck the daemon and resolve the key and endpoint together
         // after queueing. Never keep a revoked provider alive across nodes.
@@ -223,7 +225,7 @@ impl Morph {
                 Ok(mut permit) => {
                     let body = messages(&self.model, request, followups);
                     sent = true;
-                    self.send(provider, body, &mut permit, &mut charge)
+                    self.send(provider, body, &mut permit, &mut charge, &mut served_model)
                 }
             },
         };
@@ -244,6 +246,7 @@ impl Morph {
         let mut nodes = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
         let stats = nodes.entry(request.node).or_insert(Stats {
             generation,
+            served_model: None,
             opened,
             wait: Duration::ZERO,
             prompts: 0,
@@ -252,6 +255,9 @@ impl Morph {
             error: None,
         });
         stats.wait += wait;
+        if served_model.is_some() {
+            stats.served_model = served_model;
+        }
         stats.prompts += u32::from(sent);
         stats.error = result.as_ref().err().map(|e| e.message.clone());
         // Only report a total if every attempt reported its share.
@@ -274,6 +280,7 @@ impl Morph {
         body: Value,
         permit: &mut budget::Permit<'_>,
         charge: &mut Option<Charge>,
+        served_model: &mut Option<String>,
     ) -> Result<Reply, ModelError> {
         // Neither error bodies nor transport errors (which can include
         // request URLs) belong in traces or the user's chat.
@@ -303,6 +310,7 @@ impl Morph {
         // have used the estimated tokens even if its usage never arrives.
         permit.received(None);
         let value = response_json(response.into_reader())?;
+        *served_model = super::receipt_model(value["model"].as_str());
         *charge = counts(&value["usage"]);
         permit.received(charge.as_ref().map(|c| c.total));
         reply(&value)
@@ -327,6 +335,7 @@ impl Morph {
             "harness": owner.spec.harness,
             "transport": "chat.completions",
             "model": self.model,
+            "served_model": stats.served_model,
             "ms": ms,
             "prompts": stats.prompts,
             "usage": stats.usage.as_ref().map(crate::trace::usage),
@@ -340,7 +349,7 @@ impl Morph {
         owner.say(&format!(
             "compactor {} ({}, chat completions): {ms} ms, {} prompt(s), {}",
             node_label(node),
-            self.model,
+            stats.served_model.as_deref().unwrap_or(&self.model),
             stats.prompts,
             stats.error.as_deref().unwrap_or("ok"),
         ));

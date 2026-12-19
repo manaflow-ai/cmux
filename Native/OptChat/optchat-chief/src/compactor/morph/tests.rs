@@ -156,6 +156,7 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
         "user: RC-77 stays in staging even if signed. Use build 42 for 東京. No production deploy.";
     let with_reasoning = |text: &str, count: u64| {
         let mut value = response(text);
+        value["model"] = json!("morph-served-revision");
         value["usage"]["completion_tokens_details"] = json!({"reasoning_tokens": count});
         value
     };
@@ -166,7 +167,11 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
             ("200 OK", with_reasoning("user: ping", 0)),
             ("200 OK", with_reasoning(&"界".repeat(200), 173)),
             ("200 OK", with_reasoning(leaf, 141)),
-            ("200 OK", response(merged)),
+            ("200 OK", {
+                let mut value = response(merged);
+                value["model"] = json!("private text that is not a model ID");
+                value
+            }),
         ],
     );
     let system = crate::prompt::compactor_system_text();
@@ -234,10 +239,13 @@ fn probe_leaf_size_retry_and_merge_use_only_the_compaction_contract() {
     );
     // Reasoning is part of the 390 output tokens above. Never count it twice.
     assert_eq!(retry["reasoning_tokens"], 314);
+    assert_eq!(retry["served_model"], "morph-served-revision");
+    assert_eq!(retry["model"], MODEL);
     let probe = nodes.iter().find(|v| v["node"] == "probe").unwrap();
     assert_eq!(probe["reasoning_tokens"], 0);
     let merge = nodes.iter().find(|v| v["node"] == "0+2").unwrap();
     assert!(merge["reasoning_tokens"].is_null());
+    assert!(merge["served_model"].is_null());
     assert!(!format!("{events:?}").contains("private"));
     assert_eq!(retry["transport"], "chat.completions");
     assert_eq!(retry["timing"]["session_start_ms"], 0);

@@ -624,6 +624,8 @@ struct Live {
     route: String,
     /// Capture the requested model at start, before a fallback can change it.
     model: Option<String>,
+    /// The last model named by the harness, which may have resolved an alias.
+    served_model: Option<String>,
     purpose: Option<crate::brain::reaction_wake::JudgePurpose>,
     opened: Instant,
     prompts: u32,
@@ -1204,6 +1206,7 @@ impl AcpmuxCompactor {
                     ours,
                     route,
                     model,
+                    served_model: None,
                     purpose: overridden.map(|choice| choice.purpose),
                     opened: Instant::now(),
                     prompts: 0,
@@ -1470,6 +1473,28 @@ impl AcpmuxCompactor {
         blocks: Vec<Value>,
         started: &dyn Fn(),
     ) -> Result<Reply, ModelError> {
+        // Auxiliary calls and a few retry paths end the session before
+        // call_started records its result. Record failures before teardown.
+        self.prompt_inner(node, session, blocks, started)
+            .inspect_err(|error| {
+                if let Some(live) = self
+                    .live
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get_mut(&node)
+                {
+                    live.error = Some(error.message.clone());
+                }
+            })
+    }
+
+    fn prompt_inner(
+        &self,
+        node: NodeId,
+        session: &str,
+        blocks: Vec<Value>,
+        started: &dyn Fn(),
+    ) -> Result<Reply, ModelError> {
         let n = self.prompts.fetch_add(1, Ordering::SeqCst);
         let before = self
             .live
@@ -1575,6 +1600,14 @@ impl AcpmuxCompactor {
             .get_mut(&node)
         {
             l.seq = fold.seq();
+            if let Some(model) = fold
+                .requests()
+                .iter()
+                .rev()
+                .find_map(|r| receipt_model(r.model.as_deref()))
+            {
+                l.served_model = Some(model);
+            }
         }
         if let Some(error) = fold.ended().and_then(|e| e.error.clone()) {
             return Err(ModelError::new(format!("compactor turn: {error}")));
@@ -1905,6 +1938,7 @@ impl AcpmuxCompactor {
                 "usage_key": format!("{}:{}", node.name(), live.id),
                 "harness": live.route,
                 "model": live.model,
+                "served_model": live.served_model,
                 "ms": live.opened.elapsed().as_millis() as u64,
                 "prompts": live.prompts,
                 "usage": live.usage.as_ref().map(crate::trace::usage),
@@ -1960,11 +1994,28 @@ impl AcpmuxCompactor {
         self.say(&format!(
             "{what} ({}, {}): {:.1} s, {} prompt(s), {tokens}{cost}",
             live.route,
-            live.model.as_deref().unwrap_or("default model"),
+            live.served_model
+                .as_deref()
+                .or(live.model.as_deref())
+                .unwrap_or("default model"),
             live.opened.elapsed().as_secs_f64(),
             live.prompts
         ));
     }
+}
+
+/// A provider can omit a model. Only accept a bounded model ID from the
+/// receipt, never a block of text supplied by the response.
+fn receipt_model(model: Option<&str>) -> Option<String> {
+    model
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 200
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_./:+@".contains(&b))
+        })
+        .map(str::to_owned)
 }
 
 fn trace_context(request: &CompactRequest) -> Value {

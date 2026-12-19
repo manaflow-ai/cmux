@@ -111,6 +111,60 @@ fn memory_review_reaction_and_image_keep_distinct_usage_labels() {
 }
 
 #[test]
+fn auxiliary_failures_and_served_models_reach_the_ledger() {
+    use optchat_chief::brain::images::Describe;
+    use optchat_chief::brain::{JudgeAsk, ReactionJudge};
+    use optchat_chief::trace::Trace;
+
+    let dir = tempfile::tempdir().unwrap();
+    let traces = dir.path().join("traces");
+    let agents = FakeAgents::new(Box::new(|_, _| {
+        vec![
+            json!({"dir":"in","kind":"claude.assistant","msg":{"type":"assistant","message":{
+                "model":"claude-receipt","id":"msg_1","usage":{"input_tokens":2,"output_tokens":8}
+            }}}),
+            update(
+                "agent_message_chunk",
+                json!({"content":{"type":"text","text":"ready"}}),
+            ),
+        ]
+    }));
+    let (backend, _) = compactor(dir.path(), &agents);
+    let backend = backend.with_trace(Trace::open(&traces, false).unwrap());
+    let ask = JudgeAsk {
+        harness: None,
+        model: Some("claude-alias".to_owned()),
+        effort: None,
+        prompt: "question".to_owned(),
+    };
+    agents.inner.lock().unwrap().answer = Some(json!({"stopReason":"cancelled"}));
+    assert!(backend.judge(&ask).is_err());
+    agents.inner.lock().unwrap().answer = Some(json!({"stopReason":"max_tokens"}));
+    assert!(
+        backend
+            .describe(vec![json!({"type":"text","text":"image"})])
+            .is_err()
+    );
+    assert_eq!(backend.judge(&ask).unwrap(), "ready");
+    let events = optchat_chief::report::read(&traces, 0).unwrap();
+    let mut fold = optchat_chief::usage::Fold::new();
+    let units: Vec<_> = events
+        .iter()
+        .filter_map(|e| fold.observe(e, "trace"))
+        .collect();
+    assert_eq!(units.len(), 3);
+    assert_eq!(units[0].status.as_deref(), Some("error"));
+    assert_eq!(units[1].status.as_deref(), Some("error"));
+    assert_eq!(units[2].status.as_deref(), Some("ok"));
+    assert_eq!(units[2].model.as_deref(), Some("claude-receipt"));
+    assert!(
+        events
+            .iter()
+            .any(|e| e["model"] == "claude-alias" && e["served_model"] == "claude-receipt")
+    );
+}
+
+#[test]
 fn a_session_name_acpmux_keeps_taken_gets_a_fresh_name_and_the_node_is_built() {
     let dir = tempfile::tempdir().unwrap();
     let agents = FakeAgents::new(answers());

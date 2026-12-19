@@ -52,6 +52,10 @@ pub struct Line {
     pub ts: u64,
     /// `turn`, `compactor` or `subagent`.
     pub kind: String,
+    /// A non-summary use of a compactor slot. The billing kind and
+    /// request ID stay stable when a trace is backfilled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
     /// The turn key, the compactor node (`5236+4`) or the subagent id.
     pub key: String,
     /// The subagent id (`a241`) of a `subagent` line.
@@ -216,7 +220,8 @@ impl Fold {
                         .or_else(|| opt_s(event, "node"))
                         .unwrap_or_default(),
                 );
-                line.model = opt_s(event, "model");
+                line.purpose = crate::trace::auxiliary(event).map(str::to_owned);
+                line.model = opt_s(event, "served_model").or_else(|| opt_s(event, "model"));
                 line.status = Some(if event["ok"] == false { "error" } else { "ok" }.to_owned());
                 let timing = event.get("timing").unwrap_or(&Value::Null);
                 line.start_ms = opt_u(timing, "session_start_ms");
@@ -961,7 +966,7 @@ fn group(by: By, chief: &Chief, line: &Line) -> (String, String) {
         By::Chief => return (chief.id.clone(), chief.label.clone()),
         By::Agent => match line.kind.as_str() {
             "turn" => "chief".to_owned(),
-            "compactor" => "compactor".to_owned(),
+            "compactor" => line.purpose.as_deref().unwrap_or("compactor").to_owned(),
             _ => line.agent.clone().unwrap_or_else(unknown),
         },
         By::Model => line.model.clone().unwrap_or_else(unknown),
@@ -1066,6 +1071,7 @@ pub fn summarize(chiefs: &[(Chief, Vec<Line>)], q: &Query) -> Value {
             "ts": l.ts,
             "chief": c.id,
             "kind": l.kind,
+            "purpose": l.purpose,
             "agent": l.agent,
             "key": l.key,
             "model": l.model,

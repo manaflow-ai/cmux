@@ -492,7 +492,7 @@ pub fn summaries(events: &[Value]) -> Vec<Value> {
                 let names = &mut rows[k]["tool_names"];
                 names[&name] = json!(names[&name].as_u64().unwrap_or(0) + 1);
             }
-            "node" => match open {
+            "node" if crate::trace::auxiliary(e).is_none() => match open {
                 Some(k) => {
                     rows[k]["nodes_during"] =
                         json!(rows[k]["nodes_during"].as_u64().unwrap_or(0) + 1);
