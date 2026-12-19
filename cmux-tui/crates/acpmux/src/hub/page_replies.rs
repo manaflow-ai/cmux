@@ -70,6 +70,9 @@ pub(crate) struct PageReplies {
     /// Where each subagent's records start in its chat's log, once a read proved it
     /// (`subagent_starts.rs`): its later pages read from there.
     pub(crate) starts: super::paging::subagent_starts::SubagentStarts,
+    /// Per-session cache of image ids named by prompts (`prompt_images.rs`), invalidated on
+    /// `log_stamp` change so repeated `_acpmux/attachment` lookups avoid rescanning the log.
+    pub(crate) prompt_images: super::prompt_images::PromptImageNames,
 }
 
 /// The ask's key: its params as sent, less `_meta` (who sent it, not what it asks).
