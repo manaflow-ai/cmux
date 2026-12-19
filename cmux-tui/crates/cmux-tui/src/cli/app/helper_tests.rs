@@ -105,6 +105,12 @@ fn each_verb_sends_its_method_and_params() {
             json!({ "socket": "/tmp/helper.sock" }),
             Some(WAITING_RUN_TIMEOUT),
         ),
+        (
+            &["helper", "doctor", "My Helper"],
+            "remoteLayer.helpers.doctor",
+            json!({ "helper": "My Helper" }),
+            Some(WAITING_RUN_TIMEOUT),
+        ),
         (&["helper", "state"], "remoteLayer.state", json!({}), Some(READ_TIMEOUT)),
         (
             &["helper", "state", "--tab", "rl_1"],
@@ -171,6 +177,8 @@ fn paths_are_made_absolute() {
     assert_eq!(params["path"], cwd_joined("Helper.app"));
     let (_, params, _) = sent(&["helper", "check", "--path", "Helper"]);
     assert_eq!(params["path"], cwd_joined("Helper"));
+    let (_, params, _) = sent(&["helper", "doctor", "build/Helper.app"]);
+    assert_eq!(params["helper"], cwd_joined("build/Helper.app"));
     let (_, params, _) = sent(&["helper", "remove", "build/Helper.app"]);
     assert_eq!(params["helper"], cwd_joined("build/Helper.app"));
     let (_, params, _) = sent(&["helper", "access", "build/Helper.app"]);
@@ -231,6 +239,7 @@ fn a_missing_helper_or_tab_is_a_usage_error() {
         (&["helper", "restart"][..], "cmux helper restart <tab>"),
         (&["helper", "quit"][..], "cmux helper quit <tab>"),
         (&["helper", "shot"][..], "cmux helper shot <tab>"),
+        (&["helper", "doctor"][..], "cmux helper doctor <path-or-name>"),
     ] {
         let error = refused(words);
         assert!(error.starts_with("usage: "), "{words:?}: {error}");
@@ -389,4 +398,28 @@ fn access_answers_in_one_sentence() {
     );
     assert_eq!(line(json!({"helper": {"name": "Pilot", "access": "all"}})), None);
     assert_eq!(line(json!({"helper": {"name": "Pilot"}})), None);
+}
+
+#[test]
+fn doctor_result_controls_failure_status() {
+    assert!(super::doctor_failed("remoteLayer.helpers.doctor", &json!({"ok": false})));
+    assert!(!super::doctor_failed("remoteLayer.helpers.doctor", &json!({"ok": true})));
+    assert!(!super::doctor_failed("remoteLayer.helpers.check", &json!({"ok": false})));
+}
+
+#[test]
+fn doctor_human_output_keeps_each_failure_hint() {
+    let result = json!({
+        "ok": false,
+        "checks": [
+            {"name": "handshake", "passed": true, "detail": "hello → ready → context"},
+            {"name": "ping", "passed": false, "detail": "no ack", "hint": "Keep the event loop responsive."}
+        ]
+    });
+    let line = super::human_line("remoteLayer.helpers.doctor", &result);
+    assert!(line.is_some(), "doctor output");
+    let line = line.unwrap_or_default();
+    assert!(line.contains("PASS handshake: hello → ready → context"), "{line}");
+    assert!(line.contains("FAIL ping: no ack. Fix: Keep the event loop responsive."), "{line}");
+    assert!(line.ends_with("Helper doctor failed.\n"), "{line}");
 }

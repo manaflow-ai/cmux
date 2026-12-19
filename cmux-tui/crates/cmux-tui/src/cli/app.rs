@@ -82,10 +82,10 @@ mod version;
 pub(super) mod wait;
 mod web_cas;
 mod web_pieces;
-pub(super) use helper::USAGE as HELPER_USAGE;
-pub(in crate::cli) use person_actions::waiting_run_timeout;
 pub(super) use caller::caller_from;
 use caller::{CALLER_METHODS, with_caller};
+pub(super) use helper::USAGE as HELPER_USAGE;
+pub(in crate::cli) use person_actions::waiting_run_timeout;
 pub(super) use try_cmd::cu_upgrade;
 pub(crate) use try_cmd::spawn_daemon_updates;
 pub(super) use web_cas::USAGE as WEB_CAS_USAGE;
@@ -1327,9 +1327,10 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
                 && let Some(line) = human_reply::line(method, &params, &value, global)
             {
                 print!("{line}");
-                return Ran::Done(0);
+                return Ran::Done(if helper::doctor_failed(method, &value) { 1 } else { 0 });
             }
             let code = super::wire::print_local_success(&value, global.output);
+            let code = if helper::doctor_failed(method, &value) && code == 0 { 1 } else { code };
             // Explain grey areas of a masked capture.
             if global.output == OutputMode::Human
                 && let Some(note) = page::masked_note(&params, &value)

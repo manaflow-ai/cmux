@@ -1,9 +1,9 @@
 //! `cmux helper …`: helper apps in panes (any-content panes,
-//! Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md). Each verb is one method of the app's control
+//! Packages/Shared/CmuxRemoteLayerKit/PROTOCOL.md). Each catalog-backed verb is one method of the app's control
 //! router (`remoteLayer.*`), with the params the catalog's `helper.*` row sends from the palette
-//! and MCP (`catalog_request_matches_cli` compares the two). `shot` has no row: it writes the
-//! pane's picture to a file. The app shows a pane's picture and its tree only to programs inside cmux. The app
-//! owns every decision: the approval card, the signature check, which caller may see a pane, and
+//! and MCP (`catalog_request_matches_cli` compares the two). `shot` writes a pane picture to a file, and `doctor`
+//! runs a headless helper probe, so neither has a catalog row. The app shows a pane's picture and its tree only to
+//! programs inside cmux. The app owns every decision: the approval card, the signature check, which caller may see a pane, and
 //! what a helper may do with cmux itself (`access`: lowering it asks nothing, raising it waits for
 //! the person's click on cmux's card, as `add` does).
 
@@ -16,8 +16,8 @@ use super::{AppCommand, READ_TIMEOUT, UsageError, WAITING_RUN_TIMEOUT, caller_ab
 
 /// The verbs this file parses; any other `helper` word takes the generic `<noun> <verb>` route.
 pub(super) const VERBS: &[&str] = &[
-    "open", "add", "list", "remove", "reload", "access", "check", "state", "tree", "shot",
-    "restart", "quit",
+    "open", "add", "list", "remove", "reload", "access", "check", "doctor", "state", "tree",
+    "shot", "restart", "quit",
 ];
 
 /// What an added helper may do with cmux itself, lowest first.
@@ -32,13 +32,15 @@ usage: cmux helper open <path> [--pane <pane>] [--focus | --no-focus] [--args <a
        cmux helper reload <helper>
        cmux helper access <helper> [none|see|control]
        cmux helper check <path> | --socket <path>
+       cmux helper doctor <path-or-name>
        cmux helper state [<tab>]
        cmux helper tree <tab>
        cmux helper shot <tab> [--out <file>]
        cmux helper restart <tab>
        cmux helper quit <tab>
 Helper apps are executables and .app bundles built with the cmux pane SDK,
-shown in a tab of a pane. Opening or adding one that is not added yet shows
+shown in a tab of a pane. `doctor` launches a headless probe and checks the
+signature, protocol, drawing, input state and idle resource use. Opening or adding one that is not added yet shows
 cmux's approval card, and the command waits for the answer (up to 3 minutes).
 <helper> is an added helper's id, name or path (`cmux helper list`); <tab> is a
 helper tab's key, as `helper open` and `helper state` print it. `open` leaves
@@ -122,6 +124,12 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
             params.insert(key.into(), json!(path));
             ("remoteLayer.helpers.check", Some(WAITING_RUN_TIMEOUT))
         }
+        "doctor" => {
+            let (word, options) = split(tail, &["helper"], &[])?;
+            let helper = value(word, &options, "helper", verb)?.ok_or_else(|| usage(verb))?;
+            params.insert("helper".into(), json!(named(helper)));
+            ("remoteLayer.helpers.doctor", Some(WAITING_RUN_TIMEOUT))
+        }
         "state" => {
             let (word, options) = split(tail, &["tab"], &[])?;
             if let Some(tab) = value(word, &options, "tab", verb)? {
@@ -196,8 +204,29 @@ pub(super) fn human_line(method: &str, result: &Value) -> Option<String> {
             })
         }
         "remoteLayer.helpers.access" => access_line(result),
+        "remoteLayer.helpers.doctor" => doctor_line(result),
         _ => None,
     }
+}
+
+fn doctor_line(result: &Value) -> Option<String> {
+    let checks = result.get("checks")?.as_array()?;
+    let mut lines = Vec::with_capacity(checks.len() + 1);
+    for check in checks {
+        let name = check.get("name").and_then(Value::as_str).unwrap_or("check");
+        let passed = check.get("passed").and_then(Value::as_bool).unwrap_or(false);
+        let detail = check.get("detail").and_then(Value::as_str).unwrap_or("");
+        let mut line = format!("{} {}: {}", if passed { "PASS" } else { "FAIL" }, name, detail);
+        if !passed {
+            if let Some(hint) = check.get("hint").and_then(Value::as_str) {
+                line.push_str(&format!(". Fix: {hint}"));
+            }
+        }
+        lines.push(line);
+    }
+    let ok = result.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    lines.push(if ok { "Helper doctor passed." } else { "Helper doctor failed." }.to_owned());
+    Some(lines.join("\n") + "\n")
 }
 
 /// `access`'s reply as a sentence: the helper, what it may do with cmux, and whether that changed.
@@ -217,6 +246,10 @@ fn access_line(result: &Value) -> Option<String> {
     };
     let same = if changed == Some(false) { " (unchanged)" } else { "" };
     Some(format!("{may}{same}.\n"))
+}
+
+pub(super) fn doctor_failed(method: &str, result: &Value) -> bool {
+    method == "remoteLayer.helpers.doctor" && result.get("ok") == Some(&Value::Bool(false))
 }
 
 fn call(method: &'static str, params: Map<String, Value>, timeout: Option<Duration>) -> AppCommand {
