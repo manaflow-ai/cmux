@@ -49,6 +49,15 @@ import Testing
         #expect(!states.values.contains(.done) && !states.values.contains(.current))
     }
 
+    @Test func theTrustStepSaysToKeepTheCablePluggedIn() {
+        // A user's agent had to explain that the cable stays in (2026-12-18): the screen and readiness go over it,
+        // Bluetooth carries only the input. The first step says so.
+        let status = IPhoneBluetoothStatus(phone: nil, phoneName: nil, next: .trust, macName: "Mac")
+        let detail = status.steps.first { $0.step == .trust }?.detail ?? ""
+        #expect(detail.contains("Keep it plugged in"))
+        #expect(detail.contains("screen over the cable"))
+    }
+
     @Test func thePairStepNamesThisMac() {
         let status = IPhoneBluetoothStatus(phone: nil, phoneName: nil, next: .pair, macName: "Aziz’s MacBook Pro")
         #expect(status.steps.first { $0.step == .pair }?.detail.contains("Aziz’s MacBook Pro") == true)

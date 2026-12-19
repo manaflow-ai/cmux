@@ -253,7 +253,11 @@ const focusApprovals: PageFixtureStep = {
 /** The iPhone Use setup checklist as the app sends it (IPhoneBluetoothSteps.swift): steps before `current` done,
  * `current` the one to do now (-1: none, a Bluetooth problem; 6: ready), AssistiveTouch a check once ready. */
 const IPHONE_STEPS: [string, string, string][] = [
-  ["trust", "Connect and trust", "Plug your iPhone into this Mac with a cable, unlock it and tap Trust."],
+  [
+    "trust",
+    "Connect and trust",
+    "Plug your iPhone into this Mac with a cable, unlock it and tap Trust. Keep it plugged in: agents see its screen over the cable, and Bluetooth carries their taps and typing.",
+  ],
   ["macBluetooth", "Turn on Bluetooth", "On this Mac: System Settings > Bluetooth."],
   ["allowBluetooth", "Allow Bluetooth", "cmux becomes your iPhone’s keyboard and pointer. macOS asks once."],
   ["pair", "Pair your iPhone", "On your iPhone: Settings > Bluetooth, tap “Aziz’s MacBook Pro”, then Pair."],

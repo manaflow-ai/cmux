@@ -38,7 +38,11 @@ public struct IPhoneBluetoothStatusStrings {
     /// Each checklist step's one how-to line.
     public static func detail(_ step: IPhoneBluetoothStatus.Step, macName: String) -> String {
         switch step {
-        case .trust: return t("phone.step.trust.detail", "Plug your iPhone into this Mac with a cable, unlock it and tap Trust.")
+        case .trust:
+            // The cable stays in: screenshots, the Bluetooth address and opening apps go over it; Bluetooth carries only
+            // the input (a user's agent had to explain this, 2026-12-18).
+            return t("phone.step.trust.keepPlugged.detail",
+                     "Plug your iPhone into this Mac with a cable, unlock it and tap Trust. Keep it plugged in: agents see its screen over the cable, and Bluetooth carries their taps and typing.")
         case .macBluetooth: return t("phone.step.macBluetooth.detail", "On this Mac: System Settings > Bluetooth.")
         case .allowBluetooth:
             return t("phone.step.allowBluetooth.detail", "cmux becomes your iPhone’s keyboard and pointer. macOS asks once.")
