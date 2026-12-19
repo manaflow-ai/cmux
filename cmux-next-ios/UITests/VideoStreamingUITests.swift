@@ -39,7 +39,9 @@ final class VideoStreamingUITests: XCTestCase {
     /// bytes come. One read at a time played an 8 Mbit/s video at about 1 Mbit/s; the read ahead
     /// keeps several in flight, so the stream still starts and plays through.
     @MainActor func testChiefLargeVideoStreamsOverASlowRoundTrip() throws {
-        try chiefLarge(name: "chief-large-relay", extra: ["-cmux-mobile-video-rtt-ms", "1000"], mode: "stream")
+        // A seek there plays as soon as its bytes come: the player's own wait for "enough" took 12 s.
+        try chiefLarge(name: "chief-large-relay", extra: ["-cmux-mobile-video-rtt-ms", "1000"], mode: "stream",
+                       seekWithinMs: 6000)
     }
     /// The same two links with AVFoundation's wait for "enough" before the first frame, the before
     /// of the fast start.
@@ -132,7 +134,7 @@ final class VideoStreamingUITests: XCTestCase {
     // MARK: Flows
 
     @MainActor
-    private func chiefLarge(name: String, extra: [String], mode: String) throws {
+    private func chiefLarge(name: String, extra: [String], mode: String, seekWithinMs: Int? = nil) throws {
         let app = launchChief(extra)
         defer { app.terminate() }
         let row = try videoRow(app, length: "0:40")
@@ -163,6 +165,11 @@ final class VideoStreamingUITests: XCTestCase {
         _ = waitFor(30) { (hud.value as? String ?? "").contains("seek_ms=") && !(hud.value as? String ?? "").contains("seek_ms=-1") }
         pause(1.0)
         step(app, "\(name)-4-seeked")
+        if let seekWithinMs {
+            let value = hud.value as? String ?? ""
+            let ms = value.firstMatch(of: /seek_ms=(-?\d+)/).flatMap { Int($0.1) } ?? -1
+            try require(ms >= 0 && ms <= seekWithinMs, "a seek playing within \(seekWithinMs) ms (seek_ms=\(ms))", app)
+        }
         print("VIDEOSTREAM-RESULT \(name)-seek waited_s=\(String(format: "%.2f", Date().timeIntervalSince(seekStart))) hud=\(hud.value as? String ?? "")")
         result(name, hud)
     }

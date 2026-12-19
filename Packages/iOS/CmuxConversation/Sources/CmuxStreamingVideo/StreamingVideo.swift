@@ -188,7 +188,8 @@ enum StartTiming {
     /// Times `player` from `openedAt` to its first frame on screen, then each seek to its first
     /// frame at the new place (its time moving while it plays,
     /// which a player that starts without waiting reports truly; its status says "playing" before
-    /// a frame shows). With `guardStallsOnce`, the player's stall guard goes back on then.
+    /// a frame shows). With `guardStallsOnce`, the player's stall guard goes back on then, and is
+    /// off again from each seek to the first frame at the new place.
     @MainActor
     static func watch(_ player: AVPlayer, mode: String, openedAt: ContinuousClock.Instant, guardStallsOnce: Bool = false) {
         let key = ObjectIdentifier(player)
@@ -220,12 +221,16 @@ enum StartTiming {
         // After the first frame: a jump in time is a seek, timed to the first frame past it.
         defer { watches[key]?.last = seconds }
         if abs(seconds - watch.last) > 1.0 {
+            // Its stall guard waits for its idea of enough at the new place, which over a slow link
+            // was 10 s after the bytes there began to come: off again until a frame shows there.
+            if watch.guardStallsOnce { player.automaticallyWaitsToMinimizeStalling = false }
             watches[key]?.seek = (at: .now, to: seconds)
             note(player, "SEEK")
             return
         }
         guard let seek = watch.seek, player.timeControlStatus == .playing, seconds > seek.to + 0.02 else { return }
         watches[key]?.seek = nil
+        if watch.guardStallsOnce { player.automaticallyWaitsToMinimizeStalling = true }
         let ms = milliseconds(since: seek.at)
         StreamingVideo.log.info("video.seek_frame mode=\(watch.mode, privacy: .public) ms=\(ms, privacy: .public)")
         seekMs[key] = ms
