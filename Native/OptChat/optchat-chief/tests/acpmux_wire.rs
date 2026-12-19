@@ -227,6 +227,28 @@ fn serve_with_history(
                                 json!({"_meta":{"acpmux":{"features":["stopIfIdle"]}}}),
                             ));
                         }
+                        "_acpmux/kill"
+                            if req["params"]["sessionId"]
+                                .as_str()
+                                .is_some_and(|s| s.starts_with("work-")) =>
+                        {
+                            let session = req["params"]["sessionId"].as_str().unwrap();
+                            let what = session.trim_start_matches("work-");
+                            let actual = if what == "other" {
+                                "work-other-id"
+                            } else {
+                                session
+                            };
+                            let why = if what == "stale" { "revision" } else { "busy" };
+                            let busy = if matches!(what, "stale" | "other") {
+                                "process"
+                            } else {
+                                what
+                            };
+                            send(
+                                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32030,"message":"busy","data":{"sessionId":actual, "revision":55,"reason":why,"busyWith":busy}}}),
+                            );
+                        }
                         "_acpmux/kill" if req["params"]["sessionId"] == "busy-shell" => {
                             send(
                                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32030,"message":"revision moved"}}),
@@ -2957,5 +2979,45 @@ fn an_adopted_live_receiver_fences_a_command_after_its_last_snapshot() {
             "idle={idle}"
         );
         assert!(result.no_replay);
+    }
+}
+
+#[test]
+fn an_adopted_session_only_recognizes_retained_work_at_the_observed_revision() {
+    use optchat_chief::acpmux::Retirement;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("adopt.sock");
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    serve_with(
+        UnixListener::bind(&socket).unwrap(),
+        calls,
+        false,
+        &["guarded-close"],
+    );
+    let port = Acpmux::new(socket, None, Vec::new());
+    connect(&port);
+    for what in [
+        "process",
+        "subagent",
+        "unstored",
+        "tool_call",
+        "turn",
+        "queued",
+        "permission",
+        "unadopted_host",
+        "starting",
+        "moving",
+        "other",
+        "stale",
+    ] {
+        let id = format!("work-{what}");
+        let expected = if matches!(what, "process" | "subagent" | "unstored") {
+            Retirement::Retained
+        } else {
+            Retirement::Busy
+        };
+        assert_eq!(port.retire_session(&id, 55).unwrap(), expected, "{what}");
+        assert_eq!(port.retire_session(&id, 54).unwrap(), Retirement::Busy);
+        assert!(!port.end_moved_if_idle(&id, 55).unwrap());
     }
 }

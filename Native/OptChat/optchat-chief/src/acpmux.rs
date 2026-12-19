@@ -271,6 +271,15 @@ pub type SteerWait = Box<dyn FnOnce() -> Result<(), String> + Send>;
 
 pub(crate) const NO_CONDITIONAL_CLOSE: &str = "conditional session close unavailable";
 
+/// Result of trying to retire an observed session. Retained means
+/// only background work or unsaved history prevented cleanup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Retirement {
+    Closed,
+    Busy,
+    Retained,
+}
+
 /// The acpmux operations the Chief needs. Implemented over the socket here
 /// and by in-process fakes in tests.
 pub trait AgentPort: Send + Sync {
@@ -367,6 +376,15 @@ pub trait AgentPort: Send + Sync {
     /// still busy. Ports without this guard must not issue a blind kill.
     fn end_moved_if_idle(&self, _session: &str, _after: u64) -> Result<bool, String> {
         Err(NO_CONDITIONAL_CLOSE.into())
+    }
+    fn retire_session(&self, session: &str, after: u64) -> Result<Retirement, String> {
+        self.end_moved_if_idle(session, after).map(|closed| {
+            if closed {
+                Retirement::Closed
+            } else {
+                Retirement::Busy
+            }
+        })
     }
     /// Ask to stop generation only if the exact folded revision is
     /// still text-only. A different or older daemon never gets a Stop.
@@ -974,6 +992,7 @@ impl Acpmux {
                     code: Some(INVALID_PARAMS),
                     kind,
                     message,
+                    ..
                 })) if !matches!(
                     kind.as_deref(),
                     Some(DAEMON_RESTARTING | "steer.receipt_unknown")
@@ -2042,6 +2061,11 @@ impl AgentPort for Acpmux {
     }
 
     fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {
+        self.retire_session(session, after)
+            .map(|r| r == Retirement::Closed)
+    }
+
+    fn retire_session(&self, session: &str, after: u64) -> Result<Retirement, String> {
         let (client, supported) = self
             .client
             .lock()
@@ -2061,8 +2085,18 @@ impl AgentPort for Acpmux {
         ) {
             Ok(_) => {}
             Err(RpcError::Remote {
-                code: Some(-32030), ..
-            }) => return Ok(false),
+                code: Some(-32030),
+                retained,
+                ..
+            }) => {
+                return Ok(
+                    if retained.is_some_and(|(id, revision)| id == session && revision == after) {
+                        Retirement::Retained
+                    } else {
+                        Retirement::Busy
+                    },
+                );
+            }
             Err(RpcError::Remote { message, .. }) if message.contains("no session matches") => {}
             Err(e) => return Err(format!("conditional close: {e}")),
         }
@@ -2071,7 +2105,7 @@ impl AgentPort for Acpmux {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(session);
         self.forget_listener(session);
-        Ok(true)
+        Ok(Retirement::Closed)
     }
 
     fn find(&self, name: &str) -> Result<Option<String>, String> {

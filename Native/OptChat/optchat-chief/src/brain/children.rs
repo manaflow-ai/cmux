@@ -307,10 +307,10 @@ impl Brain {
             self.maybe_start_turn();
             return;
         }
-        // An adopted turn the Chief waits for has ended: fold it, then the
-        // turns that waited start (the resume first).
+        // Reconcile the end of an adopted turn or a missed permission
+        // request. The resume takes precedence over later messages.
         if self.orphan_wait.is_some()
-            && !busy(session.status)
+            && (session.status != SessionStatus::Running || session.pending_permissions > 0)
             && self
                 .state
                 .orphans
@@ -404,11 +404,13 @@ impl Brain {
         let mut follow = Vec::new();
         for orphan in orphans {
             let mut prior = prior_tools.remove(&orphan.session);
+            let mut pending = false;
             let status = if orphan.owner_stopped {
                 Ok(None)
             } else {
                 self.agents.recovery_session(&orphan.session).map(|s| {
                     s.map(|s| {
+                        pending = s.pending_permissions > 0 || s.status == SessionStatus::Waiting;
                         if let Some(seq) = s.last_seq
                             && prior.as_ref().is_some_and(|fold| fold.seq() > seq)
                         {
@@ -435,11 +437,19 @@ impl Brain {
                 && self.state.resumes.is_empty()
                 && !self.state.moved_reports.contains_key(&orphan.session);
             let misses = self.idle_misses.remove(&orphan.session).unwrap_or(0);
-            let was_running = matches!(&status,Ok(Some(s)) if busy(*s));
+            let observed = status.as_ref().ok().copied().flatten();
+            let was_running = observed.is_some_and(busy);
             let still_runs = match status {
-                Ok(Some(s)) if busy(s) && force => {
+                Ok(Some(s)) if pending || (busy(s) && force) => {
                     let fold = prior.get_or_insert_with(Default::default);
-                    crate::turn::busy_tool(&*self.agents, &orphan.session, fold)
+                    crate::turn::busy_tool(&*self.agents, &orphan.session, fold).and_then(
+                        |working| {
+                            if pending {
+                                fold.refuse_missed_asks(&*self.agents, &orphan.session)?;
+                            }
+                            Ok(pending || working)
+                        },
+                    )
                 }
                 result => result.map(|s| s.is_some_and(busy)),
             }
@@ -461,7 +471,7 @@ impl Brain {
                 // Tool completion need not change Running to Idle.
                 // A queued correction should yield at the next text,
                 // not wait for the whole reply or the orphan deadline.
-                if force {
+                if force || pending {
                     self.orphan_retry =
                         Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
                 }
@@ -481,7 +491,7 @@ impl Brain {
                 &self.chat,
                 &orphan,
                 existing,
-                was_running,
+                observed,
                 &*self.log,
             ) {
                 Ok(crate::turn::Adoption::Running) => {

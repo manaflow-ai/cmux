@@ -591,6 +591,7 @@ pub struct Agents {
     /// purge: an unreadable chat "may be a fork").
     pub end_error: Option<String>,
     pub conditional_busy: bool,
+    pub retained_work: bool,
     pub legacy_close: bool,
     pub before_second_read: Option<(String, usize, Vec<Value>)>,
     /// Each session's system prompt when it started: the text its preset
@@ -1166,6 +1167,22 @@ impl AgentPort for FakeAgents {
                 .insert(session.to_owned(), "idle".into());
         }
         Ok(())
+    }
+
+    fn retire_session(
+        &self,
+        session: &str,
+        after: u64,
+    ) -> Result<optchat_chief::acpmux::Retirement, String> {
+        use optchat_chief::acpmux::Retirement;
+        if self.end_moved_if_idle(session, after)? {
+            return Ok(Retirement::Closed);
+        }
+        Ok(if self.inner.lock().unwrap().retained_work {
+            Retirement::Retained
+        } else {
+            Retirement::Busy
+        })
     }
 
     fn end_moved_if_idle(&self, session: &str, after: u64) -> Result<bool, String> {

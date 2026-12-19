@@ -141,7 +141,9 @@ pub struct TurnFold {
     pub(crate) completed_after: Option<u64>,
     /// Permission requests of the turn's session that wait for an answer
     /// (acpmux `permission_request` with no `permission_decision` yet).
-    asking: std::collections::BTreeSet<String>,
+    asking: std::collections::BTreeMap<String, Option<String>>,
+    /// Already rejected on this connection, waiting for the decision record.
+    refused_after_restart: std::collections::BTreeSet<String>,
     /// Each asked permission's tool call and its reject options: a deny (or
     /// a cancel) ends that call, which the harness may never end itself.
     asked_calls: HashMap<String, (String, Vec<String>)>,
@@ -246,9 +248,7 @@ impl TurnFold {
             self.talk = prior.talk;
             self.talk_after = prior.talk_after;
         }
-        if self.moved_after.is_some() {
-            self.in_background_turn = prior.in_background_turn;
-        }
+        self.in_background_turn = prior.in_background_turn;
         self.completed_after = prior.completed_after;
         self.tools = prior
             .tools
@@ -343,6 +343,25 @@ impl TurnFold {
     /// newer message waits for this to clear.
     pub fn tool_running(&self) -> bool {
         self.ended.is_none() && self.tools.values().any(|t| !t.done)
+    }
+
+    /// The session was adopted while no Chief could hear its permission
+    /// notification. A main turn has no approval UI. Answer only open
+    /// asks, never grant permission based on a replayed request.
+    pub(crate) fn refuse_missed_asks(
+        &mut self,
+        agents: &dyn crate::acpmux::AgentPort,
+        session: &str,
+    ) -> Result<(), String> {
+        if self.ended.is_none() {
+            for (id, option) in &self.asking {
+                if !self.refused_after_restart.contains(id) {
+                    agents.respond_permission(session, id, option.as_deref())?;
+                    self.refused_after_restart.insert(id.clone());
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The turn waits on a permission request nobody answered yet: its
@@ -577,7 +596,10 @@ impl TurnFold {
             ("mux", "permission_request") => {
                 self.denied_call = None;
                 if let Some(id) = event.msg.get("permissionId").and_then(Value::as_str) {
-                    self.asking.insert(id.to_owned());
+                    let refusal = event.msg.get("request").and_then(|r| {
+                        crate::approval::option_for(r, crate::approval::Answer::Deny)
+                    });
+                    self.asking.insert(id.to_owned(), refusal);
                     let request = event.msg.get("request");
                     if let Some(call) = request.and_then(|r| r.get("toolCall")).and_then(tool_id) {
                         let rejects = request
@@ -600,6 +622,7 @@ impl TurnFold {
             ("mux", "permission_decision" | "permission_auto") => {
                 if let Some(id) = event.msg.get("permissionId").and_then(Value::as_str) {
                     self.asking.remove(id);
+                    self.refused_after_restart.remove(id);
                     if let Some((call, rejects)) = self.asked_calls.remove(id) {
                         let outcome = event.msg.get("outcome");
                         let kind = outcome

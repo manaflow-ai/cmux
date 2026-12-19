@@ -1661,3 +1661,198 @@ fn an_adopted_command_does_not_reread_the_entire_log_for_each_correction() {
     assert!(a.cancels.is_empty());
     assert_eq!(a.prompts.len(), 1);
 }
+
+#[test]
+fn an_adopted_retained_session_with_a_partial_terminal_does_not_hold_home() {
+    for (status, end) in [
+        ("closed", None),
+        ("closed", Some("turn_error")),
+        ("ready", Some("turn_end")),
+        ("idle", Some("turn_error")),
+    ] {
+        let (mut h, session) = queued_after_handoff("running", true, true);
+        if let Some(kind) = end {
+            h.agents.append_events(&session,vec![json!({"dir":"mux","kind":kind,"msg":{"stopReason":"cancelled","error":"interrupted"}})]);
+        }
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .session_status
+            .insert(session.clone(), status.into());
+        h.connect();
+        drain(&mut h, Duration::from_millis(350));
+        {
+            let a = h.agents.inner.lock().unwrap();
+            assert!(!a.ended.contains(&session));
+            assert!(!a.cancels.contains(&session));
+            assert_eq!(
+                a.prompts.len(),
+                2,
+                "held the next message for {status} {end:?}"
+            );
+        }
+        assert_eq!(
+            h.log()
+                .iter()
+                .filter(|(_, text)| text == "PUB-968\n[incomplete terminal output, exit unknown]")
+                .count(),
+            1,
+            "{status} {end:?}"
+        );
+        h.connect();
+        h.agents.inner.lock().unwrap().legacy_close = false;
+        h.connect();
+        h.settle_posts();
+        assert_eq!(
+            h.log()
+                .iter()
+                .filter(|(_, text)| text == "PUB-968\n[incomplete terminal output, exit unknown]")
+                .count(),
+            1,
+            "replayed {status} {end:?}"
+        );
+    }
+}
+
+#[test]
+fn an_adopted_moved_process_releases_only_a_settled_foreground() {
+    for legacy in [true, false] {
+        let mut h = Harness::new(cut_first_script());
+        h.agents.hold(true);
+        h.connect();
+        h.say("user_local", "keep the server alive");
+        h.step_to_prompts(1);
+        let session = h.agents.inner.lock().unwrap().prompt_sessions[0].clone();
+        h.brain.step(Input::from(AgentEvent::Down));
+        h.agents.inner.lock().unwrap().lose = true;
+        h.agents.hold(false);
+        h.agents.release();
+        drain(&mut h, Duration::from_millis(250));
+        h.agents.append_events(&session,vec![
+            update("tool_call",json!({"toolCallId":"job","title":"Bash","status":"in_progress"})),
+            json!({"dir":"mux","kind":"process_update","msg":{"process":{"origin":"user_backgrounded","toolCallId":"job","id":"s1/job","state":"running"}}}),
+            update("tool_call_update",json!({"toolCallId":"job","status":"completed"})),
+            update("agent_message_chunk",json!({"content":{"type":"text","text":"Checking the port."}})),
+        ]);
+        {
+            let mut a = h.agents.inner.lock().unwrap();
+            a.session_status.insert(session.clone(), "running".into());
+            a.legacy_close = legacy;
+            a.conditional_busy = true;
+        }
+        h.connect();
+        h.say("user_local", "use the new port");
+        drain(&mut h, Duration::from_millis(300));
+        assert_eq!(
+            h.agents.inner.lock().unwrap().prompts.len(),
+            1,
+            "released active foreground, legacy={legacy}"
+        );
+        h.agents.append_events(&session,vec![
+            update("tool_call",json!({"toolCallId":"next","title":"Bash","status":"in_progress"})),
+            update("tool_call_update",json!({"toolCallId":"next","status":"completed","rawOutput":{"output":"new port 2407","exit_code":0}})),
+            json!({"dir":"mux","kind":"turn_end","msg":{}}),
+        ]);
+        h.agents
+            .inner
+            .lock()
+            .unwrap()
+            .session_status
+            .insert(session.clone(), "ready".into());
+        h.connect();
+        drain(&mut h, Duration::from_millis(350));
+        let a = h.agents.inner.lock().unwrap();
+        assert_eq!(a.prompts.len(), 2);
+        assert!(!a.ended.contains(&session));
+        drop(a);
+        assert!(
+            h.log().iter().any(|(_, t)| t.contains("new port 2407")),
+            "{:?}",
+            h.log()
+        );
+    }
+}
+
+#[test]
+fn an_adopted_turn_declines_an_unanswerable_ask_without_stopping_its_sibling_command() {
+    let (mut h, session) = queued_after_handoff("running", false, true);
+    h.agents.append_events(&session,vec![
+        json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"old","request":{"toolCall":{"toolCallId":"old"},"options":[]}}}),
+        json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"old","outcome":{"outcome":"cancelled"}}}),
+        json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"missed","request":{"toolCall":{"toolCallId":"two","title":"Run shell"},"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"decline"}]}}}),
+    ]);
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_status
+        .insert(session.clone(), "waiting".into());
+    h.connect();
+    drain(&mut h, Duration::from_millis(220));
+    {
+        let a = h.agents.inner.lock().unwrap();
+        assert_eq!(
+            a.responses,
+            vec![(session.clone(), "missed".to_owned(), Some("decline".into()))]
+        );
+        assert!(a.cancels.is_empty());
+        assert_eq!(a.prompts.len(), 1);
+    }
+    h.agents.append_events(&session,vec![
+        json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"missed","outcome":{"outcome":"selected","optionId":"decline"}}}),
+        update("tool_call_update",json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}})),
+        json!({"dir":"mux","kind":"turn_end","msg":{}})
+    ]);
+    h.agents
+        .inner
+        .lock()
+        .unwrap()
+        .session_status
+        .insert(session.clone(), "ready".into());
+    h.connect();
+    drain(&mut h, Duration::from_millis(350));
+    let a = h.agents.inner.lock().unwrap();
+    assert_eq!(a.prompts.len(), 2);
+    assert_eq!(a.responses.len(), 1);
+    drop(a);
+    assert_eq!(
+        h.log().iter().filter(|(_, text)| text == "PUB-968").count(),
+        1
+    );
+}
+
+#[test]
+fn an_adopted_background_process_with_a_settled_command_only_defers_cleanup() {
+    let (mut h, session) = queued_after_handoff("running", false, true);
+    h.agents.append_events(
+        &session,
+        vec![
+            update(
+                "tool_call_update",
+                json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}}),
+            ),
+            json!({"dir":"mux","kind":"turn_end","msg":{}}),
+        ],
+    );
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        a.conditional_busy = true;
+        a.retained_work = true;
+        a.session_status.insert(session.clone(), "ready".into());
+    }
+    h.connect();
+    drain(&mut h, Duration::from_millis(400));
+    {
+        let mut a = h.agents.inner.lock().unwrap();
+        assert_eq!(a.prompts.len(), 2);
+        assert!(!a.ended.contains(&session));
+        assert!(!a.cancels.contains(&session));
+        a.conditional_busy = false;
+        a.retained_work = false;
+    }
+    h.connect();
+    h.settle_posts();
+    assert!(h.agents.inner.lock().unwrap().ended.contains(&session));
+    assert_eq!(h.log().iter().filter(|(_, t)| t == "PUB-968").count(), 1);
+}
