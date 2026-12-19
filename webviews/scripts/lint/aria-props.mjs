@@ -7,6 +7,11 @@
 import { aria, roles } from "aria-query";
 
 const ARIA_1_3_GLOBALS = new Set(["aria-description"]);
+const ARIA_ATTR_HINT = /aria-/i;
+const PERMITTED_BY_ROLE = new Map();
+for (const [role, definition] of roles.entries()) {
+  PERMITTED_BY_ROLE.set(role, new Set(Object.keys(definition.props)));
+}
 
 function attribute(node, name) {
   return node.attributes.find(
@@ -95,10 +100,25 @@ export const roleSupportsAriaProps = {
     },
   },
   create(context) {
+    const source = context.sourceCode ?? context.getSourceCode?.();
+    if (typeof source?.text === "string" && !ARIA_ATTR_HINT.test(source.text)) return {};
     return {
       JSXOpeningElement(node) {
         // DOM elements only: a component's props are its own.
         if (node.name.type !== "JSXIdentifier" || !/^[a-z]/.test(node.name.name)) return;
+        let hasAria = false;
+        for (const attr of node.attributes) {
+          if (
+            attr.type === "JSXAttribute" &&
+            attr.name.type === "JSXIdentifier" &&
+            attr.name.name.length > 5 &&
+            attr.name.name.slice(0, 5).toLowerCase() === "aria-"
+          ) {
+            hasAria = true;
+            break;
+          }
+        }
+        if (!hasAria) return;
         const tag = node.name.name;
         const roleAttr = attribute(node, "role");
         const explicit = literal(roleAttr);
@@ -107,9 +127,8 @@ export const roleSupportsAriaProps = {
         const role =
           typeof explicit === "string" ? explicit.trim().split(/\s+/)[0].toLowerCase() : IMPLICIT[tag]?.(node) || "";
         // No role (or a computed one): the element takes the global aria-* set, as the built-in rule assumes.
-        const definition = role && roles.get(role);
-        if (!definition) return;
-        const permitted = new Set(Object.keys(definition.props));
+        const permitted = role ? PERMITTED_BY_ROLE.get(role) : undefined;
+        if (!permitted) return;
         for (const attr of node.attributes) {
           if (attr.type !== "JSXAttribute" || attr.name.type !== "JSXIdentifier") continue;
           const name = attr.name.name.toLowerCase();

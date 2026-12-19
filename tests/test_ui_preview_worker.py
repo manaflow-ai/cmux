@@ -1145,6 +1145,30 @@ class WarmBaseTests(unittest.TestCase):
                 worker.warm_bases(w.queue.Queue(), stop)
             self.assertEqual(fetched, [(w.BASE_BRANCH,)])
 
+    def test_warm_base_skips_remaining_scenes_of_a_product_whose_build_failed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            worker.swift_on = True
+            seen = []
+
+            def fail_shell_build(sha, scenes, branch=None):
+                seen.extend(scenes)
+                product = w.HEAVY_SCENES.get(scenes[0], w.SHELL_PRODUCT)
+                if product == w.SHELL_PRODUCT:
+                    raise w.LookError(f"the {w.SHELL_PRODUCT} swift build exited 1: There is no XCFramework found")
+                return FakeWorker.swift_side(worker, sha, scenes, branch)
+
+            worker.swift_side = fail_shell_build
+            done = worker.warm_base(BASE, lambda: False)
+            shell_scenes = [s for s in w.ALL_SWIFT_SCENES if w.HEAVY_SCENES.get(s, w.SHELL_PRODUCT) == w.SHELL_PRODUCT]
+            other_scenes = [s for s in w.ALL_SWIFT_SCENES if w.HEAVY_SCENES.get(s, w.SHELL_PRODUCT) != w.SHELL_PRODUCT]
+            # Shell product attempted exactly ONCE, not once per shell scene
+            self.assertEqual([s for s in seen if s in shell_scenes], [shell_scenes[0]])
+            # Other products still warmed normally
+            self.assertEqual(done["shot"], other_scenes)
+            self.assertEqual(len(done["errors"]), len(shell_scenes))
+            self.assertTrue(any("skipped" in e for e in done["errors"]))
+
 
 class SpeedTests(unittest.TestCase):
     """The look's waits that were not the look's (the first real post took 126 s): the receipt publish, the fetch,

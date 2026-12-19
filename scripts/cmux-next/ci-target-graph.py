@@ -74,9 +74,30 @@ SYSTEM_PREFIXES = ("/", "~")
 NOT_TEST_INPUTS = (".git", ".claude", ".codex")
 
 
+_ROOT_RESOLVE_CACHE: tuple[Path, Path, str] | None = None
+
+
+def _resolved_root() -> tuple[Path, str]:
+    global _ROOT_RESOLVE_CACHE
+    cached = _ROOT_RESOLVE_CACHE
+    if cached is not None and cached[0] == ROOT:
+        return cached[1], cached[2]
+    resolved = ROOT.resolve()
+    resolved_str = str(resolved)
+    _ROOT_RESOLVE_CACHE = (ROOT, resolved, resolved_str)
+    return resolved, resolved_str
+
+
 def repo_relative(path: Path) -> str | None:
+    root, root_str = _resolved_root()
+    resolved_str = os.path.realpath(str(path))
+    if resolved_str == root_str:
+        return "."
+    prefix = root_str + os.sep if not root_str.endswith(os.sep) else root_str
+    if resolved_str.startswith(prefix):
+        return resolved_str[len(prefix):].replace(os.sep, "/")
     try:
-        return path.resolve().relative_to(ROOT.resolve()).as_posix()
+        return Path(resolved_str).relative_to(root).as_posix()
     except ValueError:
         return None
 
@@ -96,16 +117,19 @@ def in_disk_case(path: Path) -> bool:
     when the repository tracks App/README.md; Linux says it does not. Only the
     exact spelling counts, so the graph is the same on both.
     """
-    root = ROOT.resolve()
-    try:
-        parts = path.resolve().relative_to(root).parts
-    except ValueError:
+    _, root_str = _resolved_root()
+    resolved_str = os.path.realpath(str(path))
+    if resolved_str == root_str:
+        return True
+    prefix = root_str + os.sep if not root_str.endswith(os.sep) else root_str
+    if not resolved_str.startswith(prefix):
         return False
-    current = root
-    for part in parts:
-        if part not in directory_names(str(current)):
+    rel = resolved_str[len(prefix):]
+    current = root_str
+    for part in rel.split(os.sep):
+        if part not in directory_names(current):
             return False
-        current = current / part
+        current = os.path.join(current, part)
     return True
 
 
@@ -178,18 +202,22 @@ def glob_read(literal: str, source_dir: Path, source: Path) -> str | None:
     fnmatch, whose `*` also crosses `/`, so the pattern only ever reads wider than the test does."""
     if ".." in literal.split("/"):
         return None
+    source_dir_rel = repo_relative(source_dir)
+    source_dir_prefix = (source_dir_rel + "/") if source_dir_rel is not None else None
     for base in (ROOT, PACKAGE, source_dir, source.parent):
         try:
-            found = [path for path in base.glob(literal) if in_disk_case(path)]
+            found = any(in_disk_case(path) for path in base.glob(literal))
         except (OSError, ValueError):
             continue
+        if not found:
+            continue
         prefix = repo_relative(base)
-        if not found or prefix is None:
+        if prefix is None:
             continue
         pattern = literal if prefix in ("", ".") else f"{prefix}/{literal}"
         # As for a plain literal: checkout state and agent config are no inputs, and a read inside
         # the target is already one of its sources.
-        if pattern.split("/", 1)[0] in NOT_TEST_INPUTS or pattern.startswith(repo_relative(source_dir) + "/"):
+        if pattern.split("/", 1)[0] in NOT_TEST_INPUTS or (source_dir_prefix is not None and pattern.startswith(source_dir_prefix)):
             return None
         return pattern
     return None
@@ -198,8 +226,29 @@ def glob_read(literal: str, source_dir: Path, source: Path) -> str | None:
 def literal_reads(source_dir: Path) -> list[str]:
     """Repository paths a test target's sources name in string literals."""
     reads: set[str] = set()
-    for source in sorted(source_dir.rglob("*.swift")):
-        text = source.read_text(encoding="utf-8")
+    if not source_dir.is_dir():
+        return []
+    source_dir_str = str(source_dir)
+    source_dir_rel = repo_relative(source_dir)
+    source_dir_prefix = (source_dir_rel + "/") if source_dir_rel is not None else None
+    fixed_bases = (str(ROOT), str(PACKAGE), source_dir_str)
+    exists_cache: dict[tuple[str, str], str | None] = {}
+    swift_files: list[str] = []
+    for dirpath, _, filenames in os.walk(source_dir_str):
+        for fname in filenames:
+            if fname.endswith(".swift"):
+                swift_files.append(os.path.join(dirpath, fname))
+    swift_files.sort()
+    for source_str in swift_files:
+        with open(source_str, "rb") as handle:
+            raw_b = handle.read()
+        if b'"' not in raw_b or b"/" not in raw_b:
+            continue
+        text = raw_b.decode("utf-8")
+        if "\r" in text:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        parent_str = os.path.dirname(source_str)
+        source_path: Path | None = None
         for non_input, literal in STRING_LITERAL.findall(text):
             if non_input:
                 continue
@@ -220,21 +269,37 @@ def literal_reads(source_dir: Path) -> list[str]:
             if "." in literal.split("/"):
                 continue
             if "*" in literal:
-                pattern = glob_read(literal, source_dir, source)
+                if source_path is None:
+                    source_path = Path(source_str)
+                pattern = glob_read(literal, source_dir, source_path)
                 if pattern is not None:
                     reads.add(pattern)
                 continue
-            for base in (ROOT, PACKAGE, source_dir, source.parent):
-                candidate = base / literal
+            for base_str in (*fixed_bases, parent_str):
+                cache_key = (base_str, literal)
+                if cache_key in exists_cache:
+                    cached_rel = exists_cache[cache_key]
+                    if cached_rel is None:
+                        continue
+                    reads.add(cached_rel)
+                    break
+                cand_str = os.path.join(base_str, literal)
                 try:
-                    if not candidate.exists() or not in_disk_case(candidate):
+                    if not os.path.exists(cand_str):
+                        exists_cache[cache_key] = None
+                        continue
+                    candidate = Path(cand_str)
+                    if not in_disk_case(candidate):
+                        exists_cache[cache_key] = None
                         continue
                 except OSError:
                     # Not a path at all: a certificate or other blob too long
                     # for the filesystem (ENAMETOOLONG on macOS).
+                    exists_cache[cache_key] = None
                     continue
                 relative = repo_relative(candidate)
                 if relative is None or relative in ("", "."):
+                    exists_cache[cache_key] = None
                     continue
                 # .git is checkout state, not a tracked repository input. Test
                 # fixtures may mention paths such as .git/config to prove they
@@ -245,12 +310,15 @@ def literal_reads(source_dir: Path) -> list[str]:
                 # user's home directory (credential install, provider
                 # detection), never the repository's copy.
                 if relative.split("/", 1)[0] in NOT_TEST_INPUTS:
+                    exists_cache[cache_key] = None
                     continue
                 # Reads inside the target itself are already its sources.
-                if (relative + "/").startswith(repo_relative(source_dir) + "/"):
+                if source_dir_prefix is not None and (relative + "/").startswith(source_dir_prefix):
+                    exists_cache[cache_key] = None
                     continue
-                if candidate.is_dir():
+                if os.path.isdir(cand_str):
                     relative += "/"
+                exists_cache[cache_key] = relative
                 reads.add(relative)
                 break
     # A file under a directory that is itself read adds nothing.

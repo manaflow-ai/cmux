@@ -282,7 +282,7 @@ struct OmnibarChromeParityTests {
         let redditImg = NSImage(size: NSSize(width: 32, height: 32))
         let chatgptImg = NSImage(size: NSSize(width: 32, height: 32))
         var asked: [(URL, Bool)] = []
-        bar.rowFavicon = { url, fetching in
+        bar.rowFavicon = { url, fetching, _ in
             asked.append((url, fetching))
             if url == redditURL { return fetching ? redditImg : nil }
             if url == chatgptURL { return chatgptImg }
@@ -369,6 +369,49 @@ struct OmnibarChromeParityTests {
         #expect(chipIcon.image === bar.panel.rowViews[0].icon.image)
         bar.dismissRows()
         #expect(chipIcon.contentTintColor != nil)
+    }
+
+    /// When a cached disk icon returns immediately and a fresher network favicon arrives later, both the row and
+    /// the highlighted leading chip upgrade live; stale callbacks after a row switches URL are ignored.
+    @Test func cachedFaviconUpgradesLiveWhenFresherIconArrivesAndIgnoresStaleCallbacks() async throws {
+        let (bar, window) = bar()
+        defer { window.closeTestWindowAndOverlay() }
+        let redditURL = try #require(URL(string: "https://www.reddit.com/"))
+        let chatgptURL = try #require(URL(string: "https://chatgpt.com/"))
+        let reddit = BrowserSuggestion(kind: .history, title: "Reddit", detail: "", url: redditURL, score: 2)
+        let chatgpt = BrowserSuggestion(kind: .history, title: "ChatGPT", detail: "", url: chatgptURL, score: 1)
+
+        let cachedImg = NSImage(size: NSSize(width: OmnibarStyle.iconSide, height: OmnibarStyle.iconSide))
+        let freshImg = NSImage(size: NSSize(width: OmnibarStyle.iconSide, height: OmnibarStyle.iconSide))
+        let chatgptImg = NSImage(size: NSSize(width: OmnibarStyle.iconSide, height: OmnibarStyle.iconSide))
+        var updates: [URL: @MainActor (NSImage) -> Void] = [:]
+        bar.rowFavicon = { url, _, onUpdate in
+            updates[url] = onUpdate
+            if url == redditURL { return cachedImg }
+            if url == chatgptURL { return chatgptImg }
+            return nil
+        }
+
+        bar.chip.indicator = PageInfoIndicator(symbol: "globe", isTriggerable: false)
+        bar.showRows([reddit], highlighted: 0)
+        let chipIcon = try #require(bar.chip.subviews.compactMap { $0 as? NSImageView }.first)
+        await bar.panel.rowViews[0].faviconTask?.value
+        #expect(bar.panel.rowViews[0].icon.image === cachedImg)
+        #expect(chipIcon.image === cachedImg)
+
+        // Fresher icon arrives -> both row and chip upgrade live.
+        let redditUpdate = try #require(updates[redditURL])
+        redditUpdate(freshImg)
+        #expect(bar.panel.rowViews[0].icon.image === freshImg)
+        #expect(chipIcon.image === freshImg)
+
+        // Row switches to ChatGPT; firing the stale Reddit callback must be ignored.
+        bar.showRows([chatgpt], highlighted: 0)
+        await bar.panel.rowViews[0].faviconTask?.value
+        #expect(bar.panel.rowViews[0].icon.image === chatgptImg)
+        redditUpdate(cachedImg)
+        #expect(bar.panel.rowViews[0].icon.image === chatgptImg, "stale update callback must not overwrite a reused row")
+        #expect(chipIcon.image === chatgptImg)
     }
 
     /// The suggestion card keeps its row views while the user types: rows
