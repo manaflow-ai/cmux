@@ -6284,6 +6284,10 @@ name = "skills:cmux-markdown"
 paths = ["skills/cmux-markdown/**"]
 
 [[unit]]
+name = "skills:cmux-native-pane"
+paths = ["skills/cmux-native-pane/**"]
+
+[[unit]]
 name = "skills:cmux-next-feature"
 paths = ["skills/cmux-next-feature/**"]
 

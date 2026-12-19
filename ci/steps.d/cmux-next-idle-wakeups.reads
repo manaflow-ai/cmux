@@ -639,6 +639,7 @@ skills/cmux-customization/templates/my-prs/cmux-app.json
 skills/cmux-customization/templates/my-prs/main.js
 skills/cmux-extension-author/**
 skills/cmux-live/SKILL.md
+skills/cmux-native-pane/SKILL.md
 skills/cmux-ui-preview/SKILL.md
 skills/cmux/SKILL.md
 tests/fixtures/classic-to-next/session-groups.json

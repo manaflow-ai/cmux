@@ -157,10 +157,11 @@ HEAVY_SCENES = {
     "action-menus": "cmux-ui-actions",  # CmuxNextActions: ActionsUiScene
     "menu-bar": "cmux-ui-actions",  # CmuxNextActions: MenuBarUiScene
     "accounts-section": "cmux-ui-accounts",  # CmuxNextAccounts: AccountsUiScene
+    "remote-layer-states": "cmux-ui-agentpane",  # CmuxNextRemoteLayerPane: RemoteLayerUiScene
 }
 HEAVY_HOST_SOURCES = {
     "UiHomeHost": ("chief-teleport",),
-    "UiAgentPaneHost": ("agentpane-native",),
+    "UiAgentPaneHost": ("agentpane-native", "remote-layer-states"),
     "UiScreenHost": ("mac-screen-home",),
     "UiBrowserHost": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
     "UiLayoutHost": ("layout-columns",),
@@ -185,6 +186,7 @@ SWIFT_SCENES = {
     "CmuxNextCloudUI": ("env-secrets",),
     "CmuxNextActions": ("action-menus", "menu-bar"),
     "CmuxNextAccounts": ("accounts-section",),
+    "CmuxNextRemoteLayerPane": ("remote-layer-states",),
 }
 # A Swift module whose screen is a bundled web page (build-web-bundles.sh copies webviews/ into its Resources): the
 # page is the module's picture, so a push to it gets that page's gallery entries (touched.ts over these web files),

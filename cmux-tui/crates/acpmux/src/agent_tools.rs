@@ -9,10 +9,9 @@
 //!   `session/new`, `session/load` and `session/fork`; Claude Code (the
 //!   claude-stdio adapter) gets one `--mcp-config` (not strict, so the
 //!   user's own servers stay).
-//! - Skills: Claude Code gets a session-only plugin named `cmux`
-//!   (`--plugin-dir`) whose skills are `cmux:cmux-browser`,
-//!   `cmux:cmux-computer-use`, `cmux:cmux-customization` (settings, and a view of the
-//!   person's own that an agent writes as the customize app) and
+//! - Skills: Claude Code gets a session-only plugin named `cmux` (`--plugin-dir`) whose skills are
+//!   `cmux:cmux-browser`, `cmux:cmux-computer-use`, `cmux:cmux-customization` (settings, and a view of the
+//!   person's own that an agent writes as the customize app), `cmux:cmux-native-pane` (a native app in a pane),
 //!   `cmux:agents` (the `cmux agent` CLI guide, for driving sessions from a shell) and
 //!   `cmux:cmux-chat` (plans, sub-sessions, links and the recap; `agent_guidance.rs`, which
 //!   also adds the person's own skills as a `cmux-user` plugin). The skill text is compiled in from `skills/` and
@@ -418,6 +417,7 @@ static SKILL_FILES: &[(&str, &str)] = &[
     ("cmux-live/SKILL.md", include_str!("../../../../skills/cmux-live/SKILL.md")),
     // UI work shown in the chat: live mode, the preview tab turn shots capture, how to try it (hq RFD 0150).
     ("cmux-ui-preview/SKILL.md", include_str!("../../../../skills/cmux-ui-preview/SKILL.md")),
+    ("cmux-native-pane/SKILL.md", include_str!("../../../../skills/cmux-native-pane/SKILL.md")),
     // Diagrams, charts, math, decks, documents and opening pages beside the chat (hq
     // docs/design/next-rich-output.md). The deck template is a file the agent copies.
     ("cmux-rich-output/SKILL.md", include_str!("../skills/cmux-rich-output/SKILL.md")),
