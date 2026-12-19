@@ -1533,6 +1533,21 @@ impl AgentTools {
                 // the commands whose capabilities resolve already probed.
                 let keys: &[&str] = match server.name.as_str() {
                     CMUX_SERVER => crate::config::chief_builtins::ROUTE_KEYS,
+                    // When cmux is disabled or supplied over HTTP, a
+                    // standalone hosted server has no parent cmux launch
+                    // to pin token requests. Preserve the selected CLI.
+                    crate::hosted_mcp::SERVER_NAME
+                        if server.env.iter().any(|(k, _)| k == crate::hosted_mcp::CMUX_BIN_ENV) =>
+                    {
+                        &[
+                            "CMUX_SOCKET_PATH",
+                            "CMUX_APP_DAEMON_SOCKET",
+                            "CMUX_TUI_SOCKET",
+                            "CMUX_MUX_SOCKET",
+                            "CMUX_BUNDLE_ID",
+                            "CMUX_TAG",
+                        ]
+                    }
                     crate::computer_use::mcp::SERVER_NAME => {
                         &[crate::computer_use::client::DAEMON_SOCKET_ENV]
                     }

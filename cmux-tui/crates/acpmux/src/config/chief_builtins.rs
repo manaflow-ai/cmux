@@ -245,7 +245,7 @@ fn chief_home() -> Option<PathBuf> {
 /// A launch-only marker. Never accept this from a profile or a client.
 pub(crate) const APP_ROUTE: &str = "ACPMUX_INTERNAL_CHIEF_APP_ROUTE";
 
-/// Only the built-in cmux server gets the app route. Its stdio
+/// Only the built-in cmux server gets the complete app route. Its stdio
 /// launcher may discard everything outside the server's own env.
 pub(crate) const ROUTE_KEYS: &[&str] = &[
     "CMUX_SOCKET_PATH",
