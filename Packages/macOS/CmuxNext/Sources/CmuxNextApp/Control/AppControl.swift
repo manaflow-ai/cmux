@@ -251,10 +251,7 @@ final class AppControl {
                 return .value(DebugThemes.report(services: services))
             },
             // Omnibar state machine vs its field editor (focus.md section 7).
-            .mainActor("debug.omnibar") { [weak services] call in
-                guard let services else { return .value(.null) }
-                return .value(DebugOmnibar.report(call.params, services: services))
-            },
+            .mainActor("debug.omnibar") { [weak services] call in .value(services.map { DebugOmnibar.report(call.params, services: $0) } ?? .null) },
             // Chief hands (cx-om025): levels, presence key, waiting requests; answers HandsService.debug JSON text.
             .mainActor("debug.hands") { [weak services] call in
                 guard let hands = services?.cloud.hands else { return .value(.null) }
@@ -438,10 +435,8 @@ final class AppControl {
                 let open = { (kind: String) in kind == "icon_picker" ? services.registry.perform("workspace.setIcon") : services.windows.active?.sidebar.container.beginRenameFirstGroup() ?? false }
                 return await OverlayOpenBench(pages: ["icon_picker": services.iconPicker, "group_editor": services.groupEditor], open: open).run(call.params)
             }.withDeadline(.fixed(.seconds(30))),
-            .mainActor("debug.omnibar_type") { [weak services] call in
-                guard let services else { return .value(.null) }
-                return .value(DebugOmnibar.type(call.params, services: services))
-            },
+            .mainActor("debug.omnibar_type") { [weak services] call in .value(services.map { DebugOmnibar.type(call.params, services: $0) } ?? .null) },
+            .mainActor("debug.about_panel") { [weak services] _ in .value(services?.updater.about.visibleTexts().map { .array($0.map(JSONValue.string)) } ?? .null) }, // About cmux's text on screen
             .async("debug.window.ax_set_frame") { [weak services] call in
                 guard let services = await MainActor.run(body: { services }) else { return .null }
                 return await DebugAXFrame.run(call.params, services: services)
