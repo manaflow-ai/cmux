@@ -98,9 +98,33 @@ public final class TabFaviconStore {
     /// `fetching` off reads only what is here (a list of every bookmark must not fetch every site's icon).
     public func face(for address: String?, profile: BrowserProfileID, tab: (any BrowserTab)? = nil, page: URL? = nil,
                      origin: String? = nil, persist: Bool = true, fetching: Bool = true) -> TabImage? {
-        let fresh = fetching ? image(for: address, profile: profile, tab: tab) : address.flatMap { cachedImage(for: $0, profile: profile) }
+        let fresh = fetching ? image(for: address, profile: profile, tab: tab) : known(at: address, profile: profile, tab: tab)
         return kept.face(fresh: fresh, origin: origin ?? OriginFaviconKeeper.origin(of: page), profile: profile, persist: persist,
                          keeps: OriginFaviconKeeper.keeps(tab))
+    }
+
+    /// ``face(for:profile:tab:page:origin:persist:fetching:)`` for a reader that cannot observe and so draws once per
+    /// ask (an omnibar row, of any kind): on a miss it awaits what is already out for this icon, the store's fetch of
+    /// `address` and the origin's disk read (another row's or this read's own), and reads once more. Without the wait a
+    /// row that does not fetch (the typed address) asked while the kept icon was still on disk and kept the globe while
+    /// the next row, whose fetch failed after the disk read landed, drew the icon (Leo 2026-12-16: "yo the omnibar
+    /// favicon isn't fixed yet!").
+    public func settledFace(for address: String?, profile: BrowserProfileID, tab: (any BrowserTab)? = nil,
+                            origin: String?, persist: Bool = true, fetching: Bool = true) async -> TabImage? {
+        let read = { self.face(for: address, profile: profile, tab: tab, origin: origin, persist: persist, fetching: fetching) }
+        if let image = read() { return image }
+        if let address { await pendingFetch(address, profile: profile)?.value }
+        if let origin { await kept.pendingRead(origin: origin, profile: profile)?.value }
+        return read()
+    }
+
+    /// The icon at `address` already here, never fetched: the store's own, else the one a page's engine already
+    /// fetched (``adopt(_:tab:)``).
+    private func known(at address: String?, profile: BrowserProfileID, tab: (any BrowserTab)?) -> TabImage? {
+        guard let address, let url = URL(string: address) else { return nil }
+        let key = Key(profile: profile, url: url)
+        _ = changes[key]
+        return images.peek(key) ?? adopt(key, tab: tab)
     }
 
     /// The icon at `address` for a page of `profile`, or nil while it loads

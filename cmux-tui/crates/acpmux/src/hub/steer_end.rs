@@ -21,8 +21,8 @@ pub(super) use wire::{
 
 mod handoff;
 use handoff::HandoffOutcome;
-pub(super) use handoff::{HandoffSlot, adopt_handoffs, adopted_handoff_answer};
 pub(in crate::hub) use handoff::{clear_handoffs_for_handoff, mark_handoffs_for_handoff};
+pub(super) use handoff::{HandoffSlot, adopt_handoffs, adopted_handoff_answer};
 
 /// Whether an agent's answer to a steer says that the turn ended.
 fn ends_turn(answer: &Value) -> bool {
@@ -177,7 +177,12 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
         }
         delivery_started.store(true, std::sync::atomic::Ordering::SeqCst);
         if handoff_steer {
-            handoff_slot.enter(steer);
+            let prompt_id = steer
+                .then(|| params.pointer("/_meta/promptId").and_then(Value::as_str))
+                .flatten()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+            handoff_slot.enter(steer, prompt_id);
         }
         // A turn acpmux ended on its own says why here, after the stop's text the harness wrote
         // as the person's (`cut_cause.rs`).

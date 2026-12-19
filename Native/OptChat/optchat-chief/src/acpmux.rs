@@ -14,6 +14,9 @@ use serde_json::{Value, json};
 
 use crate::rpc::{Notification, RpcClient, RpcError};
 
+mod models;
+pub use models::ModelCatalog;
+
 /// Longest wait for one steer withdraw (`withdraw_steer`).
 const WITHDRAW_WAIT: Duration = Duration::from_secs(5);
 
@@ -374,25 +377,15 @@ pub trait AgentPort: Send + Sync {
     fn set_mode(&self, _session: &str, _mode: &str) -> Result<(), String> {
         Err("set_mode is not supported".into())
     }
-    /// Asks acpmux to probe `harness`'s models now (`_acpmux/models
-    /// {"probe": [harness]}`): a harness outside the start-time probe list
-    /// (`ACPMUX_PROBE_HARNESSES`) the Chief now uses. Does not wait.
-    fn probe_models(&self, _harness: &str) -> Result<(), String> {
-        Ok(())
+    /// One catalog read for the conversation, its default, and memory
+    /// summaries. Only a conversation on a peer asks for the peers' models.
+    /// `probe` allows background discovery for a newly selected harness.
+    fn model_catalog(&self, _harness: &str, _probe: &[String]) -> Result<ModelCatalog, String> {
+        Ok(ModelCatalog::default())
     }
 
-    /// The models acpmux offers for `harness` (`_acpmux/models`), each
-    /// `{"id", "name"}` with the picker's catalog fields, in its order: what
-    /// an engine set may pick.
-    fn offered_models(&self, _harness: &str) -> Result<Vec<Value>, String> {
-        Ok(Vec::new())
-    }
-
-    /// The model `harness` runs while a Chief chooses none: acpmux's catalog
-    /// `defaultModel` for it (Codex: `gpt-6.2-sol`), else None. The engine
-    /// answer names it so the Chief card selects what runs, not its first row.
-    fn default_model(&self, _harness: &str) -> Option<String> {
-        None
+    fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
+        Ok(self.model_catalog(harness, &[])?.offered(harness))
     }
 
     /// The daemon's `_acpmux/harnesses` answer: every profile with its kind,
@@ -404,6 +397,10 @@ pub trait AgentPort: Send + Sync {
 
     /// Only the local daemon can confirm that a text request using this
     /// global config would respect its current harness and account settings.
+    fn allows_pi_compaction(&self, _home: &Path) -> Result<bool, String> {
+        Ok(false)
+    }
+
     fn allows_opencode_compaction(
         &self,
         _home: &Path,
@@ -790,21 +787,6 @@ impl Acpmux {
         store(&self.ready, ready);
         store(&self.with_args, with_args);
         store(&self.with_prompt, with_prompt);
-    }
-
-    /// `harness`'s entry of this acpmux's `_acpmux/models` answer (Null when it lists none).
-    fn models_entry(&self, harness: &str) -> Result<Value, String> {
-        let catalog = self
-            .client()?
-            .request("_acpmux/models", models_params(harness))
-            .map_err(|e| format!("models: {e}"))?;
-        Ok(catalog["harnesses"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|h| h["harness"] == harness)
-            .cloned()
-            .unwrap_or(Value::Null))
     }
 
     fn client(&self) -> Result<Arc<RpcClient>, String> {
@@ -1619,7 +1601,7 @@ pub fn new_session_watching(
     if spec.fast
         && let Err(e) = client.request(
             "session/set_config_option",
-            json!({"sessionId": id, "configId": FAST_MODE_OPTION, "value": "on"}),
+            json!({"sessionId": id, "configId": FAST_MODE_OPTION, "value": models::fast_value(&result)}),
         )
     {
         let _ = client.request("_acpmux/kill", json!({"sessionId": id, "purge": true}));
@@ -1862,49 +1844,31 @@ impl AgentPort for Acpmux {
             .map_err(|e| format!("set_mode {mode}: {e}"))
     }
 
-    fn probe_models(&self, harness: &str) -> Result<(), String> {
+    fn model_catalog(&self, harness: &str, probe: &[String]) -> Result<ModelCatalog, String> {
         let mut params = models_params(harness);
-        params["probe"] = json!([harness]);
+        if !probe.is_empty() {
+            params["probe"] = json!(probe);
+        }
         self.client()?
             .request("_acpmux/models", params)
-            .map(|_| ())
-            .map_err(|e| format!("models probe: {e}"))
-    }
-
-    fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
-        let entry = self.models_entry(harness)?;
-        Ok(entry["models"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|m| {
-                let id = m["id"].as_str()?;
-                let name = m["name"].as_str().unwrap_or(id);
-                let mut offered = json!({"id": id, "name": name});
-                // The picker's metadata (family sections, alias dedupe, the
-                // efforts and fast tier a model takes); prices and curation
-                // flags stay acpmux's.
-                for key in PICKER_FIELDS {
-                    if let Some(value) = m.get(*key).filter(|v| !v.is_null()) {
-                        offered[*key] = value.clone();
-                    }
-                }
-                Some(offered)
-            })
-            .collect())
-    }
-
-    fn default_model(&self, harness: &str) -> Option<String> {
-        let entry = self.models_entry(harness).ok()?;
-        entry["catalog"]["defaultModel"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned)
+            .map(ModelCatalog)
+            .map_err(|e| format!("models: {e}"))
     }
 
     fn harness_catalog(&self) -> Result<Value, String> {
         self.client()?
             .request("_acpmux/harnesses", json!({}))
+            .map_err(|e| format!("harnesses: {e}"))
+    }
+
+    fn allows_pi_compaction(&self, home: &Path) -> Result<bool, String> {
+        self.client()?
+            .request_within(
+                "_acpmux/harnesses",
+                json!({"piCompaction": {"home": home}}),
+                Duration::from_millis(500),
+            )
+            .map(|reply| reply["piCompaction"] == true)
             .map_err(|e| format!("harnesses: {e}"))
     }
 
@@ -1915,9 +1879,10 @@ impl AgentPort for Acpmux {
         data: &Path,
     ) -> Result<bool, String> {
         self.client()?
-            .request(
+            .request_within(
                 "_acpmux/harnesses",
                 json!({"opencodeCompaction": {"home": home, "config": config, "data": data}}),
+                Duration::from_millis(500),
             )
             .map(|reply| reply["opencodeCompaction"] == true)
             .map_err(|e| format!("harnesses: {e}"))
@@ -2121,23 +2086,6 @@ fn models_params(harness: &str) -> Value {
         json!({"localOnly": true})
     }
 }
-
-/// The catalog fields of an `_acpmux/models` entry the Chief's model picker
-/// reads (Home's Chief card: family sections, alias dedupe, per-model efforts,
-/// the fast tier, context variants).
-const PICKER_FIELDS: &[&str] = &[
-    "family",
-    "provider",
-    "shortName",
-    "efforts",
-    "defaultEffort",
-    "fast",
-    "aliases",
-    "resolvedModel",
-    "contextWindow",
-    "releaseDate",
-    "description",
-];
 
 #[cfg(test)]
 mod whole_list_tests {

@@ -18,7 +18,7 @@ extension WorkspaceTabsSource {
             groupChoices: creator.groupChoices(for: workspace).map { .init(id: $0.id, name: $0.displayName) },
             newTabOptions: newTabOptions.map { .init(id: $0.id, title: $0.title, systemImage: $0.systemImage) },
             tabCount: workspace.tabs.count, color: WorkspaceColor(stored: workspace.colorHex), hasColor: workspace.colorHex != nil,
-            hasUnread: workspace.hasUnread, hasLink: workspace.copyLinkText != nil,
+            hasUnread: store.showsUnread(workspace), hasLink: workspace.copyLinkText != nil,
             canArchive: creator.canArchive(workspace), isArchived: workspace.isArchived)
     }
 

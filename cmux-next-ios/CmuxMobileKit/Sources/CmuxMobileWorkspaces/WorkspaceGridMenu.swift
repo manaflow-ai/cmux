@@ -17,6 +17,14 @@ enum WorkspaceActionCopy {
     static let removeFromGroupTitle = "Remove Workspace from Group"
     static let removeFromGroupSymbol = "folder.badge.minus"
     static let duplicateSymbol = "plus.square.on.square"
+    /// Mark Workspace as Read / Unread: `unread` is what the row shows (`AppStore.showsUnread`).
+    static func unreadTitle(unread: Bool) -> String { WorkspaceGridMenu.unreadSpoken(unread: unread) }
+    static func unreadSymbol(unread: Bool) -> String { unread ? "envelope.open" : "envelope.badge" }
+    /// The row's swipe button, short as Mail's.
+    static func unreadSwipeTitle(unread: Bool) -> String {
+        unread ? String(localized: "mobile.workspaceRow.swipe.read", defaultValue: "Read", bundle: .module)
+            : String(localized: "mobile.workspaceRow.swipe.unread", defaultValue: "Unread", bundle: .module)
+    }
     static let closeTitle = "Close Workspace"
     static let closeSymbol = "xmark"
     static let renameSymbol = "pencil"
@@ -115,6 +123,7 @@ struct WorkspaceGridMenu: Equatable {
         var color: WorkspaceColor? = nil
         /// Any color (Reset Color).
         var hasColor = false
+        /// The workspace shows unread on this phone (`AppStore.showsUnread`), as its row does.
         var hasUnread = false
         /// The Mac sent the workspace's link (Copy Link).
         var hasLink = false
@@ -243,7 +252,7 @@ struct WorkspaceGridMenu: Equatable {
             rows.append(Row(id: "workspace.pin", title: pinTitle(pinned: facts.isPinned), spoken: pinSpoken(pinned: facts.isPinned),
                             systemImage: WorkspaceActionCopy.pinSymbol(pinned: facts.isPinned), action: .setPinned(!facts.isPinned)))
             rows.append(Row(id: "workspace.unread", title: unreadTitle(unread: facts.hasUnread), spoken: unreadSpoken(unread: facts.hasUnread),
-                            systemImage: facts.hasUnread ? "envelope.open" : "envelope.badge", action: .setUnread(!facts.hasUnread)))
+                            systemImage: WorkspaceActionCopy.unreadSymbol(unread: facts.hasUnread), action: .setUnread(!facts.hasUnread)))
         }
         if facts.canDuplicate {
             rows.append(Row(id: "workspace.duplicate", title: duplicateTitle, spoken: duplicateSpoken,

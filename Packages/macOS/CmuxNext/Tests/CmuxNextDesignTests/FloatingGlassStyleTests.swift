@@ -1,4 +1,6 @@
 import AppKit
+import CmuxNextDesignTokens
+import CmuxTheme
 @testable import CmuxNextDesign
 import Testing
 
@@ -36,17 +38,24 @@ struct FloatingGlassStyleTests {
         if surface.material != .opaque { #expect((surface.rimView != nil) == !ownEdge) }
     }
 
-    /// The sidebar's bottom-left cards (tips, Update Ready) draw the neutral veil and the rim,
-    /// not the flat 13% text fill.
-    @Test func theSidebarCardDrawsTheNeutralVeilAndRim() throws {
+    /// The sidebar's bottom-left cards (tips, Update Ready, Now Playing) take the theme's glass
+    /// tint by default at the card veil's opacity and draw the rim, not unthemed gray or a flat fill.
+    @Test func theSidebarCardDrawsTheThemedVeilAndRimByDefault() throws {
+        let scope = ThemeScope(level: .room)
+        let input = ThemeInput(background: ThemeRGB(hex: 0x2B1650), foreground: ThemeRGB(hex: 0xF4E3FF))
+        scope.setOverride(try #require(ThemeSpec("Card Purple")), input: input, animated: false)
         let card = CardSurfaceView(reduceTransparency: Self.reduceTransparency(false))
+        #expect(card.takesThemeTint)
         card.frame = NSRect(x: 0, y: 0, width: 200, height: 60)
-        card.appearance = NSAppearance(named: .darkAqua)
+        scope.root(card)
         card.updateLayer()
         #expect(card.rimView != nil)
         let fill = try #require(card.layer?.backgroundColor.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) })
         let veil = FloatingGlassStyle.card.look(isDark: card.themeTokens.isDark).veil
+        let tint = try #require(scope.perform { Palette.glassTint }.usingColorSpace(.sRGB))
         #expect(abs(fill.alphaComponent - veil.alpha) < 0.02)
-        #expect(abs(fill.redComponent - fill.greenComponent) < 0.01 && abs(fill.greenComponent - fill.blueComponent) < 0.01)
+        #expect(abs(fill.redComponent - tint.redComponent) < 0.01 && abs(fill.greenComponent - tint.greenComponent) < 0.01
+                && abs(fill.blueComponent - tint.blueComponent) < 0.01)
+        #expect(fill.blueComponent - fill.greenComponent > 0.1, "CardSurfaceView fill \(fill) is flat gray, not themed")
     }
 }
