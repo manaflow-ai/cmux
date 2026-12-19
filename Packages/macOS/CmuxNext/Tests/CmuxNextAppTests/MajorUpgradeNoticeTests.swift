@@ -34,6 +34,11 @@ import Testing
             updater.debugStage(version: "2.0.0", notes: nil)
             #expect(updater.readyCard?.workflowNotice != nil)
             updater.debugStage(version: version, notes: nil)
+            // Sparkle cannot offer an unnamed staged update without a build number.
+            if version.isEmpty {
+                #expect(SidebarCardFeed.updateCard(updater) == nil)
+                continue
+            }
             let ready = try #require(SidebarCardFeed.updateCard(updater))
             #expect(ready.workflowNotice == nil)
             #expect(ready.title == UpdaterStrings.readyToInstall)
