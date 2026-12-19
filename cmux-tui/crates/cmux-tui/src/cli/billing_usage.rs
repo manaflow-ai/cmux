@@ -26,13 +26,16 @@ use serde_json::{Value, json};
 
 use super::{Awake, Reader, read_awake};
 use crate::cli::OutputMode;
+use breakdown::{ByDay, Period, Rates};
 
 pub(super) const USAGE: &str = "\
 usage: cmux billing usage [--json]
 
 Your Cloud plan this period and how much of it is used: machine hours of the
 plan's allowance, machines running and saved against the plan's limits, memory
-in use, and spend past the plan against the spending cap.
+in use, and spend past the plan against the spending cap. Then how usage
+counts (the standard machine and its rates), this period's vCPU, memory and
+paused-disk usage, and machine hours by day over the last 30 days.
 
 Options:
   --json  the summary as JSON (Settings > Accounts > Billing reads the same shape)
@@ -99,8 +102,14 @@ pub(super) struct Summary {
     pub payment: Option<Payment>,
     /// Payments run in Stripe's test mode.
     pub test_mode: bool,
-    /// Reads that failed, so their meters are missing: `usage`, `machines`, `models`.
+    /// Reads that failed, so their meters are missing: `usage`, `machines`, `models`, `board`.
     pub missing: Vec<&'static str>,
+    /// How usage counts: the standard machine and the server's rates (None without `cloud.usage.current`).
+    pub rates: Option<Rates>,
+    /// This period's vCPU, memory and paused-disk usage (None without `cloud.usage.current`).
+    pub period: Option<Period>,
+    /// Machine hours by UTC day over the last 30 days (None without `cloud.machine.board`).
+    pub by_day: Option<ByDay>,
 }
 
 fn number(value: Option<&Value>) -> Option<f64> {
@@ -263,6 +272,9 @@ pub(super) fn summarize(plan: &Value, usage: Option<&Value>, awake: Option<&Awak
         test_mode: usage.and_then(|usage| usage.get("stripe_mode")).and_then(Value::as_str)
             == Some("test"),
         missing,
+        rates: breakdown::rates(usage, standard_vcpus),
+        period: breakdown::period(usage, standard_vcpus),
+        by_day: None,
     }
 }
 
@@ -395,6 +407,11 @@ pub(super) fn render(summary: &Summary) -> String {
         };
         out.push_str(&format!("  {:<17} {line}\n", label(meter.id)));
     }
+    out.push_str(&breakdown::render(
+        summary.rates.as_ref(),
+        summary.period.as_ref(),
+        summary.by_day.as_ref(),
+    ));
     for read in &summary.missing {
         out.push_str(&format!("({read}: not read, so its meters are left out)\n"));
     }
@@ -432,8 +449,15 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let usage = reader.read("cloud.usage.current", json!({}), true).ok();
     let awake = read_awake(&reader);
-    let summary =
+    let mut summary =
         with_included(summarize(&plan, usage.as_ref(), awake.as_ref()), read_included().as_ref());
+    summary.by_day = reader
+        .read("cloud.machine.board", json!({}), true)
+        .ok()
+        .and_then(|board| breakdown::by_day(&board));
+    if summary.by_day.is_none() {
+        summary.missing.push("board");
+    }
     Some(match global.output {
         OutputMode::Json | OutputMode::JsonLines => {
             let value = serde_json::to_value(&summary).unwrap_or(Value::Null);
@@ -446,6 +470,9 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         }
     })
 }
+
+#[path = "billing_breakdown.rs"]
+mod breakdown;
 
 #[cfg(test)]
 #[path = "billing_usage_tests.rs"]

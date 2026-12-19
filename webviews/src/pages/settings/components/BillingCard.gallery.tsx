@@ -30,11 +30,12 @@ export default componentEntry<Props>({
   id: "settings.billing",
   title: "Billing and Usage",
   area: "Settings",
-  height: 640,
+  height: 1100,
   widths: { narrow: 520, normal: 760 },
   covers: [
     "pages/settings/components/BillingCard.tsx",
     "pages/settings/components/BillingInference.tsx",
+    "pages/settings/components/BillingUsageDetail.tsx",
     "pages/settings/mockBilling.ts",
   ],
   keywords: ["billing", "plan", "usage", "meters", "payment", "cloud"],
@@ -47,7 +48,7 @@ export default componentEntry<Props>({
       props: { state: "planNoCard" },
     },
     "mid-usage": {
-      note: "NEXT Pro mid-period: Cloud machine time as one bar, the other meters under Details, Manage subscription.",
+      note: "NEXT Pro mid-period: Cloud machine time as one bar, the other meters under Details, Manage subscription, How usage counts and machine hours by day.",
       props: { state: "midUsage" },
     },
     "included-models": {
@@ -58,6 +59,14 @@ export default componentEntry<Props>({
     "at-cap": {
       note: "NEXT Max at capacity: hours and machines at their limit, spend past plan near cap, one read missing.",
       props: { state: "overLimit" },
+    },
+    "quiet-month": {
+      note: "NEXT Plus with no machine awake in 30 days: How usage counts and the period, the chart says nothing ran.",
+      props: { state: "quietMonth" },
+    },
+    "hidden-machines": {
+      note: "A member who cannot see every machine: usage by day with the may-read-low note.",
+      props: { state: "hiddenMachines" },
     },
     "inference-credits": {
       note: "NEXT Plus with model usage: the window closest to its limit as one bar with its data tier, and the credits bought on top as a short value.",
