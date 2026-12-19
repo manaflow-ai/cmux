@@ -2951,6 +2951,7 @@ mod first_words_tests {
 #[derive(Clone, Debug)]
 pub(super) struct KeptTurn {
     pub kept: turn::Kept,
+    pub(super) asks_after: Option<u64>,
     /// The session's shape (`keep_sig`): a turn of another shape starts fresh.
     pub sig: u64,
     /// The stable identity of the frozen view's parts at the end of the turn.
@@ -2972,6 +2973,7 @@ impl KeptTurn {
         crate::state::KeptTurnState {
             session: self.kept.session.clone(),
             after: self.kept.after,
+            asks_after: self.asks_after,
             context: self.kept.context,
             cost_total: self.kept.cost_total,
             sig: self.sig,
@@ -2994,6 +2996,7 @@ impl KeptTurn {
             return None;
         }
         Some(KeptTurn {
+            asks_after: saved.asks_after,
             kept: turn::Kept {
                 session: saved.session.clone(),
                 after: saved.after,
@@ -3265,6 +3268,7 @@ impl Brain {
             {
                 self.state.kept_session = Some(kept.session.clone());
                 let turn = KeptTurn {
+                    asks_after: None,
                     kept,
                     sig,
                     view_identity,

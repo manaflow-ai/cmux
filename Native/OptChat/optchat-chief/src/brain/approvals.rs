@@ -107,16 +107,23 @@ impl Brain {
     pub(super) fn refuse_missed_asks(&mut self, session: &str, asks: Vec<(String, u64, Value)>) {
         for (id, seq, request) in asks {
             if self.new_turn_ask(session, &id, seq) {
-                self.refuse_by(
-                    &Pending {
-                        session_id: session.to_owned(),
-                        permission_id: id,
-                        tool: tool_name(&request),
-                        request,
-                        child: None,
-                    },
-                    NO_ANSWER,
-                );
+                let pending = Pending {
+                    session_id: session.to_owned(),
+                    permission_id: id,
+                    tool: tool_name(&request),
+                    request,
+                    child: None,
+                };
+                // Count distinct requests of this live prompt exactly as
+                // the normal handler does. Neither late delivery attempts
+                // nor a background report should stop another prompt.
+                if !self.is_turn_session(session) {
+                    self.refuse_by(&pending, NO_ANSWER);
+                } else if self.turn_ask {
+                    self.refuse_as(&pending, DenyWhy::OtherPerson, REFUSED_BY);
+                } else {
+                    self.refuse_as(&pending, DenyWhy::NoApprover, NO_ANSWER);
+                }
             }
         }
     }
@@ -620,10 +627,11 @@ impl Brain {
             match asks.iter().find(|(open, _, _)| open == &id) {
                 None => self.forget_unanswered(session, &id),
                 Some(ask) if ask.1 > seq => self.refuse_missed_asks(session, vec![ask.clone()]),
-                Some((_, current, request))
-                    if *current == seq && *request == watch.pending.request =>
-                {
-                    let pending = watch.pending.clone();
+                Some((_, current, request)) if *current == seq => {
+                    // Presentation labels are regenerated on each read.
+                    // The receipt is the identity. Use its current options.
+                    let mut pending = watch.pending.clone();
+                    pending.request = request.clone();
                     self.refuse_by(&pending, NO_ANSWER);
                 }
                 _ => {}

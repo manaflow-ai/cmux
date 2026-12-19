@@ -2001,6 +2001,12 @@ fn a_missed_turn_ask_survives_repeated_delivery_failures_until_its_exact_answer(
         h.brain.deny_overdue_permissions_at(start);
         drain(&mut h, Duration::from_millis(100));
         assert_eq!(h.agents.inner.lock().unwrap().reject_answers, 0);
+        if finish == "still-open" {
+            // acpmux rebuilds display labels while reading the exact same receipt.
+            let mut agents = h.agents.inner.lock().unwrap();
+            let last = agents.events.get_mut(&session).unwrap().last_mut().unwrap();
+            last.msg["request"]["toolCall"] = json!({"_meta":{"acpmux":{"display":"renamed"}}});
+        }
         if finish != "still-open" {
             h.agents.append_events(&session, vec![json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"p","outcome":{"outcome":"cancelled"}}})]);
         }

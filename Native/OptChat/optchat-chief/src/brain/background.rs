@@ -193,16 +193,22 @@ impl Brain {
         self.read_background(session);
     }
 
-    fn read_background(&mut self, session: &str) {
+    pub(super) fn read_background(&mut self, session: &str) {
         if let Some(r) = self.state.moved_reports.get(session) {
             self.check_moved(session, r.after);
             return;
         }
-        let Some((after, conversation)) = self
+        let Some((after, read_after, conversation)) = self
             .kept
             .as_ref()
             .filter(|k| k.kept.session == session)
-            .map(|k| (k.kept.after, k.conversation.clone()))
+            .map(|k| {
+                (
+                    k.kept.after,
+                    k.asks_after.map_or(k.kept.after, |a| a.min(k.kept.after)),
+                    k.conversation.clone(),
+                )
+            })
         else {
             return;
         };
@@ -211,7 +217,7 @@ impl Brain {
         let mut events = Vec::new();
         if let Err(e) = self.agents.visit_event_pages(
             session,
-            after,
+            read_after,
             Some(Instant::now() + Duration::from_secs(5)),
             &|| true,
             &mut |page| events.extend(page),
@@ -442,6 +448,7 @@ impl Brain {
         if let Some(k) = self.kept.as_mut().filter(|k| k.kept.session == session) {
             // The next foreground turn still needs the unbracketed tail.
             k.kept.after = after;
+            k.asks_after = fold.asks_after();
             self.state.kept_turn = Some(k.to_state());
         }
         let Some(mut current) = current else { return };
@@ -591,7 +598,7 @@ impl Brain {
     }
 
     /// Whether `session` is followed: the kept turn session or a draining one.
-    fn follows(&self, session: &str) -> bool {
+    pub(super) fn follows(&self, session: &str) -> bool {
         self.kept
             .as_ref()
             .is_some_and(|k| k.kept.session == session)

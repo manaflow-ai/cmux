@@ -143,6 +143,12 @@ impl Brain {
                 if self.sub_permission(&session_id, &permission_id, &request) {
                     return;
                 }
+                if self.follows(&session_id) {
+                    // Already owned. No info round trip is needed, and a
+                    // transient lookup failure must not swallow this notice.
+                    self.refuse_missed_asks(&session_id, vec![(permission_id, seq, request)]);
+                    return;
+                }
                 // A child can ask before its session_changed reached us.
                 let known = self.sessions.get(&session_id).cloned();
                 let session = match known {
@@ -367,6 +373,15 @@ impl Brain {
             if self.orphan_wait.is_none() {
                 self.maybe_start_turn();
             }
+            return;
+        }
+        if session.pending_permissions > 0
+            && !self.is_turn_session(&session.session_id)
+            && self.follows(&session.session_id)
+        {
+            // A waiting report cannot produce a bracket end until its
+            // request is answered. A summary alone must wake the reader.
+            self.read_background(&session.session_id);
             return;
         }
         if self.sub_changed(&session) {

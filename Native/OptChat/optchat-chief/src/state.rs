@@ -96,6 +96,9 @@ pub struct KeptTurnState {
     pub session: String,
     /// The last event seq the kept turn folded.
     pub after: u64,
+    /// A permission may still precede that transcript cursor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks_after: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

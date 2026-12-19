@@ -1942,3 +1942,35 @@ fn a_missed_turn_ask_without_a_disconnect_is_answered_even_when_guarded_stop_ref
     h.agents.release();
     h.settle();
 }
+
+#[test]
+fn four_missed_turn_asks_count_each_first_foreground_refusal_once() {
+    let mut h = shared(started());
+    teammate_turn(&mut h, "@Chief clean up");
+    for n in 1..=4 {
+        let id = format!("p{n}");
+        let Input::Agents(notice) = permission(&id, "Bash", json!({"command":"rm -rf target"}))
+        else {
+            unreachable!()
+        };
+        let AgentEvent::Permission { request, .. } = *notice else {
+            unreachable!()
+        };
+        h.agents.append_events("s1",vec![json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":id,"request":request}})]);
+        for _ in 0..2 {
+            h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+            while let Ok(input) = h.rx.recv_timeout(Duration::from_millis(90)) {
+                h.brain.step(input);
+            }
+        }
+        assert_eq!(answered(&h, &id), Some(Some("reject".into())));
+        if n < 4 {
+            assert!(h.agents.inner.lock().unwrap().cancels.is_empty());
+        }
+        h.agents.append_events("s1",vec![json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":id,"outcome":{"outcome":"selected","optionId":"reject"}}})]);
+    }
+    assert_eq!(h.agents.inner.lock().unwrap().responses.len(), 4);
+    assert!(!h.agents.inner.lock().unwrap().cancels.is_empty());
+    h.agents.hold(false);
+    h.settle();
+}

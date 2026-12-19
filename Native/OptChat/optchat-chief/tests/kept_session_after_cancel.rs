@@ -1686,3 +1686,47 @@ fn a_moved_only_report_recovers_an_open_ask_before_the_background_bracket() {
     h.settle_posts();
     assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
 }
+
+#[test]
+fn a_moved_only_report_reconciles_a_pending_summary_alone() {
+    let (mut h, input) = move_before_registration(false, &["t0"]);
+    h.brain.step(input);
+    h.settle_posts();
+    assert!(h.brain.state().orphans.is_empty());
+    assert!(h.brain.state().moved_reports.contains_key("s1"));
+    let end = std::time::Instant::now() + Duration::from_millis(250);
+    while std::time::Instant::now() < end {
+        tick(&mut h);
+    }
+    moved_process(&h, "t0", "exited");
+    let bracket = |state: &str| serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":state,"id":"wait","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"t0"},"quiet":false,"reason":"result"}});
+    h.agents.append_events("s1", vec![bracket("started"),
+        serde_json::json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"late","request":{"options":[{"kind":"reject_once","optionId":"decline"}]}}}),
+    ]);
+    let summary: cmux_chief::acp::SessionSummary=serde_json::from_value(serde_json::json!({
+        "sessionId":"s1","harness":"claude","cwd":"/","name":"turn","status":"waiting","pendingPermissions":1
+    })).unwrap();
+    assert_eq!(summary.pending_permissions, 1);
+    for _ in 0..2 {
+        h.brain.step(Input::from(
+            optchat_chief::acpmux::AgentEvent::SessionChanged(summary.clone()),
+        ));
+        let end = std::time::Instant::now() + Duration::from_millis(250);
+        while std::time::Instant::now() < end {
+            tick(&mut h);
+        }
+    }
+    assert_eq!(
+        h.agents.inner.lock().unwrap().responses,
+        vec![("s1".into(), "late".into(), Some("decline".into()))]
+    );
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"permission_decision","msg":{"permissionId":"late","outcome":{"outcome":"selected","optionId":"decline"}}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"No hidden approvals."}})),
+        bracket("ended"),
+    ]);
+    report_ended(&mut h);
+    reported(&mut h, "No hidden approvals.");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+}
