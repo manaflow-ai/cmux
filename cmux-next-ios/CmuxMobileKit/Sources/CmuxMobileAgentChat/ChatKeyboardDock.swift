@@ -881,6 +881,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private func updateInsets() {
         guard view.bounds.height > 0 else { return }
         let bottom = heldBottom(live: bottomInset)
+        #if DEBUG
+        metalTranscript?.rest(bottom: bottom)
+        #endif
         let headerBottom = self.headerBottom
         let visible = view.bounds.height - headerBottom - bottom
         // The room under a sent message is what its turn leaves of the view: it changes with the

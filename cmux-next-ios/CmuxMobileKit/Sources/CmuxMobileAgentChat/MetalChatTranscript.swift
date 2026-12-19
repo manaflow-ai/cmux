@@ -47,9 +47,13 @@ final class MetalChatTranscript {
         let fit = view.heightAnchor.constraint(equalToConstant: 0)
         fit.priority = .defaultHigh
         transcript.fit = fit
+        // Until the controller says where its content rests (`rest(bottom:)`), the open area's foot.
+        let bottom = view.bottomAnchor.constraint(equalTo: area.bottomAnchor, constant: -ChatTranscriptController.contentGap)
+        transcript.bottom = bottom
+        transcript.container = container
         NSLayoutConstraint.activate([
             view.topAnchor.constraint(greaterThanOrEqualTo: area.topAnchor),
-            view.bottomAnchor.constraint(equalTo: area.bottomAnchor, constant: -ChatTranscriptController.contentGap),
+            bottom,
             view.leadingAnchor.constraint(equalTo: container.safeAreaLayoutGuide.leadingAnchor),
             view.trailingAnchor.constraint(equalTo: container.safeAreaLayoutGuide.trailingAnchor),
             fit,
@@ -73,6 +77,24 @@ final class MetalChatTranscript {
     }
 
     private var fit: NSLayoutConstraint?
+    private var bottom: NSLayoutConstraint?
+    private weak var container: UIView?
+    private var restsOnStack = false
+
+    /// Where the UIKit list's content rests: `inset` above the controller view's bottom (the composer stack's top
+    /// plus the content gap, `ChatTranscriptController.bottomInset`).
+    func rest(bottom inset: CGFloat) {
+        guard let container, let bottom else { return }
+        if !restsOnStack {
+            restsOnStack = true
+            bottom.isActive = false
+            let pinned = view.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -inset)
+            pinned.isActive = true
+            self.bottom = pinned
+        } else if abs(bottom.constant + inset) > 0.5 {
+            bottom.constant = -inset
+        }
+    }
 
     /// The view's height follows the content's (the open area caps it).
     private func fitHeight() {

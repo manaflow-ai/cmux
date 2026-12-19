@@ -79,6 +79,8 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         static let separator = ColorRole.rule.rawValue
         static let tertiary = UInt8(ColorRole.allCases.count)
         static let function = tertiary + 1
+        /// The tint (buttons such as "Show all N lines").
+        static let accent = tertiary + 2
     }
 
     public func palette(dark: Bool) -> TranscriptPalette {
@@ -117,6 +119,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         var palette = TranscriptPalette(table)
         palette.colors.append(tertiary)
         palette.colors.append(pick(RGBA(hex: 0x326D74), RGBA(hex: 0x67B7A4)))
+        palette.colors.append(pick(RGBA(hex: 0x007AFF), RGBA(hex: 0x0A84FF)))
         palette.background = background
         return palette
     }
@@ -135,6 +138,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         case .tool, .group, .line, .worked, .files: toolRow(block, item, row, &out)
         case .edit: edit(block, item, row, &out)
         case .actions: actions(block, item, row, &out)
+        case .file: fileChip(block, item, row, &out)
         }
         return out.finish()
     }
@@ -157,6 +161,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
             return block.kind == .toolHeader ? gap + 32 : (block.kind == .toolLine ? Double(footnoteLine) : 0)
         case .files: return block.kind == .toolHeader ? gap + 48 : (block.kind == .toolLine ? 44 : 0)
         case .actions: return block.kind == .toolHeader ? gap + 44 : 0
+        case .file: return block.kind == .toolHeader ? gap + 56 : 0
         case .edit:
             if block.kind == .toolHeader { return gap + 44 }
             return Double(monoLine) + (block.flags.contains(.lastInItem) ? 16 : 0)
@@ -586,7 +591,7 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         // centred in the rest of the card's 480 pt.
         if !firstLine, lastLine, let (total, kept) = Self.parseCodeFoot(bytes, range) {
             let foot = max(48, codeCapHeight - 44 - CGFloat(kept) * codePitch)
-            var label = TextLayoutEngine.layout(builder("Show all \(total) lines", subheadlineSemibold, Color.label),
+            var label = TextLayoutEngine.layout(builder("Show all \(total) lines", subheadlineSemibold, Color.accent),
                                                 fonts: out.context.fonts, left: 0, top: foot - 48, width: out.width,
                                                 lineHeight: .fixed(48), wrap: false)
             label.offset(dx: out.left + (out.width - label.maxLineWidth) / 2, dy: 0)
@@ -898,6 +903,31 @@ public final class PhoneChatPresenter: TranscriptPresenter, @unchecked Sendable 
         return low >= text.count ? "" : "\u{2026}" + String(text.suffix(text.count - low))
     }
 
+    /// A prompt's file, as the sent bubble shows it: a 56 pt chip in the bubble's fill, the document glyph, the name
+    /// (truncated) over its size.
+    private func fileChip(_ block: Block, _ item: TranscriptItem, _ row: PhoneChatRowID, _ out: inout Out) {
+        guard block.kind == .toolHeader else { out.height = 0; return }
+        let parts = item.title.components(separatedBy: "\t")
+        let top = row.gap, width: CGFloat = 174, height: CGFloat = 56
+        let x = out.left + out.width - width
+        out.back.append(PlacedRect(rect: CGRect(x: x, y: top, width: width, height: height), color: Color.bubble, radius: 16))
+        out.icons.append(PlacedIcon(rect: CGRect(x: x + 16, y: top + 17, width: 20, height: 22), name: "doc.text", color: Color.label))
+        let textX = x + 52, room = width - 52 - 14
+        var name = TextLayoutEngine.layout(builder(truncated(parts.first ?? "", subheadline, room), subheadline, Color.label),
+                                           fonts: out.context.fonts, left: textX, top: top + 9, width: room,
+                                           lineHeight: .fixed(subheadlineLine), wrap: false)
+        name.offset(dx: 0, dy: 0)
+        out.add(name)
+        if parts.count > 1 {
+            let caption = UIFont.preferredFont(forTextStyle: .caption1) as CTFont
+            let size = TextLayoutEngine.layout(builder(parts[1], caption, Color.secondary), fonts: out.context.fonts, left: textX,
+                                               top: name.bottom, width: room, lineHeight: .fixed(ceil(CTFontGetAscent(caption) + CTFontGetDescent(caption)) + 2),
+                                               wrap: false)
+            out.add(size, selectable: false)
+        }
+        out.height = top + height
+    }
+
     // MARK: An edit: one card per file
 
     /// The card's header (44 pt: pencil or new-file glyph, "Edited", the file's name in SF Mono, the counts, the open
@@ -987,6 +1017,8 @@ public struct PhoneChatRowID: Sendable {
         case files
         /// The answer's action row: copy, share, retry (`r` in flags), more, and the turn's duration (title).
         case actions
+        /// A prompt's file: a trailing chip (title `name\tsize`).
+        case file
     }
 
     public static let separator: Character = "\u{1F}"

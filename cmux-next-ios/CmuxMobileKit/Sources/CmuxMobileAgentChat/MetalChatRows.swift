@@ -72,13 +72,22 @@ enum MetalChatRows {
                     }
                 case .prompt(_, let attachments, _, _), .incoming(_, let attachments, _):
                     var gap = row.gap
+                    let frame = MetalChatImages.frame(images: attachments.filter { $0.kind == .image }.count)
                     for attachment in attachments where attachment.kind == .image {
                         let key = "img-\(attachment.id)"
                         let id = PhoneChatRowID(rowID: key, style: .image, gap: gap).id
                         imageIDs[attachment.id] = id
                         emit(key, .image(attachment.id, attachment.data?.count ?? 0, gap)) {
-                            TranscriptItem(id: id, role: .user, kind: .image, string: attachment.name,
-                                           imageSize: MetalChatImages.pixelSize(attachment) ?? CGSize(width: 200, height: 150))
+                            TranscriptItem(id: id, role: .user, kind: .image, string: attachment.name, imageSize: frame)
+                        }
+                        gap = 6
+                    }
+                    for attachment in attachments where attachment.kind == .file {
+                        let key = "file-\(attachment.id)"
+                        let size = attachment.data.map { ByteCountFormatter.string(fromByteCount: Int64($0.count), countStyle: .file) } ?? ""
+                        emit(key, .row(row.kind, gap)) {
+                            TranscriptItem(id: PhoneChatRowID(rowID: key, style: .file, gap: gap).id, role: .user, kind: .tool,
+                                           title: "\(attachment.name)\t\(size)", status: .none, string: "")
                         }
                         gap = 6
                     }
@@ -144,10 +153,9 @@ enum MetalChatRows {
         switch r.kind {
         case .sessionStart(let date, let earlier):
             return row(r, .session, "", gap: gap, kind: .thought, text: ChatRow.sessionLine(date, earlier: earlier))
-        case .prompt(let text, let attachments, _, _):
-            let files = attachments.filter { $0.kind == .file }.map(\.name)
-            let body = files.isEmpty ? text : text + "\n\n" + files.joined(separator: "\n")
-            return row(r, .prompt, "", gap: gap, kind: .text, role: .user, text: body)
+        case .prompt(let text, _, _, _):
+            // Its images and files are their own items, above it (`items`).
+            return row(r, .prompt, "", gap: gap, kind: .text, role: .user, text: text)
         case .chiefContext(let text, _):
             return row(r, .thought, "Context", symbol: "text.bubble", gap: gap, kind: .thought, role: .user, text: text)
         case .incoming(let incoming, _, _):

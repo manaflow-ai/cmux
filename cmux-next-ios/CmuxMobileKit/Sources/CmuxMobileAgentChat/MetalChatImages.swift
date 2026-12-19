@@ -32,10 +32,32 @@ struct MetalChatImages {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
+    /// The sent bubble's frame for a turn's images: 200 by 150 for one, 96 square for several (SentAttachmentThumbnails).
+    nonisolated static func frame(images: Int) -> CGSize {
+        images == 1 ? CGSize(width: 200, height: 150) : CGSize(width: 96, height: 96)
+    }
+
+    /// The middle of `image` at `aspect` (width over height): the frame is filled, as UIKit's `.fill` thumbnail is.
+    nonisolated static func crop(_ image: CGImage, aspect: CGFloat) -> CGImage {
+        let width = CGFloat(image.width), height = CGFloat(image.height)
+        guard width > 0, height > 0 else { return image }
+        var rect = CGRect(x: 0, y: 0, width: width, height: height)
+        if width / height > aspect {
+            rect.size.width = (height * aspect).rounded()
+            rect.origin.x = ((width - rect.width) / 2).rounded()
+        } else {
+            rect.size.height = (width / aspect).rounded()
+            rect.origin.y = ((height - rect.height) / 2).rounded()
+        }
+        return image.cropping(to: rect) ?? image
+    }
+
     /// `itemIDs`: each attachment's item id (`MetalChatRows.items`).
     mutating func load(turns: [AgentTurn], itemIDs: [String: String], into view: MetalTranscriptUIView,
                        source: any AgentSessionSource) {
         for turn in turns {
+            let frame = Self.frame(images: turn.attachments.filter { $0.kind == .image }.count)
+            let aspect = frame.width / frame.height
             for attachment in turn.attachments where attachment.kind == .image && !requested.contains(attachment.id) {
                 guard let id = itemIDs[attachment.id] else { continue }
                 requested.insert(attachment.id)
@@ -43,7 +65,7 @@ struct MetalChatImages {
                     var data = attachment.data
                     if data == nil { data = await source.attachmentData(attachment) }
                     guard let data else { return }
-                    let image = await Task.detached(priority: .userInitiated) { DecodedImage(image: Self.decode(data)) }.value.image
+                    let image = await Task.detached(priority: .userInitiated) { DecodedImage(image: Self.decode(data).map { Self.crop($0, aspect: aspect) }) }.value.image
                     guard let image, let view else { return }
                     view.surface.setImage(image, forItemID: id)
                     view.setNeedsRedraw()
