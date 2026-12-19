@@ -12,9 +12,10 @@ import UniformTypeIdentifiers
 
 // MARK: - Session Info (the Mac's Toggle Session Info)
 
-/// Session Info, pushed over the chat: where the chat runs and on what, how much context it
-/// used, what it changed and made, its permissions, and its debug views. Each value copies
-/// on a tap.
+/// Session Info, pushed over the chat, laid out as a settings sheet: the agent and chat on top,
+/// then what it runs (model, mode, effort), how much of its context window it used, where it runs,
+/// what it changed and made, its permissions, its conversation views, and its ids last. Each
+/// value copies on a tap.
 struct SessionInfoScreen: View {
     let store: AgentChatStore
     let surface: AgentChatSurface
@@ -24,6 +25,7 @@ struct SessionInfoScreen: View {
     @State private var confirmsRevoke = false
     @State private var revoking = false
     @State private var actionError: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     enum Load<Value: Equatable>: Equatable {
         case loading
@@ -33,21 +35,10 @@ struct SessionInfoScreen: View {
 
     var body: some View {
         List {
-            Section {
-                HStack(spacing: 12) {
-                    AgentBrandMark(agent: store.summary.harness, size: 22, style: .brand)
-                        .frame(width: 40, height: 40)
-                        .background(Color.cmuxMobileSurfaceRaised, in: .circle)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(store.displayTitle).font(.headline).lineLimit(2)
-                        Text("\(store.summary.agentName) · \(store.summary.workspaceTitle)")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-            }
-            environment
-            context
+            Section { SessionInfoHeader(store: store) }
+            agentSection
+            contextSection
+            locationSection
             activity
             permissionSection
             Section("Conversation") {
@@ -64,7 +55,9 @@ struct SessionInfoScreen: View {
                 }
                 .accessibilityIdentifier("chat.info.inspector")
             }
+            identifiersSection
         }
+        .listStyle(.insetGrouped)
         .navigationTitle("Session Info")
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: copied)
@@ -75,31 +68,88 @@ struct SessionInfoScreen: View {
 
     // MARK: Sections
 
-    @ViewBuilder private var environment: some View {
-        Section("Environment") {
-            switch details {
-            case .loading:
-                CmuxSpinner(role: .page).frame(maxWidth: .infinity)
-            case .failed(let message):
-                Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-            case .loaded(let details):
-                row("Host", details.host, id: "host")
-                row("Folder", details.cwd, id: "cwd")
-                if let branch = store.summary.branch { row("Branch", branch, id: "branch") }
-                row("Agent name", details.name, id: "name")
-                row("Session ID", details.sessionID, id: "session")
-                row("Harness session ID", details.harnessSessionID, id: "harnessSession")
+    private var loadedDetails: AgentSessionDetails? {
+        if case .loaded(let details) = details { return details }
+        return nil
+    }
+
+    /// The Mac's `/status` fields by label, once read.
+    private var status: [String: String] {
+        Dictionary((loadedDetails?.status.fields ?? []).map { ($0.label, $0.value) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// What the agent runs: the store's live choices first, the Mac's `/status` when the store has none.
+    @ViewBuilder private var agentSection: some View {
+        Section("Agent") {
+            row("Model", store.currentModelName ?? store.currentModelID ?? status["Model"], systemImage: "cpu", id: "status.Model")
+            if let mode = store.currentModeID {
+                row("Mode", store.modes.first { $0.id == mode }?.name ?? mode, systemImage: ACPMode.pillSymbol(mode), id: "mode")
+            }
+            if let effort = effortName ?? status["Effort"] {
+                row("Effort", effort, systemImage: "gauge.with.dots.needle.50percent", id: "status.Effort")
+            }
+            if let version = status["Version"] {
+                row("Version", version, systemImage: "number", id: "status.Version")
             }
         }
     }
 
-    @ViewBuilder private var context: some View {
-        if case .loaded(let details) = details {
-            Section(details.status.harness) {
-                ForEach(details.status.fields.filter { ["Model", "Effort", "Context", "Usage limits", "Version"].contains($0.label) }) { field in
-                    row(field.label, field.value, id: "status.\(field.label)")
-                }
+    /// The context window (the reading the composer's meter showed), then the account's limits.
+    @ViewBuilder private var contextSection: some View {
+        Section {
+            if let usage = store.contextUsage {
+                SessionContextUsageRow(usage: usage)
+            } else {
+                row("Used", status["Context"], systemImage: "chart.pie", id: "status.Context")
             }
+            if let limits = status["Usage limits"] {
+                row("Usage Limits", limits, systemImage: "hourglass", id: "status.Usage limits")
+            }
+        } header: {
+            Text("Context")
+        } footer: {
+            Text("How much of the model's context window this chat has used.")
+        }
+    }
+
+    /// Where the chat runs: the Mac's read when it answered, else what the chat's tab says.
+    @ViewBuilder private var locationSection: some View {
+        Section("Location") {
+            row("Computer", loadedDetails?.host ?? store.summary.macName, systemImage: "desktopcomputer", id: "host")
+            row("Folder", loadedDetails?.cwd ?? store.summary.cwd, systemImage: "folder", id: "cwd", stacked: true)
+            if let branch = store.summary.branch {
+                row("Branch", branch, systemImage: "arrow.triangle.branch", id: "branch")
+            }
+        }
+    }
+
+    /// The ids, last: what a bug report or a teammate asks for, monospaced and copyable.
+    @ViewBuilder private var identifiersSection: some View {
+        Section {
+            switch details {
+            case .loading:
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity)
+            case .failed, .loaded:
+                row("Agent Name", loadedDetails?.name, systemImage: "tag", id: "name")
+            }
+            row("Session ID", loadedDetails?.sessionID ?? store.summary.id, systemImage: "number.square", id: "session", stacked: true)
+            if case .loaded(let details) = details {
+                row("Harness Session ID", details.harnessSessionID, systemImage: "number.square", id: "harnessSession", stacked: true)
+            }
+        } header: {
+            Text("Identifiers")
+        } footer: {
+            if case .failed(let message) = details {
+                Label(message, systemImage: "exclamationmark.triangle")
+            } else {
+                Text("Tap a value to copy it.")
+            }
+        }
+    }
+
+    private var effortName: String? {
+        store.effortOption.flatMap { effort in
+            effort.options.first { $0.value == effort.currentValue }.map { $0.name ?? $0.value }
         }
     }
 
@@ -176,24 +226,46 @@ struct SessionInfoScreen: View {
         return 0
     }
 
-    /// One value; a tap copies it.
-    @ViewBuilder private func row(_ label: String, _ value: String?, id: String) -> some View {
+    /// One value; a tap copies it. `stacked` puts the value under its label in monospaced type
+    /// (paths and ids); every row stacks at accessibility text sizes, so nothing is cut.
+    @ViewBuilder private func row(_ label: String, _ value: String?, systemImage: String, id: String, stacked: Bool = false) -> some View {
         let shown = value.flatMap { $0.isEmpty ? nil : $0 }
+        let title = String(localized: String.LocalizationValue(label))
+        let valueText = Text(copied == id ? String(localized: "Copied") : (shown ?? String(localized: "Not reported")))
+            .foregroundStyle(.secondary)
         Button {
             guard let shown else { return }
             UIPasteboard.general.string = shown
             copied = id
         } label: {
-            LabeledContent(String(localized: String.LocalizationValue(label))) {
-                Text(copied == id ? String(localized: "Copied") : (shown ?? String(localized: "Not reported")))
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(3)
+            if stacked || typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    rowLabel(title, systemImage: systemImage)
+                    valueText
+                        .font(stacked && shown != nil && copied != id ? Font.subheadline.monospaced() : Font.body)
+                        .multilineTextAlignment(.leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                LabeledContent {
+                    valueText.multilineTextAlignment(.trailing)
+                } label: {
+                    rowLabel(title, systemImage: systemImage)
+                }
             }
         }
         .tint(.primary)
         .disabled(shown == nil)
         .accessibilityHint(shown == nil ? "" : String(localized: "Copies the value"))
         .accessibilityIdentifier("chat.info.\(id)")
+    }
+
+    private func rowLabel(_ title: String, systemImage: String) -> some View {
+        Label {
+            Text(title).foregroundStyle(.primary)
+        } icon: {
+            Image(systemName: systemImage).foregroundStyle(Color.cmuxMobileAccent)
+        }
     }
 
     // MARK: Reads and actions
