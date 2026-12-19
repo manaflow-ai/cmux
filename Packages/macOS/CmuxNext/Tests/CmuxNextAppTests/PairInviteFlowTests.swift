@@ -133,6 +133,31 @@ import Testing
         PairInviteCard.spec(provider.step(), approver: provider.approver, qr: provider.qr, copied: nil)
     }
 
+    @Test func openingTheSheetDoesNotMintOrExposeACodeUntilRequested() async throws {
+        let fake = Fake()
+        let invite = fake.provider()
+        let devices = AddDeviceModel(services: AddDeviceFlowTests.Fake().services())
+        let page = AddDevicePageProvider(model: devices, inviteModel: invite)
+        page.openPairInvite(fromHome: false)
+        await settle()
+        let intro = try #require(page.snapshotJSON()["invite"])
+        #expect(intro["reuse"]?.stringValue == PairInviteStrings.reuse)
+        #expect(intro["network"]?.stringValue == PairInviteStrings.network)
+        #expect(intro["code"] == nil && intro["line"] == nil && intro["qrDataUrl"] == nil)
+        #expect(fake.mints == 0)
+        invite.newCode()
+        await settle()
+        #expect(page.snapshotJSON()["invite"]?["code"]?.stringValue == fake.invite.displayCode)
+        page.sheetClosed()
+        page.openPairInvite(fromHome: true)
+        #expect(page.snapshotJSON()["invite"] == intro)
+        invite.newCode()
+        page.sheetClosed()
+        await settle()
+        #expect(fake.mints == 1)
+        #expect(!invite.isWatching)
+    }
+
     @Test func aMintShowsTheCodeAndOpensOneSocketWithoutItsSecret() async throws {
         let fake = Fake()
         let provider = fake.provider()
@@ -162,7 +187,7 @@ import Testing
     @Test func everyStepHasWordsAndAWayOut() {
         let invite = PairInvite(code: "ABCDE12345", expiresAt: Date().addingTimeInterval(600), watchSecret: "w")
         let found = MockServerScenario.candidate
-        let steps: [PairInviteStep] = [.minting, .showing(invite), .lookingUp(invite), .review(invite, found), .approving(invite, found),
+        let steps: [PairInviteStep] = [.introduction, .minting, .showing(invite), .lookingUp(invite), .review(invite, found), .approving(invite, found),
                                        .approveFailed(invite, found, "refused"), .paired("build box"), .voided, .expired, .lost,
                                        .signedOut, .failed("rate limited")]
         let approver = ServerModel(source: MockServerSource())
@@ -230,6 +255,7 @@ import Testing
         let intro = try #require(dialog.panel.dialogView)
         #expect(fake.mints == 0)
         #expect(intro.spec.fields.isEmpty)
+        #expect(intro.spec.lines == [PairInviteStrings.reuse, PairInviteStrings.network])
         intro.dialog.press("newCode")
         await settle()
         fake.push(.arrived(code: MockServerScenario.offerCode))
@@ -375,15 +401,16 @@ import Testing
         let fake = Fake()
         let source = MockServerSource()
         let provider = fake.provider(source)
-        provider.opened(again: false)
+        provider.opened()
         await settle()
         #expect(fake.mints == 0)
         #expect(!provider.isWatching)
         #expect(!provider.copy(.line))
         provider.newCode()
+        provider.newCode()
         await settle()
         #expect(fake.mints == 1)
-        provider.opened(again: true)
+        provider.opened()
         await settle()
         #expect(fake.mints == 1, "a card already showing a live invite keeps it")
         let socket = fake.socket

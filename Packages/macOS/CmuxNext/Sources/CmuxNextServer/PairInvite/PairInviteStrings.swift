@@ -12,6 +12,9 @@ nonisolated enum PairInviteStrings {
     }
 
     static var title: String { t("pairInvite.title", "Pair Another Machine") }
+    static var reuse: String { t("pairInvite.reuse", "Already paired? Keep using that pairing. To replace it, run cmux unpair on the other machine first.") }
+    static var network: String { t("pairInvite.network", "cmux link needs a direct connection on the same network. It has no relay.") }
+    static var createCode: String { t("pairInvite.createCode", "Create Code") }
     static var help: String { t("pairInvite.help", "On the other machine, run this line in a terminal. No SSH needed. You confirm it here.") }
     static var minting: String { t("pairInvite.minting", "Making a code…") }
     static var installHelp: String { t("pairInvite.installHelp", "No cmux there yet? This line installs it, then pairs:") }

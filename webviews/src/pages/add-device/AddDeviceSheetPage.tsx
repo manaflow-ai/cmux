@@ -323,7 +323,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
   }
 
   function renderPair(snap: AddDeviceSnapshot, invite: PairInvitePhase) {
-    if (invite.kind === "minting") {
+    if (invite.kind === "introduction" || invite.kind === "minting") {
       return (
         <>
           <header className="ad-head">
@@ -341,15 +341,31 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
           </header>
           <div className="ad-body">
             <div className="ad-card">
-              <div className="ad-empty" style={{ padding: "12px 0" }}>
-                Making a pairing code…
-              </div>
+              {invite.kind === "introduction" ? (
+                <>
+                  <p className="ad-card__heading">{invite.reuse}</p>
+                  <p className="ad-card__sub">{invite.network}</p>
+                </>
+              ) : (
+                <div className="ad-empty" style={{ padding: "12px 0" }}>
+                  Making a pairing code…
+                </div>
+              )}
             </div>
           </div>
           <footer className="ad-foot ad-foot--end">
             <Button variant="ghost" size="md" onClick={close}>
               Cancel
             </Button>
+            {invite.kind === "introduction" && (
+              <Button
+                variant="solid"
+                size="md"
+                onClick={() => void client?.call(AddDeviceOps.inviteNewCode, {}).catch(() => undefined)}
+              >
+                {invite.createCode}
+              </Button>
+            )}
           </footer>
         </>
       );
