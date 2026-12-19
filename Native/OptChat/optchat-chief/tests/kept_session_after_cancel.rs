@@ -492,6 +492,10 @@ fn an_agent_report_answered_between_turns_is_logged_and_never_the_next_reply() {
             serde_json::json!({"dir": "mux", "kind": "turn_end", "msg": {"stopReason": "end_turn"}}),
         ],
     );
+    h.brain
+        .step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
+            Vec::new(),
+        )));
     h.say("user_local", "the Cloud models fail to load");
     h.settle_posts();
     assert_eq!(
@@ -595,6 +599,7 @@ fn a_background_task_claude_code_answers_on_its_own_after_the_turn_posts_its_rep
     let ended = || {
         Input::from(optchat_chief::acpmux::AgentEvent::BackgroundTurn {
             session_id: "s1".into(),
+            seq: 0,
             state: "ended".into(),
         })
     };
@@ -644,6 +649,7 @@ fn stop_in_a_turn_claude_code_runs_on_its_own_ends_that_turn() {
     h.brain.step(Input::from(
         optchat_chief::acpmux::AgentEvent::BackgroundTurn {
             session_id: "s1".into(),
+            seq: 0,
             state: "started".into(),
         },
     ));
@@ -668,6 +674,7 @@ fn stop_in_a_turn_claude_code_runs_on_its_own_ends_that_turn() {
     h.brain.step(Input::from(
         optchat_chief::acpmux::AgentEvent::BackgroundTurn {
             session_id: "s1".into(),
+            seq: 0,
             state: "ended".into(),
         },
     ));
@@ -749,6 +756,7 @@ fn an_early_background_report_survives_and_does_not_accept_a_new_prompt() {
     h.brain.step(Input::from(
         optchat_chief::acpmux::AgentEvent::BackgroundTurn {
             session_id: "s1".into(),
+            seq: 0,
             state: "ended".into(),
         },
     ));
@@ -852,6 +860,7 @@ fn moved_work_outlives_its_turn(answer_late: bool) {
     h.brain.step(Input::from(
         optchat_chief::acpmux::AgentEvent::BackgroundTurn {
             session_id: "s1".into(),
+            seq: 0,
             state: "ended".into(),
         },
     ));
@@ -984,6 +993,7 @@ fn report_ended(h: &mut Harness) {
     h.brain.step(Input::from(
         optchat_chief::acpmux::AgentEvent::BackgroundTurn {
             session_id: "s1".into(),
+            seq: 0,
             state: "ended".into(),
         },
     ));
@@ -1125,4 +1135,247 @@ fn a_moved_report_after_a_busy_close_is_still_delivered() {
     h.settle_posts();
     assert_eq!(posted(&h, "First report."), 1);
     assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+}
+
+#[test]
+fn a_moved_report_can_cover_multiple_notifications_but_not_a_later_one() {
+    let (mut h, input) = move_before_registration(false, &["one", "two", "three"]);
+    h.brain.step(input);
+    for tool in ["one", "two", "three"] {
+        moved_process(&h, tool, "exited");
+    }
+    for tool in ["one", "two"] {
+        h.agents.append_events("s1",vec![serde_json::json!({"dir":"in","kind":"claude.system.task_notification","msg":{"status":"completed","tool_use_id":tool}})]);
+    }
+    report(
+        &h,
+        "task_notification",
+        serde_json::json!({"kind":"shell","status":"completed","weight":"result","origin":"two"}),
+        "Two shells finished together.",
+    );
+    report_ended(&mut h);
+    reported(&mut h, "Two shells finished together.");
+    h.settle_posts();
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+    report(
+        &h,
+        "task_notification",
+        serde_json::json!({"kind":"shell","status":"completed","weight":"result","origin":"three"}),
+        "Final shell.",
+    );
+    report_ended(&mut h);
+    reported(&mut h, "Final shell.");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+}
+
+#[test]
+fn a_moved_report_completed_before_a_host_handoff_survives_on_disk() {
+    let (mut h, input) = move_before_registration(false, &[]);
+    report(&h, "task_notification", Value::Null, "Survived the update.");
+    h.brain.step(input);
+    // A background reader is in flight. Do not deliver its message
+    // to this host before the binary is replaced.
+    h.brain.step(Input::HandoffWhenIdle);
+    assert!(h.brain.fatal().is_some());
+    let log = h.agents.inner.lock().unwrap().events.clone();
+    let Harness {
+        dir,
+        chat,
+        owner,
+        brain,
+        ..
+    } = h;
+    drop(brain);
+    let settings = settings(dir.path());
+    let mut next = Harness::over_chat(
+        dir,
+        default_script(),
+        owner,
+        settings,
+        Arc::new(|_: &str| {}),
+        chat,
+    );
+    next.agents.inner.lock().unwrap().events = log;
+    next.connect();
+    reported(&mut next, "Survived the update.");
+    next.settle_posts();
+    assert_eq!(next.agents.inner.lock().unwrap().ended, ["s1"]);
+}
+
+#[test]
+fn a_moved_report_sitting_in_an_orphan_is_not_purged_during_adoption() {
+    let (mut h, mut input) = move_before_registration(false, &["t0"]);
+    if let Input::TurnEnded {
+        ref mut outcome, ..
+    } = input
+    {
+        let k = outcome.kept.take().unwrap();
+        outcome.orphan = Some(optchat_chief::turn::Orphan {
+            session: k.session,
+            after: k.after,
+            owner_stopped: false,
+        });
+    }
+    h.brain
+        .step(Input::from(optchat_chief::acpmux::AgentEvent::Down));
+    h.brain.step(input);
+    moved_process(&h, "t0", "exited");
+    report(
+        &h,
+        "task_notification",
+        serde_json::json!({"kind":"shell","status":"completed","origin":"t0"}),
+        "Missed the foreground receipt.",
+    );
+    h.brain
+        .step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
+            Vec::new(),
+        )));
+    reported(&mut h, "Missed the foreground receipt.");
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+}
+
+#[test]
+fn a_moved_report_for_a_stopped_bracket_preserves_the_previous_reply() {
+    let (mut h, input) = move_before_registration(false, &["one", "two"]);
+    h.brain.step(input);
+    h.settle_posts();
+    moved_process(&h, "one", "exited");
+    report(
+        &h,
+        "task_notification",
+        serde_json::json!({"kind":"shell","status":"completed","origin":"one"}),
+        "Keep this report.",
+    );
+    report_ended(&mut h);
+    // Leave that read queued while the next turn starts and calls stop.
+    moved_process(&h, "two", "exited");
+    h.agents.append_events("s1",vec![
+        serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"started","id":"b2","trigger":"task_notification","cause":{"kind":"shell","status":"completed","origin":"two"}}}),
+        update("agent_message_chunk",serde_json::json!({"content":{"type":"text","text":"Suppress this report."}})),
+    ]);
+    let seq = h.agents.inner.lock().unwrap().events["s1"]
+        .iter()
+        .rev()
+        .find(|e| e.kind == "background_turn")
+        .unwrap()
+        .seq;
+    h.brain.step(Input::from(
+        optchat_chief::acpmux::AgentEvent::BackgroundTurn {
+            session_id: "s1".into(),
+            state: "started".into(),
+            seq,
+        },
+    ));
+    let (tx, rx) = std::sync::mpsc::channel();
+    h.brain.step(Input::StopTurn { reply: tx });
+    assert!(
+        rx.recv_timeout(WAIT)
+            .unwrap()
+            .unwrap()
+            .starts_with("outcome: done")
+    );
+    let end = std::time::Instant::now() + Duration::from_secs(2);
+    while h.agents.inner.lock().unwrap().cancels.is_empty() {
+        assert!(
+            std::time::Instant::now() < end,
+            "failed to cancel bracket b2"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.agents.append_events("s1",vec![serde_json::json!({"dir":"mux","kind":"background_turn","msg":{"state":"ended","id":"b2","trigger":"task_notification","reason":"cancelled"}})]);
+    report_ended(&mut h);
+    reported(&mut h, "Keep this report.");
+    h.settle_posts();
+    assert_eq!(posted(&h, "Suppress this report."), 0);
+    assert_eq!(h.agents.inner.lock().unwrap().ended, ["s1"]);
+}
+
+fn hold_conditional_close(h: &mut Harness) -> Input {
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        let input =
+            h.rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                .unwrap();
+        if matches!(input, Input::DrainingClosed { .. }) {
+            return input;
+        }
+        h.brain.step(input);
+    }
+}
+#[test]
+fn a_moved_report_survives_an_end_queued_during_an_unsupported_close() {
+    let (mut h, input) = move_before_registration(false, &[]);
+    h.agents.inner.lock().unwrap().end_error = Some("conditional session close unavailable".into());
+    report(
+        &h,
+        "task_notification",
+        Value::Null,
+        "First answer on an older daemon.",
+    );
+    h.brain.step(input);
+    let closing = hold_conditional_close(&mut h);
+    report(
+        &h,
+        "task_notification",
+        Value::Null,
+        "Second answer on an older daemon.",
+    );
+    report_ended(&mut h);
+    h.brain.step(closing);
+    reported(&mut h, "Second answer on an older daemon.");
+    assert_eq!(posted(&h, "First answer on an older daemon."), 1);
+    h.settle_posts();
+    assert!(h.agents.inner.lock().unwrap().ended.is_empty());
+}
+
+#[test]
+fn a_moved_report_forgets_a_gone_session_after_a_lost_close_response() {
+    let (mut h, input) = move_before_registration(false, &[]);
+    h.agents.inner.lock().unwrap().end_error = Some("lost close response".into());
+    report(&h, "task_notification", Value::Null, "Done before close.");
+    h.brain.step(input);
+    let closing = hold_conditional_close(&mut h);
+    h.agents.inner.lock().unwrap().events_error = Some("events: no session matches s1".into());
+    h.brain.step(closing);
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while !h.brain.state().moved_reports.is_empty() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "polling a session that is gone"
+        );
+        tick(&mut h);
+    }
+    assert_eq!(posted(&h, "Done before close."), 1);
+}
+
+#[test]
+fn a_moved_report_keeps_a_staged_foreground_preview_until_the_close() {
+    let (mut h, input) = move_before_registration(false, &[]);
+    h.chat
+        .put_state(&[(
+            "fold-partial/s1".into(),
+            Some(serde_json::json!(["interrupted output 43"]).to_string()),
+        )])
+        .unwrap();
+    report(
+        &h,
+        "task_notification",
+        Value::Null,
+        "Reported after interruption.",
+    );
+    h.brain.step(input);
+    let closing = hold_conditional_close(&mut h);
+    assert!(h.chat.state("fold-partial/s1").unwrap().is_some());
+    h.brain.step(closing);
+    h.settle_posts();
+    assert!(h.chat.state("fold-partial/s1").unwrap().is_none());
+    assert_eq!(
+        h.log()
+            .iter()
+            .filter(|(_, t)| t == "interrupted output 43")
+            .count(),
+        1
+    );
 }

@@ -183,10 +183,16 @@ impl PlacedPort {
                 permission_id,
                 request,
             }],
-            AgentEvent::BackgroundTurn { session_id, state }
-                if self.placed.contains(&session_id) =>
-            {
-                vec![AgentEvent::BackgroundTurn { session_id, state }]
+            AgentEvent::BackgroundTurn {
+                session_id,
+                state,
+                seq,
+            } if self.placed.contains(&session_id) => {
+                vec![AgentEvent::BackgroundTurn {
+                    session_id,
+                    state,
+                    seq,
+                }]
             }
             _ => Vec::new(),
         }

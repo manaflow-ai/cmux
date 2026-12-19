@@ -55,14 +55,29 @@ pub(crate) fn partial_key(session: &str) -> String {
     format!("fold-partial/{session}")
 }
 
-pub(crate) fn forget_fold(session: &str) -> [StateWrite; 5] {
+pub(crate) fn moved_key(session: &str) -> String {
+    format!("fold-moved/{session}")
+}
+
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 6] {
     [
         (fold_key(session), None),
         (terminal_key(session), None),
         (completed_key(session), None),
         (reply_key(session), None),
         (partial_key(session), None),
+        (moved_key(session), None),
     ]
+}
+
+/// A moved session lives until conditional close. Leave any staged
+/// output until then, including when the host is replaced.
+pub(crate) fn hand_off_fold(session: &str) -> Vec<StateWrite> {
+    let keep = partial_key(session);
+    forget_fold(session)
+        .into_iter()
+        .filter(|(key, _)| key != &keep)
+        .collect()
 }
 
 /// How far `session`'s events are in the log (0: none recorded).
@@ -175,6 +190,14 @@ pub struct HostState {
     /// at the next acpmux connect.
     #[serde(default)]
     pub orphans: Vec<crate::turn::Orphan>,
+    /// Sessions with outstanding moved jobs. A clean host handoff
+    /// must not turn them into reaping candidates on the next Up.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub moved_reports: BTreeMap<String, crate::brain::MovedReports>,
+    /// The original destination when the move is first discovered
+    /// during adoption, after an interrupted foreground turn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub orphan_conversations: BTreeMap<String, String>,
     /// Section 9: each `spawn` call and its subagents, by spawn id.
     #[serde(default)]
     pub spawns: BTreeMap<String, SpawnRecord>,

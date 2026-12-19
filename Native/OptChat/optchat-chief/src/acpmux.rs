@@ -258,6 +258,7 @@ pub enum AgentEvent {
     /// host runs now: `state` is `started` or `ended`.
     BackgroundTurn {
         session_id: String,
+        seq: u64,
         state: String,
     },
 }
@@ -1149,6 +1150,11 @@ fn route(turns: &Mutex<HashMap<String, TurnRoute>>, sink: &Sink, n: Notification
                 drop(turns);
                 sink(AgentEvent::BackgroundTurn {
                     session_id: session.to_owned(),
+                    seq: n
+                        .params
+                        .get("seq")
+                        .and_then(Value::as_u64)
+                        .unwrap_or_default(),
                     state,
                 });
                 return;
@@ -1934,7 +1940,8 @@ impl AgentPort for Acpmux {
             .request_within(
                 "_acpmux/process/background",
                 json!({"sessionId": session}),
-                WITHDRAW_WAIT,
+                // The daemon gives the harness up to ten seconds.
+                Duration::from_secs(11),
             )
             .map(|v| v.get("backgrounded").and_then(Value::as_bool) == Some(true))
             .map_err(|e| format!("background work: {e}"))
@@ -2270,7 +2277,7 @@ mod background_route_tests {
         drop(rx);
         notify("ended");
         assert!(
-            matches!(received.try_recv(),Ok(AgentEvent::BackgroundTurn{session_id,state}) if session_id=="s1" && state=="ended")
+            matches!(received.try_recv(),Ok(AgentEvent::BackgroundTurn{session_id,state,..}) if session_id=="s1" && state=="ended")
         );
         assert!(received.try_recv().is_err());
     }

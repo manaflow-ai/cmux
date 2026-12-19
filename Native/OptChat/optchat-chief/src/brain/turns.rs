@@ -746,10 +746,7 @@ impl Brain {
             .filter(|s| kept.as_ref().is_none_or(|k| &k.kept.session != s));
         let reuse = match (&kept, sig) {
             (Some(k), Some(sig))
-                if !k.moved
-                    && k.sig == sig
-                    && first_new >= k.seen_end
-                    && k.tokens < KEEP_MAX_TOKENS =>
+                if k.sig == sig && first_new >= k.seen_end && k.tokens < KEEP_MAX_TOKENS =>
             {
                 crate::prompt::delta_from(&input.delta, k.seen_end).map(|text| {
                     let mut blocks = vec![serde_json::json!({"type": "text", "text": text})];
@@ -771,15 +768,6 @@ impl Brain {
             _ => None,
         };
         let retire = match (&kept, &reuse) {
-            // Its moved work still runs: followed until it reports, not ended.
-            (Some(k), None) if k.moved => {
-                self.draining.push(super::background::Draining {
-                    session: k.kept.session.clone(),
-                    after: k.kept.after,
-                    conversation: k.conversation.clone(),
-                });
-                None
-            }
             (Some(k), None) => Some(k.kept.session.clone()),
             _ => None,
         }
@@ -1908,7 +1896,17 @@ impl Brain {
         self.interrupt.set_gate(false);
         let needs_adoption = outcome.orphan.is_some() && self.agents_up;
         if let Some(mut orphan) = outcome.orphan {
-            orphan.owner_stopped = owner_stopped;
+            orphan.owner_stopped |= owner_stopped;
+            if let Some(conversation) = self
+                .state
+                .turn
+                .as_ref()
+                .and_then(|t| t.conversation.clone())
+            {
+                self.state
+                    .orphan_conversations
+                    .insert(orphan.session.clone(), conversation);
+            }
             self.state.orphans.push(orphan);
         }
         // E22: what this reply answers, and which of those messages still
@@ -2026,6 +2024,9 @@ impl Brain {
             .and_then(|t| t.session_id.clone());
         let orphaned = |s: &String| self.state.orphans.iter().any(|o| &o.session == s);
         let extra = match session {
+            Some(s) if !orphaned(&s) && self.state.moved_reports.contains_key(&s) => {
+                crate::state::hand_off_fold(&s)
+            }
             Some(s) if !orphaned(&s) => crate::state::forget_fold(&s).into(),
             _ => Vec::new(),
         };
@@ -2360,6 +2361,7 @@ impl Brain {
                 // next connect, and the turn's fold position goes.
                 self.stale_sessions.extend(cut_name);
                 if let Some(id) = cut_id {
+                    self.state.orphan_conversations.remove(&id);
                     extra.extend(crate::state::forget_fold(&id));
                 }
             }
@@ -2918,9 +2920,6 @@ pub(super) struct KeptTurn {
     /// The conversation the kept turn answered (where a background reply
     /// of its session goes, `background.rs`).
     pub conversation: Option<String>,
-    /// Its session runs work the turn moved to the background, whose report
-    /// has not come yet: never retired, drained instead (`background.rs`).
-    pub moved: bool,
 }
 
 impl KeptTurn {
@@ -2966,7 +2965,6 @@ impl KeptTurn {
             seen_end: saved.seen_end,
             tokens: saved.tokens,
             conversation: saved.conversation.clone(),
-            moved: false,
         })
     }
 }
@@ -3206,12 +3204,18 @@ impl Brain {
         let moved =
             outcome.drain_only || self.moved.as_deref() == Some(key) || self.interrupt.moved_work();
         if moved {
-            // A report can land after the foreground's final read but
-            // before registration, even on a healthy kept session.
-            self.moved_reports.entry(kept.session.clone()).or_default();
-            self.check_moved(&kept.session, kept.after);
+            self.state
+                .moved_reports
+                .entry(kept.session.clone())
+                .or_insert_with(|| super::MovedReports::new(kept.after, conversation));
+            // Foreground receipt recovery must commit before the
+            // follower can close this session.
+            if outcome.orphan.is_none() {
+                self.check_moved(&kept.session, kept.after);
+            }
+            return;
         }
-        match pending.filter(|_| !outcome.drain_only) {
+        match pending {
             Some((_, sig, view_identity))
                 if !uncached && !steer_left && tokens < KEEP_MAX_TOKENS =>
             {
@@ -3223,22 +3227,11 @@ impl Brain {
                     seen_end: self.chat.status().messages,
                     tokens,
                     conversation,
-                    moved,
                 };
                 // On disk too, so the host that follows an update's handoff prompts it
-                // again; a session running moved work is drained, never carried over.
-                self.state.kept_turn = (!moved).then(|| turn.to_state());
+                // again. Sessions with moved work have their own cursor.
+                self.state.kept_turn = Some(turn.to_state());
                 self.kept = Some(turn);
-            }
-            _ if moved => {
-                (self.log)(&format!(
-                    "turn {key}: its session is not kept, but it runs work moved to the background; following it until that work reports"
-                ));
-                self.draining.push(super::background::Draining {
-                    session: kept.session.clone(),
-                    after: kept.after,
-                    conversation,
-                });
             }
             _ => {
                 if uncached {

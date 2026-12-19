@@ -234,6 +234,11 @@ pub(super) fn recover(chat: &OptChat, state: &mut HostState, acpmux: bool) -> Ve
             // The fold position commits with the folded entries, so it is
             // never behind the log; the pending turn's copy can be.
             let after = turn.after.max(crate::state::folded(chat, &session));
+            if let Some(conversation) = turn.conversation.clone() {
+                state
+                    .orphan_conversations
+                    .insert(session.clone(), conversation);
+            }
             state.orphans.push(Orphan {
                 session,
                 after,

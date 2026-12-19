@@ -14,7 +14,7 @@ fn open_turn() -> Script {
     Box::new(|_, _| vec![json!({"dir":"mux","kind":"turn_started","msg":{}})])
 }
 
-fn check(h: &mut Harness) {
+fn wait_for_outcome(h: &mut Harness) {
     let end = Instant::now() + WAIT;
     while !h.brain.is_idle() && h.brain.state().resumes.is_empty() {
         assert!(Instant::now() < end, "the turn did not finish");
@@ -30,6 +30,10 @@ fn check(h: &mut Harness) {
     );
     assert!(h.brain.state().turn.is_none());
     assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+}
+
+fn check(h: &mut Harness) {
+    wait_for_outcome(h);
     h.settle_posts();
     let posts = h.owner.lock().unwrap().sends();
     assert_eq!(posts.len(), 1, "{posts:?}");
@@ -63,7 +67,34 @@ fn an_idle_deadline_during_an_outage_never_starts_a_capacity_retry() {
             }
         }
         h.say("user_local", "do the command once");
+        if !failed_cancel {
+            // An unread first page may contain a running command. The
+            // recovery timer keeps trying until the daemon returns.
+            // Observe a whole retry while it is still unreachable before
+            // restoring the link and waiting for all timers to drain.
+            wait_for_outcome(&mut h);
+            assert_eq!(h.brain.state().orphans.len(), 1);
+            assert_eq!(h.owner.lock().unwrap().sends().len(), 1);
+            // First the session is still running. It then goes idle
+            // while the history reader is still disconnected.
+            h.agents.inner.lock().unwrap().turn_over.insert("s1".into());
+            h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+            let retry = h.brain.next_timer().expect("awaiting the missed page");
+            assert!(retry < Instant::now() + WAIT);
+            std::thread::sleep(retry.saturating_duration_since(Instant::now()));
+            h.brain.on_timer();
+            assert_eq!(h.brain.state().orphans.len(), 1);
+            let mut agents = h.agents.inner.lock().unwrap();
+            assert!(agents.cancels.is_empty());
+            assert!(agents.ended.is_empty());
+            assert_eq!(agents.prompts.len(), 1);
+            agents.events_error = None;
+            drop(agents);
+            h.brain.step(Input::from(AgentEvent::Up(Vec::new())));
+        }
         check(&mut h);
+        assert!(h.brain.state().orphans.is_empty());
+        assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
     }
 }
 

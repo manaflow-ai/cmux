@@ -267,6 +267,7 @@ mod history;
 mod receipt;
 pub use history::adopt_orphan;
 use history::{Pending, append_folded};
+pub(crate) use history::{adopt_with_reports, finish_orphan};
 use receipt::{acpmux_forced_end, carried};
 
 /// Everything a turn needs, decided by the brain.
@@ -1187,7 +1188,7 @@ pub fn run_with_drafts(
         // A read can finish committing A's exit while B's start is
         // already in the queue. Process that notification before using
         // the snapshot as permission to cancel. Stop always wins.
-        let queued = if stopping && due && !interrupt.is_hard() {
+        let mut queued = if stopping && due && !interrupt.is_hard() {
             // Streamed is only a subsequent assistant text chunk. It
             // cannot announce a new tool. A draft produced during every
             // read must not indefinitely postpone the requested cancel.
@@ -1228,7 +1229,31 @@ pub fn run_with_drafts(
                     && fold.ended().is_none()
             })
             .map(|limit| (last_event.get() + limit).max(handoff_until.unwrap_or(last_event.get())));
-        if queued.is_none() && idle_at.is_some_and(|at| Instant::now() >= at) {
+        if queued.is_none()
+            && idle_at.is_some_and(|at| Instant::now() >= at)
+            && deadline.is_none_or(|by| Instant::now() < by)
+        {
+            // A quiet link may have lost a tool-start notification.
+            // Read before cancelling, including while waiting for an
+            // approval on another call. Honor a queued receipt first.
+            let previous = last_event.get();
+            if refresh(&mut fold, answered, &mut ended_at, &mut carry_by) {
+                break;
+            }
+            if last_event.get() != previous
+                || missing_page.get().is_some()
+                || fold.ended().is_some()
+                || (fold.tool_running() && !fold.awaits_permission())
+                || interrupt.is_hard()
+            {
+                continue;
+            }
+            queued = rx.try_recv().ok();
+        }
+        if queued.is_none()
+            && idle_at.is_some_and(|at| Instant::now() >= at)
+            && deadline.is_none_or(|by| Instant::now() < by)
+        {
             let cancelled = agents.cancel(&session);
             let fetched = fetch(&mut fold);
             // An idle retry gets a fresh prompt id. Never issue it after
@@ -1577,6 +1602,7 @@ pub fn run_with_drafts(
     // prompt receipt. A finished call is still evidence of effects.
     // An unanswered approval alone is not.
     let no_replay = fold.tool_counts().0 > 0
+        || fold.terminal_after().is_some()
         || (fold.saw_tool()
             && (history_gap.get()
                 || handoff_until.is_some()
@@ -1702,8 +1728,10 @@ pub fn run_with_drafts(
     // stop came): acpmux reads such a turn as stopped too.
     // A move asked late in the turn may be answered after it ended: its
     // answer decides whether the session outlives the turn (acpmux bounds
-    // the request at 5 s).
-    let moved_work = interrupt.settled_moved_work(Duration::from_secs(6));
+    // the request at 10 s). A recorded move is conclusive even
+    // when the RPC reply itself was lost.
+    let moved_work = fold.moved_after.is_some()
+        || (!interrupt.ends_session() && interrupt.settled_moved_work(Duration::from_secs(12)));
     // A moved command has a separate lifetime. A missing page forbids
     // another foreground prompt on this session, but killing the session
     // also kills that command and its pending report.
@@ -1716,8 +1744,11 @@ pub fn run_with_drafts(
         && (!cancelled || resumable)
         && !forced_end
         && fold.ended().is_some();
-    let drain_only = can_follow && moved_work && (!reusable || fold.background_after().is_some());
-    let kept = ((reusable && (start.keep || moved_work)) || drain_only).then(|| Kept {
+    // Never put a session that is awaiting a report back in the
+    // foreground pool. If also orphaned, adoption folds the remaining
+    // foreground pages before the background reader starts.
+    let drain_only = !interrupt.ends_session() && moved.is_none() && moved_work;
+    let kept = ((reusable && start.keep) || drain_only).then(|| Kept {
         session: session.clone(),
         after: if drain_only {
             fold.background_after().unwrap_or(fold.seq())

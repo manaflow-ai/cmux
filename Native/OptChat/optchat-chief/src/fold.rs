@@ -172,6 +172,9 @@ pub struct TurnFold {
     /// A report can start after the foreground result but before
     /// the prompt waiter gives the session back to the brain.
     background_after: Option<u64>,
+    /// Only a process record proves a move. A generic scheduled turn
+    /// can also set background_after.
+    pub(crate) moved_after: Option<u64>,
     /// The fold reads the turns Claude Code runs on its own (`following`):
     /// only the lines inside a `background_turn` bracket count.
     follow_background: bool,
@@ -342,7 +345,20 @@ impl TurnFold {
     /// The turn waits on a permission request nobody answered yet: its
     /// running tool is not at work, so the idle watchdog counts this time.
     pub fn awaits_permission(&self) -> bool {
-        self.ended.is_none() && !self.asking.is_empty()
+        // A second tool can request permission while a running
+        // command is still producing effects. Only blocked calls
+        // should be exempt from the running-tool idle guard.
+        self.ended.is_none()
+            && !self.asking.is_empty()
+            && self.terminal_after().is_none()
+            && self
+                .tools
+                .iter()
+                .filter(|(_, tool)| !tool.done)
+                .all(|(id, _)| {
+                    self.asked_calls.values().any(|(call, _)| call == id)
+                        || (self.asked_calls.is_empty() && self.tools.len() == 1)
+                })
     }
 
     /// The turn's final assistant text: its last finished reply.
@@ -381,8 +397,10 @@ impl TurnFold {
             // The move can cover more than one shell. Start following
             // before the first such process so we know whose reports
             // are still outstanding when the foreground reader leaves.
-            self.background_after
+            let after = *self
+                .background_after
                 .get_or_insert(event.seq.saturating_sub(1));
+            self.moved_after.get_or_insert(after);
         }
         if event.dir == "mux" && event.kind == "background_turn" {
             let started = event.msg.get("state").and_then(Value::as_str) == Some("started");

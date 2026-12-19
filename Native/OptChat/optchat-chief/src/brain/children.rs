@@ -103,9 +103,11 @@ impl Brain {
             AgentEvent::Down => self.agents_up = false,
             AgentEvent::Ended => self.daemon_ended(),
             AgentEvent::SessionChanged(session) => self.on_session(session),
-            AgentEvent::BackgroundTurn { session_id, state } => {
-                self.on_background_turn(&session_id, &state)
-            }
+            AgentEvent::BackgroundTurn {
+                session_id,
+                state,
+                seq,
+            } => self.on_background_turn(&session_id, &state, seq),
             AgentEvent::Permission {
                 session_id,
                 permission_id,
@@ -239,7 +241,7 @@ impl Brain {
             .chain(self.state.kept_session.as_deref())
             .chain(self.kept.as_ref().map(|k| k.kept.session.as_str()))
             .chain(self.state.orphans.iter().map(|o| o.session.as_str()))
-            .chain(self.draining.iter().map(|d| d.session.as_str()))
+            .chain(self.state.moved_reports.keys().map(String::as_str))
             .collect();
         let leftovers: Vec<&SessionSummary> = sessions
             .iter()
@@ -384,6 +386,7 @@ impl Brain {
         let orphans = std::mem::take(&mut self.state.orphans);
         let mut gone = Vec::new();
         let mut running = false;
+        let mut follow = Vec::new();
         for orphan in orphans {
             let still_runs = !orphan.owner_stopped
                 && !force
@@ -400,14 +403,42 @@ impl Brain {
                 self.state.orphans.push(orphan);
                 continue;
             }
-            match crate::turn::adopt_orphan(&*self.agents, &self.chat, &orphan, &*self.log) {
-                Ok(()) => (self.log)(&format!("folded orphan turn session {}", orphan.session)),
+            let existing = self
+                .state
+                .moved_reports
+                .get(&orphan.session)
+                .map(|r| r.after);
+            match crate::turn::adopt_with_reports(
+                &*self.agents,
+                &self.chat,
+                &orphan,
+                existing,
+                &*self.log,
+            ) {
+                Ok(cursor) => {
+                    let conversation = self.state.orphan_conversations.remove(&orphan.session);
+                    if let Some(after) = cursor {
+                        let reports = self
+                            .state
+                            .moved_reports
+                            .entry(orphan.session.clone())
+                            .or_insert_with(|| super::MovedReports::new(after, conversation));
+                        reports.after = reports.after.min(after);
+                        follow.push((orphan.session.clone(), reports.after));
+                        gone.extend(crate::state::hand_off_fold(&orphan.session));
+                    } else {
+                        self.state.moved_reports.remove(&orphan.session);
+                    }
+                    (self.log)(&format!("folded orphan turn session {}", orphan.session))
+                }
                 Err(e) if e.contains("no session matches") => {
                     (self.log)(&format!(
                         "orphan turn session {} is gone from acpmux; dropped ({e})",
                         orphan.session
                     ));
                     gone.extend(crate::state::forget_fold(&orphan.session));
+                    self.state.moved_reports.remove(&orphan.session);
+                    self.state.orphan_conversations.remove(&orphan.session);
                 }
                 Err(e) => {
                     (self.log)(&format!("orphan turn session {}: {e}", orphan.session));
@@ -426,6 +457,9 @@ impl Brain {
             (true, None) => Some(std::time::Instant::now() + super::ORPHAN_WAIT),
         };
         self.save_with(gone);
+        for (session, after) in follow {
+            self.check_moved(&session, after);
+        }
         // Adoption can itself encounter a fatal write failure. Save
         // the remaining sessions before asking the host to reopen.
         if let Some(error) = self.chat.status().fatal {

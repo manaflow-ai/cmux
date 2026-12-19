@@ -10,6 +10,7 @@ use crate::fold::{Entry, TurnFold};
 #[derive(Clone, Copy)]
 pub(super) struct Pending {
     terminal: Option<u64>,
+    moved: Option<u64>,
     completed: Option<u64>,
     reply: Option<u64>,
 }
@@ -18,6 +19,7 @@ impl Pending {
     pub(super) fn of(fold: &TurnFold) -> Self {
         Self {
             terminal: fold.terminal_after(),
+            moved: fold.moved_after,
             completed: fold.completed_after,
             reply: fold.reply_after(),
         }
@@ -37,6 +39,7 @@ impl Pending {
         };
         Ok(Self {
             terminal: read(crate::state::terminal_key(session))?,
+            moved: read(crate::state::moved_key(session))?,
             completed: read(crate::state::completed_key(session))?,
             reply: read(crate::state::reply_key(session))?,
         })
@@ -44,6 +47,11 @@ impl Pending {
 
     pub(super) fn changes(self, session: &str, fold: &TurnFold) -> Vec<optchat_host::StateWrite> {
         let mut writes = Vec::new();
+        if self.moved.is_none()
+            && let Some(after) = fold.moved_after
+        {
+            writes.push((crate::state::moved_key(session), Some(after.to_string())));
+        }
         if self.terminal != fold.terminal_after() {
             writes.push((
                 crate::state::terminal_key(session),
@@ -107,6 +115,19 @@ pub fn adopt_orphan(
     orphan: &Orphan,
     log: &dyn Fn(&str),
 ) -> Result<(), String> {
+    adopt_with_reports(agents, chat, orphan, None, log).map(|_| ())
+}
+
+/// Return the background cursor instead of killing a session that
+/// still owes a report. It may come from the move RPC, the durable
+/// checkpoint, or a page read for the first time during adoption.
+pub(crate) fn adopt_with_reports(
+    agents: &dyn AgentPort,
+    chat: &OptChat,
+    orphan: &Orphan,
+    following: Option<u64>,
+    log: &dyn Fn(&str),
+) -> Result<Option<u64>, String> {
     // On a restart we may be the first host to actually deliver Stop.
     // Cancel before reading history. Even a failed history read must not
     // leave this particular session running.
@@ -117,25 +138,37 @@ pub fn adopt_orphan(
         Ok(()) => {}
         // A prior close may have succeeded just before a host crash.
         Err(e) if e.contains("no session matches") => {
-            return finish_orphan(chat, &orphan.session);
+            return finish_orphan(chat, &orphan.session).map(|_| None);
         }
         // The owner already sent cancel. Never purge the only durable
         // copy of a receipt after the local database refused its write.
         Err(e) if !orphan.owner_stopped || chat.status().fatal.is_some() => return Err(e),
         Err(e) => log(&format!("reading stopped session {}: {e}", orphan.session)),
     }
+    if !orphan.owner_stopped {
+        let moved = chat
+            .state(&crate::state::moved_key(&orphan.session))
+            .map_err(|e| e.to_string())?
+            .map(|s| s.parse::<u64>().map_err(|e| e.to_string()))
+            .transpose()?;
+        if let Some(after) = following.into_iter().chain(moved).min() {
+            // The brain saves the follower and removes the foreground
+            // cursor together, before starting the first history read.
+            return Ok(Some(after));
+        }
+    }
     if let Err(e) = agents.end_session(&orphan.session)
         && !e.contains("no session matches")
     {
         return Err(e);
     }
-    finish_orphan(chat, &orphan.session)
+    finish_orphan(chat, &orphan.session).map(|_| None)
 }
 
 /// Publish only after the session has actually ended. While a close
 /// fails an unfinished command can still deliver an authoritative exit.
 /// This commit is idempotent if the host dies between close and cleanup.
-pub(super) fn finish_orphan(chat: &OptChat, session: &str) -> Result<(), String> {
+pub(crate) fn finish_orphan(chat: &OptChat, session: &str) -> Result<(), String> {
     let staged = chat
         .state(&crate::state::partial_key(session))
         .map_err(|e| format!("reading interrupted terminal results: {e}"))?;
@@ -181,6 +214,7 @@ fn fold_orphan(
         .max(crate::state::folded(chat, &orphan.session));
     let mut fold = TurnFold::after(after);
     let pending = Pending::read(chat, &orphan.session, after)?;
+    fold.moved_after = pending.moved;
     let replay = pending
         .terminal
         .into_iter()

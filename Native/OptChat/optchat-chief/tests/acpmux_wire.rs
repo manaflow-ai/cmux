@@ -1548,7 +1548,7 @@ fn a_turn_over_the_acpmux_wire() {
     }
     assert!(
         seen.iter().any(
-            |e| matches!(e, AgentEvent::BackgroundTurn { session_id, state }
+            |e| matches!(e, AgentEvent::BackgroundTurn { session_id, state,.. }
             if session_id == "kept-1" && state == "ended")
         ),
         "a background turn's end in an idle session reaches the brain"
@@ -2473,4 +2473,107 @@ fn a_moved_report_can_retire_only_an_idle_session_at_the_revision_read() {
             assert!(kills.is_empty());
         }
     }
+}
+
+#[test]
+fn a_moved_report_record_is_authoritative_even_if_the_rpc_timed_out() {
+    for keep in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let agents = common::FakeAgents::new(Box::new(|_, _| {
+            vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                json!({"dir":"mux","kind":"process_update","msg":{"process":{"origin":"user_backgrounded","toolCallId":"t1","state":"running"}}}),
+                json!({"dir":"mux","kind":"turn_end","msg":{}}),
+                json!({"dir":"mux","kind":"turn_result","msg":{"status":"completed"}}),
+            ]
+        }));
+        let mut start = paged_start(dir.path(), "move-timeout");
+        start.keep = keep;
+        let chat = common::open_chat(&dir.path().join("chat"));
+        let interrupt = Interrupt::new();
+        interrupt.ask_move();
+        interrupt.answer_move(false);
+        let result = turn::run(
+            &*agents,
+            &chat,
+            &start,
+            &interrupt,
+            &|_| {},
+            &|_, _| {},
+            &optchat_chief::trace::Trace::off(),
+        );
+        assert!(
+            agents.inner.lock().unwrap().ended.is_empty(),
+            "the RPC can be lost after acpmux moved the shell"
+        );
+        assert!(result.no_replay);
+        assert!(result.drain_only);
+        assert_eq!(result.kept.unwrap().after, 1);
+    }
+}
+
+#[test]
+fn a_permission_must_not_idle_a_different_tool_that_has_written_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let agents = common::FakeAgents::new(Box::new(|_, _| {
+        vec![
+            json!({"dir":"mux","kind":"turn_started","msg":{}}),
+            common::update(
+                "tool_call",
+                json!({"toolCallId":"one","title":"Bash","status":"in_progress","rawInput":{"command":"deploy"}}),
+            ),
+            common::update(
+                "tool_call_update",
+                json!({"toolCallId":"one","status":"in_progress","_meta":{"terminal_output":{"terminal_id":"one","data":"already published"}}}),
+            ),
+            common::update(
+                "tool_call",
+                json!({"toolCallId":"two","title":"Bash","status":"pending"}),
+            ),
+            json!({"dir":"mux","kind":"permission_request","msg":{"permissionId":"p2","request":{"toolCall":{"toolCallId":"two"}}}}),
+        ]
+    }));
+    agents.hold(true);
+    let mut start = paged_start(dir.path(), "permission-and-running");
+    start.idle_limit = Some(Duration::from_millis(60));
+    let chat = common::open_chat(&dir.path().join("chat"));
+    let interrupt = Interrupt::new();
+    let outcome = std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            turn::run(
+                &*agents,
+                &chat,
+                &start,
+                &interrupt,
+                &|_| {},
+                &|_, _| {},
+                &optchat_chief::trace::Trace::off(),
+            )
+        });
+        let deadline = std::time::Instant::now() + common::WAIT;
+        while agents.inner.lock().unwrap().prompts.is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        agents.append_events(
+            "s1",
+            vec![
+                common::update(
+                    "tool_call_update",
+                    json!({"toolCallId":"one","status":"completed","rawOutput":{"exit_code":0}}),
+                ),
+                json!({"dir":"mux","kind":"turn_end","msg":{}}),
+                json!({"dir":"mux","kind":"turn_result","msg":{"status":"completed"}}),
+            ],
+        );
+        agents.hold(false);
+        agents.release();
+        worker.join().unwrap()
+    });
+    assert!(
+        agents.inner.lock().unwrap().cancels.is_empty(),
+        "premature idle cancellation"
+    );
+    assert!(outcome.no_replay);
 }

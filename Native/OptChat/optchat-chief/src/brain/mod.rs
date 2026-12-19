@@ -25,6 +25,7 @@ mod approvals;
 mod automations;
 pub use automations::{AutomationsRequest, UPDATE_ACTIONS};
 mod background;
+pub use background::Reports as MovedReports;
 mod budget_hold;
 mod chief_inbox;
 pub use chief_inbox::name as chief_inbox_name;
@@ -165,6 +166,7 @@ pub enum Input {
         after: u64,
         events: Vec<cmux_chief::acp::AcpmuxEvent>,
         complete: bool,
+        gone: bool,
     },
     DrainingClosed {
         session: String,
@@ -1032,16 +1034,11 @@ pub struct Brain {
     /// The turn (its key) whose running work did move to the background
     /// (`steer.rs`): its session must outlive the turn (`background.rs`).
     moved: Option<String>,
-    /// Turn sessions that are not kept but still run moved work: followed
-    /// until their background turn ends, then ended (`background.rs`).
-    draining: Vec<background::Draining>,
-    /// One reader per session with moved work, including a kept one.
-    moved_reports: HashMap<String, background::Reports>,
     /// The followed session (kept or draining) that runs a turn Claude Code
     /// started on its own now (`background.rs`): `stop` ends that turn.
-    background_live: Option<String>,
+    background_live: Option<(String, u64)>,
     /// That turn was ended by the Chief's `stop`: its end posts nothing.
-    background_stopped: Option<String>,
+    background_stopped: HashSet<(String, u64)>,
     steer_seq: u64,
     /// A draft could not be published (logged once).
     draft_failed: bool,
@@ -1417,10 +1414,8 @@ impl Brain {
             backgrounded: None,
             waiting_tool: None,
             moved: None,
-            draining: Vec::new(),
-            moved_reports: HashMap::new(),
             background_live: None,
-            background_stopped: None,
+            background_stopped: HashSet::new(),
             steer_seq: 0,
             draft_failed: false,
             run_failed: false,
@@ -1857,7 +1852,7 @@ impl Brain {
             && !self.queue.iter().any(Queued::wakes)
             && self.steering.is_empty()
             && !self.reaction_wake.busy()
-            && !self.moved_reports.values().any(|r| r.reading)
+            && !self.state.moved_reports.values().any(|r| r.reading)
     }
 
     /// When the outbox timer fires, if armed.
@@ -1870,7 +1865,11 @@ impl Brain {
             self.handoff_at,
             self.steer_due.as_ref().map(|(at, _)| *at),
             self.reaction_wake.due(),
-            self.moved_reports.values().filter_map(|r| r.retry_at).min(),
+            self.state
+                .moved_reports
+                .values()
+                .filter_map(|r| r.retry_at)
+                .min(),
         ]
         .into_iter()
         .flatten()
@@ -2034,7 +2033,8 @@ impl Brain {
                 after,
                 events,
                 complete,
-            } => self.recovered_background(&session, after, &events, complete),
+                gone,
+            } => self.recovered_background(&session, after, &events, complete, gone),
             Input::DrainingClosed {
                 session,
                 after,

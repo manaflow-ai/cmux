@@ -9,7 +9,7 @@
 //! background move, 2026-11-19).
 //!
 //! Sessions followed: the kept turn session, and a turn session that runs
-//! moved work but is not kept (`Draining`): it is not ended until its
+//! moved work but is not kept (`Reports`): it is not ended until its
 //! background turn ends, then it is.
 //!
 //! The Chief's `stop` in such a turn ends it: the session is cancelled once
@@ -18,7 +18,7 @@
 //! wrote on, a summary or `NO_REPLY`, about 5 s each time (Leo's Chief,
 //! Dec 7-13: 6 times).
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use cmux_chief::acp::AcpmuxEvent;
@@ -33,34 +33,40 @@ use crate::fold::TurnFold;
 const STOP_TOOL_WAIT: Duration = Duration::from_secs(5);
 const STOP_READ_EVERY: Duration = Duration::from_millis(50);
 
-/// A turn session that is not kept but still runs work its turn moved to
-/// the background: followed until that work's background turn ends.
-#[derive(Clone, Debug)]
-pub(super) struct Draining {
-    pub session: String,
-    /// The last event its turn folded.
-    pub after: u64,
-    pub conversation: Option<String>,
-}
-
-/// Claude can move several foreground calls together. A scheduled
-/// wake, an interim task update, or another shell's reply is not an
-/// acknowledgement of the whole move.
-#[derive(Default)]
-pub(super) struct Reports {
-    pub reading: bool,
-    again: bool,
-    /// Outstanding tool IDs, and the subset still running. A process
-    /// exit and the model's subsequent report are separate records.
-    pending: HashSet<String>,
-    running: HashSet<String>,
-    seen: HashSet<String>,
+/// An update can replace the host between the foreground response
+/// and the report. Persist the cursor and job identities together. The
+/// replacement starts its own reader when acpmux connects.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Reports {
+    pub(super) after: u64,
+    conversation: Option<String>,
+    /// Process exit and the model's subsequent report are separate records.
+    pending: BTreeSet<String>,
+    running: BTreeSet<String>,
+    seen: BTreeSet<String>,
+    notified: BTreeSet<String>,
+    stopped: BTreeSet<u64>,
     reported: bool,
-    pub retry_at: Option<Instant>,
+    #[serde(skip)]
+    pub(super) reading: bool,
+    #[serde(skip)]
+    again: bool,
+    #[serde(skip)]
+    pub(super) retry_at: Option<Instant>,
+    #[serde(skip)]
     failures: u32,
 }
 
 impl Reports {
+    pub(super) fn new(after: u64, conversation: Option<String>) -> Self {
+        Self {
+            after,
+            conversation,
+            ..Self::default()
+        }
+    }
+
     fn retry(&mut self) {
         self.reading = false;
         let delay = if std::mem::take(&mut self.again) {
@@ -95,7 +101,27 @@ impl Reports {
         }
     }
 
-    fn result(&mut self, start: &serde_json::Map<String, Value>) {
+    /// One bracket can consume more than one task_notification. The
+    /// translated cause names only the heaviest one (background_cause.rs).
+    /// An exit without a final notification is still waiting for its report.
+    fn notification(&mut self, event: &AcpmuxEvent) {
+        let text = |k: &str| event.msg.get(k).and_then(Value::as_str).unwrap_or_default();
+        let tool = text("tool_use_id");
+        if !self.pending.contains(tool) {
+            return;
+        }
+        let summary = text("summary");
+        if text("status") == "failed"
+            || (text("status") != "interim"
+                && event.msg.get("interim").and_then(Value::as_bool) != Some(true)
+                && !summary.contains("waiting on its own background work")
+                && !summary.contains("may be interim"))
+        {
+            self.notified.insert(tool.to_owned());
+        }
+    }
+
+    fn result(&mut self, start: &serde_json::Map<String, Value>, mut notified: BTreeSet<String>) {
         let cause = start.get("cause").unwrap_or(&Value::Null);
         if start.get("trigger").and_then(Value::as_str) != Some("task_notification")
             || cause["status"] == "interim"
@@ -104,56 +130,57 @@ impl Reports {
         {
             return;
         }
-        if !self.seen.is_empty() {
-            if let Some(tool) = cause["origin"].as_str().filter(|v| !v.is_empty()) {
-                if !self.pending.remove(tool) {
-                    return;
-                }
-                self.running.remove(tool);
-            } else {
-                // Older translators do not name a tool. Only consume
-                // calls already known to have exited.
-                self.pending.retain(|tool| self.running.contains(tool));
-            }
+        if let Some(tool) = cause["origin"].as_str().filter(|v| !v.is_empty()) {
+            notified.insert(tool.to_owned());
+        } else if notified.is_empty() {
+            // Older translators do not name a tool. Only consume
+            // calls already known to have exited.
+            notified.extend(self.pending.difference(&self.running).cloned());
         }
-        self.reported = true;
+        let mut acknowledged = self.seen.is_empty();
+        for tool in notified {
+            acknowledged |= self.pending.remove(&tool);
+            self.running.remove(&tool);
+        }
+        self.reported |= acknowledged;
     }
 }
 
 impl Brain {
-    /// acpmux says a turn Claude Code ran on its own in session `session`
-    /// started or ended (`state`).
-    pub(super) fn on_background_turn(&mut self, session: &str, state: &str) {
+    /// acpmux reports the start or end of a turn Claude runs on its own.
+    pub(super) fn on_background_turn(&mut self, session: &str, state: &str, seq: u64) {
         if state == "started" {
             if self.follows(session) {
-                self.background_live = Some(session.to_owned());
+                self.background_live = Some((session.to_owned(), seq));
             }
             return;
         }
         if state != "ended" {
             return;
         }
-        if self.background_live.as_deref() == Some(session) {
+        if self
+            .background_live
+            .as_ref()
+            .is_some_and(|(s, start)| s == session && (seq == 0 || *start < seq))
+        {
             self.background_live = None;
         }
-        let kept = self
+        self.read_background(session);
+    }
+
+    fn read_background(&mut self, session: &str) {
+        if let Some(r) = self.state.moved_reports.get(session) {
+            self.check_moved(session, r.after);
+            return;
+        }
+        let Some((after, conversation)) = self
             .kept
             .as_ref()
             .filter(|k| k.kept.session == session)
-            .map(|k| (k.kept.after, k.conversation.clone()));
-        let draining = self.draining.iter().position(|d| d.session == session);
-        let (after, conversation) = match (kept, draining) {
-            (Some(k), _) => k,
-            (None, Some(i)) => (
-                self.draining[i].after,
-                self.draining[i].conversation.clone(),
-            ),
-            (None, None) => return,
-        };
-        if self.moved_reports.contains_key(session) {
-            self.check_moved(session, after);
+            .map(|k| (k.kept.after, k.conversation.clone()))
+        else {
             return;
-        }
+        };
         let events = match self.agents.events(session, after) {
             Ok(events) => events,
             Err(e) => {
@@ -161,13 +188,16 @@ impl Brain {
                 return;
             }
         };
-        self.finish_background(session, after, conversation, draining, &events);
+        self.finish_background(session, after, conversation, &events);
     }
 
     /// The route can deliver an end or a reconnect while a read is
     /// outstanding. Coalesce them, but always read again in that case.
     pub(super) fn check_moved(&mut self, session: &str, after: u64) {
-        let Some(reports) = self.moved_reports.get_mut(session) else {
+        if self.state.orphans.iter().any(|o| o.session == session) {
+            return;
+        }
+        let Some(reports) = self.state.moved_reports.get_mut(session) else {
             return;
         };
         if reports.reading {
@@ -185,6 +215,7 @@ impl Brain {
             .spawn(move || {
                 let mut events = Vec::new();
                 let mut complete = false;
+                let mut gone = false;
                 for delay in [0, 50, 150] {
                     if delay > 0 {
                         std::thread::sleep(Duration::from_millis(delay));
@@ -202,6 +233,10 @@ impl Brain {
                             complete = true;
                             break;
                         }
+                        Err(e) if e.contains("no session matches") => {
+                            gone = true;
+                            break;
+                        }
                         Err(e) => log(&format!(
                             "reading the moved command's background report: {e}"
                         )),
@@ -212,6 +247,7 @@ impl Brain {
                     after,
                     events,
                     complete,
+                    gone,
                 });
             });
         if let Err(e) = started {
@@ -226,65 +262,44 @@ impl Brain {
         after: u64,
         events: &[AcpmuxEvent],
         complete: bool,
+        gone: bool,
     ) {
-        let Some(reports) = self.moved_reports.get_mut(session) else {
+        let Some(reports) = self
+            .state
+            .moved_reports
+            .get_mut(session)
+            .filter(|r| r.after == after)
+        else {
             return;
         };
         reports.reading = false;
         let again = reports.again;
-        // A newer message may have moved this session from kept to
-        // draining while the worker was reading. Follow its current slot.
-        let draining = self
-            .draining
-            .iter()
-            .position(|d| d.session == session && d.after == after);
-        let conversation = if let Some(i) = draining {
-            self.draining[i].conversation.clone()
-        } else if let Some(k) = self
-            .kept
-            .as_ref()
-            .filter(|k| k.moved && k.kept.session == session && k.kept.after == after)
-        {
-            k.conversation.clone()
-        } else {
-            return;
-        };
+        let conversation = reports.conversation.clone();
         if !complete {
             reports.retry();
         } else if !events.is_empty() {
             reports.failures = 0;
         }
-        let cursor = self.finish_background(session, after, conversation, draining, events);
-        if again && let Some(report) = self.moved_reports.get_mut(session) {
+        self.finish_background(session, after, conversation, events);
+        if gone {
+            self.forget_report(session);
+        } else if again && let Some(report) = self.state.moved_reports.get_mut(session) {
             report.again = false;
+            let cursor = report.after;
             self.check_moved(session, cursor);
         }
     }
 
     pub(super) fn retry_reports(&mut self, now: Instant) {
         let due: Vec<_> = self
+            .state
             .moved_reports
             .iter()
             .filter(|(_, r)| r.retry_at.is_some_and(|at| at <= now))
-            .map(|(s, _)| s.clone())
+            .map(|(s, r)| (s.clone(), r.after))
             .collect();
-        for session in due {
-            let cursor = self
-                .draining
-                .iter()
-                .find(|d| d.session == session)
-                .map(|d| d.after)
-                .or_else(|| {
-                    self.kept
-                        .as_ref()
-                        .filter(|k| k.kept.session == session)
-                        .map(|k| k.kept.after)
-                });
-            if let Some(after) = cursor {
-                self.check_moved(&session, after);
-            } else {
-                self.moved_reports.remove(&session);
-            }
+        for (session, after) in due {
+            self.check_moved(&session, after);
         }
     }
 
@@ -293,71 +308,95 @@ impl Brain {
         session: &str,
         mut after: u64,
         conversation: Option<String>,
-        draining: Option<usize>,
         events: &[AcpmuxEvent],
-    ) -> u64 {
+    ) {
         let mut fold = TurnFold::following(after);
         let mut started = None;
+        let mut current = self.state.moved_reports.get(session).cloned();
         for event in events.iter().filter(|e| e.valid) {
             if event.seq <= fold.seq() {
                 continue;
             }
-            if event.dir == "mux"
-                && event.kind == "process_update"
-                && let Some(reports) = self.moved_reports.get_mut(session)
-            {
-                reports.process(event);
+            if let Some(r) = &mut current {
+                match (event.dir.as_str(), event.kind.as_str()) {
+                    ("mux", "process_update") => r.process(event),
+                    ("in", "claude.system.task_notification") => r.notification(event),
+                    _ => {}
+                }
             }
             if event.dir == "mux"
                 && event.kind == "background_turn"
                 && event.msg.get("state").and_then(Value::as_str) == Some("started")
             {
-                started = Some(&event.msg);
+                let notified = current
+                    .as_mut()
+                    .map(|r| std::mem::take(&mut r.notified))
+                    .unwrap_or_default();
+                started = Some((&event.msg, event.seq, notified));
             }
             fold.apply(event);
             if fold.ended().is_none() {
                 continue;
             }
-            if let Some(start) = started.take()
-                && let Some(reports) = self.moved_reports.get_mut(session)
-            {
-                reports.result(start);
-            }
-            self.post_background(session, after, conversation.clone(), &fold);
+            let Some((start, seq, notified)) = started.take() else {
+                continue;
+            };
             after = fold.seq();
+            let mut stopped = self.background_stopped.remove(&(session.to_owned(), seq));
+            stopped |= self.background_stopped.remove(&(session.to_owned(), 0));
+            if let Some(r) = &mut current {
+                r.result(start, notified);
+                r.after = after;
+                stopped |= r.stopped.remove(&seq);
+                stopped |= r.stopped.remove(&0);
+                // A reply and its cursor go to disk in the same outbox
+                // transaction. A new host replays an incomplete bracket.
+                self.state
+                    .moved_reports
+                    .insert(session.to_owned(), r.clone());
+            }
+            if !stopped {
+                self.post_background(session, seq.saturating_sub(1), conversation.clone(), &fold);
+            } else {
+                (self.log)(&format!(
+                    "the turn session {session}'s own turn was ended by stop; nothing posted"
+                ));
+            }
             fold = TurnFold::following(after);
         }
-        // Leave an open bracket for the next read. Process updates
-        // outside it have already been recorded.
-        if started.is_none() {
-            after = fold.seq();
-        }
-        let finished = started.is_none()
-            && self.moved_reports.get(session).is_some_and(|r| {
-                r.retry_at.is_none() && !r.again && r.reported && r.pending.is_empty()
-            });
         if let Some(k) = self.kept.as_mut().filter(|k| k.kept.session == session) {
+            // The next foreground turn still needs the unbracketed tail.
             k.kept.after = after;
-            if finished {
-                k.moved = false;
-            }
+            self.state.kept_turn = Some(k.to_state());
         }
-        if let Some(i) = draining {
-            self.draining[i].after = after;
-            if finished {
-                self.end_draining(session, after);
-            }
-        } else if finished {
-            self.moved_reports.remove(session);
+        let Some(mut current) = current else { return };
+        let finished = started.is_none()
+            && current.retry_at.is_none()
+            && !current.again
+            && current.reported
+            && current.pending.is_empty();
+        if started.is_none() {
+            current.after = fold.seq();
+            after = current.after;
+            self.state.moved_reports.insert(session.to_owned(), current);
         }
-        after
+        if let Err(e) = self.file.save_with(&self.state, Vec::new()) {
+            (self.log)(&format!("saving the moved command's cursor: {e}"));
+            if let Some(r) = self.state.moved_reports.get_mut(session) {
+                r.retry();
+            }
+            return;
+        }
+        if finished {
+            self.end_draining(session, after);
+        }
     }
 
     /// A model can start another turn or move a shell after our last
     /// read. Ask the daemon to check both idleness and the revision
     /// under its own turn lock. The brain never waits for this RPC.
     fn end_draining(&mut self, session: &str, after: u64) {
-        let Some(reports) = self.moved_reports.get_mut(session) else {
+        let Some(reports) = self.state.moved_reports.get_mut(session) else {
             return;
         };
         reports.reading = true;
@@ -386,37 +425,47 @@ impl Brain {
         after: u64,
         result: Result<bool, String>,
     ) {
-        let Some(i) = self
-            .draining
-            .iter()
-            .position(|d| d.session == session && d.after == after)
+        let Some(reports) = self
+            .state
+            .moved_reports
+            .get_mut(session)
+            .filter(|r| r.after == after)
         else {
             return;
         };
         match result {
-            Ok(true) => {
-                self.draining.remove(i);
-                self.moved_reports.remove(session);
-            }
+            Ok(true) => self.forget_report(session),
+            Err(e) if e.contains("no session matches") => self.forget_report(session),
             result => {
-                let Some(reports) = self.moved_reports.get_mut(session) else {
-                    return;
-                };
                 if let Err(e) = result {
                     if reports.failures == 0 {
                         (self.log)(&format!("closing moved session {session}: {e}"));
                     }
-                    if e == "conditional session close unavailable" {
-                        // Older hosts may still report. Recheck on the
+                    if e == "conditional session close unavailable" && !reports.again {
+                        // An older host may still report. Recheck on the
                         // next event or connection, not on a hot timer.
                         reports.reading = false;
-                        reports.again = false;
                         return;
                     }
                 }
                 reports.retry();
             }
         }
+    }
+
+    fn forget_report(&mut self, session: &str) {
+        if let Err(e) = crate::turn::finish_orphan(&self.chat, session) {
+            (self.log)(&format!(
+                "finishing the moved command's terminal output: {e}"
+            ));
+            if let Some(r) = self.state.moved_reports.get_mut(session) {
+                r.retry();
+            }
+            return;
+        }
+        self.state.moved_reports.remove(session);
+        self.background_stopped.retain(|(s, _)| s != session);
+        self.save();
     }
 
     fn post_background(
@@ -426,13 +475,6 @@ impl Brain {
         conversation: Option<String>,
         fold: &TurnFold,
     ) {
-        if self.background_stopped.as_deref() == Some(session) {
-            self.background_stopped = None;
-            (self.log)(&format!(
-                "the turn session {session}'s own turn was ended by stop; nothing posted"
-            ));
-            return;
-        }
         let text = fold.final_text().unwrap_or_default();
         let posted = fold.posted_itself();
         if self.trace.is_on() {
@@ -466,26 +508,27 @@ impl Brain {
         self.kept
             .as_ref()
             .is_some_and(|k| k.kept.session == session)
-            || self.draining.iter().any(|d| d.session == session)
+            || self.state.moved_reports.contains_key(session)
     }
 
     /// The `stop` tool while `session` runs a turn of its own: cancels it
     /// once no tool call runs (on a thread: the `stop` call returns first),
     /// and its end posts nothing.
-    pub(super) fn stop_background_turn(&mut self, session: String) -> String {
-        if self.background_stopped.as_deref() != Some(session.as_str()) {
-            self.background_stopped = Some(session.clone());
-            let after = self
-                .kept
-                .as_ref()
-                .filter(|k| k.kept.session == session)
-                .map(|k| k.kept.after)
+    pub(super) fn stop_background_turn(&mut self, (session, seq): (String, u64)) -> String {
+        if self.background_stopped.insert((session.clone(), seq)) {
+            if let Some(r) = self.state.moved_reports.get_mut(&session) {
+                r.stopped.insert(seq);
+                self.save();
+            }
+            let after = seq
+                .checked_sub(1)
                 .or_else(|| {
-                    self.draining
-                        .iter()
-                        .find(|d| d.session == session)
-                        .map(|d| d.after)
+                    self.kept
+                        .as_ref()
+                        .filter(|k| k.kept.session == session)
+                        .map(|k| k.kept.after)
                 })
+                .or_else(|| self.state.moved_reports.get(&session).map(|d| d.after))
                 .unwrap_or(0);
             let agents = self.agents.clone();
             let log = self.log.clone();
@@ -504,12 +547,12 @@ impl Brain {
     /// the old one followed, so read each followed session once for a
     /// background turn that ended meanwhile.
     pub(super) fn catch_up_background(&mut self) {
-        let mut sessions: Vec<String> = self.draining.iter().map(|d| d.session.clone()).collect();
+        let mut sessions: Vec<String> = self.state.moved_reports.keys().cloned().collect();
         if let Some(k) = self.kept.as_ref() {
             sessions.push(k.kept.session.clone());
         }
         for session in sessions {
-            self.on_background_turn(&session, "ended");
+            self.read_background(&session);
         }
     }
 }
