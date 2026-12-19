@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50496814886",
+  "recorded_at": "2026-12-19T14:18:13Z",
+  "reason": "cmux-tui 73b49fada203 changes the image's cmux-tui (pinned 9f7ec1835d11)",
+  "dry_run": false,
+  "cmux_tui": "73b49fada20306d757880bdef4624818c4cf935b",
+  "fixes": [
+    {
+      "sha": "9cee475524c8d3e60cfdd7931cb06f0e4b394de8",
+      "mergedAt": "2026-12-19T05:24:34-08:00",
+      "subject": "fix(acpmux): share relay capacity cooldown with jitter and filter VM bridges from punch candidates (#86872)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T14:18:13Z",
+    "snapshot_id": "sh-dbe17a3fb998476495dc01fc174bc6e0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50496814886): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e71fe9c4ba1debe50aba2c5f8554db90880a8413",
+    "image": "cloud-native-auto-73b49fad-50496814886-1",
+    "revision": "ci-50496814886-1",
+    "at": "2026-12-19T14:18:13Z"
+  },
+  "rolled_back": false
+}
