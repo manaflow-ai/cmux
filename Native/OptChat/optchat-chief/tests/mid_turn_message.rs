@@ -866,9 +866,14 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
         state::StateFile,
     };
     let (mut h, _) = codex_waiting_for_receipt(false);
+    // Simulate losing the first host before its cancel is answered.
+    // Otherwise that host and the restored one can both end the same
+    // session while this test is measuring the restored host alone.
+    h.agents.inner.lock().unwrap().ignore_cancels = usize::MAX;
     let (reply, answer) = std::sync::mpsc::channel();
     h.brain.step(Input::Stop { reply });
     assert_eq!(answer.try_recv().unwrap()["stopped"], true);
+    h.agents.wait_cancels(1);
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut restored = Brain::new(
         h.chat.clone(),
@@ -894,7 +899,7 @@ fn pending_stop_is_durable_before_the_cancelled_turn_finishes() {
         inner
             .session_status
             .insert(session.clone(), "running".into());
-        inner.ended.clear();
+        assert!(inner.ended.is_empty(), "cancel has not completed");
     }
     restored.step(Input::from(optchat_chief::acpmux::AgentEvent::Up(
         Vec::new(),

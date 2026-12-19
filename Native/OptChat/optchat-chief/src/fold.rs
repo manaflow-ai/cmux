@@ -132,8 +132,13 @@ pub struct TurnFold {
     /// Usage of the turn's first model request: the only one that can read a
     /// cache entry another turn wrote, so it shows whether the view is cached.
     first_usage: Option<Usage>,
-    /// Reply text since the last tool call.
+    /// Reply text since the last tool call or acknowledged correction.
     talk: String,
+    /// The provider's message identity survives a daemon restart.
+    /// A correction can be read before the final token of the old
+    /// message. Keep those tokens with their original draft.
+    talk_message: Option<String>,
+    steer_read: bool,
     /// Replay floor for an open reply. It has no log entry until the
     /// segment closes, even if a page boundary commits its sequence.
     talk_after: Option<u64>,
@@ -249,6 +254,8 @@ impl TurnFold {
     pub(crate) fn restore_pending(&mut self, prior: Self, reply: bool, terminal: bool) {
         if reply {
             self.talk = prior.talk;
+            self.talk_message = prior.talk_message;
+            self.steer_read = prior.steer_read;
             self.talk_after = prior.talk_after;
         }
         self.in_background_turn = prior.in_background_turn;
@@ -634,6 +641,16 @@ impl TurnFold {
             return out;
         }
         match (event.dir.as_str(), event.kind.as_str()) {
+            ("mux", "steer_read") => {
+                if event
+                    .msg
+                    .get("promptId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.starts_with("optchat-steer:"))
+                {
+                    self.steer_read = self.talk_message.is_some();
+                }
+            }
             (_, "agent_message_chunk") => {
                 if let Some(content) = update.and_then(|u| u.get("content"))
                     && content.get("type").and_then(Value::as_str) == Some("text")
@@ -643,6 +660,19 @@ impl TurnFold {
                         self.denied_call = None;
                     }
                     if !text.is_empty() {
+                        // Only a real delta can start another reply. Codex
+                        // sends empty phase frames, including on completion.
+                        if let Some(id) = update
+                            .and_then(|u| u.get("messageId"))
+                            .and_then(Value::as_str)
+                            .filter(|id| !id.is_empty())
+                            && self.talk_message.as_deref() != Some(id)
+                        {
+                            if self.steer_read {
+                                self.finish_talk(&mut out);
+                            }
+                            self.talk_message = Some(id.to_owned());
+                        }
                         self.talk_after.get_or_insert(event.seq.saturating_sub(1));
                     }
                     self.talk.push_str(text);
@@ -864,6 +894,8 @@ impl TurnFold {
     }
 
     fn finish_talk(&mut self, out: &mut Vec<Entry>) {
+        self.talk_message = None;
+        self.steer_read = false;
         self.talk_after = None;
         let raw = std::mem::take(&mut self.talk);
         let text = raw.trim();

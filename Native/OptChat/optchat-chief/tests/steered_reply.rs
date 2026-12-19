@@ -1,0 +1,112 @@
+//! Reply assembly across a human correction, including the trailing
+//! token from the old Codex reply observed on a real Home turn.
+
+use cmux_chief::acp::AcpmuxEvent;
+use optchat_chief::fold::TurnFold;
+use serde_json::{Value, json};
+
+fn event(seq: u64, kind: &str, msg: Value) -> AcpmuxEvent {
+    let dir = if kind == "agent_message_chunk" {
+        "in"
+    } else {
+        "mux"
+    };
+    serde_json::from_value(json!({
+        "seq":seq, "at":1000 + seq, "dir":dir, "kind":kind, "msg":msg
+    }))
+    .unwrap()
+}
+
+fn token(seq: u64, id: &str, text: &str) -> AcpmuxEvent {
+    let mut update = json!({
+        "sessionUpdate":"agent_message_chunk","messageId":id,
+        "content":{"type":"text","text":text}
+    });
+    if text.is_empty() {
+        update["_meta"] = json!({"codex":{"phase":"final_answer"}});
+    }
+    event(
+        seq,
+        "agent_message_chunk",
+        json!({"method":"session/update","params":{"sessionId":"s","update":update}}),
+    )
+}
+
+fn receipt(seq: u64, kind: &str) -> AcpmuxEvent {
+    event(
+        seq,
+        kind,
+        json!({"promptId":format!("optchat-steer:turn:x:{seq}"),"turnId":"x"}),
+    )
+}
+
+fn finish(fold: &mut TurnFold) -> String {
+    fold.apply(&event(999, "turn_end", json!({"stopReason":"end_turn"})));
+    fold.final_text().unwrap()
+}
+
+#[test]
+fn a_late_token_after_steer_read_belongs_to_the_old_draft() {
+    let mut fold = TurnFold::new();
+    for e in [
+        token(56, "old", ""),
+        token(57, "old", "Flowers peek between"),
+        event(
+            145,
+            "user_message",
+            json!({"steer":true,"promptId":"optchat-steer:turn:x:150"}),
+        ),
+        receipt(150, "steer_read"),
+        token(151, "old", " granite"),
+        token(158, "new", ""),
+        token(159, "new", "PL"),
+        token(160, "new", "UM"),
+        token(161, "new", "-"),
+        token(162, "new", "700"),
+        token(164, "new", ""),
+    ] {
+        fold.apply(&e);
+        fold.apply(&e); // replay across adoption
+    }
+    let (closed, open) = fold.take_segments();
+    assert_eq!(open, (1, "PLUM-700"));
+    assert_eq!(closed, [(0, "Flowers peek between granite".to_string())]);
+    assert_eq!(finish(&mut fold), "PLUM-700");
+}
+
+#[test]
+fn repeated_steers_separate_replies_only_when_the_message_changes() {
+    let mut fold = TurnFold::new();
+    fold.apply(&token(1, "a", "first"));
+    fold.apply(&receipt(2, "steer_read"));
+    fold.apply(&token(3, "b", "second"));
+    fold.apply(&receipt(4, "steer_read"));
+    fold.apply(&receipt(5, "steer_read"));
+    fold.apply(&token(6, "b", " tail"));
+    fold.apply(&token(7, "c", "third"));
+    assert_eq!(finish(&mut fold), "third");
+}
+
+#[test]
+fn a_metadata_frame_or_a_child_does_not_split_the_same_answer() {
+    let mut fold = TurnFold::new();
+    fold.apply(&token(1, "a", "keep"));
+    fold.apply(&receipt(2, "steer_read"));
+    let mut child = token(3, "child", "ignored");
+    child.msg["params"]["sessionId"] = json!("s/subagent");
+    fold.apply(&child);
+    fold.apply(&token(4, "b", ""));
+    fold.apply(&token(5, "a", " going"));
+    assert_eq!(finish(&mut fold), "keep going");
+}
+
+#[test]
+fn unrelated_message_ids_and_an_unread_correction_preserve_all_text() {
+    for kind in ["steer_withdrawn", "steer_returned", "user_message"] {
+        let mut fold = TurnFold::new();
+        fold.apply(&token(1, "a", "part one"));
+        fold.apply(&receipt(2, kind));
+        fold.apply(&token(3, "b", " and two"));
+        assert_eq!(finish(&mut fold), "part one and two");
+    }
+}
