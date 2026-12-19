@@ -199,6 +199,10 @@ fn top(
 /// Right after the item of workspace `anchor` (with `subtree`, after the
 /// siblings below it that `anchor` made, directly or through its children),
 /// in its group. `None` when the module doc's `top` fallback applies.
+///
+/// An archived group is never the place: with the anchor inside one, the
+/// place is beside the outermost archived group that holds it (which `top`
+/// reads as that group's level), and the group stays archived.
 fn after_anchor(
     transaction: &Transaction<'_>,
     doc: &Doc,
@@ -236,10 +240,29 @@ fn after_anchor(
             last = sibling;
         }
     }
+    // An archived group is no place for a new workspace, and making one never
+    // brings the group back: the place is then beside the outermost archived
+    // group that holds the anchor (`top` reads it as that group's level).
+    let to =
+        item.parent.as_deref().and_then(|group| doc.beside_archived(group)).unwrap_or_else(|| {
+            Target {
+                section: item.section.clone(),
+                parent: item.parent.clone(),
+                after: Some(last.id.clone()),
+                ..Target::default()
+            }
+        });
+    // Beside a group at the top level of another section is no place (a row
+    // there is pinned, or filed in that section): the `top` fallback.
+    let in_machine =
+        doc.section(&to.section).and_then(|section| section.kind.machine()) == Some(local);
+    if to.parent.is_none() && !in_machine {
+        return Ok(None);
+    }
     // Into the group only when the new workspace shows in the group's room:
     // a workspace pinned to another room (the app pins before it creates)
     // goes to the top instead.
-    if let Some(parent) = item.parent.as_deref() {
+    if let Some(parent) = to.parent.as_deref() {
         let room = doc.item(parent).and_then(|group| match &group.body {
             Body::Group { profile, .. } => {
                 Some(profile.clone().unwrap_or_else(|| DEFAULT_PROFILE_ID.into()))
@@ -258,10 +281,5 @@ fn after_anchor(
             return Ok(None);
         }
     }
-    Ok(Some(Target {
-        section: item.section.clone(),
-        parent: item.parent.clone(),
-        after: Some(last.id.clone()),
-        ..Target::default()
-    }))
+    Ok(Some(to))
 }
