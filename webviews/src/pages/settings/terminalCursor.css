@@ -1,0 +1,283 @@
+/* Live miniature terminal prompt preview + visual cursor-shape picker & blink switch. */
+:root[data-settings-look="refined"] .settings .tc-picker-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-3);
+}
+
+:root[data-settings-look="refined"] .settings .tc-picker-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-half-step);
+}
+
+:root[data-settings-look="refined"] .settings .tc-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-3) var(--ds-space-4);
+  border-radius: var(--ds-radius-lg);
+  background: color-mix(in srgb, var(--polish-ink) 4%, var(--polish-base));
+  border: 1px solid var(--look-line);
+  overflow: hidden;
+}
+
+:root[data-settings-look="refined"] .settings .tc-prompt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  white-space: nowrap;
+  overflow: hidden;
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .tc-path {
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .tc-branch {
+  color: var(--accent);
+}
+
+:root[data-settings-look="refined"] .settings .tc-chevron {
+  color: var(--accent);
+  font-weight: var(--weight-emphasis);
+}
+
+:root[data-settings-look="refined"] .settings .tc-cmd {
+  display: inline-flex;
+  align-items: center;
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .tc-live-cursor {
+  display: inline-block;
+  margin-left: var(--grid-half-step);
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .tc-live-cursor[data-shape="block"] {
+  inline-size: 8px;
+  block-size: 15px;
+  border-radius: var(--ds-radius-xs);
+  background: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .tc-live-cursor[data-shape="bar"] {
+  inline-size: 2px;
+  block-size: 15px;
+  border-radius: var(--ds-radius-xs);
+  background: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .tc-live-cursor[data-shape="underline"] {
+  inline-size: 8px;
+  block-size: 2px;
+  align-self: flex-end;
+  margin-bottom: var(--grid-half-step);
+  border-radius: var(--ds-radius-xs);
+  background: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .tc-live-cursor[data-shape="block_hollow"] {
+  inline-size: 8px;
+  block-size: 15px;
+  border-radius: var(--ds-radius-xs);
+  border: 1.5px solid var(--polish-ink);
+  background: transparent;
+}
+
+@keyframes tc-cursor-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.14;
+  }
+}
+
+:root[data-settings-look="refined"] .settings .tc-live-cursor[data-blink] {
+  animation: tc-cursor-blink var(--cmux-motion-emphasis) step-end infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-settings-look="refined"] .settings .tc-live-cursor[data-blink] {
+    animation: none;
+  }
+}
+
+:root[data-settings-look="refined"] .settings .tc-status {
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:root[data-settings-look="refined"] .settings .tc-controls {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ds-space-3);
+}
+
+:root[data-settings-look="refined"] .settings .tc-style-menu {
+  display: inline-flex;
+}
+
+:root[data-settings-look="refined"] .settings .tc-style-wrap .row-control {
+  width: auto;
+  max-width: none;
+  margin-left: 0;
+  justify-content: flex-start;
+}
+
+:root[data-settings-look="refined"] .settings .tc-tiles {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .tc-tile {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ds-space-1);
+  color: var(--polish-muted);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  font-weight: var(--weight-regular);
+  user-select: none;
+  cursor: default;
+}
+
+:root[data-settings-look="refined"] .settings .tc-tile-box {
+  inline-size: 56px;
+  height: 32px;
+  border-radius: var(--ds-radius-md);
+  border: 1.5px solid var(--look-control-line);
+  background: color-mix(in srgb, var(--polish-ink) 4%, var(--polish-base));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-1);
+  transition:
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    transform var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .tc-tile:hover:not([data-on]) .tc-tile-box {
+    border-color: var(--polish-muted);
+  }
+
+  :root[data-settings-look="refined"] .settings .tc-tile:hover:not([data-on]) {
+    color: var(--polish-ink);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .tc-tile:active .tc-tile-box {
+  /* pressed-state: tactile visual cursor tile press feedback */
+  transform: scale(0.96);
+}
+
+:root[data-settings-look="refined"] .settings .tc-tile[data-on] {
+  color: var(--polish-ink);
+  font-weight: var(--weight-emphasis);
+}
+
+:root[data-settings-look="refined"] .settings .tc-tile[data-on] .tc-tile-box {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+:root[data-settings-look="refined"] .settings .tc-tile:has(.crafted-sr-radio:focus-visible) .tc-tile-box {
+  outline: 2px solid var(--polish-focus);
+  outline-offset: 2px;
+}
+
+:root[data-settings-look="refined"] .settings .tc-mini-prompt {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption--line-height);
+  color: var(--polish-placeholder);
+}
+
+:root[data-settings-look="refined"] .settings .tc-mini-glyph {
+  display: inline-block;
+}
+
+:root[data-settings-look="refined"] .settings .tc-mini-glyph-block {
+  inline-size: 7px;
+  block-size: 13px;
+  border-radius: var(--ds-radius-xs);
+  background: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .tc-mini-glyph-bar {
+  inline-size: 2px;
+  block-size: 13px;
+  border-radius: var(--ds-radius-xs);
+  background: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .tc-mini-glyph-underline {
+  inline-size: 8px;
+  block-size: 2px;
+  margin-top: var(--ds-space-3);
+  border-radius: var(--ds-radius-xs);
+  background: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .tc-mini-glyph-block_hollow {
+  inline-size: 7px;
+  block-size: 13px;
+  border-radius: var(--ds-radius-xs);
+  border: 1.5px solid var(--polish-ink);
+  background: transparent;
+}
+
+:root[data-settings-look="refined"] .settings .tc-blink-menu {
+  display: inline-flex;
+}
+
+:root[data-settings-look="refined"] .settings .tc-blink-card {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  min-height: var(--ds-control-row);
+  padding: var(--ds-space-1) var(--ds-space-3);
+  border-radius: var(--ds-radius-md); /* concentric-allow: a settings row card holding a capsule switch, not buttons; matches the other row cards */
+  background: color-mix(in srgb, var(--polish-ink) 3%, transparent);
+  border: 1px solid var(--look-line);
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .tc-blink-card[data-checked] {
+  background: color-mix(in srgb, var(--polish-ink) 5%, transparent);
+  border-color: var(--look-control-line);
+}
+
+:root[data-settings-look="refined"] .settings .tc-blink-label {
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
+  font-weight: var(--weight-regular);
+  color: var(--polish-ink);
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .tc-blink-card .row-control {
+  margin-left: 0;
+  flex-shrink: 0;
+}

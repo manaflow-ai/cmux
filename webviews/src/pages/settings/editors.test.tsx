@@ -204,6 +204,15 @@ describe("editors", () => {
             failures.push(`${row.key}: drawn with its Labs flag off`);
           continue;
         }
+        // Terminal > Font and Cursor renders cursorStyle + cursorBlink in TerminalCursorPicker.
+        if (category.id === "terminal" && (row.key === "terminal.cursorStyle" || row.key === "terminal.cursorBlink")) {
+          const sel =
+            row.key === "terminal.cursorStyle"
+              ? '[data-terminal-cursor-picker] [data-row-key="terminal.cursorStyle"] input[type="radio"]'
+              : '[data-terminal-cursor-picker] [data-row-key="terminal.cursorBlink"] [role="switch"]';
+          if (!page.container.querySelector(sel)) failures.push(`${row.key}: missing terminal cursor picker control`);
+          continue;
+        }
         if (row.key === "appearance.themeEdits" || row.key === "appearance.favoriteThemes") {
           if (page.container.querySelector(`[data-row-key="${row.key}"]`)) failures.push(`${row.key}: drawn as a row`);
           continue;

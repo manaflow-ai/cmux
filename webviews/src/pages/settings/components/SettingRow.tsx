@@ -24,6 +24,8 @@ import { asksConsent, ConsentPrompt } from "./ConsentPrompt";
 import { FontPreview } from "./FontPreview";
 import { RowNotes } from "./RowNotes";
 import { RowNotice } from "./RowNotice";
+import { TerminalCursorPicker } from "./TerminalCursorPicker";
+import { TERMINAL_CURSOR_KEYS, TERMINAL_CURSOR_STYLE_KEY } from "./terminalCursorKeys";
 
 /**
  * The menu of a setting's title and summary (right-click): copy its cmux.json key, or reset it. The
@@ -174,6 +176,9 @@ const SettingRowBody = memo(function SettingRowBody({
  * A setting row, or nothing while the Labs feature flag that gates it is off (labsGates.ts).
  */
 export const SettingRow = memo(function SettingRow(props: ComponentProps<typeof SettingRowBody>) {
+  if (!props.searching && TERMINAL_CURSOR_KEYS.has(props.row.key)) {
+    return props.row.key === TERMINAL_CURSOR_STYLE_KEY ? <TerminalCursorPicker /> : null;
+  }
   const gate = labsGateOf(props.row.key);
   const flag = useRowState(gate ?? props.row.key);
   // A row behind a release flag (cmux Cloud's) is hidden the same way while the flag is off.
