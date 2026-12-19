@@ -78,11 +78,11 @@ export function coreRoutes(control: Control): Routes {
       // can tell a missing feature from a missing record.
       return new Response("not found", { status: 404 });
     },
-    // `?clientRef=` narrows to the thread a client made under its own id.
+    // `?clientRef=` narrows to the thread a client made under its own id (including durable lookups past the startup cache).
     "GET /v1/threads": (_r, rc) => {
       const ref = rc.url.searchParams.get("clientRef");
-      const all = control.listThreads(rc.principal);
-      return json({ threads: ref === null ? all : all.filter((t) => t.clientRef === ref) });
+      if (ref !== null) return json({ threads: control.findThreadsByClientRef(ref, rc.principal) });
+      return json({ threads: control.listThreads(rc.principal) });
     },
     "POST /v1/threads": async (req, rc) => {
       const b = (await req.json().catch(() => ({}))) as CreateThreadRequest;

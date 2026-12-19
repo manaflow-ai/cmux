@@ -30,6 +30,11 @@ beforeAll(async () => {
           largestSize: "md",
           features: { ...base.features, github: "host" },
           refusalCodes: [...base.refusalCodes, "cloud_setup_required"],
+          runtimes: {
+            default: "machine",
+            machine: { enabled: true },
+            workspace: { enabled: true, forkModes: ["isolated"] },
+          },
         }),
       }),
     ],
@@ -53,6 +58,11 @@ test("the answer lists sizes, the default, agents, limits, features and refusal 
   expect(c.features.capabilities).toBe(true);
   expect(c.features.folderLink).toBe(false); // this computer's machines cannot mount a linked folder
   expect(c.refusalCodes).toContain("cloud_size_locked");
+  expect(c.runtimes).toEqual({
+    default: "machine",
+    machine: { enabled: true },
+    workspace: { enabled: false, forkModes: [] },
+  });
 });
 
 test("a host changes the answer before it is sent", async () => {
@@ -62,6 +72,11 @@ test("a host changes the answer before it is sent", async () => {
   expect(c.largestSize).toBe("md");
   expect(c.features.github).toBe("host");
   expect(c.refusalCodes).toContain("cloud_setup_required");
+  expect(c.runtimes).toEqual({
+    default: "machine",
+    machine: { enabled: true },
+    workspace: { enabled: true, forkModes: ["isolated"] },
+  });
 });
 
 test("no sign-in: refused like any route", async () => {
@@ -91,4 +106,12 @@ test("a start sent twice under one clientRef is one thread", async () => {
   const first = await post("chat-1");
   expect(await post("chat-1")).toBe(first);
   expect(await post("chat-2")).not.toBe(first);
+  // Reusing the same clientRef with different inputs is rejected with 409.
+  const mismatch = await fetch(`${app.url}/v1/threads`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify({ agent: "echo", prompt: "different prompt", clientRef: "chat-1" }),
+  });
+  expect(mismatch.status).toBe(409);
+  expect(((await mismatch.json()) as { code?: string }).code).toBe("idempotency_key_mismatch");
 });
