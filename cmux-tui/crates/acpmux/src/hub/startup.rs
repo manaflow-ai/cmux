@@ -168,7 +168,7 @@ impl Hub {
         // Prompts queued under the previous daemon, after any adopted turn (`queue.rs`).
         {
             let _phase = crate::gauges::global().phase("resume queues");
-            self.resume_queues();
+            self.resume_queues_after_ready();
         }
         self.startup_ready.send_replace(true);
         self.open_kept_list_probes_after(super::model_probe::KEPT_LIST_PROBE_DEFER);
