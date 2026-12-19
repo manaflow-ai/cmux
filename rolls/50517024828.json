@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50517024828",
+  "recorded_at": "2026-12-19T17:33:22Z",
+  "reason": "cmux-tui d5766d2d6263 changes the image's cmux-tui (pinned fb2a5b8b4aa0)",
+  "dry_run": false,
+  "cmux_tui": "d5766d2d626336a911709d2592cc991774b089d3",
+  "fixes": [
+    {
+      "sha": "d5766d2d626336a911709d2592cc991774b089d3",
+      "mergedAt": "2026-12-19T09:08:21-08:00",
+      "subject": "build(cmux-cloud-environment): disable default fetch feature in non-fetching callers (#87042)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T17:33:22Z",
+    "snapshot_id": "sh-1c13fbfe524141f9aff7a74ad75f514d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50517024828): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "88028f14ff4ef03dea7ab3b7fda67c60c06699cb",
+    "image": "cloud-native-auto-d5766d2d-50517024828-1",
+    "revision": "ci-50517024828-1",
+    "at": "2026-12-19T17:33:22Z"
+  },
+  "rolled_back": false
+}
