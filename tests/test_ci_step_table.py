@@ -4666,6 +4666,41 @@ class HelmAndShotdiffStepMigrationTest(unittest.TestCase):
                 self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
 
 
+class CasReplayAndRequiredChecksDriftStepMigrationTest(unittest.TestCase):
+    """cmux-cas-replay and required-checks-drift run on feat-cmux-next pull requests through
+    ci/steps.d (land_gate = true) instead of standalone GitHub Actions PR workflow runs."""
+
+    def test_cas_replay_and_required_checks_drift_route_at_land_and_ignore_feat_cmux_next_pr_triggers(self) -> None:
+        table = ci_steps.load()
+        cases = (
+            (
+                "cmux-cas-replay",
+                "cmux-cas-replay.yml",
+                "cmux-tui/crates/cmux-cas/src/lib.rs",
+                "scripts/ci/required_status_checks.py",
+            ),
+            (
+                "required-checks-drift",
+                "required-checks-drift.yml",
+                "scripts/ci/required_status_checks.py",
+                "cmux-tui/crates/cmux-cas/src/lib.rs",
+            ),
+        )
+        for step_name, wf_name, hit, miss in cases:
+            with self.subTest(step=step_name):
+                self.assertIn(step_name, table.steps)
+                step = table.steps[step_name]
+                self.assertEqual(step.job, "linux")
+                self.assertEqual(step.tier, "push")
+                self.assertTrue(step.land_gate)
+                self.assertFalse(step.pr_scope)
+                self.assertIn(step_name, ci_steps.nightly_gate_steps(table, [hit], ["linux"]))
+                self.assertNotIn(step_name, ci_steps.nightly_gate_steps(table, [miss], ["linux"]))
+                wf = yaml.safe_load((ROOT / ".github/workflows" / wf_name).read_text(encoding="utf-8"))
+                on = wf.get("on", wf.get(True))
+                self.assertEqual(on["pull_request"].get("branches-ignore"), ["feat-cmux-next"])
+
+
 class NoOpFeatCmuxNextTriggerTest(unittest.TestCase):
     """Detector: a workflow whose pull_request jobs all unconditionally skip
     feat-cmux-next must also exclude feat-cmux-next in on.pull_request (branches or branches-ignore)
