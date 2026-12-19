@@ -391,8 +391,8 @@ fn a_text_interrupt_cannot_be_read_as_an_unchecked_legacy_query() {
     let current = ControllerFrame::Query { id: 1, interrupt_text: Some(check.clone()) };
     let wire = serde_json::to_value(&current).unwrap();
     assert!(
-        wire.get("interrupt_text").is_none(),
-        "an older host could write without checking expiry"
+        wire.get("interrupt_text").is_none() && wire.get("checked_text_interrupt").is_none(),
+        "an older host could write without checking expiry or relays"
     );
     assert_eq!(serde_json::from_value::<ControllerFrame>(wire).unwrap(), current);
     let old = json!({"t":"query","id":1,"interrupt_text":check});

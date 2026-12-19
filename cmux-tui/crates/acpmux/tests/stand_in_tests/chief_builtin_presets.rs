@@ -306,6 +306,7 @@ async fn a_chief_outside_the_app_installs_its_built_in_presets_without_env() {
     let mux = d.dir.join("mux");
     assert_eq!(env["CODEX_HOME"], mux.join("optchat/turn-codex").display().to_string(), "{env}");
     assert_eq!(env["CODEX_PROMPT_CACHE_KEY"], format!("optchat-{id}-turn"), "{env}");
+    assert_eq!(env["ACPMUX_CODEX_POOL"], "0", "{env}");
     // Claude Code's auto mode is a Claude switch: none for codex.
     assert!(env.get("CLAUDE_CODE_AUTO_MODE_SERVER").is_none(), "{env}");
     // A Claude turn judges auto mode with Claude Code's local classifier: the

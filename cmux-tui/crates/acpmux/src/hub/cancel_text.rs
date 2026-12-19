@@ -51,11 +51,10 @@ impl Hub {
         if child.translator.as_ref().is_some_and(|t| t.is_compacting())
             || self.holds_work_below(session)
             || !session.permissions.try_lock().is_ok_and(|state| {
-                state.pending.is_empty()
+                self.open_ask(session, &state).is_none()
                     && state.active_requests.is_empty()
                     && state.recovering == 0
             })
-            || self.secrets.waiting_in(&session.id)
         {
             return Err(changed_text());
         }

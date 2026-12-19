@@ -151,7 +151,16 @@ impl State {
     // Only the controller's exact observed prefix is eligible. The
     // outbound tap advances that prefix before another frame can run.
     pub(super) async fn interrupt_text(&mut self, check: TextInterrupt) -> bool {
+        // A pooled launch can have a second, unread queue between
+        // this relay and its shared app-server. Neither the cursor nor
+        // a census of the relay's children can certify that server.
         if check.through != self.next_h
+            || self.spec.env.iter().any(|(key, _)| key == crate::codex_pool::THREAD_ENV)
+            || self
+                .spec
+                .args
+                .windows(2)
+                .any(|a| a[0] == crate::codex_pool::LINK_ARG && a[1] == "--")
             || self.uncertain_output
             || !self.interrupt_tools.open.is_empty()
             || !self.interrupt_tools.approvals.is_empty()

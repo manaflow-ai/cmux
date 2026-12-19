@@ -480,3 +480,24 @@ async fn a_text_interrupt_respects_a_filtered_call_before_durable_text() {
     ends_its_turn(&daemon, &session, &gate);
     assert_eq!(reply["error"]["code"], -32030, "crossed a filtered call: {reply}");
 }
+
+#[tokio::test]
+async fn a_text_interrupt_protects_an_open_mcp_card_even_at_its_latest_revision() {
+    let (daemon, session, gate, _) =
+        adopted_after("it-card", "tool-then-cancel", |e| e["kind"] == "tool_call").await;
+    std::fs::write(gate, b"finish").unwrap();
+    daemon.wait_event(&session, "following text", |e| chunk(e, "running"));
+    let mut asker = daemon.rpc().await;
+    asker.send("_acpmux/mcp_connect_request", json!({"sessionId":session,"server":"linear"})).await;
+    daemon.wait_event(&session, "open approval", |e| e["kind"] == "mcp_connect_request");
+    let mut client = daemon.rpc().await;
+    let info = client.call("_acpmux/info", json!({"sessionId":session})).await;
+    let reply = client
+        .reply(
+            "session/cancel",
+            json!({"sessionId":session,"_meta":{"acpmux":{"ifTextAtRevision":info["lastSeq"]}}}),
+        )
+        .await;
+    client.call("_acpmux/kill", json!({"sessionId":session})).await;
+    assert_eq!(reply["error"]["code"], -32030, "interrupted during approval: {reply}");
+}
