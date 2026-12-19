@@ -1,8 +1,24 @@
 import { expect, test } from "bun:test";
-import { applySwitch, HarnessSwitch, type SwitchPort } from "./harnessSwitch";
+import { applySwitch, defaultModel, HarnessSwitch, type SwitchPort } from "./harnessSwitch";
 import type { AcpmuxSnapshot } from "./model";
 import { inlineToken, type ComposerAttachment } from "./attachments";
 import { pastedTextAttachment } from "./pastedText";
+
+test("an explicit catalog start model outranks a stale remembered pick", () => {
+  const catalog = [
+    {
+      id: "codex",
+      name: "Codex",
+      models: [
+        { id: "codex-sr2", name: "Codex SR2" },
+        { id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
+      ],
+      start: { model: "codex-sr2", modelSource: "catalog" },
+    },
+  ] as Parameters<typeof defaultModel>[1];
+
+  expect(defaultModel("codex", catalog, undefined, "/work", false, "gpt-6.1-sol")).toBe("codex-sr2");
+});
 
 const trustRefusal = Object.assign(new Error("trust.pending"), {
   reason: "trust.pending",
