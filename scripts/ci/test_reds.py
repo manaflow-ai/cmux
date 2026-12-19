@@ -88,7 +88,7 @@ FAILED = (
     re.compile(r"^FAILED (\S+::\S+)"),  # pytest
     re.compile(r"^not ok \d+ - (.+)$"),  # TAP
     # vitest's failure heading: ` FAIL  test/x.test.ts > <describe> > <test>` (backend/apps/api, workerd pool).
-    re.compile(r"^\s*FAIL\s+(\S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .+))$"),
+    re.compile(r"^\s*FAIL\s+(?:(?:\|[^|]*\||[\w-]+)\s+)?(\S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .+))$"),
     # go test: `--- FAIL: TestName (0.00s)`, a subtest indented under its parent (`    --- FAIL: TestName/case`).
     # Unread, a Go job named no test and the excuse compared its last words (`FAIL`), the same on every red Go run, so
     # a head that failed a test the base passed was excused as the base's red (cmuxterm-hq#45339 at e85830ae: 'go vet
@@ -255,7 +255,7 @@ TEST_LINE = re.compile(r"^[◇✔✘↪] (?:Test|Suite) |^Test Case '-\[")
 # line that closes it: what the code under test logged, never a runtime diagnostic. cmux backend run 43060098319
 # (2026-11-11): a test's JSON log line `"error":"claude exited on signal 9: "` (a fake runner it stops on purpose) read
 # as "the test process crashed", though vitest failed cleanly on one assertion.
-VITEST_CONSOLE = re.compile(r"^(?:stdout|stderr) \| \S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .*)?$")
+VITEST_CONSOLE = re.compile(r"^(?:stdout|stderr) \| (?:(?:\|[^|]*\||[\w-]+)\s+)?\S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .*)?$")
 # workerd's log of an exception one request or promise of a Worker left uncaught (`uncaught exception; source =
 # Uncaught (in promise); stack = ...`, `uncaught exception; exception = workerd/io/...`): workerd reports it and keeps
 # serving, so it is that test's output, never the process ending. The same run printed 2447 of them (tests that drive
