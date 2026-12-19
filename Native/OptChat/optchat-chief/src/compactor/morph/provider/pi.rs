@@ -28,10 +28,22 @@ pub(super) fn admitted(
 // A stock pi executable can still load extensions that call registerProvider.
 // Unless the user explicitly selected models.json, leave resolution to Pi.
 fn plain_extensions(home: &Path, work: &Path) -> Option<bool> {
-    if !work.is_absolute() {
+    plain_project(home, &work.join("shared"))
+}
+
+// Unlike summaries, a review follows the account of Pi's actual turn.
+// Recheck global extensions too, after the daemon admission RPC.
+pub(in crate::compactor::morph) fn plain_review_project(cwd: &Path) -> bool {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return false;
+    };
+    home.is_absolute() && plain_project(&home, cwd).unwrap_or(false)
+}
+
+fn plain_project(home: &Path, cwd: &Path) -> Option<bool> {
+    if !cwd.is_absolute() {
         return None;
     }
-    let cwd = work.join("shared");
     for dir in std::iter::once(home.join(".pi/agent")).chain(cwd.ancestors().map(|p| p.join(".pi")))
     {
         let extensions = dir.join("extensions");

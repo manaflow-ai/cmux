@@ -129,6 +129,8 @@ pub struct CompactorSpec {
     /// Where the slot working directories live (`<work>/slot-<k>`): outside
     /// the home, so no CLAUDE.md of a parent directory loads.
     pub work: PathBuf,
+    /// Actual turn working directory for Pi project account checks.
+    pub turn_session: PathBuf,
     /// Claude Code configuration directories a node's transcript may land
     /// in (under `projects/`), each cleaned when the node ends: the
     /// compactor's own `CLAUDE_CONFIG_DIR`, and the user's Claude home,
@@ -2721,6 +2723,7 @@ pub fn compactor_spec(
 ) -> CompactorSpec {
     CompactorSpec {
         work: compactor_work(home),
+        turn_session: paths.session.clone(),
         transcript_dirs: vec![paths.compactor_config.clone(), user_claude_home()],
         preset: format!("optchat-compact-{}", home_id(home)),
         name: format!("optchat-compact-{}", home_id(home)),

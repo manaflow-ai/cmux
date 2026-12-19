@@ -427,4 +427,4 @@ mod tests {
     }
 }
 
-mod pi;
+pub(super) mod pi;

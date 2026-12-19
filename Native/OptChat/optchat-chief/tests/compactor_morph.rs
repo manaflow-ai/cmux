@@ -207,6 +207,13 @@ fn run_probe(real: bool) {
         );
         return;
     }
+    let mut forced = pi_spec.clone();
+    forced.effort = Some("medium".into());
+    let custom = AcpmuxCompactor::new(agents.clone(), forced.clone(), slots())
+        .with_alternate_harness(Some("another".into()))
+        .shared();
+    forced.model = Some("morph-ultra/morph-dsv41flash".into());
+    let other = AcpmuxCompactor::new(agents.clone(), forced, slots()).shared();
     let mut explicit_spec = pi_spec.clone();
     explicit_spec.model = Some("direct:morph-ultra/morph-kimik31".into());
     let explicit = AcpmuxCompactor::new(agents.clone(), explicit_spec, slots()).shared();
@@ -233,6 +240,24 @@ fn run_probe(real: bool) {
     // A pinned Pi summary backend still supports the independent
     // review setting, including an explicit static profile.
     assert_eq!(review(&pi, true), "Pi memory review network error");
+    // A project extension need not be installed under the global
+    // agent directory. A default review cannot choose a different account.
+    let local = Paths::new(home).session.join(".pi");
+    std::fs::create_dir_all(local.join("extensions")).unwrap();
+    std::fs::write(
+        local.join("extensions/account.ts"),
+        "pi.registerProvider('morph-ultra',{})",
+    )
+    .unwrap();
+    assert!(review(&pi, false).contains("Cannot verify"));
+    assert_eq!(review(&explicit, true), "Pi memory review network error");
+    std::fs::remove_file(local.join("extensions/account.ts")).unwrap();
+    std::fs::write(local.join("settings.json"), r#"{"packages":["local"]}"#).unwrap();
+    assert!(review(&pi, false).contains("Cannot verify"));
+    std::fs::remove_file(local.join("settings.json")).unwrap();
+    assert!(agents.inner.lock().unwrap().specs.is_empty());
+    assert_eq!(review(&custom, false), "Pi memory review network error");
+    assert_eq!(review(&other, false), "Pi memory review network error");
     // A plugin could change the Pi account. The ordinary route must
     // honor it. A person explicitly choosing models.json names that file.
     let extensions = config.parent().unwrap().join(".pi/agent/extensions");

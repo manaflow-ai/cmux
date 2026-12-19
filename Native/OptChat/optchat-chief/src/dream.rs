@@ -697,7 +697,7 @@ impl DreamModel for JudgeDream {
             harness,
             model,
             effort: None,
-            prompt: format!("{system}\\n\\n{prompt}"),
+            prompt: format!("{system}\n\n{prompt}"),
         };
         if ask.pi_text_review() {
             return self.judge.review_if_current(&ask, &|| {
@@ -776,6 +776,34 @@ mod route_tests {
     use super::*;
     use crate::acpmux::Family;
     use crate::compactor_follow::Route;
+
+    #[test]
+    fn a_review_separates_the_instructions_from_the_source_with_a_blank_line() {
+        struct Recording;
+        impl crate::brain::ReactionJudge for Recording {
+            fn judge(&self, ask: &crate::brain::JudgeAsk) -> Result<String, String> {
+                assert_eq!(ask.prompt, "review instructions\n\nprivate source");
+                Ok("ok".into())
+            }
+        }
+        for (harness, model) in [
+            ("pi", "morph-ultra/morph-dsv41flash"),
+            ("codex", "gpt-6.3-astra"),
+            ("claude", DEFAULT_CLAUDE_MODEL),
+        ] {
+            let review = JudgeDream {
+                judge: std::sync::Arc::new(Recording),
+                pick_route: std::sync::Arc::new(move || (Some(harness.into()), Some(model.into()))),
+            };
+            assert_eq!(
+                review
+                    .ask("review instructions", "private source")
+                    .unwrap()
+                    .0,
+                "ok"
+            );
+        }
+    }
 
     #[test]
     fn a_direct_summary_profile_does_not_opt_the_review_in() {

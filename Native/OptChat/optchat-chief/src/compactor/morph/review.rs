@@ -31,11 +31,13 @@ impl AcpmuxCompactor {
         // Construct only the text client and share its quota, never its
         // credentials, cached sessions, or agent fallback.
         let other;
-        let owner = if self.spec.model.as_deref() == Some(name) {
+        let owner = if self.morph.as_ref().is_some_and(|route| route.model == name) {
             self
         } else {
             let mut spec = self.spec.clone();
             spec.model = Some(name.into());
+            spec.effort = None;
+            spec.fast = false;
             other = Self::new(self.port.clone(), spec, self.slots.clone())
                 .with_trace(self.trace.clone())
                 .with_text_provider();
@@ -82,13 +84,19 @@ impl Morph {
             if !current() {
                 return Err(changed());
             }
-            // Check for custom Pi extensions here, after waiting for quota.
-            let provider = (self.resolve)(owner, &self.model)?.ok_or_else(|| {
-                ModelError::setup(
-                    "Cannot verify Pi's memory review account. Check the Pi profile and extensions, \\
-                     or set OPTCHAT_MEMORY_REVIEW_MODEL=direct:morph-ultra/MODEL to select a static Pi provider.",
-                )
-            })?;
+            let provider = (self.resolve)(owner, &self.model)?;
+            let provider = provider
+                .filter(|_| {
+                    self.model.starts_with("direct:")
+                        || provider::pi::plain_review_project(&owner.spec.turn_session)
+                })
+                .ok_or_else(|| {
+                    ModelError::setup(concat!(
+                        "Cannot verify Pi's memory review account. Check the Pi profile and ",
+                        "extensions, or set OPTCHAT_MEMORY_REVIEW_MODEL=direct:morph-ultra/MODEL ",
+                        "to select a static Pi provider.",
+                    ))
+                })?;
             if !current() {
                 return Err(changed());
             }
