@@ -86,6 +86,10 @@ extension AppIconMode {
                     }
                 case .light: setIcon("AppIconLight")
                 case .dark: setIcon("AppIconDark")
+                case .stable: setIcon("AppIcon")
+                case .debug: setIcon("AppIcon-Debug")
+                case .nightly: setIcon("AppIcon-Nightly")
+                case .rc: setIcon("AppIcon-RC")
                 }
             }
         }

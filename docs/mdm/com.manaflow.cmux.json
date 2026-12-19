@@ -1392,7 +1392,11 @@
       "enum" : [
         "automatic",
         "light",
-        "dark"
+        "dark",
+        "stable",
+        "debug",
+        "nightly",
+        "rc"
       ],
       "title" : "App icon",
       "type" : "string"

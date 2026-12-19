@@ -79,6 +79,12 @@ import Testing
             #expect(await icons.next() == "AppIconLight")
             try await call(page, "set", key, .string("dark"))
             #expect(await icons.next() == "AppIconDark")
+            let channelIcons = [("stable", "AppIcon"), ("debug", "AppIcon-Debug"),
+                                ("nightly", "AppIcon-Nightly"), ("rc", "AppIcon-RC")]
+            for (value, image) in channelIcons {
+                try await call(page, "set", key, .string(value))
+                #expect(await icons.next() == image)
+            }
             try await call(page, "reset", key)
             #expect(await icons.next() == "AppIconLight")
             #expect(try await settings.file.value(at: AppIconMode.configPath) == nil)

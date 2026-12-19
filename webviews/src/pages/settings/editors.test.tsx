@@ -223,11 +223,17 @@ describe("editors", () => {
     expect(row.closest("[data-group]")?.getAttribute("data-group")).toBe("appearance.theme");
     const menu = row.querySelector("select")!;
     expect(menu.value).toBe("automatic");
-    expect([...menu.options].map((option) => option.value)).toEqual(["automatic", "light", "dark"]);
+    expect([...menu.options].map((option) => option.value)).toEqual(["automatic", "light", "dark", "stable", "debug", "nightly", "rc"]);
 
     await changeValue(menu, "dark");
     expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key: "app.appIcon", value: "dark" }]);
     expect(menu.value).toBe("dark");
+    await changeValue(menu, "rc");
+    expect(ops(page.provider, "cmux.settings.set")).toEqual([
+      { key: "app.appIcon", value: "dark" },
+      { key: "app.appIcon", value: "rc" },
+    ]);
+    expect(menu.value).toBe("rc");
     expect(rowElement(page.container, "appearance.mode").querySelector("select")?.value).toBe("light");
   });
 
