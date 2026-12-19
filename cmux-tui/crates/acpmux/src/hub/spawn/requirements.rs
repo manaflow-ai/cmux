@@ -43,7 +43,8 @@ pub(super) fn restore_chief(
     if !meta.remote_origin
         && let Some(name) = &meta.preset
     {
-        crate::config::chief_builtins::restore_app_route(name, &mut p.env);
+        crate::config::chief_builtins::restore_app_route(name, &mut p.env)
+            .map_err(RpcError::invalid_params)?;
         if !discovered
             && (meta.harness == crate::config::CLOUD_V2_PROFILE
                 || profile.family.as_deref() == Some(crate::config::CLOUD_V2_PROFILE))

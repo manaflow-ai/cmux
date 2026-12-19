@@ -23,6 +23,10 @@ struct Restored {
     // Some even if no saved preset matched. Never import replacement
     // launcher sockets for a standalone Chief.
     standalone: Option<(Digest, Pins)>,
+    // Older daemons only asserted a home. Never infer standalone
+    // ownership just because an app has temporarily unpublished its links.
+    legacy: bool,
+    published: OnceLock<()>,
 }
 
 static RESTORED: OnceLock<Restored> = OnceLock::new();
@@ -33,6 +37,33 @@ pub(super) fn restored() -> Option<PathBuf> {
 
 pub(super) fn standalone() -> Option<&'static Pins> {
     RESTORED.get()?.standalone.as_ref().map(|(_, pins)| pins)
+}
+
+impl Restored {
+    fn awaiting_app(&self) -> bool {
+        if !self.legacy || self.published.get().is_some() {
+            return false;
+        }
+        if self.root.join("state/app.sock").is_symlink() {
+            let _ = self.published.set(());
+            return false;
+        }
+        true
+    }
+}
+
+pub(super) fn check_owner() -> Result<(), String> {
+    if let Some(previous) = RESTORED.get() {
+        if previous.awaiting_app() {
+            return Err("Waiting for the original Chief app links after upgrade".into());
+        }
+        if let Some((mark, pins)) = &previous.standalone
+            && *mark != direct_marker(pins)
+        {
+            return Err("Restart Chief with its original standalone sockets".into());
+        }
+    }
+    Ok(())
 }
 
 fn app_marker() -> Digest {
@@ -123,14 +154,21 @@ pub(crate) fn leave(home: &Path, socket: &Path) {
     }
     let Some(key) = binding(home, socket, &root) else { return };
     let marker = if let Some(previous) = RESTORED.get() {
-        previous.standalone.as_ref().map_or_else(app_marker, |(mark, _)| *mark)
+        (!previous.awaiting_app())
+            .then(|| previous.standalone.as_ref().map_or_else(app_marker, |(mark, _)| *mark))
     } else {
         let links = cmux_home_rules::chief_home::acpmux::links(&root.to_string_lossy());
         let pins = super::Context::current().pinned;
-        if super::app_launch(&root, &pins, &links) { app_marker() } else { direct_marker(&pins) }
+        Some(if super::app_launch(&root, &pins, &links) {
+            app_marker()
+        } else {
+            direct_marker(&pins)
+        })
     };
     let mut bytes = key.as_bytes().to_vec();
-    bytes.extend_from_slice(&marker);
+    if let Some(mark) = marker {
+        bytes.extend_from_slice(&mark);
+    }
     if let Err(e) = home_fs::write(home.join(FILE), &bytes) {
         tracing::warn!("could not leave Chief restart binding: {e}");
     }
@@ -142,21 +180,15 @@ pub(crate) fn restore(home: &Path, socket: &Path, cfg: &crate::config::Config) {
     let Some(user) = dirs::home_dir() else { return };
     let configured = std::env::var_os(CHIEF_MUX_HOME_ENV).is_some();
     if let Some((root, marker)) = take(home, socket, &user, configured) {
-        // Old records prove only the home. Require the app's two
-        // published links before inferring ownership from one.
-        let app = marker.map_or_else(
-            || {
-                ["state/app.sock", "state/app-daemon.sock"]
-                    .iter()
-                    .all(|p| root.join(p).is_symlink())
-            },
-            |m| m == app_marker(),
-        );
-        let standalone = (!app).then(|| {
-            let mark = marker.unwrap_or_else(|| direct_marker(&Pins::new()));
-            (mark, matching_pins(cfg, mark))
-        });
-        let _ = RESTORED.set(Restored { root, standalone });
+        let standalone = marker
+            .filter(|mark| *mark != app_marker())
+            .map(|mark| (mark, matching_pins(cfg, mark)));
+        let restored =
+            Restored { root, standalone, legacy: marker.is_none(), published: OnceLock::new() };
+        // Observe a control-only publication now even if the app
+        // goes away again before the first turn.
+        restored.awaiting_app();
+        let _ = RESTORED.set(restored);
     }
 }
 

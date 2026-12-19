@@ -292,37 +292,40 @@ fn app_launch(
 /// Its CLI and sockets must not redirect a restored Chief's commands.
 /// Apply at spawn, including for presets installed before handoff.
 #[cfg(unix)]
-pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) {
-    let Some(builtin) = parse(name) else { return };
+pub(crate) fn restore_app_route(
+    name: &str,
+    env: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    let Some(builtin) = parse(name) else { return Ok(()) };
     if !matches!(builtin.role, Role::Turn(_) | Role::Sub { .. }) {
-        return;
+        return Ok(());
     }
     let ctx = Context::current();
-    let Some(root) = &ctx.chief_home else { return };
-    let Ok(home) = ctx.chief(&builtin.home_id) else { return };
+    let Some(root) = &ctx.chief_home else { return Ok(()) };
+    let Ok(home) = ctx.chief(&builtin.home_id) else { return Ok(()) };
     if env.get("MUX_HOME").map(Path::new) != Some(home.as_path()) {
-        return;
+        return Ok(());
     }
     let links = cmux_home_rules::chief_home::acpmux::links(&root.to_string_lossy());
-    if handoff::standalone().is_some() {
-        return;
-    }
+    handoff::check_owner()?;
     let restored = handoff::restored().is_some();
     if !restored && !app_launch(root, &ctx.pinned, &links) {
-        return;
+        return Ok(());
     }
     env.insert(APP_ROUTE.into(), "1".into());
-    env.extend(links.host_environment);
-    for key in ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET"] {
-        env.insert(key.to_owned(), links.daemon_link.clone());
+    if let Some(pins) = handoff::standalone() {
+        restore_standalone(pins, &home, env)?;
+    } else {
+        env.extend(links.host_environment);
+        for key in ["CMUX_TUI_SOCKET", "CMUX_MUX_SOCKET"] {
+            env.insert(key.to_owned(), links.daemon_link.clone());
+        }
+        // The owner is also the CLI's Chief permissions marker.
+        let owner = if restored { None } else { ctx.pinned.get("CMUX_CHIEF_OWNER_SOCKET") };
+        let owner =
+            owner.cloned().unwrap_or_else(|| home.join("optchat/owner.sock").display().to_string());
+        env.insert("CMUX_CHIEF_OWNER_SOCKET".into(), owner);
     }
-    // The nonempty owner is also the CLI's Chief permissions marker.
-    // Follow this host's private owner link independent of the runtime
-    // directory inherited from the launcher. Keep explicit owner routes.
-    let owner = if restored { None } else { ctx.pinned.get("CMUX_CHIEF_OWNER_SOCKET") };
-    let owner =
-        owner.cloned().unwrap_or_else(|| home.join("optchat/owner.sock").display().to_string());
-    env.insert("CMUX_CHIEF_OWNER_SOCKET".into(), owner);
     env.insert("CMUX_CHIEF_HOME".into(), root.display().to_string());
     // Never carry another launcher's team, account or API into a
     // restored Chief. The owner record is empty for a shared Nightly.
@@ -346,7 +349,10 @@ pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) 
     }
     // Use the daemon's configured tools directory, which may
     // override a sibling cmux that lacks MCP support.
-    let original = ctx.pinned.get(crate::login_env::BUNDLED_CLI_ENV).filter(|_| !restored);
+    let original = ctx
+        .pinned
+        .get(crate::login_env::BUNDLED_CLI_ENV)
+        .filter(|_| !restored || handoff::standalone().is_some());
     let cli =
         crate::agent_tools::chief_cli(crate::agent_tools::cmux_cli(), original.map(String::as_str))
             .map(|cli| cli.display().to_string())
@@ -354,6 +360,47 @@ pub(crate) fn restore_app_route(name: &str, env: &mut BTreeMap<String, String>) 
     for key in ["CMUX_TUI_CLI", "CMUX_BUNDLED_CLI_PATH", "CMUX_BIN"] {
         env.insert(key.to_owned(), cli.clone());
     }
+    Ok(())
+}
+
+/// Unlike an app, a standalone Chief supplies its own sockets. Both
+/// roles must keep these pins through credentials, MCP and screenshots.
+#[cfg(unix)]
+fn restore_standalone(
+    pins: &BTreeMap<String, String>,
+    home: &Path,
+    env: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    let owner = pins
+        .get("CMUX_CHIEF_OWNER_SOCKET")
+        .cloned()
+        .unwrap_or_else(|| home.join("optchat/owner.sock").display().to_string());
+    let tui = pins
+        .get("CMUX_TUI_SOCKET")
+        .or_else(|| pins.get("CMUX_MUX_SOCKET"))
+        .or_else(|| pins.get("CMUX_APP_DAEMON_SOCKET"))
+        .unwrap_or(&owner);
+    let app = pins.get("CMUX_APP_DAEMON_SOCKET").unwrap_or(tui);
+    // A missing control pin must not cause a CLI to discover another
+    // running build. No app publishes a socket in the brain directory.
+    let control = pins
+        .get("CMUX_SOCKET_PATH")
+        .cloned()
+        .unwrap_or_else(|| home.join("optchat/no-app.sock").display().to_string());
+    let mux = pins.get("CMUX_MUX_SOCKET").unwrap_or(tui);
+    for (key, path) in [
+        ("CMUX_TUI_SOCKET", tui),
+        ("CMUX_MUX_SOCKET", mux),
+        ("CMUX_APP_DAEMON_SOCKET", app),
+        ("CMUX_SOCKET_PATH", &control),
+        ("CMUX_CHIEF_OWNER_SOCKET", &owner),
+    ] {
+        if !Path::new(path).is_absolute() {
+            return Err(format!("Standalone Chief requires an absolute {key}"));
+        }
+        env.insert(key.to_owned(), path.clone());
+    }
+    Ok(())
 }
 
 /// Only the owning daemon may supply a missing route on a launch
@@ -377,7 +424,7 @@ pub(crate) fn kept_route(
         return Err("session belongs to another Chief home".to_owned());
     }
     let mut env = BTreeMap::from([("MUX_HOME".to_owned(), home.display().to_string())]);
-    restore_app_route(name, &mut env);
+    restore_app_route(name, &mut env)?;
     if !env.contains_key(APP_ROUTE) {
         // An explicitly configured standalone daemon keeps its own routes.
         return Ok(None);

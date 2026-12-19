@@ -88,15 +88,17 @@ pub(crate) async fn prepare_bridge(
     env: &mut std::collections::BTreeMap<String, String>,
     bundled: bool,
 ) -> Result<(), String> {
+    // A configured bridge has its own credentials. A CLI-only Chief
+    // has no app account record and must never have to mint one.
+    if !bundled {
+        return Ok(());
+    }
     let get = |k: &str| env.get(k).cloned();
     let app = App::from_env(get).ok_or("no app link for the Chief Cloud bridge")?;
     if env.get(cmux_build_space::ENV).map(String::as_str)
         != app.space()?.as_ref().map(BuildSpace::as_str)
     {
         return Err("the Chief owner's build space changed during launch".into());
-    }
-    if !bundled {
-        return Ok(());
     }
     let cli = get("CMUX_BIN")
         .filter(|s| !s.is_empty())

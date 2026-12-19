@@ -421,7 +421,7 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
     .unwrap();
     // Unlike the launcher's or the global settings' account, a
     // hand-written cloud-v2 profile owns its endpoint and credentials.
-    let custom = nightly && !direct;
+    let custom = !direct;
     if custom {
         let path = home.join("config.json");
         let mut config: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -466,9 +466,18 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
     std::os::unix::fs::symlink(&listeners[1].0, &daemon).unwrap();
     let id = home_id(&mux);
     let name = format!("optchat-chief-codex-{id}");
+    let legacy = tag == "old";
     for (explicit, end_agents, allowed) in
         [(true, false, true), (false, true, true), (false, false, false)]
     {
+        if legacy && !explicit && allowed {
+            let file = home.join("chief-handoff.v1");
+            let mut bytes = std::fs::read(&file).unwrap();
+            bytes.truncate(32);
+            std::fs::write(file, bytes).unwrap();
+            std::fs::remove_file(&control).unwrap();
+            std::fs::remove_file(&daemon).unwrap();
+        }
         let mut cmd = daemon_env::command_at(
             if bundled { &binary } else { daemon_env::bin() },
             &user,
@@ -546,6 +555,11 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
                 chief.call("_acpmux/presets", json!({"name":sub,"set":{"harness":"fother"}})).await;
             assert!(install.get("error").is_none(), "{install}");
             let bridge_request = json!({"cwd":user,"mcpServers":[],"_meta":{"acpmux":{"harness":"cloud-v2","preset":other}}});
+            if legacy && !explicit {
+                ownership::offline(&mut chief, &user, &other).await;
+                std::os::unix::fs::symlink(&listeners[0].0, &control).unwrap();
+                std::os::unix::fs::symlink(&listeners[1].0, &daemon).unwrap();
+            }
             if custom {
                 for harness in ["cloud-v2", "work-bridge"] {
                     let mut request = bridge_request.clone();
@@ -768,89 +782,8 @@ printf '%s\n' '{{"access_token":"short-lived-fixture","api_origin":"https://owne
     }
 }
 
-/// The successor still needs the home for Codex. A standalone
-/// launch must never turn into an app launch by directory layout.
-#[tokio::test]
-async fn a_restart_keeps_standalone_socket_pins_out_of_app_handoffs() {
-    use std::os::unix::fs::PermissionsExt;
-    let temp = cmux_unix_socket::short_test_dir("solo");
-    let user = temp.path().canonicalize().unwrap();
-    let root = user.join("chief");
-    let home = root.join("acpmux");
-    let socket = home.join("acpmux.sock");
-    for dir in [&root, &home, &root.join("optchat")] {
-        std::fs::create_dir_all(dir).unwrap();
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    std::fs::write(
-        home.join("config.json"),
-        json!({"harnesses":{"fcodex":{"argv":["python3",FAKE],"family":"codex"}}}).to_string(),
-    )
-    .unwrap();
-    let id = home_id(&root);
-    let sub = format!("optchat-sub-{id}-codex");
-    let turn = format!("optchat-chief-codex-{id}");
-    for first in [true, false, false] {
-        let mut cmd = daemon_env::command(&user, daemon_env::Agents::StandIn, &[]);
-        cmd.args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "warn"])
-            .env("HOME", &user)
-            .env("ACPMUX_HOME", &home)
-            .env("ACPMUX_SOCKET", &socket)
-            .env_remove("ACPMUX_CHIEF_MUX_HOME")
-            .env_remove("CMUX_APP_DAEMON_SOCKET")
-            .env_remove("CMUX_SOCKET_PATH")
-            .env("CMUX_TUI_SOCKET", "/tmp/wrong-tui.sock")
-            .env("CMUX_CHIEF_OWNER_SOCKET", "/tmp/wrong-owner.sock")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null());
-        if first {
-            cmd.env("ACPMUX_CHIEF_MUX_HOME", &root)
-                .env("CMUX_TUI_SOCKET", "/tmp/solo-tui.sock")
-                .env("CMUX_CHIEF_OWNER_SOCKET", "/tmp/solo-owner.sock");
-        }
-        let mut child = tokio::process::Command::from(cmd).kill_on_drop(true).spawn().unwrap();
-        let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
-        tokio::time::timeout(Duration::from_secs(30), async {
-            while let Some(line) = stdout.next_line().await.unwrap() {
-                if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["ready"] == true) {
-                    return;
-                }
-            }
-            panic!("standalone daemon exited before ready");
-        })
-        .await
-        .unwrap();
-        let mut client = Rpc::connect(&socket).await;
-        for name in [&turn, &sub] {
-            let set = client
-                .call("_acpmux/presets", json!({"name":name,"set":{"harness":"fcodex"}}))
-                .await;
-            assert!(set.get("error").is_none(), "standalone first={first}: {set}");
-        }
-        let env = stored_env(&mut client, &turn).await;
-        assert_eq!(env["CODEX_HOME"], json!(root.join("optchat/turn-codex")));
-        let env = stored_env(&mut client, &sub).await;
-        assert_eq!(env["CMUX_TUI_SOCKET"], "/tmp/solo-tui.sock");
-        assert_eq!(env["CMUX_CHIEF_OWNER_SOCKET"], "/tmp/solo-owner.sock");
-        let made = client.call("session/new",json!({"cwd":user,"mcpServers":[],"_meta":{"acpmux":{"harness":"fcodex","preset":sub}}})).await;
-        let sid = made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
-        assert_eq!(
-            client.prompt_text(sid, "env: CMUX_CHIEF_OWNER_SOCKET").await,
-            "CMUX_CHIEF_OWNER_SOCKET=/tmp/solo-owner.sock"
-        );
-        client.call("_acpmux/kill", json!({"sessionId":sid})).await;
-        let stop = client.call("_acpmux/shutdown", json!({"endAgents":false})).await;
-        assert!(stop.get("error").is_none(), "{stop}");
-        assert!(
-            tokio::time::timeout(Duration::from_secs(30), child.wait())
-                .await
-                .unwrap()
-                .unwrap()
-                .success()
-        );
-    }
-}
+#[path = "chief_ownership.rs"]
+mod ownership;
 
 #[tokio::test]
 async fn a_restart_keeps_the_private_chiefs_codex_home() {

@@ -68,7 +68,7 @@ exit 0
         chief.prompt_text(id, "env: CMUX_CHIEF_OWNER_SOCKET").await,
         format!(
             "CMUX_CHIEF_OWNER_SOCKET={}",
-            user.join(".cmux/chief/default/optchat/owner.sock").display()
+            control.parent().unwrap().parent().unwrap().join("optchat/owner.sock").display()
         )
     );
     let reply = chief.call("_acpmux/turn_frames", json!({"sessionId":id,"look":true})).await;
