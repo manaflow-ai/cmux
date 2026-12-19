@@ -32,11 +32,11 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend, Folde
     /// Each workspace's newest Mark as Read / Unread: an older read stops once a newer one is made.
     var readMarks: [String: Int] = [:]
     /// What a new agent tab the phone opened unbound starts with on its first send (the picks
-    /// of New Agent Chat With…, the folder New Agent Chat chose), by tab id; taken by
+    /// of a started chat's agent picker, the folder New Agent Chat chose), by tab id; taken by
     /// ``startAppTab(tabID:macID:cwd:homeConfirmed:)``.
     var pendingTabStarts: [String: (start: AgentChatStart, cwd: String?)] = [:]
-    /// Every whole catalog this Mac answered (``agentCatalog(on:)``: New Task, the agent chooser, a
-    /// new chat's picker): the coordinator keeps the last one, so a new chat's picker shows it at once.
+    /// Every whole catalog this Mac answered (``agentCatalog(on:)``: New Task, a chat's agent picker,
+    /// a new chat's picker): the coordinator keeps the last one, so a new chat's picker shows it at once.
     var catalogRead: (@MainActor (_ macID: String, _ catalog: AgentCatalog) -> Void)?
     /// Creates whose answers were lost with the link, by creation key: the workspace key the Mac
     /// may hold with no tab (LiveKeyedCreation.swift `settleLater`). A Retry claims its entry.

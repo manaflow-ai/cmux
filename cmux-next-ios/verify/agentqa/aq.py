@@ -432,25 +432,31 @@ def trust(cwd=os.path.join(WORK, "proj")):
     return acpmux_rpc("acp.trust.set", {"cwd": cwd, "level": "trusted"})
 
 
-def new_chat(harness_label="fake, Default", timeout=60):
-    """From an open workspace: Tabs > New > New Agent Chat With… > the harness > Start Chat.
-    Returns the seconds from the Start Chat tap to the chat's composer."""
+def new_chat(harness_label="fake", timeout=60):
+    """From an open workspace: Tabs > New > New Agent Chat, then the composer's Model picker >
+    the harness (the new chat's agent until its first message). Returns the seconds from the New
+    Agent Chat tap to the chat's composer."""
     s = _sim()
     if not s.find(label="New", kind="PopUpButton"):
         s.tap_el(s.wait(label="Tabs", timeout=15))
         time.sleep(2)
     s.tap_el(s.wait(label="New", kind="PopUpButton", timeout=10))
     time.sleep(1.2)
-    s.tap_el(s.wait(label="New Agent Chat With…", timeout=10))
-    s.tap_el(s.wait(label=harness_label, timeout=15))
-    time.sleep(0.5)
     t = time.time()
-    s.tap_el(s.wait(label="Start Chat", timeout=10))
+    s.tap_el(s.wait(label="New Agent Chat", timeout=10))
+    opened = None
     while time.time() - t < timeout:
         if any(e.label in ("Send", "Model", "Mode") for e in s.tree()):
-            return round(time.time() - t, 2)
+            opened = round(time.time() - t, 2)
+            break
         time.sleep(0.25)
-    return None
+    if opened is None or not harness_label:
+        return opened
+    s.tap_el(s.wait(label="Model", timeout=10))
+    time.sleep(0.8)
+    s.tap_el(s.wait(prefix=harness_label, timeout=15))
+    time.sleep(0.5)
+    return opened
 
 
 def send(text):
