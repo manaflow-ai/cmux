@@ -608,6 +608,60 @@ pub(super) fn ended_replies(events: &[AcpmuxEvent]) -> (Vec<String>, Option<u64>
     (replies, last_end, cancelled)
 }
 
+/// How the session of a running subagent that went Closed or Disconnected ended, read from
+/// its events since the run began.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HowClosed {
+    /// A newer prompt is queued behind the close (acpmux logged it after the `exited`): it
+    /// reopens, so the close is not its end, and a stale close that reaches the host after the
+    /// prompt that resumes it reports nothing.
+    Reopens,
+    /// acpmux runs the cut turn again itself (an agent process exit or a capacity cut it
+    /// continues): the close is not its end.
+    AcpmuxResumes,
+    /// It closed before this host started: it ended with the last host (`cmux chief shutdown`
+    /// stops the daemon and its agents).
+    WithLastHost,
+    /// Its daemon's word: the run ended without a report.
+    Ended,
+}
+
+/// Whether acpmux has a cut turn's continuation still to run: its last `auto_resume_*` event is
+/// `auto_resume_scheduled`. acpmux logs it right after the error that cut the turn (an agent
+/// process exit, a capacity cut) and ends it with `auto_resume_settled`, `_stopped`,
+/// `_skipped` or `_exhausted`; the continuation prompt it runs reopens the session. Held
+/// prompts (a background task's wake among them) wait in its queue for that turn.
+fn auto_resume_pending(events: &[AcpmuxEvent]) -> bool {
+    events
+        .iter()
+        .rev()
+        .find(|e| e.dir == "mux" && e.kind.starts_with("auto_resume_"))
+        .is_some_and(|e| e.kind == "auto_resume_scheduled")
+}
+
+/// [`HowClosed`] from a closed session's `events`; `born_ms` is when this host started.
+pub(super) fn how_closed(events: &[AcpmuxEvent], born_ms: u64) -> HowClosed {
+    if auto_resume_pending(events) {
+        return HowClosed::AcpmuxResumes;
+    }
+    let closed = events.iter().rev().find(|e| {
+        e.dir == "mux"
+            && (e.kind == "exited"
+                || (e.kind == "status"
+                    && e.msg.get("status").and_then(Value::as_str) == Some("closed")))
+    });
+    let Some(closed) = closed else {
+        return HowClosed::Ended;
+    };
+    if prompt_after(events, closed.seq) {
+        HowClosed::Reopens
+    } else if closed.at.is_some_and(|at| at < born_ms) {
+        HowClosed::WithLastHost
+    } else {
+        HowClosed::Ended
+    }
+}
+
 /// The goal snapshot of a `session_info_update` (`_meta.goal`; null when
 /// cleared), if `event` is one.
 fn goal_of(event: &AcpmuxEvent) -> Option<&Value> {
@@ -1094,6 +1148,95 @@ mod tests {
             session,
             json!({"toolCallId": id, "title": "Bash", "rawInput": {"command": "ls"}}),
         )
+    }
+
+    /// The events of a105's session around 09:25Z on 2026-12-15: its agent process was ended
+    /// mid-turn, acpmux marked the session disconnected and scheduled the turn's continuation
+    /// 11.5 s later.
+    fn cut_by_a_process_exit() -> Vec<AcpmuxEvent> {
+        vec![
+            ev(
+                45540,
+                "mux",
+                "user_message",
+                json!({"promptId": "optchat-fyi:a105:1"}),
+            ),
+            ev(45542, "mux", "turn_started", json!({})),
+            ev(
+                45913,
+                "mux",
+                "turn_error",
+                json!({"error": "agent process closed", "errorKind": "agent.exited"}),
+            ),
+            ev(
+                45914,
+                "mux",
+                "queue_paused",
+                json!({"held": ["bg-done-bg-bc9e9dd1f6a5"]}),
+            ),
+            ev(
+                45915,
+                "mux",
+                "turn_result",
+                json!({"error": "agent process closed", "errorKind": "agent.exited"}),
+            ),
+            ev(45916, "mux", "status", json!({"status": "disconnected"})),
+            ev(
+                45918,
+                "mux",
+                "auto_resume_scheduled",
+                json!({"attempt": 1, "delayMs": 11511, "promptId": "optchat-fyi:a105:1"}),
+            ),
+        ]
+    }
+
+    /// Leo, 2026-12-15: "a105's session went Disconnected tonight and stopped without a
+    /// report, while its background waiter was still pending." acpmux had its turn's
+    /// continuation scheduled; the run had not ended.
+    #[test]
+    fn a_process_exit_acpmux_continues_is_not_the_runs_end() {
+        assert_eq!(
+            how_closed(&cut_by_a_process_exit(), 0),
+            HowClosed::AcpmuxResumes
+        );
+        assert_eq!(
+            how_closed(&cut_by_a_process_exit(), u64::MAX),
+            HowClosed::AcpmuxResumes
+        );
+    }
+
+    #[test]
+    fn a_continuation_acpmux_gave_up_on_ends_the_run() {
+        for last in [
+            "auto_resume_exhausted",
+            "auto_resume_stopped",
+            "auto_resume_skipped",
+        ] {
+            let mut events = cut_by_a_process_exit();
+            events.push(ev(45930, "mux", last, json!({})));
+            assert_eq!(how_closed(&events, 0), HowClosed::Ended, "{last}");
+        }
+    }
+
+    #[test]
+    fn a_close_keeps_its_other_readings() {
+        let exited = |at: u64| -> AcpmuxEvent {
+            serde_json::from_value(
+                json!({"seq": 10, "at": at, "dir": "mux", "kind": "exited", "msg": {}}),
+            )
+            .unwrap()
+        };
+        assert_eq!(how_closed(&[start(1), exited(5)], 0), HowClosed::Ended);
+        assert_eq!(
+            how_closed(&[start(1), exited(5)], 6),
+            HowClosed::WithLastHost
+        );
+        let queued = ev(11, "mux", "user_message", json!({"promptId": "p2"}));
+        assert_eq!(
+            how_closed(&[start(1), exited(5), queued], 6),
+            HowClosed::Reopens
+        );
+        assert_eq!(how_closed(&[start(1)], 6), HowClosed::Ended);
     }
 
     fn start(seq: u64) -> AcpmuxEvent {
