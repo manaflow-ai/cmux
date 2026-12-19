@@ -5378,15 +5378,34 @@ for root in json.load(sys.stdin).get("testNodes", []):
     walk(root, [root.get("name", "")])
 print("iOS simulator test cases:", ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
 ' || echo "::warning::could not read the result bundle"
+# A run whose every failed test is quarantined (scripts/cmux-next/quarantine.json `ios-kit:` entries, each with an
+# owner and an expiry) reports them and passes; a build error, a crash or any other failure still fails (cmux#86106).
+# The list and its reader are not inputs: ios-kit and ios-kit-macos route on the same files, and a list edit alone
+# need not take two Macs (it only turns a red of listed tests green on the next run that routes).
+if (( sim )) && xcrun xcresulttool get test-results tests --path "$bundle" --compact 2>/dev/null \
+  | python3 -I scripts/cmux-next/kit_quarantine.py held; then
+  echo "::warning title=ios-kit::every failed iOS simulator test is quarantined (scripts/cmux-next/quarantine.json); they report and do not fail this step"
+  sim=0
+fi
 # The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone: beside the other
 # @MainActor suites their frames measured those suites' work too (T43). Same products, no build.
 measured=0
+measured_json="${RUNNER_TEMP:-$CI_TOOLS}/ios-sim-measured.json"
+rm -f "$measured_json"
 (cd cmux-next-ios/CmuxMobileKit && python3 -I ../../scripts/ci/ios_kit_measured_alone.py run \
   --result "${RUNNER_TEMP:-$CI_TOOLS}/ios-sim-measured.xcresult" --timeout 600 --summary "${GITHUB_STEP_SUMMARY:-/dev/null}" \
+  --tests-json "$measured_json" \
   -skip-testing:CmuxMobileInstantPerfTests -- \
   xcodebuild test-without-building -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-${RUNNER_TEMP:-$CI_TOOLS}/dd-ios-sim}" \
   CODE_SIGNING_ALLOWED=NO -quiet) || measured=$?
+# The same list holds a measured test: only a plain failure (1) of quarantined tests, each selected one having run.
+if (( measured == 1 )) && [[ -s "$measured_json" ]] \
+  && python3 -I scripts/cmux-next/kit_quarantine.py held --no-skipped --expect \
+  $(python3 -I scripts/ci/ios_kit_measured_alone.py ids -skip-testing:CmuxMobileInstantPerfTests) < "$measured_json"; then
+  echo "::warning title=ios-kit::every failed measured kit test is quarantined (scripts/cmux-next/quarantine.json); they report and do not fail this step"
+  measured=0
+fi
 (( sim )) || sim=$measured
 if [[ "$mode" == shadow && -f "$pool_dir/submitted" ]]; then
   # Advisory: the pool started before the swift tests, so a short wait is enough; its verdict never fails the step.
