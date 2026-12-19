@@ -786,11 +786,10 @@ struct PagedTabStrip: View {
         }
         let natural = 2 * m.stripChipPadding + ChipMetrics.symbolWidth(symbol, size: symbolSize, weight: weight)
             + m.stripChipIconGap + ChipMetrics.textWidth(title, size: m.stripChipFont) + ChipMetrics.slack
-        // With a subtitle every tab's chip is at least wide enough for it to say something (the
-        // workspace's name under a short title such as "zsh"); every chip, not only the middle one, so
-        // the row keeps its places when the middle chip changes.
-        let floor = subtitle != nil && !entry.isNewTab ? m.stripChipMinWidthWithSubtitle : 0
-        return min(chipMaxWidth, max(floor, natural.rounded(.up)))
+        // A subtitle never widens a chip: the subtitle truncates in the chip's own width. On a phone in
+        // portrait (a 258 pt strip) a middle chip wide enough for a name (150 pt) put the next tab wholly
+        // under the held New Tab chip, where no tap could reach it.
+        return min(chipMaxWidth, natural.rounded(.up))
     }
 
     // MARK: Chips
@@ -874,7 +873,7 @@ struct PagedTabStrip: View {
 
     /// How far the middle chip's title rises over its subtitle, and the subtitle's room in the chip.
     static let subtitleLift: CGFloat = 7
-    static let subtitleInset: CGFloat = 12
+    static let subtitleInset: CGFloat = 8
     static let subtitleBottom: CGFloat = 4
 
     /// A tab's chip draws the subtitle (`tabsKitStripSubtitle`); the New Tab chip never does.

@@ -29,12 +29,19 @@ final class WorkspaceSubtitleUITests: XCTestCase {
         defer { app.terminate() }
         let subtitle = app.descendants(matching: .any)["workspace.subtitle"].firstMatch
         expect(subtitle, "label == %@", argument: "cmux", "the workspace's name under a short title")
-        // A tab chip is at least 150 pt wide while it carries the name, however short its title.
-        let chip = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'"))
-            .matching(NSPredicate(format: "selected == true")).firstMatch
+        // The name truncates in the chip's own width: the chip stays as narrow as "zsh" needs, so the
+        // next tab still shows left of the held New Tab chip, where a tap reaches it.
+        let chips = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'"))
+        let chip = chips.matching(NSPredicate(format: "selected == true")).firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 10), "the middle chip")
         XCTAssertEqual(chip.label, "zsh")
-        XCTAssertGreaterThanOrEqual(chip.frame.width, 150, "the chip keeps room for the name")
+        XCTAssertLessThan(chip.frame.width, 120, "the name does not widen the chip")
+        XCTAssertLessThanOrEqual(subtitle.frame.width, chip.frame.width, "the name fits in the chip")
+        let newTab = app.descendants(matching: .any)["tabs.strip.new"].firstMatch
+        let next = chips.matching(NSPredicate(format: "value BEGINSWITH '1 to the right'")).firstMatch
+        if newTab.exists, next.exists {
+            XCTAssertGreaterThanOrEqual(newTab.frame.minX - next.frame.minX, 24, "the next tab shows left of New Tab")
+        }
         attach(app, "short-tab")
     }
 

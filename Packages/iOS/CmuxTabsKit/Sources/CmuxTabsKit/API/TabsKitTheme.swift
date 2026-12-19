@@ -82,8 +82,6 @@ public struct TabsKitTheme: Sendable {
         public var stripChipIconGap: CGFloat = 7
         public var stripChipFont: CGFloat = 15
         public var stripChipMaxWidth: CGFloat = 200
-        /// A tab chip's least width while the strip shows a subtitle (`tabsKitStripSubtitle`).
-        public var stripChipMinWidthWithSubtitle: CGFloat = 150
         /// The strip runs under Back and Tabs; over this many points from each end its chips
         /// fade out (Conductor's chips are gone at the back circle's edge, solid about 30 pt in).
         public var stripEdgeFade: CGFloat = 30
