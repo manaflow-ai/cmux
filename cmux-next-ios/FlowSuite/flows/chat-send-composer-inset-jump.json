@@ -4,7 +4,7 @@
   "source": [
     "regression:chat-send-composer-inset-jump"
   ],
-  "kit": ["CmuxConversationGeometryTests/ConversationSendFlightAnchorTests"],
+  "swift": [{"package": "Packages/iOS/CmuxConversation", "filter": "ConversationSendFlightAnchorTests"}],
   "ui": [],
   "paths": [
     "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationSendFlightAnchor.swift",
