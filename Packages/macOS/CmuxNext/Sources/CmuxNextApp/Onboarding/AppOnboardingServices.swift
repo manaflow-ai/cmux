@@ -18,7 +18,6 @@ import CmuxNextMacScreen
 import CmuxNextOnboarding
 import CmuxNextSettings
 import CmuxNextSidebar
-import CmuxNextTabs
 
 /// `OnboardingServices` over the app for the tool window: the importer
 /// (cookies and passwords into each profile's Chromium store) and the
@@ -159,7 +158,8 @@ final class AppOnboardingServices: OnboardingServices {
 }
 
 extension OnboardingService: ImmersiveOnboardingAppAdapter {
-    var daemon: DaemonService { services.daemon }
+    var daemon: any DaemonServiceEndpoint { services.daemon }
+    func runInWorkspaceLane(windowID: String?, _ body: @escaping @MainActor () async -> Void) async { _ = await WorkspaceLanes.shared.run(in: windowID) { await body(); return nil }.value }
     var settings: SettingsController? { services.settings }
     func existingBrowserEntry(_ tabID: String) -> BrowserEntry? { services.cache.existingBrowser(tabID) }
     func localBrowserTabIDs() -> [String] { activeOnboardingController()?.state.localBrowserTabs.all.flatMap { $0.tabs.map(\.id) } ?? [] }

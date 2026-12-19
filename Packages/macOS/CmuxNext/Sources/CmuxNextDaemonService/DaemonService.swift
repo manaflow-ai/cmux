@@ -16,7 +16,7 @@ public import os
 /// every `send`/`run` caller. The connection actor (not `@concurrent`, which
 /// hops to the global pool) keeps fire-and-forget commands in the order the
 /// main actor started them.
-public typealias DaemonCommandBody = @Sendable (isolated DaemonConnection) async throws -> Void
+public typealias DaemonCommandBody = CmuxNextDaemon.DaemonCommandBody
 
 /// One machine's cmux-tui daemon connection: the local daemon (launched or
 /// found by `start(launch:)`) or a Cloud machine reached through its link
