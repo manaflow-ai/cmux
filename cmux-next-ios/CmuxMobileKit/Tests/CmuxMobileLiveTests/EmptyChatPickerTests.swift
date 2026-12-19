@@ -294,8 +294,10 @@ import Testing
         #expect(mac.starts.first == AgentChatStart())
     }
 
-    /// An effort picked alone runs on the model and mode the picker showed, the Mac's last ones.
-    @Test func anEffortPickedAloneKeepsTheMacsLastModelAndMode() async throws {
+    /// An effort picked alone runs on the model the picker showed, the Mac's last one. The mode shown,
+    /// the Mac's last, is not made a pick: the start fills it and sets it quietly, so a phone whose Full
+    /// access is off gets no refusal notice for a mode the person never chose.
+    @Test func anEffortPickedAloneKeepsTheMacsLastModelAndLeavesItsModeUnpicked() async throws {
         var catalog = try Self.macCatalog()
         catalog.lastPicks = AgentLastPicks(global: .init(harness: "claude", model: "claude-sonnet-5-5"),
                                            modes: ["claude": "bypassPermissions"])
@@ -306,8 +308,8 @@ import Testing
         try await waitUntil { store.effortOption?.currentValue == "high" }
         source.send(prompt("go", "p1"))
         try await waitUntil { mac.starts.count == 1 }
-        #expect(mac.starts.first == AgentChatStart(harness: "claude", model: "claude-sonnet-5-5", effort: "high",
-                                                   mode: "bypassPermissions"))
+        #expect(store.currentModeID == "bypassPermissions")
+        #expect(mac.starts.first == AgentChatStart(harness: "claude", model: "claude-sonnet-5-5", effort: "high"))
     }
 
     /// A last pick the agent no longer offers (a model it dropped, a mode it does not report) is not shown.
@@ -318,8 +320,11 @@ import Testing
         let mac = Mac(catalog: catalog, harness: "claude")
         let (_, store) = chat(mac, harness: nil)
         try await waitUntil { store.newChatHarness != nil && !store.modes.isEmpty }
+        // What the same Mac shows with no last picks at all.
+        let (_, plain) = chat(Mac(catalog: try Self.macCatalog(), harness: "claude"), harness: nil)
+        try await waitUntil { plain.newChatHarness != nil && !plain.modes.isEmpty }
         #expect(store.currentModelID == "claude-opus-5-5")
-        #expect(store.currentModeID != "no-such-mode")
+        #expect(store.currentModeID == plain.currentModeID)
     }
 
     @Test func nothingPickedStartsTheMacsOwnWay() async throws {

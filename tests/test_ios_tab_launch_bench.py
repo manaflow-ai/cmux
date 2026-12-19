@@ -50,13 +50,14 @@ def browser(launch: str, *, bound: int) -> list[str]:
 
 
 class TabLaunchBenchBudgetTest(unittest.TestCase):
-    def run_bench(self, lines: list[str]) -> subprocess.CompletedProcess:
+    def run_bench(self, lines: list[str], *extra: str, ended: bool = True) -> subprocess.CompletedProcess:
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "phone.console.log"
             # Console noise around the trace lines, as devicectl prints them.
-            log.write_text("\n".join(["2026-12-15 app started", *lines, "newtab-probe end"]) + "\n")
-            return subprocess.run([sys.executable, "-I", str(SCRIPT), "--parse", str(log), "--budgets", str(BUDGETS)],
-                                  capture_output=True, text=True, timeout=60)
+            tail = ["newtab-probe end"] if ended else []
+            log.write_text("\n".join(["2026-12-15 app started", *lines, *tail]) + "\n")
+            return subprocess.run([sys.executable, "-I", str(SCRIPT), "--parse", str(log), "--budgets", str(BUDGETS),
+                                   *extra], capture_output=True, text=True, timeout=60)
 
     def test_budgets_cover_every_kind(self) -> None:
         kinds = json.loads(BUDGETS.read_text())["kinds"]
@@ -91,6 +92,26 @@ class TabLaunchBenchBudgetTest(unittest.TestCase):
         done = self.run_bench(lines)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("1 of 3 launches never reached it", done.stdout + done.stderr)
+
+    def test_a_requested_kind_that_never_launched_fails(self) -> None:
+        # The terminal and browser launched within budget; the agent probe opened no tab at all.
+        lines = [*terminal("t1", output=400), *browser("b1", bound=200)]
+        done = self.run_bench(lines, "--kinds", "agent,terminal,browser:https://example.com/", "--repeat", "1")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("agent: 0 of 1 launches ran", done.stdout + done.stderr)
+
+    def test_fewer_launches_than_asked_fail(self) -> None:
+        lines = [*terminal("t1", output=400)]
+        done = self.run_bench(lines, "--kinds", "terminal", "--repeat", "3")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("terminal: 1 of 3 launches ran", done.stdout + done.stderr)
+
+    def test_a_probe_that_never_ended_fails(self) -> None:
+        # Launches within budget, but the run timed out before the probe's end line.
+        lines = [*terminal("t1", output=400), *browser("b1", bound=200)]
+        done = self.run_bench(lines, ended=False)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("never logged its end", done.stdout + done.stderr)
 
     def test_no_launch_is_no_data(self) -> None:
         done = self.run_bench(["nothing traced"])

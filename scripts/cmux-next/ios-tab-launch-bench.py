@@ -12,8 +12,9 @@ from the app's console, records the phone's screen meanwhile, and checks each ki
   scripts/cmux-next/ios-tab-launch-bench.py --tag TAG [--device UDID]... [--kinds agent,terminal,browser]
       [--typing-ms 1500] [--repeat 3] [--out DIR] [--no-video] [--budgets FILE] [--no-budget]
 
-Exit 0: every kind within budget (or --no-budget). Exit 1: a kind over budget or a launch that never
-ended. Exit 2: no phone, or the app did not start.
+Exit 0: every kind within budget (or --no-budget). Exit 1: a kind over budget, a launch that never
+ended, a requested kind with fewer launches than --repeat, or a probe that never logged its end line
+(timed out). Exit 2: no phone, or the app did not start.
 
 `--parse LOG` reads a saved console log instead of a phone (no device needed; the tests use it).
 """
@@ -36,6 +37,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DEFAULT_BUDGETS = HERE / "ios-tab-launch-budgets.json"
 DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
+DEFAULT_KINDS = "agent,terminal,browser:https://example.com/"
 
 TRACE = re.compile(r"launch-trace (?P<launch>\S+) (?P<kind>\S+) (?P<step>[a-z_]+) \+(?P<ms>-?\d+)(?: (?P<detail>.*))?$")
 END = "newtab-probe end"
@@ -85,6 +87,17 @@ def summarize(launches: dict[str, dict]) -> dict[str, dict]:
             for name, values in kind["spans"].items()
         }
     return kinds
+
+
+def missing_launches(summary: dict[str, dict], kinds: list[str], repeat: int) -> list[str]:
+    """Each requested kind with fewer launches than asked: a kind that never launched (the probe opened
+    no tab, or the run timed out before it) would otherwise pass on the other kinds alone."""
+    failures = []
+    for kind in kinds:
+        got = summary.get(kind, {}).get("runs", 0)
+        if got < repeat:
+            failures.append(f"{kind}: {got} of {repeat} launches ran")
+    return failures
 
 
 def over_budget(summary: dict[str, dict], budgets: dict) -> list[str]:
@@ -222,7 +235,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tag", help="the review.sh tag: the app is dev.cmux.mobile.TAG")
     parser.add_argument("--device", action="append", default=[], help="an iPhone's UDID (default: every connected one)")
-    parser.add_argument("--kinds", default="agent,terminal,browser:https://example.com/")
+    parser.add_argument("--kinds", help="the kinds to launch, each checked for --repeat launches "
+                        f"(default {DEFAULT_KINDS}; with --parse, only when given)")
     parser.add_argument("--typing-ms", type=int, default=1500)
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--prompt", default="Reply with only the word OK.")
@@ -247,7 +261,7 @@ def main() -> int:
             return 2
         args.out.mkdir(parents=True, exist_ok=True)
         env = {
-            "CMUX_MOBILE_NEWTAB_PROBE": args.kinds,
+            "CMUX_MOBILE_NEWTAB_PROBE": args.kinds or DEFAULT_KINDS,
             "CMUX_MOBILE_NEWTAB_TYPE_MS": str(args.typing_ms),
             "CMUX_MOBILE_NEWTAB_REPEAT": str(args.repeat),
             "CMUX_MOBILE_NEWTAB_PROMPT": args.prompt,
@@ -265,6 +279,9 @@ def main() -> int:
 
     results = {}
     failures = []
+    # The kinds asked for, as the probe names them (`browser:URL` is a browser).
+    requested = None if args.parse and not args.kinds else \
+        [k.split(":", 1)[0] for k in (args.kinds or DEFAULT_KINDS).split(",") if k]
     budgets = json.loads(args.budgets.read_text()) if args.budgets.exists() else {}
     for name, lines in consoles.items():
         launches = parse(lines)
@@ -275,6 +292,10 @@ def main() -> int:
         summary = summarize(launches)
         results[name] = {"launches": launches, "summary": summary}
         print(f"{name}:\n{report(summary)}")
+        if not any(END in line for line in lines):
+            failures.append(f"{name}: the probe never logged its end (timed out or stopped early)")
+        if requested:
+            failures += [f"{name}: {f}" for f in missing_launches(summary, requested, args.repeat)]
         if not args.no_budget:
             failures += [f"{name}: {f}" for f in over_budget(summary, budgets)]
     if not args.parse:

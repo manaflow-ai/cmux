@@ -135,8 +135,10 @@ public struct AgentNewChatChoices: Hashable, Sendable {
         var start = picks
         start.harness = picks.harness ?? harness.id
         // What the picker shows for what was not picked: an effort picked alone runs on the model shown.
+        // The mode shown but not picked stays unpicked: the start fills it from the Mac's last picks and
+        // sets it quietly (``AgentChatStart/fillingMacsLastPicks``), where a picked mode the Mac refuses
+        // (Full access off) is reported on the chat.
         start.model = picks.model ?? lastModel
-        start.mode = picks.mode ?? lastMode
         if picks.model != nil || picks.effort != nil { start.effort = effort(picks) }
         return start
     }

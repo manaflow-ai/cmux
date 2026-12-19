@@ -182,12 +182,13 @@ final class ScriptedBackend: WorkspaceCreationBackend {
         #expect(tap.start == .agent(""))
         #expect(tap.directory == "/Users/me/projects/cmuxterm-hq")
         // The home folder is never a plain tap's pick.
+        // With no folder of its own here either, a plain tap opens a terminal.
         backend.options.lastChatFolder = "/Users/me"
-        #expect(creator.tapStart(on: "mac-studio").directory != "/Users/me")
+        #expect(creator.tapStart(on: "mac-studio") == NewWorkspaceTap(start: .terminal, directory: nil))
         // A Mac whose daemon judges no folder at the first send keeps its open folders.
         backend.options.lastChatFolder = "/Users/me/projects/cmuxterm-hq"
         backend.options.agentsInAnyFolder = false
-        #expect(creator.tapStart(on: "mac-studio").directory != "/Users/me/projects/cmuxterm-hq")
+        #expect(creator.tapStart(on: "mac-studio") == NewWorkspaceTap(start: .terminal, directory: nil))
     }
 
     @Test func uniqueTitles() {
