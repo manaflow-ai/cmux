@@ -327,6 +327,7 @@ final class GroupHeaderRowView: SidebarRowView {
             let look = look
             if channelLook.isSelectableRow {
                 chevron.contentTintColor = tokens.textSecondary.nsColor.withAlphaComponent(archived ? SidebarStyle.archivedAlpha : 1)
+                count.textColor = SidebarStyle.TextInk.tertiary.color
                 return channelLook.paint(in: self, tokens: tokens, archived: archived)
             }
             if !backgroundStyle.drawsBackground {
