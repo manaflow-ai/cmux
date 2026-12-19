@@ -21,6 +21,7 @@ key). Both are checked here against the same edits:
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -31,8 +32,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 sys.path.insert(0, str(ROOT / "tests"))
+import app_build_manifest  # noqa: E402
+import nightly_mobile_host_reuse as host  # noqa: E402
+import shadow_release_publisher as publisher  # noqa: E402
 import job_input_fingerprint as fingerprint  # noqa: E402
-from test_nightly_release_product_key import FLAGS, NIGHTLY_FILES, TOOLCHAIN, git  # noqa: E402
+from test_nightly_release_product_key import FLAGS, NIGHTLY_FILES, TOOLCHAIN, git, git_fixture_env  # noqa: E402
 
 DIGEST = ROOT / "scripts/ci/app_input_digest.py"
 FILES = {
@@ -61,11 +65,11 @@ FILES = {
 }
 
 
-class BothWays(unittest.TestCase):
+class NightlyFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        git(self.root, "init", "-q")
+        git_fixture_env.init_repo(self.root)
         for name, text in FILES.items():
             self.write(name, text)
         self.commit()
@@ -86,6 +90,8 @@ class BothWays(unittest.TestCase):
         git(self.root, "add", "-A")
         git(self.root, "commit", "-q", "--allow-empty", "-m", message)
 
+
+class BothWays(NightlyFixture):
     def keys(self) -> tuple[str, str]:
         extra = [f"{name}={value}" for name, value in {**TOOLCHAIN, **FLAGS}.items()]
         product = fingerprint.fingerprint(str(self.root), "HEAD", "nightly-release-product", extra)[0]
@@ -167,6 +173,176 @@ class BothWays(unittest.TestCase):
         before = self.keys()
         gitlink("2" * 40)
         self.assertKeysChanged(before, "a ghostty submodule bump")
+
+
+PLANNER = ROOT / "scripts/measure/nightly-evidence-plan.py"
+HOST_TOOLCHAIN = "a" * 64
+
+
+class EvidencePlan(NightlyFixture):
+    def setUp(self):
+        super().setUp()
+        snapshot = tempfile.TemporaryDirectory()
+        self.addCleanup(snapshot.cleanup)
+        self.store = Path(snapshot.name)
+        self.original = self.edit("cmux-next-ios/rust/src.rs")
+        planned = self.plan()
+        self.digest = planned["app_input_digest"]
+        self.dmg = self.store / "cmux-nightly-next-macos-arm64-7701.dmg"
+        self.dmg.write_bytes(b"fixture")
+        _, self.record = app_build_manifest.build_manifest(dict(
+            APP_INPUT_DIGEST=self.digest, HEAD_SHA=self.original, BUILD_SHA=self.original,
+            DMG=str(self.dmg), RUN_ID="77", NOTARY_SUBMISSION_ID="submission"))
+        self.manifest = self.store / "builds/app" / self.digest / "manifest.json"
+        self.manifest.parent.mkdir(parents=True)
+        self.manifest.write_text(json.dumps(self.record))
+        source = planned["mobile_host"]["source"]
+        key = "b" * 64
+        (self.store / "host.env").write_text(f"source={source}\nkey={key}\ntoolchain={HOST_TOOLCHAIN}\n")
+        cache = self.store / ".nightly-mobile-host"
+        cache.mkdir()
+        self.binary = cache / host.BINARY
+        self.binary.write_bytes(b"mobile")
+        (cache / (host.BINARY + ".ref")).write_text(self.original)
+        (cache / "manifest.json").write_text(json.dumps(dict(
+            key=key, sha256=host.digest(b"mobile"), ref_sha256=host.digest(self.original.encode()))))
+
+    def edit(self, name):
+        self.append(name, "# change\n")
+        self.commit(name)
+        return git(self.root, "rev-parse", "HEAD").strip()
+
+    def plan(self, *options, code=0, candidate="HEAD"):
+        sha = git(self.root, "rev-parse", candidate).strip()
+        result = subprocess.run([sys.executable, "-IB", PLANNER, self.store, "--candidate", sha,
+                                 "--toolchain", HOST_TOOLCHAIN, *options], cwd=self.root, timeout=20,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def test_docs_reuse_complete_output_and_package_edit_keeps_host(self):
+        docs = self.edit("docs/guide.md")
+        self.edit("scripts/ci/pack_helpers.py")
+        decision = self.store / "decision.env"
+        decision.write_text(f"app_input_digest_sha={docs}\napp_input_digest={self.digest}\nskip_unchanged=true\n"
+                            f"published_sha={self.original}\nwould_reuse=true\n")
+        plan = self.plan("--decision", decision, candidate=docs)
+        self.assertTrue(plan["agrees_with_skip"])
+        self.assertTrue(plan["agrees_with_inputs"])
+        self.assertEqual(plan["app"]["producer"], self.original)
+        self.assertEqual(plan["would_run"], [])
+        package = self.plan()
+        self.assertNotEqual(package["app_input_digest"], self.digest)
+        self.assertEqual(package["app"]["status"], "missing")
+        self.assertEqual(package["mobile_host"]["status"], "completed")
+        self.assertEqual(package["would_run"], ["build-nightly-app"])
+        self.edit("cmux-next-ios/rust/src.rs")
+        self.assertEqual(self.plan()["would_run"], ["build-mobile-host", "build-nightly-app"])
+
+    def test_saved_input_plan_keeps_attempt_and_distinguishes_forced_build(self):
+        docs = self.edit("docs/guide.md")
+        decision = self.store / "plan.json"
+        row = dict(schema=1, mode="observe", head=docs, app_input_digest=self.digest,
+                   published_sha=self.original, published_digest=self.digest,
+                   skip_unchanged=False, run_id="77", run_attempt=2, next="check_published_artifact")
+        decision.write_text(json.dumps(row))
+        plan = self.plan("--decision", decision)
+        self.assertEqual((plan["run_id"], plan["run_attempt"]), ("77", 2))
+        self.assertTrue(plan["agrees_with_inputs"])
+        self.assertFalse(plan["agrees_with_skip"])
+        self.assertEqual(plan["would_run"], [])
+        decision.write_text(json.dumps(dict(row, run_attempt=True)))
+        self.assertEqual(self.plan("--decision", decision, code=2)["status"], "invalid")
+
+    def comparison(self, head):
+        pick = publisher.pick([head], lambda _: self.digest, lambda _: self.manifest.read_bytes(), "")
+        real = dict(source_commit=head, digest=self.digest, build=7701, bundle_sha256=self.record["bundle_sha256"])
+        row = publisher.compare(pick, real, head, "77", "2026-01-01T00:00:00Z")
+        row.update(comparison_target="publication", plan=dict(
+            schema=1, mode="observe", head=head, app_input_digest=self.digest, candidate_build=7701,
+            published_build=7701, next="verify_artifact" if pick["notarization_submission_id"] else "locate_notarization"))
+        return row
+
+    def audit(self, row, *args, code=0):
+        path = self.store / "publication.json"
+        path.write_text(json.dumps(row))
+        return self.plan("--comparison", path, *args, code=code)
+
+    def test_publication_keeps_producer_and_requires_bytes_and_attempt(self):
+        landing = self.edit("docs/guide.md")
+        row = self.comparison(landing)
+        self.assertEqual(self.audit(row)["publication"]["next"], "resolve_attempt")
+        row["run_attempt"] = 2
+        audit = self.audit(row)["publication"]
+        self.assertEqual((audit["built_commit"], audit["source_commit"]), (self.original, landing))
+        self.assertEqual((audit["next"], audit["run_attempt"]), ("verify_artifact", 2))
+        self.dmg.write_bytes(b"other")
+        damaged = self.audit(row)
+        self.assertEqual(damaged["app"]["status"], "invalid")
+        self.assertEqual(damaged["publication"]["next"], "locate_head_artifact")
+
+    def test_publication_with_no_notary_or_local_bytes_stops_before_verification(self):
+        self.manifest.write_text(json.dumps(dict(self.record, notarization_submission_id=None)))
+        row = self.comparison(self.original)
+        self.manifest.unlink()
+        self.dmg.unlink()
+        plan = self.audit(row)
+        self.assertEqual(plan["app"]["status"], "missing")
+        self.assertEqual(plan["publication"]["next"], "locate_notarization")
+        self.assertIsNone(plan["publication"]["run_attempt"])
+        row["plan"]["next"] = "verify_artifact"
+        self.assertEqual(self.audit(row, code=2)["status"], "invalid")
+
+    def test_reject_conflicting_publication_and_cross_attempt_join(self):
+        row = dict(self.comparison(self.original), run_attempt=1)
+        for patch in (dict(comparison_target="current_feed"), dict(schema=True), dict(match_by="build"),
+                      dict(plan=dict(row["plan"], candidate_build=7702)), dict(run_attempt=0),
+                      dict(real=dict(row["real"], source_commit=[])),
+                      dict(real=dict(row["real"], bundle_sha256="e" * 64))):
+            with self.subTest(patch=patch):
+                self.assertEqual(self.audit(dict(row, **patch), code=2)["status"], "invalid")
+        path = self.store / "decision.json"
+        path.write_text(json.dumps(dict(schema=1, mode="observe", head=self.original, app_input_digest=self.digest,
+                                        skip_unchanged=False, run_id="77", run_attempt=2)))
+        self.assertEqual(self.audit(row, "--decision", path, code=2)["status"], "invalid")
+        path.write_text(json.dumps(dict(schema=1, mode="observe", head=self.original, app_input_digest=self.digest,
+                                        skip_unchanged=False)))
+        self.assertEqual(self.audit(row, "--decision", path, code=2)["status"], "invalid")
+
+    def test_incomplete_evidence_cannot_skip_work(self):
+        self.manifest.write_text(json.dumps(dict(self.record, notarization_submission_id=None)))
+        self.assertEqual(self.plan()["would_run"], ["locate-notarization"])
+        self.dmg.write_bytes(b"corrupted")
+        self.binary.write_bytes(b"corrupted")
+        bad = self.plan()
+        self.assertEqual([bad[k]["status"] for k in ("app", "mobile_host")], ["invalid"] * 2)
+        self.assertEqual(bad["would_run"], ["build-mobile-host", "build-nightly-app"])
+        self.manifest.unlink()
+        self.manifest.symlink_to(self.store / "unreadable")
+        self.assertEqual(self.plan()["app"]["status"], "unavailable")
+
+    def test_missing_local_inputs_and_read_only_snapshot(self):
+        def inventory():
+            return {p: p.read_bytes() for p in self.store.rglob("*") if p.is_file()}
+
+        before = inventory()
+        self.assertEqual(self.plan()["app"]["status"], "completed")
+        self.assertEqual(inventory(), before)
+        self.assertEqual(git(self.root, "status", "--porcelain"), "")
+        self.assertEqual(self.plan(candidate="0" * 40, code=2)["status"], "unavailable")
+        self.manifest.write_text('{"schema": 1, "schema": 1}')
+        self.assertEqual(self.plan()["app"]["status"], "invalid")
+
+    def test_wrong_digest_producer_and_toolchain(self):
+        other = self.edit("scripts/ci/pack_helpers.py")
+        self.manifest.write_text(json.dumps(dict(self.record, commit=other)))
+        plan = self.plan("--toolchain", "c" * 64, candidate=self.original)
+        self.assertEqual(plan["app"]["status"], "invalid")
+        self.assertEqual(plan["mobile_host"]["status"], "missing")
+        decision = self.store / "decision.env"
+        decision.write_text(f"app_input_digest_sha={other}\napp_input_digest={self.digest}\nskip_unchanged=true\n")
+        self.assertEqual(self.plan("--decision", decision, code=2)["status"], "invalid")
+        self.assertEqual(self.plan("--decision", decision, code=2, candidate=self.original)["status"], "invalid")
 
 
 class KeysAgree(unittest.TestCase):
