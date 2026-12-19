@@ -3821,6 +3821,14 @@
       "nameLabel": "Nombre: {value}",
       "hostLabel": "Host: {value}",
       "harnessLabel": "Arnés: {value}"
+    },
+    "artifact": {
+      "metaTitle": "Abrir artefacto en cmux",
+      "metaDescription": "Abre un artefacto de cmux (un informe, una captura o una página que hizo un agente) en cmux desde un enlace, con opción de instalar si cmux no está disponible.",
+      "title": "Abrir artefacto",
+      "intro": "Este enlace abre un artefacto (un informe, una captura o una página que hizo un agente) en cmux. cmux solo lo abre desde el almacén de artefactos de este Mac. El enlace en sí no contiene nada.",
+      "fallback": "Si cmux no se abre, instala cmux y vuelve a hacer clic en Abrir en cmux. El artefacto solo se abre en un Mac que lo tenga.",
+      "ignoredParams": "cmux ignora los parámetros que no usa: {params}. El artefacto se abre igualmente."
     }
   },
   "download": {

@@ -3822,6 +3822,14 @@
       "nameLabel": "Naziv: {value}",
       "hostLabel": "Host: {value}",
       "harnessLabel": "Okruženje: {value}"
+    },
+    "artifact": {
+      "metaTitle": "Otvori artefakt u cmuxu",
+      "metaDescription": "Otvorite cmux artefakt (izvještaj, snimak ekrana ili stranicu koju je napravio agent) u cmuxu putem linka, uz instalaciju kada cmux nije dostupan.",
+      "title": "Otvori artefakt",
+      "intro": "Ovaj link otvara artefakt (izvještaj, snimak ekrana ili stranicu koju je napravio agent) u cmuxu. cmux ga otvara samo iz spremišta artefakata ovog Maca. Sam link ne nosi sadržaj.",
+      "fallback": "Ako se cmux ne otvori, instalirajte cmux i ponovo kliknite Otvori u cmuxu. Artefakt se otvara samo na Macu koji ga ima.",
+      "ignoredParams": "cmux zanemaruje parametre koje ne koristi: {params}. Artefakt se i dalje otvara."
     }
   },
   "download": {
