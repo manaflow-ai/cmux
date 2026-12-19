@@ -74,6 +74,33 @@ import Testing
         #expect(secondary.withAlpha(1) == selection.withAlpha(1), "\(name): one hue")
     }
 
+    @Test func activeWorkspaceHasThemeOutlineAndCustomColorOverridesIt() throws {
+        let (list, window, ids) = try Self.sidebar("Default")
+        defer { window.close() }
+        let selected = try #require(list.displayed.rows.first { $0.key == .workspace(ids[1]) })
+        let secondary = try #require(list.displayed.rows.first { $0.key == .workspace(ids[2]) })
+        let resting = try #require(list.displayed.rows.first { $0.key == .workspace(ids[0]) })
+        selected.updateLayer()
+        secondary.updateLayer()
+        resting.updateLayer()
+        #expect(selected.layer?.borderWidth == Metrics.dividerThickness * 1.5)
+        #expect(secondary.layer?.borderWidth == 0)
+        #expect(resting.layer?.borderWidth == 0)
+
+        let before = DesignSettings.shared.sidebarSections.selectedWorkspaceOutline
+        defer {
+            var preferences = DesignSettings.shared.sidebarSections
+            preferences.selectedWorkspaceOutline = before
+            DesignSettings.shared.sidebarSections = preferences
+        }
+        var preferences = DesignSettings.shared.sidebarSections
+        preferences.selectedWorkspaceOutline = ThemeRGB(hex: 0xFFFFFF)
+        DesignSettings.shared.sidebarSections = preferences
+        selected.updateLayer()
+        let outline = try #require(selected.layer?.borderColor)
+        #expect(outline == ThemeRGB(hex: 0xFFFFFF).nsColor.cgColor)
+    }
+
     /// A dragged selected row keeps its selection fill on the lifted card.
     @Test func aLiftedSelectedRowKeepsItsFill() throws {
         let original = ThemeScope.app.store.input
