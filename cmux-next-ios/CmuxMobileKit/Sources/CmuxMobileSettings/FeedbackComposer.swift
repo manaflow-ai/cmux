@@ -109,8 +109,6 @@ struct FeedbackComposer: View {
 
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
-                        .contentShape(.rect)
-                        .onTapGesture { if !draft.sending { focused = true } }
                     if draft.sending {
                         CmuxSpinner(tint: feedbackTheme.colors.label2.color, role: .inline)
                             .controlSize(.small)
@@ -123,6 +121,14 @@ struct FeedbackComposer: View {
             }
             .frame(minHeight: FeedbackMetrics.draftHeight, alignment: .bottom)
             .fixedSize(horizontal: false, vertical: true)
+            // The inset around the text and the empty space beside the arrow
+            // are part of the field. Leave text selection and the button to UIKit.
+            .background {
+                Color.clear
+                    .contentShape(.rect)
+                    .onTapGesture { if !draft.sending { focused = true } }
+                    .accessibilityHidden(true)
+            }
             .cmuxMobileGlassEffect(.regular, in: RoundedRectangle(cornerRadius: FeedbackMetrics.cardRadius, style: .continuous))
 
             status

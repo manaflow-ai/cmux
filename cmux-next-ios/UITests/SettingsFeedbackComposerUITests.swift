@@ -37,11 +37,15 @@ final class SettingsFeedbackComposerUITests: XCTestCase {
         XCTAssertTrue(field.isHittable && send.isHittable, app.debugDescription)
         XCTAssertFalse(send.isEnabled)
         if outcome == "sending" { shot(app, "feedback-\(appearance)-empty") }
-        // A tap during deceleration can stop the list instead of focusing the field.
+        // Cover both the text itself and the padding above the first line.
         let keyboard = app.keyboards.firstMatch
-        field.tap()
-        if !keyboard.waitForExistence(timeout: 4) { field.tap() }
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        if outcome == "sending" {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+                .withOffset(CGVector(dx: 0, dy: -4)).tap()
+        } else {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 8))
         let first = "I use cmux on my commute."
         field.typeText(first)
         XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 5))
