@@ -90,7 +90,7 @@ public struct DiagnosticsOnboardingPreview: View {
     }
 }
 
-/// The page's header: a small card with a chart of cmux getting better. Off, the line is a faint dashed ghost;
+/// The page's header: a small card with a chart of cmux getting better, no window chrome. Off, the line is a faint dashed ghost;
 /// turning the switch on draws it in, so the art answers the choice. Decorative only.
 struct DiagnosticsArt: View {
     let sharing: Bool
@@ -103,15 +103,17 @@ struct DiagnosticsArt: View {
                 .stroke(theme.colors.label3.color, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [3, 5]))
             TrendLine()
                 .trim(from: 0, to: sharing ? 1 : 0)
-                .stroke(theme.colors.success.color, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                // The app icon's ramp, as setup's progress bar above it.
+                .stroke(OnboardingBrand.horizontal, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
             GeometryReader { geo in
                 Circle()
-                    .fill(theme.colors.success.color)
+                    // The ramp's end colour, where the line arrives.
+                    .fill(Chevron.ramp.last?.color ?? OnboardingBrand.mid)
                     .frame(width: 9, height: 9)
                     .scaleEffect(sharing ? 1 : 0.01)
                     .opacity(sharing ? 1 : 0)
                     .position(TrendLine.end(in: geo.frame(in: .local)))
-                }
+            }
         }
         .padding(18)
         .frame(width: 164, height: 104)
