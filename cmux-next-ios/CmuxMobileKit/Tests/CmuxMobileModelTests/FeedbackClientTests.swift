@@ -8,7 +8,9 @@ import Testing
 @Suite struct FeedbackClientTests {
     private let metadata = FeedbackAppMetadata(appVersion: "1.2.3", appBuild: "456",
                                                bundleIdentifier: "dev.cmux.mobile.test",
-                                               osVersion: "iOS 27.2", localeIdentifier: "en-US")
+                                               osVersion: "iOS 27.2", deviceModel: "iPhone17,4",
+                                               localeIdentifier: "en-US", pairedMacAppVersion: "cmux-tui 0.8.1",
+                                               connectionState: "Connected", recentErrorCodes: ["timeout"])
 
     @Test func postsTheFeedbackRouteFields() throws {
         let client = FeedbackClient()
@@ -24,6 +26,50 @@ import Testing
         #expect(body.contains("name=\"buildType\"\r\n\r\nios"))
         #expect(body.contains("name=\"appVersion\"\r\n\r\n1.2.3"))
         #expect(body.contains("name=\"appBuild\"\r\n\r\n456"))
+        #expect(body.contains("name=\"iosVersion\"\r\n\r\niOS 27.2"))
+        #expect(body.contains("name=\"deviceModel\"\r\n\r\niPhone17,4"))
+        #expect(body.contains("name=\"pairedMacAppVersion\"\r\n\r\ncmux-tui 0.8.1"))
+        #expect(body.contains("name=\"recentErrorCodes\"\r\n\r\ntimeout"))
+    }
+
+    @Test func postsImageAndVideoParts() throws {
+        let image = FeedbackAttachment(data: Data([0xFF, 0xD8, 0xFF]), fileName: "screen.jpg", mimeType: "image/jpeg")
+        let video = FeedbackAttachment(data: Data([0x00, 0x01, 0x02]), fileName: "clip.mov", mimeType: "video/quicktime")
+        let request = try FeedbackClient().makeRequest(email: "you@example.com", message: "See these", metadata: metadata,
+                                                       attachments: [image, video])
+        let body = try #require(request.httpBody).lossyText
+        #expect(body.contains("name=\"attachments\"; filename=\"screen.jpg\""))
+        #expect(body.contains("Content-Type: image/jpeg"))
+        #expect(body.contains("name=\"attachments\"; filename=\"clip.mov\""))
+        #expect(body.contains("Content-Type: video/quicktime"))
+    }
+
+    @Test func rejectsOversizedAndUnsupportedAttachments() throws {
+        let oversized = FeedbackAttachment(data: Data(repeating: 1, count: FeedbackClient.maxAttachmentBytes + 1),
+                                           fileName: "large.jpg", mimeType: "image/jpeg")
+        #expect(throws: FeedbackSubmissionError.attachmentTooLarge) {
+            try FeedbackClient().makeRequest(email: "you@example.com", message: "See this", attachments: [oversized])
+        }
+        let unsupported = FeedbackAttachment(data: Data([1]), fileName: "notes.txt", mimeType: "text/plain")
+        #expect(throws: FeedbackSubmissionError.unsupportedAttachmentType) {
+            try FeedbackClient().makeRequest(email: "you@example.com", message: "See this", attachments: [unsupported])
+        }
+    }
+
+    @Test func reportsUploadProgress() async throws {
+        let response = try #require(HTTPURLResponse(url: FeedbackClient.defaultEndpoint, statusCode: 200,
+                                                    httpVersion: nil, headerFields: nil))
+        let attachment = FeedbackAttachment(data: Data([1, 2, 3]), fileName: "screen.png", mimeType: "image/png")
+        let client = FeedbackClient(uploadTransport: { _, _, progress in
+            progress(0.4)
+            progress(1)
+            return (Data(#"{"ok":true}"#.utf8), response)
+        })
+        let values = ProgressBox()
+        try await client.submit(email: "you@example.com", message: "Hello", attachments: [attachment]) {
+            values.append($0)
+        }
+        #expect(values.values == [0.4, 1])
     }
 
     @Test func acceptsOnlySuccessfulJsonResponses() async throws {
@@ -77,4 +123,11 @@ import Testing
 
 private extension Data {
     var lossyText: String { String(decoding: self, as: UTF8.self) }
+}
+
+private final class ProgressBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [Double] = []
+    var values: [Double] { lock.withLock { storage } }
+    func append(_ value: Double) { lock.withLock { storage.append(value) } }
 }

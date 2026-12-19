@@ -3,7 +3,9 @@ import CmuxSpinner
 import CmuxMobileDesign
 import CmuxMobileModel
 import Combine
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 import UIKit
 
 private let feedbackTheme = CmuxMobileTheme.standard
@@ -16,24 +18,44 @@ final class FeedbackDraft {
         let id = UUID()
         let email: String
         let message: String
+        let attachments: [FeedbackAttachment]
+        let metadata: FeedbackAppMetadata
     }
 
     enum Status { case idle, sent, failed }
 
     var message = "" { didSet { if status != .idle { status = .idle } } }
     var replyEmail = "" { didSet { if status != .idle { status = .idle } } }
+    var attachments: [FeedbackAttachment] = [] { didSet { if status != .idle { status = .idle } } }
     private(set) var pending: Submission?
     private(set) var status = Status.idle
+    private(set) var uploadProgress: Double?
 
     static func isValid(message: String, email: String) -> Bool {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         return !trimmed.isEmpty && trimmed.utf16.count <= FeedbackClient.messageLimit && FeedbackClient.isValidEmail(email)
     }
 
-    func enqueue(email: String) {
-        guard pending == nil, Self.isValid(message: message, email: email) else { return }
+    static func attachmentError(for attachment: FeedbackAttachment, existing: [FeedbackAttachment]) -> String? {
+        if existing.count >= FeedbackClient.maxAttachmentCount { return FeedbackStrings.tooManyAttachments }
+        if !["image/gif", "image/heic", "image/heif", "image/jpeg", "image/png", "image/tiff", "image/webp",
+             "video/mp4", "video/quicktime", "video/webm", "video/x-m4v"].contains(attachment.mimeType.lowercased()) {
+            return FeedbackStrings.unsupportedAttachment
+        }
+        if attachment.data.count > FeedbackClient.maxAttachmentBytes { return FeedbackStrings.attachmentTooLarge }
+        if existing.reduce(attachment.data.count, { $0 + $1.data.count }) > FeedbackClient.maxTotalAttachmentBytes {
+            return FeedbackStrings.attachmentsTooLarge
+        }
+        return nil
+    }
+
+    func enqueue(email: String, metadata: FeedbackAppMetadata = .current()) {
+        guard pending == nil, Self.isValid(message: message, email: email),
+              attachments.count <= FeedbackClient.maxAttachmentCount,
+              attachments.reduce(0, { $0 + $1.data.count }) <= FeedbackClient.maxTotalAttachmentBytes else { return }
         status = .idle
-        pending = Submission(email: email, message: message)
+        uploadProgress = attachments.isEmpty ? nil : 0
+        pending = Submission(email: email, message: message, attachments: attachments, metadata: metadata)
     }
 
     func submit(_ request: Submission, client: FeedbackClient = FeedbackClient()) async {
@@ -49,11 +71,23 @@ final class FeedbackDraft {
             return (Data(#"{"ok":true}"#.utf8), response)
         })
         #endif
-        defer { if pending?.id == request.id { pending = nil } }
+        defer {
+            if pending?.id == request.id {
+                pending = nil
+                uploadProgress = nil
+            }
+        }
         do {
-            try await client.submit(email: request.email, message: request.message)
+            try await client.submit(email: request.email, message: request.message, metadata: request.metadata,
+                                    attachments: request.attachments) { [weak self] progress in
+                Task { @MainActor in
+                    guard let self, self.pending?.id == request.id else { return }
+                    self.uploadProgress = progress
+                }
+            }
             guard !Task.isCancelled, pending?.id == request.id, message == request.message else { return }
             message = ""
+            attachments = []
             status = .sent
             feedbackTheme.haptics.success()
         } catch {
@@ -67,13 +101,20 @@ final class FeedbackDraft {
 struct FeedbackComposer: View {
     @Binding var message: String
     @Binding var replyEmail: String
+    @Binding var attachments: [FeedbackAttachment]
     let email: String?
+    let metadata: FeedbackAppMetadata
     let sending: Bool
+    let uploadProgress: Double?
     let result: FeedbackDraft.Status
-    let enqueue: (String) -> Void
+    let enqueue: (String, FeedbackAppMetadata) -> Void
     let reveal: () -> Void
     @State private var focused = false
     @FocusState private var editingEmail: Bool
+    @State private var showPhotos = false
+    @State private var showFiles = false
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var attachmentError: String?
 
     private var accountEmail: String? {
         guard let email = email?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -82,7 +123,30 @@ struct FeedbackComposer: View {
     }
 
     private var replyTo: String { accountEmail ?? replyEmail.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSend: Bool { !sending && FeedbackDraft.isValid(message: message, email: replyTo) }
+    private var attachmentValidationError: String? {
+        if let attachmentError { return attachmentError }
+        if attachments.count > FeedbackClient.maxAttachmentCount { return FeedbackStrings.tooManyAttachments }
+        if attachments.contains(where: { $0.data.count > FeedbackClient.maxAttachmentBytes }) { return FeedbackStrings.attachmentTooLarge }
+        if attachments.reduce(0, { $0 + $1.data.count }) > FeedbackClient.maxTotalAttachmentBytes { return FeedbackStrings.attachmentsTooLarge }
+        return nil
+    }
+    private var canSend: Bool {
+        !sending && attachmentValidationError == nil && FeedbackDraft.isValid(message: message, email: replyTo)
+    }
+
+    private var metadataRows: [(String, String)] {
+        [
+            ("App version", metadata.versionDisplay),
+            ("App build", metadata.appBuild.isEmpty ? "Unavailable" : metadata.appBuild),
+            ("Build type", metadata.buildType.isEmpty ? "Unavailable" : metadata.buildType),
+            ("iOS version", metadata.osVersion.isEmpty ? "Unavailable" : metadata.osVersion),
+            ("Device model", metadata.deviceModel.isEmpty ? "Unavailable" : metadata.deviceModel),
+            ("Locale", metadata.localeIdentifier.isEmpty ? "Unavailable" : metadata.localeIdentifier),
+            ("Paired Mac app version", metadata.pairedMacAppVersion.isEmpty ? "Unavailable" : metadata.pairedMacAppVersion),
+            ("Connection state", metadata.connectionState.isEmpty ? "Not connected" : metadata.connectionState),
+            ("Recent error codes", metadata.recentErrorCodes.isEmpty ? "None observed" : metadata.recentErrorCodes.joined(separator: ", ")),
+        ]
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -101,6 +165,8 @@ struct FeedbackComposer: View {
             }
 
             VStack(alignment: .leading, spacing: 0) {
+                attachmentControls
+                if !attachments.isEmpty { attachmentStrip }
                 FeedbackComposerField(text: $message, placeholder: FeedbackStrings.placeholder,
                                       isFocused: $focused, onSend: send)
                     .disabled(sending)
@@ -110,7 +176,13 @@ struct FeedbackComposer: View {
 
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
-                    if sending {
+                    if sending, let uploadProgress, !attachments.isEmpty {
+                        ProgressView(value: uploadProgress)
+                            .progressViewStyle(.linear)
+                            .frame(width: 76)
+                            .accessibilityLabel(FeedbackStrings.uploading)
+                            .accessibilityValue("\(Int((uploadProgress * 100).rounded()))%")
+                    } else if sending {
                         CmuxSpinner(tint: feedbackTheme.colors.label2.color, role: .inline)
                             .controlSize(.small)
                             .accessibilityLabel(FeedbackStrings.sending)
@@ -134,7 +206,44 @@ struct FeedbackComposer: View {
 
             status
                 .padding(.horizontal, FeedbackMetrics.textInset)
+
+            metadataDisclosure
+                .padding(.horizontal, FeedbackMetrics.textInset)
         }
+        .lazyPhotosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: FeedbackClient.maxAttachmentCount,
+                          matching: .any(of: [.images, .videos]))
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.image, .movie], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            for url in urls { addFile(url) }
+        }
+        .onChange(of: photoItems) { _, items in
+            guard !items.isEmpty else { return }
+            Task { await loadPhotos(items) }
+        }
+        .onChange(of: attachments) { _, current in
+            if current.isEmpty { attachmentError = nil }
+        }
+        #if DEBUG
+        // UI-only fixtures make every attachment state reviewable on a simulator
+        // without reading a real photo library or sending test content.
+        .task {
+            guard attachments.isEmpty else { return }
+            switch ProcessInfo.processInfo.environment["CMUX_MOBILE_FEEDBACK_DEMO_ATTACH"] {
+            case "1":
+                attachments = [
+                    FeedbackAttachment(data: UIImage(systemName: "photo")?.pngData() ?? Data([0x89, 0x50, 0x4E, 0x47]),
+                                       fileName: "Photo.png", mimeType: "image/png"),
+                    FeedbackAttachment(data: Data([0x00, 0x01, 0x02, 0x03]), fileName: "Screen recording.mov", mimeType: "video/quicktime"),
+                    FeedbackAttachment(data: Data([0xFF, 0xD8, 0xFF]), fileName: "From Files.jpg", mimeType: "image/jpeg"),
+                ]
+            case "limit":
+                attachments = [FeedbackAttachment(data: Data(repeating: 0, count: FeedbackClient.maxAttachmentBytes + 1),
+                                                   fileName: "Too large.jpg", mimeType: "image/jpeg")]
+            default:
+                break
+            }
+        }
+        #endif
         // List follows the caret alone. Keep the whole row, including the arrow,
         // visible when the keyboard changes the viewport or the draft grows.
         .onChange(of: focused || editingEmail) { _, editing in
@@ -164,10 +273,134 @@ struct FeedbackComposer: View {
         .accessibilityIdentifier("settings.feedback.send")
     }
 
+    private var attachmentControls: some View {
+        HStack(spacing: 8) {
+            Button {
+                showPhotos = true
+            } label: {
+                Label(FeedbackStrings.photos, systemImage: "photo.on.rectangle")
+            }
+            .accessibilityIdentifier("settings.feedback.photos")
+
+            Button {
+                showFiles = true
+            } label: {
+                Label(FeedbackStrings.files, systemImage: "paperclip")
+            }
+            .accessibilityIdentifier("settings.feedback.files")
+
+            Spacer(minLength: 0)
+                Text("\(attachments.count)/\(FeedbackClient.maxAttachmentCount)")
+                .font(feedbackTheme.type.meta)
+                .foregroundStyle(feedbackTheme.colors.label2)
+                .accessibilityIdentifier("settings.feedback.attachmentCount")
+        }
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(feedbackTheme.colors.label2)
+        .disabled(sending || attachments.count >= FeedbackClient.maxAttachmentCount)
+        .padding(.horizontal, FeedbackMetrics.textInset)
+        .padding(.top, 10)
+    }
+
+    private var attachmentStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array(attachments.enumerated()), id: \.offset) { index, attachment in
+                    FeedbackAttachmentChip(attachment: attachment) {
+                        guard attachments.indices.contains(index) else { return }
+                        attachments.remove(at: index)
+                    }
+                }
+            }
+            .padding(.horizontal, FeedbackMetrics.textInset)
+            .padding(.top, 8)
+        }
+        .accessibilityIdentifier("settings.feedback.attachments")
+    }
+
+    private var metadataDisclosure: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(FeedbackStrings.metadataBody)
+                    .font(feedbackTheme.type.meta)
+                    .foregroundStyle(feedbackTheme.colors.label2)
+                ForEach(Array(metadataRows.enumerated()), id: \.offset) { _, row in
+                    let (name, value) = row
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(name).foregroundStyle(feedbackTheme.colors.label2)
+                        Spacer(minLength: 8)
+                        Text(value).multilineTextAlignment(.trailing)
+                    }
+                    .font(feedbackTheme.type.meta)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 2)
+        } label: {
+            Label(FeedbackStrings.metadataDisclosure, systemImage: "info.circle")
+                .font(feedbackTheme.type.meta)
+                .foregroundStyle(feedbackTheme.colors.label2)
+        }
+        .accessibilityIdentifier("settings.feedback.metadata")
+    }
+
+    private func addFile(_ url: URL) {
+        let hasSecurityScope = url.startAccessingSecurityScopedResource()
+        defer { if hasSecurityScope { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let values = try url.resourceValues(forKeys: [.contentTypeKey, .fileSizeKey])
+            if let fileSize = values.fileSize, fileSize > FeedbackClient.maxAttachmentBytes {
+                attachmentError = FeedbackStrings.attachmentTooLarge
+                return
+            }
+            if let fileSize = values.fileSize,
+               attachments.reduce(fileSize, { $0 + $1.data.count }) > FeedbackClient.maxTotalAttachmentBytes {
+                attachmentError = FeedbackStrings.attachmentsTooLarge
+                return
+            }
+            let data = try Data(contentsOf: url)
+            let mimeType = values.contentType?.preferredMIMEType ?? ""
+            let attachment = FeedbackAttachment(data: data, fileName: url.lastPathComponent, mimeType: mimeType)
+            if let error = FeedbackDraft.attachmentError(for: attachment, existing: attachments) {
+                attachmentError = error
+            } else {
+                attachments.append(attachment)
+                attachmentError = nil
+            }
+        } catch {
+            attachmentError = FeedbackStrings.cannotReadAttachment
+        }
+    }
+
+    private func loadPhotos(_ items: [PhotosPickerItem]) async {
+        photoItems = []
+        let remaining = max(0, FeedbackClient.maxAttachmentCount - attachments.count)
+        for item in items.prefix(remaining) {
+            guard let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty else {
+                attachmentError = FeedbackStrings.cannotReadAttachment
+                continue
+            }
+            let type = item.supportedContentTypes.first(where: { $0.conforms(to: .movie) || $0.conforms(to: .image) })
+            let mimeType = type?.preferredMIMEType ?? (type?.conforms(to: .movie) == true ? "video/quicktime" : "image/jpeg")
+            let filename = type?.conforms(to: .movie) == true ? "Video-\(attachments.count + 1).mov" : "Photo-\(attachments.count + 1).jpg"
+            let attachment = FeedbackAttachment(data: data, fileName: filename, mimeType: mimeType)
+            if let error = FeedbackDraft.attachmentError(for: attachment, existing: attachments) {
+                attachmentError = error
+            } else {
+                attachments.append(attachment)
+                attachmentError = nil
+            }
+        }
+    }
+
     @ViewBuilder private var status: some View {
         Group {
-            if message.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > FeedbackClient.messageLimit {
+            if let attachmentValidationError {
+                Text(attachmentValidationError).foregroundStyle(feedbackTheme.colors.danger.color)
+            } else if message.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > FeedbackClient.messageLimit {
                 Text(FeedbackStrings.tooLong).foregroundStyle(feedbackTheme.colors.danger.color)
+            } else if sending, !attachments.isEmpty {
+                Text(FeedbackStrings.uploading)
             } else if sending {
                 Text(FeedbackStrings.sending)
             } else {
@@ -187,7 +420,7 @@ struct FeedbackComposer: View {
         guard canSend else { return }
         focused = false
         editingEmail = false
-        enqueue(replyTo)
+        enqueue(replyTo, metadata)
     }
 }
 
@@ -200,6 +433,60 @@ enum FeedbackStrings {
     static let error = String(localized: "mobile.feedback.error", defaultValue: "Couldn’t send feedback. Check your connection and try again.", bundle: .module)
     static let send = String(localized: "mobile.feedback.title", defaultValue: "Send feedback", bundle: .module)
     static let tooLong = String(localized: "mobile.feedback.tooLong", defaultValue: "Shorten your feedback to 4,000 characters or fewer.", bundle: .module)
+    static let photos = String(localized: "mobile.feedback.photos", defaultValue: "Photos & videos", bundle: .module)
+    static let files = String(localized: "mobile.feedback.files", defaultValue: "Files", bundle: .module)
+    static let uploading = String(localized: "mobile.feedback.uploading", defaultValue: "Uploading attachments…", bundle: .module)
+    static let metadataDisclosure = String(localized: "mobile.feedback.metadataDisclosure", defaultValue: "What’s included", bundle: .module)
+    static let metadataBody = String(localized: "mobile.feedback.metadataBody", defaultValue: "Your cmux app version, build, device OS, and language are included to help us reproduce the issue. Photos and videos are sent only when you attach them.", bundle: .module)
+    static let tooManyAttachments = String(localized: "mobile.feedback.tooManyAttachments", defaultValue: "Add up to 10 photos or videos.", bundle: .module)
+    static let attachmentTooLarge = String(localized: "mobile.feedback.attachmentTooLarge", defaultValue: "Each attachment must be 4 MB or smaller.", bundle: .module)
+    static let attachmentsTooLarge = String(localized: "mobile.feedback.attachmentsTooLarge", defaultValue: "Attachments must total 4 MB or less.", bundle: .module)
+    static let unsupportedAttachment = String(localized: "mobile.feedback.unsupportedAttachment", defaultValue: "That file type can’t be attached. Choose an image or video.", bundle: .module)
+    static let cannotReadAttachment = String(localized: "mobile.feedback.cannotReadAttachment", defaultValue: "Couldn’t read that attachment.", bundle: .module)
+}
+
+private struct FeedbackAttachmentChip: View {
+    let attachment: FeedbackAttachment
+    let remove: () -> Void
+
+    private var preview: UIImage? { UIImage(data: attachment.data) }
+    private var isVideo: Bool { attachment.mimeType.hasPrefix("video/") }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Group {
+                if let preview {
+                    Image(uiImage: preview).resizable().scaledToFill()
+                } else {
+                    Image(systemName: isVideo ? "video.fill" : "doc.fill")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 34, height: 34)
+            .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            Text(attachment.fileName)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+                .frame(maxWidth: 104, alignment: .leading)
+
+            Button(action: remove) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(attachment.fileName)")
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
+        .background(feedbackTheme.colors.fill.color, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(attachment.fileName)
+        .accessibilityIdentifier("settings.feedback.attachment.\(attachment.fileName)")
+    }
 }
 
 private enum FeedbackMetrics {

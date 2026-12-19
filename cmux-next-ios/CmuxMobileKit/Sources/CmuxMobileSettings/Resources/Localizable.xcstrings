@@ -840,7 +840,17 @@
         "ko": {"stringUnit": {"state": "translated", "value": "의견을 4,000자 이내로 줄여 주세요."}},
         "ja": {"stringUnit": {"state": "translated", "value": "フィードバックを4,000文字以内にしてください。"}}
       }
-    }
+    },
+    "mobile.feedback.photos": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Photos & videos"}}}},
+    "mobile.feedback.files": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Files"}}}},
+    "mobile.feedback.uploading": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Uploading attachments…"}}}},
+    "mobile.feedback.metadataDisclosure": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "What’s included"}}}},
+    "mobile.feedback.metadataBody": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Your cmux app version, build, device OS, and language are included to help us reproduce the issue. Photos and videos are sent only when you attach them."}}}},
+    "mobile.feedback.tooManyAttachments": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Add up to 10 photos or videos."}}}},
+    "mobile.feedback.attachmentTooLarge": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Each attachment must be 4 MB or smaller."}}}},
+    "mobile.feedback.attachmentsTooLarge": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Attachments must total 4 MB or less."}}}},
+    "mobile.feedback.unsupportedAttachment": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "That file type can’t be attached. Choose an image or video."}}}},
+    "mobile.feedback.cannotReadAttachment": {"extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Couldn’t read that attachment."}}}}
   },
   "version": "1.0"
 }

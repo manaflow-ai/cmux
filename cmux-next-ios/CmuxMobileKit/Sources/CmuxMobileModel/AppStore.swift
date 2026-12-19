@@ -129,6 +129,9 @@ public final class AppStore {
     public var macLinkStatus: [String: String] = [:]
     /// Raw connection and service details, shown only in Settings diagnostics.
     public var macLinkDiagnostics: [String: String] = [:]
+    /// The paired Mac's self-reported app/version string. This is safe diagnostic metadata only
+    /// and is intentionally kept separate from terminal, workspace, and chat content.
+    public var macAppVersions: [String: String] = [:]
     /// Each connected Mac's live link report (path, round trip, keystroke echo), refreshed about once a
     /// second while a view that shows it is on screen (``followLinkReports()``). Empty in mock mode
     /// unless a DEBUG capture fills it.

@@ -289,8 +289,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         // Observe the submission state here. Only the field reads the per-keystroke bindings.
         @Bindable var draft = feedback
         return Section {
-            FeedbackComposer(message: $draft.message, replyEmail: $draft.replyEmail, email: auth.user?.email,
-                             sending: feedback.pending != nil, result: feedback.status, enqueue: feedback.enqueue) {
+            FeedbackComposer(message: $draft.message, replyEmail: $draft.replyEmail, attachments: $draft.attachments,
+                             email: auth.user?.email, sending: feedback.pending != nil,
+                             uploadProgress: feedback.uploadProgress, metadata: feedbackMetadata,
+                             result: feedback.status,
+                             enqueue: { email, metadata in feedback.enqueue(email: email, metadata: metadata) }) {
                 withAnimation(theme.motion.gentle.animation.unlessReduceMotion) {
                     proxy.scrollTo("feedback", anchor: .center)
                 }
@@ -335,6 +338,29 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         case .dark: String(localized: "Dark")
         case .system: String(localized: "Automatic")
         }
+    }
+
+    /// Diagnostic context captured when the person taps Send. It contains only
+    /// stable app/device/link facts, never workspace, terminal, chat, or path content.
+    private var feedbackMetadata: FeedbackAppMetadata {
+        var metadata = FeedbackAppMetadata.current()
+        let macs = store.activeTeam?.macs ?? []
+        let connected = macs.filter { store.macConnection[$0.id] == .connected }
+        let connecting = macs.contains { store.macConnection[$0.id] == .connecting }
+        metadata.pairedMacAppVersion = connected.compactMap { store.macAppVersions[$0.id] }.first
+            ?? macs.compactMap { store.macAppVersions[$0.id] }.first ?? ""
+        metadata.connectionState = store.isOffline ? "Offline" : connected.isEmpty
+            ? (connecting ? "Connecting" : "Not connected") : "Connected"
+        var codes: [String] = []
+        for mac in macs {
+            if case .failed = store.macConnection[mac.id] { codes.append("connection_failed") }
+            if let refusal = store.workspacesRefusalNow(mac.id) {
+                codes.append(refusal == .needsPairing ? "unpaired" : "unavailable")
+            }
+        }
+        if store.isOffline { codes.append("offline") }
+        metadata.recentErrorCodes = Array(Set(codes)).sorted()
+        return metadata
     }
 
     /// A root row with its tile.
