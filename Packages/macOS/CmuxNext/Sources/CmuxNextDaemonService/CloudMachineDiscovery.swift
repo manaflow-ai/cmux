@@ -37,33 +37,47 @@ public struct CloudMachineDiscovery {
         self.errorText = errorText
     }
 
-    public func bind(into registry: ActionRegistry, unavailable: @escaping @MainActor () -> String?,
-                     words: @escaping @MainActor (CloudHandlerRules.Said) -> String,
-                     show: @escaping @MainActor (String, String) -> Void) {
-        registry.bind("cloudListMachines", unavailable: unavailable) { [weak registry] _ in
-            let work: ActionResultWork = Task { @MainActor in
+    public func install(into registry: ActionRegistry, unavailable: @escaping @MainActor () -> String?,
+                        words: @escaping @MainActor (CloudHandlerRules.Said) -> String,
+                        show: @escaping @MainActor (String, String) -> Void) {
+        registry.bindEffect("cloudListMachines", unavailable: unavailable) { [weak registry] _ in
+            // task-owner: the deadline below cancels an unfinished list.
+            let work: ActionResultWork = Task {
                 let list = await read()
                 let fields = list.fields(rules)
                 guard fields["loaded"] != nil else { return .failure(ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.failedTitle)) }
                 return .success(fields)
             }
-            registry?.track(result: Task { @MainActor in
+            // task-owner: the registry tracks this action until its network read resolves.
+            let answer: ActionResultWork = Task {
                 if let answer = await work.firstAnswer(within: .seconds(25)) { return answer }
                 work.cancel()
                 var pending = Inventory(scope: scope()).fields(rules)
                 pending["pending"] = .bool(true)
                 return .success(pending)
-            })
+            }
+            return track(answer, in: registry)
         }
-        registry.bind("cloudDiagnostics", unavailable: { nil }) { [weak registry] invocation in
+        registry.bindEffect("cloudDiagnostics", unavailable: { nil }) { [weak registry] invocation in
             let byPerson = invocation.origin == .user
-            registry?.track(result: Task { @MainActor in
+            // task-owner: the registry tracks this action until its network read resolves.
+            let answer: ActionResultWork = Task {
                 let list = await read()
                 let summary = words(list.summary(rules))
                 let details = list.details
                 if byPerson { show(summary, details) }
                 return .success(["summary": .string(summary), "details": .string(details)])
-            })
+            }
+            return track(answer, in: registry)
+        }
+    }
+
+    private func track(_ answer: ActionResultWork, in registry: ActionRegistry?) -> ActionEffect {
+        registry?.track(result: answer)
+        // action-wait-allow: only the Cloud server can report the signed-in team's current inventory.
+        return .waiting(.network) {
+            if case .failure(let failure) = await answer.value { return failure }
+            return nil
         }
     }
 
