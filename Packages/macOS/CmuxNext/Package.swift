@@ -370,7 +370,8 @@ let packageProducts: [Product] = [
     .library(name: "CmuxNextRemoteView", targets: ["CmuxNextRemoteView"]),
 ] + uiLayerPreviewProducts
 
-let packageTargets: [Target] = uiLayerPreviewTargets + [
+// Type-check the large target literal independently of array concatenation.
+let appAndTestTargets: [Target] = [
         .target(
             name: "CmuxNextCloudCredentials",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
@@ -3417,7 +3418,10 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             swiftSettings: uiSwiftSettings
         ),
         .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin"),
-    ] + [appFFI]
+        appFFI,
+    ]
+
+let packageTargets: [Target] = uiLayerPreviewTargets + appAndTestTargets
 
 /// Targets in the Linux shape, each with every dependency it names also in it.
 let linuxTargetNames: Set<String> = [
