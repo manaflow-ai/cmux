@@ -504,6 +504,7 @@ def row_target(key):
 
 def sample(count, index, key, point, frame):
     off = off_card(point, frame)  # in the content, clear of the card, at the row's height
+    trace_motion = os.environ.get("CMUX_HOVER_MOTION_TRACE") == "1"
     move_path(point, off, 3)
     # Cold start: no card open and the coordinator idle, or the sample is not counted (a card already open would
     # read as shown in a few ms with no pending phase, as the 200 workspace cell did in step b13acff317b8d8977670a944).
@@ -522,6 +523,8 @@ def sample(count, index, key, point, frame):
     glide = {}
     mover = threading.Thread(target=lambda: glide.setdefault("last", move_path(start, point, 6)), daemon=True)
     mover.start()
+    if trace_motion:
+        rpc("debug.motion", {"action": "start"})
     pending_at = shown_at = None
     report = {}
     target = row_target(key)
@@ -556,6 +559,8 @@ def sample(count, index, key, point, frame):
            "row_hovered": row_hovered(key), "events_delta": None if not report else
            (int(report.get("events") or 0) - int(before.get("events") or 0)),
            "active": focus.get("app_active"), "key_window": focus.get("key_window")}
+    if trace_motion:
+        run["motion_trace"] = rpc("debug.motion", {"action": "stop"})
     if not cold:
         run["not_cold"] = {k: before.get(k) for k in ("phase", "card_showing", "shown_target")}
     if shown is None and cold:
