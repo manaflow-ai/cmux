@@ -52,6 +52,9 @@ fi
 
 mkdir -p "$BUILD_OUTPUT_DIR"
 mkdir -p "$BUILD_WORK_DIR"
+# Keep the existing arm64 cache warm. Cargo puts each --target slice under
+# its own triple and shares host build scripts and proc macros in release/.
+target_dir="${BUILD_WORK_DIR}/aarch64-apple-darwin"
 binaries=()
 seen_targets=""
 for arch in $requested_archs; do
@@ -61,7 +64,6 @@ for arch in $requested_archs; do
   esac
   seen_targets="$seen_targets $target"
   ensure_rust_target "$target"
-  target_dir="${BUILD_WORK_DIR}/${target}"
   CARGO_TARGET_DIR="$target_dir" \
     MACOSX_DEPLOYMENT_TARGET="${CMUX_DIFF_SIDECAR_MIN_MACOS:-14.0}" \
     "$CARGO_RUNNER" build \

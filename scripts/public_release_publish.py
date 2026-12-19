@@ -108,6 +108,12 @@ SYNCED_PRODUCERS = {
         '.github/scripts/public_release_prepare.py': '538457772b9af411ff7a55e35d59d23a22497bf1',
         '.github/scripts/public_release_tag.py': 'b88d6a1ebb3c149f936b71802fab204e908b442a',
     },
+    '33b2abafe8912cf30c94db6a2275734449483eba': {  # feat-cmux-next f73c0fbe62d7: ci(release): require the universal handoff and retain signer receipts (#86074)
+        '.github/workflows/release.yml': '33b2abafe8912cf30c94db6a2275734449483eba',
+        'scripts/cmux-next/appcast-require-arm64.py': 'b6bf0af078175b9f1e257ce20780935b4a4e7ebd',
+        '.github/scripts/public_release_prepare.py': '9f888c7db353c907253b9e5eaa9b37c3ac1df523',
+        '.github/scripts/public_release_tag.py': '8a741b553a6a6e6d757dc4b83c858c221e5cb008',
+    },
 }
 # sync-reviewed-release-producers:end
 REVIEWED_PRODUCERS = {
@@ -196,7 +202,7 @@ def producer(c, read):
     require(run["id"] == int(c["run"]) and run["run_attempt"] == int(c["attempt"])
             and run["workflow_id"] == 227907677 and run["event"] == "workflow_dispatch"
             and run["path"] == PRODUCER and run["head_sha"] == c["source"]
-            and (run["head_branch"] == "main" or run["head_branch"].startswith("rc/"))
+            and (run["head_branch"] in ("main", "feat-cmux-next") or run["head_branch"].startswith("rc/"))
             and all(run[k]["id"] == 1144115288 and run[k]["full_name"] == REPO
                     for k in ("repository", "head_repository")), "wrong producer")
     workflow = read(f"contents/{PRODUCER}?ref={c['source']}")["sha"]

@@ -921,18 +921,23 @@ class Reconcile(unittest.TestCase):
         pools = runner_pools.load_pools()
         linux_sizes = {f"blacksmith-{n}vcpu-ubuntu-2404" for n in (2, 4, 8, 16, 32)} \
             | {f"cmux-linux-{n}vcpu" for n in (2, 4, 8, 16, 32)}
+        ns_sizes = {m for spec in pools.values() for m in runner_pools.members(spec) if runner_pools.namespace(m)}
         for dead in ({"blacksmith-4vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404",
                       "blacksmith-32vcpu-ubuntu-2404", "cmux-linux-4vcpu", "cmux-linux-8vcpu", "cmux-linux-16vcpu",
-                      "cmux-linux-32vcpu"}, linux_sizes):
+                      "cmux-linux-32vcpu"}, linux_sizes, linux_sizes | ns_sizes):
             value, lines = runner_pools.reconcile({}, pools, dead_now=dead, served_now=(), now=NOW)
             outside = {name: value[name] for name in pools if value[name] not in runner_pools.members(pools[name])}
             self.assertEqual(outside, {})
             # A pool with every member dead keeps its first declared one; linux_16 and linux_8 lead with the live owned
-            # GCP label since #48881, so only all-Blacksmith pools such as linux_4 reach that.
+            # GCP label since #48881. linux_4 now carries a Namespace member so it fails over to Namespace when only
+            # Blacksmith is dead, and reaches all-dead when both sponsors are dead.
             self.assertEqual(value["linux_16"], runner_pools.members(pools["linux_16"])[0])
             self.assertEqual(value["linux_8"], runner_pools.members(pools["linux_8"])[0])
             all_dead = [name for name in pools if set(runner_pools.members(pools[name])) <= dead]
-            self.assertIn("linux_4", all_dead)
+            if ns_sizes <= dead:
+                self.assertIn("linux_4", all_dead)
+            else:
+                self.assertEqual(value["linux_4"], "nscloud-ubuntu-24.04-amd64-4x16")
             for name in all_dead:
                 self.assertEqual(value[name], runner_pools.members(pools[name])[0])
                 self.assertTrue(any("every member is dead" in line and f"pools.{name}:" in line for line in lines), lines)
@@ -2466,9 +2471,30 @@ class LinuxSlowSpill(unittest.TestCase):
 
     def test_the_pool_comes_back_once_the_queue_clears(self) -> None:
         spilled, _ = self.step({}, self.snapshot((33, 28)))
-        back, lines = self.step(spilled, self.snapshot((1, 2)))
+        back, lines = self.step(spilled, self.snapshot((1, 1)))
         self.assertEqual(back["linux_16"], self.B16)
         self.assertTrue(any("takes its pools back" in line for line in lines), lines)
+
+    def test_linux_spills_past_tighter_three_minute_cutoff(self) -> None:
+        self.assertEqual(runner_pools.SLOW_SPILL_LINUX_MINUTES, 3.0)
+        value, lines = self.step({}, self.snapshot((5, 4)))
+        self.assertEqual(value["linux_16"], self.N16)
+        self.assertIn(self.B16, value[runner_pools.SLOW_KEY])
+        self.assertTrue(any("spilling to " + self.N16 in line for line in lines), lines)
+
+    def test_namespace_led_pool_spills_symmetrically_to_blacksmith(self) -> None:
+        n8, b8 = "nscloud-ubuntu-24.04-amd64-8x32", self.B8
+        pools = {"cmux-need-8c": {"why": "x", "members": [n8, b8]}}
+        self.assertEqual(runner_pools.spec_problems(pools), [])
+        self.assertTrue(runner_pools.spec_problems({"only_ns": {"why": "x", "members": [n8]}}))
+        snap = {"generated_at": runner_pools.iso(NOW - dt.timedelta(minutes=1)), "truncated": False, "label_started": {},
+                "pools": {n8: {"queued": 4, "running": 2, "reserved_queued": 0, "oldest_queued_minutes": 4},
+                          b8: {"queued": 0, "running": 2, "reserved_queued": 0, "oldest_queued_minutes": 0}}}
+        waits = runner_pools.slow_waits(snap, now=NOW)
+        spilled, lines = runner_pools.reconcile({}, pools, dead_now=(), served_now=(), now=NOW, waits=waits)
+        self.assertEqual(spilled["cmux-need-8c"], b8)
+        self.assertIn(n8, spilled[runner_pools.SLOW_KEY])
+        self.assertTrue(any("spilling to " + b8 in line for line in lines), lines)
 
 
 class SlowSpillReplay(unittest.TestCase):

@@ -242,12 +242,19 @@ SLOW_KEY = "_slow"
 # median); 30 cuts the mean further (8 against 15 min) only by staying on macOS
 # 26 while its own oldest wait is 27-29 min, where 12 vCPU starves. 20 moves only onto a macOS 26 under 10 min.
 SLOW_SPILL_MINUTES = 20.0
-# Blacksmith x64 Linux sizes spill the same way, but only onto a Namespace member (spill_target()): every Blacksmith
-# Linux size shares the org's vCPU cap, so a saturated size never sheds onto another Blacksmith size. 2026-12-14
-# 23:08Z: blacksmith-16vcpu-ubuntu-2404 held 33 queued (oldest 28 min) and blacksmith-32vcpu-ubuntu-2404 6 (oldest 30)
-# while still starting 12-19 jobs an hour, so neither was ever marked dead, and Namespace had 144 of 180 vCPU free.
-SLOW_SPILL = re.compile(r"^blacksmith-\d+vcpu-(?:macos-[a-z0-9.-]+|ubuntu-\d{4})$")
-SLOW_SPILL_LINUX = re.compile(r"^blacksmith-\d+vcpu-ubuntu-\d{4}$")
+# Linux queue target is <= 2 min, and both Blacksmith and Namespace are sponsored (Leo, 2026-12-18: "blacksmith is
+# also sponsored and free. we just need to use both."). Waiting 20 min before spilling Linux left ~152/180 Namespace
+# vCPU idle while Blacksmith ran 352 vCPU; spill Linux bidirectionally between the two sponsors past 3 min.
+SLOW_SPILL_LINUX_MINUTES = 3.0
+# Blacksmith x64 Linux sizes spill onto Namespace, and Namespace-led Linux sizes spill symmetrically onto Blacksmith
+# (spill_target()): each sponsor's Linux sizes share one account vCPU cap, so a saturated size sheds to the other sponsor.
+SLOW_SPILL = re.compile(r"^(?:blacksmith-\d+vcpu-(?:macos-[a-z0-9.-]+|ubuntu-\d{4})|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
+SLOW_SPILL_LINUX = re.compile(r"^(?:blacksmith-\d+vcpu-ubuntu-\d{4}|nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+)$")
+
+
+def slow_spill_minutes(label: str) -> float:
+    """Slow-spill oldest-queue cutoff in minutes: tighter for Linux (two sponsors), SLOW_SPILL_MINUTES for macOS."""
+    return SLOW_SPILL_LINUX_MINUTES if SLOW_SPILL_LINUX.match(label) else SLOW_SPILL_MINUTES
 # Probe health older than this is from a run that did not finish; it decides nothing.
 HEALTH_MAX_AGE = dt.timedelta(minutes=25)
 # A janitor snapshot older than this (or undated, or from the future) decides nothing: the age the
@@ -497,9 +504,9 @@ def spec_problems(pools: Mapping[str, Mapping[str, Any]]) -> list[str]:
                     found.append(f"{where}: {member} is the Freestyle Linux label, whose VMs keep their disk between "
                                  "jobs; an ephemeral_only pool's jobs need a fresh machine (OWNED_FREESTYLE_LINUX)")
             elif namespace(member):
-                if not any(X64_SIZE.match(other) for other in listed[:listed.index(member)]):
-                    found.append(f"{where}: {member} is a Namespace label; it follows the pool's Blacksmith members, "
-                                 "the overflow to the second sponsor (NAMESPACE_LINUX)")
+                if not any(X64_SIZE.match(other) for other in listed if other != member):
+                    found.append(f"{where}: {member} is a Namespace label; pair it with a Blacksmith x64 member so "
+                                 "both sponsors back the pool (NAMESPACE_LINUX)")
             elif TIER_LINUX.fullmatch(member):
                 if spec.get("ephemeral_only"):
                     found.append(f"{where}: {member} identifies a size; an ephemeral_only pool's jobs "
@@ -1408,10 +1415,11 @@ def reconcile(current: Mapping[str, Any], pools: Mapping[str, Mapping[str, Any]]
     else:
         for label in sorted(label for label in known if SLOW_SPILL.match(label)):
             wait = float(waits.get(label, 0.0))
-            if wait >= SLOW_SPILL_MINUTES and label not in slow:
+            limit = slow_spill_minutes(label)
+            if wait >= limit and label not in slow:
                 slow[label] = iso(now)
-                lines.append(f"{label}: slow (oldest queued {wait:g} min, at least {SLOW_SPILL_MINUTES:g})")
-            elif wait < SLOW_SPILL_MINUTES / 2 and label in slow:
+                lines.append(f"{label}: slow (oldest queued {wait:g} min, at least {limit:g})")
+            elif wait < limit / 2 and label in slow:
                 del slow[label]
                 lines.append(f"{label}: queue cleared (oldest queued {wait:g} min); it takes its pools back")
     in_use = {current.get(name) for name in pools}
@@ -1495,15 +1503,19 @@ def spill_target(candidates: Sequence[str], slow_label: str, passed: set[str], c
     None) a pool already spilled stays and one not spilled does not move."""
     later = candidates[candidates.index(slow_label) + 1:]
     if SLOW_SPILL_LINUX.match(slow_label):
-        # The other Blacksmith Linux sizes share its vCPU cap; only Namespace has room of its own.
-        later = [label for label in later if namespace(label)]
+        # Each sponsor's Linux sizes share its own vCPU cap; shed only across sponsors (Blacksmith <-> Namespace).
+        if namespace(slow_label):
+            later = [label for label in later if X64_SIZE.match(label)]
+        else:
+            later = [label for label in later if namespace(label)]
     target = next((label for label in later if label not in passed), None)
     if target is None:
         return None, f"{slow_label} is slow and no later member is free to take its jobs" if later else ""
     if waits is None:
         return (target, "") if current == target else (None, "")
     wait = float(waits.get(target, 0.0))
-    bound = SLOW_SPILL_MINUTES if current == target else SLOW_SPILL_MINUTES / 2
+    limit = slow_spill_minutes(slow_label)
+    bound = limit if current == target else limit / 2
     if wait < bound:
         return target, f"{slow_label} is slow; spilling to {target} (oldest queued {wait:g} min, under {bound:g})"
     return None, (f"{slow_label} is slow but {target} has no headroom (oldest queued {wait:g} min, at least "
