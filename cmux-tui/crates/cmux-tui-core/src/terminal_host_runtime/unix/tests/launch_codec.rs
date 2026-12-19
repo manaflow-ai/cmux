@@ -277,6 +277,8 @@ fn snapshot_payload_round_trip_preserves_negotiated_terminal_metadata() {
 fn host_snapshot_negotiates_terminal_metadata_at_the_stream_boundary() {
     let host = exited_host_fixture();
     assert!(host.terminal_metadata.lock().unwrap().set_osc_progress("4;1;50"));
+    let foreign = b"\x1b]1337;RemoteHost=user@other.invalid\x07";
+    host.terminal_metadata.lock().unwrap().observe_output(foreign);
     let (server_stream, mut client_stream) = UnixStream::pair().unwrap();
     client_stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
     let server = thread::spawn({
@@ -293,6 +295,10 @@ fn host_snapshot_negotiates_terminal_metadata_at_the_stream_boundary() {
     let snapshot =
         decode_snapshot_for_version(&snapshot_frame.payload, PROTOCOL_VERSION, true).unwrap();
     assert_eq!(snapshot.osc_progress, "4;1;50");
+    let mut adopted = crate::terminal_metadata::TerminalMetadata::default();
+    adopted.restore_directory_host(&snapshot.replay);
+    adopted.observe_output(b"\x1b]1337;CurrentDir=/usr\x07");
+    assert!(adopted.remote_directory);
     assert_eq!(
         read_required_frame(&mut client_stream, "colors").unwrap().kind,
         MessageKind::Colors

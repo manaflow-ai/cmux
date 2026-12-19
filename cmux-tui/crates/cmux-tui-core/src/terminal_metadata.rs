@@ -10,6 +10,9 @@
 //! the result as a terminal primitive. It has no agent names, manifests, or
 //! roster policy.
 
+mod directory;
+pub(crate) use directory::REMOTE_DIRECTORY;
+
 use base64::Engine;
 use std::borrow::Cow;
 use std::time::{Duration, Instant};
@@ -653,6 +656,8 @@ impl NotificationGate {
 #[derive(Debug, Default)]
 pub(crate) struct TerminalMetadata {
     osc: OscCollector,
+    /// iTerm2 sends the host separately from its plain CurrentDir paths.
+    pub(crate) remote_directory: bool,
     progress: String,
     /// The parsed progress last handed to the public graph.
     published_progress: Option<TerminalProgress>,
@@ -708,6 +713,7 @@ impl TerminalMetadata {
 
     fn split_osc(&mut self) -> (&mut OscCollector, OscBodySink<'_>) {
         let sink = OscBodySink {
+            remote_directory: &mut self.remote_directory,
             progress: &mut self.progress,
             kitty: &mut self.kitty,
             notifications: &mut self.notifications,
@@ -722,6 +728,7 @@ impl TerminalMetadata {
 
 /// What a finished OSC body updates in [`TerminalMetadata`].
 struct OscBodySink<'m> {
+    remote_directory: &'m mut bool,
     progress: &'m mut String,
     kitty: &'m mut KittyPending,
     notifications: &'m mut Vec<TerminalNotification>,
@@ -742,6 +749,7 @@ impl OscBodySink<'_> {
             return;
         };
         let data = &body[separator + 1..];
+        directory::observe(self.remote_directory, &body[..separator], data);
         let notification = match &body[..separator] {
             b"9" => {
                 *progress = String::from_utf8_lossy(data)

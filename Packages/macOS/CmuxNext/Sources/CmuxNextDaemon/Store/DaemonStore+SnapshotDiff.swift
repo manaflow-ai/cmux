@@ -45,7 +45,6 @@ extension DaemonStore {
     /// removed workspaces leave the index; the order is the snapshot's. The sidebar flattens again
     /// only when the order, the membership or a group changed.
     func applyTreeIncrementally(_ tree: DaemonTree, touching touched: Set<String>, diff: SnapshotDiff? = nil) {
-        directories.follow(tree.generation)
         if workspaceRevision != tree.workspaceRevision { workspaceRevision = tree.workspaceRevision }
         // The sidebar's sections follow the groups' order (their `index`), which an in-place update can change.
         let groupOrder = groups.map { ($0.id, $0.index) }

@@ -60,6 +60,46 @@ fn holder_children_identify_as_cmux() {
     assert_eq!(environment.get(OsStr::new("COLORTERM")), Some(&OsString::from("truecolor")));
 }
 
+#[test]
+fn shell_launch_rechecks_the_directory_without_redirecting_a_program() {
+    let path = std::env::temp_dir().join(crate::workspace_registry::new_uuid_v4());
+    std::fs::create_dir(&path).unwrap();
+    let requested = path.to_string_lossy().into_owned();
+    let mut opts = SurfaceOptions { cwd: Some(requested.clone()), ..SurfaceOptions::default() };
+    assert_eq!(holder_command(&opts).cwd, requested);
+    std::fs::remove_dir(&path).unwrap();
+    let default = platform::default_terminal_cwd().unwrap_or_else(|| "/".into());
+    assert_eq!(holder_command(&opts).cwd, default);
+    opts.command = Some(vec!["/bin/zsh".into()]);
+    std::fs::File::create_new(&path).unwrap();
+    assert_eq!(holder_command(&opts).cwd, default);
+    std::fs::remove_file(&path).unwrap();
+    opts.command = Some(vec!["/bin/sh".into(), "-c".into(), "pwd".into()]);
+    assert_eq!(holder_command(&opts).cwd, requested);
+}
+
+#[test]
+fn holder_replay_keeps_a_foreign_directory_out_of_inheritance() {
+    let mux = Mux::new_for_test("holder-remote-cwd", SurfaceOptions::default());
+    let spawn = |id| {
+        let opts = SurfaceOptions { cwd: Some("/tmp".into()), ..SurfaceOptions::default() };
+        Surface::spawn_for_test(id, opts, Arc::downgrade(&mux)).unwrap()
+    };
+    let first = spawn(1);
+    assert_eq!(first.inherited_cwd().as_deref(), Some("/tmp"));
+    let remote = b"\x1b]1337;RemoteHost=test@other.invalid\x07\x1b]1337;CurrentDir=/usr\x07";
+    first.apply_stream_output_for_test(remote).unwrap();
+    assert_eq!(first.inherited_cwd(), None);
+    let replay = holder_prologue(first.as_pty().unwrap(), 64 * 1024, &mut || {});
+    assert!(!replay.is_empty());
+    let adopted = spawn(2);
+    adopted.apply_stream_output_for_test(&replay).unwrap();
+    adopted.apply_stream_output_for_test(b"\x1b]1337;CurrentDir=/usr\x07").unwrap();
+    assert_eq!(adopted.inherited_cwd(), None);
+    adopted.apply_stream_output_for_test(b"\x1b]7;file://localhost/usr\x07").unwrap();
+    assert_eq!(adopted.inherited_cwd().as_deref(), Some("/usr"));
+}
+
 /// Reattaching a holder terminal replays its prologue and ring tail through
 /// the live parser. Queries (like DA1 `\x1b[c`), bells, and notifications in
 /// those historical bytes must be suppressed so stale `\x1b[?62;22c` replies
