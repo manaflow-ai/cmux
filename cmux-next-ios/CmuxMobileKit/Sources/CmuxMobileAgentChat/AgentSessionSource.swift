@@ -136,6 +136,13 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// showed: they go in before `beforeTurnID`, continuing the turn the chat had last.
     /// `done`: the gap is filled.
     case gapPage([AgentSessionEvent], done: Bool)
+    /// An older turn longer than a page shows from its prompt and its newest records: the records
+    /// between are not read yet (``AgentTurn/missingSteps``). Its opened fold draws a loading row
+    /// for them, which asks for them (``AgentSessionSource/loadMissingSteps(turnID:_:)``).
+    case turnMissing(turnId: String, MissingSteps)
+    /// The turn `turnId` read again with more of its records, every one from its prompt on, in
+    /// order: it replaces the turn shown. `missing`: what of it is still not read (nil: all of it is).
+    case turnRebuilt(turnId: String, events: [AgentSessionEvent], missing: MissingSteps?)
     /// The chat's first turns, read ahead from the start of the log while older history is still
     /// on the Mac (``AgentSessionSource/loadFirstPage()``): whole turns, oldest first, with turns
     /// still on the Mac between them and the oldest the chat holds. Empty: there is none any more.
@@ -385,6 +392,10 @@ public protocol AgentSessionSource: AnyObject {
     /// The chat reached the oldest turn it shows: read the page before it, delivered as
     /// ``AgentSessionEvent/earlierPage(_:hasEarlier:)``. Sources that hold the whole history do nothing.
     func loadEarlierHistory()
+    /// The opened fold of turn `turnID` shows its loading row: read the records it is missing,
+    /// newest first, delivered as ``AgentSessionEvent/turnRebuilt(turnId:events:missing:)`` as
+    /// they come. Asked again while it is on screen; a read already on its way is not asked twice.
+    func loadMissingSteps(turnID: String, _ missing: MissingSteps)
     /// Read the chat's first page ahead, once, while older history is still on the Mac: delivered
     /// as ``AgentSessionEvent/firstPage(_:)`` (or as the last older page when it reaches the
     /// turns held). Sources that hold the whole history do nothing.
@@ -439,6 +450,7 @@ extension AgentSessionSource {
     public func attachmentData(_ attachment: AgentAttachment) async -> Data? { nil }
     public func fullToolOutput(_ cut: ACPToolOutputCut) async -> ACPToolCallUpdate? { nil }
     public func loadEarlierHistory() {}
+    public func loadMissingSteps(turnID: String, _ missing: MissingSteps) {}
     public func loadFirstPage() {}
     public var readsFirstPage: Bool { false }
     public func loadAfterFirstPage() {}

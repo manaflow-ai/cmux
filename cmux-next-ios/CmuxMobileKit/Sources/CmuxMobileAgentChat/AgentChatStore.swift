@@ -43,6 +43,11 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     /// cache timer ran while the chat sat idle, a host's line): drawn under the turn's footer,
     /// outside its "Worked for" fold, where the Mac's transcript has them.
     public var trailNotices: [AgentNotice] = []
+    /// The records between the turn's prompt and the newest of them read are still on the Mac
+    /// (an older turn longer than a page, shown from its prompt and its newest records): its
+    /// opened fold draws a loading row where they go, never a turn that looks whole without
+    /// them. Nil: every record of the turn is here.
+    public var missingSteps: MissingSteps?
 
     public init(id: String, prompt: String, promptID: String? = nil, attachments: [AgentAttachment] = [], promptAt: Date) {
         self.id = id
@@ -149,6 +154,18 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
             if case .message(_, let text) = $0 { return text }
             return nil
         }.joined(separator: "\n\n")
+    }
+}
+
+/// The part of a turn that is not read yet: its records after `after` (its prompt's seq) and
+/// before `before` (the oldest of its records read after the prompt).
+public struct MissingSteps: Hashable, Sendable, Codable {
+    public var after: Int
+    public var before: Int
+
+    public init(after: Int, before: Int) {
+        self.after = after
+        self.before = before
     }
 }
 
@@ -1447,6 +1464,10 @@ public final class AgentChatStore {
             openGap(before: beforeTurnID)
         case .gapPage(let events, let done):
             fillGap(events, done: done)
+        case .turnMissing(let turnId, let missing):
+            if let index = turns.lastIndex(where: { $0.id == turnId }) { turns[index].missingSteps = missing }
+        case .turnRebuilt(let turnId, let events, let missing):
+            rebuildTurn(turnId, events: events, missing: missing)
         case .status(let status):
             summary.status = status
             if status != .disconnected { assign(\.olderNeedsMac, false) }
@@ -2549,6 +2570,34 @@ public final class AgentChatStore {
             replayedIDs.insert(turn.id)
             for row in turn.rows { replayedIDs.insert(row.id) }
         }
+        lastChangeWasReplay = true
+    }
+
+    // MARK: A long older turn's middle (``AgentTurn/missingSteps``)
+
+    /// The opened fold of `turnID` shows its loading row: the source reads what the turn is missing.
+    public func loadMissingSteps(turnID: String) {
+        guard let missing = turns.last(where: { $0.id == turnID })?.missingSteps else { return }
+        source.loadMissingSteps(turnID: turnID, missing)
+    }
+
+    /// The turn read again from its prompt with more of its records: built on its own, as an
+    /// older page is (``prependEarlier(_:)``), and put in the place of the one shown. A record
+    /// that goes on across where the shown turn started (a tool call begun in its middle and
+    /// finished in its newest records) is whole only this way: the turn is never merged.
+    private func rebuildTurn(_ turnID: String, events: [AgentSessionEvent], missing: MissingSteps?) {
+        guard let index = turns.lastIndex(where: { $0.id == turnID }) else { return }
+        let older = AgentChatStore.scratch(summary: summary)
+        older.nextFrame = nil
+        older.apply(.batch(events))
+        guard var rebuilt = older.turns.last(where: { $0.id == turnID }) else { return }
+        rebuilt.missingSteps = missing
+        turnSeqs.merge(older.turnSeqs) { current, _ in current }
+        promptSeqs.merge(older.promptSeqs) { current, _ in current }
+        let known = Set(subagents.map(\.id))
+        subagents.insert(contentsOf: older.subagents.filter { !known.contains($0.id) }, at: 0)
+        for row in rebuilt.rows { replayedIDs.insert(row.id) }
+        turns[index] = rebuilt
         lastChangeWasReplay = true
     }
 

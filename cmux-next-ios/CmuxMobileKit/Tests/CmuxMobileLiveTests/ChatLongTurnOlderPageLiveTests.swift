@@ -63,7 +63,12 @@ import Testing
     final class Reads: @unchecked Sendable {
         private let lock = NSLock()
         private var seen: [(before: Int, userMessages: Bool)] = []
+        private var middle: [Int] = []
         func append(_ before: Int, _ userMessages: Bool) { lock.withLock { seen.append((before, userMessages)) } }
+        /// A read of a long turn's middle (`afterSeq` and `beforeSeq`): the read-ahead fills it once
+        /// the pages above are on disk, and the reader's opened fold asks for it.
+        func appendMiddle(_ before: Int) { lock.withLock { middle.append(before) } }
+        var middleReads: [Int] { lock.withLock { middle } }
         var pages: [Int] { lock.withLock { seen.filter { !$0.userMessages }.map(\.before) } }
         var userMessageReads: [Int] { lock.withLock { seen.filter(\.userMessages).map(\.before) } }
         var count: Int { lock.withLock { seen.count } }
@@ -95,10 +100,11 @@ import Testing
                 return [reply(#"{"session":{"sessionId":"s1","status":"idle","pending":[]},"hasMore":true,"events":[\#(newest)]\#(said)}"#)]
             case "_acpmux/events":
                 let before = (params?["beforeSeq"] as? NSNumber)?.intValue ?? 0
+                let after = (params?["afterSeq"] as? NSNumber)?.intValue ?? 0
                 let onlyUser = (params?["kinds"] as? [String]) == ["user_message"]
-                reads.append(before, onlyUser)
+                if params?["afterSeq"] != nil { reads.appendMiddle(before) } else { reads.append(before, onlyUser) }
                 let limit = onlyUser ? (params?["limit"] as? NSNumber)?.intValue ?? 16 : perPage
-                let below = zip(log, seqs).filter { $0.1 < before && (!onlyUser || ignoresKinds || isUserMessage($0.0)) }.map(\.0)
+                let below = zip(log, seqs).filter { $0.1 > after && $0.1 < before && (!onlyUser || ignoresKinds || isUserMessage($0.0)) }.map(\.0)
                 let page = below.suffix(limit)
                 return [reply(#"{"hasMore":\#(below.count > page.count),"createdAt":1,"events":[\#(page.joined(separator: ","))]\#(said)}"#)]
             default:
@@ -205,5 +211,13 @@ import Testing
         #expect(turns == ["t0", "t1"])
         #expect(!scrolled.hasEarlier)
         #expect(reads.count == asked, "scrolling up came off disk")
+
+        // Then, with nobody asking, the long turn's middle: on disk before any fold opens on it.
+        let ahead = try #require(source.keptAhead)
+        await ChatLongTurnMiddleLiveTests.until(seconds: 30) { ahead.state == .whole }
+        #expect(ahead.state == .whole)
+        #expect(!reads.middleReads.isEmpty, "the read-ahead read the long turn's middle")
+        let turn = try #require(ahead.longTurns[6])
+        #expect(reads.middleReads.first == turn, "newest first, from the records shown: \(reads.middleReads.prefix(3))")
     }
 }

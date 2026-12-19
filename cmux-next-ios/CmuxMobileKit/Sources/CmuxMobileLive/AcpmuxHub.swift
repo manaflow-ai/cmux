@@ -986,6 +986,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private var readers = 0
     var hasReaders: Bool { readers > 0 }
     fileprivate var replay = AcpmuxReplay<AgentSessionEvent>(limit: AcpmuxSessionSource.replayEventLimit)
+    /// The older turns longer than a page shown without their middle, by turn id, and what of
+    /// each middle is read (`AcpmuxSessionSource+LongTurn.swift`).
+    var longTurnFills: [String: AcpmuxLongTurnFill] = [:]
     private var lastSeq = 0
     /// The chat keeps the name its chat showed (acpmux titles.rs `KEPT`, a fork's title): its agent's own
     /// title events never rename it here, as acpmux never takes them for it.
@@ -1063,6 +1066,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     static let elevationCapability = "elevation-cards-v1"
     static let chatKindsWithElevation: JSONValue = .array(
         (chatKinds.arrayValue ?? []) + [.string("elevation_request"), .string("elevation_decision")])
+
+    /// For `AcpmuxSessionSource+LongTurn.swift`: the hub, the record mapper and the pages kept ahead.
+    var linkHub: AcpmuxHub? { hub }
+    var recordMapper: AcpmuxRecords { records }
+    var keptAhead: ChatPagePrefetcher? { pagesAhead }
+
+    /// Gives every reader `event` (none is kept for a reader that comes later).
+    func yieldToReaders(_ event: AgentSessionEvent) {
+        for continuation in continuations.values { continuation.yield(event) }
+    }
 
     /// The kinds this chat's reads ask the Mac for.
     static func kinds(_ hub: AcpmuxHub) -> JSONValue {
@@ -1207,6 +1220,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         earlierBefore = nil
         earlierCarry = []
         stopEarlier()
+        for fill in longTurnFills.values { fill.task?.cancel() }
+        longTurnFills = [:]
         pagesAhead?.forget()
         dropFirstPage()
         seenPermissions = []
@@ -3277,6 +3292,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     private func stopEarlier() {
         earlierTask?.cancel()
         earlierTask = nil
+        // What a long turn's fill read stays; the read on the wire stops, and the next ask goes on.
+        for fill in longTurnFills.values {
+            fill.task?.cancel()
+            fill.task = nil
+        }
         earlierRetryTask?.cancel()
         earlierRetryTask = nil
         earlierFailures = 0
@@ -3482,14 +3502,24 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                     start = try await turnStart(Int(oldest))
                     startless = start == nil
                 }
+                // The turn's middle, between its prompt and the records read, is not read: the
+                // turn says so (`turnMissing`), and its opened fold reads it (`loadMissingSteps`).
+                var missing: AgentSessionEvent?
                 if let start {
                     // A prompt that is the chat's first user message: the chat starts there.
                     page.nextBefore = start.earlier ? start.seq : nil
+                    if let oldest = events.first.flatMap(firstSeq), Int(oldest) > start.seq + 1,
+                       let turnID = start.prompt["msg"]?["turnId"]?.stringValue {
+                        let steps = MissingSteps(after: start.seq, before: Int(oldest))
+                        // The turn's newest records: this read's, then those the last page carried.
+                        page.longTurns.append(AcpmuxLongTurn(turnID: turnID, prompt: start.prompt, tail: events + carry, missing: steps))
+                        missing = .turnMissing(turnId: turnID, steps)
+                    }
                     events = [start.prompt] + events
                 }
                 page.records += events.count
-                let shown = events
-                reads.append(Task.detached(priority: .userInitiated) { shown.flatMap(mapper.map) })
+                let shown = events, marker = missing
+                reads.append(Task.detached(priority: .userInitiated) { shown.flatMap(mapper.map) + (marker.map { [$0] } ?? []) })
                 guard more, prompt == nil, start == nil, let oldest = events.first.flatMap(firstSeq) else { break }
                 cursor = Int(oldest)
             }
@@ -3555,6 +3585,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
                 userMessages: { [weak hub] before in
                     guard let hub else { throw CancellationError() }
                     return try await Self.userMessages(hub, sessionID: sessionID, before: before)
+                },
+                turnRequest: { [weak hub] after, before, maxBytes in
+                    guard let hub else { throw CancellationError() }
+                    return try await Self.turnPage(hub, sessionID: sessionID, after: after, before: before, maxBytes: maxBytes)
                 },
                 conditions: { [weak self] in self?.prefetchConditions ?? ChatPrefetchConditions() })
             if hasReaders { pagesAhead?.readerCame() }
@@ -3622,6 +3656,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         earlierBefore = page.nextBefore
         earlierCarry = page.carry
+        for long in page.longTurns { noteLongTurn(long) }
         let hasEarlier = earlierBefore != nil
         log.info("earlier \(self.sessionID, privacy: .public) before \(page.before, privacy: .public): \(page.records, privacy: .public) records, \(page.carry.count, privacy: .public) carried, more \(hasEarlier, privacy: .public)")
         // A new reader of this source gets the older turns first, then the rest, in order.
@@ -4097,4 +4132,6 @@ struct AcpmuxEarlierPage: Sendable {
     var failed = false
     /// It failed because the link is down and the page is not on this phone.
     var notKept = false
+    /// Its turns longer than a page, shown without their middle.
+    var longTurns: [AcpmuxLongTurn] = []
 }
