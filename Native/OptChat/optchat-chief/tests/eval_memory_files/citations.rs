@@ -643,11 +643,43 @@ fn fenced_exact_confirmations_work_and_a_malformed_verifier_cannot_checkpoint() 
     reconcile("wrong_type");
 }
 
+#[test]
+fn confirming_a_fragment_keeps_unrelated_prior_rules() {
+    reconcile("confirmed");
+    reconcile("no_replacements");
+}
+
+#[test]
+fn no_checkpoint_when_the_second_answer_needs_verification() {
+    reconcile("retry");
+}
+
+#[test]
+fn conflicting_operations_on_the_rules_note_use_the_malformed_answer_path() {
+    use optchat_chief::dream;
+    let remove = json!({"op":"delete","path":"notes/standing-rules.md"});
+    let write = json!({"op":"write","path":" notes/standing-rules.md ","body":"# Standing rules"});
+    assert!(dream::parse(&json!({"ops":[remove]}).to_string()).is_ok());
+    for ops in [
+        json!([write, remove]),
+        json!([remove, write]),
+        json!([write, write]),
+    ] {
+        assert!(dream::parse(&json!({"ops":ops}).to_string()).is_err());
+    }
+}
+
 fn reconcile(case: &str) {
     use optchat_chief::dream::{self, DreamModel};
-    struct Review<'a>(&'a MemoryFiles, String, &'a str);
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Review<'a>(&'a MemoryFiles, String, &'a str, AtomicUsize);
     impl DreamModel for Review<'_> {
         fn ask(&self, _: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
+            let n = self.3.fetch_add(1, Ordering::SeqCst);
+            assert!(n < 2, "exceeded the review call budget");
+            if self.2 == "retry" && n == 0 {
+                return Ok(("{}".to_string(), None));
+            }
             let day = &self.1;
             let path = "notes/standing-rules.md";
             let replacement = format!("- \"Never CC Leo.\" (msg 3, {day})");
@@ -659,6 +691,7 @@ fn reconcile(case: &str) {
                     "superseded":[{"prior":"- \"Always CC Leo.\" (msg 1, 2026-12-16)","by":replacement},
                         {"prior":"- \"Use short dates.\" (msg 2, 2026-12-16)", "by":"invented text"}]});
                 let raw = match self.2 {
+                    "no_replacements" =>json!({"confirmed":[format!("- \"Use UTC.\" (msg 4, {day})")],"superseded":[]}).to_string(),
                     "truncated" => "{\"confirmed\":[".to_string(),
                     "missing" => "{}".to_string(),
                     "wrong_type" => json!({"confirmed":[1]}).to_string(),
@@ -677,6 +710,12 @@ fn reconcile(case: &str) {
                     self.0.forget(path, "person").unwrap();
                     format!("- \"Use UTC.\" (4, {day})")
                 }
+                "confirmed" => {
+                    format!("# Standing rules\n{replacement}\n- \"Use UTC.\" (4, {day})")
+                }
+                "no_replacements" => {
+                    format!("- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use UTC.\" (4, {day})")
+                }
                 "mixed" => {
                     format!("# Standing rules\n{replacement}\n- \"Use UTC.\" (4, 2020-01-01)")
                 }
@@ -689,7 +728,10 @@ fn reconcile(case: &str) {
     let dir = tempfile::tempdir().unwrap();
     let files = MemoryFiles::open_in(&dir.path().join("optchat")).unwrap();
     let path = "notes/standing-rules.md";
-    if matches!(case, "mixed" | "numeric" | "forget") {
+    if matches!(
+        case,
+        "mixed" | "numeric" | "forget" | "confirmed" | "no_replacements"
+    ) {
         files.write(path,"preferences","# Standing rules\n- \"Always CC Leo.\" (msg 1, 2026-12-16)\n- \"Use short dates.\" (msg 2, 2026-12-16)",Trust::Person,"earlier").unwrap();
     }
     let db = dir.path().join("memory.sqlite3");
@@ -700,14 +742,14 @@ fn reconcile(case: &str) {
         .format("%Y-%m-%d")
         .to_string();
     let outcome = dream::run(
-        &Review(&files, day, case),
+        &Review(&files, day, case, AtomicUsize::new(0)),
         "fixture",
         &files,
         &db,
         None,
         now,
     );
-    if matches!(case, "truncated" | "missing" | "wrong_type") {
+    if matches!(case, "truncated" | "missing" | "wrong_type" | "retry") {
         assert!(outcome.is_err(), "{outcome:?}");
         assert!(files.last_dream().unwrap().is_none());
         assert!(files.get("notes/scope.md").unwrap().is_none());
@@ -719,6 +761,16 @@ fn reconcile(case: &str) {
     match case {
         "forget" => assert!(rules.is_none()),
         "fenced" => assert!(rules.unwrap().body.contains("Use UTC.")),
+        "confirmed" | "no_replacements" => {
+            let body = rules.unwrap().body;
+            assert!(
+                body.contains("short dates")
+                    && body.contains("Use UTC.")
+                    && body.contains("Never CC Leo.") == (case == "confirmed")
+                    && body.contains("Always CC Leo.") == (case == "no_replacements"),
+                "{body}"
+            );
+        }
         _ => {
             let body = rules.unwrap().body;
             assert!(

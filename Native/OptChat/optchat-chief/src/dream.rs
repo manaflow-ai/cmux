@@ -321,7 +321,15 @@ pub fn parse(answer: &str) -> Result<Vec<Value>, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| format!("dream: bad JSON: {e}"))?;
     let ops = v["ops"].as_array().ok_or("dream: expected an ops array")?;
     let nonempty = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+    let mut rules_seen = false;
     for op in ops {
+        if op["path"]
+            .as_str()
+            .is_some_and(|p| p.trim() == crate::memory_files::RULES)
+            && std::mem::replace(&mut rules_seen, true)
+        {
+            return Err("dream: expected one operation on the standing rules".into());
+        }
         if !nonempty(&op["path"])
             || !match op["op"].as_str() {
                 Some("write") => nonempty(&op["body"]),
@@ -423,7 +431,10 @@ fn apply_part(
                         .collect::<Vec<_>>()
                         .join("\n");
                     let (kept, dropped) = cited_rules(&labeled, &old, person_ids);
-                    let partial = partial(body, &repairs.labels, !dropped.is_empty());
+                    // An accepted quote can fill the last gap in a proposal.
+                    // It does not change the verifier's replacement decisions.
+                    let partial =
+                        repairs.reconciled || partial(body, &repairs.labels, !dropped.is_empty());
                     // Diagnostics survive the review in SQLite and can be
                     // printed by the CLI. Never retain rejected content.
                     for _ in dropped {

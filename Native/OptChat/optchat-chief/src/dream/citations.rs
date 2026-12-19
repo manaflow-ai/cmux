@@ -93,6 +93,7 @@ fn label_citation<'a>(line: &str, part: &'a [Line]) -> Option<(String, Option<&'
 
 #[derive(Default)]
 pub(super) struct Repairs {
+    pub(super) reconciled: bool,
     pub(super) labels: HashMap<String, String>,
     // Only exact pairs of proposed new rules and earlier omitted rules.
     // Never accept new text, or the removal of an unrelated rule.
@@ -159,9 +160,6 @@ pub(super) fn citation_repairs(
     let Some(body) = proposals.next() else {
         return Ok(repairs);
     };
-    if proposals.next().is_some() {
-        return Err("dream: more than one replacement of the standing rules".into());
-    }
     for line in body.split('\n') {
         let Some((rule, context)) = label_citation(line, part) else {
             continue;
@@ -170,11 +168,14 @@ pub(super) fn citation_repairs(
             None => {
                 repaired.insert(line.to_owned(), rule);
             }
-            Some(source) if verify.is_some() && source.len() + rule.len() <= budget => {
-                budget -= source.len() + rule.len();
+            Some(source) => {
+                // Running out of room or attempts is not a negative
+                // verification. Keep this piece eligible on the next pass.
+                budget = budget
+                    .checked_sub(source.len() + rule.len())
+                    .ok_or("dream: citation review too large")?;
                 pending.push((line, rule, source));
             }
-            _ => {}
         }
     }
     // If the review was incomplete, absence alone cannot revoke an old
@@ -203,6 +204,7 @@ pub(super) fn citation_repairs(
         && (!proposed.is_empty() || !pending.is_empty())
         && partial(body, repaired, !rejected.is_empty());
     if reconcile {
+        repairs.reconciled = true;
         prompt.push(json!({"prior":prior,"new":proposed}));
     }
     if prompt.is_empty() {
