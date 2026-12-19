@@ -149,17 +149,19 @@ public struct TabGroupWrites: Sendable {
     ///   - tabs: The tabs, in display order.
     ///   - name: The group's name; nil leaves it unnamed.
     ///   - color: The group's color token.
+    ///   - requestedID: An app-assigned ID for a group that must be recognized after relaunch.
+    ///     Only the tab-groups-v1 create command accepts an explicit group ID.
     /// - Returns: The request that creates the group and resolves its id.
-    public func createReturningID(_ tabs: [TabModel], name: String?, color: String)
+    public func createReturningID(_ tabs: [TabModel], name: String?, color: String, requestedID: TabGroupID? = nil)
         -> @Sendable (DaemonConnection, ClientTransactionID) async throws -> TabGroupID? {
         let surfaces = tabs.map(\.surface), resources = tabs.compactMap(\.resourceID)
         let state = usesStateResources && resources.count == surfaces.count && !resources.isEmpty, handle = paneHandle
         return { connection, transaction in
-            if state {
+            if state, requestedID == nil {
                 let created = try await connection.state.createTabGroup(tabs: resources, name: name, color: color)
                 return TabGroupID(rawValue: created.id)
             }
-            return try await connection.createTabGroup(in: handle, tabs: surfaces, name: name, color: color, transaction: transaction).groupID
+            return try await connection.createTabGroup(in: handle, tabs: surfaces, id: requestedID, name: name, color: color, transaction: transaction).groupID
         }
     }
 

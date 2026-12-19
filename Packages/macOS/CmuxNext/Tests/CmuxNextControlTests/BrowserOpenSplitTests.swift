@@ -144,6 +144,20 @@ final class OpenBrowserExecutor: ControlActionExecutor {
         #expect(router.snapshots.current.topology.focus.workspaceID == "ws-1")
     }
 
+    @Test func aNamedWorkspaceKeepsTheCallingAgentWithoutChangingPlacement() async throws {
+        let executor = OpenBrowserExecutor()
+        let router = makeRouter(executor)
+        let reply = try await open(router, [
+            "url": "https://example.com/", "workspace_id": "ws_bbb",
+            "caller": ["agent_session": "review-session"], "focus": false,
+        ]).get()
+        let run = try #require(executor.all.first)
+        #expect(run.callerAgentSession == "review-session")
+        #expect(run.target == ControlTargetRef(kind: "tab", id: "tab-3"))
+        #expect(reply["workspace_id"] == "ws_bbb")
+        #expect(router.snapshots.current.topology.focus.workspaceID == "ws-1")
+    }
+
     @Test func anUnknownWorkspaceIsNotFoundAndRunsNothing() async {
         let executor = OpenBrowserExecutor()
         let router = makeRouter(executor)

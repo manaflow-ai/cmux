@@ -26,6 +26,11 @@ enum AppBrowserPage {
         return .failure(ControlError(code: "invalid_params", message: "Invalid url: \(raw)"))
     }
 
+    /// A native input refusal returns a normal reply so the caller can try page events.
+    static func deliveredSession(_ result: CmuxNextSettings.JSONValue, session: String?) -> String? {
+        result == BrowserNativeInputs.delivered ? session : nil
+    }
+
     static func run(_ operation: BrowserPageOperation, tabID: String, services: AppServices) async throws -> CmuxNextSettings.JSONValue {
         guard let (tab, _) = services.locateTabOnAnyMachine(tabID) else {
             throw ControlError(code: "not_found", message: "Surface not found or not a browser")
@@ -95,7 +100,12 @@ enum AppBrowserPage {
         case .input(let input):
             // Trusted input after the page's first load, as a script acts on the loaded document.
             _ = await awaitPendingNavigation(page, within: actionWait)
-            return try await services.browserNativeInputs.deliver(input, to: page, key: tabID)
+            let result = try await services.browserNativeInputs.deliver(input, to: page, key: tabID)
+            if let session = deliveredSession(result, session: BrowserPageIntent.agentSession),
+               services.daemon.store.tab(id: tabID) === tab {
+                services.agentBrowserGroups.opened(tab.surface, session: session, services: services, newTab: false)
+            }
+            return result
         case .upload(let upload):
             // The page's own file chooser takes the files (`BrowserAgentFiles`); a page without one gets them
             // through a page script (the service).
