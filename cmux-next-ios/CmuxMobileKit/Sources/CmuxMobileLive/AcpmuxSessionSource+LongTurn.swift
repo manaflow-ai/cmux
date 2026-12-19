@@ -205,10 +205,10 @@ extension AcpmuxSessionSource {
     private func readEnds(_ fill: AcpmuxLongTurnFill) async throws {
         guard let hub = linkHub else { throw CancellationError() }
         let mapper = recordMapper
-        let shape: [String: JSONValue] = [
+        let shape = Self.lean([
             "sessionId": .string(sessionID), "toolOutputMaxBytes": .number(Double(Self.toolOutputMaxBytes)),
             "kinds": Self.kinds(hub), "joinChunks": .bool(true),
-        ]
+        ], hub)
         var prompt = shape
         prompt["afterSeq"] = .number(Double(fill.after - 1))
         prompt["beforeSeq"] = .number(Double(fill.after + 1))
@@ -261,11 +261,11 @@ extension AcpmuxSessionSource {
     /// One read of a long turn's middle from the Mac: its records after `after` (the prompt's seq)
     /// and before `before`, the newest first, at most `maxBytes`, as the chat shows them.
     static func turnPage(_ hub: AcpmuxHub, sessionID: String, after: Int, before: Int, maxBytes: Int) async throws -> JSONValue {
-        try await hub.request("_acpmux/events", .object([
+        try await hub.request("_acpmux/events", .object(lean([
             "sessionId": .string(sessionID), "afterSeq": .number(Double(after)), "beforeSeq": .number(Double(before)),
             "limit": .number(Double(turnPageLimit)), "maxBytes": .number(Double(maxBytes)),
             "toolOutputMaxBytes": .number(Double(toolOutputMaxBytes)), "kinds": kinds(hub),
             "joinChunks": .bool(true),
-        ]), timeout: pageTimeout)
+        ], hub)), timeout: pageTimeout)
     }
 }

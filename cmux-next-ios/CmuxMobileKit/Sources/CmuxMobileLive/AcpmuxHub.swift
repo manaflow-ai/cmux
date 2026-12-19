@@ -1081,6 +1081,19 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     static func kinds(_ hub: AcpmuxHub) -> JSONValue {
         hub.capabilities.contains(elevationCapability) ? chatKindsWithElevation : chatKinds
     }
+    /// A Mac that serves lean history pages (acpmux `events-lean-v1`): with `lean: true` a page
+    /// leaves out what the chat never draws (output increments of calls whose output is in the
+    /// same read, repeated chat names and limits, the record envelope's session id). Drawn the
+    /// same as a whole page; the tap-to-load-full read stays whole.
+    static let leanCapability = "events-lean-v1"
+    /// `params` with `lean: true` when the Mac serves it: the history reads (older pages, a long
+    /// turn's middle and ends), never the one-record full-output read.
+    static func lean(_ params: [String: JSONValue], _ hub: AcpmuxHub) -> [String: JSONValue] {
+        guard hub.capabilities.contains(leanCapability) else { return params }
+        var params = params
+        params["lean"] = .bool(true)
+        return params
+    }
 
     init(hub: AcpmuxHub, sessionID: String, summary: AgentSessionSummary) {
         self.hub = hub
@@ -3541,12 +3554,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// One older page from the Mac: the records before `before`, at most `maxBytes`, as the chat
     /// shows them (its kinds, tool output cut, chunks joined). ``pagesShape`` names these bounds.
     static func olderPage(_ hub: AcpmuxHub, sessionID: String, before: Int, maxBytes: Int) async throws -> JSONValue {
-        try await hub.request("_acpmux/events", .object([
+        try await hub.request("_acpmux/events", .object(lean([
             "sessionId": .string(sessionID), "beforeSeq": .number(Double(before)),
             "limit": .number(Double(pageSize)), "maxBytes": .number(Double(maxBytes)),
             "toolOutputMaxBytes": .number(Double(toolOutputMaxBytes)), "kinds": kinds(hub),
             "joinChunks": .bool(true),
-        ]), timeout: pageTimeout)
+        ], hub)), timeout: pageTimeout)
     }
 
     // MARK: Older pages kept ahead (ChatPagePrefetcher)
@@ -3554,14 +3567,17 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// What a kept page holds besides its seqs: pages asked for another way are not these.
     static func pagesShape(_ hub: AcpmuxHub) -> String {
         let kinds = (kinds(hub).arrayValue ?? []).compactMap(\.stringValue).joined(separator: ",")
-        return "v1|\(kinds)|tool\(toolOutputMaxBytes)|joined"
+        let lean = hub.capabilities.contains(leanCapability) ? "|lean" : ""
+        return "v1|\(kinds)|tool\(toolOutputMaxBytes)|joined\(lean)"
     }
 
-    /// Every shape this build asks pages in (with and without the elevation kinds): what a
-    /// reader with no link, who cannot ask the Mac which it speaks, takes kept pages in.
+    /// Every shape this build asks pages in (with and without the elevation kinds, whole and
+    /// lean): what a reader with no link, who cannot ask the Mac which it speaks, takes kept
+    /// pages in. Lean pages draw the same chat, so either is shown.
     static var pagesShapes: [String] {
-        [chatKinds, chatKindsWithElevation].map { kinds in
-            "v1|\((kinds.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ","))|tool\(toolOutputMaxBytes)|joined"
+        [chatKinds, chatKindsWithElevation].flatMap { kinds in
+            let base = "v1|\((kinds.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ","))|tool\(toolOutputMaxBytes)|joined"
+            return [base, base + "|lean"]
         }
     }
 
