@@ -696,7 +696,7 @@ final class GroupHeaderRowView: SidebarRowView {
         rim.cornerRadius = SidebarStyle.rowCornerRadius
         pill.cornerRadius = SidebarStyle.rowCornerRadius // one radius with the pinned and workspace rows
         pill.cornerCurve = Metrics.tabCornerCurve // and one curve with the tabs
-        pill.maskedCorners = SidebarGroupLine.barCorners(open: !collapsed, flipped: pill.contentsAreFlipped()) // joined: an L
+        pill.maskedCorners = SidebarGroupLine.barCorners(open: !collapsed, flipped: isFlipped) // joined: an L; this view's flip, never the tree's
         // The quiet styles' dot sits where the members' line starts (`SidebarStyle.groupRailOffset`).
         let dotSide = SidebarStyle.groupDotSize
         dot.frame = CGRect(x: SidebarStyle.groupRailOffset(), y: (b.height - dotSide) / 2, width: dotSide, height: dotSide)
