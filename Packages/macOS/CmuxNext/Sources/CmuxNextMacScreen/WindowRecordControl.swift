@@ -17,16 +17,21 @@ import CmuxNextSettings
 ///     cmux app call window.record '{"action": "start", "path": "/tmp/look.mov", "fps": 120, "seconds": 60}'
 ///     cmux app call window.record '{"action": "stop"}'
 ///     cmux app call window.record '{"action": "read"}'   # "written": true once the movie is closed
-public struct WindowRecordControl {
-    public init() {}
+@MainActor
+public final class WindowRecordControl {
     public static let name = "window.record"
+    private let recorder = MotionScreenRecord(defaultWindows: "app")
+    private let windows: @MainActor () -> [NSWindow]
 
-    /// The method; `windows` lists the app's windows (`window` in a start is an index into it).
-    @MainActor public static func method(windows: @escaping @MainActor () -> [NSWindow]) -> ControlMethod {
-        let recorder = MotionScreenRecord(defaultWindows: "app")
-        return .mainActor(name) { call in
+    /// `windows` lists the app's windows (`window` in a start is an index into it).
+    public init(windows: @escaping @MainActor () -> [NSWindow]) {
+        self.windows = windows
+    }
+
+    public func method() -> ControlMethod {
+        .mainActor(Self.name) { [self] call in
             let action = call.params["action"]?.stringValue ?? "read"
-            let report = recorder.handle(action, call.params.mapValues(\.foundationObject), windows: windows())
+            let report = self.recorder.handle(action, call.params.mapValues(\.foundationObject), windows: self.windows())
             return .value(JSONValue(foundation: report) ?? .null)
         }
     }

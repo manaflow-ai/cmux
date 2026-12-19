@@ -1,6 +1,8 @@
 import AVFoundation
 import CoreMedia
+import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 
 /// The movie writer of a `debug.motion record_*` recording (``ScreenRecording``), apart from the capture, so its file
 /// format (a fragmented QuickTime movie: a recording cut off before `finishWriting` still plays) has its own test
@@ -45,4 +47,24 @@ nonisolated extension ScreenRecording {
         writer.startSession(atSourceTime: .zero)
         return (writer, input, adaptor)
     }
+
+    func configuration() -> SCStreamConfiguration {
+        let configuration = SCStreamConfiguration()
+        configuration.width = options.width
+        configuration.height = options.height
+        if options.display != nil { configuration.sourceRect = options.sourceRect }
+        // 240 (the default) is faster than any display: ScreenCaptureKit then gives every composited frame.
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: options.fps)
+        configuration.pixelFormat = kCVPixelFormatType_32BGRA
+        configuration.colorSpaceName = CGColorSpace.sRGB
+        configuration.showsCursor = false
+        configuration.queueDepth = 8
+        configuration.captureResolution = .best
+        configuration.scalesToFit = false
+        configuration.backgroundColor = CGColor.clear
+        configuration.ignoreShadowsSingleWindow = true
+        if #available(macOS 14.2, *) { configuration.includeChildWindows = true }
+        return configuration
+    }
+
 }

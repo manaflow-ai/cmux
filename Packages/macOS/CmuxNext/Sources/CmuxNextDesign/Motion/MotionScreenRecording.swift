@@ -75,7 +75,7 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
     /// harness hung 180 s on one).
     static let callLimit: Duration = .seconds(10)
 
-    private let options: Options
+    let options: Options
     private let queue = DispatchQueue(label: "debug.motion.record", qos: .userInitiated)
     /// Made on `queue` at the first complete frame, at that frame's size (the set-up that delivers decides it).
     private var writer: AVAssetWriter?
@@ -93,6 +93,8 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
     private let limit = DemandTimer(owner: "debug.motion.record.limit")
     // concurrency-allow: held only to put or take the stream; no ScreenCaptureKit call runs under it.
     private let streamSlot = Mutex<Handed<SCStream>?>(nil)
+    // concurrency-allow: held only to store or cancel the live exclusion watch task.
+    private let exclusionWatch = Mutex<Task<Void, Never>?>(nil)
 
     private static let secondsPerTick: Double = {
         var info = mach_timebase_info_data_t()
@@ -118,33 +120,8 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
                 done(content.map { .success(Handed($0)) } ?? .failure(error ?? Failure(description: "no shareable content")))
             }
         }
-        guard let target = content.value.windows.first(where: { $0.windowID == windowNumber }) else {
-            throw Failure(description: "ScreenCaptureKit lists no window \(windowNumber) of this process")
-        }
-        let filter: SCContentFilter
-        if let displayID = options.display {
-            guard let display = content.value.displays.first(where: { $0.displayID == displayID }) else {
-                throw Failure(description: "ScreenCaptureKit lists no display \(displayID) for this process (\(content.value.displays.count) listed)")
-            }
-            // Every window of this app, on screen now or ordered out: a floating panel (the palette) is ordered out
-            // until its shortcut, and the filter is fixed at start, so an on-screen-only list never showed the
-            // palette (capture 636297df, 2026-11-29: Cmd-P opened and closed it, the movie was idle throughout).
-            // The display filter shows each listed window whenever it is on that display.
-            // Never a window only the person may see (CaptureExcludedWindows: the join consent ask).
-            let excluded = CaptureExcludedWindows().windowIDs
-            let app = options.wholeApp ? content.value.applications.first(where: { $0.processID == getpid() }) : nil
-            if let app {
-                // The app, not a list: a menu, popover or tooltip window made after the start is filmed too (a
-                // context menu is a window of this process that exists only while it is open).
-                filter = SCContentFilter(display: display, including: [app],
-                                         exceptingWindows: content.value.windows.filter { excluded.contains($0.windowID) })
-            } else {
-                let own = content.value.windows.filter { ($0.isOnScreen ? $0.frame.intersects(display.frame) : true) && !excluded.contains($0.windowID) }
-                filter = SCContentFilter(display: display, including: own.isEmpty ? [target] : own)
-            }
-        } else {
-            filter = SCContentFilter(desktopIndependentWindow: target)
-        }
+        let initialExcluded = CaptureExcludedWindows().windowIDs
+        let filter = try makeFilter(content: content.value, windowNumber: windowNumber, excluded: initialExcluded)
         let stream = SCStream(filter: filter, configuration: configuration(), delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         let _: Bool = try await deadline("start the capture") { done in
@@ -161,25 +138,57 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         }
         state.withLock { $0.capturing = true }
         limit.schedule(after: .seconds(options.seconds)) { [weak self] in self?.finish() }
+        if options.display != nil { startExclusionWatch(windowNumber: windowNumber, initial: initialExcluded) }
     }
 
-    private nonisolated func configuration() -> SCStreamConfiguration {
-        let configuration = SCStreamConfiguration()
-        configuration.width = options.width
-        configuration.height = options.height
-        if options.display != nil { configuration.sourceRect = options.sourceRect }
-        // 240 (the default) is faster than any display: ScreenCaptureKit then gives every composited frame.
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: options.fps)
-        configuration.pixelFormat = kCVPixelFormatType_32BGRA
-        configuration.colorSpaceName = CGColorSpace.sRGB
-        configuration.showsCursor = false
-        configuration.queueDepth = 8
-        configuration.captureResolution = .best
-        configuration.scalesToFit = false
-        configuration.backgroundColor = CGColor.clear
-        configuration.ignoreShadowsSingleWindow = true
-        if #available(macOS 14.2, *) { configuration.includeChildWindows = true }
-        return configuration
+    private nonisolated func makeFilter(content: SCShareableContent, windowNumber: CGWindowID, excluded: Set<CGWindowID>) throws -> SCContentFilter {
+        guard let target = content.windows.first(where: { $0.windowID == windowNumber }) else {
+            throw Failure(description: "ScreenCaptureKit lists no window \(windowNumber) of this process")
+        }
+        guard let displayID = options.display else { return SCContentFilter(desktopIndependentWindow: target) }
+        guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+            throw Failure(description: "ScreenCaptureKit lists no display \(displayID) for this process (\(content.displays.count) listed)")
+        }
+        // SECURITY: never film a window only the person may see (CaptureExcludedWindows: password reveal, consent ask).
+        if options.wholeApp, let app = content.applications.first(where: { $0.processID == getpid() }) {
+            return SCContentFilter(display: display, including: [app],
+                                   exceptingWindows: content.windows.filter { excluded.contains($0.windowID) })
+        }
+        let own = content.windows.filter { ($0.isOnScreen ? $0.frame.intersects(display.frame) : true) && !excluded.contains($0.windowID) }
+        return SCContentFilter(display: display, including: own.isEmpty ? [target] : own)
+    }
+
+    /// Keeps `exceptingWindows` current while a display-scoped recording runs so a private window opened mid-film is excluded.
+    private nonisolated func startExclusionWatch(windowNumber: CGWindowID, initial: Set<CGWindowID>) {
+        // task-owner: this recording's exclusion watch; cancelled in finish()
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
+            var last = initial
+            // wakeup-allow: runs only during an active screen recording; cancelled in finish(). No notification fires for sharingType changes.
+            while !Task.isCancelled {
+                // wakeup-allow: recheck period of the live recording exclusion watch (4 a second); cancelled in finish().
+                // concurrency-allow: off the main actor (Task.detached); bounded by finish().
+                try? await Task.sleep(for: CaptureExcludedWindows.recheck)
+                guard !Task.isCancelled, let self, !self.state.withLock({ $0.ending }) else { return }
+                let current = CaptureExcludedWindows().windowIDs
+                guard current != last else { continue }
+                guard let handed = self.streamSlot.withLock({ $0 }) else { return }
+                guard #available(macOS 14.4, *) else { return }
+                do {
+                    let content: Handed<SCShareableContent> = try await self.deadline("list this process's windows") { done in
+                        SCShareableContent.getCurrentProcessShareableContent { c, e in
+                            done(c.map { .success(Handed($0)) } ?? .failure(e ?? Failure(description: "no shareable content")))
+                        }
+                    }
+                    let filter = Handed(try self.makeFilter(content: content.value, windowNumber: windowNumber, excluded: current))
+                    let _: Bool = try await self.deadline("update the capture filter") { done in
+                        handed.value.updateContentFilter(filter.value) { error in done(error.map { .failure($0) } ?? .success(true)) }
+                    }
+                    last = current
+                } catch {}
+            }
+        }
+        exclusionWatch.withLock { prev in prev?.cancel(); prev = task }
+        if state.withLock({ $0.ending }) { exclusionWatch.withLock { slot -> Task<Void, Never>? in defer { slot = nil }; return slot }?.cancel() }
     }
 
     /// Ends the capture once: closes the movie and the side files on `queue` now (`written` in the counts), and stops
@@ -192,6 +201,7 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
     nonisolated func finish() {
         guard !state.withLock({ state -> Bool in defer { state.ending = true }; return state.ending }) else { return }
         limit.cancel()
+        exclusionWatch.withLock { slot -> Task<Void, Never>? in defer { slot = nil }; return slot }?.cancel()
         queue.async { [self] in close() }
         let handed = streamSlot.withLock { slot -> Handed<SCStream>? in defer { slot = nil }; return slot }
         guard let stream = handed?.value else { return }
