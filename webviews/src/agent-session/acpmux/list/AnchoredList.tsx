@@ -624,6 +624,7 @@ export function AnchoredList(props: VirtualTranscriptProps & { references: Trans
         working={working}
         onJumpLatest={onJumpLatest}
         needsYou={needsYou}
+        unreadCount={since.unreadCount}
       />
     </>
   );
