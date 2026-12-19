@@ -5685,6 +5685,7 @@
   },
   "ios": {
     "ctaAppStore": "App Store’dan indirin",
+    "macRequirement": "Mac’inizde cmux 2.0.0 veya daha yeni bir sürüm gerekir. Mac indirme sayfasında hâlâ 0.x görünüyorsa eşleştirme için 2.0.0 sürümünü bekleyin.",
     "chiefAlt": "Mac’teki projeler hakkında Chief ile sohbet",
     "workspacesAlt": "iPhone’da cmux içinde Mac’teki çalışma alanlarının listesi",
     "galleryTitle": "iPhone için cmux’a göz atın",

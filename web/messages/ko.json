@@ -5684,6 +5684,7 @@
   },
   "ios": {
     "ctaAppStore": "App Store에서 다운로드",
+    "macRequirement": "Mac에 cmux 2.0.0 이상이 필요합니다. Mac용 다운로드 페이지에 아직 0.x가 표시되면 2.0.0이 출시된 후에 페어링하세요.",
     "chiefAlt": "Mac의 프로젝트에 대해 Chief와 나누는 대화",
     "workspacesAlt": "iPhone용 cmux에 표시된 Mac 작업 공간 목록",
     "galleryTitle": "iPhone용 cmux 둘러보기",

@@ -138,6 +138,9 @@ export default function IosLanding() {
           data-dev="ios-cta"
           style={{ marginTop: 21, marginBottom: 16 }}
         >
+          <p className="basis-full text-sm leading-relaxed">
+            {t("macRequirement")}
+          </p>
           <a
             href={APP_STORE_URL}
             className={`${ctaButtonBase} ${ctaButtonDefaultSize}`}
@@ -206,6 +209,9 @@ export default function IosLanding() {
           className="flex flex-wrap items-center justify-center gap-3 mt-12"
           data-dev="ios-cta-bottom"
         >
+          <p className="basis-full text-center text-sm leading-relaxed">
+            {t("macRequirement")}
+          </p>
           <a
             href={APP_STORE_URL}
             className={`${ctaButtonBase} ${ctaButtonDefaultSize}`}
