@@ -147,6 +147,16 @@ class LiveSchemaTests(unittest.TestCase):
             {"ignored": ("bool", ("default",)), "kept": ("u64", ())},
         )
 
+    def test_struct_fields_use_serde_rename_as_the_wire_name(self) -> None:
+        fields = CHECKER._parse_rust_fields(
+            '    #[serde(default, rename = "input_id", alias = "key")]\n'
+            "    key: Option<String>,\n",
+            "Rust struct Fixture",
+        )
+        self.assertEqual(sorted(fields), ["input_id"])
+        self.assertEqual(fields["input_id"].rust_name, "key")
+        self.assertEqual(CHECKER._runtime_field_aliases(fields["input_id"]), set())
+
     def test_struct_fields_leave_out_a_field_that_serde_skips(self) -> None:
         fields = CHECKER._parse_rust_fields(
             "    #[serde(default)]\n"
