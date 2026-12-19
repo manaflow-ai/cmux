@@ -680,7 +680,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                 OverviewSelectCloseMenu(closeTitle: selection.closeTitle, keys: keys, side: d, actions: menuActions)
                     .equatable()
                 if more.isOffered {
-                    OverviewSelectMoreMenu(more: more, keys: keys, links: links, side: d, actions: menuActions)
+                    OverviewSelectMoreMenu(more: more, keys: keys, links: links, side: d, glyph: theme.metrics.toolbarGlyph, actions: menuActions)
                         .equatable()
                 }
             }
@@ -721,7 +721,7 @@ struct TabOverview<Source: TabsDataSource>: View {
         let d = theme.metrics.overviewTopControl
         let y = topControlCenter
         return ZStack(alignment: .topLeading) {
-            OverviewMoreMenu(source: source, side: d, actions: menuActions)
+            OverviewMoreMenu(source: source, side: d, glyph: theme.metrics.toolbarGlyph, actions: menuActions)
                 .equatable()
                 .cmuxTabsGlassEffect(.regular.interactive(), in: .circle)
                 .position(x: layout.bandMaxX - 20 - d / 2, y: y)

@@ -97,7 +97,6 @@ struct OverviewNewTabMenu: View, Equatable {
     let options: [TabsKitNewTabOption]
     let side: CGFloat
     let actions: MenuActions<OverviewMenuAction>
-    @Environment(\.tabsKitTheme) private var theme
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.options == b.options && a.side == b.side && a.actions === b.actions
@@ -134,7 +133,10 @@ struct OverviewNewTabMenu: View, Equatable {
 
     private var plusGlyph: some View {
         Image(systemName: "plus").font(.system(size: 22, weight: .regular))
-            .foregroundStyle(theme.colors.label)
+            // The system's label color (the theme's `label` pair is the same black and white): no
+            // read of the environment's theme, which is a new value on each write around the grid
+            // (its colors are new `UIColor` providers) and ran this menu again with every one.
+            .foregroundStyle(.primary)
             .frame(width: side, height: side).contentShape(.circle)
     }
 }
@@ -173,11 +175,12 @@ struct OverviewSelectMoreMenu: View, Equatable {
     let keys: [String]
     let links: [URL]
     let side: CGFloat
+    let glyph: CGFloat
     let actions: MenuActions<OverviewMenuAction>
-    @Environment(\.tabsKitTheme) private var theme
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.more == b.more && a.keys == b.keys && a.links == b.links && a.side == b.side && a.actions === b.actions
+        a.more == b.more && a.keys == b.keys && a.links == b.links && a.side == b.side && a.glyph == b.glyph
+            && a.actions === b.actions
     }
 
     var body: some View {
@@ -192,7 +195,7 @@ struct OverviewSelectMoreMenu: View, Equatable {
                 Button(title, systemImage: "link") { actions(.copy(links)) }
             }
         } label: {
-            Image(systemName: "ellipsis").font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
+            Image(systemName: "ellipsis").font(.system(size: glyph, weight: .medium))
                 .frame(width: side, height: side).contentShape(.rect)
                 .opacity(more.isEnabled ? 1 : 0.35)
         }
@@ -207,20 +210,21 @@ struct OverviewSelectMoreMenu: View, Equatable {
 struct OverviewMoreMenu<Source: TabsDataSource>: View, Equatable {
     let source: Source
     let side: CGFloat
+    let glyph: CGFloat
     let actions: MenuActions<OverviewMenuAction>
     /// `source`'s identity, compared off the main actor.
     private let sourceID: ObjectIdentifier
-    @Environment(\.tabsKitTheme) private var theme
 
-    init(source: Source, side: CGFloat, actions: MenuActions<OverviewMenuAction>) {
+    init(source: Source, side: CGFloat, glyph: CGFloat, actions: MenuActions<OverviewMenuAction>) {
         self.source = source
         self.side = side
+        self.glyph = glyph
         self.actions = actions
         sourceID = ObjectIdentifier(source)
     }
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.sourceID == b.sourceID && a.side == b.side && a.actions === b.actions
+        a.sourceID == b.sourceID && a.side == b.side && a.glyph == b.glyph && a.actions === b.actions
     }
 
     var body: some View {
@@ -233,8 +237,8 @@ struct OverviewMoreMenu<Source: TabsDataSource>: View, Equatable {
             OverviewHostMenu(source: source, actions: actions)
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: theme.metrics.toolbarGlyph, weight: .medium))
-                .foregroundStyle(theme.colors.label)
+                .font(.system(size: glyph, weight: .medium))
+                .foregroundStyle(.primary)
                 .frame(width: side, height: side)
                 .contentShape(.circle)
         }
