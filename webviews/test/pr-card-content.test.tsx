@@ -321,6 +321,48 @@ test("a read that answered nothing and is not running says nothing, instead of r
   expect(body.textContent).toContain("manaflow-ai/cmux#22777");
 });
 
+test("known title and state reserve detail rows while a hover read is running", async () => {
+  const known = { ...KNOWN, title: "Cached hover title", state: "open" };
+  const { body } = await card({ pullRequest: null, reading: true }, PR_URL, known);
+  expect(body.dataset.cardState).toBe("header-known");
+  expect(body.querySelector(".acpmux-pr-card__title")?.textContent).toBe("Cached hover title");
+  expect(body.querySelector(".acpmux-pr-card__glyph")?.getAttribute("data-state")).toBe("open");
+  expect([...body.querySelectorAll<HTMLElement>("[data-placeholder]")].map((row) => row.dataset.placeholder)).toEqual([
+    "who",
+    "status",
+    "changes",
+    "branches",
+  ]);
+  expect(body.getAttribute("aria-busy")).toBe("true");
+});
+
+test("cached pull request details remain visible while a refresh is running", async () => {
+  const cached = pullRequest();
+  const { body } = await card({ pullRequest: cached, reading: true });
+  expect(body.dataset.cardState).toBe("ready");
+  expect(body.querySelector(".acpmux-pr-card__title")?.textContent).toBe(cached.title);
+  expect(body.querySelector("[data-placeholder]")).toBeNull();
+  expect(body.getAttribute("aria-busy")).toBe("true");
+});
+
+test("a settled refresh keeps cached details from replaying the load fade", async () => {
+  const cached = pullRequest();
+  const answer = { pullRequest: cached, reading: true };
+  const { body, act } = await card(answer);
+  const { prefetchPullRequest } = await import("../src/agent-session/acpmux/chips/pullRequestStore");
+
+  answer.reading = false;
+  await act(async () => {
+    prefetchPullRequest(PR_URL);
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+
+  expect(body.dataset.cardState).toBe("ready");
+  expect(body.querySelector("[data-placeholder]")).toBeNull();
+  expect(body.hasAttribute("data-load-fade")).toBe(false);
+});
+
 test("no answer yet: the card says it is reading and keeps asking the app, not GitHub", async () => {
   const { body, calls } = await card({ pullRequest: null, reading: true });
   // The placeholders hold the rows, so "reading…" is for screen readers: no line shows and then
