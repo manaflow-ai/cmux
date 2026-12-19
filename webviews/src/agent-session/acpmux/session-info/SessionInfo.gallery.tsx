@@ -1383,7 +1383,10 @@ export default componentEntry<Props>({
         },
       },
       play: async (ctx) => {
-        await ctx.waitFor(() => ctx.document.querySelector('[data-plan-limit="weekly_fable"]'));
+        const selector = '[data-plan-limit="weekly_fable"] .acpmux-session-info-row__name';
+        await ctx.waitFor(() => ctx.document.querySelector(selector));
+        const label = ctx.document.querySelector<HTMLElement>(selector)!;
+        if (label.scrollWidth > label.clientWidth) throw new Error("The weekly limit clips the Fable name");
       },
     },
     "usage-layout-flush": {

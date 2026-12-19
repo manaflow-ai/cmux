@@ -83,11 +83,9 @@
 }
 
 .acpmux-plan-usage-name {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .acpmux-plan-usage-reset {
@@ -95,7 +93,9 @@
   font-size: var(--text-detail);
   line-height: var(--text-detail--line-height);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+}
+.acpmux-plan-usage-row .acpmux-plan-usage-reset {
+  text-align: end;
 }
 
 .acpmux-plan-usage-value {
