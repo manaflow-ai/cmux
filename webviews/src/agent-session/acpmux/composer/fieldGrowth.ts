@@ -152,6 +152,57 @@ function watchMotionGate(field: HTMLElement, still: () => void): () => void {
 /** The motion running on each field (`.acpmux-md-field`), read by caretInView. */
 const moving = new WeakMap<HTMLElement, Motion>();
 
+// A landed box drops its held scroll as it takes the height its text fits: that scroll is told in the
+// next frame's scroll steps, after the finish (told before this frame's rAF). The field stays settling
+// until the frame after, so its last scroll is the motion's too. Cleared at once, every Shift-Return's
+// landing read as the reader's scroll (the key was aimed inside the field) and marked the field
+// scrolling (Leo, 2026-12-08: "the scroll thumb flickers intermittently").
+//
+// Frames are not a promise: WebKit can hold a visible page's frames back and not give them again. A
+// field left settling reads no scroll as the reader's (scrollers.ts isUserScroll) and never shows its
+// length thumb (composerScrollLane.ts), so the attribute also goes after UNSETTLE_BOUND_MS on a timer,
+// whichever comes first (Leo, 2026-12-09: "Give unsettle a timer fallback."). Two frames are 33 ms at
+// 60 Hz and past 130 ms on a busy main thread (entranceClock.ts); a bound under that would let a loaded
+// landing's own scroll read as the reader's again, so it is well past it: where frames run they win and
+// the timer is cleared. Stop condition: one timer per landing, cleared by whichever path ends it.
+export const UNSETTLE_BOUND_MS = 400;
+
+export type UnsettleClock = {
+  frame: (run: () => void) => unknown;
+  later: (run: () => void, ms: number) => unknown;
+  clear: (handle: unknown) => void;
+};
+
+const windowUnsettleClock = (): UnsettleClock | undefined =>
+  typeof requestAnimationFrame === "function"
+    ? {
+        frame: (run) => requestAnimationFrame(() => run()),
+        later: (run, ms) => setTimeout(run, ms),
+        clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+      }
+    : undefined;
+
+/** Ends `field`'s settling two frames on, or UNSETTLE_BOUND_MS on if frames do not come, unless it moves again. */
+export function unsettle(
+  field: HTMLElement,
+  clock: UnsettleClock | undefined = windowUnsettleClock(),
+  still: (field: HTMLElement) => boolean = (node) => !moving.has(node),
+): void {
+  if (!clock) {
+    field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+    return;
+  }
+  let done = false;
+  const end = () => {
+    if (done) return;
+    done = true;
+    clock.clear(timer);
+    if (still(field)) field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+  };
+  const timer = clock.later(end, UNSETTLE_BOUND_MS);
+  clock.frame(() => clock.frame(end));
+}
+
 /** Whether `scroller`'s move holds its text on the bottom edge now: the caret's own reveal waits for
  *  it to land (the text is already where it lands). */
 export function growthHoldsText(scroller: HTMLElement): boolean {
@@ -292,22 +343,6 @@ export function fieldGrowth(external: () => boolean): Plugin {
           tileSizes.set(tile, { width, height });
           tileObserver.observe(tile);
         }
-      };
-      // A landed box drops its held scroll as it takes the height its text fits: that scroll is told in the
-      // next frame's scroll steps, after the finish (told before this frame's rAF). The field stays settling
-      // until the frame after, so its last scroll is the motion's too. Cleared at once, every Shift-Return's
-      // landing read as the reader's scroll (the key was aimed inside the field) and marked the field
-      // scrolling (Leo, 2026-12-08: "the scroll thumb flickers intermittently").
-      const unsettle = (field: HTMLElement) => {
-        if (typeof requestAnimationFrame !== "function") {
-          field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
-          return;
-        }
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
-            if (!moving.has(field)) field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
-          }),
-        );
       };
       const land = (field: HTMLElement) => {
         const motion = moving.get(field);

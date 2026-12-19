@@ -12,7 +12,12 @@ import { importWithDom } from "./support/importWithDom";
 const { SCROLLING_ATTRIBUTE, SETTLING_SCROLLER_ATTRIBUTE, markScrolling, unmarkScrolling } = await importWithDom(
   () => import("../src/scrollers"),
 );
-const { flashThumbOnLength } = await importWithDom(() => import("../src/agent-session/acpmux/composerScrollLane"));
+const { flashThumbOnLength, PENDING_BOUND_MS } = await importWithDom(
+  () => import("../src/agent-session/acpmux/composerScrollLane"),
+);
+const { unsettle, UNSETTLE_BOUND_MS } = await importWithDom(
+  () => import("../src/agent-session/acpmux/composer/fieldGrowth"),
+);
 const { markGrowthPending } = await importWithDom(
   () => import("../src/agent-session/acpmux/composer/fieldGrowthEvent"),
 );
@@ -130,4 +135,99 @@ test("a growth that starts settling drops the mark its edit's frame left", () =>
   expect(element.hasAttribute(SCROLLING_ATTRIBUTE)).toBe(false);
   expect(cleared).toEqual([7]);
   stop();
+});
+
+// Frames that never come (WebKit can hold a visible page's frames back and not give them again; Leo,
+// 2026-12-09: "Give unsettle a timer fallback."): each wait on frames ends on its timer bound instead.
+type Later = { run: () => void; ms: number; cleared: boolean };
+function stalledClock() {
+  const timers: Later[] = [];
+  let handles = 0;
+  const frameRequests: (() => void)[] = [];
+  return {
+    timers,
+    frameRequests,
+    clock: {
+      frame: (run: () => void) => {
+        frameRequests.push(run);
+        return ++handles;
+      },
+      cancelFrame: () => {},
+      later: (run: () => void, ms: number) => {
+        const timer = { run, ms, cleared: false };
+        timers.push(timer);
+        return timer;
+      },
+      clear: (handle: unknown) => {
+        (handle as Later).cleared = true;
+      },
+    },
+  };
+}
+
+test("with no frames, an edit whose growth never starts is decided on the timer: past the cap it is marked", () => {
+  const { element, size, report, stop } = field();
+  stop();
+  const stalled = stalledClock();
+  const halt = flashThumbOnLength(element, stalled.clock);
+  report();
+  markGrowthPending(element, true);
+  size.scroll = 60;
+  report();
+  // No frame runs: without a bound the field was never decided, its thumb dead until the next growth.
+  expect(element.hasAttribute(SCROLLING_ATTRIBUTE)).toBe(false);
+  expect(stalled.timers).toHaveLength(1);
+  expect(stalled.timers[0]!.ms).toBe(PENDING_BOUND_MS);
+  stalled.timers[0]!.run();
+  expect(element.hasAttribute(SCROLLING_ATTRIBUTE)).toBe(true);
+  halt();
+});
+
+test("frames that come decide the edit and clear the timer", () => {
+  const { element, size, report, stop } = field();
+  stop();
+  const stalled = stalledClock();
+  const halt = flashThumbOnLength(element, stalled.clock);
+  report();
+  markGrowthPending(element, true);
+  size.scroll = 60;
+  report();
+  markGrowthPending(element, false);
+  stalled.frameRequests.shift()!();
+  expect(element.hasAttribute(SCROLLING_ATTRIBUTE)).toBe(true);
+  expect(stalled.timers[0]!.cleared).toBe(true);
+  halt();
+});
+
+test("with no frames, a landed field stops settling on the timer, unless it moves again", () => {
+  const { element, stop } = field();
+  stop();
+  const stalled = stalledClock();
+  element.setAttribute(SETTLING_SCROLLER_ATTRIBUTE, "");
+  unsettle(element, stalled.clock, () => true);
+  // No frame runs: without a bound the field stayed settling, every scroll read as the motion's.
+  expect(element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE)).toBe(true);
+  expect(stalled.timers).toHaveLength(1);
+  expect(stalled.timers[0]!.ms).toBe(UNSETTLE_BOUND_MS);
+  stalled.timers[0]!.run();
+  expect(element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE)).toBe(false);
+  // A field that started moving again keeps settling.
+  const again = stalledClock();
+  element.setAttribute(SETTLING_SCROLLER_ATTRIBUTE, "");
+  unsettle(element, again.clock, () => false);
+  again.timers[0]!.run();
+  expect(element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE)).toBe(true);
+});
+
+test("two frames that come end settling and clear the timer", () => {
+  const { element, stop } = field();
+  stop();
+  const stalled = stalledClock();
+  element.setAttribute(SETTLING_SCROLLER_ATTRIBUTE, "");
+  unsettle(element, stalled.clock, () => true);
+  stalled.frameRequests.shift()!();
+  expect(element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE)).toBe(true);
+  stalled.frameRequests.shift()!();
+  expect(element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE)).toBe(false);
+  expect(stalled.timers[0]!.cleared).toBe(true);
 });
