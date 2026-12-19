@@ -1,4 +1,5 @@
 public import CmuxNextSettings
+public import CmuxNextWakeups
 public import Foundation
 
 /// What each agent chat's page last read of it, so the same chat opened in another tab draws at
@@ -201,18 +202,55 @@ public final class AgentPaneTailCache {
         await disk?.settled()
     }
 
-    /// Warms up to `limit` recent chat tails from the disk tier into memory off the main thread so
-    /// the first sidebar click after launch hands its tail over synchronously on `adoptSession`.
-    public func prewarmRecentFromDisk(limit: Int = 24) {
-        guard let disk, acceptsTails else { return }
+    /// Prefetches up to `limit` recent chat tails and up to `snapshotLimit` companion chat snapshots
+    /// from `state` off the main thread starting in `main` (alongside launch images and terminal frames),
+    /// so relaunched chat tabs hit memory synchronously in `AgentPageResources.readyResource` and `chat.tail.get`.
+    public func prefetchAtLaunch(state: URL?, on work: BackgroundWork, limit: Int = 24, snapshotLimit: Int = 12) {
+        guard let state, acceptsTails, limit > 0 else { return }
         let generation = generation
-        // task-owner: one bounded launch prewarm of recent tails from disk into memory
-        Task { [weak self] in
+        work.post(.userVisible, mayBlock: .files) {
+            let tailsDir = state.appending(path: "agent-chat-tails", directoryHint: .isDirectory)
+            let snapshotsDir = state.appending(path: "agent-chat-snapshots", directoryHint: .isDirectory)
+            let recent = AgentPaneTailDisk.loadRecent(in: tailsDir, limit: limit, limitBytes: Self.bytes,
+                                                      accepts: { AgentPaneTailCache.holds($0) })
+            guard !recent.isEmpty else { return }
+            let snapSessions = Array(recent.map(\.sessionId).suffix(max(0, snapshotLimit)))
+            var loadedSnapshots: [(sessionId: String, snapshot: JSONValue)] = []
+            for sessionId in snapSessions {
+                if let snap = AgentPaneTailDisk.loadSession(sessionId, in: snapshotsDir,
+                                                            limitBytes: AgentPaneChatSnapshots.bytes,
+                                                            accepts: { AgentPaneChatSnapshots.holds($0) }) {
+                    loadedSnapshots.append((sessionId, snap))
+                }
+            }
+            MainDelivery().run {
+                let cache = AgentPaneTailCache.shared
+                guard generation == cache.generation, cache.acceptsTails else { return }
+                for (sessionId, tail) in recent {
+                    guard cache.tail(for: sessionId) == nil, cache.reads[sessionId] == nil else { continue }
+                    cache.hold(tail, for: sessionId)
+                }
+                cache.snapshots.seedPrewarmed(loadedSnapshots, generation: generation)
+            }
+        }
+    }
+
+    /// Warms up to `limit` recent chat tails and their companion chat snapshots from the disk tier
+    /// into memory off the main thread so relaunched tabs and first sidebar clicks hit memory synchronously.
+    @discardableResult
+    public func prewarmRecentFromDisk(limit: Int = 24) -> Task<Void, Never>? {
+        guard let disk, acceptsTails else { return nil }
+        let generation = generation
+        // task-owner: one bounded launch prewarm of recent tails and companion snapshots from disk into memory
+        return Task { [weak self] in
             let recent = await disk.readRecent(limit: limit)
             guard let self, generation == self.generation, acceptsTails, !recent.isEmpty else { return }
             for (sessionId, tail) in recent {
                 guard self.tail(for: sessionId) == nil, reads[sessionId] == nil else { continue }
                 hold(tail, for: sessionId)
+            }
+            if let snapTask = snapshots.prewarm(sessions: Array(recent.map(\.sessionId).suffix(12))) {
+                await snapTask.value
             }
         }
     }

@@ -128,6 +128,37 @@ public final class AgentPaneChatSnapshots {
         return read
     }
 
+    /// Seeds prefetched `(sessionId, snapshot)` pairs into the in-memory LRU without overwriting
+    /// fresher writes or surviving a sign-out.
+    func seedPrewarmed(_ loaded: [(sessionId: String, snapshot: JSONValue)], generation: UInt64) {
+        let cache = AgentPaneTailCache.shared
+        guard generation == cache.generation, cache.acceptsTails else { return }
+        for (sessionId, snapshot) in loaded {
+            guard memory.allSatisfy({ $0.sessionId != sessionId }), newest[sessionId] == nil else { continue }
+            holdInMemory(snapshot, for: sessionId)
+        }
+    }
+
+    /// Warms snapshots for `sessionIds` from the configured disk tier into memory off the main thread
+    /// so `AgentPageResources.readyResource` serves `__snapshot/chat.js` synchronously without disk wait.
+    @discardableResult
+    public func prewarm(sessions sessionIds: [String]) -> Task<Void, Never>? {
+        let cache = AgentPaneTailCache.shared
+        guard let disk, cache.acceptsTails, !sessionIds.isEmpty else { return nil }
+        let generation = cache.generation
+        let targets = Array(sessionIds.suffix(Self.memoryCapacity))
+        // task-owner: bounded launch prewarm of recent chat snapshots into memory
+        return Task { [weak self] in
+            var loaded: [(sessionId: String, snapshot: JSONValue)] = []
+            for sessionId in targets {
+                guard let self, generation == AgentPaneTailCache.shared.generation, AgentPaneTailCache.shared.acceptsTails else { return }
+                if self.memory.contains(where: { $0.sessionId == sessionId }) || self.newest[sessionId] != nil { continue }
+                if let snap = await disk.read(sessionId) { loaded.append((sessionId, snap)) }
+            }
+            self?.seedPrewarmed(loaded, generation: generation)
+        }
+    }
+
     /// Forgets every copy (sign-out, with the tails).
     func clear() {
         newest.removeAll()

@@ -72,7 +72,7 @@ public struct CmuxNextApp {
         let launchImages = AgentPaneLaunchImages(state: state), relaunchWake = AgentPaneRelaunchWake(directory: state), chromium = CEFLaunchPrefetch()
         launchImages.prefetch(on: work) { DebugTimings.markLaunch($0) }; chromium.start(on: work) { claim != .launchBeside && launchImages.savedPagesExist() } // a restored Chromium page's framework
         TerminalLaunchFrames.beside(state).prefetch(on: work, mark: { DebugTimings.markLaunch($0) }, markAt: { DebugTimings.markLaunch($0, at: $1) })
-        relaunchWake.begin(on: work)
+        relaunchWake.begin(on: work); AgentPaneTailCache.shared.prefetchAtLaunch(state: state, on: work)
         // The bundled CLI's Cloud environment read, off the main thread while AppKit starts; the daemon starts after it.
         let cloudEnvironment = CloudEnvironmentBootstrap.startAtLaunch(work: work); let settingsRead = SettingsController.startLaunchRead(buildDefaults: .thisBuild) { DebugTimings.markLaunch($0) }; let debugTunablesRead = DebugSettingsService.startLaunchRead(launch: environment.launch) // and the settings + debug-tunables files: from AppDelegate's init they started ~37 ms later and tunables landed after frame 1
         let sidebarSnapshotRead = environment.sidebarSnapshotFile?.startLaunchRead(on: work) ?? Task { nil }; let keptChatFacesRead = KeptChatFacesFile.startLaunchRead(beside: environment.sidebarSnapshotFile?.url, on: work)

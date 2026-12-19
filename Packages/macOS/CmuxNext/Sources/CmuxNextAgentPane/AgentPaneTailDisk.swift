@@ -124,35 +124,45 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         writer.flushNow()
         return await withCheckedContinuation { (done: CheckedContinuation<[(sessionId: String, tail: JSONValue)], Never>) in
             queue.async {
-                let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
-                guard let files = try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
-                else {
-                    done.resume(returning: [])
-                    return
-                }
-                let dated = files
-                    .filter { $0.pathExtension == "json" }
-                    .map { file -> (URL, Date, Int) in
-                        let values = try? file.blockingResourceValues(forKeys: keys)
-                        return (file, values?.contentModificationDate ?? .distantPast, values?.fileSize ?? 0)
-                    }
-                    .sorted(by: { $0.1 > $1.1 })
-                var loaded: [(sessionId: String, tail: JSONValue)] = []
-                var total = 0
-                for (file, _, size) in dated {
-                    guard loaded.count < limit else { break }
-                    if size <= 0 || size > limitBytes || (total + size > maxTotalBytes && !loaded.isEmpty) { continue }
-                    guard let tail = Self.load(file, limit: limitBytes, accepts: accepts),
-                          let sessionId = Self.sessionId(of: tail),
-                          !sessionId.isEmpty,
-                          Self.filename(for: sessionId) == file.lastPathComponent
-                    else { continue }
-                    loaded.append((sessionId, tail))
-                    total += size
-                }
-                done.resume(returning: loaded.reversed())
+                done.resume(returning: Self.loadRecent(in: directory, limit: limit, maxTotalBytes: maxTotalBytes,
+                                                       limitBytes: limitBytes, accepts: accepts))
             }
         }
+    }
+
+    /// Synchronous off-main helper shared by ``readRecent`` and launch prefetch in `main`.
+    static func loadRecent(in directory: URL, limit: Int, maxTotalBytes: Int = 6 * 1024 * 1024,
+                           limitBytes: Int, accepts: @Sendable (JSONValue) -> Bool) -> [(sessionId: String, tail: JSONValue)] {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+        guard let files = try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
+        else { return [] }
+        let dated = files
+            .filter { $0.pathExtension == "json" }
+            .map { file -> (URL, Date, Int) in
+                let values = try? file.blockingResourceValues(forKeys: keys)
+                return (file, values?.contentModificationDate ?? .distantPast, values?.fileSize ?? 0)
+            }
+            .sorted(by: { $0.1 > $1.1 })
+        var loaded: [(sessionId: String, tail: JSONValue)] = []
+        var total = 0
+        for (file, _, size) in dated {
+            guard loaded.count < limit else { break }
+            if size <= 0 || size > limitBytes || (total + size > maxTotalBytes && !loaded.isEmpty) { continue }
+            guard let tail = Self.load(file, limit: limitBytes, accepts: accepts),
+                  let sessionId = Self.sessionId(of: tail),
+                  !sessionId.isEmpty,
+                  Self.filename(for: sessionId) == file.lastPathComponent
+            else { continue }
+            loaded.append((sessionId, tail))
+            total += size
+        }
+        return loaded.reversed()
+    }
+
+    /// Loads one keyed JSON payload (`<sha256(sessionId)>.json`) directly from `directory` off the main thread.
+    static func loadSession(_ sessionId: String, in directory: URL, limitBytes: Int,
+                            accepts: @Sendable (JSONValue) -> Bool) -> JSONValue? {
+        load(directory.appending(path: filename(for: sessionId)), limit: limitBytes, accepts: accepts)
     }
 
     private static func filename(for sessionId: String) -> String {
