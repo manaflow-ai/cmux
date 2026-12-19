@@ -295,18 +295,26 @@ public struct TerminalTabCard: View {
         cardContent.accessibilityHidden(true)
     }
 
+    /// Page points under a terminal's rows at rest: the bottom bar's inset and the dock (the key
+    /// row and the composer), less the 6 pt a still's last row keeps over them. The whole dock,
+    /// as a page starts with: what a grid's cards of one shape end above (`TabsKitCardShape.viewport`).
+    @MainActor
+    public static func bottomChrome(insets: EdgeInsets, visibility: TerminalDockVisibility = TerminalDockVisibility()) -> CGFloat {
+        insets.bottom + TerminalDockMetrics().restingStackHeight(
+            lineHeight: UIFont.preferredFont(forTextStyle: .body).lineHeight, visibility: visibility) - 6
+    }
+
     /// The still's place on a card `width` wide that shows `width x aspect` points of the page.
     private static func crop(model: TerminalModel, image: UIImage, insets: EdgeInsets, width: CGFloat, aspect: CGFloat) -> TerminalCardCrop {
         let scale = width / max(1, image.size.width)
         // A still holds the rows only (qa11): the card ends just under the
         // last row, which rests on the dock's top (the key row) at rest.
-        let composer = TerminalDockMetrics().restingStackHeight(
-            lineHeight: UIFont.preferredFont(forTextStyle: .body).lineHeight,
-            visibility: TerminalDockVisibility(chromeHidden: model.chromeHidden, composerPresented: model.composerPresented))
+        let chrome = bottomChrome(insets: insets, visibility: TerminalDockVisibility(chromeHidden: model.chromeHidden,
+                                                                                    composerPresented: model.composerPresented))
         // And no lower than the rows drawn: a short screen is shown from its top (`bottomTrim`).
         let imageHeight = image.size.height * scale
         return TerminalCardCrop(width: width, imageHeight: imageHeight,
-                                bottomTrim: TerminalCardCrop.bottomTrim(chrome: (insets.bottom + composer - 6) * scale, imageHeight: imageHeight,
+                                bottomTrim: TerminalCardCrop.bottomTrim(chrome: chrome * scale, imageHeight: imageHeight,
                                                                         rowsEnd: model.snapshotRowsEnd, margin: 6 * scale),
                                 aspect: aspect)
     }

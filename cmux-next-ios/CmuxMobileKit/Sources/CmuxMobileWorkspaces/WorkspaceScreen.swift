@@ -94,6 +94,8 @@ public struct WorkspaceScreen: View {
     @AppStorage(CmuxMobilePreferences.Key.quickSlide) private var quickSlide = CmuxMobilePreferences.defaultQuickSlide
     /// Developer switch `devswitch.tabs.quickSlideLanding`: how the dock's card becomes the page.
     @AppStorage(CmuxMobilePreferences.Key.quickSlideLanding) private var quickSlideLanding = CmuxMobilePreferences.defaultQuickSlideLanding
+    /// Developer switch `devswitch.tabs.cardShape`: what of its page a grid card shows.
+    @AppStorage(DevSwitch.tabsCardShape.key) private var cardShapeSwitch = ""
     #if DEBUG
     private let director = WorkspaceDemoDirector.shared
     #endif
@@ -140,12 +142,24 @@ public struct WorkspaceScreen: View {
         return scheme != appearance
     }
 
+    /// The grid's card shape for the switch's stored value: in a Debug or Demo build the stored
+    /// shape, else the switch's default (A, between the bars); Safari's in a release build, which
+    /// has no Developer page to change it back on.
+    static func cardShape(_ stored: String) -> TabsKitCardShape {
+        #if DEBUG
+        TabsKitCardShape(rawValue: DevSwitch.tabsCardShape.allows(stored) ? stored : DevSwitch.tabsCardShape.defaultValue) ?? .safari
+        #else
+        .safari
+        #endif
+    }
+
     private var tabsTheme: TabsKitTheme {
         var theme = TabsKitTheme.mobile
         theme.metrics.controlsEdge = toolbarPlacement.controlsEdge
         theme.metrics.toolbarStyle = horizontalTabs ? .pagedTabs : .address
         theme.metrics.quickSlide = TabsKitQuickSlide(rawValue: quickSlide) ?? .off
         theme.metrics.quickSlideLanding = TabsKitQuickSlideLanding(rawValue: quickSlideLanding) ?? .snapshot
+        theme.metrics.cardShape = Self.cardShape(cardShapeSwitch)
         if let splitDetail {
             theme.metrics.exitSymbol = WorkspaceSplitDetail.toggleSymbol
             theme.metrics.exitLabel = splitDetail.toggleLabel
