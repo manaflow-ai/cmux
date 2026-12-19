@@ -64,7 +64,7 @@ struct HandlerCoverageTests {
         #expect(reason?.contains("Update cmux") != true)
     }
 
-    @Test func cloudMachineListUsesTheV2DiscoveryHandler() {
+    @Test func cloudMachineListUsesTheDiscoveryHandler() {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         let id: ActionID = "cloudListMachines"

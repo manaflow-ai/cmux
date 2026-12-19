@@ -13,23 +13,25 @@ struct CloudMachineDiscoveryTests {
 
     @MainActor final class Fixture {
         var signedIn = true
+        var platformUserID: String? = "user_fixture"
         var team: String? = "team_fixture"
         var released = true
         var unavailable: String?
         var calls: [Value] = []
-        var restore: () -> Void = {}
+        var restore: @MainActor () async -> Void = {}
         var respond: (Int) throws -> Value = { _ in .object(["machines": .array([]), "next_cursor": .null]) }
         let registry = ActionRegistry(catalog: [
             ActionDescriptor(id: "cloudListMachines", title: "List", category: .cloud),
             ActionDescriptor(id: "cloudDiagnostics", title: "Diagnostics", category: .cloud),
         ])
 
-        func bind() {
-            let reader = CloudMachineDiscovery(restore: { [unowned self] in self.restore() }, scope: { [unowned self] in
+        func bind(listWait: Duration = .seconds(25)) {
+            let reader = CloudMachineDiscovery(listWait: listWait, restore: { [unowned self] in await self.restore() }, scope: { [unowned self] in
                 let account = CloudDiagnosticsReport.Account(
                     backend: "https://fixture.invalid", backendKind: "fixture", signedIn: self.signedIn,
                     email: nil, teamID: self.team, teamName: "Fixture", unavailable: self.unavailable)
-                return .init(account: account, userID: self.signedIn ? "user_fixture" : nil, released: self.released)
+                return .init(account: account, userID: self.signedIn ? "login_fixture" : nil,
+                             platformUserID: self.signedIn ? self.platformUserID : nil, released: self.released)
             }, appOp: { [unowned self] op, args, key, origin in
                 #expect(op == "cloud.machine.list")
                 #expect(key == nil)
@@ -66,7 +68,7 @@ struct CloudMachineDiscoveryTests {
             let first = page % 2 == 1
             let rows: [Value] = (first ? ["running", "paused"] : ["starting", "failed"]).map { status in
                 .object(["id": .string("vm-" + status), "name": .string(status + "-box"), "status": .string(status),
-                         "classic": .bool(first), "creator": .string("user_fixture"), "private": .string("omit-me")])
+                         "classic": .bool(first), "creator": .string(first ? "user_other" : "user_fixture"), "private": .string("omit-me")])
             }
             return .object(["machines": .array(rows), "next_cursor": first ? .string("second") : .null])
         }
@@ -74,10 +76,15 @@ struct CloudMachineDiscoveryTests {
         let list = try await fixture.run()
         #expect(list["loaded"] == .bool(true))
         #expect(list["count"] == .int(4))
+        guard case .object(let account)? = list["account"] else { Issue.record("missing account"); return }
+        #expect(account["user"] == .string("user_fixture"))
+        #expect(account["user_id"] == .string("login_fixture"))
+        #expect(account["team_id"] == .string("team_fixture"))
         #expect(fixture.calls == [.object(["limit": .number(100)]), .object(["limit": .number(100), "cursor": .string("second")])])
         guard case .array(let rows)? = list["machines"] else { Issue.record("missing machine rows"); return }
         let report = try await fixture.run("cloudDiagnostics")
         guard case .string(let details)? = report["details"] else { Issue.record("missing details"); return }
+        #expect(report["summary"] == .string("failed-box: " + CloudStrings.failedTitle))
         let decoded = try JSONDecoder().decode(Value.self, from: Data(details.utf8))
         let machines = try #require(decoded["machines"]?.arrayValue)
         #expect(!details.contains("omit-me"))
@@ -89,6 +96,8 @@ struct CloudMachineDiscoveryTests {
             #expect(fields["title"] == .string(status + "-box"))
             #expect(fields["owner"] == .string("team"))
             #expect(fields["status"] == .string(status))
+            let creator = ["running", "paused"].contains(status) ? "user_other" : "user_fixture"
+            #expect(fields["created_by"] == .string(creator))
         }
         #expect(machines.compactMap { $0["status"]?.stringValue } == ["running", "paused", "starting", "failed"])
     }
@@ -110,6 +119,50 @@ struct CloudMachineDiscoveryTests {
         #expect(fixture.calls.count == 1)
     }
 
+    @Test func deadlineReturnsPendingInsteadOfAnEmptyInventory() async throws {
+        let fixture = Fixture()
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        defer { continuation.finish() }
+        fixture.restore = { for await _ in stream { break } }
+        fixture.bind(listWait: .zero)
+        let list = try await fixture.run()
+        #expect(list["pending"] == .bool(true))
+        #expect(list["loaded"] == .bool(false))
+        #expect(list["machines"] == .array([]))
+        #expect(fixture.calls.isEmpty)
+    }
+
+    @Test func personalInventoryAndUnknownFutureStatus() async throws {
+        let fixture = Fixture()
+        fixture.team = nil
+        fixture.respond = { _ in
+            let rows: [Value] = ["provisioning", "pausing", "deleting", "future"].map { status in
+                .object(["id": .string("vm-" + status), "status": .string(status)])
+            }
+            return .object(["machines": .array(rows), "next_cursor": .null])
+        }
+        fixture.bind()
+        let list = try await fixture.run()
+        guard case .array(let rows)? = list["machines"] else { Issue.record("missing rows"); return }
+        #expect(rows.count == 4)
+        for (row, status) in zip(rows, ["provisioning", "pausing", "deleting", "unknown"]) {
+            guard case .object(let fields) = row else { Issue.record("invalid row"); return }
+            #expect(fields["owner"] == .string("personal"))
+            #expect(fields["status"] == .string(status))
+            #expect(fields["title"] == fields["machine_id"])
+        }
+    }
+
+    @Test func missingPlatformIdentityNeverExposesUnscopedCreators() async throws {
+        let fixture = Fixture()
+        fixture.platformUserID = nil
+        fixture.bind()
+        let list = try await fixture.run()
+        #expect(list["loaded"] == .bool(false))
+        #expect(list["machines"] == .array([]))
+        #expect(fixture.calls.isEmpty)
+    }
+
     @Test func closedGateAndPolicyNeverRead() async throws {
         let fixture = Fixture()
         fixture.released = false
@@ -124,7 +177,7 @@ struct CloudMachineDiscoveryTests {
         #expect(fixture.calls.isEmpty)
     }
 
-    @Test(arguments: ["missing", "type", "empty", "loop", "bad-row", "bad-page", "refused", "switch", "sign-out"])
+    @Test(arguments: ["missing", "type", "empty", "loop", "bad-row", "bad-page", "refused", "switch", "sign-out", "identity", "gate", "policy", "long", "oversized"])
     func incompleteReadsNeverPublishAPartialList(_ problem: String) async throws {
         let fixture = Fixture()
         fixture.respond = { [weak fixture] page in
@@ -140,7 +193,12 @@ struct CloudMachineDiscoveryTests {
             case "loop": reply["next_cursor"] = .string("again")
             case "bad-row": reply["machines"] = .array([.object([:])])
             case "bad-page": reply["machines"] = nil
+            case "long": reply["next_cursor"] = .string(String(repeating: "a", count: 513))
+            case "oversized": reply["machines"] = .array(Array(repeating: .object(["id": .string("vm-a"), "status": .string("running")]), count: 101))
             case "switch": fixture?.team = "team_other"
+            case "identity": fixture?.platformUserID = "user_other"
+            case "gate": fixture?.released = false
+            case "policy": fixture?.unavailable = "Disabled by fixture policy"
             case "sign-out": fixture?.signedIn = false
             default: throw CloudAPIError.notSignedIn
             }
@@ -152,6 +210,16 @@ struct CloudMachineDiscoveryTests {
         #expect(list["machines"] == .array([]))
         #expect(list["last_error"] != .null)
         #expect(fixture.calls.count == 2)
+    }
+
+    @Test func unboundedDistinctCursorsStopAtThePageLimit() async throws {
+        let fixture = Fixture()
+        fixture.respond = { page in .object(["machines": .array([]), "next_cursor": .string("page-\(page)")]) }
+        fixture.bind()
+        let list = try await fixture.run()
+        #expect(list["loaded"] == .bool(false))
+        #expect(list["last_error"] == .string(CloudStrings.apiUnreadable))
+        #expect(fixture.calls.count == 100)
     }
 
     @Test func failedReadExplainsDiagnostics() async throws {

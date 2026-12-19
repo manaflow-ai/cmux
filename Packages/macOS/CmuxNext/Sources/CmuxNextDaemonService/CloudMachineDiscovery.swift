@@ -11,25 +11,29 @@ public struct CloudMachineDiscovery {
     public struct Scope: Equatable {
         var account: CloudDiagnosticsReport.Account
         var userID: String?
+        var platformUserID: String?
         var released: Bool
 
-        public init(account: CloudDiagnosticsReport.Account, userID: String?, released: Bool) {
+        public init(account: CloudDiagnosticsReport.Account, userID: String?, platformUserID: String?, released: Bool) {
             self.account = account
             self.userID = userID
+            self.platformUserID = platformUserID
             self.released = released
         }
 
-        var allowed: Bool { released && account.unavailable == nil && account.signedIn && userID != nil }
+        var allowed: Bool { released && account.unavailable == nil && account.signedIn && userID != nil && platformUserID != nil }
     }
 
+    private let listWait: Duration
     private let restore: @MainActor () async -> Void
     private let scope: @MainActor () -> Scope
     private let appOp: CloudAppOp
     private let rules: CloudHandlerRules
     private let errorText: @MainActor (any Error) -> String
 
-    public init(restore: @escaping @MainActor () async -> Void, scope: @escaping @MainActor () -> Scope,
+    public init(listWait: Duration = .seconds(25), restore: @escaping @MainActor () async -> Void, scope: @escaping @MainActor () -> Scope,
                 appOp: @escaping CloudAppOp, rules: CloudHandlerRules, errorText: @escaping @MainActor (any Error) -> String) {
+        self.listWait = listWait
         self.restore = restore
         self.scope = scope
         self.appOp = appOp
@@ -50,7 +54,7 @@ public struct CloudMachineDiscovery {
             }
             // task-owner: the registry tracks this action until its network read resolves.
             let answer: ActionResultWork = Task {
-                if let answer = await work.firstAnswer(within: .seconds(25)) { return answer }
+                if let answer = await work.firstAnswer(within: listWait) { return answer }
                 work.cancel()
                 var pending = Inventory(scope: scope()).fields(rules)
                 pending["pending"] = .bool(true)
@@ -85,6 +89,7 @@ public struct CloudMachineDiscovery {
         let before = scope()
         guard before.released, before.account.unavailable == nil else { return Inventory(scope: before) }
         await restore()
+        guard !Task.isCancelled else { return Inventory(scope: before, error: CloudStrings.failedTitle) }
         let initial = scope()
         guard initial.allowed else { return Inventory(scope: initial, error: initial.account.signedIn ? CloudStrings.failedTitle : nil) }
         do {
@@ -142,14 +147,16 @@ public struct CloudMachineDiscovery {
                 ]
                 return facts.compacted
             }
-            let list: [String: Any] = ["loaded": machines != nil, "team": account.teamID != nil,
+            var list: [String: Any] = ["loaded": machines != nil, "team": account.teamID != nil,
                                        "signedIn": account.signedIn, "machines": rows]
+            // AutoCloud compares the platform user with each creator. Sandbox account
+            // scoping also needs the original sign-in user and team.
+            if account.signedIn { list["user"] = scope.platformUserID }
             var fields = rules.fields("cloud_handler_machine_list", ["list": list])
-            fields["account"] = .object([
-                "signed_in": .bool(account.signedIn),
-                "user_id": account.signedIn ? scope.userID.map(ActionResultValue.string) ?? .null : .null,
-                "team_id": account.signedIn ? account.teamID.map(ActionResultValue.string) ?? .null : .null,
-            ])
+            guard case .object(var identity)? = fields["account"] else { return [:] }
+            identity["user_id"] = account.signedIn ? scope.userID.map(ActionResultValue.string) ?? .null : .null
+            identity["team_id"] = account.signedIn ? account.teamID.map(ActionResultValue.string) ?? .null : .null
+            fields["account"] = .object(identity)
             fields["last_error"] = error.map(ActionResultValue.string) ?? .null
             return fields
         }
@@ -158,7 +165,7 @@ public struct CloudMachineDiscovery {
             let account = scope.account
             let rows: [[String: String]] = (machines ?? []).map { machine in
                 var row = ["title": machine.title]
-                row["failure"] = machine.lastChangeFailure?.text
+                row["failure"] = machine.lastChangeFailure?.text ?? (machine.shownStatus == .failed ? CloudStrings.failedTitle : nil)
                 return row
             }
             let facts: [String: Any] = [

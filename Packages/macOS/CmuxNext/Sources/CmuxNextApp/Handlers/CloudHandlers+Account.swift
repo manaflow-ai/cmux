@@ -41,7 +41,7 @@ extension CloudHandlers {
                     backend: cloud.configuration.apiBaseURL.absoluteString, backendKind: String(describing: cloud.configuration.backend),
                     signedIn: cloud.isSignedIn, email: cloud.auth.user?.primaryEmail, teamID: cloud.auth.teamID,
                     teamName: cloud.auth.teams.first { $0.id == cloud.auth.teamID }?.displayName, unavailable: reason())
-                return .init(account: account, userID: cloud.auth.user?.id, released: context.design.releaseGate("cloudRelease"))
+                return .init(account: account, userID: cloud.auth.user?.id, platformUserID: cloud.auth.platformUserID, released: context.design.releaseGate("cloudRelease"))
             },
             appOp: cloud.appOps, rules: CloudHandlerRules(), errorText: CloudStrings.errorText)
         discovery.install(into: registry, unavailable: reason, words: CloudHandlerRules.text) { summary, details in
