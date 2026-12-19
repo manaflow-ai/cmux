@@ -1103,9 +1103,17 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
     ] {
         launch.env.insert(k.into(), v);
     }
+    // A configured copy of the built-in endpoint needs the same
+    // protection, while a genuinely different issuer is left alone.
+    let mut configured = launch.clone();
+    requirements::prepare_chief_route(&meta, &mut configured, profile, false).await.unwrap();
+    assert_ne!(configured.argv, profile.argv);
+    let mut alternate = profile.clone();
+    *alternate.argv.last_mut().unwrap() = json!({"apiKeyHelper":"my-account-helper"}).to_string();
     let mut custom = launch.clone();
-    requirements::prepare_chief_route(&meta, &mut custom, profile, false).await.unwrap();
-    assert_eq!(custom.argv, profile.argv);
+    custom.argv.clone_from(&alternate.argv);
+    requirements::prepare_chief_route(&meta, &mut custom, &alternate, false).await.unwrap();
+    assert_eq!(custom.argv, alternate.argv);
     requirements::prepare_chief_route(&meta, &mut launch, profile, true).await.unwrap();
     assert_eq!(
         launch.env.get("ANTHROPIC_BASE_URL"),
@@ -1127,15 +1135,25 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
 
 #[tokio::test]
 async fn a_discovered_cmux_model_preserves_isolation_in_real_chief_launches() {
-    owner_models_fixture(false).await;
+    owner_models_fixture(false, false).await;
 }
 
 #[tokio::test]
 async fn a_discovered_cmux_model_uses_the_owner_for_the_compactor_without_exporting_app_access() {
-    owner_models_fixture(true).await;
+    owner_models_fixture(true, false).await;
 }
 
-async fn owner_models_fixture(compact: bool) {
+#[tokio::test]
+async fn a_saved_cmux_model_preserves_the_owner_on_a_regular_turn() {
+    owner_models_fixture(false, true).await;
+}
+
+#[tokio::test]
+async fn a_saved_cmux_model_pins_the_compactors_account() {
+    owner_models_fixture(true, true).await;
+}
+
+async fn owner_models_fixture(compact: bool, saved: bool) {
     use crate::config::{CMUX_MODELS_PROFILE, add_cmux_models};
     use cmux_cloud_client::backend::Backend;
     // Each simulated app gets its own home and environment. No global
@@ -1159,7 +1177,11 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
                 Backend::Production.owner_api()
             ),
         );
-        let name = if compact {
+        let name = if saved && compact {
+            "a_saved_cmux_model_pins_the_compactors_account"
+        } else if saved {
+            "a_saved_cmux_model_preserves_the_owner_on_a_regular_turn"
+        } else if compact {
             "a_discovered_cmux_model_uses_the_owner_for_the_compactor_without_exporting_app_access"
         } else {
             "a_discovered_cmux_model_preserves_isolation_in_real_chief_launches"
@@ -1193,7 +1215,17 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
         "/launcher/cmux",
         Some(Backend::Development.platform().into()),
     );
-    config.discovered.insert(CMUX_MODELS_PROFILE.to_owned());
+    let harness = if saved {
+        // Settings uses the same Claude endpoint, under the person's id.
+        // Its presence suppresses discovery of the built-in profile.
+        let profile = config.harnesses.remove(CMUX_MODELS_PROFILE).unwrap();
+        let id = "cmux-models";
+        config.harnesses.insert(id.into(), profile);
+        id
+    } else {
+        config.discovered.insert(CMUX_MODELS_PROFILE.to_owned());
+        CMUX_MODELS_PROFILE
+    };
     let hash = home
         .as_os_str()
         .as_encoded_bytes()
@@ -1210,11 +1242,11 @@ printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
         "Chief test prompt",
     )
     .unwrap();
-    config.presets.insert(name.clone(),serde_json::from_value(json!({"harness":CMUX_MODELS_PROFILE,"args":["--tools","","--setting-sources","project,local"],"systemPromptSha256":checksum})).unwrap());
-    let profile = config.harnesses.get(CMUX_MODELS_PROFILE).unwrap().clone();
+    config.presets.insert(name.clone(),serde_json::from_value(json!({"harness":harness,"args":["--tools","","--setting-sources","project,local"],"systemPromptSha256":checksum})).unwrap());
+    let profile = config.harnesses.get(harness).unwrap().clone();
     let store = crate::store::open(&config.store, &home).unwrap();
     let hub = Hub::new(config, store);
-    let meta:SessionMeta=serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":"chief-model","name":"model","harness":CMUX_MODELS_PROFILE,"cwd":home,"status":"idle","createdAt":1,"updatedAt":1,"preset":name})).unwrap();
+    let meta:SessionMeta=serde_json::from_value(json!({"schema":crate::store::META_SCHEMA,"id":"chief-model","name":"model","harness":harness,"cwd":home,"status":"idle","createdAt":1,"updatedAt":1,"preset":name})).unwrap();
     let launch = hub.spawn_profile_for(&meta, &profile, &BTreeMap::new()).await.unwrap();
     assert!(launch.argv.iter().any(|s| s == "--system-prompt-file"));
     assert!(launch.argv.windows(2).any(|w| w[0] == "--tools" && w[1].is_empty()));

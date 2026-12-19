@@ -100,11 +100,12 @@ pub(super) async fn prepare_chief_route(
     discovered: bool,
 ) -> Result<(), RpcError> {
     use crate::config::chief_builtins::{APP_ROUTE, COMPACTOR, cloud, compactor_route};
-    let model = discovered
-        && meta.harness == crate::config::CMUX_MODELS_PROFILE
-        && profile.kind == crate::config::HarnessKind::ClaudeStdio
-        && profile.env.contains_key(crate::byo_endpoint::CMUX_HELPER_TTL_ENV)
-        && profile.env.contains_key(crate::byo_endpoint::OWN_ENDPOINT_KEY);
+    let model = cloud::account_model(profile)
+        || (discovered
+            && meta.harness == crate::config::CMUX_MODELS_PROFILE
+            && profile.kind == crate::config::HarnessKind::ClaudeStdio
+            && profile.env.contains_key(crate::byo_endpoint::CMUX_HELPER_TTL_ENV)
+            && profile.env.contains_key(crate::byo_endpoint::OWN_ENDPOINT_KEY));
     if model && p.env.contains_key(COMPACTOR) {
         let mut launch = p.clone();
         launch.env = compactor_route(meta.preset.as_deref().unwrap_or_default())

@@ -201,7 +201,7 @@ fn model_settings(
         };
         let value: serde_json::Value = serde_json::from_str(raw).map_err(|_| problem)?;
         if found.is_some()
-            || !expected["apiKeyHelper"].is_string()
+            || !expected.get("apiKeyHelper").is_some_and(serde_json::Value::is_string)
             || value.get("apiKeyHelper") != expected.get("apiKeyHelper")
         {
             return Err(problem.into());
@@ -211,8 +211,26 @@ fn model_settings(
     found.ok_or_else(|| problem.into())
 }
 
-/// Discovery captures the launcher's platform and helper before the
-/// parent app is known. Replace both for this built-in profile only.
+/// Settings stores the same cmux endpoint under a user-chosen id and
+/// suppresses discovery. Match the generated issuer, never an arbitrary
+/// adapter or a different endpoint that happens to be called cmux.
+#[cfg(unix)]
+pub(crate) fn account_model(profile: &crate::config::HarnessProfile) -> bool {
+    use crate::byo_endpoint as byo;
+    profile.kind == crate::config::HarnessKind::ClaudeStdio
+        && profile.env.contains_key(byo::CMUX_HELPER_TTL_ENV)
+        && profile.env.contains_key(byo::OWN_ENDPOINT_KEY)
+        && profile.env.get("ANTHROPIC_BASE_URL").is_some_and(|base| byo::is_cmux_models_url(base))
+        && model_settings(&profile.argv, &profile.argv).is_ok_and(|(_, _, settings)| {
+            settings
+                .get("apiKeyHelper")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|cmd| cmd.starts_with('\'') && cmd.ends_with("' auth token"))
+        })
+}
+
+/// Both Settings and discovery capture a platform and helper before
+/// the parent app is known. Replace both using the pinned app.
 #[cfg(unix)]
 pub(crate) async fn prepare_models(
     launch: &mut crate::config::HarnessProfile,
@@ -232,8 +250,9 @@ pub(crate) async fn prepare_models(
         shell_quote(socket),
         shell_quote(&origin)
     );
-    settings["apiKeyHelper"] = helper.into();
-    launch.argv[index] = format!("{prefix}{settings}");
+    *settings.get_mut("apiKeyHelper").ok_or("missing cmux model helper")? = helper.into();
+    *launch.argv.get_mut(index).ok_or("missing cmux model settings")? =
+        format!("{prefix}{settings}");
     let exclude = launch
         .env
         .get(crate::agent_env::EXCLUDE_MARKER)

@@ -102,3 +102,68 @@ fn a_saved_pin_cannot_encode_a_second_key() {
     ]);
     assert_ne!(direct_marker(&together), direct_marker(&separate));
 }
+
+#[tokio::test]
+async fn a_cold_chief_daemon_rediscovers_the_owner_model_without_inheriting_platform_env() {
+    use crate::config::{CMUX_MODELS_PROFILE, Config, ProfileSources};
+    use cmux_cloud_client::backend::Backend;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    const ID: &str = "ACPMUX_TEST_VERIFY_DAEMON_MODELS";
+    let Some(root) = std::env::var_os(ID).map(PathBuf::from) else {
+        fixture(|user, home, _, root| {
+            crate::test_exec::write_executable(&root.join("claude"), "#!/bin/sh\nexit 0\n");
+            std::fs::create_dir_all(root.join("state")).unwrap();
+            let links = cmux_home_rules::chief_home::acpmux::links(root.to_str().unwrap());
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["a_cold_chief_daemon_rediscovers_the_owner_model", "--nocapture"])
+                .env_clear()
+                .env("HOME", user)
+                .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+                .env("ACPMUX_HOME", home)
+                .env(CHIEF_MUX_HOME_ENV, root)
+                .env(ID, root)
+                .envs(links.host_environment)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{} {}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+        });
+        return;
+    };
+    let home = root.join("acpmux");
+    let links = cmux_home_rules::chief_home::acpmux::links(root.to_str().unwrap());
+    let server = tokio::net::UnixListener::bind(&links.control_link).unwrap();
+    let status = tokio::spawn(async move {
+        let (stream, _) = server.accept().await.unwrap();
+        let (r, mut w) = stream.into_split();
+        let line = BufReader::new(r).lines().next_line().await.unwrap().unwrap();
+        let msg: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(msg["method"], "auth.status");
+        let reply = serde_json::json!({"id":msg["id"],"ok":true,"result":{"backend":Backend::Staging.owner_api()}});
+        w.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+    });
+    let load =
+        || Config::load_from_with(&home.join("config.json"), &ProfileSources::none()).unwrap();
+    let mut cfg = load();
+    assert!(!cfg.harnesses.contains_key(CMUX_MODELS_PROFILE));
+    restore(&home, &home.join("acpmux.sock"), &mut cfg).await;
+    for snapshot in [cfg, load()] {
+        let model =
+            snapshot.harnesses.get(CMUX_MODELS_PROFILE).expect("cmux disappeared after restart");
+        assert!(snapshot.discovered.contains(CMUX_MODELS_PROFILE));
+        assert_eq!(
+            model.env["ANTHROPIC_BASE_URL"],
+            crate::byo_endpoint::cmux_models_base(Backend::Staging.platform())
+        );
+        let settings = model.argv.last().unwrap();
+        assert!(
+            settings.contains("--app-socket") && settings.contains(Backend::Staging.owner_api()),
+            "{settings}"
+        );
+    }
+    status.await.unwrap();
+}

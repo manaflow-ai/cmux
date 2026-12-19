@@ -3,8 +3,10 @@
 //! the same lock. The record contains no path or credentials. The replacement
 //! derives the only eligible root from its own layout, then checks the binding.
 //! Other layouts still require their launcher to name the Chief home.
+mod models;
 use super::CHIEF_MUX_HOME_ENV;
 use crate::home_fs;
+pub(crate) use models::restore_model;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -185,7 +187,7 @@ pub(crate) fn leave(home: &Path, socket: &Path) {
 
 /// Consume once while holding daemon.lock. Even an invalid explicit setting
 /// supersedes a predecessor. Only a matching, recent binding can fill an omission.
-pub(crate) fn restore(home: &Path, socket: &Path, cfg: &crate::config::Config) {
+pub(crate) async fn restore(home: &Path, socket: &Path, cfg: &mut crate::config::Config) {
     BOUND.get_or_init(|| {
         cfg.presets
             .iter()
@@ -209,6 +211,7 @@ pub(crate) fn restore(home: &Path, socket: &Path, cfg: &crate::config::Config) {
         restored.awaiting_app();
         let _ = RESTORED.set(restored);
     }
+    models::discover(cfg, home, &user).await;
 }
 
 fn take(
