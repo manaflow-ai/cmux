@@ -311,10 +311,33 @@ pub fn parse(answer: &str) -> Result<Vec<Value>, String> {
         .get(start..=end)
         .ok_or("dream: no JSON object in the answer")?;
     let v: Value = serde_json::from_str(json).map_err(|e| format!("dream: bad JSON: {e}"))?;
-    v["ops"]
-        .as_array()
-        .cloned()
-        .ok_or_else(|| "dream: expected an ops array".into())
+    let ops = v["ops"].as_array().ok_or("dream: expected an ops array")?;
+    let nonempty = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+    for op in ops {
+        if !nonempty(&op["path"])
+            || !match op["op"].as_str() {
+                Some("write") => nonempty(&op["body"]),
+                Some("delete") => true,
+                _ => false,
+            }
+        {
+            return Err("dream: expected a write with a body or a delete with a path".into());
+        }
+    }
+    Ok(ops.clone())
+}
+
+/// Only unambiguous direct messages carry new rules. The formatted
+/// transcript can include other people's words, file names, or a clipped
+/// qualification, all inside a message the person sent. Keep these lines
+/// for notes and open work without treating them as a source of rules.
+fn rule_source(line: &Line) -> bool {
+    line.who == "person"
+        && !line.text.starts_with('[')
+        && !line.text.ends_with(" ...")
+        && !["[replying to #", "[file sha256:", "[image sha256:"]
+            .iter()
+            .any(|s| line.text.contains(s))
 }
 
 /// Some reviewers return (3, 2026-12-19) for the requested
@@ -328,7 +351,7 @@ fn label_citation(line: &str, part: &[Line]) -> Option<String> {
     if id != number.to_string() || quote.trim().is_empty() {
         return None;
     }
-    let person = part.iter().find(|l| l.id == number && l.who == "person")?;
+    let person = part.iter().find(|l| l.id == number && rule_source(l))?;
     let date = chrono::DateTime::parse_from_rfc3339(&person.date).ok()?;
     if date
         .with_timezone(&chrono::Local)
@@ -375,7 +398,7 @@ pub struct Applied {
 /// Applies `ops` as the review of `run`: only notes/ and loops/, never a
 /// forgotten note, never a new loop when `loops_ok` is false.
 /// `person_ids`: the ids of the person's own lines the review read; a
-/// standing rule it adds must cite one of them (`(msg N` in the line), or be
+/// standing rule it adds must end with a citation to one of them, or be
 /// a line the file already holds.
 pub fn apply(
     files: &MemoryFiles,
@@ -427,11 +450,40 @@ pub fn apply(
                         .map(|r| r.body)
                         .unwrap_or_default();
                     let (kept, dropped) = cited_rules(body, &old, person_ids);
+                    let partial = !dropped.is_empty();
                     for line in dropped {
                         out.dropped
                             .push(format!("{path}: rule not from the person: {line}"));
                     }
-                    kept
+                    // A rejected rewrite may leave only a heading.
+                    // Do not erase the rules that previous reviews kept.
+                    if !kept
+                        .lines()
+                        .map(str::trim)
+                        .any(|l| !l.is_empty() && l != "# Standing rules")
+                    {
+                        continue;
+                    }
+                    if partial && !old.trim().is_empty() {
+                        // A partly rejected rewrite is only evidence for
+                        // additions. Absence here cannot revoke old rules.
+                        let mut merged = old.trim_end().to_owned();
+                        for line in kept.lines().map(str::trim) {
+                            if !line.is_empty()
+                                && line != "# Standing rules"
+                                && !merged.lines().any(|l| l.trim() == line)
+                            {
+                                merged.push('\n');
+                                merged.push_str(line);
+                            }
+                        }
+                        if merged == old.trim_end() {
+                            continue;
+                        }
+                        merged
+                    } else {
+                        kept
+                    }
                 } else {
                     body.to_owned()
                 };
@@ -481,15 +533,19 @@ pub fn cited_rules(
 ) -> (String, Vec<String>) {
     let old: std::collections::HashSet<&str> = old.lines().map(str::trim).collect();
     let cites = |line: &str| {
-        line.match_indices("msg ").any(|(at, m)| {
-            let digits: String = line
-                .get(at + m.len()..)
-                .unwrap_or("")
-                .chars()
-                .take_while(char::is_ascii_digit)
-                .collect();
-            digits.parse::<u64>().is_ok_and(|n| person_ids.contains(&n))
-        })
+        let Some((body, suffix)) = line.strip_suffix(')').and_then(|s| s.rsplit_once(" (msg "))
+        else {
+            return false;
+        };
+        let Some((id, day)) = suffix.split_once(", ") else {
+            return false;
+        };
+        body.strip_prefix("- ")
+            .is_some_and(|b| !b.trim().is_empty())
+            && id
+                .parse::<u64>()
+                .is_ok_and(|n| n.to_string() == id && person_ids.contains(&n))
+            && chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_ok()
     };
     let mut kept = Vec::new();
     let mut dropped = Vec::new();
@@ -583,7 +639,7 @@ pub fn run(
         let loops_ok = newest.is_none_or(|t| t >= cutoff);
         let person_ids: std::collections::HashSet<u64> = part
             .iter()
-            .filter(|l| l.who == "person")
+            .filter(|l| rule_source(l))
             .map(|l| l.id)
             .collect();
         let rows = files.list()?;
