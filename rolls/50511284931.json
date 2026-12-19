@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50511284931",
+  "recorded_at": "2026-12-19T16:48:11Z",
+  "reason": "cmux-tui e1ae06f63a42 changes the image's cmux-tui (pinned 61bda8918139)",
+  "dry_run": false,
+  "cmux_tui": "e1ae06f63a426d6ee7d5d1e2c6d6d555d7a48618",
+  "fixes": [
+    {
+      "sha": "e1ae06f63a426d6ee7d5d1e2c6d6d555d7a48618",
+      "mergedAt": "2026-12-19T16:09:17Z",
+      "subject": "build(cmux-remote-protocol): gate schemars behind default schema feature (#87024)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T16:48:11Z",
+    "snapshot_id": "sh-77e9c1a189a84eb7999eb2349f9ac9ca",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50511284931): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7a88753842c5406f751cd37ef9bbcf9238bd276f",
+    "image": "cloud-native-auto-e1ae06f6-50511284931-1",
+    "revision": "ci-50511284931-1",
+    "at": "2026-12-19T16:48:11Z"
+  },
+  "rolled_back": false
+}
