@@ -120,7 +120,7 @@ impl CapacityCooldown {
         rem.saturating_add(extra)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, acpmux_tests_rest))]
     fn streak(&self, daemon: &str, lane: CircuitLane) -> Option<usize> {
         let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         entries.get(&(daemon.to_string(), lane)).map(|entry| entry.streak)
@@ -353,7 +353,7 @@ where
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use std::collections::HashSet;
     use std::sync::Arc;
