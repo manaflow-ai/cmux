@@ -503,3 +503,19 @@ fn the_owner_snapshot_gives_effective_values_and_the_revision() {
     assert!(is_conflict(&json!({ "code": "revision.conflict" })));
     assert!(!is_conflict(&json!({ "code": "settings.invalid" })));
 }
+
+#[test]
+fn the_shown_backdrop_is_the_key_windows_then_one_with_a_picture() {
+    let report = json!({"windows": [
+        {"key": false, "backdrop": {"picture": ""}},
+        {"key": false, "backdrop": {"picture": "file:/a.jpg"}},
+        {"key": true, "backdrop": {"picture": "file:/b.jpg", "next_change": "2026-12-11T04:00:01Z"}},
+    ]});
+    assert_eq!(shown_backdrop(&report).unwrap()["picture"], "file:/b.jpg");
+    let no_key = json!({"windows": [{"backdrop": {"picture": ""}}, {"backdrop": {"picture": "file:/a.jpg"}}]});
+    assert_eq!(shown_backdrop(&no_key).unwrap()["picture"], "file:/a.jpg");
+    // A `debug.themes` report from an app before `themes.backdrop`: its first window.
+    let old = json!({"windows": [{"room": "r", "backdrop": {"picture": ""}}]});
+    assert_eq!(shown_backdrop(&old).unwrap()["picture"], "");
+    assert!(shown_backdrop(&json!({"windows": []})).is_none());
+}
