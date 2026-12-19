@@ -1093,3 +1093,70 @@ test("a reply under a subagent's start line stands the run gap from it, a turn o
   expect(under("Here is the plan while it works.")).toBe(gridLength("gap-run"));
   expect(under("Here is the plan while it works.", "bg-1")).toBe(gridLength("gap-run"));
 });
+
+test("wide CJK user prompts reserve two display cells per character", () => {
+  const cjk = "日本語のテスト文字列です。折り返し行数の見積もりを確認しています！".repeat(4).slice(0, 120);
+  const [asciiHeight] = heightsOf([{ id: "ascii-120", version: 1, at: 0, kind: "user", text: "a".repeat(120) }]);
+  const [cjkHeight] = heightsOf([{ id: "cjk-120", version: 1, at: 0, kind: "user", text: cjk }]);
+  const [doubleAsciiHeight] = heightsOf([{ id: "ascii-240", version: 1, at: 0, kind: "user", text: "a".repeat(240) }]);
+  expect(cjkHeight!).toBeGreaterThan(asciiHeight!);
+  expect(cjkHeight!).toBe(doubleAsciiHeight!);
+});
+
+test("inline prompts with CJK text after an attachment reserve two display cells per character", () => {
+  const image = { kind: "image", id: "i", mimeType: "image/png" };
+  const inline = (id: string, text: string) => ({
+    id,
+    version: 1,
+    at: 0,
+    kind: "user",
+    text,
+    inlineParts: [image, { kind: "text", text }],
+  });
+  // Space-separated ASCII lets the first word stay beside the image, matching CJK's per-character wrapping.
+  const [asciiHeight] = heightsOf([inline("inline-ascii-120", "a ".repeat(60))]);
+  const [cjkHeight] = heightsOf([inline("inline-cjk-120", "あ".repeat(120))]);
+  const [doubleAsciiHeight] = heightsOf([inline("inline-ascii-240", "a ".repeat(120))]);
+  expect(cjkHeight!).toBeGreaterThan(asciiHeight!);
+  expect(cjkHeight!).toBe(doubleAsciiHeight!);
+});
+
+test("long CJK text after an inline image wraps per character instead of dropping the whole run", () => {
+  const image = { kind: "image", id: "i", mimeType: "image/png" };
+  const run = "あ".repeat(40);
+  // 40 wide chars exceed the space beside the image thumbnail if treated as one unbreakable word.
+  // With `firstTokenUnits`, the run starts beside the image and wraps to one fewer line than a forced break.
+  const [besideImage] = heightsOf([
+    {
+      id: "inline-image-cjk-wrap",
+      version: 1,
+      at: 0,
+      kind: "user",
+      text: run,
+      inlineParts: [image, { kind: "text", text: run }],
+    },
+  ]);
+  const [forcedBelowImage] = heightsOf([
+    {
+      id: "inline-image-cjk-forced-break",
+      version: 1,
+      at: 0,
+      kind: "user",
+      text: `\n${run}`,
+      inlineParts: [image, { kind: "text", text: `\n${run}` }],
+    },
+  ]);
+  expect(besideImage!).toBeLessThan(forcedBelowImage!);
+});
+
+test("surrogate-pair emoji are not double-counted as 4 display cells", () => {
+  const emoji = "😀".repeat(40);
+  expect(emoji.length).toBe(80);
+  const [emojiHeight] = heightsOf([{ id: "emoji", version: 1, at: 0, kind: "user", text: emoji }]);
+  const [twoCellAsciiHeight] = heightsOf([{ id: "ascii-80", version: 1, at: 0, kind: "user", text: "a".repeat(80) }]);
+  const [fourCellAsciiHeight] = heightsOf([
+    { id: "ascii-160", version: 1, at: 0, kind: "user", text: "a".repeat(160) },
+  ]);
+  expect(emojiHeight!).toBe(twoCellAsciiHeight!);
+  expect(emojiHeight!).toBeLessThan(fourCellAsciiHeight!);
+});
