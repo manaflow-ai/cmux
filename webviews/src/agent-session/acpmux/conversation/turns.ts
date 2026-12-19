@@ -820,12 +820,12 @@ export function turnViewFrom(
     // moves nothing (Leo, 2026-11-14: "it happens often when scrolling up and stuff loads").
     const end = out.findIndex((row) => row.kind === "turnSummary");
     const turnId = out[end]?.turnId;
-    if (turnId && out.some((row, at) => at < end && row.kind === "activity" && row.foldId !== undefined)) {
+    if (turnId && out.some((row, at) => at < end && row.kind === "activity" && row.inBackground === undefined)) {
       const anchor: AcpmuxRow = {
         id: `row-${turnId}`,
         turnId,
         version: 1,
-        at: out[0]!.at,
+        at: out[end]?.turnStartedAtMs ?? out[0]!.at,
         kind: "user",
       };
       const body = shapeTurn(

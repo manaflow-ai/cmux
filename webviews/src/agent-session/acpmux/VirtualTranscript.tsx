@@ -71,7 +71,7 @@ import { useStableCallback } from "./stableCallback";
 import { minimapReserve } from "./chatMinimap/paint";
 import { firstChangedRow, unchangedRowSuffix } from "./transcript/firstChangedRow";
 import type { RowsChange } from "./threadMinimap/model";
-import { preserveScrollAnchorTop, scrollAnchorBase } from "./conversation/scrollAnchor";
+import { clampAnchorTop, preserveScrollAnchorTop, scrollAnchorBase } from "./conversation/scrollAnchor";
 import { useBesideStack } from "./conversation/useBesideStack";
 import { attachUserScrollIntent, userScrollIntent } from "./conversation/userScroll";
 import {
@@ -1437,6 +1437,17 @@ function TranscriptView({
         top,
         delta: top - scrollRef.current.top || scrollRef.current.delta,
       };
+      // Keep the acknowledged reader offset and resting anchor in lockstep when pacedScroll adopts a
+      // diverged live scrollTop; leaving scrolledTo stale made anchorPass misread unhandledMove and
+      // snap the reader back down to the pre-fling offset.
+      scrolledTo.current = { top, atLatest };
+      const current = latestLayout.current;
+      seenAnchor.current = restingAnchor(layoutScrollTop(node), atLatest, current.layout, current.rows);
+      followTrace.update(node, current.layout.totalHeight, atLatest);
+      if (onAnchorRef.current) {
+        clearTimeout(anchorTimer.current);
+        anchorTimer.current = setTimeout(() => reportAnchorRef.current(), SCROLL_ANCHOR_SETTLE_MS);
+      }
       if (followedFrameDrawn(node, atLatest)) return;
       // The live offset draws what the last commit drew: intent goes through, no render.
       if (scrollUnchanged(atLatest)) {
@@ -2545,11 +2556,14 @@ function TranscriptView({
   /// Total the reader has scrolled up among rows while room was owed (olderReserve.ts `rose`), and
   /// the offset the last scroll event read: each rise pays some of what is owed.
   const [roomRose, setRoomRose] = useState(0);
+  /// Bumped once active reader scrolling settles while an olderReserve refinement was deferred.
+  const [reserveSettle, setReserveSettle] = useState(0);
   const roomPaidFrom = useRef<number | undefined>(undefined);
   /// What the reader rose since room last took a rise, paid once input is quiet
   /// (`payRoomWhenQuiet`): nothing changes room mid-scroll (transcript-motion-model.md step 3).
   const roomRosePending = useRef(0);
   const roomRoseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const payRoomWhenQuietRef = useRef<(node: HTMLDivElement) => void>(() => {});
   useEffect(() => () => clearTimeout(roomRoseTimer.current), []);
   useLayoutEffect(() => {
     clearTimeout(roomRoseTimer.current);
@@ -4214,6 +4228,7 @@ function TranscriptView({
           promptCount,
           rose: roomRose,
           dragging: draggedHeight !== undefined,
+          scrolling: reserveSettle >= 0 && readerScroll.read(),
           // Exact where this chat was held whole before at this width (transcriptHeights.ts); the bounded
           // window holds room for its next window only, never the whole chat's.
           knownAbove:
@@ -4271,6 +4286,7 @@ function TranscriptView({
     promptCount,
     roomGone,
     roomRose,
+    reserveSettle,
     canLoadNewer,
     draggedHeight,
     turnWindowHistory,
@@ -4309,6 +4325,7 @@ function TranscriptView({
     lastPlaced.current = measured.placement;
     olderRoom.current = measured.olderRoom;
     footRoom.current = measured.footRoom;
+    if (measured.olderRoom?.deferred && ref.current && !roomRoseTimer.current) payRoomWhenQuietRef.current(ref.current);
     // Keep corrections skipped by an urgent commit: React can reuse an eagerly computed updater result later
     // without rerunning its dirty-ID write.
     if (drawnCommitted)
@@ -4608,14 +4625,27 @@ function TranscriptView({
             ? Math.max(0, layout.totalHeight - height)
             : undefined
           : placedBefore
-            ? preserveScrollAnchorTop({
-                oldLayout: placedBefore,
-                newLayout: layout,
-                oldRows: placedRows,
-                newRows: rows,
-                liveTop: unplacedScroll.top - origin,
-                anchorTop: unplacedScroll.top - origin,
-              })
+            ? (() => {
+                const kept = preserveScrollAnchorTop({
+                  oldLayout: placedBefore,
+                  newLayout: layout,
+                  oldRows: placedRows,
+                  newRows: rows,
+                  liveTop: unplacedScroll.top - origin,
+                  anchorTop: unplacedScroll.top - origin,
+                });
+                if (kept === undefined) return undefined;
+                const activeOlderRoom =
+                  roomGone !== undefined && roomGone.sessionId === sessionId && rows[0]?.id === roomGone.firstId
+                    ? 0
+                    : Math.max(0, (layout.origin ?? 0) - measured.footRoom);
+                return clampAnchorTop({
+                  top: kept,
+                  olderReserve: activeOlderRoom,
+                  totalHeight: layout.totalHeight,
+                  viewHeight: height,
+                });
+              })()
             : undefined;
   const renderScroll = projectedTop === undefined ? unplacedScroll : { ...unplacedScroll, top: projectedTop + origin };
   const followedEnd = projectedTop !== undefined && followingRef.current && following;
@@ -5322,11 +5352,7 @@ function TranscriptView({
         return anchored !== undefined && Math.abs(anchored - (live - previousOrigin)) <= 1;
       };
       const unhandledMove =
-        !followingRef.current &&
-        !unmeasured &&
-        Math.abs(scrolledTo.current.top - live) > 0.5 &&
-        Math.abs(scrollRef.current.top - live) > 0.5 &&
-        !browserAnchored();
+        !followingRef.current && !unmeasured && Math.abs(scrolledTo.current.top - live) > 0.5 && !browserAnchored();
       const nudgeBase = endNudge.current.base ?? scrolledTo.current.top;
       const readerLeft =
         !clamped &&
@@ -5655,7 +5681,20 @@ function TranscriptView({
         const held = heldPlace.current ? heldReaderPlace(heldPlace.current, rows, layout) : undefined;
         // Found, or no older page can bring it back (history whole): the hold goes and the view stays at the oldest row, never the end.
         if (held?.found || (held && !canLoadOlder)) heldPlace.current = undefined;
-        const nextTop = held ? held.top : kept;
+        const rawNextTop = held ? held.top : kept;
+        const activeOlderRoom =
+          !roomWent() && !userScrollIntent(node).isScrollbarDragging()
+            ? Math.max(0, (layout.origin ?? 0) - footRoom.current)
+            : 0;
+        const nextTop =
+          rawNextTop === undefined
+            ? undefined
+            : clampAnchorTop({
+                top: rawNextTop,
+                olderReserve: activeOlderRoom,
+                totalHeight: layout.totalHeight,
+                viewHeight,
+              });
         if (nextTop !== undefined && (clamped || held !== undefined || nextTop !== logicalTop)) {
           // Read the anchor's write back before its origin's style write (a scroll write alone leaves the page laid out); nothing after reads the scroller.
           writeScrollTop(node, nextTop, "anchor");
@@ -6739,15 +6778,17 @@ function TranscriptView({
     clearTimeout(roomRoseTimer.current);
     roomRoseTimer.current = setTimeout(() => {
       roomRoseTimer.current = undefined;
-      if (userScrollIntent(node).isHeld()) {
+      if (userScrollIntent(node).isHeld() || readerScroll.read()) {
         payRoomWhenQuiet(node);
         return;
       }
       const rise = roomRosePending.current;
       roomRosePending.current = 0;
       if (rise > 0) setRoomRose((total) => total + rise);
+      else if (olderRoom.current?.deferred) setReserveSettle((total) => total + 1);
     }, SCROLL_GUARD_IDLE_MS);
   };
+  payRoomWhenQuietRef.current = payRoomWhenQuiet;
   const handleScroll = (node: HTMLDivElement, immediate = false) => {
     // The offset moved: the pass's read of it is stale (a test's or reader's scroll lands between frames too).
     passView.current = undefined;
