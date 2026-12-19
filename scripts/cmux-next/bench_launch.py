@@ -483,14 +483,28 @@ def require_socket(candidates, timeout=240.0, log_path=None, **waits):
 
 
 def rpc_at(path, method, params=None, timeout=60):
-    """One newline-JSON request on the control socket; the result, or {"error": ..., "unreachable": bool}."""
+    """One newline-JSON request, with one I/O deadline for connect, send and all reads."""
+    deadline = time.monotonic() + timeout if timeout is not None else None
+
+    def set_remaining(conn):
+        if deadline is None:
+            conn.settimeout(None)
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"{method} on {path} exceeded {timeout:g} s")
+        conn.settimeout(remaining)
+
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-            conn.settimeout(timeout)
+            set_remaining(conn)
             conn.connect(path)
-            conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
+            payload = (json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode()
+            set_remaining(conn)
+            conn.sendall(payload)
             buf = b""
             while not buf.endswith(b"\n"):
+                set_remaining(conn)
                 chunk = conn.recv(1 << 22)
                 if not chunk:
                     break
