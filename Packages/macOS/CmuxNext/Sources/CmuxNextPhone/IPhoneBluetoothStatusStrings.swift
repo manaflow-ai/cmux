@@ -2,6 +2,7 @@ import Foundation
 
 /// iPhone Use's Bluetooth status line (Localizable.xcstrings in this module): one short line each.
 public struct IPhoneBluetoothStatusStrings {
+    public init() {}
     public static func line(_ next: IPhoneBluetoothStatus.Next?, macName: String) -> String {
         guard let next else { return ready }
         switch next {
