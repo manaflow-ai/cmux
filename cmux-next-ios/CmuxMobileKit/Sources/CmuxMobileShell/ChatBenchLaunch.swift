@@ -38,8 +38,10 @@ enum ChatBenchLaunch {
         }
         Task { @MainActor in
             // The seeded chats open on the stress Mac once its hub is bound (`StressCodexLink`), after it wrote
-            // every seeded history (a fixed-seed run of thousands of turns takes seconds): up to five minutes.
-            for _ in 0..<6_000 {
+            // every seeded history (a fixed-seed run of thousands of turns takes seconds): up to five minutes, or
+            // `CMUX_MOBILE_CHAT_BENCH_LOAD_S` (a 100k-item transcript fixture's journal took over five on a loaded host).
+            let waits = Int((environment["CMUX_MOBILE_CHAT_BENCH_LOAD_S"].flatMap(Double.init) ?? 300) * 20)
+            for _ in 0..<max(waits, 6_000) {
                 if StressCodexLink.isReady, let workspace = shell.store.workspaces.first(where: { StressMockPlan.isSeeded($0.id) }),
                    let tab = workspace.tabs.first(where: \.isAgent) {
                     ChatBenchClock.openAskedAt = CACurrentMediaTime()
