@@ -21,10 +21,11 @@ final class RemoteInputController {
     var releaseChord = RemoteReleaseChord.default
     /// The App's cmux shortcut matcher (KeyboardShortcutSettings).
     var isLocalShortcut: (NSEvent) -> Bool = { _ in false }
-    var inputSourceIsASCIICapable: () -> Bool = RemoteInputController.currentInputSourceIsASCIICapable
+    private let tisCache = RemoteInputTISCache()
+    var inputSourceIsASCIICapable: (() -> Bool)?
     /// What a key code types on the viewer's current layout with these
     /// modifiers (nil when unknown), for `RemoteKeyboardPolicy.sendsAsText`.
-    var layoutCharacters: (UInt16, NSEvent.ModifierFlags) -> String? = RemoteInputController.currentLayoutCharacters
+    var layoutCharacters: ((UInt16, NSEvent.ModifierFlags) -> String?)?
     /// The view returns the keyboard to the viewer (resigns first responder).
     var onReleaseKeyboard: (() -> Void)?
     /// Events went to the sink: the person is using the desktop.
@@ -40,12 +41,14 @@ final class RemoteInputController {
     private var systemShortcuts = RemoteSystemShortcuts()
     /// Keys whose down went to the input method: their ups are not sent.
     private var textRoutedKeys: Set<UInt16> = []
+    /// Last stream pixel sent to the sink; avoids redundant 120 Hz pointer packets on subpixel jitter.
+    private var lastPointerPixel: (x: Int32, y: Int32)?
 
     func keyDown(_ event: NSEvent) -> KeyDecision {
         let route = RemoteKeyboardPolicy().route(
             keyCode: event.keyCode, modifiers: event.modifierFlags, mode: settings.keyboardMode,
             sendSystemShortcuts: settings.sendSystemShortcuts,
-            inputSourceIsASCIICapable: inputSourceIsASCIICapable(), releaseChord: releaseChord,
+            inputSourceIsASCIICapable: inputSourceIsASCIICapable?() ?? tisCache.isASCIICapable(), releaseChord: releaseChord,
             isLocalShortcut: !settings.sendSystemShortcuts && isLocalShortcut(event))
         switch route {
         case .releaseKeyboard:
@@ -61,7 +64,7 @@ final class RemoteInputController {
             let mapped = RemoteHIDKeyMap().usage(forKeyCode: event.keyCode) != nil
             if !(characters ?? "").isEmpty, RemoteKeyboardPolicy().sendsAsText(
                 characters: characters,
-                layoutCharacters: mapped ? layoutCharacters(event.keyCode, event.modifierFlags) : "",
+                layoutCharacters: mapped ? (layoutCharacters?(event.keyCode, event.modifierFlags) ?? tisCache.layoutCharacters(keyCode: event.keyCode, modifiers: event.modifierFlags)) : "",
                 modifiers: event.modifierFlags) {
                 // Its key code would type something else on the host: send the text,
                 // and not the key's up.
@@ -106,12 +109,19 @@ final class RemoteInputController {
 
     func pointer(_ pixel: (x: Int32, y: Int32)) {
         guard isActive else { return }
+        if let last = lastPointerPixel, last.x == pixel.x, last.y == pixel.y { return }
+        lastPointerPixel = pixel
         emit([.pointer(x: pixel.x, y: pixel.y)])
+    }
+
+    func resetPointerDedupe() {
+        lastPointerPixel = nil
     }
 
     func button(_ button: RemoteMouseButton, down: Bool, at pixel: (x: Int32, y: Int32)) {
         if down {
             guard isActive else { return }
+            lastPointerPixel = pixel
             emit([.pointer(x: pixel.x, y: pixel.y)] + keyboard.buttonDown(button))
         } else {
             emit(keyboard.buttonUp(button))
@@ -143,6 +153,7 @@ final class RemoteInputController {
 
     /// Ups for everything held; called on focus loss, mode change, release chord.
     func releaseAll() {
+        lastPointerPixel = nil
         textRoutedKeys.removeAll()
         systemShortcuts.reset()
         emit(keyboard.releaseAll())
@@ -152,38 +163,5 @@ final class RemoteInputController {
         guard let sink, !events.isEmpty else { return }
         for event in events { sink.send(event) }
         onInput?()
-    }
-
-    /// Whether the selected input source can type ASCII (false for an IME
-    /// such as Japanese kana input), for `keyboard.mode = auto`.
-    nonisolated static func currentInputSourceIsASCIICapable() -> Bool {
-        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
-              let raw = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable) else { return true }
-        let value = Unmanaged<CFBoolean>.fromOpaque(raw).takeUnretainedValue()
-        return CFBooleanGetValue(value)
-    }
-
-    /// The characters `keyCode` types on the current keyboard layout with the
-    /// Shift, Option and Caps Lock of `modifiers`, dead keys typed as their
-    /// accent; nil when the layout has no Unicode data.
-    nonisolated static func currentLayoutCharacters(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> String? {
-        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
-              let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
-        let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
-        guard let bytes = CFDataGetBytePtr(data) else { return nil }
-        var carbon = 0
-        if modifiers.contains(.shift) { carbon |= shiftKey }
-        if modifiers.contains(.option) { carbon |= optionKey }
-        if modifiers.contains(.capsLock) { carbon |= alphaLock }
-        var deadKeyState: UInt32 = 0
-        var length = 0
-        var chars = [UniChar](repeating: 0, count: 8)
-        let status = bytes.withMemoryRebound(to: UCKeyboardLayout.self, capacity: 1) { layout in
-            UCKeyTranslate(
-                layout, keyCode, UInt16(kUCKeyActionDown), UInt32((carbon >> 8) & 0xFF), UInt32(LMGetKbdType()),
-                OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKeyState, chars.count, &length, &chars)
-        }
-        guard status == noErr else { return nil }
-        return String(utf16CodeUnits: chars, count: length)
     }
 }
