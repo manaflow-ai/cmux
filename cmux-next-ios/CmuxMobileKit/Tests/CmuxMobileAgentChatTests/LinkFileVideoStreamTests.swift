@@ -130,6 +130,10 @@ import Testing
         let cache = StreamingVideoCache(source: source, chunkBytes: 1 << 20, directory: folder)
         let data = try await cache.data(offset: 2_500_000, length: 1000)
         #expect(data == mac.bytes.subdata(in: 2_500_000..<2_501_000))
+        // The read is answered as its bytes land; the rest of its chunk keeps coming.
+        for _ in 0..<100 where await cache.heldRanges.ranges != [2_097_152..<3_000_000] {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         #expect(await cache.heldRanges.ranges == [2_097_152..<3_000_000])
         await cache.discard()
     }
