@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50501551071",
+  "recorded_at": "2026-12-19T15:06:33Z",
+  "reason": "cmux-tui c033cb8b27e2 changes the image's cmux-tui (pinned a453951f7150)",
+  "dry_run": false,
+  "cmux_tui": "c033cb8b27e21367cee7380c64a84a0fb5a958cd",
+  "fixes": [
+    {
+      "sha": "d20230ae038095e8f5eebd54bf7773b04673b925",
+      "mergedAt": "2026-12-19T06:22:09-08:00",
+      "subject": "build(cmux-host): gate cmux-git-cache behind default git-cache feature (#87004)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T15:06:33Z",
+    "snapshot_id": "sh-d48655b0f50c4ee4930c7b7ea63c9469",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50501551071): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "46ce9106c020ad65c2b805f00933666776358815",
+    "image": "cloud-native-auto-c033cb8b-50501551071-1",
+    "revision": "ci-50501551071-1",
+    "at": "2026-12-19T15:06:33Z"
+  },
+  "rolled_back": false
+}
