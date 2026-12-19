@@ -16,7 +16,8 @@ extension DaemonService {
                 terminalColorsPending = false
                 guard connection != nil, let colors = terminalDefaultColors else { break }
                 await run("set-default-colors") {
-                    try await $0.setDefaultColors(fg: colors.foreground, bg: colors.background, cursor: colors.cursor)
+                    try await $0.setDefaultColors(fg: colors.foreground, bg: colors.background, cursor: colors.cursor,
+                                                   palette: colors.palette)
                 }
             }
             self?.terminalColorsPush = nil

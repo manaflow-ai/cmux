@@ -45,4 +45,16 @@ struct GeneratedMirrorRequestWireTests {
             envelope("set-personal-terminal", ["session_id": .string("s"), "terminal_key": .string("k"), "theme": .null]))
         #expect(SetPersonalTerminalRequest.requiredCapability == DaemonCapability.personalTerminals.rawValue)
     }
+
+    @Test func setDefaultColorsSendsAnsiPaletteEntries() throws {
+        #expect(try line(SetDefaultColorsRequest(
+            fg: "#f2ecbc",
+            bg: "#202020",
+            palette: ["0": "#c84053", "15": "#123456"]
+        )) == envelope("set-default-colors", [
+            "fg": .string("#f2ecbc"),
+            "bg": .string("#202020"),
+            "palette": .object(["0": .string("#c84053"), "15": .string("#123456")]),
+        ]))
+    }
 }

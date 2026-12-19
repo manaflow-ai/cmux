@@ -1,5 +1,5 @@
 use crate::local_actor::TuiMuxOps;
-use cmux_tui_core::{LayoutUndoError, Mux, SurfaceOptions};
+use cmux_tui_core::{DefaultColors, LayoutUndoError, Mux, Rgb, SurfaceOptions};
 
 use super::{
     Session, SessionPort, is_remote_surface_unavailable, normalize_remote_layout_undo_error,
@@ -106,6 +106,29 @@ fn local_set_split_ratio_rejects_an_unknown_split() {
 
     let error = session.set_split_ratio(999_999, 0.5).unwrap_err();
     assert_eq!(error.to_string(), "unknown split 999999");
+}
+
+#[test]
+fn config_reload_applies_configured_terminal_palette() {
+    let mux = Mux::new("terminal-palette-config-reload-test", SurfaceOptions::default());
+    let mut config = crate::config::Config::default();
+    let mut palette = [None; 256];
+    palette[0] = Some(Rgb { r: 0xc8, g: 0x40, b: 0x53 });
+    palette[15] = Some(Rgb { r: 0x12, g: 0x34, b: 0x56 });
+    config.terminal_defaults = DefaultColors {
+        fg: Some(Rgb { r: 0xf2, g: 0xec, b: 0xbc }),
+        bg: Some(Rgb { r: 0x20, g: 0x20, b: 0x20 }),
+        cursor: None,
+        selection_bg: None,
+        selection_fg: None,
+        cursor_style: None,
+        cursor_blink: None,
+        palette,
+    };
+
+    super::apply_config_to_local_owner(&mux, &config);
+
+    assert_eq!(mux.default_colors(), config.terminal_defaults);
 }
 
 #[test]
