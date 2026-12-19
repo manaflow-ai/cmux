@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::input::{self, OutsideScreen};
+use crate::keyboard_layout::Layout;
 
 /// Report ids in [`REPORT_MAP`].
 pub const KEYBOARD_REPORT: u8 = 1;
@@ -566,8 +567,8 @@ impl Planner {
     }
 }
 
-/// The HID usage of a named key (the `phone.key` contract's names).
-pub fn key_usage(name: &str) -> Option<u8> {
+/// The HID usage of a named key (the `phone.key` contract's names) on a phone with `layout`.
+pub fn key_usage(name: &str, layout: Layout) -> Option<u8> {
     Some(match name {
         "return" | "enter" => 0x28,
         "escape" => 0x29,
@@ -581,9 +582,10 @@ pub fn key_usage(name: &str) -> Option<u8> {
         "home" => 0x4A,
         "end" => 0x4D,
         "forward_delete" => 0x4C,
-        // One letter (Command-A, Command-L) or digit: its key on a US keyboard.
+        // One letter (Command-A, Command-L): its key on the phone's layout, where iOS reads the
+        // shortcut (Command-A is the U.S. Q key on French AZERTY). A digit: the digit row's key.
         letter if letter.len() == 1 && letter.as_bytes()[0].is_ascii_lowercase() => {
-            0x04 + (letter.as_bytes()[0] - b'a')
+            layout.letter_usage(char::from(letter.as_bytes()[0]))?
         }
         digit if digit.len() == 1 && digit.as_bytes()[0].is_ascii_digit() => {
             match digit.as_bytes()[0] {
@@ -616,11 +618,13 @@ pub const VOLUME_UP: u16 = 0x00E9;
 pub const VOLUME_DOWN: u16 = 0x00EA;
 pub const VOICE_COMMAND: u16 = 0x00CF;
 
-/// The timed reports that perform `input` on a `screen` (points) through `mode`.
+/// The timed reports that perform `input` on a `screen` (points) through `mode`, typing with the
+/// phone's keyboard `layout`.
 pub fn plan(
     input: &HidInput,
     screen: (f64, f64),
     mode: PointerMode,
+    layout: Layout,
 ) -> Result<Vec<Step>, PlanError> {
     let mut planner = Planner { screen, mode, steps: Vec::new() };
     match input {
@@ -646,16 +650,16 @@ pub fn plan(
             planner.path((*from_x, *from_y), (*to_x, *to_y), *seconds, *hold)?;
         }
         HidInput::Text { text } => {
-            let chords = crate::bluetooth_hid_text::chords(text).map_err(|missing| {
-                PlanError::Unsupported(crate::bluetooth_hid_text::refusal(&missing))
+            let chords = crate::bluetooth_hid_text::chords(text, layout).map_err(|missing| {
+                PlanError::Unsupported(crate::bluetooth_hid_text::refusal(&missing, layout))
             })?;
             for chord in chords {
                 planner.keys(chord.modifiers, chord.usage);
             }
         }
         HidInput::Key { key, modifiers, repeat } => {
-            let usage =
-                key_usage(key).ok_or_else(|| PlanError::Unsupported(format!("the {key} key")))?;
+            let usage = key_usage(key, layout)
+                .ok_or_else(|| PlanError::Unsupported(format!("the {key} key")))?;
             let bits = modifier_bits(modifiers)
                 .ok_or_else(|| PlanError::Unsupported("that modifier".to_owned()))?;
             for _ in 0..(*repeat).clamp(1, 100) {

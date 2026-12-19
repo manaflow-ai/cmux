@@ -18,6 +18,7 @@ pub mod devices;
 pub mod feedback;
 pub mod input;
 pub mod iphone_use;
+pub mod keyboard_layout;
 pub mod keys;
 pub mod log_tail;
 mod natural;

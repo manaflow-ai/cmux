@@ -118,21 +118,31 @@ fn calibration_fits_and_inverts_a_measured_axis() {
 
 #[test]
 fn tap_moves_presses_and_releases_at_one_point() {
-    let steps = plan(&HidInput::Tap { x: 100.0, y: 200.0 }, (400.0, 800.0), PointerMode::default())
-        .unwrap_or_default();
+    let steps = plan(
+        &HidInput::Tap { x: 100.0, y: 200.0 },
+        (400.0, 800.0),
+        PointerMode::default(),
+        Layout::Us,
+    )
+    .unwrap_or_default();
     let reports: Vec<&[u8]> = steps.iter().map(|s| s.report.as_slice()).collect();
     let at = absolute((400.0, 800.0), (100.0, 200.0), Axis::default(), Axis::default())
         .unwrap_or((0, 0));
     assert_eq!(reports, [pointer(0, at.0, at.1), pointer(1, at.0, at.1), pointer(0, at.0, at.1)]);
     assert_eq!(steps[1].after_ms, CLICK_MS);
-    let double =
-        plan(&HidInput::DoubleTap { x: 100.0, y: 200.0 }, (400.0, 800.0), PointerMode::default())
-            .unwrap_or_default();
+    let double = plan(
+        &HidInput::DoubleTap { x: 100.0, y: 200.0 },
+        (400.0, 800.0),
+        PointerMode::default(),
+        Layout::Us,
+    )
+    .unwrap_or_default();
     assert_eq!(double.iter().filter(|s| s.report[2] == 1).count(), 2);
     let long = plan(
         &HidInput::LongPress { x: 1.0, y: 1.0, seconds: 1.5 },
         (400.0, 800.0),
         PointerMode::default(),
+        Layout::Us,
     )
     .unwrap_or_default();
     assert_eq!(long[1].after_ms, 1500);
@@ -141,7 +151,12 @@ fn tap_moves_presses_and_releases_at_one_point() {
 #[test]
 fn tap_outside_the_screen_has_no_plan() {
     assert_eq!(
-        plan(&HidInput::Tap { x: -1.0, y: 2.0 }, (400.0, 800.0), PointerMode::default()),
+        plan(
+            &HidInput::Tap { x: -1.0, y: 2.0 },
+            (400.0, 800.0),
+            PointerMode::default(),
+            Layout::Us
+        ),
         Err(PlanError::OutsideScreen)
     );
 }
@@ -150,7 +165,8 @@ fn tap_outside_the_screen_has_no_plan() {
 fn swipe_holds_the_button_along_the_path() {
     let input =
         HidInput::Swipe { from_x: 200.0, from_y: 700.0, to_x: 200.0, to_y: 100.0, seconds: 0.3 };
-    let steps = plan(&input, (400.0, 800.0), PointerMode::default()).unwrap_or_default();
+    let steps =
+        plan(&input, (400.0, 800.0), PointerMode::default(), Layout::Us).unwrap_or_default();
     assert_eq!(steps.first().map(|s| s.report[2]), Some(0));
     assert_eq!(steps.last().map(|s| s.report[2]), Some(0));
     let pressed = steps.iter().filter(|s| s.report[2] == 1).count();
@@ -176,9 +192,13 @@ fn the_pointer_layout_is_the_one_phones_cache() {
 
 #[test]
 fn home_is_a_swipe_up_from_the_bottom_edge() {
-    let steps =
-        plan(&HidInput::Button { button: "home".into() }, (430.0, 932.0), PointerMode::default())
-            .unwrap_or_default();
+    let steps = plan(
+        &HidInput::Button { button: "home".into() },
+        (430.0, 932.0),
+        PointerMode::default(),
+        Layout::Us,
+    )
+    .unwrap_or_default();
     let ys: Vec<u16> =
         steps.iter().map(|s| u16::from_le_bytes([s.report[8], s.report[9]])).collect();
     assert!(ys.first().copied().unwrap_or(0) > 32000, "{ys:?}");
@@ -197,6 +217,7 @@ fn home_is_a_swipe_up_from_the_bottom_edge() {
         &HidInput::Button { button: "app-switch".into() },
         (430.0, 932.0),
         PointerMode::default(),
+        Layout::Us,
     )
     .unwrap_or_default();
     assert!(switcher.iter().any(|s| s.after_ms >= 600));
@@ -204,8 +225,9 @@ fn home_is_a_swipe_up_from_the_bottom_edge() {
 
 #[test]
 fn text_and_keys_press_then_release() {
-    let steps = plan(&HidInput::Text { text: "aB".into() }, (1.0, 1.0), PointerMode::default())
-        .unwrap_or_default();
+    let steps =
+        plan(&HidInput::Text { text: "aB".into() }, (1.0, 1.0), PointerMode::default(), Layout::Us)
+            .unwrap_or_default();
     let reports: Vec<Vec<u8>> = steps.into_iter().map(|s| s.report).collect();
     assert_eq!(
         reports,
@@ -219,14 +241,20 @@ fn text_and_keys_press_then_release() {
         ]
     );
     let key = HidInput::Key { key: "left".into(), modifiers: vec!["command".into()], repeat: 2 };
-    let steps = plan(&key, (1.0, 1.0), PointerMode::default()).unwrap_or_default();
+    let steps = plan(&key, (1.0, 1.0), PointerMode::default(), Layout::Us).unwrap_or_default();
     assert_eq!(steps.iter().filter(|s| s.report == keyboard(COMMAND, &[0x50])).count(), 2);
     // é is Option-E then E; an emoji has no key, and the refusal names it.
-    let accent = plan(&HidInput::Text { text: "é".into() }, (1.0, 1.0), PointerMode::default())
-        .unwrap_or_default();
+    let accent =
+        plan(&HidInput::Text { text: "é".into() }, (1.0, 1.0), PointerMode::default(), Layout::Us)
+            .unwrap_or_default();
     assert!(accent.iter().any(|s| s.report == keyboard(OPTION, &[0x08])), "{accent:?}");
     assert!(accent.iter().any(|s| s.report == keyboard(0, &[0x08])), "{accent:?}");
-    match plan(&HidInput::Text { text: "hi 🙂".into() }, (1.0, 1.0), PointerMode::default()) {
+    match plan(
+        &HidInput::Text { text: "hi 🙂".into() },
+        (1.0, 1.0),
+        PointerMode::default(),
+        Layout::Us,
+    ) {
         Err(PlanError::Unsupported(why)) => assert!(why.contains('🙂'), "{why}"),
         other => panic!("an emoji typed: {other:?}"),
     }
@@ -234,7 +262,8 @@ fn text_and_keys_press_then_release() {
         plan(
             &HidInput::Key { key: "f13".into(), modifiers: vec![], repeat: 1 },
             (1.0, 1.0),
-            PointerMode::default()
+            PointerMode::default(),
+            Layout::Us
         ),
         Err(PlanError::Unsupported(_))
     ));
@@ -242,16 +271,25 @@ fn text_and_keys_press_then_release() {
 
 #[test]
 fn hardware_buttons_are_consumer_presses() {
-    let up =
-        plan(&HidInput::Button { button: "volume-up".into() }, (1.0, 1.0), PointerMode::default())
-            .unwrap_or_default();
+    let up = plan(
+        &HidInput::Button { button: "volume-up".into() },
+        (1.0, 1.0),
+        PointerMode::default(),
+        Layout::Us,
+    )
+    .unwrap_or_default();
     assert_eq!(
         up.iter().map(|s| s.report.clone()).collect::<Vec<_>>(),
         [consumer(VOLUME_UP), consumer(0)]
     );
     assert!(
-        plan(&HidInput::Button { button: "back".into() }, (1.0, 1.0), PointerMode::default())
-            .is_err()
+        plan(
+            &HidInput::Button { button: "back".into() },
+            (1.0, 1.0),
+            PointerMode::default(),
+            Layout::Us
+        )
+        .is_err()
     );
 }
 

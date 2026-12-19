@@ -18,7 +18,10 @@ extension BluetoothIPhoneDriver {
             throw PhoneError.driverNotReady(kind: .bluetooth, why: .needsSetup(BluetoothStrings.pair))
         }
         let screen = try await screenPoints(udid)
-        var fields: [String: Any] = ["screen": [screen.x, screen.y]]
+        // The phone's language picks the layout the app's name and Command-A are typed with (Command-A is the U.S. Q key
+        // on a French phone).
+        var fields: [String: Any] = phone.keyboardFields
+        fields["screen"] = [screen.x, screen.y]
         if let target { fields["target"] = target }
         if let url { fields["url"] = url.absoluteString }
         if let mode = pointerMode(udid) { fields["pointer"] = mode }

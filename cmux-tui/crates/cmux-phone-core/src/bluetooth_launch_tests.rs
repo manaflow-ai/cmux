@@ -1,6 +1,7 @@
 use super::*;
 use crate::bluetooth_hid::plan;
 use crate::bluetooth_hid::{COMMAND, POINTER_MAX, keyboard};
+use crate::keyboard_layout::Layout;
 
 const SCREEN: (f64, f64) = (430.0, 932.0);
 
@@ -34,10 +35,16 @@ fn typed(stage: &Stage) -> String {
 
 #[test]
 fn launch_goes_home_opens_search_clears_types_the_name_and_returns() {
-    let stages = launch("com.apple.Preferences", SCREEN, PointerMode::default()).unwrap();
+    let stages =
+        launch("com.apple.Preferences", SCREEN, PointerMode::default(), Layout::Us).unwrap();
     assert_eq!(stages.len(), 5);
     // Home: the home gesture, then the Home screen settles.
-    let home = plan(&HidInput::Button { button: "home".into() }, SCREEN, PointerMode::default());
+    let home = plan(
+        &HidInput::Button { button: "home".into() },
+        SCREEN,
+        PointerMode::default(),
+        Layout::Us,
+    );
     assert_eq!(stages[0].steps, home.unwrap());
     assert_eq!(stages[0].after_ms, HOME_SETTLE_MS);
     // Escape closes a Spotlight that came back.
@@ -58,8 +65,10 @@ fn launch_goes_home_opens_search_clears_types_the_name_and_returns() {
 
 #[test]
 fn every_stage_fits_one_helper_write() {
-    let mut all = launch("Calculator", SCREEN, PointerMode::default()).unwrap();
-    all.extend(open_url("https://example.com/a", SCREEN, PointerMode::default()).unwrap());
+    let mut all = launch("Calculator", SCREEN, PointerMode::default(), Layout::Us).unwrap();
+    all.extend(
+        open_url("https://example.com/a", SCREEN, PointerMode::default(), Layout::Us).unwrap(),
+    );
     for stage in all {
         let wait: u32 = stage.steps.iter().map(|step| step.after_ms).sum();
         // cmux_computer_use::iphone_bluetooth: at most 15 s and 4000 reports per write.
@@ -71,7 +80,8 @@ fn every_stage_fits_one_helper_write() {
 
 #[test]
 fn open_url_opens_safari_then_the_address_bar() {
-    let stages = open_url("https://example.com", SCREEN, PointerMode::default()).unwrap();
+    let stages =
+        open_url("https://example.com", SCREEN, PointerMode::default(), Layout::Us).unwrap();
     assert_eq!(stages.len(), 7);
     assert_eq!(typed(&stages[3]), "aSafari");
     assert!(has_key(&stages[5], COMMAND, 0x0F), "Command-L");
@@ -86,20 +96,36 @@ fn names_come_from_bundle_ids_or_are_the_target_itself() {
     assert_eq!(app_name(" Voice Memos ").as_deref(), Some("Voice Memos"));
     assert_eq!(app_name("com.example.unknown"), None);
     assert_eq!(app_name(""), None);
-    let refused = launch("com.example.unknown", SCREEN, PointerMode::default()).unwrap_err();
+    let refused =
+        launch("com.example.unknown", SCREEN, PointerMode::default(), Layout::Us).unwrap_err();
     assert!(matches!(refused, PlanError::Unsupported(_)));
-    let refused = open_url("tel:123", SCREEN, PointerMode::default()).unwrap_err();
+    let refused = open_url("tel:123", SCREEN, PointerMode::default(), Layout::Us).unwrap_err();
     assert!(matches!(refused, PlanError::Unsupported(_)));
 }
 
 #[test]
 fn letter_and_digit_keys_have_their_us_keys() {
-    assert_eq!(bluetooth_hid::key_usage("a"), Some(0x04));
-    assert_eq!(bluetooth_hid::key_usage("z"), Some(0x1D));
-    assert_eq!(bluetooth_hid::key_usage("1"), Some(0x1E));
-    assert_eq!(bluetooth_hid::key_usage("0"), Some(0x27));
-    assert_eq!(bluetooth_hid::key_usage("A"), None);
-    assert_eq!(bluetooth_hid::key_usage("ab"), None);
+    let usage = |name: &str| bluetooth_hid::key_usage(name, Layout::Us);
+    assert_eq!(usage("a"), Some(0x04));
+    assert_eq!(usage("z"), Some(0x1D));
+    assert_eq!(usage("1"), Some(0x1E));
+    assert_eq!(usage("0"), Some(0x27));
+    assert_eq!(usage("A"), None);
+    assert_eq!(usage("ab"), None);
+}
+
+/// On a French (AZERTY) phone the U.S. chords pressed Command-Q for Command-A and typed the app's
+/// name with a and q swapped: the shortcut letters and the name follow the phone's layout.
+#[test]
+fn a_french_phone_gets_its_own_letters() {
+    assert_eq!(bluetooth_hid::key_usage("a", Layout::Fr), Some(0x14));
+    assert_eq!(bluetooth_hid::key_usage("1", Layout::Fr), Some(0x1E), "digits: the digit row");
+    let stages = launch("Maps", SCREEN, PointerMode::default(), Layout::Fr).unwrap();
+    assert!(has_key(&stages[3], COMMAND, 0x14), "Command-A on AZERTY");
+    assert!(has_key(&stages[3], 0, 0x14), "the a of Maps");
+    assert!(!has_key(&stages[3], 0, 0x04), "no q");
+    let page = open_url("https://example.com", SCREEN, PointerMode::default(), Layout::De).unwrap();
+    assert!(page.iter().any(|stage| has_key(stage, COMMAND, 0x0F)), "Command-L");
 }
 
 #[test]
@@ -125,4 +151,42 @@ fn the_op_answers_stages_or_why_not() {
     assert_eq!(unknown["error"], "unsupported");
     let nothing = ask(serde_json::json!({"op": "bluetooth_hid_launch_plan", "screen": [430, 932]}));
     assert_eq!(nothing["error"], "unsupported");
+    // A French phone's language: Command-A is the U.S. Q key (report a1 01, Command, 0, 0x14).
+    let french = ask(serde_json::json!({
+        "op": "bluetooth_hid_launch_plan", "target": "Maps", "screen": [430, 932],
+        "language": "fr-FR", "locale": "fr_FR"
+    }));
+    let reports: Vec<&str> = french["stages"][3]["steps"]
+        .as_array()
+        .map(|steps| steps.iter().filter_map(|step| step["report"].as_str()).collect())
+        .unwrap_or_default();
+    assert!(reports.contains(&"a1010800140000000000"), "{reports:?}");
+}
+
+/// The plan request carries the phone's language: z is the U.S. Y key on a German phone, the U.S.
+/// Z key without a language, and the refusal names the layout it assumed.
+#[test]
+fn the_plan_types_with_the_phone_language() {
+    let ask = |request: serde_json::Value| -> serde_json::Value {
+        let reply = crate::respond(request.to_string().as_bytes()).unwrap_or_default();
+        serde_json::from_slice(&reply).unwrap_or_default()
+    };
+    let first = |language: Option<&str>| -> String {
+        let mut request = serde_json::json!({
+            "op": "bluetooth_hid_plan", "input": {"kind": "text", "text": "z"}, "screen": [430, 932]
+        });
+        if let Some(language) = language {
+            request["language"] = language.into();
+        }
+        ask(request)["steps"][0]["report"].as_str().unwrap_or_default().to_owned()
+    };
+    assert_eq!(first(Some("de-DE")), "a10100001c0000000000");
+    assert_eq!(first(None), "a10100001d0000000000");
+    assert_eq!(first(Some("en-US")), "a10100001d0000000000");
+    let refused = ask(serde_json::json!({
+        "op": "bluetooth_hid_plan", "input": {"kind": "text", "text": "a<b"}, "screen": [430, 932],
+        "language": "de-DE"
+    }));
+    assert_eq!(refused["error"], "unsupported");
+    assert!(refused["what"].as_str().unwrap_or_default().contains("German layout"), "{refused}");
 }
