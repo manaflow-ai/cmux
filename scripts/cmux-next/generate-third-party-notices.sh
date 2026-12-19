@@ -35,7 +35,7 @@
 #   rust-cmux-cloud         bin/cmux-cloud                   first-party-apps/cloud/server
 #   rust-cmux-diff-sidecar  bin/cmux-diff-sidecar            Native/DiffSidecar/Cargo.lock
 #   rust-optchat-chief      bin/optchat-chief (nightly-next) Native/OptChat/optchat-chief/Cargo.lock
-#   rust-mobile-host        bin/cmux-mobile-host             cmux-next-ios/rust/Cargo.lock
+#   rust-mobile-host        bin/cmux-mobile-host             cmux-tui/Cargo.lock
 #                           (these three local-lock sections: this tree in tree mode;
 #                           in pin mode the tree of the local-src pin's commit,
 #                           scripts/cmux-next/notices/local-src.pin)
@@ -223,7 +223,7 @@ if [[ "$WRITE_TREES" == 1 ]]; then
   # .partial downloads (stable release 49545097489). Keep the actual trees parallel.
   for dir in "$tui_src/cmux-tui" "$asd_src" "$tui_src/first-party-apps/cloud/server" \
              "$local_src/Native/DiffSidecar" "$local_src/Native/OptChat/optchat-chief" \
-             "$local_src/cmux-next-ios/rust" "$rbh_src/$rbh_crate"; do
+             "$local_src/cmux-tui" "$rbh_src/$rbh_crate"; do
     (cd "$dir" && cargo --version >/dev/null)
   done
   cargo_tree() { # <section> <dir> <package>...
@@ -244,7 +244,7 @@ if [[ "$WRITE_TREES" == 1 ]]; then
   cargo_tree rust-cmux-cloud "$tui_src/first-party-apps/cloud/server" cmux-cloud & tree_pids+=($!)
   cargo_tree rust-cmux-diff-sidecar "$local_src/Native/DiffSidecar" cmux-diff-sidecar & tree_pids+=($!)
   cargo_tree rust-optchat-chief "$local_src/Native/OptChat/optchat-chief" optchat-chief & tree_pids+=($!)
-  cargo_tree rust-mobile-host "$local_src/cmux-next-ios/rust" cmux-mobile-host & tree_pids+=($!)
+  cargo_tree rust-mobile-host "$local_src/cmux-tui" cmux-mobile-host & tree_pids+=($!)
   cargo_tree rust-cmux-remote-browser-host "$rbh_src/$rbh_crate" cmux-remote-browser-host & tree_pids+=($!)
   tree_fail=0
   for pid in "${tree_pids[@]}"; do
@@ -259,7 +259,7 @@ python3 "$NOTICES/fetch_crates.py" --cache "$CACHE" \
   --lock "$asd_src/Cargo.lock" \
   --lock "$local_src/Native/DiffSidecar/Cargo.lock" \
   --lock "$local_src/Native/OptChat/optchat-chief/Cargo.lock" \
-  --lock "$local_src/cmux-next-ios/rust/Cargo.lock" \
+  --lock "$local_src/cmux-tui/Cargo.lock" \
   --lock "$rbh_src/$rbh_crate/Cargo.lock"
 
 work="$(mktemp -d)"
@@ -315,8 +315,8 @@ section rust-optchat-chief "Rust crates: Home Chief brain host (bin/optchat-chie
   --first-party 'Native/OptChat/*' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' \
   --source-tag "$local_ref" & section_pids+=($!)
 section rust-mobile-host "Rust crates: iPhone connection host (bin/cmux-mobile-host)" \
-  --lock "$local_src/cmux-next-ios/rust/Cargo.lock" --lock-label "cmux-next-ios/rust/Cargo.lock$local_label" \
-  --root cmux-mobile-host --workspace "$local_src/cmux-next-ios/rust" --workspace "$local_src/cmux-tui" --repo-root "$local_src" \
+  --lock "$local_src/cmux-tui/Cargo.lock" --lock-label "cmux-tui/Cargo.lock$local_label" \
+  --root cmux-mobile-host --workspace "$local_src/cmux-tui" --repo-root "$local_src" \
   --first-party 'cmux-next-ios/rust/crates/*' --first-party 'cmux-tui/crates/*' --first-party 'cmux-tui/bindings/*' \
   --source-tag "$local_ref" & section_pids+=($!)
 section rust-cmux-remote-browser-host "Rust crates: remote browser host (Helpers/cmux-remote-browser-host.app)" \
@@ -347,7 +347,7 @@ compose=(python3 "$ROOT/scripts/cmux-next/notices/compose_notices.py"
 review=(python3 "$NOTICES/review_list.py" --cache "$CACHE"
   --lock "$tui_src/cmux-tui/Cargo.lock" --lock "$tui_src/first-party-apps/cloud/server/Cargo.lock" --lock "$asd_src/Cargo.lock"
   --lock "$local_src/Native/DiffSidecar/Cargo.lock" --lock "$local_src/Native/OptChat/optchat-chief/Cargo.lock"
-  --lock "$local_src/cmux-next-ios/rust/Cargo.lock" --lock "$rbh_src/$rbh_crate/Cargo.lock")
+  --lock "$local_src/cmux-tui/Cargo.lock" --lock "$rbh_src/$rbh_crate/Cargo.lock")
 if [[ "$TUI_SOURCE" == tree ]]; then
   "${compose[@]}"
   echo "wrote $OUT_FILE for this tree (${ref:0:11}; $(wc -c < "$OUT_FILE" | tr -d ' ') bytes)"

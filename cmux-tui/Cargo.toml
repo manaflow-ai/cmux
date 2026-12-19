@@ -260,6 +260,16 @@ members = [
     "crates/cmux-redact",
     "crates/cmux-repro",
     "crates/cmux-rollout",
+    # The phone's Rust (RFD 0240): in this workspace, so one lockfile and one
+    # [workspace.dependencies] cover the Mac and the iPhone. The crates stay where they are
+    # and name this workspace with package.workspace; the iPhone build settings are
+    # [profile.ios-release].
+    "../cmux-next-ios/rust",
+    "../cmux-next-ios/rust/crates/cmux-mobile-api",
+    "../cmux-next-ios/rust/crates/cmux-mobile-host",
+    "../cmux-next-ios/rust/crates/cmux-mobile-link",
+    "../cmux-next-ios/rust/crates/cmux-mobile-link-ffi",
+    "../cmux-next-ios/rust/crates/cmux-region-pick",
 ]
 default-members = [
     "crates/acpmux",
@@ -452,6 +462,8 @@ exclude = [
     "vendor/crossterm",
     "vendor/smoltcp",
     "crates/cmux-rd-host",
+    # App FFI workspace member, linked by the phone FFI crate as a path dependency.
+    "crates/cmux-rd-ffi",
     "crates/cmux-codecs",
     "crates/acpmux-hot/guest",
     # Its own workspace and lockfile (a standalone reference plugin); cmux-tui
@@ -504,6 +516,16 @@ cmux-tailnet-front = { path = "crates/cmux-tailnet-front" }
 ghostty-vt-sys = { path = "crates/ghostty-vt-sys" }
 ghostty-vt = { path = "crates/ghostty-vt" }
 cmux-tui-core = { path = "crates/cmux-tui-core" }
+cmux-transport = { path = "crates/cmux-transport" }
+cmux-rd-proto = { path = "crates/cmux-rd-proto", features = ["serde"] }
+cmux-rd-core = { path = "crates/cmux-rd-core" }
+cmux-rd-engine = { path = "crates/cmux-rd-engine" }
+cmux-rd-ffi = { path = "crates/cmux-rd-ffi" }
+cmux-terminal-prediction = { path = "crates/cmux-terminal-prediction" }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
+webrtc = "0.17"
 cmux-git = { path = "crates/cmux-git" }
 cmux-git-cache = { path = "crates/cmux-git-cache" }
 cmux-transport-rewrite = { path = "crates/cmux-transport-rewrite" }
@@ -626,6 +648,7 @@ cmux-netwatch = { path = "crates/cmux-netwatch" }
 cmux-fault = { path = "crates/cmux-fault" }
 cmux-composer-send = { path = "crates/cmux-composer-send" }
 cmux-mobile-last-place = { path = "crates/cmux-mobile-last-place" }
+cmux-mobile-link = { path = "../cmux-next-ios/rust/crates/cmux-mobile-link" }
 cmux-duress = { path = "crates/cmux-duress" }
 cmux-remote = { path = "crates/cmux-remote", default-features = false, features = ["wireguard-transport"] }
 cmux-wg = { path = "crates/cmux-wg" }
@@ -780,7 +803,7 @@ snow = "0.10"
 wasm-bindgen = "0.2"
 tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
-tokio-util = { version = "0.7", features = ["rt"] }
+tokio-util = { version = "0.7", features = ["codec", "rt"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["limit", "timeout"] }
 hex = "0.4"
@@ -826,6 +849,12 @@ smoltcp = { path = "vendor/smoltcp" }
 # (cmux-api-compat). acpmux (19.1 MiB of .text, the largest crate) goes to "z".
 # A crate joins the hot list only with a bench that shows "z" costs it more
 # than noise.
+[profile.ios-release]
+inherits = "release"
+opt-level = 3
+lto = "off"
+codegen-units = 16
+
 [profile.release]
 opt-level = "z"
 lto = "thin"
