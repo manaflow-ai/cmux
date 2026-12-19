@@ -42,6 +42,9 @@ public enum ChatBenchClock {
     nonisolated(unsafe) public static var mockSetupMs: Double = 0
     /// The memory the stress Mac's journal took when it was written (a fixture's history), in MB.
     nonisolated(unsafe) public static var mockMemMB: Double = 0
+    /// When the bench's chat was asked to open (`CACurrentMediaTime`; the shell's `ChatBenchLaunch`), after the stress
+    /// Mac wrote its journal: the open's time to rows counts from here.
+    nonisolated(unsafe) public static var openAskedAt: CFTimeInterval = 0
 }
 
 @MainActor
@@ -1787,6 +1790,10 @@ final class ChatScrollBench: NSObject {
         return (Date().timeIntervalSince1970 - started) * 1000
     }
     private var openWorstMs: Double = 0
+    /// From the open asked (`ChatBenchClock.openAskedAt`) to the first frame the bench saw with a row drawn, and to the
+    /// rows standing at the newest (loaded and positioned).
+    private var openFirstRowsMs: Double?
+    private var openAskedToRowsMs: Double?
     private var openLastFrame: CFTimeInterval = 0
 
     private func waitUntilLoaded(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList, _ now: CFTimeInterval) {
@@ -1795,7 +1802,12 @@ final class ChatScrollBench: NSObject {
             && scrollView.contentSize.height > scrollView.bounds.height
         readyFrames = loaded ? readyFrames + 1 : 0
         // The open's own cost: when its rows first stood, and its longest frame until the steps start.
+        if openFirstRowsMs == nil, ChatBenchClock.openAskedAt > 0,
+           visibleRows(scrollView, list).contains(where: { $0.drawn && $0.frame.maxY > scrollView.contentOffset.y }) {
+            openFirstRowsMs = (now - ChatBenchClock.openAskedAt) * 1000
+        }
         if loaded, openRowsMs == nil {
+            if ChatBenchClock.openAskedAt > 0 { openAskedToRowsMs = (now - ChatBenchClock.openAskedAt) * 1000 }
             openRowsMs = (now - startedAt) * 1000
             launchToRowsMs = Self.processAgeMs()
         }
@@ -1830,6 +1842,8 @@ final class ChatScrollBench: NSObject {
             "launchToRowsMs": num(launchToRowsMs ?? 0, 0), "mockSetupMs": num(ChatBenchClock.mockSetupMs, 0),
             "launchToRowsAppMs": num(max(0, (launchToRowsMs ?? 0) - ChatBenchClock.mockSetupMs), 0),
             "mockMemMB": num(ChatBenchClock.mockMemMB, 0),
+            "openAskedToFirstRowsMs": num(openFirstRowsMs ?? 0, 0), "openAskedToRowsMs": num(openAskedToRowsMs ?? 0, 0),
+            "openAskedToAppearMs": num(ChatBenchClock.openAskedAt > 0 ? (startedAt - ChatBenchClock.openAskedAt) * 1000 : 0, 0),
         ]
         results.append(start)
         emit(Self.line(start))

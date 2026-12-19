@@ -86,11 +86,15 @@ def main() -> int:
             out.append({
                 "fixture": fixture, "phase": "open", "appearance": appearance, "frames": None, "p50": None, "p95": None,
                 "p99": None, "max": start.get("openWorstFrameMs"), "over8ms": None, "over16ms": None, "hitchRatioMsPerS": None,
-                "blankFrames": None, "ttffMs": start.get("openRowsMs"), "memMB": start.get("memMB"), "device": args.device,
+                "blankFrames": None, "ttffMs": start.get("openAskedToRowsMs") or None,
+                "firstRowsMs": start.get("openAskedToFirstRowsMs") or None, "appearMs": start.get("openAskedToAppearMs"),
+                "appearToRowsMs": start.get("openRowsMs"), "memMB": start.get("memMB"), "device": args.device,
                 "os": args.os, "launchToRowsAppMs": start.get("launchToRowsAppMs"), "mockSetupMs": start.get("mockSetupMs"),
                 "mockMemMB": start.get("mockMemMB"), "memAppMB": (start.get("memMB") or 0) - (start.get("mockMemMB") or 0),
                 "turnsInMemory": start.get("turns"), "rows": start.get("rows"), "contentHeightPt": start.get("contentHeight"),
-                "notes": "ttffMs: the transcript's first appearance to its newest rows standing (loaded, positioned); "
+                "notes": "ttffMs: the chat's open asked (a tap's place, after the stress Mac wrote the journal) to its newest rows "
+                         "standing (loaded, positioned, the push landed); firstRowsMs: to the first frame the bench saw with a row "
+                         "drawn (the bench watches from the push's end, appearMs); "
                          "launchToRowsAppMs: process start to the same, less the stress Mac writing the fixture's journal; "
                          "max: the longest frame until then",
             })

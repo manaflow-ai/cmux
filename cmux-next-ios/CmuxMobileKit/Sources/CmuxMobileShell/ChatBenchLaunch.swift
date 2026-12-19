@@ -1,8 +1,10 @@
 // DEBUG and Demo builds only (compiled out of Release): opens the chat the scroll bench runs in.
 #if DEBUG && os(iOS)
+import CmuxMobileAgentChat
 import CmuxMobileLive
 import CmuxMobileModel
 import Foundation
+import QuartzCore
 
 /// `CMUX_MOBILE_CHAT_BENCH=1` (with `CMUX_MOBILE_STRESS_MOCK=N`): the first stress workspace's
 /// agent chat opens at launch with no tap, as a tap on its row opens it. The scroll bench
@@ -40,6 +42,7 @@ enum ChatBenchLaunch {
             for _ in 0..<6_000 {
                 if StressCodexLink.isReady, let workspace = shell.store.workspaces.first(where: { StressMockPlan.isSeeded($0.id) }),
                    let tab = workspace.tabs.first(where: \.isAgent) {
+                    ChatBenchClock.openAskedAt = CACurrentMediaTime()
                     shell.store.requestOpen(tabID: tab.id, in: workspace.id)
                     shell.tab = .workspaces
                     shell.workspacesPath = [workspace]
