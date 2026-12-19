@@ -19,6 +19,8 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "push")
 /// the screen a tap opens, on that push's Mac.
 public struct NotificationRoute: Equatable, Sendable {
     public var kind: String
+    /// The kind of a `support_reply` push's route: Settings > Contact Support.
+    static let supportReplyKind = "support_reply"
     public var mac: String?
     public var sessionID: String?
     public var workspaceID: String?
@@ -54,6 +56,11 @@ public struct NotificationRoute: Equatable, Sendable {
 
     /// Reads `userInfo["cmuxMobile"]`; nil for anything else.
     init?(userInfo: [AnyHashable: Any]) {
+        // A support reply (in-app support chat, `support.chat` switch): opens the chat, nothing else.
+        if SupportChatHub.isSupportReply(userInfo) {
+            self.init(kind: Self.supportReplyKind)
+            return
+        }
         if let cloud = CloudChatAttention(userInfo: userInfo) {
             // No Cloud on the iPhone for now (CloudGate): a Cloud push routes nowhere.
             guard CloudGate.enabled else { return nil }
@@ -265,6 +272,14 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
     /// background thread (NotificationDelegateThreadTests).
     public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                                    withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
+        if SupportChatHub.isSupportReply(notification.request.content.userInfo) {
+            // The open chat polls at once; the banner shows either way (the chat may be off screen).
+            Task { @MainActor in
+                SupportChatHub.replyArrived()
+                completionHandler([.banner, .list, .sound])
+            }
+            return
+        }
         let route = NotificationRoute(userInfo: notification.request.content.userInfo)
         let payload = PushPayload(userInfo: notification.request.content.userInfo)
         let chatMac = payload?.kind == .chief || payload?.kind == .terminal ? nil : payload?.mac
@@ -297,6 +312,16 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
         // Only Sendable values cross to the main actor.
         let content = response.notification.request.content
         let userInfo = content.userInfo
+        // A support reply navigates only: Settings > Contact Support, while the chat is on.
+        if SupportChatHub.isSupportReply(userInfo) {
+            let opens = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+            Task { @MainActor in
+                SupportChatHub.replyArrived()
+                if opens, DevSwitch.supportChatEnabled { NotificationRouter.shared.set(NotificationRoute(kind: NotificationRoute.supportReplyKind)) }
+                completionHandler()
+            }
+            return
+        }
         // Cloud pushes navigate only. Approval/reply buttons keep the existing
         // signed Mac payload path below; no Cloud payload can authorize one.
         if let cloud = CloudChatAttention(userInfo: userInfo) {

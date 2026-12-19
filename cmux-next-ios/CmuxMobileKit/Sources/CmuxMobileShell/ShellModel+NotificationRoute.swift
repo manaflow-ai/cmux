@@ -70,6 +70,13 @@ extension ShellModel {
     /// tab. Returns false while the Mac's tree has not arrived, so the shell
     /// tries again when it does.
     func openRoute(_ route: NotificationRoute) -> Bool {
+        if route.kind == NotificationRoute.supportReplyKind {
+            // The support chat lives under Settings > Contact Support (`support.chat` switch).
+            guard DevSwitch.supportChatEnabled else { return true }
+            cancelRestore()
+            navigate([.tab(.settings), .settings([.supportChat])])
+            return true
+        }
         if let cloud = route.cloud {
             // No Cloud on the iPhone for now (CloudGate): a Cloud push opens nothing.
             guard CloudGate.enabled else { return true }

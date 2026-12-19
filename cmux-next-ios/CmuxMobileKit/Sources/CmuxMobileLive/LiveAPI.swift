@@ -368,10 +368,13 @@ public struct LiveAPI: Sendable {
     }
 
     /// The request ``call(_:_:body:)`` sends, before its bearer.
-    func makeRequest(_ method: String, _ path: String, body: [String: Any]? = nil) throws -> URLRequest {
-        var request = URLRequest(url: baseURL.appending(path: path))
+    func makeRequest(_ method: String, _ path: String, body: [String: Any]? = nil, query: [URLQueryItem] = [],
+                     timeout: TimeInterval = 15) throws -> URLRequest {
+        var url = baseURL.appending(path: path)
+        if !query.isEmpty { url.append(queryItems: query) }
+        var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 15
+        request.timeoutInterval = timeout
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -380,8 +383,9 @@ public struct LiveAPI: Sendable {
         return request
     }
 
-    func call(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> Data {
-        var request = try makeRequest(method, path, body: body)
+    func call(_ method: String, _ path: String, body: [String: Any]? = nil, query: [URLQueryItem] = [],
+              timeout: TimeInterval = 15) async throws -> Data {
+        var request = try makeRequest(method, path, body: body, query: query, timeout: timeout)
         // A rejected token (expired while the app slept) is refreshed once.
         for forceRefresh in [false, true] {
             request.setValue("Bearer \(try await accessToken(forceRefresh))", forHTTPHeaderField: "Authorization")

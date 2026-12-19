@@ -1,4 +1,4 @@
-import { boolean, index, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core"
+import { boolean, customType, index, integer, pgTable, primaryKey, smallint, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core"
 
 /** A phone or Mac registered by its owner (PROTOCOL.md "Devices"). The deviceId is client generated. */
 export const devices = pgTable(
@@ -71,4 +71,55 @@ export const pushTokens = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
   },
   (t) => [index("push_tokens_owner_idx").on(t.ownerUserId)]
+)
+
+/** Raw bytes (Postgres bytea): support attachments, kept in the database for the prototype (no blob store). */
+const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({ dataType: () => "bytea" })
+
+/**
+ * Support chat (PROTOCOL.md "Support chat", src/support-store.ts): one thread per owner key and build space. The
+ * deployed Worker reads cmux-next-vitess (`mobile_support_*`); these are their Postgres twins.
+ */
+export const supportThreads = pgTable(
+  "support_threads",
+  {
+    id: uuid("id").primaryKey(),
+    ownerUserId: text("owner_user_id").notNull(),
+    space: text("space").notNull().default(""),
+    status: text("status", { enum: ["open", "closed"] }).notNull().default("open"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (t) => [uniqueIndex("support_threads_owner_space_idx").on(t.ownerUserId, t.space)]
+)
+
+/** A thread's messages; `seq` orders them, `client_id` is the poster's idempotency key. */
+export const supportMessages = pgTable(
+  "support_messages",
+  {
+    id: uuid("id").primaryKey(),
+    threadId: uuid("thread_id").notNull(),
+    seq: integer("seq").notNull(),
+    clientId: text("client_id"),
+    role: text("role", { enum: ["user", "support"] }).notNull(),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (t) => [uniqueIndex("support_messages_thread_seq_idx").on(t.threadId, t.seq), uniqueIndex("support_messages_thread_client_idx").on(t.threadId, t.clientId)]
+)
+
+/** A user message's images and PDFs, at most 3 of 1.5 MB each. */
+export const supportAttachments = pgTable(
+  "support_attachments",
+  {
+    id: uuid("id").primaryKey(),
+    messageId: uuid("message_id").notNull(),
+    threadId: uuid("thread_id").notNull(),
+    idx: smallint("idx").notNull(),
+    name: text("name").notNull(),
+    mime: text("mime").notNull(),
+    size: integer("size").notNull(),
+    data: bytea("data").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (t) => [index("support_attachments_message_idx").on(t.messageId), index("support_attachments_thread_idx").on(t.threadId)]
 )

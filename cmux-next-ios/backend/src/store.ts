@@ -284,9 +284,15 @@ export const memoryStore = (): Store => ({
 
 /** PlanetScale MySQL cmux-next-vitess through Hyperdrive (tables `mobile_*`); one connection per request. */
 export const vitessStore = async (hyperdrive: Hyperdrive): Promise<Store> => {
+  const [conn, { mysqlStore }] = await Promise.all([vitessConn(hyperdrive), import("./store-mysql.ts")])
+  return mysqlStore(conn)
+}
+
+/** One connection to cmux-next-vitess through Hyperdrive (the device store's and the support store's). */
+export const vitessConn = async (hyperdrive: Hyperdrive) => {
   // Loaded lazily, like pg: only the deployed Worker needs the driver.
-  const [{ createConnection }, { mysqlStore }] = await Promise.all([import("mysql2/promise"), import("./store-mysql.ts")])
-  const conn = await createConnection({
+  const { createConnection } = await import("mysql2/promise")
+  return createConnection({
     host: hyperdrive.host,
     port: hyperdrive.port,
     user: hyperdrive.user,
@@ -298,7 +304,6 @@ export const vitessStore = async (hyperdrive: Hyperdrive): Promise<Store> => {
     dateStrings: true,
     connectTimeout: 10_000
   })
-  return mysqlStore(conn)
 }
 
 export const openStore = async (env: Env): Promise<Store> => {

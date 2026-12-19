@@ -728,6 +728,66 @@
         "ko": {"stringUnit": {"state": "translated", "value": "열린 탭을 포함해 모든 브라우저 탭에 적용됩니다. \"Open on %@\" 또는 \"Mirror from Mac\"으로 옮긴 탭은 그대로 유지됩니다."}},
         "ja": {"stringUnit": {"state": "translated", "value": "開いているタブを含め、すべてのブラウザタブに適用されます。「Open on %@」または「Mirror from Mac」で移したタブはそのままです。"}}
       }
+    },
+    "mobile.settings.contactSupport": {
+      "comment": "Settings row that opens the in-app support chat.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contact Support"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Support kontaktieren"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contacter l'assistance"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "التواصل مع الدعم"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contactar con soporte"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聯絡支援"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "联系支持"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지원팀에 문의"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サポートに問い合わせる"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

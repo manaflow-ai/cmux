@@ -3897,3 +3897,87 @@ quiet too. Turn it off with `wrangler deploy --env prod --var TELEMETRY_ENABLED:
    writes `-preview`). Never put the token in `wrangler.jsonc`, a var or a log.
 4. Deploy; the migration `v6` adds the `TelemetryDedupe` class and the two rate limit bindings are new
    (`TELEMETRY_LIMIT`, `TELEMETRY_IP_LIMIT`: namespace ids 4108/4109 dev, 4208/4209 prod).
+
+## Support chat (`support-chat-v1`; added 2026-12-19, off by default)
+
+A signed-in user's chat with cmux support, inside the app. Each user has one thread per build space (an owner key
+and `X-Cmux-Build-Space`, as every `/v1` route; a dev build's thread is not the stable app's). The user writes in the
+app; the support agent is told by email and answers by replying to that email, or from the agent's Mac through the
+bridge route. The agent's address, the user's email and the agent's phone number never reach the app, and the
+notification email carries only the message, its attachments, the account's display name and the app version.
+
+The Worker switch is `SUPPORT_CHAT_ENABLED` (`"true"` turns it on; on in the dev Worker only). While it is off every
+route below answers `404 {"error":"support_disabled"}`; while it is on, `GET /v1/health` lists `support-chat-v1` in
+`capabilities`, so an app can hide the chat where it is off. `DELETE /v1/me` deletes the caller's threads too.
+
+Errors of these routes are `{"error": "<code>", "message": "<text>"}` (a string `error`, unlike the rest of the API;
+`401 unauthorized` from Stack auth keeps the API's usual `{"error":{"code","message"}}`).
+
+### Objects
+
+```text
+Thread  = {"id": string, "status": "open" | "closed"}
+Message = {"id": string, "clientId": string | null, "role": "user" | "support", "body": string,
+           "attachments": [{"id": string, "name": string, "mime": string, "size": number}],
+           "createdAt": ISO 8601 string (UTC, milliseconds)}
+```
+
+Ids are lowercase UUIDs. `clientId` is the poster's idempotency key: the app's UUID for its own messages, the bridge's
+id for a bridge reply, `email-<32 hex>` for an emailed reply (from its Message-ID). `status` is always `open` for now.
+
+### Routes (Stack bearer, `X-Cmux-Build-Space` as everywhere)
+
+| Method + path | Body / result |
+| --- | --- |
+| `GET /v1/support/thread?after=<messageId>` | → `200 {"thread": Thread, "messages": [Message]}`, oldest first. The thread is created on the first read or post. Without `after`: the newest 200 messages. With `after` (a message id of this thread): the next 200 after it, so a client polls with its last message's id and pages until it gets fewer than 200. An id that names no message of the caller's thread reads as no `after`. `400 bad_after` when `after` is not a UUID |
+| `POST /v1/support/messages` | `{"clientId": UUID, "body": string, "attachments"?: [{"name", "mime", "dataBase64"}]}` → `201 Message`; the same `clientId` again (the thread's) → `200` with the stored message, nothing sent again. Limits: `body` has a non-space character and at most 4000 UTF-16 code units (Swift `body.utf16.count`); at most 3 attachments; each at most 1.5 MiB (1 572 864 bytes) decoded; `mime` one of `image/png`, `image/jpeg`, `image/heic`, `image/heif`, `image/gif`, `image/webp`, `application/pdf`, and the bytes must start as that type does. `name` loses any path and control characters (at most 255). The whole request body is at most 7 MiB. 20 posts a minute per user |
+| `GET /v1/support/attachments/:id` | → the bytes, `content-type` the stored mime, `content-disposition: inline; filename*=UTF-8''<name>`, `cache-control: private, no-store`. Only the thread's owner in its build space; anyone else gets `404 not_found` |
+
+Error codes: `support_disabled` (404), `bad_client_id`, `body_empty`, `body_too_long`, `bad_attachments`,
+`bad_attachment`, `too_many_attachments`, `unsupported_attachment_type`, `bad_after`, `bad_request` (400),
+`attachment_too_large`, `payload_too_large` (413), `not_found` (404), `rate_limited` (429, `retry-after: 60`).
+
+The app may send `X-Cmux-App-Version: <short version> (<build>)` on a post (at most 40 of `0-9A-Za-z._()+-` and
+space); the agent's email names it. Without it, a `User-Agent` that starts with `cmux…/<version>` is used.
+
+### The agent's email and replies
+
+After a new user message the Worker emails the agent through its `send_email` binding (`SUPPORT_EMAIL`): From
+`SUPPORT_FROM_ADDRESS`, To `SUPPORT_AGENT_ADDRESS`, subject `cmux support: <display name>`, the message text, the
+account's Stack display name and the app version, the attachments attached. Its Reply-To is
+`support+<thread hex>-<mac>@<SUPPORT_REPLY_DOMAIN>`: the thread id without dashes and 22 base32 characters of
+HMAC-SHA256(`SUPPORT_REPLY_SECRET`, `cmux-support-reply:v1:<thread hex>`), 63 characters before the `@`. A reply
+cannot name a thread without the secret.
+
+The Worker's `email` handler takes the reply. It is stored only when the envelope recipient is such an address with a
+valid HMAC for the configured domain and the envelope sender is in `SUPPORT_AGENT_SENDERS` (comma list, case
+insensitive); otherwise it is rejected (`setReject`: `unknown recipient`, `sender not allowed`, `empty reply`,
+`unknown thread`, `support chat is disabled`, `support replies are not configured`). The stored body is the reply's
+`text/plain` part (else its HTML as text, without Gmail's `gmail_quote` and Apple Mail's `blockquote`), cut at the
+first attribution line (`On … wrote:`, also wrapped over up to four lines as Gmail does, and a few other languages),
+Outlook divider or `From:`/`Sent:` block, signature delimiter (`-- `) or `Sent from my iPhone`-style line, without any
+other `>` line, trimmed, at most 16 000 UTF-16 code units. A redelivered email (same Message-ID) is stored once.
+
+### Bridge `POST /v1/support/agent/replies`
+
+`Authorization: Bearer <SUPPORT_BRIDGE_SECRET>` (not a Stack token), body `{"threadId", "body", "clientId"}`
+(`clientId` 1 to 128 of `A-Za-z0-9._:-`, the bridge's own idempotency key) → `201 Message` (`role: "support"`), the
+same `clientId` again → `200` with the stored one. `401 unauthorized` without the secret (or when the Worker has
+none), `404 thread_not_found`, `400 bad_thread_id` / `bad_client_id` / `body_empty`. For a watcher on the agent's Mac
+that turns the agent's iMessage answers into replies: it learns the thread id from the notification's Reply-To (the
+32 hex digits after `support+`, dashes put back as 8-4-4-4-12).
+
+### The reply push
+
+A stored support reply (email or bridge) is pushed to every phone with a push token of the thread's owner in the
+thread's build space, whatever `kinds` it registered (it answers the person's own message). Fixed text, never the
+reply:
+
+```json
+{"aps": {"alert": {"title": "cmux Support", "body": "You have a new reply"}, "sound": "default",
+         "thread-id": "cmux-support", "category": "CMUX_SUPPORT_REPLY"},
+ "cmuxSupport": {"kind": "support_reply", "threadId": "<thread id>", "messageId": "<message id>"}}
+```
+
+`apns-collapse-id` is `support-<thread hex>`, so a newer reply replaces the older banner. A tap opens the chat; the
+app then reads `GET /v1/support/thread?after=<its last message id>`.

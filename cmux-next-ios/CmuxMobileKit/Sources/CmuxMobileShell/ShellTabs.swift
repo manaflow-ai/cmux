@@ -349,6 +349,7 @@ private struct SettingsTabContent: View {
                 automations: { AnyView(CloudAutomationsScreen()) },
                 connectGitHub: { AnyView(GitHubConnectRow()) }
             ),
+            supportChat: SupportChatHub.page(auth: shell.auth),
             inviteToTeam: { shell.invite(to: $0) },
             saveAppearance: { shell.saveAppearance($0, for: $1) }
         ) {

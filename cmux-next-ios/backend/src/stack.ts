@@ -229,3 +229,19 @@ export const userEmail = async (env: Env, caller: Caller, fetcher: typeof fetch 
   const body = (await res.json()) as { primary_email?: unknown; primary_email_verified?: unknown }
   return { email: typeof body.primary_email === "string" ? body.primary_email : null, verified: body.primary_email_verified === true }
 }
+
+/**
+ * The caller's Stack display name (never from the client), for a support notification; null when it has none.
+ * Throws when Stack cannot answer (the notification then goes out without it).
+ */
+export const userDisplayName = async (env: Env, caller: Caller, fetcher: typeof fetch = fetch): Promise<string | null> => {
+  if (env.ENVIRONMENT === "test") {
+    const names = JSON.parse(env.STACK_TEST_NAMES ?? "{}") as Record<string, string>
+    return names[caller.projectId === primaryProject(env).id ? caller.userId : `${caller.projectId}:${caller.userId}`] ?? null
+  }
+  const who = usesServerKey(env, caller) ? encodeURIComponent(caller.userId) : "me"
+  const res = await fetcher(`${API}/users/${who}`, { headers: headers(env, caller), signal: AbortSignal.timeout(10_000) })
+  if (!res.ok) throw new Error(`stack GET user returned ${res.status}`)
+  const body = (await res.json()) as { display_name?: unknown }
+  return typeof body.display_name === "string" && body.display_name.trim() ? body.display_name.trim() : null
+}
