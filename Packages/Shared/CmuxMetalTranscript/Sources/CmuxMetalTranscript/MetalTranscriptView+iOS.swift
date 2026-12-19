@@ -141,11 +141,18 @@ public final class MetalTranscriptUIView: UIView, UIScrollViewDelegate, UIEditMe
         // The viewport moved on its own (anchoring, following the bottom, a jump): move the scroll view by the same
         // amount, which keeps a rubber band's overshoot and a fling's momentum.
         let moved = surface.viewport.offset - lastSyncedOffset
-        if abs(moved) > 0.25 {
+        if !scrollView.isTracking && !scrollView.isDecelerating {
+            // At rest there is no rubber band: the scroll view sits where the viewport is. (Moving it by `moved`
+            // alone left it behind when UIKit had moved it too, and the frame was drawn shifted by the difference.)
+            if abs(Double(scrollView.contentOffset.y) - surface.viewport.offset) > 0.25 {
+                scrollView.contentOffset.y = CGFloat(surface.viewport.offset)
+            }
+        } else if abs(moved) > 0.25 {
             scrollView.contentOffset.y += CGFloat(moved)
         }
         lastSyncedOffset = surface.viewport.offset
-        surface.overscroll = Double(scrollView.contentOffset.y) - surface.viewport.offset
+        let overscroll = Double(scrollView.contentOffset.y) - surface.viewport.offset
+        surface.overscroll = overscroll
         settingOffset = false
     }
 
