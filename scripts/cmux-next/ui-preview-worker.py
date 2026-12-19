@@ -308,6 +308,63 @@ def cap_build_out(pkg: Path, cap: int = BUILD_OUT_CAP_BYTES, size: Callable[[Pat
         return 0
     shutil.rmtree(out, ignore_errors=True)
     return got
+
+
+def prune_missing_workspace_artifacts(pkg: Path) -> list[str]:
+    """Drop entries from PKG/.build/workspace-state.json whose artifact path is missing on disk (or an xcframework
+    lacking Info.plist), keeping `.build/out` warm. SwiftPM never re-downloads a binaryTarget listed in
+    workspace-state.json after disk reclaim or an interrupted extract wipes `.build/artifacts/`, failing every
+    subsequent `swift build` with `There is no XCFramework found at ...` until those stale records are removed."""
+    ws = pkg / ".build" / "workspace-state.json"
+    if not ws.is_file():
+        return []
+    try:
+        doc = json.loads(ws.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(doc, dict):
+        return []
+    obj = doc.get("object")
+    if not isinstance(obj, dict):
+        return []
+    arts = obj.get("artifacts")
+    if not isinstance(arts, list) or not arts:
+        return []
+    artifacts_root = (pkg / ".build" / "artifacts").resolve()
+    kept = []
+    pruned: list[str] = []
+    for entry in arts:
+        if not isinstance(entry, dict):
+            kept.append(entry)
+            continue
+        raw_path = entry.get("path")
+        if not isinstance(raw_path, str) or not raw_path:
+            kept.append(entry)
+            continue
+        art_path = Path(raw_path)
+        kind = entry.get("kind")
+        is_xcf = (isinstance(kind, dict) and "xcframework" in kind) or raw_path.endswith(".xcframework")
+        present = (art_path.is_dir() and (art_path / "Info.plist").is_file()) if is_xcf else art_path.exists()
+        if present:
+            kept.append(entry)
+            continue
+        pruned.append(str(entry.get("targetName") or art_path.name))
+        if art_path.exists() or art_path.is_symlink():
+            try:
+                if art_path.resolve().is_relative_to(artifacts_root):
+                    if art_path.is_dir() and not art_path.is_symlink():
+                        shutil.rmtree(art_path, ignore_errors=True)
+                    else:
+                        art_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    if not pruned:
+        return []
+    obj["artifacts"] = kept
+    tmp = ws.with_name(f".{ws.name}.tmp")
+    tmp.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, ws)
+    return pruned
 SHOOT_SECONDS = 180
 # A peer's /shoot: its fetch, checkout, incremental build and shoot of one side (a cold build answers past it, and that
 # look names the timeout; the next push finds the Mac's .build warm).
@@ -1431,6 +1488,10 @@ class Worker:
             self.ensure_ghosttykit()
         for tree in drop_stale_build_trees(pkg):
             log(f"removed {tree}: the native build system's tree, stale since swiftbuild took the package")
+        if missing := prune_missing_workspace_artifacts(pkg):
+            shown = ", ".join(missing[:6]) + (f", +{len(missing) - 6} more" if len(missing) > 6 else "")
+            log(f"pruned {len(missing)} missing SwiftPM binary artifact(s) from workspace-state.json ({shown}): "
+                "SwiftPM will re-fetch them while keeping .build/out warm")
         if freed := cap_build_out(pkg):
             log(f"removed {pkg / '.build/out'}: {freed / 1024**3:.1f} GiB, over its {BUILD_OUT_CAP_BYTES // 1024**3} GiB cap")
             cold = True
@@ -2176,17 +2237,26 @@ class Worker:
         """TIP's Swift scenes into the shot cache, one scene per swift_lock hold; BUSY() true (a push waits or looks)
         stops it between scenes, unfinished, for the next poll. A finished tip joins the warmed tips."""
         began, shot, errors = time.monotonic(), [], []
+        failed_products: dict[str, str] = {}
         for scene in self.swift_scenes_here():
             if busy():
                 return {"tip": tip, "shot": shot, "stopped": True, "s": round(time.monotonic() - began, 3)}
             if self.is_cached("swift", tip, [scene]):
+                continue
+            product = HEAVY_SCENES.get(scene, SHELL_PRODUCT)
+            if product in failed_products:
+                errors.append(f"{scene}: skipped ({product} build failed)")
                 continue
             try:
                 with self.swift_lock:
                     self.swift_side(tip, [scene], BASE_BRANCH)
                 shot.append(scene)
             except LookError as err:  # this scene's push shoots its before itself, as before the warm
-                errors.append(f"{scene}: {err}")
+                msg = str(err)
+                errors.append(f"{scene}: {msg}")
+                if (f"the {product} swift build" in msg or "swift build exited" in msg
+                        or "There is no XCFramework found" in msg):
+                    failed_products[product] = msg
         self.note_warm_tip(tip)
         return {"tip": tip, "shot": shot, "errors": errors, "s": round(time.monotonic() - began, 3)}
 

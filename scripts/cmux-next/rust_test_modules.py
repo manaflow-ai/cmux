@@ -131,6 +131,9 @@ INLINE_TEST_MOD = re.compile(r"^[ \t]*#\[cfg\(" + _TEST_CFG + r"\)\]\s*\n(?:[ \t
                              r"mod\s+\w+\s*\{", re.MULTILINE)
 _RAW_STRING = re.compile(r'b?r(#*)"')
 _CHAR = re.compile(r"b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'")
+_BLOCK_TOK = re.compile(r'//|/\*|b?r(#*)"|"|b?\'|[{}]')
+_BLOCK_COMMENT_TOK = re.compile(r"/\*|\*/")
+_STR_END_TOK = re.compile(r'\\.|"', re.S)
 
 
 def _block_end(text: str, open_brace: int) -> int | None:
@@ -138,47 +141,55 @@ def _block_end(text: str, open_brace: int) -> int | None:
     (None when it never closes)."""
     depth, i, n = 0, open_brace, len(text)
     while i < n:
-        c = text[i]
-        if c == "/" and text.startswith("//", i):
-            nl = text.find("\n", i)
-            i = n if nl < 0 else nl
-            continue
-        if c == "/" and text.startswith("/*", i):
-            nested, i = 1, i + 2
-            while i < n and nested:
-                if text.startswith("/*", i):
-                    nested, i = nested + 1, i + 2
-                elif text.startswith("*/", i):
-                    nested, i = nested - 1, i + 2
-                else:
-                    i += 1
-            continue
-        if c in "rb" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
-            raw = _RAW_STRING.match(text, i)
-            if raw:
-                close = text.find('"' + raw.group(1), raw.end())
-                if close < 0:
-                    return None
-                i = close + 1 + len(raw.group(1))
-                continue
-        if c == '"':
-            i += 1
-            while i < n and text[i] != '"':
-                i += 2 if text[i] == "\\" else 1
-            i += 1
-            continue
-        if c == "'" or (c == "b" and text.startswith("b'", i)):
-            char = _CHAR.match(text, i)
-            if char:
-                i = char.end()
-                continue
-        if c == "{":
+        m = _BLOCK_TOK.search(text, i)
+        if not m:
+            return None
+        tok = m.group(0)
+        s = m.start()
+        if tok == "{":
             depth += 1
-        elif c == "}":
+            i = m.end()
+        elif tok == "}":
             depth -= 1
             if depth == 0:
-                return i + 1
-        i += 1
+                return m.end()
+            i = m.end()
+        elif tok == "//":
+            nl = text.find("\n", s)
+            i = n if nl < 0 else nl + 1
+        elif tok == "/*":
+            nested = 1
+            pos = m.end()
+            while nested:
+                cm = _BLOCK_COMMENT_TOK.search(text, pos)
+                if not cm:
+                    return None
+                nested += 1 if cm.group(0) == "/*" else -1
+                pos = cm.end()
+            i = pos
+        elif tok == '"':
+            pos = m.end()
+            while True:
+                sm = _STR_END_TOK.search(text, pos)
+                if not sm:
+                    return None
+                pos = sm.end()
+                if sm.group(0) == '"':
+                    break
+            i = pos
+        elif tok[-1] == '"':  # b?r(#*)"
+            if s > 0 and (text[s - 1].isalnum() or text[s - 1] == "_"):
+                # Preceded by an identifier char, so not a raw string: fall through to the quote.
+                i = m.end() - 1
+                continue
+            hashes = m.group(1)
+            close = text.find('"' + hashes, m.end())
+            if close < 0:
+                return None
+            i = close + 1 + len(hashes)
+        else:  # ' or b'
+            char = _CHAR.match(text, s)
+            i = char.end() if char else s + 1
     return None
 
 

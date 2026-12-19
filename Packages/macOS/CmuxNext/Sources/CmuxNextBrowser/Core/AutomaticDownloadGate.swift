@@ -29,6 +29,7 @@ public final class AutomaticDownloadGate {
     }
 
     private let permissions: () -> SitePermissionStore
+    private let managedBlockAllDownloads: () -> Bool
     private let ask: Ask
     private var policy = AutomaticDownloadPolicy()
     /// Downloads waiting for a site's decision (its stored setting, or the
@@ -36,8 +37,9 @@ public final class AutomaticDownloadGate {
     private var waiting: [String: [(Outcome) -> Void]] = [:]
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "browser.downloads")
 
-    public init(permissions: @escaping () -> SitePermissionStore, ask: @escaping Ask) {
+    public init(permissions: @escaping () -> SitePermissionStore, managedBlockAllDownloads: @escaping () -> Bool = { false }, ask: @escaping Ask) {
         self.permissions = permissions
+        self.managedBlockAllDownloads = managedBlockAllDownloads
         self.ask = ask
     }
 
@@ -54,6 +56,7 @@ public final class AutomaticDownloadGate {
     /// profile's stored decisions to load; an opaque origin is counted
     /// alone and asked every time (nothing to remember it by).
     public func request(site: String?, decide: @escaping (Outcome) -> Void) {
+        if managedBlockAllDownloads() { return decide(.refused) }
         let key = site ?? ""
         guard !policy.countDownload(site: key) else { return decide(.allowed) }
         if waiting[key] != nil {

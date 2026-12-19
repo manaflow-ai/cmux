@@ -257,6 +257,28 @@ import CmuxTabsKit
         #expect(Self.item(rig, unread ? "Mark as Unread" : "Mark as Read") != nil)
     }
 
+    /// Aziz, 2026-12-19: "I only see Mark Workspace as Read in the options of a workspace row when I
+    /// should be seeing Mark Workspace as Unread." A workspace opened on this phone since its last
+    /// activity shows read (no Done) while its Mac still counts it unread: the toggle follows the
+    /// row, so it offers Mark as Unread, and that shows it unread again.
+    @Test func theReadMarkFollowsWhatTheRowShows() throws {
+        let rig = Self.rig()
+        rig.store.updateWorkspace("ws-cmux") { $0.needsAttention = false; $0.hasUnread = true }
+        let ws = try #require(rig.store.workspace(id: "ws-cmux"))
+        func status() throws -> WorkspaceStatus {
+            WorkspaceStatus(try #require(rig.store.workspace(id: "ws-cmux")), isOnline: true, seenAt: rig.store.seenAt["ws-cmux"])
+        }
+        // Opened here after its last activity: the row shows it read, the Mac's flag is still set.
+        rig.store.markSeen("ws-cmux", at: ws.lastActivityAt.addingTimeInterval(1))
+        #expect(try status() == .idle)
+        #expect(rig.store.workspace(id: "ws-cmux")?.hasUnread == true)
+        #expect(Self.item(rig, "Mark as Read") == nil, "a row that shows read never offers Mark as Read")
+        let mark = try #require(Self.item(rig, "Mark as Unread"))
+        mark.action()
+        #expect(try status() == .done, "Mark as Unread shows the row unread")
+        #expect(Self.item(rig, "Mark as Read") != nil)
+    }
+
     /// Copy Link puts the workspace's link on the pasteboard, as the row's Copy Workspace Link.
     @Test func copyLinkCopiesTheWorkspacesLink() throws {
         let rig = Self.rig()
@@ -353,6 +375,26 @@ import CmuxTabsKit
         #expect(WorkspaceActionCopy.closeMessage(macName: "Mac Studio") == "Its tabs close on Mac Studio.")
         #expect(WorkspaceActionCopy.closeMessage(macName: nil) == "Its tabs close on the Mac.")
         #expect(WorkspaceActionCopy.renameQuestion == "Rename Workspace")
+    }
+
+    /// Aziz, 2026-12-18: the phone archives like the Mac. Archive comes after Duplicate only where
+    /// its Mac keeps the sidebar document, and reads Unarchive on an archived workspace.
+    @Test func archiveFollowsTheMacsDocumentAndTheMark() {
+        #expect(Self.row(WorkspaceGridMenu(Self.facts()), "workspace.archive") == nil)
+        var facts = Self.facts()
+        facts.canArchive = true
+        let menu = WorkspaceGridMenu(facts)
+        #expect(menu.sections[2].rows.map(\.title) == ["Rename…", "Appearance", "Pin", "Mark as Unread", "Duplicate", "Archive", "Move to Group…", "Copy Link"])
+        let archive = Self.row(menu, "workspace.archive")
+        #expect(archive?.action == .setArchived(true))
+        #expect(archive?.spoken == "Archive Workspace")
+        #expect(archive?.systemImage == "archivebox")
+        facts.isArchived = true
+        let back = Self.row(WorkspaceGridMenu(facts), "workspace.archive")
+        #expect(back?.title == "Unarchive")
+        #expect(back?.spoken == "Unarchive Workspace")
+        #expect(back?.action == .setArchived(false))
+        #expect(back?.systemImage == "tray.and.arrow.up")
     }
 }
 #endif

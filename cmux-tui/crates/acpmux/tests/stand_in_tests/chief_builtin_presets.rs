@@ -389,6 +389,89 @@ fn home_id(home: &Path) -> String {
     format!("{hash:08x}")
 }
 
+/// A neutral launcher replaces the daemon mid-turn. Only the first daemon gets the
+/// Chief home in its environment. Neither client supplies a path.
+async fn restarted_codex(tag: &str, nightly: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = cmux_unix_socket::short_test_dir(tag);
+    let user = std::fs::canonicalize(dir.path()).unwrap();
+    let mux = if nightly { user.join(".cmux/chief/default") } else { user.join("chief") };
+    let home = if nightly { user.join(".acpmux") } else { mux.join("acpmux") };
+    let socket = home.join("acpmux.sock");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(mux.join("optchat")).unwrap();
+    std::fs::set_permissions(&mux, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(mux.join("optchat"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(
+        home.join("config.json"),
+        json!({"harnesses":{"fcodex":{"argv":["python3",FAKE],"family":"codex"}}}).to_string(),
+    )
+    .unwrap();
+    let id = home_id(&mux);
+    let name = format!("optchat-chief-codex-{id}");
+    for (explicit, end_agents, allowed) in
+        [(true, false, true), (false, true, true), (false, false, false)]
+    {
+        let mut cmd = daemon_env::command(&user, daemon_env::Agents::StandIn, &[]);
+        cmd.args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "warn"])
+            .env("HOME", &user)
+            .env("ACPMUX_HOME", &home)
+            .env("ACPMUX_SOCKET", &socket)
+            .env_remove("ACPMUX_CHIEF_MUX_HOME")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        if explicit {
+            cmd.env("ACPMUX_CHIEF_MUX_HOME", &mux);
+        }
+        let mut child = tokio::process::Command::from(cmd).kill_on_drop(true).spawn().unwrap();
+        let mut stdout = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while let Some(line) = stdout.next_line().await.unwrap() {
+                if serde_json::from_str::<Value>(&line).is_ok_and(|v| v["ready"] == true) {
+                    return;
+                }
+            }
+            panic!("the daemon exited before its ready line");
+        })
+        .await
+        .unwrap();
+        let mut chief = Rpc::connect(&socket).await;
+        let set =
+            chief.call("_acpmux/presets", json!({"name": name,"set":{"harness":"fcodex"}})).await;
+        let get = chief.call("_acpmux/presets", json!({"name": name})).await;
+        let stop = chief.call("_acpmux/shutdown", json!({"endAgents": end_agents})).await;
+        assert!(stop.get("error").is_none(), "{stop}");
+        let exit =
+            tokio::time::timeout(Duration::from_secs(30), child.wait()).await.unwrap().unwrap();
+        assert!(exit.success(), "{exit}");
+        if !allowed {
+            assert!(
+                set["error"]["message"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("ACPMUX_CHIEF_MUX_HOME")),
+                "{set}"
+            );
+            continue;
+        }
+        assert!(set.get("error").is_none(), "explicit={explicit} {set}");
+        assert_eq!(
+            get["result"]["env"]["CODEX_HOME"],
+            mux.join("optchat/turn-codex").display().to_string()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_restart_keeps_the_private_chiefs_codex_home() {
+    restarted_codex("ach", false).await;
+}
+
+#[tokio::test]
+async fn a_restart_keeps_the_nightly_chiefs_codex_home() {
+    restarted_codex("acn", true).await;
+}
+
 /// One acpmux per Chief home (hq-6d 2026-10-14): the Chiefs the daemon's
 /// supervisor starts live in `<Chief home>/c/<id tail>` and share the Chief
 /// home's acpmux. A built-in codex preset of such a Chief gets that Chief's

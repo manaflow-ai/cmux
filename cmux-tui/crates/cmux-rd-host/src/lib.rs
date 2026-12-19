@@ -97,6 +97,8 @@ mod observe;
 mod permissions;
 #[cfg(feature = "bench")]
 mod process_cpu;
+#[cfg(target_os = "macos")]
+mod safari_import;
 // Wayland sharing: mutter's own screen cast on GNOME, else the portal handshakes and grant
 // (`portal-dbus`), and the PipeWire capture (`portal`), chosen by the capture-backend seam in
 // desktop.rs.
@@ -334,6 +336,10 @@ pub fn run_cli(args: &[String]) -> i32 {
     #[cfg(all(target_os = "macos", feature = "browser-capture"))]
     if cmd == browser_capture::MODE {
         return browser_capture::run(&args[1..]);
+    }
+    #[cfg(target_os = "macos")]
+    if cmd == safari_import::MODE {
+        return safari_import::run(&args[1..]);
     }
     if matches!(cmd.as_str(), "-h" | "--help" | "help") {
         println!("{USAGE}");

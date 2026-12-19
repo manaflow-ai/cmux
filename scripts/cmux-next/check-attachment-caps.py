@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import bisect
 import os
 import re
 from pathlib import Path
@@ -185,59 +186,95 @@ def attachment_path(relative: Path) -> bool:
     return relative.as_posix() in ADMISSION_PATHS or relative.name in EXTRA_SOURCES or any("attachment" in part.lower() or "upload" in part.lower() for part in relative.parts)
 
 
+_NL_RE = re.compile(r"\n")
+
+
 def files(root: Path, everywhere: bool = False) -> list[Path]:
     found: list[Path] = []
-    for folder, directories, names in os.walk(root):
+    root_str = str(root)
+    for folder, directories, names in os.walk(root_str):
         directories[:] = [name for name in directories if name.lower() not in EXCLUDED and not name.endswith("Tests") and not name.startswith(".")]
         for name in names:
-            path = Path(folder) / name
-            relative = path.relative_to(root)
-            if path.suffix not in SOURCE_SUFFIXES or ".test." in name or ".spec." in name:
+            if os.path.splitext(name)[1] not in SOURCE_SUFFIXES or ".test." in name or ".spec." in name:
                 continue
-            if everywhere or attachment_path(relative):
+            full = os.path.join(folder, name)
+            path = Path(full)
+            if everywhere or attachment_path(path.relative_to(root)):
                 found.append(path)
     return sorted(found)
 
 
+_COUNT_ANYWHERE_BYTES = (b"ATTACHMENTS", b"UPLOADS", b"Attachments", b"Uploads")
+
+
 def violations(root: Path) -> list[str]:
     result: list[str] = []
-    for path in files(root, everywhere=True):
+    root_str = str(root)
+    prefix_len = len(root_str.rstrip(os.sep)) + 1
+    candidates: list[tuple[str, str, bool]] = []
+    for folder, directories, names in os.walk(root_str):
+        directories[:] = [name for name in directories if name.lower() not in EXCLUDED and not name.endswith("Tests") and not name.startswith(".")]
+        for name in names:
+            if os.path.splitext(name)[1] not in SOURCE_SUFFIXES or ".test." in name or ".spec." in name:
+                continue
+            full = os.path.join(folder, name)
+            rel_posix = full[prefix_len:].replace(os.sep, "/")
+            low_rel = rel_posix.lower()
+            upload_code = (
+                rel_posix in ADMISSION_PATHS
+                or name in EXTRA_SOURCES
+                or "attachment" in low_rel
+                or "upload" in low_rel
+            )
+            candidates.append((full, rel_posix, upload_code))
+    candidates.sort(key=lambda item: item[1].split("/"))
+    for full, rel_posix, upload_code in candidates:
         try:
-            source = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, FileNotFoundError):
+            with open(full, "rb") as handle:
+                raw = handle.read()
+        except FileNotFoundError:
             # A file the walk listed can go before it is read: the lint tree's other checks run alongside
             # (2026-11-28, cmux#63855: cmux-next-ios/verify/alignment/alignscan.swift raised and failed web lint).
             continue
-        relative = path.relative_to(root)
-        upload_code = attachment_path(relative)
+        if not upload_code and not any(needle in raw for needle in _COUNT_ANYWHERE_BYTES):
+            continue
+        try:
+            source = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
         if not upload_code and not FORBIDDEN_COUNT_ANYWHERE.search(source):
             continue
         tokens = code_tokens(source)
-        forbidden = HOME_FORBIDDEN if relative.as_posix() in ADMISSION_PATHS else FORBIDDEN
+        forbidden = HOME_FORBIDDEN if rel_posix in ADMISSION_PATHS else FORBIDDEN
         count_names = FORBIDDEN_COUNT if upload_code else FORBIDDEN_COUNT_ANYWHERE
+        retained = RETAINED_BOUNDS.get(rel_posix, {})
         lines = source.split("\n")
+        starts: list[int] | None = None
         for index, token in enumerate(tokens):
             finding = None
-            if upload_code and forbidden.fullmatch(token[0]) and token[0] not in TRANSPORT_BOUNDS:
-                if token[0] not in RETAINED_BOUNDS.get(relative.as_posix(), {}):
-                    finding = token[0]
-            elif count_names.fullmatch(token[0]) and token[0] not in RETAINED_BOUNDS.get(relative.as_posix(), {}):
-                finding = "count cap: " + token[0]
-            elif upload_code and token[0] in COMPARISONS:
+            tok_val = token[0]
+            if upload_code and forbidden.fullmatch(tok_val) and tok_val not in TRANSPORT_BOUNDS:
+                if tok_val not in retained:
+                    finding = tok_val
+            elif count_names.fullmatch(tok_val) and tok_val not in retained:
+                finding = "count cap: " + tok_val
+            elif upload_code and tok_val in COMPARISONS:
                 left = operand(tokens, index - 1, -1)
                 right = operand(tokens, index + 1, 1)
                 for size, limit in ((left, right), (right, left)):
                     numeric = literal_value(limit)
                     if numeric is not None and numeric >= 1024 * 1024 and file_size(size):
-                        finding = "literal size cap: " + " ".join(left + [token[0]] + right)
+                        finding = "literal size cap: " + " ".join(left + [tok_val] + right)
                         break
                     if numeric is not None and numeric >= 2 and file_count(size, COUNTED):
-                        finding = "literal count cap: " + " ".join(left + [token[0]] + right)
+                        finding = "literal count cap: " + " ".join(left + [tok_val] + right)
                         break
             if finding:
-                line_number = source.count("\n", 0, token.start()) + 1
+                if starts is None:
+                    starts = [0] + [m.end() for m in _NL_RE.finditer(source)]
+                line_number = bisect.bisect_right(starts, token.start())
                 if not any(ROUTE_MARK in lines[at] for at in (line_number - 1, line_number - 2) if 0 <= at < len(lines)):
-                    result.append(f"{relative}:{line_number}: {finding}")
+                    result.append(f"{rel_posix}:{line_number}: {finding}")
     return result
 
 

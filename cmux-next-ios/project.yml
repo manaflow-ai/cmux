@@ -52,7 +52,10 @@ configs:
 options:
   bundleIdPrefix: dev.cmux.mobile
   deploymentTarget:
-    iOS: "26.0"
+    # Keep the app installable on iOS 18. Newer SwiftUI surfaces are wrapped
+    # behind availability checks and retain their Liquid Glass behavior on
+    # iOS 26 and later.
+    iOS: "18.0"
 settings:
   base:
     CMUX_MOBILE_TAG: ""
@@ -216,7 +219,7 @@ settings:
       # app_review_gate.py `version --lane appstore` and asc_review_package.py
       # read this value; the review package
       # (cmux-next-ios/AppStoreReview/metadata/version/<it>) is named for it.
-      MARKETING_VERSION: 1.0.3
+      MARKETING_VERSION: 1.0.4
       CMUX_MOBILE_API_BASE: $(CMUX_MOBILE_PROD_API_BASE)
       CMUX_MOBILE_CLOUD_API_BASE: $(CMUX_MOBILE_PROD_CLOUD_API_BASE)
       CMUX_MOBILE_APP_PROFILE: cmux App Store CI

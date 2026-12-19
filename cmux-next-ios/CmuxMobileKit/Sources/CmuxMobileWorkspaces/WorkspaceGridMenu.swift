@@ -7,6 +7,9 @@ import CmuxMobileModel
 enum WorkspaceActionCopy {
     static func pinTitle(pinned: Bool) -> String { pinned ? "Unpin Workspace" : "Pin Workspace" }
     static func pinSymbol(pinned: Bool) -> String { pinned ? "pin.slash" : "pin" }
+    /// The Mac's row menu words (`archiving-DESIGN.md` "Surfaces").
+    static func archiveTitle(archived: Bool) -> String { archived ? "Unarchive Workspace" : "Archive Workspace" }
+    static func archiveSymbol(archived: Bool) -> String { archived ? "tray.and.arrow.up" : "archivebox" }
     static let moveToGroupTitle = "Move Workspace to Group…"
     static let moveToGroupSymbol = "folder.badge.questionmark"
     static let moveToNewGroupTitle = "Move Workspace to New Group"
@@ -14,6 +17,14 @@ enum WorkspaceActionCopy {
     static let removeFromGroupTitle = "Remove Workspace from Group"
     static let removeFromGroupSymbol = "folder.badge.minus"
     static let duplicateSymbol = "plus.square.on.square"
+    /// Mark Workspace as Read / Unread: `unread` is what the row shows (`AppStore.showsUnread`).
+    static func unreadTitle(unread: Bool) -> String { WorkspaceGridMenu.unreadSpoken(unread: unread) }
+    static func unreadSymbol(unread: Bool) -> String { unread ? "envelope.open" : "envelope.badge" }
+    /// The row's swipe button, short as Mail's.
+    static func unreadSwipeTitle(unread: Bool) -> String {
+        unread ? String(localized: "mobile.workspaceRow.swipe.read", defaultValue: "Read", bundle: .module)
+            : String(localized: "mobile.workspaceRow.swipe.unread", defaultValue: "Unread", bundle: .module)
+    }
     static let closeTitle = "Close Workspace"
     static let closeSymbol = "xmark"
     static let renameSymbol = "pencil"
@@ -33,7 +44,7 @@ enum WorkspaceActionCopy {
 /// 2. Organize: Select Tabs, as from a card's menu.
 /// 3. The workspace, under its name: Rename…, Appearance (its color, Set Icon…), Pin, Mark as Read /
 ///    Unread, Move to Group…, Remove from Group, Duplicate, Copy Link. The Mac's workspace row
-///    menu in its order, each row offered only where the workspace's row in Workspaces offers
+///    menu in its order, with Archive after Duplicate where its Mac keeps the sidebar document; each row offered only where the workspace's row in Workspaces offers
 ///    it: nothing for a Mac that is offline or a workspace still being made, pin, appearance, read
 ///    mark and group only on a Mac that arranges, Duplicate never for Home.
 /// 4. Destructive: Close All Tabs, then Close Workspace, last.
@@ -57,6 +68,7 @@ struct WorkspaceGridMenu: Equatable {
         case setColor(WorkspaceColor?)
         case chooseIcon
         case setPinned(Bool)
+        case setArchived(Bool)
         case setUnread(Bool)
         /// Into the group with this id (one of `Facts.groupChoices`).
         case moveToGroup(String)
@@ -111,9 +123,13 @@ struct WorkspaceGridMenu: Equatable {
         var color: WorkspaceColor? = nil
         /// Any color (Reset Color).
         var hasColor = false
+        /// The workspace shows unread on this phone (`AppStore.showsUnread`), as its row does.
         var hasUnread = false
         /// The Mac sent the workspace's link (Copy Link).
         var hasLink = false
+        /// Archive / Unarchive: its Mac keeps the sidebar document.
+        var canArchive = false
+        var isArchived = false
 
         struct Group: Equatable {
             var id: String
@@ -177,6 +193,14 @@ struct WorkspaceGridMenu: Equatable {
     static var closeWorkspaceTitle: String {
         String(localized: "mobile.workspaceGridMenu.closeWorkspace", defaultValue: "Close Workspace", bundle: .module)
     }
+    static func archiveTitle(archived: Bool) -> String {
+        archived ? String(localized: "mobile.workspaceGridMenu.unarchive", defaultValue: "Unarchive", bundle: .module)
+            : String(localized: "mobile.workspaceGridMenu.archive", defaultValue: "Archive", bundle: .module)
+    }
+    static func archiveSpoken(archived: Bool) -> String {
+        archived ? String(localized: "mobile.workspaceGridMenu.unarchive.spoken", defaultValue: "Unarchive Workspace", bundle: .module)
+            : String(localized: "mobile.workspaceGridMenu.archive.spoken", defaultValue: "Archive Workspace", bundle: .module)
+    }
 
     init(_ facts: Facts) {
         var sections: [Section] = []
@@ -228,11 +252,17 @@ struct WorkspaceGridMenu: Equatable {
             rows.append(Row(id: "workspace.pin", title: pinTitle(pinned: facts.isPinned), spoken: pinSpoken(pinned: facts.isPinned),
                             systemImage: WorkspaceActionCopy.pinSymbol(pinned: facts.isPinned), action: .setPinned(!facts.isPinned)))
             rows.append(Row(id: "workspace.unread", title: unreadTitle(unread: facts.hasUnread), spoken: unreadSpoken(unread: facts.hasUnread),
-                            systemImage: facts.hasUnread ? "envelope.open" : "envelope.badge", action: .setUnread(!facts.hasUnread)))
+                            systemImage: WorkspaceActionCopy.unreadSymbol(unread: facts.hasUnread), action: .setUnread(!facts.hasUnread)))
         }
         if facts.canDuplicate {
             rows.append(Row(id: "workspace.duplicate", title: duplicateTitle, spoken: duplicateSpoken,
                             systemImage: WorkspaceActionCopy.duplicateSymbol, action: .duplicate))
+        }
+        if facts.canArchive {
+            rows.append(Row(id: "workspace.archive", title: archiveTitle(archived: facts.isArchived),
+                            spoken: archiveSpoken(archived: facts.isArchived),
+                            systemImage: WorkspaceActionCopy.archiveSymbol(archived: facts.isArchived),
+                            action: .setArchived(!facts.isArchived)))
         }
         if facts.canGroup {
             // The row's Group folder, opened one level up: its groups, then a new one by itself.

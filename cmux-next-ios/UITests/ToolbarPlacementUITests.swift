@@ -98,8 +98,11 @@ final class ToolbarPlacementUITests: XCTestCase {
             new.tap()
             pause(0.8)
             shot(app, "\(p)-4-grid-new-menu")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            // Closed with a tap on the header's title: at the largest text the menu rises past the grid's middle,
+            // and a tap there chose New Terminal, which left the grid (and zsh's card) behind.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
             pause(0.8)
+            XCTAssertTrue(app.staticTexts["workspace.grid.title"].exists, "\(p): still on the grid after New's menu\n\(app.debugDescription)")
         } else {
             XCTFail("\(p): New\n\(app.debugDescription)")
         }
@@ -109,9 +112,19 @@ final class ToolbarPlacementUITests: XCTestCase {
         if zsh.waitForExistence(timeout: 5) {
             // Inside the card's picture: its accessibility frame runs past the picture and title
             // (a tap at 75 % landed between rows), and its top can sit under the header at AX5.
+            // The frame can also be the card's picture at full size ({{209, 410}, {402, 1357}} on a
+            // 402 x 874 screen), so a fraction of it lands off screen: then points a little in from its
+            // top-left corner, which is where the card is drawn. Only points on the grid are tapped.
             let grid = app.staticTexts["workspace.grid.title"]
-            for dy in [0.35, 0.2, 0.5] where grid.exists {
-                zsh.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
+            let screen = app.windows.firstMatch.frame, card = zsh.frame
+            let fractions = [0.35, 0.2, 0.5].map { CGVector(dx: card.width * 0.5, dy: card.height * $0) }
+            let corner = [60.0, 30.0, 100.0].map { CGVector(dx: min(60, card.width * 0.5), dy: $0) }
+            let onGrid = (fractions + corner).filter {
+                let y = card.minY + $0.dy
+                return card.minX + $0.dx < screen.maxX && y > screen.height * 0.12 && y < screen.height * 0.85
+            }
+            for offset in onGrid where grid.exists {
+                zsh.coordinate(withNormalizedOffset: .zero).withOffset(offset).tap()
                 _ = grid.waitForNonExistence(timeout: 3)
             }
             XCTAssertFalse(grid.exists, "\(p): zsh's card opened the terminal\n\(app.debugDescription)")
@@ -252,8 +265,14 @@ final class ToolbarPlacementUITests: XCTestCase {
         // The chat's collapsed Reply bar opens its field and keyboard; the terminal raises its keyboard from the key row.
         let ids = ["agentChat.composer.collapsed", "chat.composer.field", "conversation.composer.text",
                    "terminal.key.keyboard", "terminal.keyboardToggle"]
+        // Only one whose middle is on screen is asked for hittability: the paged strip keeps the other tabs'
+        // pages (a chat's collapsed Reply bar beside the terminal) off to the side, and on iOS 26.5 asking
+        // one of those fails the test ("Activation point invalid").
+        let screen = app.windows.firstMatch.frame
         let field = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ids))
-            .allElementsBoundByIndex.first { $0.exists && $0.isHittable }
+            .allElementsBoundByIndex.first {
+                $0.exists && !$0.frame.isEmpty && screen.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) && $0.isHittable
+            }
         if field == nil { print("CMUX_TOOLBAR_PLACEMENT no composer field") }
         return field
     }

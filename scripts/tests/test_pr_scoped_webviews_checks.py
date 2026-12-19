@@ -64,9 +64,14 @@ def tracked_webviews_folders():
 
 
 class Checkout:
-    """A copy of webviews (and the Swift page descriptors) whose HEAD is the merge commit GitHub builds."""
+    """A copy of webviews (and the Swift page descriptors) whose HEAD is the merge commit GitHub builds.
 
-    def __init__(self, base_files):
+    Built once per test class and reset between tests via `reset(base_files)` (hard-reset to the initial
+    template commit + `git clean -fdq`), avoiding 16 full webviews copytrees, 16 Swift source scans, and
+    16 full `git add -A` tree commits (~200 s of setup overhead per run).
+    """
+
+    def __init__(self, base_files=None):
         self.temporary = tempfile.TemporaryDirectory()
         self.path = Path(self.temporary.name)
         web = self.path / 'webviews'
@@ -94,7 +99,11 @@ class Checkout:
         # must not keep writing .git/objects while TemporaryDirectory cleans it up.
         self.git('config', 'gc.auto', '0')
         self.git('config', 'maintenance.auto', 'false')
-        self.commit(base_files, 'base')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'template')
+        self._template_sha = self.git('rev-parse', 'HEAD').strip()
+        if base_files is not None:
+            self.commit(base_files, 'base')
 
     def git(self, *args):
         env = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t',
@@ -102,12 +111,24 @@ class Checkout:
         return subprocess.run(['git', *args], cwd=self.path, env=env, check=True, text=True,
                               capture_output=True).stdout
 
+    def reset(self, base_files):
+        """Restore the clean template commit (keeping gitignored node_modules/outside symlinks) and commit base_files."""
+        self.git('checkout', '-q', '-f', 'base')
+        self.git('reset', '--hard', '-q', self._template_sha)
+        subprocess.run(['git', 'branch', '-D', 'pr'], cwd=self.path, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+        self.git('clean', '-fdq')
+        self.commit(base_files, 'base')
+
     def commit(self, files, message):
         for name, text in files.items():
             (self.path / name).parent.mkdir(parents=True, exist_ok=True)
             (self.path / name).write_text(text)
-        self.git('add', '-A')
-        self.git('commit', '-q', '-m', message)
+        if files:
+            self.git('add', '--', *files.keys())
+            self.git('commit', '-q', '-m', message)
+        else:
+            self.git('commit', '-q', '--allow-empty', '-m', message)
 
     def open_pr(self, files):
         self.git('checkout', '-q', '-b', 'pr')
@@ -134,11 +155,18 @@ class Checkout:
 
 
 class ScopedChecksTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._shared_checkout = Checkout()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._shared_checkout.close()
+
     def checkout(self, base_files, pr_files):
-        checkout = Checkout(base_files)
-        self.addCleanup(checkout.close)
-        checkout.open_pr(pr_files)
-        return checkout
+        self._shared_checkout.reset(base_files)
+        self._shared_checkout.open_pr(pr_files)
+        return self._shared_checkout
 
     def assertRun(self, result, owned, needle):
         output = result.stdout + result.stderr

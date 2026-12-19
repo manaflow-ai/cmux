@@ -4953,8 +4953,20 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-voice"]
 [[unit]]
 name = "rust:cmux-wallpaper"
 paths = ["cmux-tui/crates/cmux-wallpaper/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-app-manifest", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
-dependents = ["acpmux", "cmux-app-ffi", "cmux-app-manifest"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-manifest"]
+dependents = ["cmux-app-ffi", "cmux-app-manifest"]
+
+[[unit]]
+name = "rust:cmux-wallpaper-manifest"
+paths = ["cmux-tui/crates/cmux-wallpaper-manifest/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper-manifest", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-manifest -p cmux-wallpaper"]
+dependents = ["cmux-app-manifest", "cmux-wallpaper"]
+
+[[unit]]
+name = "rust:cmux-wallpaper-signature"
+paths = ["cmux-tui/crates/cmux-wallpaper-signature/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-wallpaper-signature", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-wallpaper"]
+dependents = ["acpmux", "cmux-wallpaper"]
 
 [[unit]]
 name = "rust:cmux-web-pieces"
