@@ -68,6 +68,11 @@
       "match": "remote",
       "stdout": "",
       "exit": 1
+    },
+    {
+      "cmd": "mcp",
+      "match": "list",
+      "stdout": "outcome: done. no servers connected"
     }
   ],
   "turns": [
