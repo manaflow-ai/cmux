@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50457799660",
+  "recorded_at": "2026-12-19T07:18:33Z",
+  "reason": "cmux-tui f99d9668b9d6 changes the image's cmux-tui (pinned f82c9dd927d5)",
+  "dry_run": false,
+  "cmux_tui": "f99d9668b9d681486ec70bf002342bcf338e598c",
+  "fixes": [
+    {
+      "sha": "f99d9668b9d681486ec70bf002342bcf338e598c",
+      "mergedAt": "2026-12-18T22:49:50-08:00",
+      "subject": "Drain both peer help pipes so Chief can connect to its inbox (#86819)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T07:18:33Z",
+    "snapshot_id": "sh-c369af2d22ca475aa61f83c8f99f59f4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50457799660): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9413127232eb153aa4c01dcee78832fbde6a7e89",
+    "image": "cloud-native-auto-f99d9668-50457799660-1",
+    "revision": "ci-50457799660-1",
+    "at": "2026-12-19T07:18:33Z"
+  },
+  "rolled_back": false
+}
