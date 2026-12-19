@@ -36,20 +36,27 @@ pub(super) fn restore_chief(
     meta: &SessionMeta,
     p: &mut HarnessProfile,
     profile: &HarnessProfile,
-    discovered_bridge: bool,
-    expand: impl FnOnce(&str) -> String,
+    discovered: bool,
+    expand: impl Fn(&str) -> String,
 ) -> Result<(), RpcError> {
     p.env.remove(crate::config::chief_builtins::APP_ROUTE);
     if !meta.remote_origin
         && let Some(name) = &meta.preset
     {
         crate::config::chief_builtins::restore_app_route(name, &mut p.env);
-        if discovered_bridge
+        if !discovered
+            && meta.harness == crate::config::CLOUD_V2_PROFILE
             && p.env.contains_key(crate::config::chief_builtins::APP_ROUTE)
-            && p.argv == profile.argv
         {
-            crate::config::chief_builtins::cloud::sign_in_bridge(&mut p.env)
-                .map_err(RpcError::invalid_params)?;
+            // A person-created profile owns its endpoint and auth. Never
+            // recover these from a session, default, preset or launcher.
+            for &key in crate::config::chief_builtins::cloud::LAUNCHER_KEYS {
+                if key.starts_with("CMUX_CLOUD_V2_")
+                    && let Some(value) = profile.env.get(key)
+                {
+                    p.env.insert(key.into(), expand(value));
+                }
+            }
         }
         // A built-in subagent preset snapshots the launching
         // daemon's PATH. The live app's CLI goes first at exec.
@@ -61,6 +68,29 @@ pub(super) fn restore_chief(
             let path = expand(path);
             p.env.insert("PATH".into(), path);
         }
+    }
+    Ok(())
+}
+
+/// Only after the complete profile and the person's global settings
+/// have been merged may this launch choose an owner endpoint.
+#[cfg(unix)]
+pub(super) async fn prepare_chief_bridge(
+    meta: &SessionMeta,
+    p: &mut HarnessProfile,
+    profile: &HarnessProfile,
+    discovered: bool,
+) -> Result<(), RpcError> {
+    if p.env.contains_key(crate::config::chief_builtins::APP_ROUTE)
+        && meta.harness == crate::config::CLOUD_V2_PROFILE
+    {
+        let bundled = discovered && crate::config::bundled_cloud_v2(&profile.argv);
+        if bundled && p.argv != profile.argv {
+            return Err(RpcError::invalid_params("Chief Cloud bridge arguments changed"));
+        }
+        crate::config::chief_builtins::cloud::prepare_bridge(&mut p.env, bundled)
+            .await
+            .map_err(RpcError::invalid_params)?;
     }
     Ok(())
 }

@@ -416,6 +416,20 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
         json!({"harnesses":{"fcodex":{"argv":["python3",FAKE],"family":"codex"},"fother":{"argv":["python3",FAKE],"family":"gemini","env":{"PATH":profile_bin}}}}).to_string(),
     )
     .unwrap();
+    // Unlike the launcher's or the global settings' account, a
+    // hand-written cloud-v2 profile owns its endpoint and credentials.
+    let custom = nightly && !direct;
+    if custom {
+        let path = home.join("config.json");
+        let mut config: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        config["harnesses"]["cloud-v2"] = json!({"argv":["python3",FAKE],"family":"cloud-v2","env":{
+            "CMUX_CLOUD_V2_URL":"https://explicit.invalid/cloud",
+            "CMUX_CLOUD_V2_TOKEN":"fixture-personal-token",
+            "CMUX_CLOUD_V2_TEAM":"explicit-team"
+        }});
+        std::fs::write(&path, config.to_string()).unwrap();
+    }
+    let settings = user.join("test-settings.json");
     // A restart can be requested in a different build's terminal.
     // The only correct destinations are the original app's own links.
     let state = mux.join("state");
@@ -470,6 +484,7 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
             .env("HOME", &user)
             .env("ACPMUX_HOME", &home)
             .env("ACPMUX_SOCKET", &socket)
+            .env("CMUX_NEXT_CONFIG_FILE", &settings)
             .env("CMUX_AGENT_TOOLS_BIN_DIR", &tool_bin)
             .env("ACPMUX_AGENT_TOOLS", "1")
             .env_remove("ACPMUX_CHIEF_MUX_HOME")
@@ -525,8 +540,50 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
             let install =
                 chief.call("_acpmux/presets", json!({"name":sub,"set":{"harness":"fother"}})).await;
             assert!(install.get("error").is_none(), "{install}");
+            let bridge_request = json!({"cwd":user,"mcpServers":[],"_meta":{"acpmux":{"harness":"cloud-v2","preset":other}}});
+            if custom {
+                let made = chief.call("session/new", bridge_request.clone()).await;
+                let session =
+                    made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
+                for (name, value) in [
+                    ("URL", "https://explicit.invalid/cloud"),
+                    ("TOKEN", "fixture-personal-token"),
+                    ("TEAM", "explicit-team"),
+                ] {
+                    let key = format!("CMUX_CLOUD_V2_{name}");
+                    assert_eq!(
+                        chief.prompt_text(session, &format!("env: {key}")).await,
+                        format!("{key}={value}")
+                    );
+                }
+            }
             if bundled {
-                let made=chief.call("session/new",json!({"cwd":user,"mcpServers":[],"_meta":{"acpmux":{"harness":"cloud-v2","preset":other}}})).await;
+                let cli = tool_bin.join("cmux");
+                std::fs::write(&cli, "#!/bin/sh\ntest \"$1 $2\" = 'help mcp'\n").unwrap();
+                let cold = chief.call("session/new", bridge_request.clone()).await;
+                assert!(
+                    cold["error"]["message"].as_str().is_some_and(|s| s.contains("Cloud bridge")),
+                    "cold bridge started without its owner: {cold}"
+                );
+                std::fs::write(&cli,format!(r#"#!/bin/sh
+test "$1 $2" = "help mcp" && exit 0
+test "$1" = --app-socket && test "$2" = {} && test "$3 $4 $5" = "--json auth token" || exit 1
+printf '%s\n' '{{"access_token":"short-lived-fixture","api_origin":"https://owner.invalid/","expires_in":525}}'
+"#,daemon_env::sh_quote(control.to_str().unwrap()))).unwrap();
+                std::fs::write(
+                    &settings,
+                    json!({"agents":{"envExclude":["CMUX_BUILD_SPACE"]}}).to_string(),
+                )
+                .unwrap();
+                let excluded = chief.call("session/new", bridge_request.clone()).await;
+                assert!(
+                    excluded["error"]["message"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("CMUX_BUILD_SPACE")),
+                    "excluded scope was ignored: {excluded}"
+                );
+                std::fs::write(&settings,json!({"agents":{"env":{"CMUX_CLOUD_V2_URL":"https://settings.invalid","CMUX_CLOUD_V2_TOKEN_SEED":"wrong-seed"}}}).to_string()).unwrap();
+                let made = chief.call("session/new", bridge_request).await;
                 let session =
                     made["result"]["sessionId"].as_str().unwrap_or_else(|| panic!("{made}"));
                 let command = json!([
@@ -535,13 +592,19 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
                     control,
                     "--json",
                     "auth",
-                    "token"
+                    "token",
+                    "--expect-api-origin=https://owner.invalid"
                 ]);
                 assert_eq!(
                     chief.prompt_text(session, "env: CMUX_CLOUD_V2_TOKEN_COMMAND").await,
                     format!("CMUX_CLOUD_V2_TOKEN_COMMAND={command}")
                 );
-                for key in ["CMUX_CLOUD_V2_TOKEN", "CMUX_CLOUD_V2_TEAM", "CMUX_CLOUD_V2_URL"] {
+                assert_eq!(
+                    chief.prompt_text(session, "env: CMUX_CLOUD_V2_URL").await,
+                    "CMUX_CLOUD_V2_URL=https://owner.invalid/v1/cloud/v2"
+                );
+                for key in ["CMUX_CLOUD_V2_TOKEN", "CMUX_CLOUD_V2_TEAM", "CMUX_CLOUD_V2_TOKEN_SEED"]
+                {
                     assert_eq!(
                         chief.prompt_text(session, &format!("env: {key}")).await,
                         format!("{key}=")

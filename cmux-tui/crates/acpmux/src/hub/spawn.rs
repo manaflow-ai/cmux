@@ -204,14 +204,12 @@ impl Hub {
         }
         let mut prompt_file = None;
         #[cfg(unix)]
-        let discovered_bridge;
+        let discovered;
         {
             let cfg = self.config.read().await;
             #[cfg(unix)]
             {
-                discovered_bridge = meta.harness == crate::config::CLOUD_V2_PROFILE
-                    && cfg.discovered.contains(&meta.harness)
-                    && crate::config::bundled_cloud_v2(&profile.argv);
+                discovered = cfg.discovered.contains(&meta.harness);
             }
             // The built-in Claude Code's or Codex's program, home, args and env from cmux
             // Settings (`agents.providers.*`, provider_settings.rs), read at each start; a
@@ -301,7 +299,7 @@ impl Hub {
             p.env.insert(k.clone(), v.clone());
         }
         #[cfg(unix)]
-        requirements::restore_chief(meta, &mut p, profile, discovered_bridge, |path| {
+        requirements::restore_chief(meta, &mut p, profile, discovered, |path| {
             expand_env_value(path, &meta.cwd, &home, &model)
         })?;
         #[cfg(not(unix))]
@@ -1038,6 +1036,8 @@ impl Hub {
         if super::policy_mode::asks_opencode(meta, profile, default_policy) {
             p.env.insert(crate::opencode_ask::MARKER.to_owned(), "1".to_owned());
         }
+        #[cfg(unix)]
+        requirements::prepare_chief_bridge(meta, &mut p, profile, discovered).await?;
         Ok((p, digest, account_home))
     }
 

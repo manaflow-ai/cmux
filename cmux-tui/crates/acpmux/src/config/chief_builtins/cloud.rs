@@ -83,22 +83,82 @@ pub(super) fn recorded_space(home: &Path) -> Result<Option<BuildSpace>, String> 
 
 /// Only the bridge shipped beside this daemon receives an account
 /// command. Reconstruct it after the app route replaces launcher env.
-pub(crate) fn sign_in_bridge(
+#[cfg(unix)]
+pub(crate) async fn prepare_bridge(
     env: &mut std::collections::BTreeMap<String, String>,
+    bundled: bool,
 ) -> Result<(), String> {
     let get = |k: &str| env.get(k).cloned();
     let app = App::from_env(get).ok_or("no app link for the Chief Cloud bridge")?;
-    let cli = get("CMUX_BIN")
-        .filter(|s| !s.is_empty())
-        .ok_or("no bundled cmux CLI for the Chief Cloud bridge")?;
     if env.get(cmux_build_space::ENV).map(String::as_str)
         != app.space()?.as_ref().map(BuildSpace::as_str)
     {
         return Err("the Chief owner's build space changed during launch".into());
     }
-    let argv = serde_json::json!([cli, "--app-socket", app.control, "--json", "auth", "token"]);
+    let exclude = get(crate::agent_env::EXCLUDE_MARKER)
+        .map(|s| crate::agent_env::patterns(&s))
+        .unwrap_or_default();
+    for &key in LAUNCHER_KEYS {
+        let required = env.contains_key(key)
+            || (bundled && matches!(key, "CMUX_CLOUD_V2_TOKEN_COMMAND" | "CMUX_CLOUD_V2_URL"));
+        if required && crate::agent_env::excluded(key, &exclude) {
+            return Err(format!(
+                "Chief Cloud bridge requires {key}, which agents.envExclude excludes"
+            ));
+        }
+    }
+    if !bundled {
+        return Ok(());
+    }
+    let cli = get("CMUX_BIN")
+        .filter(|s| !s.is_empty())
+        .ok_or("no bundled cmux CLI for the Chief Cloud bridge")?;
+    // The bridge fixes its destination at startup. If the socket is
+    // absent, never let a later successful mint go to its local default.
+    let mut command = tokio::process::Command::new(&cli);
+    command.arg("--app-socket").arg(&app.control);
+    for &key in LAUNCHER_KEYS {
+        command.env_remove(key);
+    }
+    command.envs(env.iter().filter(|(k, _)| super::ROUTE_KEYS.contains(&k.as_str())));
+    let origin = crate::hosted_mcp::run_mint(command, bridge_issuer)
+        .await
+        .map_err(|why| format!("Chief Cloud bridge could not verify the owner's API: {why}"))?;
+    env.insert("CMUX_CLOUD_V2_URL".into(), format!("{origin}/v1/cloud/v2"));
+    let argv = serde_json::json!([
+        cli,
+        "--app-socket",
+        app.control,
+        "--json",
+        "auth",
+        "token",
+        format!("--expect-api-origin={origin}")
+    ]);
     env.insert("CMUX_CLOUD_V2_TOKEN_COMMAND".into(), argv.to_string());
     Ok(())
+}
+
+/// The same bare HTTPS or local HTTP origin required by cloudOf in
+/// cloud-ts/apps/cmux-bridge/src/config.ts. Never log the answer.
+#[cfg(unix)]
+fn bridge_issuer(answer: &[u8]) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Mint<'a> {
+        access_token: &'a str,
+        api_origin: &'a str,
+    }
+    let invalid = "no valid API origin in the owner's answer";
+    let minted: Mint<'_> = serde_json::from_slice(answer).map_err(|_| invalid)?;
+    let url = reqwest::Url::parse(minted.api_origin).map_err(|_| invalid)?;
+    let origin = url.origin().ascii_serialization();
+    if minted.access_token.trim().is_empty()
+        || origin != minted.api_origin.trim_end_matches('/')
+        || (url.scheme() != "https"
+            && crate::hosted_mcp::loopback_origin(minted.api_origin).is_err())
+    {
+        return Err(invalid.to_string());
+    }
+    Ok(origin)
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
@@ -112,4 +172,29 @@ fn a_chief_route_distinguishes_legacy_accounts_from_tagged_owners() {
     assert!(!shared_account(&base.join("com.cmuxterm.app.debug.build.person"), user));
     assert!(!shared_account(&base.join("isolated/desk"), user));
     assert!(!shared_account(Path::new("/elsewhere/default"), user));
+}
+
+#[cfg(all(test, acpmux_tests_rest, unix))]
+#[test]
+fn a_chief_route_accepts_only_a_bare_bridge_issuer_with_a_token() {
+    let origin = |url: &str| {
+        bridge_issuer(
+            serde_json::json!({"api_origin":url,"access_token":"fixture-secret"})
+                .to_string()
+                .as_bytes(),
+        )
+    };
+    assert_eq!(origin("https://owner.invalid/").as_deref(), Ok("https://owner.invalid"));
+    assert_eq!(origin("http://127.0.0.1:5050").as_deref(), Ok("http://127.0.0.1:5050"));
+    for value in [
+        "",
+        "file:///tmp/secret",
+        "https://user@owner.invalid",
+        "https://owner.invalid/other",
+        "https://owner.invalid?x=1",
+        "http://other.invalid",
+    ] {
+        assert!(!origin(value).unwrap_err().contains("fixture-secret"));
+    }
+    assert!(bridge_issuer(br#"{"api_origin":"https://owner.invalid"}"#).is_err());
 }

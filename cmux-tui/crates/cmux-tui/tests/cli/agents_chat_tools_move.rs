@@ -71,36 +71,65 @@ fn a_pinned_move_uses_its_owners_team_and_build_space() {
     check_move(true, true);
 }
 
-fn check_move(in_chief: bool, pin: bool) {
-    fn fake_app(socket: &std::path::Path, target: &'static str) {
-        let listener = UnixListener::bind(socket).unwrap();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                std::thread::spawn(move || {
-                    let mut reader = BufReader::new(stream.try_clone().unwrap());
-                    let mut writer = stream;
-                    let mut line = String::new();
-                    while reader.read_line(&mut line).unwrap_or(0) > 0 {
-                        let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
-                        line.clear();
-                        let result = match request["method"].as_str() {
-                            Some("agent.acpmux") => {
-                                json!({"socket_path":format!("/{target}.sock")})
-                            }
-                            Some("auth.token") => {
-                                json!({"team":"test","api_origin":format!("https://{target}.invalid"),"access_token":target,"expires_in":3600})
-                            }
-                            _ => Value::Null,
-                        };
-                        let response = json!({"id":request["id"],"ok":true,"result":result});
-                        if writeln!(writer, "{response}").is_err() {
-                            break;
+fn fake_app(socket: &std::path::Path, target: &'static str) {
+    let listener = UnixListener::bind(socket).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut writer = stream;
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+                    line.clear();
+                    let result = match request["method"].as_str() {
+                        Some("agent.acpmux") => {
+                            json!({"socket_path":format!("/{target}.sock")})
                         }
+                        Some("auth.token") => {
+                            json!({"team":"test","api_origin":format!("https://{target}.invalid"),"access_token":target,"expires_in":3600})
+                        }
+                        _ => Value::Null,
+                    };
+                    let response = json!({"id":request["id"],"ok":true,"result":result});
+                    if writeln!(writer, "{response}").is_err() {
+                        break;
                     }
-                });
-            }
-        });
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_pinned_move_cannot_renew_a_token_for_a_replaced_issuer() {
+    let root = tempfile::tempdir().unwrap();
+    let socket = root.path().join("app.sock");
+    let mint = || {
+        Command::new(bin())
+            .env("HOME", root.path())
+            .arg("--app-socket")
+            .arg(&socket)
+            .args(["--json", "auth", "token", "--expect-api-origin=https://owner.invalid"])
+            .output()
+            .unwrap()
+    };
+    assert!(!mint().status.success(), "socket has not been published");
+    fake_app(&socket, "owner");
+    let first = mint();
+    assert!(first.status.success(), "{first:?}");
+    let value: Value = serde_json::from_slice(&first.stdout).unwrap();
+    assert_eq!(value["access_token"], "owner");
+    fs::remove_file(&socket).unwrap();
+    fake_app(&socket, "replacement");
+    let refused = mint();
+    assert!(!refused.status.success(), "{refused:?}");
+    for bytes in [&refused.stdout, &refused.stderr] {
+        assert!(!String::from_utf8_lossy(bytes).contains("replacement"));
     }
+}
+
+fn check_move(in_chief: bool, pin: bool) {
     let root = tempfile::tempdir().unwrap();
     let p = root.path();
     fs::create_dir_all(p.join("state")).unwrap();
@@ -119,7 +148,9 @@ fn check_move(in_chief: bool, pin: bool) {
 import json, os, subprocess
 env=os.environ
 seed=json.loads(env["CMUX_CLOUD_V2_TOKEN_SEED"])
-refresh=json.loads(subprocess.check_output(json.loads(env["CMUX_CLOUD_V2_TOKEN_COMMAND"])))
+command=json.loads(env["CMUX_CLOUD_V2_TOKEN_COMMAND"])
+assert command[-1]=="--expect-api-origin=https://owner.invalid", "missing issuer guard"
+refresh=json.loads(subprocess.check_output(command))
 refresh=refresh.get("result",refresh)
 assert seed["access_token"]=="owner", "wrong app for initial credential"
 assert refresh["access_token"]=="owner", "wrong app for refresh"

@@ -219,6 +219,7 @@ fn bridge_env(
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty());
     let mut seed = answer.as_ref().and_then(token_seed);
+    let mut expected = None;
     if control.is_some() || std::env::var_os("CMUX_CLOUD_V2_URL").is_none() {
         // A CLI can live in another bundle than the app that owns
         // this move. Its token must go only to that app's API.
@@ -238,10 +239,14 @@ fn bridge_env(
             )?
         };
         env.push(("CMUX_CLOUD_V2_URL".into(), cloud_v2_url(&origin)));
+        expected = Some(origin);
     }
     let token = match control {
         Some(path) => {
-            json!([exe.to_string_lossy(), "--app-socket", path, "--json", "auth", "token"])
+            let Some(issuer)=expected.as_deref().map(|s|s.trim_end_matches('/')).filter(|s|!s.is_empty()) else {
+                return Err(json!({"code":"move.cloud_unreachable","message":"The app did not name its Cloud API.","details":{},"retryable":true}));
+            };
+            json!([exe.to_string_lossy(), "--app-socket", path, "--json", "auth", "token",format!("--expect-api-origin={issuer}")])
         }
         None => json!([exe.to_string_lossy(), "--json", "auth", "token"]),
     }
