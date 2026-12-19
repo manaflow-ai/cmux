@@ -20,6 +20,12 @@ from pathlib import Path
 import sys
 
 import yaml
+
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load_yaml(stream):
+    return yaml.load(stream, Loader=_YAML_SAFE_LOADER)
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -36,7 +42,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "gallery-health.yml"
 
 
 def steps() -> list[dict]:
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
     return workflow["jobs"]["health"]["steps"]
 
 
@@ -48,7 +54,7 @@ def step(name: str) -> dict:
 
 
 def plan_step(name: str) -> dict:
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
     found = [entry for entry in workflow["jobs"]["plan"]["steps"] if entry.get("name") == name]
     if not found:
         raise AssertionError(f"gallery-health.yml's plan job has no step named {name!r}")
@@ -151,7 +157,7 @@ class GalleryHealthBaseReds(unittest.TestCase):
         self.assertIn('"$RUNNER_TEMP/base-entries.json" > "$RUNNER_TEMP/base-manifest.json"', run)
         self.assertLess(run.index("base-manifest.json"), run.index("bun health.ts"))
         self.assertIn('--manifest "$RUNNER_TEMP/base-manifest.json"', run)
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.assertLess(int(judge["timeout-minutes"]), int(workflow["jobs"]["health"]["timeout-minutes"]))
 
     def test_a_shared_slot_render_gets_its_verdict_before_the_job_ends(self) -> None:
@@ -159,14 +165,14 @@ class GalleryHealthBaseReds(unittest.TestCase):
         # render step after ~4 min of build and ~16 of render, with no health.json and so no verdict.
         render = step("Render the gallery and judge it")
         judge = step("Judge the red states against the base")
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.assertGreaterEqual(int(render["timeout-minutes"]), 30)
         self.assertLess(int(render["timeout-minutes"]) + int(judge["timeout-minutes"]),
                         int(workflow["jobs"]["health"]["timeout-minutes"]))
 
     def test_the_shard_count_matches_the_matrix(self) -> None:
         # The plan job sizes the matrix; health.ts splits the cases over exactly the shards that started.
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.assertEqual(workflow["jobs"]["health"]["strategy"]["matrix"]["shard"],
                          "${{ fromJSON(needs.plan.outputs.shards) }}")
         render = step("Render the gallery and judge it")
@@ -212,7 +218,7 @@ class GalleryHealthBaseReds(unittest.TestCase):
     def test_the_base_gallery_is_built_once_a_run_for_the_shards_to_fetch(self) -> None:
         # Each judged shard built the whole base gallery itself (~55-85 s, 2026-11-11), and 54 of 72 pull request
         # runs judged all 16 shards. One job builds it while the shards render the head.
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         job = workflow["jobs"]["base-gallery"]
         self.assertIn("github.event_name == 'pull_request'", job["if"])
         self.assertIn("head.repo.full_name == github.repository", job["if"])
@@ -325,7 +331,7 @@ class GalleryHealthPushBase(unittest.TestCase):
         values = self.resolve("workflow_dispatch", "", batch_base="previous")
         self.assertEqual((values["base_sha"], values["head_sha"]), (values["previous"], values["tip"]))
         self.assertEqual(self.resolve("workflow_dispatch", "")["base_sha"], "")
-        post_merge = yaml.safe_load((WORKFLOW.parent / "cmux-next-post-merge.yml").read_text(encoding="utf-8"))
+        post_merge = _safe_load_yaml((WORKFLOW.parent / "cmux-next-post-merge.yml").read_text(encoding="utf-8"))
         self.assertEqual(post_merge["jobs"]["gallery-health"]["with"]["base"], "${{ needs.plan.outputs.base }}")
         self.assertEqual(post_merge["jobs"]["plan"]["outputs"]["base"], "${{ steps.plan.outputs.base }}")
         judge = step("Judge the red states against the base")["run"]
@@ -351,7 +357,7 @@ class GalleryHealthPushBase(unittest.TestCase):
 
 class GalleryHealthBrowserConsistency(unittest.TestCase):
     def test_gallery_head_and_base_receive_the_same_resolved_browser(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/gallery-health.yml").read_text())
+        workflow = _safe_load_yaml((ROOT / ".github/workflows/gallery-health.yml").read_text())
         steps = workflow["jobs"]["health"]["steps"]
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
@@ -397,7 +403,7 @@ class GalleryHealthBrowserConsistency(unittest.TestCase):
 
 
 def triggers() -> dict:
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
     return workflow.get("on", workflow.get(True))
 
 
@@ -675,7 +681,7 @@ class GalleryHealthPathRouting(unittest.TestCase):
         branch = run[run.index('[ "$EVENT" = workflow_dispatch ]'):]
         branch = branch[:branch.index("elif", 1)]
         self.assertIn("echo .github/workflows/gallery-health.yml", branch)
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.assertIn("github.event_name", workflow["concurrency"]["group"])
         # A post-merge batch run (inputs.sha set) takes the same full-render path, whatever event started the
         # batch (judged against inputs.base when the caller names one), and keys its concurrency on its own
@@ -761,7 +767,7 @@ class GalleryHealthTime(unittest.TestCase):
         for name, job in (("gallery-advisory.yml", "capture"), ("gallery-health.yml", "base-gallery"),
                           ("gallery-health.yml", "plan"), ("first-user-journey-web.yml", "journey")):
             with self.subTest(workflow=name, job=job):
-                workflow = yaml.safe_load((WORKFLOW.parent / name).read_text(encoding="utf-8"))
+                workflow = _safe_load_yaml((WORKFLOW.parent / name).read_text(encoding="utf-8"))
                 checkout = next(s for s in workflow["jobs"][job]["steps"] if s.get("uses", "").startswith("actions/checkout@"))
                 included = checkout["with"]["sparse-checkout"].splitlines()
                 self.assertEqual(sorted(p for p in outside_imports if not in_sparse(p, included)), [])
@@ -800,7 +806,7 @@ class GalleryHealthTime(unittest.TestCase):
         size = plan_step("Size the matrix to the cases")
         self.assertEqual(size["env"]["MAX_CASES_PER_SHARD"],
                          step("Hold each shard within its time budget")["env"]["MAX_CASES_PER_SHARD"])
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         plan = workflow["jobs"]["plan"]
         self.assertEqual(plan["outputs"]["shards"], "${{ steps.size.outputs.shards }}")
         self.assertEqual(plan["outputs"]["split"], "${{ steps.size.outputs.split }}")
@@ -870,10 +876,10 @@ class GalleryHealthTime(unittest.TestCase):
                              "a leg past the probe's split: every leg")
 
     def test_a_probe_passes_its_red_job_and_a_batch_none(self) -> None:
-        caller = yaml.safe_load((ROOT / ".github/workflows/cmux-next-post-merge.yml").read_text(encoding="utf-8"))
+        caller = _safe_load_yaml((ROOT / ".github/workflows/cmux-next-post-merge.yml").read_text(encoding="utf-8"))
         self.assertEqual(caller["jobs"]["gallery-health"]["with"]["job"], "${{ needs.plan.outputs.job }}")
         self.assertEqual(caller["jobs"]["plan"]["outputs"]["job"], "${{ inputs.mode == 'probe' && inputs.job || '' }}")
-        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = _safe_load_yaml(WORKFLOW.read_text(encoding="utf-8"))
         self.assertEqual(workflow[True]["workflow_call"]["inputs"]["job"]["default"], "")
 
     def test_the_plan_checks_out_what_the_shards_do(self) -> None:
