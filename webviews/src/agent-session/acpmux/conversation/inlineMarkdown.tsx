@@ -190,9 +190,14 @@ export function linkLabel(source: string, opts: InlineOptions): ReactNode {
 }
 
 const DIRECTIVE_EXACT_RE = new RegExp(`^${DIRECTIVE_RE.source}$`);
+// Every branch of `INLINE_RE` starts with one of these characters; plain prose without them
+// can skip `keepCodeSpans`, `capDataUrls`, and `INLINE_RE.matchAll` completely.
+const MAY_HAVE_INLINE_SYNTAX = /[`*~_[\n$\\]/;
 
 /** Render inline Markdown (code, bold, italic, strikethrough, links, line breaks). */
 export function renderInline(source: string, outer: InlineOptions = {}): ReactNode[] {
+  if (!source) return [];
+  if (!MAY_HAVE_INLINE_SYNTAX.test(source)) return proseText(source, "t0", outer);
   const refs: string[] = [];
   const kept = !outer.codes ? keepCodeSpans(source, outer.commonmark === true) : undefined;
   const text = capDataUrls(kept ? kept.text : source, refs);
