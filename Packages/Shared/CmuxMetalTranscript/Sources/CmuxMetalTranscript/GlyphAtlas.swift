@@ -52,13 +52,13 @@ final class GlyphAtlas {
 
     /// Draws an icon by name at a size in points, as a mask (the renderer tints it); the host sets it
     /// (SF Symbols through AppKit or UIKit).
-    static var iconSource: ((String, CGSize, CGFloat) -> CGImage?)?
+    var iconSource: ((String, CGSize, CGFloat) -> CGImage?)?
     private var icons: [String: Entry] = [:]
 
     func icon(named name: String, size: CGSize) -> Entry? {
         let key = "\(name)@\(Int(size.width * 4))x\(Int(size.height * 4))"
         if let entry = icons[key] { return entry.width == 0 ? nil : entry }
-        guard let image = Self.iconSource?(name, size, scale) else {
+        guard let image = iconSource?(name, size, scale) else {
             icons[key] = Entry(x: 0, y: 0, width: 0, height: 0, left: 0, top: 0, color: true)
             return nil
         }

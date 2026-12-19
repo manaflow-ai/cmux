@@ -17,12 +17,12 @@ public final class MetalTranscriptNSView: NSView {
     private var accessibilityCache: [NSAccessibilityElement] = []
 
     public init?(metrics: TranscriptMetrics = .mac, presenter: TranscriptPresenter = DefaultTranscriptPresenter()) {
-        GlyphAtlas.iconSource = GlyphAtlas.iconSource ?? symbolImage
         guard let surface = TranscriptSurface(metrics: metrics, scale: NSScreen.main?.backingScaleFactor ?? 2,
                                               presenter: presenter) else {
             return nil
         }
         self.surface = surface
+        surface.renderer.atlas.iconSource = symbolImage
         super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
@@ -222,8 +222,9 @@ private func symbolImage(_ name: String, _ size: CGSize, _ scale: CGFloat) -> CG
         .withSymbolConfiguration(configuration) ?? NSImage(named: name) else { return nil }
     let pixels = CGSize(width: ceil(size.width * scale), height: ceil(size.height * scale))
     var rect = CGRect(origin: .zero, size: pixels)
-    guard let context = CGContext(data: nil, width: Int(pixels.width), height: Int(pixels.height), bitsPerComponent: 8,
-                                  bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: Int(pixels.width), height: Int(pixels.height), bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                       | CGBitmapInfo.byteOrder32Little.rawValue),
           let image = symbol.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
