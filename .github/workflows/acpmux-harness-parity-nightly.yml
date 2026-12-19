@@ -135,6 +135,17 @@ jobs:
               echo "::warning::the fleet's sweep cancelled the queued step (attempt $attempt); submitting again at $REF_SHA"
               continue
             fi
+            # A transient controller refusal or lost route can fail before a fleet step is
+            # allocated. Treat that as an infrastructure attempt and retry while the job is
+            # still live. This keeps a no-step transport failure from becoming a red that only
+            # a later manual rerun can rescue, while a real repeated refusal still fails below.
+            if [[ "$status" != 0 ]] && ! grep -q -E 'step [0-9a-f]{24}' "$out/step.log"; then
+              if [[ "$attempt" -lt 3 ]]; then
+                echo "::warning::the fleet allocated no step (client exit $status, attempt $attempt); retrying"
+                sleep $((attempt == 1 ? 5 : 15))
+                continue
+              fi
+            fi
             break
           done
           if [[ "$status" != 0 ]] && grep -q 'cancelled on no worker: sweep' "$out/step.log"; then
