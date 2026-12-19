@@ -51,6 +51,12 @@ jobs:
           persist-credentials: false
 
       - name: Select Xcode
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
         run: ./scripts/select-ci-xcode.sh
 
       - name: Compute SwiftPM manifest cache key
