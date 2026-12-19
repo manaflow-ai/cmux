@@ -87,6 +87,48 @@ struct EditorAlignedTextFieldTests {
         #expect(!EditorAlignedTextFieldCell.shouldDrawPlaceholder(for: editor))
     }
 
+    /// An input method starts, changes and cancels marked text without `textDidChange`, so the field
+    /// must redraw at each step or the placeholder it drew under the empty editor stays under the
+    /// composition (pinyin over the palette's "Search for commands…", 2026-12-17).
+    @Test func compositionRedrawsTheField() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 48), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let field = RedrawCountingField(frame: NSRect(x: 0, y: 12, width: 300, height: 24))
+        let other = NSTextField(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        field.placeholderString = "Search for commands"
+        window.contentView?.addSubview(field)
+        window.contentView?.addSubview(other)
+        window.makeFirstResponder(field)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        let noReplacement = NSRange(location: NSNotFound, length: 0)
+
+        field.redraws = 0
+        editor.setMarkedText("asd", selectedRange: NSRange(location: 3, length: 0), replacementRange: noReplacement)
+        #expect(field.redraws > 0, "composition start")
+        #expect(!EditorAlignedTextFieldCell.shouldDrawPlaceholder(for: editor))
+
+        field.redraws = 0
+        editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: noReplacement)
+        #expect(field.redraws > 0, "composition cancel")
+        #expect(EditorAlignedTextFieldCell.shouldDrawPlaceholder(for: editor))
+
+        // The shared field editor composing for another field leaves this one alone.
+        window.makeFirstResponder(other)
+        let otherEditor = try #require(other.currentEditor() as? NSTextView)
+        field.redraws = 0
+        otherEditor.setMarkedText("x", selectedRange: NSRange(location: 1, length: 0), replacementRange: noReplacement)
+        #expect(field.redraws == 0)
+    }
+
+    private final class RedrawCountingField: EditorAlignedTextField {
+        var redraws = 0
+        override var needsDisplay: Bool {
+            didSet { if needsDisplay { redraws += 1 } }
+        }
+    }
+
     /// A cell whose long line fades out before the field's end, as the omnibar's address does.
     private final class MarkedTextEditor: NSTextView {
         var marked = false
