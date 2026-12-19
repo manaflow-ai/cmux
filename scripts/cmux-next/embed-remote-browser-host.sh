@@ -111,7 +111,7 @@ PYJSON
   IFS= read -r host_sha || true
   IFS= read -r host_asset || true
   IFS= read -r app_cef || true
-} <<< "$json_lines"
+} < <(printf '%s\n' "$json_lines")
 if [[ -n "${CMUX_CEF_PATH:-}" ]]; then
   echo "warning: CMUX_CEF_PATH is set; the app's CEF is a local dist, so the host's CEF pin is not checked"
 elif [[ "$host_cef" != "$app_cef" ]]; then
