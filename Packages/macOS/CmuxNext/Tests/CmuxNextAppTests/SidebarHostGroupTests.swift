@@ -64,6 +64,19 @@ import Testing
         #expect(model.hostGroupMachine(containing: GroupID("g-a")) == nil)
     }
 
+    @Test func creationUsesTheSelectedHostWhileItsGroupHeaderIsStillLoading() {
+        let model = SidebarModel()
+        var unwrapped = section()
+        unwrapped.isHostGroup = false
+        model.setSections([unwrapped])
+        let pending: (String) -> String? = { $0 == "w-1" ? "ssh-box" : nil }
+        let user = ActionInvocation(origin: .user)
+        #expect(user.sidebarCreationMachine(workspace: "w-1", sidebar: model, pending: pending) == "ssh-box")
+        #expect(user.sidebarCreationMachine(workspace: "another", sidebar: model, pending: pending) == nil)
+        let script = ActionInvocation(origin: .cli)
+        #expect(script.sidebarCreationMachine(workspace: "w-1", sidebar: model, pending: pending) == nil)
+    }
+
     @Test func thisMacIsNeverAGroup() {
         var s = SidebarSection(kind: .machine(SidebarMachine(id: .local, name: "This Mac", kind: .local)), nodes: [])
         s.isHostGroup = true
