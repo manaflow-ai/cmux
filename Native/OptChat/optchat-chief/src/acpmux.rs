@@ -164,6 +164,20 @@ pub fn harness_family(answer: &Value, harness: &str) -> Result<Family, String> {
     cmux_chief::policy::harness::family(answer, harness).map(|f| Family::from_name(&f))
 }
 
+const QUERY_RETRY: Duration = Duration::from_millis(250);
+
+/// Once a peer is verified it gets the full control deadline, even on
+/// the last discovery poll. Only shorten a first probe into a suspected
+/// keeper if there is still time for a fresh connection afterwards.
+fn query_wait(probe: bool, discovery_left: Duration) -> Duration {
+    let brief = Duration::from_secs(2);
+    if probe && discovery_left > brief + QUERY_RETRY {
+        brief
+    } else {
+        crate::rpc::CONTROL_DEADLINE
+    }
+}
+
 /// `_acpmux/harnesses` from the daemon at `socket` (started when it does not
 /// answer, as the link starts it), on a connection of its own.
 pub fn query_harnesses(socket: &std::path::Path, log: &dyn Fn(&str)) -> Result<Value, String> {
@@ -178,24 +192,25 @@ pub fn query_harnesses(socket: &std::path::Path, log: &dyn Fn(&str)) -> Result<V
     let (client, init) = loop {
         let held = crate::acpmux_daemon::has_keeper(socket);
         restarting |= held;
-        let wait = if first && held {
-            remaining().min(Duration::from_secs(2))
-        } else if held {
-            remaining()
-        } else {
-            crate::rpc::CONTROL_DEADLINE
-        };
+        let wait = query_wait(first && held, remaining());
         match connect_for_query(socket, wait) {
             Ok(link) => break link,
             Err(error) => {
-                first = false;
                 restarting |= crate::acpmux_daemon::has_keeper(socket);
-                if !restarting || remaining().is_zero() {
+                // We may have arrived during publication without ever
+                // seeing the marker. Allow one fresh, peer-checked dial.
+                if (!restarting && !first) || remaining().is_zero() {
                     return Err(error);
                 }
+                first = false;
                 // A refused or stale peer can fail immediately.
-                std::thread::sleep(remaining().min(Duration::from_millis(250)));
-                if !crate::acpmux_daemon::await_next(socket, remaining()) {
+                std::thread::sleep(remaining().min(QUERY_RETRY));
+                let discovery = if restarting {
+                    remaining()
+                } else {
+                    Duration::ZERO
+                };
+                if !crate::acpmux_daemon::await_next(socket, discovery) {
                     return Err(error);
                 }
             }
@@ -2232,6 +2247,22 @@ mod running_processes_tests {
 #[cfg(test)]
 mod wait_start_tests {
     use super::{SessionSpec, chief_tags, session_meta};
+
+    #[test]
+    fn discovery_never_consumes_the_final_peers_service_deadline() {
+        use super::query_wait;
+        use crate::rpc::CONTROL_DEADLINE;
+        use std::time::Duration;
+
+        let late = Duration::from_millis(200);
+        assert_eq!(query_wait(true, late), CONTROL_DEADLINE);
+        assert_eq!(query_wait(false, Duration::ZERO), CONTROL_DEADLINE);
+        assert_eq!(query_wait(false, Duration::from_secs(25)), CONTROL_DEADLINE);
+        assert_eq!(
+            query_wait(true, Duration::from_secs(25)),
+            Duration::from_secs(2)
+        );
+    }
 
     #[test]
     fn a_chiefs_own_session_waits_on_its_harness_and_no_other_does() {

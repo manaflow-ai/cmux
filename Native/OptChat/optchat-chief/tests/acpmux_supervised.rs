@@ -102,12 +102,18 @@ fn a_keeper_can_leave_before_the_new_listener_is_published() {
     read_during_handoff(Handoff::Publishing);
 }
 
+#[test]
+fn a_host_first_arriving_during_publication_can_join_the_new_listener() {
+    read_during_handoff(Handoff::AlreadyLeft);
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Handoff {
     Overlap,
     Late,
     Stale,
     Publishing,
+    AlreadyLeft,
 }
 
 fn read_during_handoff(case: Handoff) {
@@ -121,6 +127,9 @@ fn read_during_handoff(case: Handoff) {
     let keeper = UnixListener::bind(&marker).unwrap();
     if case == Handoff::Stale {
         drop(keeper);
+    }
+    if case == Handoff::AlreadyLeft {
+        std::fs::remove_file(&marker).unwrap();
     }
     let lock = std::fs::File::create(dir.path().join("daemon.lock")).unwrap();
     lock.try_lock().unwrap();
@@ -140,7 +149,10 @@ fn read_during_handoff(case: Handoff) {
                 line.clear();
                 let method = req["method"].as_str().unwrap();
                 methods.push(method.to_string());
-                if queued.is_none() {
+                if case == Handoff::AlreadyLeft && methods.len() == 1 {
+                    break;
+                }
+                if case != Handoff::AlreadyLeft && queued.is_none() {
                     // The first peer remains open without answering. The
                     // replacement accepts on a fresh connection.
                     queued = Some(stream);
