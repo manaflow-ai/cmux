@@ -39,8 +39,8 @@ public nonisolated struct OmniboxEmphasis {
         var found: [NSRange] = []
         for word in words {
             let hits = occurrences(of: word, in: string)
-            if hits.isEmpty, addressPrefixes, let prefix = addressPrefix(of: word, in: string) {
-                found += occurrences(of: prefix, in: string)
+            if hits.isEmpty, addressPrefixes {
+                found += addressPrefixMatches(of: word, in: string)
             } else {
                 found += hits
             }
@@ -61,18 +61,28 @@ public nonisolated struct OmniboxEmphasis {
         return found
     }
 
-    /// The longest leading part of an address-like `word` (it holds a `.`, `/` or `:`) found at a word's start in
-    /// `string`, at least three characters, without its scheme and `www.`.
-    private static func addressPrefix(of word: String, in string: NSString) -> String? {
-        guard word.contains(where: { $0 == "." || $0 == "/" || $0 == ":" }) else { return nil }
+    /// The occurrences of the longest leading part of an address-like `word` (it holds a `.`, `/` or `:`) found at a
+    /// word's start in `string`, at least three characters, without its scheme and `www.`.
+    private static func addressPrefixMatches(of word: String, in string: NSString) -> [NSRange] {
+        guard word.contains(where: { $0 == "." || $0 == "/" || $0 == ":" }) else { return [] }
         var address = Substring(word)
         for scheme in ["https://", "http://", "www."] where address.hasPrefix(scheme) { address = address.dropFirst(scheme.count) }
-        var candidate = String(address)
-        while candidate.count >= 3 {
-            if !occurrences(of: candidate, in: string).isEmpty { return candidate }
-            candidate.removeLast()
+        let chars = Array(address)
+        guard chars.count >= 3 else { return [] }
+        var best = occurrences(of: String(chars[0..<3]), in: string)
+        guard !best.isEmpty else { return [] }
+        var low = 4, high = chars.count
+        while low <= high {
+            let mid = (low + high) / 2
+            let hits = occurrences(of: String(chars[0..<mid]), in: string)
+            if !hits.isEmpty {
+                best = hits
+                low = mid + 1
+            } else {
+                high = mid - 1
+            }
         }
-        return nil
+        return best
     }
 
     /// A word starts at `index`: the text's start, or after a character that is not a letter or digit. Scripts written
