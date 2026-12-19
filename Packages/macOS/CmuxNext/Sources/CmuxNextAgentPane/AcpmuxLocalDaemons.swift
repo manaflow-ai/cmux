@@ -12,7 +12,9 @@ import os
 /// - the daemons (by pid) a person asked to replace with Restart acpmux, while that runs
 ///   (``AcpmuxSocketOwner/takeOver(environment:owner:daemons:)``): two clicks never stop two;
 /// - the stops this launch made of each home's daemon by itself, and the daemons it started there,
-///   to cap their rate (``claimAutomaticStop(home:pid:why:at:)``, ``launch(_:adoption:at:)``).
+///   to cap their rate (``claimAutomaticStop(home:pid:why:at:)``, ``launch(_:adoption:at:)``);
+/// - the homes whose sessions this app's quit is ending, where nothing starts a daemon again
+///   (``noteQuitEnding(home:)``).
 public nonisolated final class AcpmuxLocalDaemons: Sendable {
     /// Homes (standardized paths) whose daemon a handoff is stopping.
     private let restartingHomes = Mutex<Set<String>>([])
@@ -50,6 +52,35 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
     func endStop(_ pid: Int32) {
         _ = stopping.withLock { $0.remove(pid) }
     }
+
+    /// Homes (standardized paths) whose daemon a quit that ends the sessions is stopping for good.
+    private let quitEndingHomes = Mutex<Set<String>>([])
+
+    /// Notes that this app's quit is ending the sessions of `home`, so its daemon stops for good
+    /// (``AcpmuxQuit/endAgents(_:keep:waitForShutdown:within:daemons:)`` says it before it asks the
+    /// daemon to stop). From here ``launch(_:adoption:at:)`` starts none for that home. Never
+    /// cleared: a quit that ends the sessions only goes on (Retry or Quit Anyway), so the mark
+    /// lasts until the app is gone.
+    ///
+    /// Without it a pane that lost the daemon the quit was stopping started one in every such
+    /// quit. That start waited on the old daemon's lock and took the home over when the old one
+    /// let go: a new daemon loaded the sessions the quit had ended and restored their queued
+    /// prompts, and when it held `daemon.lock` before the quit looked at it, the quit read the
+    /// lock as the old daemon's and said that one "did not exit".
+    func noteQuitEnding(home: URL) {
+        let path = home.standardizedFileURL.path
+        _ = quitEndingHomes.withLock { $0.insert(path) }
+    }
+
+    /// Whether this app's quit is ending the sessions of `home` (``noteQuitEnding(home:)``).
+    func isQuitEnding(home: URL) -> Bool {
+        let path = home.standardizedFileURL.path
+        return quitEndingHomes.withLock { $0.contains(path) }
+    }
+
+    /// ``launch(_:adoption:at:)`` started nothing: this app's quit is ending the home's sessions
+    /// (``noteQuitEnding(home:)``).
+    struct EndedByQuit: Error, Equatable {}
 
     /// Homes (standardized paths) whose daemon a person's restart stopped, and when.
     private let personStops = Mutex<[String: ContinuousClock.Instant]>([:])
@@ -124,9 +155,17 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
     /// nothing. A person's restart (``noteStoppedByPerson(home:at:)``) allows one start outside it. A
     /// launch that spawned nothing (it failed first, or another client's daemon won the lock) counts
     /// nothing; one whose daemon exited before it was ready counts, as a daemon that keeps crashing does.
+    ///
+    /// The one place this app starts a daemon. While its quit is ending the home's sessions
+    /// (``noteQuitEnding(home:)``) it starts none and throws ``EndedByQuit``, whoever asks and
+    /// whatever was found (a clean stop, a crash, a person's restart).
     func launch(_ environment: AcpmuxEnvironment, adoption: AcpmuxAdoptionGate,
                 at now: ContinuousClock.Instant = .now) async throws -> AcpmuxDaemonLauncher.Launched {
         let home = environment.home
+        guard !isQuitEnding(home: home) else {
+            Self.logger.info("acpmux of \(home.path, privacy: .public) not started: this app's quit is ending its sessions")
+            throw EndedByQuit()
+        }
         let byPerson = takePersonStart(home: home, at: now)
         guard byPerson || claimTime(in: starts, home: home, limit: Self.startLimit, at: now) else {
             Self.logger.error("acpmux of \(home.path, privacy: .public) not started: this launch started it \(Self.startLimit) times in 10 minutes")

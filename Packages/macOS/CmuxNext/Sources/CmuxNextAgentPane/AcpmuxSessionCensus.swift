@@ -188,9 +188,15 @@ public nonisolated struct AcpmuxQuit {
     /// result comes from `AcpmuxQuitProof`, never from the missing socket
     /// alone: a shutdown that already started is `shutdownInProgress`
     /// unless `waitForShutdown` (Retry) sees it end with no agent left.
+    ///
+    /// `daemons` (the app's quit passes its own): before anything is asked of the daemon, the
+    /// home is noted as ending with the quit (``AcpmuxLocalDaemons/noteQuitEnding(home:)``), so
+    /// no pane of this app starts a daemon there while this one stops and after it is gone.
     @concurrent public static func endAgents(_ environment: AcpmuxEnvironment?, keep: Keep = .chief, waitForShutdown: Bool = false,
-                                             within: Duration = .seconds(10)) async -> EndResult {
+                                             within: Duration = .seconds(10),
+                                             daemons: AcpmuxLocalDaemons? = nil) async -> EndResult {
         guard let environment else { return .noDaemon }
+        daemons?.noteQuitEnding(home: environment.home)
         let socket = environment.socketPath
         guard FileManager.default.fileExists(atPath: socket) else {
             return await withoutSocket(environment.home, keep: keep, waitForShutdown: waitForShutdown, within: within,

@@ -79,14 +79,14 @@ enum QuitAgents {
 
     /// Ends the local agents. A failure is returned, so the quit shows it
     /// with Retry and Quit Anyway; agents that did not end keep running.
-    /// `waitForShutdown` (a Retry) waits for a shutdown already in progress.
-    /// `keep`: the Home Chief's sessions, unless the Chief runs on this daemon
-    /// (``ChiefHostStop/appAcpmuxEndKeep(chiefUsesAppAcpmux:)``).
+    /// `waitForShutdown` (a Retry) waits for a shutdown already in progress; `daemons` (the app's
+    /// own) starts this home's daemon no more from here on. `keep`: the Home Chief's sessions,
+    /// unless the Chief runs on this daemon (``ChiefHostStop/appAcpmuxEndKeep(chiefUsesAppAcpmux:)``).
     static func end(_ environment: AcpmuxEnvironment?, keep: AcpmuxQuit.Keep = .chief,
-                    waitForShutdown: Bool = false) async -> [EndSessionsFailure] {
+                    waitForShutdown: Bool = false, daemons: AcpmuxLocalDaemons? = nil) async -> [EndSessionsFailure] {
         let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.quit")
         if environment?.isAttached == true { logger.info("end agents: skipped, attached to \(environment?.home.path ?? "", privacy: .public)"); return [] }
-        let result = await AcpmuxQuit.endAgents(environment, keep: keep, waitForShutdown: waitForShutdown)
+        let result = await AcpmuxQuit.endAgents(environment, keep: keep, waitForShutdown: waitForShutdown, daemons: daemons)
         logger.info("end agents: \(String(describing: result), privacy: .public)")
         return failures(for: result)
     }
