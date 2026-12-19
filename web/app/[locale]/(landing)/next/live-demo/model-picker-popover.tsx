@@ -1,6 +1,7 @@
 "use client";
 
 import { type RefObject, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ClaudeMark,
   CopilotMark,
@@ -8,6 +9,7 @@ import {
   OpenAIMark,
   OpenCodeMark,
 } from "./brand-marks";
+import { useDemoWindowPortal, useWindowPopoverPosition } from "./demo-popover-portal";
 import {
   MODEL_CATALOG,
   REASONING_LEVELS,
@@ -62,6 +64,17 @@ function StarOutline() {
   );
 }
 
+function scrollChildIntoView(container: HTMLElement | null, child: HTMLElement | null) {
+  if (!container || !child) return;
+  const top = child.offsetTop;
+  const bottom = top + child.offsetHeight;
+  if (top < container.scrollTop) {
+    container.scrollTop = Math.max(0, top - 4);
+  } else if (bottom > container.scrollTop + container.clientHeight) {
+    container.scrollTop = bottom - container.clientHeight + 4;
+  }
+}
+
 /**
  * Exact 3-column Model Picker Popover matched pixel-for-pixel to cmux NEXT Screenshot 6:
  * Left provider icon rail (44px) | Middle searchable model list | Right Reasoning + Fast toggle.
@@ -86,13 +99,42 @@ export function ModelPickerPopover({
   const [query, setQuery] = useState("");
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setLocalProvider(selectedModel.provider);
+    if (open) {
+      setLocalProvider(selectedModel.provider);
+      setQuery("");
+    }
   }
   const [searchFocused, setSearchFocused] = useState(false);
   const tourDriven = tourPlaying || forcedProvider !== null;
   const rootRef = useRef<HTMLDivElement>(null);
+  const railScrollRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const portalHost = useDemoWindowPortal();
+  const usePortal = portalHost !== null && triggerRef !== undefined;
   const focusInsideRef = useRef(false);
   const wasOpenRef = useRef(open);
+
+  useWindowPopoverPosition({
+    open: open && usePortal,
+    portalHost,
+    triggerRef,
+    popoverRef: rootRef,
+    placement,
+    align: "end",
+  });
+
+  // Close when the user clicks another control (even one that stops click propagation, like the
+  // permission or project menus) without interfering with the trigger button or scripted tour.
+  useEffect(() => {
+    if (!open || tourDriven) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || triggerRef?.current?.contains(target)) return;
+      onClose();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open, tourDriven, triggerRef, onClose]);
 
   // Closing unmounts whatever had focus inside (the search, a model row), which drops focus to
   // the page body; hand it back to the button that opened the picker.
@@ -106,6 +148,18 @@ export function ModelPickerPopover({
   }, [open, triggerRef]);
   const provider = forcedProvider ?? localProvider;
 
+  useEffect(() => {
+    if (!open) return;
+    scrollChildIntoView(
+      railScrollRef.current,
+      railScrollRef.current?.querySelector<HTMLElement>(".mp-rail-btn.on") ?? null,
+    );
+    scrollChildIntoView(
+      listRef.current,
+      listRef.current?.querySelector<HTMLElement>(".mp-row.on") ?? null,
+    );
+  }, [open, provider, selectedModel.id, query]);
+
   if (!open) return null;
 
   const q = query.trim().toLowerCase();
@@ -118,6 +172,14 @@ export function ModelPickerPopover({
 
   const showModelSettings = visibleModels.some((model) => model.id === selectedModel.id);
   const fastActive = showModelSettings && fastMode;
+
+  const chooseModel = (model: ModelOption) => {
+    onSelectModel(model);
+    if (q || localProvider !== "favorites") {
+      setLocalProvider(model.provider);
+    }
+    if (q) setQuery("");
+  };
 
   const railItems: { id: ProviderId; label: string; render: () => React.ReactNode }[] = [
     {
@@ -169,7 +231,7 @@ export function ModelPickerPopover({
     },
   ];
 
-  return (
+  const popover = (
     <div
       ref={rootRef}
       onFocus={() => {
@@ -178,31 +240,50 @@ export function ModelPickerPopover({
       onBlur={(e) => {
         if (!rootRef.current?.contains(e.relatedTarget as Node | null)) focusInsideRef.current = false;
       }}
-      className={`mp-popover mp-${placement}`}
+      className={`mp-popover mp-${placement}${usePortal ? " is-portaled" : ""}`}
+      data-placement={placement}
       role="dialog"
       aria-label="Model picker"
       onClick={(e) => e.stopPropagation()}
     >
       {/* Column 1: Left provider icon rail */}
       <div className="mp-rail" role="tablist" aria-label="Providers">
-        {railItems.map((item, index) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={provider === item.id}
-            aria-label={item.label}
-            title={item.label}
-            className={`mp-rail-btn${provider === item.id ? " on" : ""}${index === 0 ? " mp-rail-corner" : ""}`}
-            data-tour={`mp-provider-${item.id}`}
-            onClick={() => {
-              setLocalProvider(item.id);
-              setQuery("");
-            }}
-          >
-            {item.render()}
-          </button>
-        ))}
+        <button
+          key={railItems[0].id}
+          type="button"
+          role="tab"
+          aria-selected={provider === railItems[0].id}
+          aria-label={railItems[0].label}
+          title={railItems[0].label}
+          className={`mp-rail-btn mp-rail-corner${provider === railItems[0].id ? " on" : ""}`}
+          data-tour={`mp-provider-${railItems[0].id}`}
+          onClick={() => {
+            setLocalProvider(railItems[0].id);
+            setQuery("");
+          }}
+        >
+          {railItems[0].render()}
+        </button>
+        <div ref={railScrollRef} className="mp-rail-scroll" role="presentation">
+          {railItems.slice(1).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={provider === item.id}
+              aria-label={item.label}
+              title={item.label}
+              className={`mp-rail-btn${provider === item.id ? " on" : ""}`}
+              data-tour={`mp-provider-${item.id}`}
+              onClick={() => {
+                setLocalProvider(item.id);
+                setQuery("");
+              }}
+            >
+              {item.render()}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Column 2: Search + Model rows */}
@@ -220,6 +301,12 @@ export function ModelPickerPopover({
               onFocus={() => setSearchFocused(true)}
               onBlur={() => setSearchFocused(false)}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && visibleModels.length > 0) {
+                  e.preventDefault();
+                  chooseModel(visibleModels[0]);
+                }
+              }}
               placeholder="Type to search models"
               className="mp-search-input"
               aria-label="Search models"
@@ -227,7 +314,7 @@ export function ModelPickerPopover({
           </div>
         </div>
 
-        <div className="mp-list" role="listbox" aria-label="Models">
+        <div ref={listRef} className="mp-list" role="listbox" aria-label="Models">
           {visibleModels.map((model) => {
             const active = model.id === selectedModel.id;
             return (
@@ -238,9 +325,7 @@ export function ModelPickerPopover({
                 aria-selected={active}
                 className={`mp-row${active ? " on" : ""}`}
                 data-tour={`mp-model-${model.id}`}
-                onClick={() => {
-                  onSelectModel(model);
-                }}
+                onClick={() => chooseModel(model)}
               >
                 <span className="mp-row-name">{model.name}</span>
                 {active && (
@@ -303,4 +388,6 @@ export function ModelPickerPopover({
       </div>
     </div>
   );
+
+  return usePortal && portalHost ? createPortal(popover, portalHost) : popover;
 }

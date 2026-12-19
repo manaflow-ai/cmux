@@ -2116,6 +2116,15 @@
   min-height: 22px;
 }
 
+.cmux-demo .cm-nt-input-row > .nt-amber-caret {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  margin-right: 0;
+  pointer-events: none;
+}
+
 .cmux-demo .nt-amber-caret {
   width: 1.5px;
   height: 16px;
@@ -2144,6 +2153,7 @@
   flex: 1;
   min-width: 0;
   border: 0;
+  padding: 0 0 0 2.5px;
   background: transparent;
   color: #f0f2f6;
   font: inherit;
@@ -2295,6 +2305,21 @@
   transform-origin: bottom right;
 }
 
+.cmux-demo .mp-popover.is-portaled {
+  right: auto;
+  top: auto;
+  bottom: auto;
+  z-index: 25;
+}
+
+.cmux-demo .mp-popover.is-portaled[data-placement="below"] {
+  transform-origin: top right;
+}
+
+.cmux-demo .mp-popover.is-portaled[data-placement="above"] {
+  transform-origin: bottom right;
+}
+
 @keyframes cm-pop-in {
   from {
     opacity: 0;
@@ -2305,12 +2330,32 @@
 .cmux-demo .mp-rail {
   width: 48px;
   flex: none;
-  padding: 0 0 4px;
+  min-height: 0;
+  padding: 0;
   box-shadow: inset -1px 0 0 rgba(var(--mp-fg-rgb), 0.11);
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+.cmux-demo .mp-rail-scroll {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  padding: 4px 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 4px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.cmux-demo .mp-rail-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .cmux-demo .mp-rail-btn {
@@ -2381,6 +2426,7 @@
 .cmux-demo .mp-mid {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -2401,6 +2447,7 @@
 }
 
 .cmux-demo .mp-search-input-wrap {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -2408,14 +2455,20 @@
 }
 
 .cmux-demo .mp-caret {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
   height: 14px;
+  margin-right: 0;
+  pointer-events: none;
 }
 
 .cmux-demo .mp-search-input {
   flex: 1;
   min-width: 0;
   border: 0;
-  padding: 0;
+  padding: 0 0 0 2.5px;
   background: transparent;
   color: var(--mp-fg);
   font: inherit;
@@ -2428,13 +2481,20 @@
 }
 
 .cmux-demo .mp-list {
-  flex: 1;
+  position: relative;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 0 4px 4px;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 4px;
   display: flex;
   flex-direction: column;
   scrollbar-width: none;
+}
+
+.cmux-demo .mp-list::-webkit-scrollbar {
+  display: none;
 }
 
 .cmux-demo .mp-row {
@@ -2487,6 +2547,7 @@
 .cmux-demo .mp-right {
   width: 112px;
   flex: none;
+  min-height: 0;
   box-shadow: inset 1px 0 0 rgba(var(--mp-fg-rgb), 0.11);
   display: flex;
   flex-direction: column;
@@ -2504,10 +2565,19 @@
 }
 
 .cmux-demo .mp-reasoning-list {
-  flex: 1;
-  padding: 4px 0 4px 4px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 4px;
   display: flex;
   flex-direction: column;
+  scrollbar-width: none;
+}
+
+.cmux-demo .mp-reasoning-list::-webkit-scrollbar {
+  display: none;
 }
 
 .cmux-demo .mp-fast-foot {
@@ -3256,57 +3326,24 @@
 
 .cmux-demo .cm-drop-ring {
   position: absolute;
+  box-sizing: border-box;
   border-radius: 9px;
-  border: 1.5px solid rgba(255, 255, 255, 0.52);
-  background: rgba(255, 255, 255, 0.06);
+  border: 1.5px solid rgba(255, 255, 255, 0.56);
+  background: rgba(255, 255, 255, 0.08);
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14);
-  transition: top 140ms var(--cm-ease), left 140ms var(--cm-ease), right 140ms var(--cm-ease), bottom 140ms var(--cm-ease);
+  transition:
+    top 140ms var(--cm-ease),
+    left 140ms var(--cm-ease),
+    width 140ms var(--cm-ease),
+    height 140ms var(--cm-ease);
 }
 
 .cmux-demo .cm-drop-companion {
   position: absolute;
+  box-sizing: border-box;
   border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.24);
   background: transparent;
-}
-
-.cmux-demo .cm-drop-ring.zone-center {
-  top: 4px;
-  left: 4px;
-  right: 4px;
-  bottom: 4px;
-}
-
-.cmux-demo .cm-drop-ring.zone-left,
-.cmux-demo .cm-drop-companion.zone-left {
-  top: 4px;
-  left: 4px;
-  bottom: 4px;
-  right: calc(50% + 2px);
-}
-
-.cmux-demo .cm-drop-ring.zone-right,
-.cmux-demo .cm-drop-companion.zone-right {
-  top: 4px;
-  right: 4px;
-  bottom: 4px;
-  left: calc(50% + 2px);
-}
-
-.cmux-demo .cm-drop-ring.zone-top,
-.cmux-demo .cm-drop-companion.zone-top {
-  top: 4px;
-  left: 4px;
-  right: 4px;
-  bottom: calc(50% + 2px);
-}
-
-.cmux-demo .cm-drop-ring.zone-bottom,
-.cmux-demo .cm-drop-companion.zone-bottom {
-  bottom: 4px;
-  left: 4px;
-  right: 4px;
-  top: calc(50% + 2px);
 }
 
 /* ---------- Floating Live Tab Drag Ghost Card (Lucas's 5.15.47 PM screenshot) ---------- */
@@ -5737,6 +5774,12 @@
   flex: none;
 }
 
+:is(.cmux-demo, .cmux-demo-embed) .x-photo-av {
+  object-fit: cover;
+  outline: 1px solid rgba(255, 255, 255, 0.1);
+  outline-offset: -1px;
+}
+
 :is(.cmux-demo, .cmux-demo-embed) .x-v2 .x-feed {
   flex: 1;
   min-width: 0;
@@ -7047,7 +7090,8 @@
   .cmux-demo .cm-window.is-monet .cm-msg-user-bubble,
   .cmux-demo .cm-window.is-monet .cm-inline-code,
   .cmux-demo .cm-window.is-monet .cm-perm-card,
-  .cmux-demo .cm-window.is-monet .cm-msg-peer-chip {
+  .cmux-demo .cm-window.is-monet .cm-msg-peer-chip,
+  .cmux-demo .mp-popover {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -7063,6 +7107,10 @@
   .cmux-demo .cm-window.is-monet .cm-chat-pill,
   .cmux-demo .cm-window.is-monet .cm-nt-card {
     background: #1b1d20;
+  }
+
+  .cmux-demo .mp-popover {
+    background: #17181c;
   }
 
   .cmux-demo .cm-window.is-monet .cm-msg-user-bubble {
@@ -7138,6 +7186,29 @@
   transform-origin: left top;
 }
 
+.cmux-demo .cm-perm-pop.is-portaled {
+  left: auto;
+  top: auto;
+  bottom: auto;
+  z-index: 25;
+}
+
+.cmux-demo .cm-perm-pop.is-portaled[data-placement="above"] {
+  transform-origin: left bottom;
+}
+
+.cmux-demo .cm-perm-pop.is-portaled[data-placement="below"] {
+  transform-origin: left top;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .cmux-demo .cm-perm-pop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: #17181c;
+  }
+}
+
 .cmux-demo .cm-perm-pop.is-agent {
   width: 396px;
 }
@@ -7162,8 +7233,13 @@
   cursor: pointer;
 }
 
-.cmux-demo .cm-perm-row:hover {
+.cmux-demo .cm-perm-row:hover,
+.cmux-demo .cm-perm-row:focus-visible {
   background: rgba(230, 233, 238, 0.14);
+}
+
+.cmux-demo .cm-perm-row:focus {
+  outline: none;
 }
 
 .cmux-demo .cm-perm-row-ic {

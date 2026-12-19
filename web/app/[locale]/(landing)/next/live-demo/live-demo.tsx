@@ -23,13 +23,19 @@ import {
   type ProviderId,
   type ReasoningLevel,
 } from "./interactive-data";
+import { DemoWindowPortalContext } from "./demo-popover-portal";
 import { InteractiveSidebar, SidebarToggleGlyph } from "./interactive-sidebar";
 import { PaneDragGhost } from "./pane-drag-ghost";
-import { PaneRenderer, type DragHoverTarget, type PaneRenderCallbacks } from "./pane-renderer";
 import {
-  activeBrowserTabInTree,
+  PaneRenderer,
+  WorkspaceDropOverlay,
+  type DragHoverTarget,
+  type PaneRenderCallbacks,
+} from "./pane-renderer";
+import {
   addTabToPane,
   closeTabInPane,
+  computeDropPreview,
   countPanes,
   createBrowserTabItem,
   createChatTabItem,
@@ -43,6 +49,7 @@ import {
   splitPaneWithTab,
   updateSplitRatio,
   updateTabInPane,
+  type DropPreviewFrames,
   type LayoutNode,
   type PaneTab,
 } from "./pane-tree";
@@ -304,13 +311,13 @@ type DemoWindowStageProps = {
   isChief: boolean;
   activeId: string;
   workspaces: DemoWorkspace[];
-  activeBrowser: "github-pr" | "x-home" | "localhost" | null;
   activeLayout: LayoutNode | null;
   paneCallbacks: PaneRenderCallbacks;
   chiefItems: ChiefItem[];
   chiefTyping: boolean;
   chiefDraft: string;
-  effectiveDrag: { tab: PaneTab; x: number; y: number } | null;
+  effectiveDrag: { sourcePaneId: string; tab: PaneTab; x: number; y: number } | null;
+  dropPreview: DropPreviewFrames | null;
   isRailDragging: boolean;
   paletteQuery: string | null;
   paletteSel: number;
@@ -348,6 +355,7 @@ type DemoWindowStageProps = {
 
 function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
   const tTry = useTranslations("next.tryInCmux");
+  const [windowEl, setWindowEl] = useState<HTMLDivElement | null>(null);
   return (
     <div
       ref={stageRef}
@@ -364,7 +372,8 @@ function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
             transform: `translate3d(${p.camera.tx}px, ${p.camera.ty}px, 0) scale(${p.camera.zoom})`,
           }}
         >
-          <div className={`cm-window${p.monet ? " is-monet" : ""}`}>
+          <div ref={setWindowEl} className={`cm-window${p.monet ? " is-monet" : ""}`}>
+            <DemoWindowPortalContext.Provider value={windowEl}>
             {p.mountArtLayers &&
               ART_OVERLAY_LAYERS.map((layer) => (
                 <div
@@ -379,8 +388,6 @@ function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
             <InteractiveSidebar
               workspaces={p.workspaces}
               activeId={p.activeId}
-              monet={p.monet}
-              activeBrowserTab={p.activeBrowser}
               showNewTabRow={p.activeId === "workspace-22"}
               collapsed={!p.sidebarOpen}
               onToggleSidebar={p.onToggleSidebar}
@@ -431,6 +438,7 @@ function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
               ) : (
                 p.activeLayout && <PaneRenderer node={p.activeLayout} cb={p.paneCallbacks} />
               )}
+              <WorkspaceDropOverlay preview={p.dropPreview} />
               {p.isChief && p.chiefTryText !== null && (
                 <TryInCmuxCard
                   detail={tTry("chief")}
@@ -463,6 +471,7 @@ function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
                 onClose={p.onClosePalette}
               />
             )}
+            </DemoWindowPortalContext.Provider>
           </div>
 
           <TourCursor cursor={p.cursor} />
@@ -493,6 +502,7 @@ function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
 }
 
 type TourDragPreview = {
+  sourcePaneId: string;
   tab: PaneTab;
   x: number;
   y: number;
@@ -507,6 +517,16 @@ function pickDrag<D>(
 ): { drag: D | TourDragPreview | null; target: DragHoverTarget | null } {
   if (own) return { drag: own, target: ownTarget };
   return { drag: tour, target: tour?.dropTarget ?? null };
+}
+
+function resolveDropPreview(
+  isChief: boolean,
+  layout: LayoutNode | null,
+  drag: { sourcePaneId: string; tab: PaneTab } | null,
+  target: DragHoverTarget | null,
+): DropPreviewFrames | null {
+  if (isChief || !layout || !drag || !target || target.zone === "tabbar") return null;
+  return computeDropPreview(layout, drag.sourcePaneId, drag.tab.id, target.paneId, target.zone);
 }
 
 /** The tour is running (playing or paused), so the window ignores the visitor. */
@@ -912,6 +932,7 @@ export function LiveDemo({ label }: { label: string }) {
         const termHit = findPaneByTabKind(tree, "terminal");
         if (!browserHit || !termHit) return;
         setTourDrag({
+          sourcePaneId: browserHit.pane.id,
           tab: browserHit.tab,
           x,
           y,
@@ -1199,6 +1220,7 @@ export function LiveDemo({ label }: { label: string }) {
   }
 
   const { drag: effectiveDrag, target: effectiveDropTarget } = pickDrag(activeDrag, dropTarget, tourDrag);
+  const dropPreview = resolveDropPreview(isChief, activeLayout, effectiveDrag, effectiveDropTarget);
 
   const paneCallbacks: PaneRenderCallbacks = {
     project,
@@ -1217,7 +1239,6 @@ export function LiveDemo({ label }: { label: string }) {
     railDrag: activeDrag?.rail ?? null,
     focusedPaneId,
     attentionPaneId,
-    dropTarget: effectiveDropTarget,
     totalPanes: activeLayout ? countPanes(activeLayout) : 1,
     onFocusPane: (paneId) => {
       setFocusedPaneId(paneId);
@@ -1368,8 +1389,6 @@ export function LiveDemo({ label }: { label: string }) {
     onDismissTryPrompt: () => setTryPrompt(null),
   };
 
-  const activeBrowser = activeLayout ? activeBrowserTabInTree(activeLayout) : null;
-
   return (
     <div
       className="cmux-demo-shell"
@@ -1408,13 +1427,13 @@ export function LiveDemo({ label }: { label: string }) {
           isChief={isChief}
           activeId={activeId}
           workspaces={workspaces}
-          activeBrowser={activeBrowser}
           activeLayout={activeLayout}
           paneCallbacks={paneCallbacks}
           chiefItems={chiefItems}
           chiefTyping={chiefTyping}
           chiefDraft={chiefDraft}
           effectiveDrag={effectiveDrag}
+          dropPreview={dropPreview}
           isRailDragging={Boolean(activeDrag?.rail)}
           paletteQuery={paletteQuery}
           paletteSel={paletteSel}

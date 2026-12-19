@@ -530,7 +530,10 @@ export function ChatPane({
                 ref={modelButtonRef}
                 type="button"
                 className={`cm-foot-model${modelPickerOpen ? " active" : ""}`}
-                onClick={onToggleModelPicker}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleModelPicker();
+                }}
                 aria-expanded={modelPickerOpen}
               >
                 <ProviderInlineMark provider={selectedModel.provider} />
