@@ -34,7 +34,7 @@ extension WindowManager {
     /// `slot` places it in that window's sidebar once it is reported.
     func newWorkspace(in state: WindowState?, on daemon: DaemonService? = nil, at slot: WorkspaceSlot? = nil) {
         let target = targetWindow(preferring: state?.id)
-        var spawn = WorkspaceSpawn(byPerson: true, terminals: services.prefersTerminal)
+        var spawn = WorkspaceSpawn(byPerson: true, terminals: prefersTerminal)
         spawn.slot = slot
         Task { _ = await createAndLog(spawn, on: daemon, into: target) }
     }
@@ -48,7 +48,7 @@ extension WindowManager {
     func newWindow(frame: CGRect? = nil, space: ProfileID? = nil, holdingKeysFrom keyWindow: NSWindow? = nil,
                    preparing: (@MainActor () async throws -> Void)? = nil) -> String {
         let windowID = UUID().uuidString.lowercased(), input = services.keyRouter.newTabInputCoordinator
-        var spawn = WorkspaceSpawn(byPerson: true, terminals: services.prefersTerminal, profile: space)
+        var spawn = WorkspaceSpawn(byPerson: true, terminals: prefersTerminal, profile: space)
         let keys = input.beginIncoming(in: keyWindow, followsNewWindow: true)
         if spawn.opensNewTabPage { spawn.inputToken = keys }
         if let space, preparing == nil { state(for: windowID).enterProfile(space) }
@@ -71,7 +71,7 @@ extension WindowManager {
             return bringToFront(shown, intent: .reopen)
         }
         guard !reopenClosedWindow(), !reopenCreating else { return }
-        reopenCreating = true; Task { _ = await createAndLog(WorkspaceSpawn(byPerson: true, terminals: services.prefersTerminal), into: UUID().uuidString.lowercased()); reopenCreating = false }
+        reopenCreating = true; Task { _ = await createAndLog(WorkspaceSpawn(byPerson: true, terminals: prefersTerminal), into: UUID().uuidString.lowercased()); reopenCreating = false }
     }
 
     /// `preferred` when open (the launch window is, before the restore: `awaitsRestore`; dogfood gate v2.2.3), else the active window: a closed or

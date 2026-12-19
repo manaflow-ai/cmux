@@ -132,7 +132,7 @@ enum WorkspaceVerbHandlers {
                               then: (@MainActor @Sendable (String, any WorkspaceSpawnSidebar) -> Void)? = nil) throws {
         let windows = context.services.windows
         let target = windows.targetWindow(preferring: window(for: anchor, context))
-        var spawn = WorkspaceSpawn(byPerson: byPerson, terminals: windows.services.prefersTerminal, cwd: cwd)
+        var spawn = WorkspaceSpawn(byPerson: byPerson, terminals: windows.prefersTerminal, cwd: cwd)
         if likeAnchor, let tab = anchor?.screens.first?.panes.first?.tabs.first {
             // New Like This copies an explicit kind. A browser has no first-tab spawn, so keep the default.
             switch NewTabKind.of(tab.id, tab: tab, services: context.services) {
@@ -167,7 +167,7 @@ enum WorkspaceVerbHandlers {
         let services = context.services, windows = services.windows
         let target = windows.targetWindow(preferring: context.activeWindow?.state.id)
         let command = invocation["command"]?.stringValue
-        let spawn = WorkspaceSpawn(byPerson: invocation.origin == .user, terminals: services.prefersTerminal,
+        let spawn = WorkspaceSpawn(byPerson: invocation.origin == .user, terminals: windows.prefersTerminal,
                                    name: invocation["name"]?.stringValue, command: command)
         services.registry.track(result: Task {
             do {

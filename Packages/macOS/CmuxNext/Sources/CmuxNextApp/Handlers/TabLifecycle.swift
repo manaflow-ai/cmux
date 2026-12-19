@@ -120,7 +120,7 @@ enum TabLifecycle {
         let named = ctx.namesPane(invocation)
         guard let pane = named ? ctx.daemonPane(invocation) : ctx.services.windows.active?.focusedPane?.pane else {
             // Follow the same work style without a pane (cx-hvc57); a script or remote, a terminal.
-            if !named, !fillsEmptyWorkspace(ctx, invocation, page: invocation.origin == .user && followsSetting && !ctx.services.prefersTerminal) { ctx.registry.refuse(MiscHandlerStrings.noPane) }
+            if !named, !fillsEmptyWorkspace(ctx, invocation, page: invocation.origin == .user && followsSetting && !ctx.services.windows.prefersTerminal) { ctx.registry.refuse(MiscHandlerStrings.noPane) }
             return
         }
         let controller = ctx.services.paneController(for: pane)
@@ -141,7 +141,7 @@ enum TabLifecycle {
         // shown pane whose daemon holds agent tabs.
         let facts = NewTabKind.facts(tab, id: selectedID, agent: onAgentTab, newTabPage: onAgentTab && selectedID.map { ctx.services.agentTabs.isNewTabPage($0, machine: controller?.daemon.machineID) } == true,
                                      user: user, followsSetting: followsSetting, canHostAgent: controller.map { ctx.services.agentTabs.canHost(on: $0.daemon) } ?? false,
-                                     terminalFirst: ctx.services.prefersTerminal)
+                                     terminalFirst: ctx.services.windows.prefersTerminal)
         // The position action's slot, else a person's setting (the +: `tabs.newTabButtonPosition`, else `tabs.newTabPosition`), else the end (NewTabSlot).
         let slot = NewTabSlot.target(current: tab, in: controller, pane: pane.tabs, explicit: position, user: user, setting: invocation[StripNewTab.button]?.boolValue == true
                                      ? ctx.services.settings?.snapshot.newTabButtonPosition ?? .buttonDefault : ctx.services.settings?.snapshot.newTabPosition)

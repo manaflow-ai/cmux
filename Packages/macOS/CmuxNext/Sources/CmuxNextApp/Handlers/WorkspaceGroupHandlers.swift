@@ -196,7 +196,7 @@ enum WorkspaceGroupHandlers {
         guard daemon === local || daemon.connection != nil else {
             throw ActionFailure.invalidTarget(WorkspaceVerbStrings.machineNotConnected)
         }
-        var spawn = WorkspaceSpawn(byPerson: byPerson, terminals: windows.services.prefersTerminal)
+        var spawn = WorkspaceSpawn(byPerson: byPerson, terminals: windows.prefersTerminal)
         // Only the group places it: never the new-workspace setting first (a slot in another group).
         spawn.placesBySetting = false
         // The group's slot, the path a double-click in the group takes: the row shows in the group from the press
