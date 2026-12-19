@@ -15,15 +15,15 @@ struct FeedbackComposer: View {
     @State private var message = ""
     @State private var replyEmail: String
     @State private var focused = false
-    @State private var state: State = .idle
+    @State private var state: SubmissionState = .idle
 
     init(email: String?, client: FeedbackClient = FeedbackClient()) {
         initialEmail = email
         self.client = client
-        _replyEmail = State(initialValue: email ?? "")
+        _replyEmail = SwiftUI.State(initialValue: email ?? "")
     }
 
-    private enum State: Equatable {
+    private enum SubmissionState: Equatable {
         case idle
         case sending
         case sent
