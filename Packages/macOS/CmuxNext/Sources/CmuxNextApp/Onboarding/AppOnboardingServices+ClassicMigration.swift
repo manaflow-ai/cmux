@@ -58,7 +58,7 @@ extension AppOnboardingServices {
     @discardableResult
     private func runLaunchMigration(firstWorkspace: String?, asks: Bool) async -> Bool {
         guard classicMigrationRunsAtLaunch else { owner.setup.classicSettled(); return false }
-        let restoringToast: ClassicRestoreProgressHandle? = ClassicImportStrings.restoringToast(in: services.windows.active?.window)
+        var restoringToast: ClassicRestoreProgressHandle?
         let notice: String
         var done = false
         do {
@@ -67,7 +67,10 @@ extension AppOnboardingServices {
             let outcome = try await owner.setup.classicMigration(seam: seam, offer: { $0.setupOffer },
                                                                  imported: { !$0.opened.isEmpty }) {
                 try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0, progress: { [weak self] update in
-                    guard update.fraction < 1, let self else { return }
+                    guard update.fraction < 1, update.total > 0, let self else { return }
+                    if restoringToast == nil {
+                        restoringToast = ClassicImportStrings.restoringToast(in: self.services.windows.active?.window, progress: update)
+                    }
                     restoringToast?.update(update)
                 })
             }
