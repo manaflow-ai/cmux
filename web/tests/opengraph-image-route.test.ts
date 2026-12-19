@@ -1,9 +1,4 @@
-import { describe, expect, test as bunTest } from "bun:test";
-
-type ConcurrentTest = typeof bunTest & { concurrent?: typeof bunTest };
-const test = bunTest;
-const concurrentTest: typeof bunTest =
-  (bunTest as ConcurrentTest).concurrent ?? bunTest;
+import { describe, expect, test } from "bun:test";
 import { readFile } from "fs/promises";
 import { NextRequest } from "next/server";
 import { join } from "path";
@@ -115,7 +110,7 @@ describe("Open Graph image discovery", () => {
     }
   });
 
-  concurrentTest("caches every immutable image route", async () => {
+  test("caches every immutable image route", async () => {
     const [defaultResp, jaImage, browserImage] = await Promise.all([
       getDefaultImage(),
       renderLocaleOpenGraphImage("ja"),
@@ -133,7 +128,7 @@ describe("Open Graph image discovery", () => {
     }
   });
 
-  concurrentTest("serves a platform-neutral browser social card", async () => {
+  test("serves a platform-neutral browser social card", async () => {
     const advertisedUrl = browserOpenGraphImage("cmux Browser").url;
     const response = await renderBrowserOpenGraphImage();
     const { body } = response;
@@ -145,7 +140,7 @@ describe("Open Graph image discovery", () => {
   }, 10_000);
 
   for (const locale of routing.locales) {
-    concurrentTest(
+    test(
       `renders the ${locale} image response body`,
       async () => {
         const response = await renderLocaleOpenGraphImage(locale);
@@ -178,7 +173,7 @@ describe("Open Graph image discovery", () => {
   }
 
   for (const locale of routing.locales) {
-    concurrentTest(`bundled fonts cover every ${locale} tagline code point`, async () => {
+    test(`bundled fonts cover every ${locale} tagline code point`, async () => {
       const localeFont = openGraphLocaleFonts[locale];
       const filenames = [
         openGraphTaglineFallbackFont,
@@ -197,7 +192,7 @@ describe("Open Graph image discovery", () => {
     });
   }
 
-  concurrentTest("insets the screenshot from the card edges", async () => {
+  test("insets the screenshot from the card edges", async () => {
     const { body } = await renderLocaleOpenGraphImage("en");
     const { data } = await sharp(body)
       .extract({ left: 16, top: 16, width: 32, height: 32 })
