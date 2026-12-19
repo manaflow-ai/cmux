@@ -804,7 +804,9 @@ mod tests {
     fn clip_collapses_whitespace_and_limits_unicode_chars() {
         assert_eq!(clip("  hello\n\tworld  ", 20), "hello world");
         assert_eq!(clip("  hello\n\tworld  ", 5), "hello…");
-        assert_eq!(clip("éclair", 2), "é…");
+        // max counts kept characters; the ellipsis is extra (as before #84947).
+        assert_eq!(clip("éclair", 2), "éc…");
+        assert_eq!(clip("éclair", 6), "éclair");
         assert_eq!(clip("hello", 0), "…");
         assert_eq!(clip(" \n\t", 0), "");
     }
