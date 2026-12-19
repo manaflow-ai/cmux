@@ -1546,6 +1546,7 @@ impl Brain {
             sub.reported_ms = now;
             sub.told_ms = now;
             sub.resume_attempts = 0;
+            sub.outage_resumes = 0;
             sub.reopened = false;
         }
         self.save();
@@ -1567,6 +1568,7 @@ impl Brain {
             sub.closed_resumed = false;
             sub.awaiting_task = false;
             sub.resume_attempts = 0;
+            sub.outage_resumes = 0;
             sub.auto_continues = 0;
             sub.continued_ms = 0;
         }
@@ -1907,9 +1909,11 @@ impl Brain {
         let policy = self.resume_policy?;
         let kind = classify(report, stopped);
         let attempts = self.state.sub(id).map_or(0, |(_, s)| s.resume_attempts);
+        let outages = self.state.sub(id).map_or(0, |(_, s)| s.outage_resumes);
         if matches!(kind, StopKind::Done | StopKind::UserStopped) {
             if let Some(sub) = self.state.sub_mut(id) {
                 sub.resume_attempts = 0;
+                sub.outage_resumes = 0;
                 sub.moved = false;
                 sub.moving = None;
             }
@@ -1943,7 +1947,7 @@ impl Brain {
         }
         // A network stop always waits on the probe (off this thread); it
         // returns at once when the endpoint answers.
-        let decision = decide(&kind, attempts, &policy, false);
+        let decision = decide(&kind, attempts, outages, &policy, false, id);
         if let Decision::Move { reason } = &decision {
             return Some(self.plan_move(id, reason));
         }
@@ -1958,6 +1962,7 @@ impl Brain {
             Decision::Report { .. } => {
                 if let Some(sub) = self.state.sub_mut(id) {
                     sub.resume_attempts = 0;
+                    sub.outage_resumes = 0;
                 }
                 Some((note, false))
             }
@@ -1968,6 +1973,9 @@ impl Brain {
             } => {
                 if let Some(sub) = self.state.sub_mut(id) {
                     sub.resume_attempts = attempt;
+                    if crate::auto_resume::is_outage(&kind, &policy) {
+                        sub.outage_resumes += 1;
+                    }
                 }
                 let (tx, id) = (self.tx.clone(), id.to_owned());
                 std::thread::spawn(move || {
@@ -2040,6 +2048,7 @@ impl Brain {
         let Some(from) = target else {
             if let Some(sub) = self.state.sub_mut(id) {
                 sub.resume_attempts = 0;
+                sub.outage_resumes = 0;
             }
             let why = if peer.is_some() {
                 "it runs on a cloud peer".to_owned()
@@ -2063,6 +2072,7 @@ impl Brain {
         };
         if let Some(sub) = self.state.sub_mut(id) {
             sub.resume_attempts = 0;
+            sub.outage_resumes = 0;
             sub.moving = Some(to.clone());
         }
         (self.log)(&format!(
@@ -2287,6 +2297,7 @@ impl Brain {
             let spawn = self.state.sub(id).map(|(s, _)| s.clone());
             if let Some(sub) = self.state.sub_mut(id) {
                 sub.resume_attempts = 0;
+                sub.outage_resumes = 0;
                 sub.status = SubStatus::Done;
                 sub.stopped = false;
                 sub.report = Some(format!(
@@ -3764,6 +3775,7 @@ impl Brain {
                         s.cancelled = false;
                         s.paused = false;
                         s.resume_attempts = 0;
+                        s.outage_resumes = 0;
                     }
                     self.control_interrupt(&sub, Some(super::control::RESTART_PROMPT))
                 }
@@ -3780,6 +3792,7 @@ impl Brain {
                         s.cancelled = sub.cancelled;
                         s.paused = sub.paused;
                         s.resume_attempts = sub.resume_attempts;
+                        s.outage_resumes = sub.outage_resumes;
                     }
                     errors.push(format!("{name}: {text}"));
                 }

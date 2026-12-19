@@ -572,6 +572,10 @@ pub struct SubRecord {
     /// 0 again after a run that ends with a real report.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub resume_attempts: u32,
+    /// How many of `resume_attempts` waited out an outage (auto_resume.rs
+    /// `is_outage`): they never use up the ordinary retries.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub outage_resumes: u32,
     /// Landing and proof follow-ups the host sent it (sub_watch `unlanded`,
     /// a676; `unproven`): a report that says its work is not landed, or says
     /// it is done without its range and proof, gets one before the Chief
