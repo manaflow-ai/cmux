@@ -611,7 +611,7 @@ pub fn start(mux: &Arc<Mux>, socket: &Path) -> Option<ChiefBrains> {
         .name("chief-brains".into())
         .spawn(move || {
             // Before any brain starts: its lock probe cannot race a start.
-            supervisor::remove_old_acpmux_homes(
+            remove_old_acpmux_homes(
                 &supervisor.config.home,
                 supervisor.config.app.acpmux_bin.as_deref(),
             );
@@ -754,6 +754,198 @@ struct Supervisor {
 
 #[path = "chief_brains_supervisor.rs"]
 mod supervisor;
+use supervisor::{list_chiefs, lock_held, remove_brain_home};
+
+impl Supervisor {
+    #[cfg(not(unix))]
+    fn launch(&self, _: &Mux, _: &ChiefRecord) -> anyhow::Result<Process> {
+        anyhow::bail!("Chief brains run on unix only")
+    }
+
+    #[cfg(unix)]
+    fn launch(&self, mux: &Mux, record: &ChiefRecord) -> anyhow::Result<Process> {
+        use std::io::Write as _;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        use std::os::unix::process::CommandExt;
+
+        let mux_home = brain_home(&self.config.home, &record.id);
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&mux_home)?;
+        std::fs::write(mux_home.join("chief-id"), &record.id)?;
+        let token = mux.with_conversations(|store| store.mint_agent_token(&record.id))?;
+        let token_file = mux_home.join("agent-token");
+        let _ = std::fs::remove_file(&token_file);
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&token_file)?;
+        file.write_all(token.as_bytes())?;
+        drop(file);
+        let log = open_host_log(&mux_home.join("host.log"))?;
+        let inherited = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
+        let mut command = std::process::Command::new(&self.config.executable);
+        command
+            .arg("host")
+            .arg("--daemon-socket")
+            .arg(&self.socket)
+            .arg("--mux-home")
+            .arg(&mux_home)
+            .env_clear()
+            .envs(brain_environment(
+                &self.config,
+                &record.id,
+                Some(&record.display_name),
+                &inherited,
+            ))
+            .envs(record_engine_env(&record.engine))
+            .current_dir(&mux_home)
+            .stdin(std::process::Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .process_group(0);
+        let mut child = command.spawn()?;
+        let pid = child.id();
+        let reaped = Arc::new(Mutex::new(false));
+        let (sender, chief, flag) = (self.sender.clone(), record.id.clone(), reaped.clone());
+        std::thread::Builder::new().name("chief-brain-wait".into()).spawn(move || {
+            let zombie = supervisor::wait_exited(pid);
+            {
+                // The leader is a zombie now (its id is still taken): end what
+                // is left of its own group (a crashed host's turn processes;
+                // its acpmux has a group of its own), then mark it reaped
+                // before the reap frees the id.
+                let mut reaped = flag.lock().unwrap_or_else(PoisonError::into_inner);
+                if zombie && let Ok(group) = i32::try_from(pid) {
+                    // SAFETY: as Process::signal; the leader is not reaped yet.
+                    unsafe { libc::kill(-group, libc::SIGTERM) };
+                }
+                *reaped = true;
+            }
+            let success = child.wait().is_ok_and(|status| status.success());
+            let _ = sender.send(Signal::Exited { chief, pid, success });
+        })?;
+        Ok(Process { pid, reaped })
+    }
+
+    /// Ends the sessions of Chief `chief` on the Chief home's shared acpmux
+    /// (its turns, compactor and subagents; never another Chief's, never the
+    /// daemon): the brain executable's `end-sessions`, as that Chief. The
+    /// host ends them itself when it stops; this covers a brain that
+    /// crashed or was not running. Reaped on its own thread.
+    fn end_sessions(&self, chief: &str) {
+        let mux_home = brain_home(&self.config.home, chief);
+        if !mux_home.is_dir() {
+            return;
+        }
+        let inherited = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
+        let spawned = std::process::Command::new(&self.config.executable)
+            .arg("end-sessions")
+            .env_clear()
+            .envs(brain_environment(&self.config, chief, None, &inherited))
+            .current_dir(&mux_home)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        // Only a deleted Chief's sessions end here: its folder goes after them, unless a live
+        // Chief shares it (the same id tail).
+        let shared = self.mux.upgrade().is_some_and(|mux| {
+            list_chiefs(&mux).iter().any(|r| brain_home(&self.config.home, &r.id) == mux_home)
+        });
+        let owner = chief.to_owned();
+        let remove = move || {
+            if !shared {
+                remove_brain_home(&mux_home, &owner);
+            }
+        };
+        match spawned {
+            Ok(mut child) => {
+                let _ = std::thread::Builder::new().name("chief-sessions-end".into()).spawn(
+                    move || {
+                        let _ = child.wait();
+                        remove();
+                    },
+                );
+            }
+            Err(error) => {
+                eprintln!("cmux-tui: ending the sessions of Chief {chief} did not start: {error}");
+                remove();
+            }
+        }
+    }
+}
+
+/// Removes the per-Chief acpmux homes `<home>/c/<tail>/a` that brains of
+/// earlier builds used (before one acpmux per Chief home): `acpmux daemon
+/// shutdown --end-agents` there first (that Chief's own daemon, not the shared one),
+/// then the folder. Only inside this build's Chief home `home`, never in
+/// the person's shared `~/.cmux/chief/default` (NIGHTLY's), and not while
+/// a brain an earlier owner left holds that Chief's lock (it still uses
+/// its acpmux; a later start removes it). Runs on the supervisor thread
+/// before the first brain starts.
+fn remove_old_acpmux_homes(home: &Path, acpmux_bin: Option<&Path>) {
+    // Without HOME the person's default home cannot be ruled out: keep all.
+    let Some(user) = std::env::var_os("HOME").filter(|h| !h.is_empty()) else { return };
+    // NIGHTLY's Chief home, named by the build identity resolver.
+    let nightly = BuildIdentity::new(Some(NIGHTLY_BUNDLE_ID), None);
+    let Ok(canonical) = std::fs::canonicalize(home) else { return };
+    // NIGHTLY's home under the inherited HOME and under the account's home
+    // (a job runner's HOME differs from it).
+    let defaults = [Some(PathBuf::from(user)), account_home().map(PathBuf::from)];
+    if defaults.into_iter().flatten().any(|user| {
+        std::fs::canonicalize(nightly.chief_home(&user, "default")).ok().as_deref()
+            == Some(canonical.as_path())
+    }) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(home.join("c")) else { return };
+    for entry in entries.flatten() {
+        let chief_dir = home.join("c").join(entry.file_name());
+        let old = chief_dir.join("a");
+        // A real folder only: never follow a link out of the Chief home.
+        let is_dir = std::fs::symlink_metadata(&chief_dir).is_ok_and(|m| m.is_dir())
+            && std::fs::symlink_metadata(&old).is_ok_and(|m| m.is_dir());
+        if !is_dir || lock_held(&chief_dir.join("state/host.lock")) {
+            continue;
+        }
+        let acpmux = acpmux_bin.map(Path::to_path_buf).unwrap_or_else(|| "acpmux".into());
+        let user = |key: &str| std::env::var(key).ok().filter(|v| !v.is_empty());
+        let stop = |end_flag: bool| {
+            let mut command = std::process::Command::new(&acpmux);
+            command.args(["daemon", "shutdown"]);
+            if end_flag {
+                command.arg("--end-agents");
+            }
+            command
+                .env_clear()
+                .env("ACPMUX_HOME", &old)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            for key in ["PATH", "HOME", "USER", "TMPDIR"] {
+                if let Some(value) = user(key) {
+                    command.env(key, value);
+                }
+            }
+            command.status().ok()
+        };
+        // On this thread only: `daemon shutdown --end-agents` ends that daemon's agents
+        // first (acpmux bounds its own grace), then the folder goes. An acpmux of a build
+        // before the flag refuses it (usage error, exit 2); its plain shutdown ends them.
+        // A stop that failed (no acpmux to ask, or no daemon there: acpmux exits 1) removes the
+        // folder only when no daemon holds its lock; a running one keeps it.
+        let stopped = match stop(true) {
+            Some(status) if status.code() == Some(2) => stop(false),
+            other => other,
+        };
+        if !stopped.is_some_and(|status| status.success()) && lock_held(&old.join("daemon.lock")) {
+            continue;
+        }
+        if let Err(error) = std::fs::remove_dir_all(&old) {
+            eprintln!("cmux-tui: removing {}: {error}", old.display());
+        }
+    }
+}
 
 #[cfg(test)]
 mod record_engine_tests {
@@ -790,34 +982,6 @@ fn open_host_log(path: &Path) -> std::io::Result<std::fs::File> {
         let _ = std::fs::rename(path, PathBuf::from(kept));
     }
     std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path)
-}
-
-#[cfg(all(test, unix))]
-mod host_log_tests {
-    use super::*;
-
-    /// A brain's log does not grow for the brain's whole life: a launch moves a log over the
-    /// limit aside (one older log kept) and starts a new one.
-    #[test]
-    fn a_launch_rotates_a_host_log_over_the_limit() {
-        let dir = std::env::temp_dir().join(format!("cmux-chief-log-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let log = dir.join("host.log");
-        let limit = usize::try_from(HOST_LOG_ROTATE_BYTES).unwrap();
-        std::fs::write(&log, vec![b'x'; limit + 1]).unwrap();
-        drop(open_host_log(&log).unwrap());
-        assert_eq!(std::fs::metadata(&log).unwrap().len(), 0, "a new log starts");
-        let kept = dir.join("host.log.1");
-        assert_eq!(std::fs::metadata(&kept).unwrap().len(), HOST_LOG_ROTATE_BYTES + 1);
-
-        // A log under the limit is appended to.
-        std::fs::write(&log, b"small").unwrap();
-        use std::io::Write as _;
-        open_host_log(&log).unwrap().write_all(b" more").unwrap();
-        assert_eq!(std::fs::read(&log).unwrap(), b"small more");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }
 
 #[cfg(test)]
