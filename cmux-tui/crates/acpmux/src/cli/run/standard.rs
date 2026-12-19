@@ -1523,7 +1523,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             println!("name:      {}", g("name"));
             println!("id:        {}", g("sessionId"));
             println!("agent:     {}  (agent session {})", g("harness"), g("agentSessionId"));
-            println!("cwd:       {}", g("cwd"));
+            println!("cwd:       {}{}", g("cwd"), crate::collate::session_cost_suffix(&v));
             // Its agent restarts on its profile's new launch when the turn ends.
             let respawn = v
                 .get("respawnPending")

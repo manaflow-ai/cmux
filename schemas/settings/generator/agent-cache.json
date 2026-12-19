@@ -2,7 +2,9 @@
   "source": "schemas/settings/source/agent-cache.json",
   "swift": "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Schema/SettingsSchema+AgentCache.generated.swift",
   "type": "AgentCacheSettingsSchema",
+  "joined": "descriptors",
   "lists": {
-    "agentCache": ["descriptors", "AgentCacheSettings"]
+    "agentCache": ["cacheRows", "AgentCacheSettings"],
+    "agentCollate": ["collateRows", "AgentCacheSettingsSchema"]
   }
 }
