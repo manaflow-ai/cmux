@@ -127,10 +127,10 @@ struct CollabPalettePickerTests {
             workspaceID: ws.id,
             name: "platform",
             kind: .project,
-            unreadCount: 2,
-            lastSeq: 5,
             linkedWorkspaceIDs: [ws.id],
-            threads: [CollabThreadSummary(id: "thr_1", title: "Worker migration", unreadCount: 1, messageCount: 3)]
+            threads: [CollabThreadSummary(id: "thr_1", channelID: "chan_platform", title: "Worker migration", replyCount: 3, unreadCount: 1)],
+            latestSeq: 5,
+            unreadCount: 2
         )
         state.channelsByWorkspace[ws.id] = [channel]
         state.selectedChannelID = channel.id
@@ -156,7 +156,7 @@ struct CollabPalettePickerTests {
         #expect(host.isEnabled == false)
         #expect(host.dockUnreadCount == 0)
         #expect(host.sidebarItemInfos().isEmpty)
-        let baselineSections = [SidebarSection(kind: .workspaces, isCollapsed: false, nodes: [])]
+        let baselineSections = [SidebarSection(kind: .pinned, isCollapsed: false, nodes: [])]
         #expect(host.prependSidebarSections(to: baselineSections) == baselineSections)
 
         let header = CollabSidebarTeamHeaderView()
