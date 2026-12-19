@@ -39,10 +39,9 @@
 # `server.agent.allowRegister` (off by default) until the server stack ships.
 #
 # The helper is compiled with swiftc from Packages/macOS/CmuxNext/Sources/
-# CmuxNextServerHelper (its only package dependency, CmuxNextCompat, is compiled
-# first the same way, Mutex.swift only: Atomic.swift needs swift-atomics, which
-# the helper does not use) and CmuxNextServerHelperDaemon/
-# main.swift, one slice per arch in $ARCHS: resolving the whole CmuxNext package
+# CmuxNextServerHelper, its two CmuxNextCompat sources (Mutex.swift and
+# DeadlineRace.swift), and CmuxNextServerHelperDaemon/main.swift, one slice per
+# arch in $ARCHS. Resolving the whole CmuxNext package
 # for one small executable would fetch every remote dependency inside the phase.
 # scripts/sign-cmux-bundle-helpers.sh signs it for Developer ID with no
 # entitlements; here it gets the build's identity. Its identifier is
@@ -237,6 +236,7 @@ optimize="-O"
 [[ "${CONFIGURATION:-Debug}" == "Debug" ]] && optimize="-Onone"
 swift_flags=(
   -swift-version 6
+  -package-name CmuxNext
   -enable-upcoming-feature NonisolatedNonsendingByDefault
   -enable-upcoming-feature InferIsolatedConformances
   -enable-upcoming-feature ExistentialAny
@@ -254,7 +254,7 @@ for arch in $archs; do
   xcrun swiftc "${swift_flags[@]}" -target "$target" -parse-as-library \
     -module-name CmuxNextCompat -emit-module -emit-module-path "$out/CmuxNextCompat.swiftmodule" \
     -emit-library -static -o "$out/libCmuxNextCompat.a" \
-    "$sources"/CmuxNextCompat/Mutex.swift
+    "$sources"/CmuxNextCompat/Mutex.swift "$sources"/CmuxNextCompat/DeadlineRace.swift
   xcrun swiftc "${swift_flags[@]}" -target "$target" -parse-as-library \
     -I "$out" \
     -module-name CmuxNextServerHelper -emit-module -emit-module-path "$out/CmuxNextServerHelper.swiftmodule" \
