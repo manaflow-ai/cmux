@@ -257,6 +257,11 @@ extension TerminalController {
         }
     }
 
+    /// How long the socket waits for `remote.tmux.attach` to answer: past the attach's ceiling, so
+    /// the attach's own timeout answers first whenever it can.
+    nonisolated static let remoteTmuxAttachSocketLimitSeconds: TimeInterval =
+        RemoteTmuxController.controlAttachCeiling.asSeconds + 10
+
     /// `remote.tmux.attach` — attach a `tmux -CC` control client to a session.
     ///
     /// Params: `host` (required), `session` (required tmux session name),
@@ -282,7 +287,21 @@ extension TerminalController {
         ) else {
             return v2Error(id: id, code: "invalid_params", message: String(localized: "socket.remoteTmux.sessionRequired", defaultValue: "session is required"))
         }
-        return v2VmCall(id: id, timeoutSeconds: 60) {
+        // The attach owns its deadline, which bounds the ssh preflight and pauses while the
+        // transport's own login is still running, so a 60-second limit here cancelled a login that
+        // needed longer for its security-key tap. This limit sits past the attach's ceiling and only
+        // answers when the attach itself cannot, such as a preflight whose output a leftover
+        // process holds open.
+        return v2VmCall(id: id, timeoutSeconds: Self.remoteTmuxAttachSocketLimitSeconds, mapError: { error in
+            guard error is RemoteTmuxAttachDeadlineExceeded else { return nil }
+            // No duration: the deadline pauses while a login runs, so the real wait can be much
+            // longer than the deadline itself.
+            return self.v2Error(
+                id: id, code: "timeout",
+                message: String(
+                    localized: "socket.remoteTmux.attachTimedOut",
+                    defaultValue: "remote tmux attach timed out before the connection reached tmux"))
+        }) {
             guard let controller = await MainActor.run(body: { AppDelegate.shared?.remoteTmuxController }) else {
                 throw RemoteTmuxError.unreachable("app not ready")
             }
