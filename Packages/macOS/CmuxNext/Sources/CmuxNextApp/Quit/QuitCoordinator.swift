@@ -17,9 +17,8 @@ import os
 /// hands every quit here: it takes the origin (`QuitOriginTracker`), asks
 /// about unsaved documents, decides (`QuitPolicy`; no quit asks how to quit, and Cmd-Q, the menu and the Dock
 /// quit the app only, CMUX-630), then completes (`QuitSteps`, CmuxNextControl): save and close windows, and
-/// for End end the local terminals and stop the local daemon. A failed end
-/// step shows `QuitFailureAlert` (Retry or Quit Anyway). Remote sessions are
-/// never ended.
+/// for End end the local terminals and stop the local daemon. A failed end step shows `QuitFailureAlert`
+/// (Retry or Quit Anyway). Remote sessions are never ended.
 @MainActor
 final class QuitCoordinator {
     let origins = QuitOriginTracker()
@@ -198,6 +197,7 @@ final class QuitCoordinator {
         await quitSteps(choice).run(ends: choice.ends)
         await steps.run("output", limit: .milliseconds(250)) { await services.environment.output.settled() } // the last lines for standard error (a confirmation's answer, a note) reach it before the reply; past the limit the quit goes on without them
         DebugTimings.markLaunch("quit.replied")
+        services.cache.cef.endProcessIfEngineStopped() // no run-loop pass after CefShutdown (#70226)
         reply.send(true)
     }
 
