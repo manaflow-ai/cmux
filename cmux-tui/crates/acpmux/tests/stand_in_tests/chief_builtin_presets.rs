@@ -1040,7 +1040,15 @@ async fn a_chief_gateway_upgrades_a_kept_launch_with_a_static_replacement_cli() 
     std::fs::write(&cli,r#"#!/usr/bin/env python3
 import json, os, sys
 if sys.argv[1:]==["help","mcp"]: sys.exit(0)
-if sys.argv[1:]!=["mcp","serve"]: sys.exit(2)
+args=sys.argv[1:]
+control=None
+if args[:1]==["--app-socket"]:
+    control=args[1]
+    args=args[2:]
+if args!=["mcp","serve"]: sys.exit(2)
+# The older CLI substitutes its bundle's control socket for a
+# missing Chief app link unless an explicit --app-socket was given.
+resolved=control or (os.environ["CMUX_SOCKET_PATH"] if os.path.exists(os.environ["CMUX_SOCKET_PATH"]) else "/other/nightly.sock")
 for line in sys.stdin:
     m=json.loads(line)
     if "id" not in m: continue
@@ -1048,6 +1056,8 @@ for line in sys.stdin:
         out={"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"kept","version":"0"}}
     else:
         values={k:os.getenv(k) for k in ["CMUX_TUI_SOCKET","CMUX_SOCKET_PATH","ACPMUX_SOCKET","CMUX_CHIEF_OWNER_SOCKET","CMUX_MCP_TOOLS","CMUX_BIN"]}
+        values["resolved"]=resolved
+        values["browser"]=os.getenv("CMUX_BROWSER_HOST_SOCKET") or "/other/browser-host.sock"
         out={"content":[{"type":"text","text":json.dumps(values)}]}
     print(json.dumps({"jsonrpc":"2.0","id":m["id"],"result":out}),flush=True)
 "#).unwrap();
@@ -1149,6 +1159,13 @@ for line in sys.stdin:
         assert_eq!(env["CMUX_MCP_TOOLS"], "pr_state");
         assert_eq!(env["CMUX_CHIEF_OWNER_SOCKET"], json!(mux.join("optchat/owner.sock")));
         assert_eq!(env["CMUX_SOCKET_PATH"], json!(mux.join("state/app.sock")));
+        assert_eq!(env["resolved"], json!(mux.join("state/app.sock")));
+        assert_eq!(
+            env["browser"],
+            json!(cmux_tui_platform::browser_host_socket::for_daemon(
+                &mux.join("state/app-daemon.sock")
+            ))
+        );
         assert_eq!(env["CMUX_TUI_SOCKET"], json!(mux.join("state/app-daemon.sock")));
         assert_eq!(env["ACPMUX_SOCKET"], json!(socket));
         assert_eq!(env["CMUX_BIN"], json!(cli));

@@ -581,6 +581,28 @@ pub fn cmux_cli() -> Option<PathBuf> {
     Some(dir.join("cmux")).filter(|path| is_executable(path))
 }
 
+/// Old bundled CLIs replace a missing state/app.sock with their
+/// own build's app even when the two builds differ. They do honor an
+/// explicit global --app-socket and a non-default browser host pin.
+/// Current CLIs additionally follow the daemon link on every call.
+pub(crate) fn pin_chief_mcp(args: &mut Vec<String>, env: &mut Vec<(String, String)>) {
+    let get = |name: &str| {
+        env.iter().rev().find(|(key, _)| key == name).map(|(_, v)| v).filter(|v| !v.is_empty())
+    };
+    if get("CMUX_CHIEF_OWNER_SOCKET").is_none() || !args.first().is_some_and(|arg| arg == "mcp") {
+        return;
+    }
+    if let Some(control) = get("CMUX_SOCKET_PATH") {
+        args.splice(0..0, ["--app-socket".to_owned(), control.clone()]);
+    }
+    if let Some(daemon) = get("CMUX_TUI_SOCKET") {
+        use cmux_tui_platform::browser_host_socket as host;
+        let socket = host::for_daemon(&host::daemon_target(Path::new(daemon)));
+        env.retain(|(key, _)| key != "CMUX_BROWSER_HOST_SOCKET");
+        env.push(("CMUX_BROWSER_HOST_SOCKET".into(), socket.display().to_string()));
+    }
+}
+
 /// Use the same bounded, per-binary probe for a kept gateway
 /// as for a fresh registration.
 #[cfg(unix)]
@@ -1610,6 +1632,9 @@ impl AgentTools {
                         session_env.get(key).map(|v| (key.to_owned(), v.clone()))
                     }),
                 );
+                if server.name == CMUX_SERVER {
+                    pin_chief_mcp(&mut server.args, &mut server.env);
+                }
             }
             // The `acpmux` server's `pr_state` runs the agent's own `gh`: it gets the agent's gh
             // sign-in, which a client that passes a stdio server only an allowlisted env (Codex)

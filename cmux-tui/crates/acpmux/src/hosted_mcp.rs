@@ -308,8 +308,16 @@ pub(crate) async fn signed_in_platform(cmux: &std::ffi::OsStr) -> Result<String,
 
 /// Run `cmux --json auth token` and read its answer.
 async fn mint(cmux: &std::ffi::OsStr, origin: Option<&str>) -> Result<Minted, String> {
+    let mut command = tokio::process::Command::new(cmux);
+    // The selected CLI can predate Chief's fail-closed socket routing.
+    // Pass the pin it already supports when the app is relaunching.
+    if crate::tool_env::var("CMUX_CHIEF_OWNER_SOCKET").is_some_and(|v| !v.is_empty())
+        && let Some(control) = crate::tool_env::var("CMUX_SOCKET_PATH").filter(|v| !v.is_empty())
+    {
+        command.arg("--app-socket").arg(control);
+    }
     let mut child =
-        tokio::process::Command::new(cmux)
+        command
             .args(["--json", "auth", "token"])
             // A gateway serves many chats from one process. The mint
             // belongs to this chat's app, not the one that restarted us.

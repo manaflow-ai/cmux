@@ -1722,7 +1722,7 @@ async fn a_chief_route_survives_a_standalone_hosted_gateway() {
     crate::test_exec::write_executable(
         &cmux,
         r#"#!/bin/sh
-[ "$*" = "--json auth token" ] || exit 8
+[ "$*" = "--app-socket /owned/state/app.sock --json auth token" ] || exit 8
 [ "$CMUX_SOCKET_PATH" = "/owned/state/app.sock" ] || exit 9
 [ "$CMUX_TUI_SOCKET" = "/owned/daemon.sock" ] || exit 10
 [ "$CMUX_CHIEF_OWNER_SOCKET" = "/owned/optchat/owner.sock" ] || exit 12

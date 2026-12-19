@@ -95,6 +95,18 @@ fn bind_chief(
             keys.insert(key.to_owned(), cli.display().to_string());
         }
         launch.command = cli;
+    } else if keys.get("CMUX_BIN").is_none_or(|v| v.is_empty()) {
+        // Standalone tools-mcp does not require an MCP-capable cmux.
+        // Keep its verified absolute executable for hosted tools. An
+        // empty override here would pick the launching shell's PATH.
+        let saved = launch.env.iter().rev().find(|(k, _)| k == "CMUX_BIN").map(|(_, v)| v.as_str());
+        if let Some(cli) = crate::agent_tools::chief_cli(None, saved) {
+            for key in ["CMUX_BIN", "CMUX_TUI_CLI", "CMUX_BUNDLED_CLI_PATH"] {
+                keys.insert(key.to_owned(), cli.display().to_string());
+            }
+        } else if saved.is_some_and(|v| !v.is_empty()) {
+            return Err("the owning Chief's hosted CLI is unavailable".to_owned());
+        }
     }
     for (_, text) in launch.env.iter_mut().filter(|(k, _)| k == crate::agent_tools::UPSTREAMS_ENV) {
         let mut specs: Vec<Value> =
@@ -127,6 +139,7 @@ fn bind_chief(
     }
     launch.env.retain(|(k, _)| !keys.contains_key(k));
     launch.env.extend(keys);
+    crate::agent_tools::pin_chief_mcp(&mut launch.args, &mut launch.env);
     Ok(())
 }
 
@@ -545,5 +558,57 @@ mod tests {
             assert_eq!(env["CMUX_BIN"], original.display().to_string());
             assert_eq!(env["CMUX_SOCKET_PATH"], "/owned/state/app.sock");
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_chief_route_keeps_the_standalone_hosted_cli_without_a_sibling() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let saved = home.join("owner");
+        crate::test_exec::write_executable(
+            &saved,
+            r#"#!/bin/sh
+[ "$*" = "--app-socket /owned/state/app.sock --json auth token" ] || exit 21
+printf '%s\n' '{"access_token":"fixture","token_type":"Bearer","team":"team_x","expires_in":540,"api_origin":"https://cmux-api-development.debussy.workers.dev"}'
+"#,
+        );
+        let bin = saved.display().to_string();
+        let gateway =
+            crate::mcp_gateway::bind(home, Duration::from_secs(5), Duration::from_secs(60))
+                .await
+                .unwrap();
+        let specs = json!([{"name":"cmux-hosted","args":["hosted-mcp"],"env":{"CMUX_BIN":bin},"shared":{"env":{"CMUX_BIN":bin}}}]);
+        let route = std::collections::BTreeMap::from([
+            ("CMUX_CHIEF_HOME".to_owned(), "/owned".to_owned()),
+            ("CMUX_CHIEF_OWNER_SOCKET".to_owned(), "/direct/owner.sock".to_owned()),
+            ("CMUX_SOCKET_PATH".to_owned(), "/owned/state/app.sock".to_owned()),
+            ("CMUX_BIN".to_owned(), String::new()),
+        ]);
+        let mut launch = Launch {
+            command: home.join("acpmux"),
+            args: vec!["tools-mcp".into()],
+            env: vec![
+                ("CMUX_BIN".into(), bin.clone()),
+                (crate::agent_tools::UPSTREAMS_ENV.into(), specs.to_string()),
+            ],
+            cwd: None,
+        };
+        bind_chief(&mut launch, &route, home, &home.join("socket")).unwrap();
+        let env = gateway.tools_env("owned", &launch);
+        assert_eq!(env["CMUX_BIN"], bin);
+        let specs: Value = serde_json::from_str(
+            &launch.env.iter().find(|(k, _)| k == crate::agent_tools::UPSTREAMS_ENV).unwrap().1,
+        )
+        .unwrap();
+        assert_eq!(specs[0]["shared"]["env"]["CMUX_BIN"], bin);
+        crate::tool_env::scope(env, async {
+            let bridge = crate::hosted_mcp::Bridge::from_env().unwrap();
+            let _ = bridge;
+            let command = crate::login_env::cmux_cli_or(crate::tool_env::var("CMUX_BIN"));
+            assert_eq!(std::path::PathBuf::from(&command), saved);
+            crate::hosted_mcp::signed_in_platform(&command).await.unwrap();
+        })
+        .await;
     }
 }
