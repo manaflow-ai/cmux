@@ -11,7 +11,7 @@ use std::os::unix::net::UnixListener;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use optchat_chief::acpmux_daemon::{Action, Mode, decide, ensure_with};
+use optchat_chief::acpmux_daemon::{Action, Mode, await_next, decide, ensure_with};
 
 /// An ACPMUX_BIN that would prove a spawn by writing a marker file.
 fn spawn_marker(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -36,6 +36,50 @@ fn the_rule_in_one_table() {
         Action::Refuse,
         "never respawn after a shutdown it saw"
     );
+}
+
+#[test]
+fn a_kept_listener_is_not_a_daemon_even_while_its_old_pid_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("acpmux.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let _keeper = UnixListener::bind(dir.path().join("listeners-held.sock")).unwrap();
+    let lock = dir.path().join("daemon.lock");
+    std::fs::write(&lock, format!("{}\n", std::process::id())).unwrap();
+    // acpmux __hold-listeners keeps the socket open without accepting.
+    // The exited child may still have a pid until the host reaps it.
+    assert!(!await_next(&socket, Duration::from_millis(60)));
+    for (mode, seen) in [(Mode::Local, true), (Mode::Supervised, false)] {
+        let result = ensure_with(
+            &socket,
+            mode,
+            &AtomicBool::new(seen),
+            None,
+            Duration::ZERO,
+            &|_| {},
+        );
+        assert!(result.is_err(), "{mode:?} must not join the keeper");
+    }
+    let cold = ensure_with(
+        &socket,
+        Mode::Local,
+        &AtomicBool::new(false),
+        None,
+        Duration::ZERO,
+        &|_| {},
+    );
+    assert!(cold.unwrap_err().contains("ACPMUX_BIN is not set"));
+    listener.set_nonblocking(true).unwrap();
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "never fill the keeper's backlog with probes"
+    );
+    // A stale marker cannot hide the live successor.
+    let successor = std::fs::File::open(&lock).unwrap();
+    successor.try_lock().unwrap();
+    assert!(await_next(&socket, Duration::ZERO));
+    listener.accept().unwrap();
 }
 
 #[test]

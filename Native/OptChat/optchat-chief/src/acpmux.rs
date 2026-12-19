@@ -863,6 +863,9 @@ impl Acpmux {
                 // daemon takes its socket within HANDOFF_WAIT, the host's
                 // sessions ended with it, and it never starts another.
                 let mut linked = false;
+                // A failed reconnect must not reset the handoff clock or
+                // discard the longer window of a still-running turn.
+                let mut handoff_until = None;
                 // A refused socket peer (cx-ggai) is logged once, not at every retry.
                 let mut last_error = String::new();
                 loop {
@@ -886,18 +889,24 @@ impl Acpmux {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .take()
                         .is_some();
-                    let wait = if disconnected && this.link_down() {
-                        crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT
-                    } else {
-                        crate::acpmux_daemon::HANDOFF_WAIT
-                    };
+                    if disconnected {
+                        let wait = if this.link_down() {
+                            crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT
+                        } else {
+                            crate::acpmux_daemon::HANDOFF_WAIT
+                        };
+                        handoff_until = Some(std::time::Instant::now() + wait);
+                    }
                     sink(AgentEvent::Down);
                     // A joining link (Acpmux::joining) owns no sessions: a
                     // daemon that went away may come back, so it retries.
-                    if linked && this.starts && !crate::acpmux_daemon::reachable(&this.socket) {
+                    if linked && this.starts && !crate::acpmux_daemon::ready(&this.socket) {
                         // A handoff, not an end (cx-ebm.54): the next daemon,
                         // started by the client that handed this one off,
                         // adopted the sessions. Join it; never start one.
+                        let wait = handoff_until.map_or(Duration::ZERO, |until| {
+                            until.saturating_duration_since(std::time::Instant::now())
+                        });
                         if crate::acpmux_daemon::await_next(&this.socket, wait) {
                             log("acpmux daemon was handed off; joining the next one");
                             continue;
@@ -940,9 +949,10 @@ impl Acpmux {
         .map_err(|e| format!("connect {}: {e}", self.socket.display()))?;
         let result = (|| {
             let init = client
-                .request(
+                .request_within(
                     "initialize",
                     json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "optchat-chief", "version": env!("CARGO_PKG_VERSION")}}),
+                    crate::acpmux_daemon::initialize_wait(&self.socket),
                 )
                 .map_err(|e| format!("initialize: {e}"))?;
             // The watch answers with the session list: reading it again at once spent

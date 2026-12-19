@@ -73,9 +73,44 @@ fn fnv1a64(text: &str) -> u64 {
     hash
 }
 
-/// Whether something accepts connections on the socket.
+/// Whether a connect can queue on the socket, including during a restart.
 pub fn reachable(path: &Path) -> bool {
     UnixStream::connect(path).is_ok()
+}
+
+fn keeper_present(home: &Path) -> bool {
+    home.join("listeners-held.sock").exists()
+}
+
+/// During restart acpmux __hold-listeners owns the listen queue for 30 s
+/// without ever accepting. Like acpmux's keeper_without_daemon, check the
+/// lock before dialing. A pid can be stale or a zombie. A marker can also
+/// outlive the keeper, so it must not hide a live lock holder.
+pub(crate) fn ready(socket: &Path) -> bool {
+    let home = daemon_home(socket);
+    if keeper_present(&home) {
+        let held = std::fs::File::open(home.join("daemon.lock")).is_ok_and(|file| {
+            matches!(
+                file.try_lock_shared(),
+                Err(std::fs::TryLockError::WouldBlock)
+            )
+        });
+        if !held {
+            return false;
+        }
+    }
+    reachable(socket)
+}
+
+/// The stopping daemon can still own its lock at EOF. Bound a handshake
+/// caught in that race so a queued initialize cannot consume the keeper's
+/// entire lifetime. Ordinary startup keeps the normal control deadline.
+pub(crate) fn initialize_wait(socket: &Path) -> Duration {
+    if keeper_present(&daemon_home(socket)) {
+        Duration::from_secs(2)
+    } else {
+        crate::rpc::CONTROL_DEADLINE
+    }
 }
 
 /// Env the daemon this process starts gets over its own (the host's pinned
@@ -223,7 +258,7 @@ pub fn ensure_with(
     wait: Duration,
     log: &dyn Fn(&str),
 ) -> Result<Option<u32>, String> {
-    let action = decide(mode, reachable(socket), seen_up.load(Ordering::SeqCst));
+    let action = decide(mode, ready(socket), seen_up.load(Ordering::SeqCst));
     // The first reach of a local host, of its own acpmux home: a daemon the
     // previous host of this home left (systemd restarted a Cloud Chief's
     // host; KillMode=process keeps the daemon and its agents) that the
@@ -338,7 +373,7 @@ fn hand_off_leftover(
 /// Whether `socket` stops answering within `wait`.
 fn await_gone(socket: &Path, wait: Duration) -> bool {
     let deadline = Instant::now() + wait;
-    while reachable(socket) {
+    while ready(socket) {
         if Instant::now() >= deadline {
             return false;
         }
@@ -352,7 +387,7 @@ fn await_socket(socket: &Path, wait: Duration) -> Result<(), String> {
     let deadline = Instant::now() + wait;
     let mut step = Duration::from_millis(25);
     loop {
-        if reachable(socket) {
+        if ready(socket) {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -667,7 +702,7 @@ fn spawn(
         }
         step = (step * 2).min(Duration::from_millis(500));
         // Another starter's daemon may have taken the lock and answered.
-        if reachable(socket) {
+        if ready(socket) {
             return Ok(None);
         }
         if STOP_ASKED.load(Ordering::SeqCst) {
@@ -796,13 +831,13 @@ fn spawn_once(
         // is another starter's daemon: ours found the lock held and is about
         // to exit 75, so it is never counted as this host's.
         let other = || lock_holder_other_than(&home, pid);
-        if reachable(socket) && !other() {
+        if ready(socket) && !other() {
             // Never waited for while it runs: it outlives the host (its own
             // process group); the stop asks whether it still runs.
             return Ok(Spawned::Ready(child));
         }
         if Instant::now() >= deadline {
-            if reachable(socket) && other() {
+            if ready(socket) && other() {
                 // Ours never exited, but it cannot hold the lock the other
                 // daemon holds: it ends here, and the caller adopts that one.
                 let _ = child.kill();
