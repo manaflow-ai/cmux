@@ -114,7 +114,15 @@ def _split_top_level(text: str, sep: str) -> list[str]:
     return out
 
 
+_CSS_NEEDLES = (":active", "data-press-active", "data-pressed", "aria-pressed")
+_CSS_NEEDLES_B = tuple(s.encode("ascii") for s in _CSS_NEEDLES)
+_SWIFT_NEEDLES = ("Pressed", "pressed", "isHighlighted", ".buttonStyle(", "ButtonStyle()")
+_SWIFT_NEEDLES_B = tuple(s.encode("ascii") for s in _SWIFT_NEEDLES)
+
+
 def check_css(path: str, raw: str) -> list[Finding]:
+    if not any(tok in raw for tok in _CSS_NEEDLES):
+        return []
     text = _strip_css_comments(raw)
     raw_lines = raw.splitlines()
     findings: list[Finding] = []
@@ -213,6 +221,8 @@ TAILWIND_OK = re.compile(r"^!?(bg-|cursor-)")
 
 
 def check_tailwind(path: str, raw: str) -> list[Finding]:
+    if "active:" not in raw:
+        return []
     findings = []
     lines = raw.splitlines()
     for n, line in enumerate(lines, 1):
@@ -253,6 +263,8 @@ def _swift_line_problem(line: str, context: str = "") -> str | None:
 
 
 def check_swift(path: str, raw: str) -> list[Finding]:
+    if not any(tok in raw for tok in _SWIFT_NEEDLES):
+        return []
     findings = []
     lines = raw.splitlines()
     n = 0
@@ -303,6 +315,8 @@ def check_swift_wash_shape(path: str, raw: str) -> list[Finding]:
     """A press-fill wash drawn as a rounded square behind a circle, capsule or glass label (Leo 2026-11-21: "when
     i click tje jump to bottom in ios it has a gray square outline"). The fix names the label's shape:
     `.cmuxPressFillCircle`, `.cmuxPressFillCapsule`, or `.cmuxPressGlass` for interactive Liquid Glass."""
+    if ".buttonStyle(" not in raw or ("cmuxPressFill" not in raw and "PressFill" not in raw):
+        return []
     findings = []
     lines = raw.splitlines()
     for n, line in enumerate(lines):
@@ -367,6 +381,8 @@ def check_swift_disclosure_wash(path: str, raw: str) -> list[Finding]:
     redundant"). A label that turns its chevron as it opens is one too. Its pressed look is `.cmuxPressLine`: no
     wash, as its drawn rows; the opening is the feedback."""
     if not path.startswith("cmux-next-ios/") and "/" in path:
+        return []
+    if ".buttonStyle(" not in raw or ("cmuxPressFill" not in raw and "CmuxMobilePressFillStyle" not in raw):
         return []
     findings = []
     # The turning-chevron rule is the agent chat's (a transcript line); elsewhere a folding header may also be an
@@ -580,8 +596,21 @@ def main(argv: list[str]) -> int:
     findings: list[Finding] = []
     for path in paths:
         try:
-            raw = (root / path).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            raw_bytes = (root / path).read_bytes()
+        except OSError:
+            continue
+        if path.endswith(".swift"):
+            if not any(tok in raw_bytes for tok in _SWIFT_NEEDLES_B):
+                continue
+        elif path.endswith(".css"):
+            if not any(tok in raw_bytes for tok in _CSS_NEEDLES_B):
+                continue
+        else:
+            if b"active:" not in raw_bytes:
+                continue
+        try:
+            raw = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
             continue
         findings.extend(check_file(path, raw))
     github = "--github" in argv or os.environ.get("GITHUB_ACTIONS") == "true"
