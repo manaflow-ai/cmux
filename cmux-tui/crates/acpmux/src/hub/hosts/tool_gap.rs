@@ -8,6 +8,9 @@ use super::*;
 #[derive(Default)]
 pub(in crate::hub) struct ToolGap {
     roots: Vec<String>,
+    // A late receipt may be newer than the recovery snapshot. Retain
+    // the turn identity until installation can match it to open work.
+    yielded: Option<String>,
     changes: std::collections::HashMap<(String, String), (u64, bool)>,
 }
 
@@ -56,7 +59,16 @@ impl ToolGap {
         }
     }
 
+    pub(in crate::hub) fn record_yield(&mut self, turn: &str) {
+        self.yielded = Some(turn.to_owned());
+    }
+
     pub(super) fn apply(self, work: &mut OpenWork) {
+        if let Some(receipt) = self.yielded
+            && work.turn.as_ref().is_some_and(|(_, turn, ..)| turn == &receipt)
+        {
+            work.yielded = true;
+        }
         let mut changes: Vec<_> = self.changes.into_iter().collect();
         changes.sort_unstable_by_key(|(_, (h, _))| *h);
         for ((id, owner), (h, ended)) in changes {

@@ -423,6 +423,8 @@ pub struct Session {
     /// Who asked to stop the running turn, by its turn id (`stop_cause.rs`): its cancelled
     /// `turn_result` names it as `stopCause`, so the chat says "You stopped" only for the person.
     pub(super) stop_cause: StdMutex<Option<(String, super::stop_cause::StopCause)>>,
+    /// An accepted correction may still be copying files when finish takes the cause.
+    pub(super) last_text_yield: StdMutex<Option<String>>,
     /// The generation of the agent a Stop ended that way: what it still had in flight is
     /// not the next turn's (`permissions.rs` inbound loop). 0: none.
     pub(super) stopped_agent: AtomicU64,

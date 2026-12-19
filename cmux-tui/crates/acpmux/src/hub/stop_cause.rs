@@ -88,6 +88,18 @@ pub(super) fn resolved(
 /// A hosted yield may also arrive during replay after a reconnect. Record
 /// it only for its original prompt, preserving a person's explicit Stop.
 pub(super) fn note_interrupt(session: &Session, turn_id: &str, cause: StopCause) {
+    if cause == StopCause::TextYield
+        && let Some(gap) =
+            session.restoring_tools.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+    {
+        gap.record_yield(turn_id);
+        return;
+    }
+    note_installed(session, turn_id, cause);
+}
+
+/// Called directly under the installation lock for journal receipts.
+pub(super) fn note_installed(session: &Session, turn_id: &str, cause: StopCause) {
     let turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
     if turn.as_ref().is_none_or(|t| t.turn_id != turn_id) {
         return;
@@ -110,6 +122,8 @@ pub(super) fn note_interrupt(session: &Session, turn_id: &str, cause: StopCause)
     } else {
         let next = noted(slot.take(), turn_id, StopCause::TextYield);
         if next.1 == StopCause::TextYield {
+            *session.last_text_yield.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(turn_id.to_owned());
             super::cut_cause::set(session, super::cut_cause::CLIENT_YIELD);
         }
         *slot = Some(next);
@@ -123,6 +137,10 @@ pub(super) fn settles(session: &Session, turn_id: &str) -> bool {
     slot.as_ref().is_some_and(|(id, cause)| {
         id == turn_id && matches!(cause, StopCause::TextYield | StopCause::RestoredStop)
     })
+}
+
+pub(super) fn yielded(session: &Session, turn: &str) -> bool {
+    session.last_text_yield.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(turn)
 }
 
 impl Hub {

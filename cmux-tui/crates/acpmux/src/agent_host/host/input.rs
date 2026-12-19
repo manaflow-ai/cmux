@@ -6,30 +6,75 @@ use super::*;
 /// session/cancel through the Codex translator can also drain queued
 /// steering, arm a future turn or cancel a different thread.
 #[derive(Default)]
-pub(super) struct CodexTurns(std::collections::HashMap<String, String>);
+pub(super) struct CodexTurns {
+    // An ACP prompt may be queued inside the translator while the
+    // app-server is still closing its predecessor on the same thread.
+    thread: Option<String>,
+    starting: bool,
+    running: Option<String>,
+}
 
 impl CodexTurns {
+    fn fresh(&mut self, params: &Value) {
+        self.thread = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        self.starting = false;
+        self.running = None;
+    }
+
+    fn here(&self, raw: &Value) -> bool {
+        self.thread
+            .as_deref()
+            .is_some_and(|id| raw.pointer("/params/threadId").and_then(Value::as_str) == Some(id))
+    }
+
+    pub(super) fn sent(&mut self, raw: &Value) {
+        if self.here(raw) && raw.get("method").and_then(Value::as_str) == Some("turn/start") {
+            self.running = None;
+            self.starting = true;
+        }
+    }
+
     pub(super) fn observe(&mut self, raw: &Value) {
-        let Some(thread) = raw.pointer("/params/threadId").and_then(Value::as_str) else { return };
+        if !self.here(raw) {
+            return;
+        }
         match raw.get("method").and_then(Value::as_str) {
-            Some("turn/started") => {
-                self.0.remove(thread);
-                if self.0.len() < 256
-                    && let Some(turn) = raw.pointer("/params/turn/id").and_then(Value::as_str)
-                    && !turn.is_empty()
-                {
-                    self.0.insert(thread.to_owned(), turn.to_owned());
-                }
+            Some("turn/started") if std::mem::take(&mut self.starting) => {
+                self.running = raw
+                    .pointer("/params/turn/id")
+                    .and_then(Value::as_str)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_owned);
             }
             Some("turn/completed") => {
-                self.0.remove(thread);
+                if raw
+                    .pointer("/params/turn/id")
+                    .and_then(Value::as_str)
+                    .is_none_or(|id| self.running.as_deref() == Some(id))
+                {
+                    self.running = None;
+                }
+            }
+            Some("thread/compacted") => self.running = None,
+            Some("item/completed")
+                if raw.pointer("/params/item/type").and_then(Value::as_str)
+                    == Some("contextCompaction") =>
+            {
+                self.running = None
             }
             _ => {}
         }
     }
 
     fn interrupt(&mut self, thread: &str, write: impl FnOnce(&str) -> bool) -> Option<Value> {
-        let turn = self.0.get(thread)?;
+        if self.thread.as_deref() != Some(thread) {
+            return None;
+        }
+        let turn = self.running.as_deref()?;
         let msg = serde_json::json!({
             "jsonrpc":"2.0", "id":format!("cmux.yield.{}", uuid::Uuid::now_v7()),
             "method":"turn/interrupt", "params":{"threadId":thread,"turnId":turn},
@@ -37,7 +82,7 @@ impl CodexTurns {
         if !write(&crate::codex_app_server::line(&msg)) {
             return None;
         }
-        self.0.remove(thread);
+        self.running = None;
         Some(msg)
     }
 }
@@ -263,6 +308,7 @@ impl State {
             && params.pointer("/_meta/steer").and_then(Value::as_bool) != Some(true)
             && params.pointer("/_meta/carried").and_then(Value::as_bool) != Some(true)
         {
+            self.codex_turns.fresh(params);
             self.interrupt_tools = InterruptTools::default();
             self.uncertain_output = false;
         }
@@ -317,6 +363,8 @@ fn a_text_interrupt_targets_only_the_running_codex_thread_once_and_never_a_futur
     let mut turns = CodexTurns::default();
     let start = |id: &str| serde_json::json!({"method":"turn/started","params":{"threadId":id,"turn":{"id":format!("native-{id}")}}});
     assert!(turns.interrupt("root", |_| true).is_none());
+    turns.fresh(&serde_json::json!({"sessionId":"root"}));
+    turns.sent(&serde_json::json!({"method":"turn/start","params":{"threadId":"root"}}));
     turns.observe(&start("root"));
     turns.observe(&start("sub"));
     assert!(turns.interrupt("root", |_| false).is_none());
@@ -333,4 +381,30 @@ fn a_text_interrupt_targets_only_the_running_codex_thread_once_and_never_a_futur
     assert!(turns.interrupt("root", |_| true).is_none());
     turns.observe(&serde_json::json!({"method":"turn/completed","params":{"threadId":"sub","turn":{"id":"native-sub"}}}));
     assert!(turns.interrupt("sub", |_| true).is_none());
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[test]
+fn a_completed_compact_on_the_same_thread_cannot_interrupt_the_next_acp_prompt() {
+    for method in ["thread/compacted", "item/completed"] {
+        let mut turns = CodexTurns::default();
+        let prompt = serde_json::json!({"sessionId":"root"});
+        let start = serde_json::json!({"method":"turn/start","params":{"threadId":"root"}});
+        let old = serde_json::json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"compact-a"}}});
+        turns.fresh(&prompt);
+        turns.sent(&start);
+        turns.observe(&old);
+        assert!(turns.running.is_some());
+        turns.observe(&serde_json::json!({"method":method,"params":{"threadId":"root","turnId":"compact-a","item":{"type":"contextCompaction"}}}));
+        assert!(turns.interrupt("root", |_| true).is_none(), "stale native id after {method}");
+        turns.fresh(&prompt);
+        turns.observe(&old);
+        assert!(turns.interrupt("root", |_| true).is_none(), "queued prompt has not started");
+        turns.sent(&start);
+        assert!(turns.interrupt("root", |_| true).is_none(), "no native id yet");
+        turns.observe(&serde_json::json!({"method":"turn/started","params":{"threadId":"root","turn":{"id":"native-b"}}}));
+        turns.observe(&serde_json::json!({"method":"turn/completed","params":{"threadId":"root","turn":{"id":"compact-a"}}}));
+        let request = turns.interrupt("root", |_| true);
+        assert_eq!(request.as_ref().and_then(|r| r["params"]["turnId"].as_str()), Some("native-b"));
+    }
 }

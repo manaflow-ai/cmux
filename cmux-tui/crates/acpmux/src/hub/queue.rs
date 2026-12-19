@@ -1769,22 +1769,10 @@ impl Hub {
                 let hub = self.clone();
                 let session = session.clone();
                 tokio::spawn(async move {
-                    // After the login env and the catalog reload: its harness may need them.
-                    hub.wait_startup().await;
-                    let opts = PromptOptions {
-                        prompt_id: Some(q.prompt_id.clone()),
-                        message_id: q.run.message_id.clone(),
-                        control: q.run.control,
-                        cloud_mobile: q.run.cloud_mobile,
-                        trust_gate: q.run.trust_gate,
-                        // Who sent it: a queued agent message stays that agent's after a restart.
-                        provenance: q.run.provenance.clone(),
-                        message_sender: q.run.message_sender.clone(),
-                        agent: q.run.agent.clone(),
-                        class: q.run.class,
-                        display_parts: q.run.display_parts.clone(),
-                        ..PromptOptions::default()
-                    };
+                    if !hub.restored_ready(&session, &q).await {
+                        return;
+                    }
+                    let opts = q.restored_options();
                     let blocks = q.run.blocks.clone();
                     let result = hub.run_prompt(&session, blocks, &q.client, false, opts).await;
                     // A client that resent this prompt id waits on the entry `restore_queues` made.

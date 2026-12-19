@@ -117,7 +117,10 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     let published = std::sync::atomic::AtomicBool::new(false);
     let settled = |answer: Value| {
         let sent = delivery_started.load(std::sync::atomic::Ordering::SeqCst);
-        if steer && !sent && answer.get("stopReason").and_then(|v| v.as_str()) != Some("cancelled")
+        if steer
+            && !sent
+            && (super::stop_cause::yielded(session, turn_id)
+                || answer.get("stopReason").and_then(|v| v.as_str()) != Some("cancelled"))
         {
             Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN))
         } else if steer && (!sent || forced(&answer)) {
@@ -142,6 +145,12 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     // it is also dropped if the request is cut before it is written.
     let request = async {
         let input_handoff = session.input_handoff.clone().lock_owned().await;
+        // The agent can take time to acknowledge a guarded yield. A
+        // correction not yet sent belongs in the next turn. Its existing
+        // cancel epoch still fences a subsequent explicit Stop.
+        if steer && super::stop_cause::yielded(session, turn_id) {
+            return Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
+        }
         // The turn can settle while this prompt waits behind a Stop's handoff.
         if let Some((turn, answer)) = session.steer_end.borrow().clone()
             && settles(&turn)

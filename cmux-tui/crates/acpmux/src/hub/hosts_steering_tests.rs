@@ -159,3 +159,55 @@ async fn a_text_interrupt_adopts_the_receipt_across_internal_cancels() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_delayed_yield_during_recovery_survives_installation_and_a_retryable_cut() {
+    use crate::hub::stop_cause::{StopCause, note_interrupt, settles};
+    for (receipt, explicit) in [("t0", false), ("t0", true), ("stale", false)] {
+        let mut log = hosted_log_of(0, 0);
+        if explicit {
+            log.push("mux", "turn_stop_requested", json!({"turnId":"t0"}), false);
+        }
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let _restoring = ToolGap::begin(&session);
+        let s = session.clone();
+        crate::hub::hosts::journal::AFTER_RECOVERY_FOLD.with(|hook| {
+            hook.set(Some(Box::new(move || {
+                assert!(s.turn().is_none());
+                note_interrupt(&s, receipt, StopCause::TextYield);
+            })))
+        });
+        let mut work = hub.recovery_work(&session, "inc", log.host_seq);
+        session.restoring_tools.lock().unwrap().take().unwrap().apply(&mut work);
+        *session.turn.lock().unwrap() = Some(crate::hub::TurnInfo {
+            trigger: false,
+            started_at: 1,
+            client: "cli".into(),
+            prompt_preview: "go".into(),
+            masked_preview: "go".into(),
+            turn_id: "t0".into(),
+            prompt_id: "p0".into(),
+            turn_seq: work.turn.as_ref().unwrap().0,
+            control: crate::hub::Control::Web,
+            doing: Default::default(),
+            notice: false,
+            persons: false,
+            accepted: true,
+            device: None,
+        });
+
+        work.restore_interrupt(&session, "t0");
+        let retry_fenced = settles(&session, "t0");
+        let cause = hub.take_stop_cause(&session, "t0", false);
+        *session.turn.lock().unwrap() = None;
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(retry_fenced, receipt == "t0");
+        if explicit {
+            assert_eq!(cause, StopCause::RestoredStop);
+        } else if receipt == "t0" {
+            assert_eq!(cause, StopCause::TextYield);
+        }
+    }
+}

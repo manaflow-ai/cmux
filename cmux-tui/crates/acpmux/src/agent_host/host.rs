@@ -1573,6 +1573,7 @@ impl State {
     }
 
     fn write_codex_line(&mut self, line: Value) {
+        self.codex_turns.sent(&line);
         self.push(Entry::Tap {
             dir: TapDir::Out,
             msg: Message::notification(

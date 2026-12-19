@@ -495,3 +495,56 @@ mod phone_deferred_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "phone_upgrade_tests.rs"]
 mod phone_upgrade_tests;
+
+impl QueuedPrompt {
+    pub(super) fn restored_options(&self) -> PromptOptions {
+        PromptOptions {
+            prompt_id: Some(self.prompt_id.clone()),
+            message_id: self.run.message_id.clone(),
+            control: self.run.control,
+            cloud_mobile: self.run.cloud_mobile,
+            trust_gate: self.run.trust_gate,
+            // Who sent it: a queued agent message stays that agent's after a restart.
+            provenance: self.run.provenance.clone(),
+            message_sender: self.run.message_sender.clone(),
+            agent: self.run.agent.clone(),
+            class: self.run.class,
+            display_parts: self.run.display_parts.clone(),
+            ..PromptOptions::default()
+        }
+    }
+}
+
+impl Hub {
+    /// A restored agent message held by Stop must survive even when
+    /// preflight would currently reject it (e.g. a missing directory).
+    /// Resume or Send Now releases it. Removal already settles the ledger.
+    pub(super) async fn restored_ready(&self, session: &Session, q: &QueuedPrompt) -> bool {
+        self.wait_startup().await;
+        loop {
+            let moved = session.queue_moved.notified();
+            let shutdown = self.shutdown.notified();
+            tokio::pin!(moved, shutdown);
+            moved.as_mut().enable();
+            shutdown.as_mut().enable();
+            if self.shutting_down() {
+                return false;
+            }
+            let held = session
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .find(|current| current.turn_id == q.turn_id)
+                .map(|current| current.held && current.goes_in_by_itself());
+            match held {
+                None => return false,
+                Some(false) => return true,
+                Some(true) => tokio::select! {
+                    ()=&mut moved=>{},
+                    ()=&mut shutdown=>return false,
+                },
+            }
+        }
+    }
+}

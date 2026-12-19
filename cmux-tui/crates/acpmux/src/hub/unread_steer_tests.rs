@@ -163,6 +163,9 @@ async fn codex_recovery_keeps_an_unread_agent_message_held_on_stop() {
         agent.send(refusal).unwrap();
         assert!(watched.await.unwrap().is_err());
         assert_eq!(queued(&hub, &session), 1);
+        // Give a restored task time to reach preflight. The missing
+        // work directory must not discard a paused message before Resume.
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
         let queue = session.queue();
         assert!(
             queue.iter().any(|q| q.prompt_id == "p-1" && q.held),
@@ -175,6 +178,27 @@ async fn codex_recovery_keeps_an_unread_agent_message_held_on_stop() {
                 .map(|e| (&e.kind, &e.msg))
                 .collect::<Vec<_>>()
         );
+        if codex {
+            assert!(hub.resume_queue(&session));
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                loop {
+                    let records = hub.events(&session.id, 0, 1_000_000).unwrap();
+                    if records.iter().any(|e| e.kind == "prompt_refused") {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("Resume must wake preflight, which reports the missing directory");
+        } else {
+            assert!(hub.remove_queued(&session, "p-1"));
+            assert!(!hub.resume_queue(&session));
+            tokio::task::yield_now().await;
+            let records = hub.events(&session.id, 0, 1_000_000).unwrap();
+            assert!(!records.iter().any(|e| e.kind == "prompt_refused"));
+        }
+        assert!(!session.queue().iter().any(|q| q.prompt_id == "p-1"));
     }
 }
 

@@ -293,3 +293,55 @@ async fn opencode_acknowledging_after_prompt_completion_does_not_confirm_consump
     assert!(!records.iter().any(|e| matches!(e.kind.as_str(), "steer_read" | "queued")));
     assert_eq!(records.iter().filter(|e| e.dir == "out" && e.kind == "session/prompt").count(), 1);
 }
+
+#[tokio::test]
+async fn an_unsent_person_steer_does_not_inherit_the_prior_text_yield() {
+    use crate::hub::stop_cause::{StopCause, note_interrupt};
+    let (hub, session) = codex_session("fake", "0").await;
+    let mut events = hub.subscribe();
+    let send = |text: &'static str, steer: bool| {
+        let (hub, session) = (hub.clone(), session.clone());
+        tokio::spawn(async move {
+            hub.prompt(&session, vec![json!({"type":"text","text": text})], "test", steer).await
+        })
+    };
+    let running = send("external codex", false);
+    tokio::time::timeout(WAIT, async {
+        while events.recv().await.unwrap().record.msg["params"]["update"]["content"]["text"]
+            != "turn: external codex"
+        {}
+    })
+    .await
+    .unwrap();
+    let old = session.turn().unwrap().turn_id;
+    let (arrived_tx, arrived) = tokio::sync::oneshot::channel();
+    let (release, release_rx) = tokio::sync::oneshot::channel();
+    *hub.copy_seam.lock().unwrap() = Some((arrived_tx, release_rx));
+    let pending = send("ordinary follow-up", true);
+    tokio::time::timeout(WAIT, arrived).await.unwrap().unwrap();
+    note_interrupt(&session, &old, StopCause::TextYield);
+    let child = session.child.lock().await.clone().unwrap();
+    child
+        .notify(
+            crate::rpc::method::SESSION_CANCEL,
+            json!({"sessionId":session.meta().agent_session_id}),
+        )
+        .await
+        .unwrap();
+    let outcome = tokio::time::timeout(WAIT, running).await.unwrap().unwrap().unwrap();
+    assert_eq!(outcome["stopReason"], "cancelled");
+    release.send(()).unwrap();
+    let answer = tokio::time::timeout(WAIT, pending).await.unwrap().unwrap().unwrap();
+    let frames = hub.events(&session.id, 0, 100_000).unwrap();
+    hub.shutdown_all().await;
+    assert_eq!(answer["stopReason"], "end_turn");
+    assert_eq!(
+        frames
+            .iter()
+            .filter(|r| r.dir == "out"
+                && r.kind == "session/prompt"
+                && r.msg["params"]["prompt"].to_string().contains("ordinary follow-up"))
+            .count(),
+        1
+    );
+}
