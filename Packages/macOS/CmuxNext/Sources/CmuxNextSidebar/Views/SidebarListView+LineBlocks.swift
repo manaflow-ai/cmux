@@ -125,7 +125,7 @@ extension SidebarListViewComponents {
                     guard let content = blockContent(key, includeGap: true) else { return .odd(section: id) }
                     var row = head
                     row.key = .block(key)
-                    row.height = SidebarRegionView.layout(of: content, width: width).height
+                    row.height = SidebarRegionView.layout(of: content, width: width, memo: regionLayouts).height
                     guard row.height > 0 else { return .odd(section: id) }
                     y -= row.height
                     row.y = y
