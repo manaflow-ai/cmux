@@ -1,5 +1,6 @@
 @testable import CmuxNextControl
 import CmuxNextSettings
+@testable import CmuxNextSignposts
 import Foundation
 import Testing
 
@@ -29,7 +30,7 @@ import Testing
     @Test func offByDefault() {
         let probes = probes(Calls())
         #expect(!probes.gate.isEnabled)
-        #expect(probes.status == ["enabled": false, "expires_in_s": 0])
+        #expect(probes.status == ["enabled": false, "expires_in_s": 0, "standing": false])
     }
 
     @Test func everyProbeRefusesWhileOffAndRunsNothing() {
@@ -63,6 +64,49 @@ import Testing
         // Off stops the frames recording it started, and nothing it did not start (a debug.* bench's own).
         #expect(calls.log == ["frames start", "tab read", "layout read", "frames stop"])
         #expect(code { try probes.handle("perf.frames", [:]) } == PerfProbes.disabledCode)
+    }
+
+    /// Settings > Privacy and Security > Record Performance Detail (`diagnostics.performanceDetail`): on holds the probes
+    /// open with no expiry and a `perf.record` window open; a script's off or a `--record` run's end leaves both; off
+    /// closes them unless a script's own `ttl_s` still holds them.
+    @Test func theSettingHoldsTheProbesAndARecordingWindowOpen() throws {
+        let calls = Calls()
+        let probes = probes(calls)
+        let tally = SignpostTally()
+        probes.record = PerfRecord(tally: tally, log: HangLog())
+        probes.setStanding(true)
+        #expect(probes.gate.isEnabled)
+        #expect(tally.isOn)
+        #expect(probes.status == ["enabled": true, "expires_in_s": 0, "standing": true])
+
+        _ = try probes.handle("perf.frames", ["action": "start"])
+        _ = try probes.enable(["on": false]) // a script's off: its recorders stop, the setting's hold stays
+        #expect(probes.gate.isEnabled)
+        #expect(tally.isOn)
+        #expect(calls.log == ["frames start", "frames stop"])
+
+        let stopped = try probes.handle(PerfRecord.method, ["action": "stop"]) // `--record`'s end
+        #expect(stopped["recording"] == false)
+        #expect(tally.isOn) // the next window opened at once
+
+        probes.setStanding(false)
+        #expect(!probes.gate.isEnabled)
+        #expect(!tally.isOn)
+        #expect(code { try probes.handle(PerfRecord.method, [:]) } == PerfProbes.disabledCode)
+    }
+
+    @Test func offWhileAScriptHoldsTheProbesWaitsForItsTTL() throws {
+        let probes = probes(Calls())
+        let tally = SignpostTally()
+        probes.record = PerfRecord(tally: tally, log: HangLog())
+        probes.setStanding(true)
+        _ = try probes.enable(["on": true, "ttl_s": 30])
+        probes.setStanding(false)
+        #expect(probes.gate.isEnabled) // the script's 30 s still run
+        #expect(!tally.isOn) // the setting's window ended
+        #expect((probes.status["expires_in_s"]?.doubleValue ?? 0) > 0)
+        probes.disable()
+        #expect(!probes.gate.isEnabled)
     }
 
     @Test func enableValidatesItsParams() {
