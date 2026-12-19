@@ -50,7 +50,9 @@ struct AgentPaneFirstPromptHoldTests {
         #expect(!gate.entered)
 
         let sending = Task { @MainActor in await pane.transport.send(connection: pane.id, frames: [AgentPaneSlowStartPromptTests.prompt(id: 2, promptId: "p-1")]) }
-        while !gate.entered { await Task.yield() }
+        let waitDeadline53 = ContinuousClock.now + .seconds(60)
+        while !gate.entered, ContinuousClock.now < waitDeadline53 { await Task.yield() }
+        if !gate.entered { Issue.record("timed out after 60 s waiting for: !gate.entered") }
         for _ in 0..<20 { await Task.yield() }
         #expect(pane.server.peers.first?.frames.contains { $0.contains("session/prompt") } != true, "the first prompt went before the login")
 

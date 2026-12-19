@@ -114,7 +114,9 @@ import Testing
             ((try? String(contentsOf: record, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
         }
         func until(_ condition: () -> Bool) async throws {
-            while !condition() { try await Task.sleep(for: .milliseconds(20)) }
+            let waitDeadline117 = ContinuousClock.now + .seconds(60)
+            while !condition(), ContinuousClock.now < waitDeadline117 { try await Task.sleep(for: .milliseconds(20)) }
+            if !condition() { Issue.record("timed out after 60 s waiting for: !condition()") }
         }
         try await until { lines().count >= 2 }
         #expect(lines()[0] == "start /tmp/cmux-tui-501/remembered.sock")

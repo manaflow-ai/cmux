@@ -50,7 +50,9 @@ struct AgentPaneVideoTranscriptTests {
         #expect(writer.startWriting())
         writer.startSession(atSourceTime: .zero)
         for index in 0..<5 {
-            while !input.isReadyForMoreMediaData { await Task.yield() }
+            let waitDeadline53 = ContinuousClock.now + .seconds(60)
+            while !input.isReadyForMoreMediaData, ContinuousClock.now < waitDeadline53 { await Task.yield() }
+            if !input.isReadyForMoreMediaData { Issue.record("timed out after 60 s waiting for: !input.isReadyForMoreMediaData") }
             var buffer: CVPixelBuffer?
             CVPixelBufferCreate(nil, 160, 90, kCVPixelFormatType_32BGRA, nil, &buffer)
             #expect(adaptor.append(try #require(buffer), withPresentationTime: CMTime(value: CMTimeValue(index), timescale: 5)))

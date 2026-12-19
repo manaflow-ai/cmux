@@ -582,14 +582,14 @@ import Testing
         let waiting = (0..<2).map { _ in
             Task.detached { try await queue.run(connection: client, method: "debug.key", workClass: .input, deadline: deadline) { 1 } }
         }
-        while queue.stats.pending < 2 { await Task.yield() }
+        let waitDeadline585 = ContinuousClock.now + .seconds(60); while queue.stats.pending < 2, ContinuousClock.now < waitDeadline585 { await Task.yield() }; if queue.stats.pending < 2 { Issue.record("timed out after 60 s waiting for: queue.stats.pending < 2") }
         await #expect(throws: ControlError.busy(pending: 2, limit: 2)) {
             try await queue.run(connection: client, method: "debug.key", workClass: .input, deadline: deadline) { 1 }
         }
-        while queue.stats.pending > 0 {
+        let waitDeadline589 = ContinuousClock.now + .seconds(60); while queue.stats.pending > 0, ContinuousClock.now < waitDeadline589 {
             frames.fire()
             await Task.yield()
-        }
+        }; if queue.stats.pending > 0 { Issue.record("timed out after 60 s waiting for: queue.stats.pending > 0") }
         for task in waiting { _ = try? await task.value }
     }
 
@@ -602,15 +602,15 @@ import Testing
         let storm = (0..<5).map { index in
             Task.detached { try await queue.run(connection: ControlConnectionID(rawValue: UInt64(index + 1)), method: "w", deadline: deadline) { ran.withLock { $0 += 1 } } }
         }
-        while queue.stats.pending < 5 { await Task.yield() }
+        let waitDeadline605 = ContinuousClock.now + .seconds(60); while queue.stats.pending < 5, ContinuousClock.now < waitDeadline605 { await Task.yield() }; if queue.stats.pending < 5 { Issue.record("timed out after 60 s waiting for: queue.stats.pending < 5") }
         budget.board.inputQueued()
         frames.fire()
         #expect(ran.withLock { $0 } == 0, "while a key waits, the frame's requests yield")
         budget.board.inputDone()
-        while queue.stats.pending > 0 {
+        let waitDeadline610 = ContinuousClock.now + .seconds(60); while queue.stats.pending > 0, ContinuousClock.now < waitDeadline610 {
             frames.fire()
             await Task.yield()
-        }
+        }; if queue.stats.pending > 0 { Issue.record("timed out after 60 s waiting for: queue.stats.pending > 0") }
         for task in storm { try await task.value }
         #expect(ran.withLock { $0 } == 5)
     }

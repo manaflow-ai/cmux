@@ -60,7 +60,9 @@ struct CloudSignInEnrollCallerTests {
             ["userId": "user_a", "accessToken": "access", "hub": "https://hub.example"],
             ["previous": "user_a", "hub": "https://hub.example"],
         ])
-        while acpmux.recorded.isEmpty { await Task.yield() }
+        let waitDeadline63 = ContinuousClock.now + .seconds(60)
+        while acpmux.recorded.isEmpty, ContinuousClock.now < waitDeadline63 { await Task.yield() }
+        if acpmux.recorded.isEmpty { Issue.record("timed out after 60 s waiting for: acpmux.recorded.isEmpty") }
         #expect(acpmux.recorded == ["user_a"])
         // When the sign-out happened, so acpmux can drop the intent if it lands after a newer sign-in.
         let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -80,7 +82,9 @@ struct CloudSignInEnrollCallerTests {
         await enroll.settled()
         #expect(acpmux.sent.allSatisfy { $0["userId"] == nil }, "no report while the sign-in finishes")
         auth.completingSignIn = false
-        while !acpmux.sent.contains(where: { $0["userId"] == "user_a" }) { await Task.yield() }
+        let waitDeadline83 = ContinuousClock.now + .seconds(60)
+        while !acpmux.sent.contains(where: { $0["userId"] == "user_a" }), ContinuousClock.now < waitDeadline83 { await Task.yield() }
+        if !acpmux.sent.contains(where: { $0["userId"] == "user_a" }) { Issue.record("timed out after 60 s waiting for: !acpmux.sent.contains(where: { $0['userId'] == 'user_a' })") }
         await enroll.settled()
         #expect(acpmux.sent.filter { $0["userId"] == "user_a" } == [
             ["userId": "user_a", "accessToken": "access", "hub": "https://hub.example"],
@@ -171,7 +175,9 @@ struct CloudSignInEnrollCallerTests {
         acpmux.refuseFirst = 1
         let enroll = caller(acpmux, retryDelays: [.seconds(30)])
         enroll.changed(to: "user_a")
-        while acpmux.sent.isEmpty { await Task.yield() }
+        let waitDeadline174 = ContinuousClock.now + .seconds(60)
+        while acpmux.sent.isEmpty, ContinuousClock.now < waitDeadline174 { await Task.yield() }
+        if acpmux.sent.isEmpty { Issue.record("timed out after 60 s waiting for: acpmux.sent.isEmpty") }
         for _ in 0..<20 { await Task.yield() }
         enroll.changed(to: nil)
         await enroll.settled()

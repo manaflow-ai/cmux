@@ -63,7 +63,9 @@ import Testing
                 try await sends.send(); return .null
             }
         }
-        while await sends.count == 0 { await Task.yield() }
+        let waitDeadline66 = ContinuousClock.now + .seconds(60)
+        while await sends.count == 0, ContinuousClock.now < waitDeadline66 { await Task.yield() }
+        if await sends.count == 0 { Issue.record("timed out after 60 s waiting for: await sends.count == 0") }
         task.cancel()
         #expect(await task.value == false)
         #expect(await sends.count == 1)
@@ -84,14 +86,20 @@ import Testing
         }
         change(1, connected: true)
         change(1, connected: true)
-        while log.started.count < 1 { await Task.yield() }
+        let waitDeadline87 = ContinuousClock.now + .seconds(60)
+        while log.started.count < 1, ContinuousClock.now < waitDeadline87 { await Task.yield() }
+        if log.started.count < 1 { Issue.record("timed out after 60 s waiting for: log.started.count < 1") }
         change(2, connected: false)
         change(3, connected: true)
-        while log.started.count < 2 || log.cancelled.count < 1 { await Task.yield() }
+        let waitDeadline90 = ContinuousClock.now + .seconds(60)
+        while log.started.count < 2 || log.cancelled.count < 1, ContinuousClock.now < waitDeadline90 { await Task.yield() }
+        if log.started.count < 2 || log.cancelled.count < 1 { Issue.record("timed out after 60 s waiting for: log.started.count < 2 || log.cancelled.count < 1") }
         #expect(log.started == [1, 3])
         #expect(log.cancelled == [1])
         registration.cancel()
-        while log.cancelled.count < 2 { await Task.yield() }
+        let waitDeadline94 = ContinuousClock.now + .seconds(60)
+        while log.cancelled.count < 2, ContinuousClock.now < waitDeadline94 { await Task.yield() }
+        if log.cancelled.count < 2 { Issue.record("timed out after 60 s waiting for: log.cancelled.count < 2") }
         #expect(log.cancelled == [1, 3])
     }
 
@@ -107,13 +115,17 @@ import Testing
         defer { following.cancel() }
         store.connectionEpoch += 1
         store.connectionState = .connected(identity)
-        while log.started.count < 1 { await Task.yield() }
+        let waitDeadline110 = ContinuousClock.now + .seconds(60)
+        while log.started.count < 1, ContinuousClock.now < waitDeadline110 { await Task.yield() }
+        if log.started.count < 1 { Issue.record("timed out after 60 s waiting for: log.started.count < 1") }
         // Drop and reconnect in one turn: the loop sees only the equal `.connected`, on a new epoch.
         store.connectionEpoch += 1
         store.connectionState = .disconnected("closed by client")
         store.connectionEpoch += 1
         store.connectionState = .connected(identity)
-        while log.started.count < 2 { await Task.yield() }
+        let waitDeadline116 = ContinuousClock.now + .seconds(60)
+        while log.started.count < 2, ContinuousClock.now < waitDeadline116 { await Task.yield() }
+        if log.started.count < 2 { Issue.record("timed out after 60 s waiting for: log.started.count < 2") }
         #expect(log.started == [1, 3])
     }
 }

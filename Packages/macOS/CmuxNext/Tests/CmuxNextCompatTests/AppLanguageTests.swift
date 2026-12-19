@@ -294,7 +294,9 @@ struct AppLanguageTests {
                 }
             }
             // Do not start the main-actor clock until every reader has entered its loop.
-            while started.value.withLock({ $0 }) < 4 { await Task.yield() }
+            let waitDeadline297 = ContinuousClock.now + .seconds(60)
+            while started.value.withLock({ $0 }) < 4, ContinuousClock.now < waitDeadline297 { await Task.yield() }
+            if started.value.withLock({ $0 }) < 4 { Issue.record("timed out after 60 s waiting for: started.value.withLock({ $0 }) < 4") }
             let clock = ContinuousClock()
             let start = clock.now
             var matched = 0

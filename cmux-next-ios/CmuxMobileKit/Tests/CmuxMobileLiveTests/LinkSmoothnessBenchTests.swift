@@ -91,6 +91,7 @@ import Testing
                     let continuation = continuation
                     let closed = closed
                     Task {
+                        // bounded-by: a fake Mac emitting on a cadence until the test closes it
                         while !closed.isSet {
                             continuation.yield(Data(#"{"jsonrpc":"2.0","method":"session/update","params":{}}"#.utf8))
                             try? await Task.sleep(for: .milliseconds(100)) // test: the Mac's event cadence, not a sync

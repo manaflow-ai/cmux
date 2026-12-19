@@ -51,7 +51,9 @@ struct FindLiveSearchTests {
         model.type("old")
         try await clock.waitForSleeper()
         clock.advance(by: FindSectionModel.debounce)
-        while release == nil { await Task.yield() }
+        let waitDeadline54 = ContinuousClock.now + .seconds(60)
+        while release == nil, ContinuousClock.now < waitDeadline54 { await Task.yield() }
+        if release == nil { Issue.record("timed out after 60 s waiting for: release == nil") }
         let running = model.pendingSearch
         model.type("new")
         release?.resume()

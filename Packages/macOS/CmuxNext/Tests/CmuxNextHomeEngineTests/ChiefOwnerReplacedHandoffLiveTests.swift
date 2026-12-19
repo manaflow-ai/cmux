@@ -89,6 +89,7 @@ struct ChiefOwnerReplacedHandoffLiveTests {
                 return await restart.outcome
             }
             group.addTask {
+                // bounded-by: a sibling task in the group ends the wait at its timeout
                 while await restart.outcome == .waiting {
                     try await Task.sleep(for: .milliseconds(250))  // test harness poll of the outcome
                 }

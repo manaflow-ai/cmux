@@ -43,9 +43,13 @@ import Testing
         )
         mock.chunkSize = 4000
         let store = AgentChatStore(source: mock)
-        while store.turns.isEmpty { await Task.yield() }
+        let waitDeadline46 = ContinuousClock.now + .seconds(60)
+        while store.turns.isEmpty, ContinuousClock.now < waitDeadline46 { await Task.yield() }
+        if store.turns.isEmpty { Issue.record("timed out after 60 s waiting for: store.turns.isEmpty") }
         store.send(prompt: "go")
-        while store.pendingPermission == nil { await Task.yield() }
+        let waitDeadline48 = ContinuousClock.now + .seconds(60)
+        while store.pendingPermission == nil, ContinuousClock.now < waitDeadline48 { await Task.yield() }
+        if store.pendingPermission == nil { Issue.record("timed out after 60 s waiting for: store.pendingPermission == nil") }
         let request = try #require(store.pendingPermission).request
         store.send(prompt: "Run only the dialer tests instead", denyingPermission: true)
         for _ in 0..<200 where store.pendingPermission != nil { await Task.yield() }
@@ -73,9 +77,13 @@ extension ReplyInsteadTests {
         )
         mock.chunkSize = 4000
         let store = AgentChatStore(source: mock)
-        while store.turns.isEmpty { await Task.yield() }
+        let waitDeadline76 = ContinuousClock.now + .seconds(60)
+        while store.turns.isEmpty, ContinuousClock.now < waitDeadline76 { await Task.yield() }
+        if store.turns.isEmpty { Issue.record("timed out after 60 s waiting for: store.turns.isEmpty") }
         store.send(prompt: "go")
-        while store.pendingPermission == nil { await Task.yield() }
+        let waitDeadline78 = ContinuousClock.now + .seconds(60)
+        while store.pendingPermission == nil, ContinuousClock.now < waitDeadline78 { await Task.yield() }
+        if store.pendingPermission == nil { Issue.record("timed out after 60 s waiting for: store.pendingPermission == nil") }
         store.send(prompt: "Also check the coupon")
         for _ in 0..<200 where store.queue.isEmpty { await Task.yield() }
         #expect(store.queue.map(\.text) == ["Also check the coupon"])
@@ -113,9 +121,13 @@ extension ReplyInsteadTests {
         )
         mock.chunkSize = 4000
         let store = AgentChatStore(source: mock)
-        while store.turns.isEmpty { await Task.yield() }
+        let waitDeadline116 = ContinuousClock.now + .seconds(60)
+        while store.turns.isEmpty, ContinuousClock.now < waitDeadline116 { await Task.yield() }
+        if store.turns.isEmpty { Issue.record("timed out after 60 s waiting for: store.turns.isEmpty") }
         store.send(prompt: "go")
-        while store.pendingPermission == nil { await Task.yield() }
+        let waitDeadline118 = ContinuousClock.now + .seconds(60)
+        while store.pendingPermission == nil, ContinuousClock.now < waitDeadline118 { await Task.yield() }
+        if store.pendingPermission == nil { Issue.record("timed out after 60 s waiting for: store.pendingPermission == nil") }
         store.cancel()
         for _ in 0..<500 where store.isRunning { await Task.yield() }
         #expect(!store.isRunning)
@@ -132,12 +144,18 @@ extension StopWhileWaitingTests {
         )
         mock.chunkSize = 4000
         let store = AgentChatStore(source: mock)
-        while store.turns.isEmpty { await Task.yield() }
+        let waitDeadline135 = ContinuousClock.now + .seconds(60)
+        while store.turns.isEmpty, ContinuousClock.now < waitDeadline135 { await Task.yield() }
+        if store.turns.isEmpty { Issue.record("timed out after 60 s waiting for: store.turns.isEmpty") }
         store.send(prompt: "go")
-        while store.pendingPermission == nil { await Task.yield() }
+        let waitDeadline137 = ContinuousClock.now + .seconds(60)
+        while store.pendingPermission == nil, ContinuousClock.now < waitDeadline137 { await Task.yield() }
+        if store.pendingPermission == nil { Issue.record("timed out after 60 s waiting for: store.pendingPermission == nil") }
         let permission = try #require(store.pendingPermission)
         store.respond(to: permission.request, option: permission.request.options.first)
-        while store.pendingQuestion == nil { await Task.yield() }
+        let waitDeadline140 = ContinuousClock.now + .seconds(60)
+        while store.pendingQuestion == nil, ContinuousClock.now < waitDeadline140 { await Task.yield() }
+        if store.pendingQuestion == nil { Issue.record("timed out after 60 s waiting for: store.pendingQuestion == nil") }
         let id = try #require(store.pendingQuestion).id
         store.cancel()
         for _ in 0..<500 where store.isRunning { await Task.yield() }

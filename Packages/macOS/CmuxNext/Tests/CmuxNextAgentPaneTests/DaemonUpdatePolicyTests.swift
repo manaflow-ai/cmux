@@ -614,7 +614,7 @@ import Testing
         await started.wait()
         // task-owner: this test; awaited below
         let waiter = Task { await policy.updateNow(target) }
-        while !(await policy.awaitsTurn("vm")) { await Task.yield() }
+        let waitDeadline617 = ContinuousClock.now + .seconds(60); while !(await policy.awaitsTurn("vm")), ContinuousClock.now < waitDeadline617 { await Task.yield() }; if !(await policy.awaitsTurn("vm")) { Issue.record("timed out after 60 s waiting for: !(await policy.awaitsTurn('vm'))") }
         release.fire()
         #expect(await waiter.value == .failed(reason: "disk full"), "the joined update's outcome")
         await policy.drained()

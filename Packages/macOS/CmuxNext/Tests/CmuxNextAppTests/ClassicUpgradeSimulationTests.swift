@@ -212,7 +212,9 @@ struct ClassicUpgradeSimulationTests {
         let sim = try ClassicUpgradeSimulator(mac: mac)
         let services = sim.services
         let manual = Task { @MainActor in
-            while services.onboarding.classicMigrationRun == nil { try? await Task.sleep(for: .milliseconds(10)) }
+            let waitDeadline215 = ContinuousClock.now + .seconds(60)
+            while services.onboarding.classicMigrationRun == nil, ContinuousClock.now < waitDeadline215 { try? await Task.sleep(for: .milliseconds(10)) }
+            if services.onboarding.classicMigrationRun == nil { Issue.record("timed out after 60 s waiting for: services.onboarding.classicMigrationRun == nil") }
             return try await AppOnboardingServices(owner: services.onboarding)
                 .migrateClassic(.manual) { _ in .accepted }
         }

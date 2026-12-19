@@ -63,7 +63,9 @@ final class ScriptedBackend: WorkspaceCreationBackend {
         #expect(placeholder.macID == "mac-studio")
         #expect(placeholder.tabs.map(\.kind) == [.terminal])
         #expect(placeholder.title == "New Workspace")
-        while backend.requests.isEmpty { await Task.yield() }
+        let waitDeadline66 = ContinuousClock.now + .seconds(60)
+        while backend.requests.isEmpty, ContinuousClock.now < waitDeadline66 { await Task.yield() }
+        if backend.requests.isEmpty { Issue.record("timed out after 60 s waiting for: backend.requests.isEmpty") }
         backend.release()
         await creator.settle()
         #expect(!store.isPending(placeholder.id))
@@ -96,7 +98,9 @@ final class ScriptedBackend: WorkspaceCreationBackend {
                              tabs: [WorkspaceTab(id: "s1", kind: .terminal, title: "zsh")], lastActivityAt: Date())
         backend.result = { _ in .success(real) }
         let placeholder = try #require(creator.create())
-        while backend.requests.isEmpty { await Task.yield() }
+        let waitDeadline99 = ContinuousClock.now + .seconds(60)
+        while backend.requests.isEmpty, ContinuousClock.now < waitDeadline99 { await Task.yield() }
+        if backend.requests.isEmpty { Issue.record("timed out after 60 s waiting for: backend.requests.isEmpty") }
         // The daemon's tree arrives before the reply.
         store.replaceWorkspaces(macID: "mac-studio", with: [real])
         #expect(store.workspaces.contains { $0.id == placeholder.id })

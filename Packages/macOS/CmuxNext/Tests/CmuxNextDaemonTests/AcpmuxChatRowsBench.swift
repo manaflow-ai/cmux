@@ -29,7 +29,9 @@ struct AcpmuxChatRowsBench {
         let driver = try #require(await fed.driver())
         let start = DispatchTime.now().uptimeNanoseconds
         driver.feedForTesting(bytes)
-        while fed.receiver.arrivals.count == before { try await Task.sleep(for: .microseconds(200)) }
+        let waitDeadline32 = ContinuousClock.now + .seconds(60)
+        while fed.receiver.arrivals.count == before, ContinuousClock.now < waitDeadline32 { try await Task.sleep(for: .microseconds(200)) }
+        if fed.receiver.arrivals.count == before { Issue.record("timed out after 60 s waiting for: fed.receiver.arrivals.count == before") }
         return fed.receiver.arrivals[before] - start
     }
 

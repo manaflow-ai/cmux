@@ -296,7 +296,9 @@ struct CmuxToastOverlayHostTests {
         let ended = AsyncStream.makeStream(of: (String, CmuxToastDismissReason).self)
         // Each timer reads the clock when its task starts: wait until all of them sleep before moving it.
         func sleepers(_ count: Int) async {
-            while clock.sleeperCount < count { await Task.yield() }
+            let waitDeadline299 = ContinuousClock.now + .seconds(60)
+            while clock.sleeperCount < count, ContinuousClock.now < waitDeadline299 { await Task.yield() }
+            if clock.sleeperCount < count { Issue.record("timed out after 60 s waiting for: clock.sleeperCount < count") }
         }
         var handles: [CmuxToastHandle] = []
         for (index, id) in ["a", "b", "c"].enumerated() {

@@ -42,7 +42,7 @@ struct AgentPaneVideoInfoTests {
         writer.startSession(atSourceTime: .zero)
         let rate = 5
         for index in 0..<(seconds * rate) {
-            while !input.isReadyForMoreMediaData { await Task.yield() }
+            let waitDeadline45 = ContinuousClock.now + .seconds(60); while !input.isReadyForMoreMediaData, ContinuousClock.now < waitDeadline45 { await Task.yield() }; if !input.isReadyForMoreMediaData { Issue.record("timed out after 60 s waiting for: !input.isReadyForMoreMediaData") }
             var buffer: CVPixelBuffer?
             CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &buffer)
             let pixels = try #require(buffer)
@@ -550,7 +550,7 @@ struct AgentPaneVideoInfoTests {
         #expect(writer.startWriting(), "\(String(describing: writer.error))")
         writer.startSession(atSourceTime: .zero)
         for index in 0..<(seconds * rate) {
-            while !input.isReadyForMoreMediaData { await Task.yield() }
+            let waitDeadline553 = ContinuousClock.now + .seconds(60); while !input.isReadyForMoreMediaData, ContinuousClock.now < waitDeadline553 { await Task.yield() }; if !input.isReadyForMoreMediaData { Issue.record("timed out after 60 s waiting for: !input.isReadyForMoreMediaData") }
             var buffer: CVPixelBuffer?
             CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &buffer)
             let pixels = try #require(buffer)

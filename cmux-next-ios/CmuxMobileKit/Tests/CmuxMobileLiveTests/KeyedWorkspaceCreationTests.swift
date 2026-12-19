@@ -166,7 +166,9 @@ import Testing
             set { lock.withLock { isSilent = newValue } }
         }
         func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
-            while held { try await Task.sleep(for: .milliseconds(10)) } // test: holds the dial until the test releases it (polls the flag)
+            let waitDeadline169 = ContinuousClock.now + .seconds(60)
+            while held, ContinuousClock.now < waitDeadline169 { try await Task.sleep(for: .milliseconds(10)) } // test: holds the dial until the test releases it (polls the flag)
+            if held { Issue.record("timed out after 60 s waiting for: held") }
             return QuietLink(MockMacLink(transport: transport), dialer: self)
         }
     }
@@ -186,7 +188,9 @@ import Testing
             try await base.openChannel(service: service, args: args)
         }
         func ping() async throws -> UInt32 {
-            while dialer.silent { try await Task.sleep(for: .milliseconds(10)) } // test: a quiet relay that holds the ping until the test releases it (polls the flag)
+            let waitDeadline189 = ContinuousClock.now + .seconds(60)
+            while dialer.silent, ContinuousClock.now < waitDeadline189 { try await Task.sleep(for: .milliseconds(10)) } // test: a quiet relay that holds the ping until the test releases it (polls the flag)
+            if dialer.silent { Issue.record("timed out after 60 s waiting for: dialer.silent") }
             return try await base.ping()
         }
         func close() async { await base.close() }

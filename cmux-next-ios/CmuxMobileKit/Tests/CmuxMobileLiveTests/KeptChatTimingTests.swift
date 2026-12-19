@@ -31,7 +31,9 @@ import Testing
             let source = AgentKeptTranscriptTests.hub(cache).source(sessionID: "s1", summary: AgentKeptTranscriptTests.summary)
             if source.replayCount > 0 { sameTurn += 1 }
             let store = AgentChatStore(source: source)
-            while store.turns.last?.id != "t119" { await Task.yield() } // test: the suite's time limit bounds it
+            let waitDeadline34 = ContinuousClock.now + .seconds(60)
+            while store.turns.last?.id != "t119", ContinuousClock.now < waitDeadline34 { await Task.yield() } // test: the suite's time limit bounds it
+            if store.turns.last?.id != "t119" { Issue.record("timed out after 60 s waiting for: store.turns.last?.id != 't119'") }
             let elapsed = ContinuousClock.now - start
             samples.append(Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1000)
         }
