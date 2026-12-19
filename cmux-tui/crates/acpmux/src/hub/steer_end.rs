@@ -69,6 +69,10 @@ struct HandoffSteer {
     next_gen: u64,
     live: std::collections::BTreeSet<u64>,
     fallback: Option<Value>,
+    /// Set once graceful shutdown begins handing this session off to the next daemon: keeps the
+    /// live generations visible so an arriving early `end_turn` still yields (`WaitForNewer`),
+    /// while never retaining or publishing a fallback `end_turn`.
+    handed_off: bool,
 }
 
 /// Each chat's handoffs, by its acpmux session id, kept beside the chat's `Session` (only agy
@@ -113,6 +117,7 @@ impl<'a> HandoffSlot<'a> {
             h.live.clear();
             h.live.insert(0);
             h.fallback = None;
+            h.handed_off = false;
             0
         } else if let Some(h) = all.get_mut(&self.session.id)
             && h.turn_id == self.turn_id
@@ -142,15 +147,19 @@ impl<'a> HandoffSlot<'a> {
             && let Ok(value) = answer
             && value.get("stopReason").and_then(Value::as_str) == Some("end_turn")
         {
-            h.fallback = Some(value.clone());
+            if !h.handed_off {
+                h.fallback = Some(value.clone());
+            }
             HandoffOutcome::WaitForNewer
         } else if !has_newer && h.live.is_empty() {
-            if let Ok(value) = answer
+            if !h.handed_off
+                && let Ok(value) = answer
                 && ends_turn(value)
                 && h.fallback.take().is_some()
             {
                 HandoffOutcome::PublishFinal(value.clone())
-            } else if answer.is_err()
+            } else if !h.handed_off
+                && answer.is_err()
                 && let Some(fallback) = h.fallback.take()
             {
                 HandoffOutcome::PublishFallback(fallback)
@@ -178,7 +187,8 @@ impl Drop for HandoffSlot<'_> {
                 return;
             };
             h.live.remove(&g);
-            let fallback = if h.live.is_empty() { h.fallback.take() } else { None };
+            let fallback =
+                if !h.handed_off && h.live.is_empty() { h.fallback.take() } else { None };
             release_idle(&mut all, &self.session.id);
             fallback
         };
@@ -867,7 +877,10 @@ fn steer_entered_turn(answer: &Result<Value, RpcError>) -> bool {
 
 #[path = "steer_end_recovery.rs"]
 mod recovery;
-pub(super) use recovery::{RecoveredTurnWait, await_recovered_handoff, clear_handoffs_for_handoff};
+pub(super) use recovery::{
+    RecoveredTurnWait, await_recovered_handoff, clear_handoffs_for_handoff,
+    mark_handoffs_for_handoff,
+};
 
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "steer_end_tests.rs"]

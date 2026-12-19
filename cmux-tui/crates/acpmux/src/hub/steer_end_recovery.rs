@@ -44,9 +44,27 @@ pub(super) fn disarm_turn_handoff(session_id: &str, turn_id: &str) {
     }
 }
 
-/// Clears [`HANDOFFS`] entries for sessions this hub is handing off to the next daemon during
-/// graceful shutdown (`shutdown.rs` `start_shutdown`) so cancelled prompt/steer tasks never
-/// publish a stale `end_turn` fallback and close an in-flight Antigravity turn before seal.
+/// Marks [`HANDOFFS`] entries for sessions being handed off at `start_shutdown`: preserves live
+/// generations so an arriving early `end_turn` before host detachment still yields to the newer
+/// steer (`WaitForNewer`), while clearing any cached `fallback` so cancelled waiters cannot close
+/// the turn during takeover.
+pub(in crate::hub) fn mark_handoffs_for_handoff(
+    session_ids: &[String],
+    end_agents: bool,
+    keep: &std::collections::HashSet<String>,
+) {
+    let mut all = handoffs();
+    for id in session_ids {
+        if (!end_agents || keep.contains(id))
+            && let Some(h) = all.get_mut(id)
+        {
+            h.handed_off = true;
+            h.fallback = None;
+        }
+    }
+}
+
+/// Clears [`HANDOFFS`] entries for handed-off sessions after host detachment and waiter teardown.
 pub(in crate::hub) fn clear_handoffs_for_handoff(
     session_ids: &[String],
     end_agents: bool,

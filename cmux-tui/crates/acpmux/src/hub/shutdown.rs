@@ -158,7 +158,7 @@ impl Hub {
             (plan.end_agents, plan.keep.clone())
         };
         let ids: Vec<String> = self.sessions().into_iter().map(|s| s.id.clone()).collect();
-        super::steer_end::clear_handoffs_for_handoff(&ids, end_agents, &keep);
+        super::steer_end::mark_handoffs_for_handoff(&ids, end_agents, &keep);
         (end_agents, keep)
     }
 
@@ -469,6 +469,8 @@ impl Hub {
         if tokio::time::timeout(SHUTDOWN_GRACE + LOCK * 2, stop).await.is_err() {
             tracing::warn!("agents did not stop within {SHUTDOWN_GRACE:?}");
         }
+        let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
+        super::steer_end::clear_handoffs_for_handoff(&ids, end_agents, keep);
         let fallback =
             futures::future::join_all(host_fallback.iter().map(|s| self.end_unadopted_host(s)));
         if tokio::time::timeout(SHUTDOWN_GRACE + LOCK * 2, fallback).await.is_err() {
