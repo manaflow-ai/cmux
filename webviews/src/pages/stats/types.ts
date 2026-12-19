@@ -47,6 +47,8 @@ export interface StatsSummary {
   /** Ask to answer, summed over the answered questions, and the longest one. */
   permissionWaitMs?: number;
   permissionWaitMaxMs?: number;
+  /** Estimated agent wait avoided by automatic answers, if there were answered questions to compare with. */
+  permissionWaitAvoidedMs?: number;
   /** Times an agent hit a usage, rate or credit limit, or its account was refused. */
   limitErrors?: number;
   /** Agent turn time summed over sessions: two agents for an hour is two hours. */

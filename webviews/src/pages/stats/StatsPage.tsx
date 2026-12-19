@@ -110,6 +110,17 @@ function Summary({ summary, strings }: { summary: StatsSummary; strings: Strings
           </div>
         </section>
       )}
+      {summary.permissionAuto > 0 && (
+        <section className="stats-payoff" aria-label={strings.t("stats.autoAnswers.label")}>
+          <div className="stats-tile-label">{strings.t("stats.autoAnswers.label")}</div>
+          <div className="stats-payoff-value">{count(summary.permissionAuto)}</div>
+          {summary.permissionWaitAvoidedMs !== undefined && (
+            <div className="stats-payoff-detail">
+              {strings.format("stats.autoAnswers.waitAvoided", formatWait(summary.permissionWaitAvoidedMs, language))}
+            </div>
+          )}
+        </section>
+      )}
       <section className="stats-tiles">
         {tiles.map((tile) => (
           <div key={tile.key} className="stats-tile">
