@@ -48,9 +48,10 @@ final class FindBarView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func focus() {
-        pill.focusField()
-        if !pill.query.isEmpty { run(.forward) }
+    func open(text: String?, takeFocus: Bool, reopening: Bool) {
+        if let text { pill.query = text }
+        if takeFocus { pill.focusField() }
+        if text != nil || (reopening && !pill.query.isEmpty) { run(.forward) }
     }
 
     @objc func findNext() { run(.forward) }
@@ -68,6 +69,7 @@ final class FindBarView: NSView {
         let text = pill.query
         let caseSensitive = pill.matchCase
         findTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
             let result = await tab.find(text, direction: direction, caseSensitive: caseSensitive)
             guard !Task.isCancelled else { return }
             self?.show(result, for: text)

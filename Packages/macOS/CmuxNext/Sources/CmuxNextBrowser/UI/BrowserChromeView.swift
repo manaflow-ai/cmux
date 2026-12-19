@@ -111,6 +111,7 @@ public final class BrowserChromeView: NSView {
     var loads = BrowserPageLoads()
     private var showsStop = false
     var isToolbarHidden = false; var toolbarAnimationGeneration = 0
+    private var returningFromFind = false
     private var findBarPresented = false; var findBarFadingOut = false; private var findBarGeneration = 0
     /// The key-resize hold this chrome follows its pane through (FRAME OWNER S3, `BrowserChromeView+PaneMotion`); nil at rest.
     var paneMotionHold: PaneMotionHold?
@@ -203,24 +204,29 @@ public final class BrowserChromeView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    public func showFindBar() {
-        let findBar = self.findBar, wasHidden = findBar.isHidden
-        let needsFade = wasHidden || findBarFadingOut || findBar.alphaValue < 1
+    public func showFindBar(text: String? = nil, takeFocus: Bool = true) {
+        guard !returningFromFind else { return }
+        let findBar = self.findBar, reopening = shownFindBar == nil
+        let needsFade = reopening || findBar.alphaValue < 1
         findBarGeneration += 1; findBarPresented = true; findBarFadingOut = false
-        if wasHidden { findBar.isHidden = false; findBar.alphaValue = 0 }
+        if findBar.isHidden { findBar.isHidden = false; findBar.alphaValue = 0 }
         if needsFade { Motion.overlays.animate(.fadeIn, in: findBar) { findBar.animator().alphaValue = 1 } }
-        if wasHidden { updateOcclusion() }
-        findBar.focus()
+        if reopening { updateOcclusion() }
+        findBar.open(text: text, takeFocus: takeFocus, reopening: reopening)
     }
 
     public func hideFindBar() {
         guard let findBar = pageBars.findBarIfMade, !findBar.isHidden, !findBarFadingOut else { return }
+        // Resigning the editor can synchronously reapply the old keyboard target. Give the page
+        // focus before hiding the bar so dismissal cannot restart Find at the first match.
+        returningFromFind = true
+        defer { returningFromFind = false }
+        returnFocusToPage()
         findBarPresented = false; findBarFadingOut = true; findBarGeneration += 1; let gen = findBarGeneration
         Motion.overlays.animate(.fadeOut, in: findBar, { findBar.animator().alphaValue = 0 }, completion: { [weak self] in
             guard let self, self.findBarGeneration == gen, !self.findBarPresented else { return }
             self.findBarFadingOut = false; self.pageBars.findBarIfMade?.isHidden = true; self.updateOcclusion()
         })
-        returnFocusToPage()
     }
 
     func returnFocusToPage() {
