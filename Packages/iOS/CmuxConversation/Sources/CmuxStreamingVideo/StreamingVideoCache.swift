@@ -81,6 +81,21 @@ public actor StreamingVideoCache {
     public private(set) var fetchedBytes: Int64 = 0
     public private(set) var fetches = 0
     public private(set) var failures = 0
+    /// DEBUG: what happened, in order, in milliseconds from the first event (the HUD's trace).
+    public private(set) var trace: [String] = []
+    private var traceStart: ContinuousClock.Instant?
+
+    /// DEBUG: adds `event` to ``trace`` (at most 120 events).
+    public func note(_ event: String) {
+        #if DEBUG
+        let start = traceStart ?? clock.now
+        traceStart = start
+        guard trace.count < 120 else { return }
+        let elapsed = clock.now - start
+        let ms = elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000
+        trace.append("\(ms):\(event)")
+        #endif
+    }
     /// Set when a part went unanswered for the whole retry window: until then, a read of bytes
     /// not held fails at once, so the player's next request does not wait out another window
     /// (AVFoundation asks again after each failure, and the stream would buffer for ever).
@@ -269,7 +284,9 @@ public actor StreamingVideoCache {
         while true {
             try Task.checkCancellation()
             do {
+                note("r\(gap.lowerBound / 1024)k+\((gap.upperBound - gap.lowerBound) / 1024)k")
                 let bytes = try await source.read(offset: gap.lowerBound, length: Int(gap.upperBound - gap.lowerBound))
+                note("g\(gap.lowerBound / 1024)k")
                 fetches += 1
                 guard !bytes.isEmpty, Int64(bytes.count) <= gap.upperBound - gap.lowerBound else {
                     throw StreamingVideoError.malformed

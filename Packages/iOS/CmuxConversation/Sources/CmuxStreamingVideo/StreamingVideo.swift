@@ -29,6 +29,9 @@ public struct StreamingVideo {
 
     public static func isStream(_ url: URL) -> Bool { url.scheme == scheme }
 
+    /// The cache behind a stream's URL.
+    static func cache(for url: URL) -> StreamingVideoCache? { registry.stream(for: url)?.cache }
+
     /// Posted when a stream's read failed for good (the link stayed down for the retry window,
     /// or the file changed). ``failedStream(_:)`` names the stream; ``stream(_:isBehind:)`` matches it to a URL.
     public static let didFail = Notification.Name("cmux.streaming-video.did-fail")
@@ -92,7 +95,8 @@ public struct StreamingVideo {
         guard let stream = registry.stream(for: url) else { return nil }
         let cache = stream.cache
         return Stats(byteCount: cache.source.byteCount, heldBytes: await cache.heldRanges.byteCount,
-                     fetchedBytes: await cache.fetchedBytes, fetches: await cache.fetches, failures: await cache.failures)
+                     fetchedBytes: await cache.fetchedBytes, fetches: await cache.fetches, failures: await cache.failures,
+                     trace: await cache.trace)
     }
 
     public struct Stats: Sendable, Equatable {
@@ -101,6 +105,8 @@ public struct StreamingVideo {
         public var fetchedBytes: Int64
         public var fetches: Int
         public var failures: Int
+        /// DEBUG: the stream's events (``StreamingVideoCache/trace``).
+        public var trace: [String] = []
     }
 
     /// Forgets every stream and its cached bytes (tests, sign-out).
@@ -205,6 +211,11 @@ enum StartTiming {
         let ms = Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
         StreamingVideo.log.info("video.first_frame mode=\(watch.mode, privacy: .public) ms=\(ms, privacy: .public)")
         firstFrameMs[key] = ms
+        #if DEBUG
+        if let url = (player.currentItem?.asset as? AVURLAsset)?.url, let cache = StreamingVideo.cache(for: url) {
+            Task { await cache.note("FIRST") }
+        }
+        #endif
     }
 
     private struct Watch {

@@ -38,6 +38,11 @@ final class StreamingVideoLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
         StreamingVideo.log.info("video.range start=\(start, privacy: .public) end=\(end, privacy: .public) to_end=\(dataRequest.requestsAllDataToEndOfResource, privacy: .public)")
         let request = LoadingRequest(loadingRequest)
         let key = ObjectIdentifier(loadingRequest)
+        #if DEBUG
+        let traced = cache
+        let event = "q\(start / 1024)k-\(dataRequest.requestsAllDataToEndOfResource ? "end" : "\(end / 1024)k")"
+        Task { await traced.note(event) }
+        #endif
         // Held while the task is made, so its end (``forget``) never runs before it is recorded.
         lock.lock()
         defer { lock.unlock() }
@@ -74,6 +79,11 @@ final class StreamingVideoLoader: NSObject, AVAssetResourceLoaderDelegate, @unch
     func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel loadingRequest: AVAssetResourceLoadingRequest) {
         let key = ObjectIdentifier(loadingRequest)
         lock.withLock { tasks.removeValue(forKey: key) }?.cancel()
+        #if DEBUG
+        let traced = cache
+        let event = "x\((loadingRequest.dataRequest?.currentOffset ?? -1) / 1024)k"
+        Task { await traced.note(event) }
+        #endif
     }
 
     private func forget(_ key: ObjectIdentifier) {

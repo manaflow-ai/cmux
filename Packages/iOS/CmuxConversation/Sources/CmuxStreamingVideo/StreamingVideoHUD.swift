@@ -70,7 +70,7 @@ public final class StreamingVideoHUD: UILabel {
             guard let self else { return }
             let line = "\(mode) · first frame \(first) · \(held) · loaded to \(buffered) · \(state)\(failed)"
             self.text = " " + line + " "
-            self.accessibilityValue = "mode=\(mode) first_frame_ms=\(StartTiming.firstFrameMs[ObjectIdentifier(player)] ?? -1) state=\(state) bytes=\(fileBytes)\(failed)"
+            self.accessibilityValue = "mode=\(mode) first_frame_ms=\(StartTiming.firstFrameMs[ObjectIdentifier(player)] ?? -1) state=\(state) bytes=\(fileBytes)\(failed) trace=\((stats?.trace ?? []).joined(separator: ","))"
             self.sizeToFit()
             self.invalidateIntrinsicContentSize()
             self.superview?.setNeedsLayout()

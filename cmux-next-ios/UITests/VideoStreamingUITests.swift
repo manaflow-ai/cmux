@@ -263,7 +263,13 @@ final class VideoStreamingUITests: XCTestCase {
 
     @MainActor
     private func result(_ name: String, _ hud: XCUIElement) {
-        print("VIDEOSTREAM-RESULT \(name)-end hud=\(hud.value as? String ?? "")")
+        let value = hud.value as? String ?? ""
+        print("VIDEOSTREAM-RESULT \(name)-end hud=\(value)")
+        // The HUD's trace (each request, read and the first frame, in ms) for the report.
+        let trace = XCTAttachment(string: value)
+        trace.name = "videostream~~\(name)-trace"
+        trace.lifetime = .keepAlways
+        add(trace)
     }
 
     private func waitFor(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
