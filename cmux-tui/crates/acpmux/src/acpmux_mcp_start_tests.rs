@@ -167,10 +167,11 @@ async fn a_chief_gateway_starts_a_machine_with_only_its_owners_scope() {
     crate::test_exec::write_executable(
         &cli,
         r#"#!/bin/sh
-[ "$*" = "--app-socket /owner.sock vm resume owned --json" ] || exit 1
+[ "$*" = "--app-socket /owner.sock vm --require-app-socket resume owned --json" ] || exit 1
 [ "$CMUX_SOCKET_PATH" = "/owner.sock" ] || exit 2
 [ -z "$CMUX_CLOUD_ACCESS_TOKEN$CMUX_TOKEN$CMUX_VM_API_KEY$CMUX_CLOUD_V2_TOKEN$CMUX_CLOUD_V2_TEAM" ] || exit 3
 [ "$CMUX_BUILD_SPACE" = "dev:desk" ] || exit 4
+[ -z "$CMUX_VM_CONFIG$CMUX_VM_DEFAULT_CONFIG$CMUX_VM_BASE_URL$CMUX_VM_TEAM_ID$CMUX_PLATFORM_ORIGIN" ] || exit 5
 printf '%s\n' '{"name":"verified"}'
 "#,
     );

@@ -149,6 +149,16 @@ fn a_gone_chief_app_link_reaches_the_builds_own_app() {
         link,
         "a direct owner bypassed the app binding"
     );
+    let separate = |key: &str| {
+        if key == "CMUX_CHIEF_HOME" {
+            Some(home.path().join("another-root").into_os_string())
+        } else {
+            direct(key)
+        }
+    };
+    for pin in [&link, &home.path().join(".local/state/cmux/cmux-nightly.sock")] {
+        assert_eq!(nightly(pin).control_socket_for(home.path(), separate), *pin);
+    }
     std::fs::remove_file(&link).unwrap();
     let other = home.path().join(".local/state/cmux-next/cmux-debug-x.sock");
     std::fs::write(&other, b"").unwrap();

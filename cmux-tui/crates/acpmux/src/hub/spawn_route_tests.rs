@@ -1057,3 +1057,70 @@ async fn a_missing_chief_preset_is_refused_at_respawn() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_discovered_cmux_model_keeps_the_owner_issuer_and_helper() {
+    use crate::config::{CMUX_MODELS_PROFILE, add_cmux_models, chief_builtins::APP_ROUTE};
+    use cmux_cloud_client::backend::Backend;
+    let root = tempfile::tempdir().unwrap();
+    let owner = root.path().join("owner's cli");
+    let control = root.path().join("owner control.sock");
+    std::fs::create_dir(root.path().join("tui")).unwrap();
+    std::fs::write(root.path().join("tui/build-space"), "").unwrap();
+    crate::test_exec::write_executable(
+        &owner,
+        &format!(
+            r#"#!/bin/sh
+[ "$1" = "--app-socket" ] && [ "$2" = "{}" ] || exit 1
+[ -z "$CMUX_PLATFORM_ORIGIN" ] || exit 2
+printf '%s\n' '{{"api_origin":"{}","access_token":"fixture"}}'
+"#,
+            control.display(),
+            Backend::Production.owner_api()
+        ),
+    );
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id":"chief-model","name":"model",
+        "harness":CMUX_MODELS_PROFILE,"cwd":root.path(),"status":"idle",
+        "createdAt":1,"updatedAt":1
+    }))
+    .unwrap();
+    let mut profiles = BTreeMap::new();
+    add_cmux_models(
+        &mut profiles,
+        Some("claude".into()),
+        "/launcher/cmux",
+        Some(Backend::Development.platform().into()),
+    );
+    let profile = profiles.get(CMUX_MODELS_PROFILE).unwrap();
+    let mut launch = profile.clone();
+    for (k, v) in [
+        (APP_ROUTE, "1".to_owned()),
+        ("CMUX_CHIEF_HOME", root.path().display().to_string()),
+        ("CMUX_CHIEF_OWNER_SOCKET", root.path().join("owner.sock").display().to_string()),
+        ("CMUX_SOCKET_PATH", control.display().to_string()),
+        ("CMUX_BIN", owner.display().to_string()),
+    ] {
+        launch.env.insert(k.into(), v);
+    }
+    let mut custom = launch.clone();
+    requirements::prepare_chief_route(&meta, &mut custom, profile, false).await.unwrap();
+    assert_eq!(custom.argv, profile.argv);
+    requirements::prepare_chief_route(&meta, &mut launch, profile, true).await.unwrap();
+    assert_eq!(
+        launch.env.get("ANTHROPIC_BASE_URL"),
+        Some(&crate::byo_endpoint::cmux_models_base(Backend::Production.platform()))
+    );
+    let helper: Value = serde_json::from_str(launch.argv.last().unwrap()).unwrap();
+    let helper = helper.get("apiKeyHelper").and_then(Value::as_str).unwrap();
+    assert!(
+        !helper.contains("launcher")
+            && helper.contains("--expect-api-origin=")
+            && helper.contains(Backend::Production.owner_api()),
+        "{helper}"
+    );
+    assert!(helper.contains("--app-socket") && helper.contains(&control.display().to_string()));
+    std::fs::remove_file(owner).unwrap();
+    let mut absent = custom;
+    assert!(requirements::prepare_chief_route(&meta, &mut absent, profile, true).await.is_err());
+}

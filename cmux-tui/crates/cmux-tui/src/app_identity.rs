@@ -168,21 +168,19 @@ impl AppIdentity {
         if path.exists() {
             return path.clone();
         }
+        // Restored sessions also support direct pins outside the Chief
+        // home. Neither fallback below may change an explicit owner route.
+        if env("CMUX_CHIEF_OWNER_SOCKET").is_some_and(|v| !v.is_empty())
+            && env("CMUX_CHIEF_HOME").is_some_and(|v| !v.is_empty())
+        {
+            return path.clone();
+        }
         // A Chief's link to the app (`<chief home>/state/app.sock`, ChiefAppLinks) that is gone
         // or dangles while this build's own app answers: an app instance that quit removed it
         // and the relaunched one had not opened Home yet, so every `cmux browser` of the
         // Chief's agents said "no cmux app is running" for two hours while NIGHTLY ran
         // (2026-12-03 22:25 to 00:41). The build is the app the Chief's environment names.
         if is_chief_app_link(path) && own.exists() {
-            // A daemon restored from another app's terminal knows the
-            // Chief home, but the executable may belong to that other
-            // app. Never substitute its socket for a missing link.
-            if env("CMUX_CHIEF_OWNER_SOCKET").is_some_and(|v| !v.is_empty())
-                && env("CMUX_CHIEF_HOME")
-                    .is_some_and(|v| Path::new(&v).join("state/app.sock") == *path)
-            {
-                return path.clone();
-            }
             return own;
         }
         let pre_move_folder = path.parent().is_some_and(|parent| {

@@ -502,6 +502,11 @@ async fn restarted_codex(tag: &str, nightly: bool, direct: bool) {
                 .env("CMUX_CLOUD_ACCESS_TOKEN", "wrong-secret")
                 .env("CMUX_TOKEN", "wrong-secret")
                 .env("CMUX_VM_API_KEY", "wrong-secret")
+                .env("CMUX_VM_CONFIG", "wrong-launcher")
+                .env("CMUX_VM_DEFAULT_CONFIG", "wrong-launcher")
+                .env("CMUX_VM_BASE_URL", "wrong-launcher")
+                .env("CMUX_VM_TEAM_ID", "wrong-launcher")
+                .env("CMUX_PLATFORM_ORIGIN", "wrong-launcher")
                 .env("CMUX_CLOUD_API_URL", "https://wrong.invalid")
                 .env("CMUX_CLOUD_TEAM", "wrong-team")
                 .env("CMUX_CLOUD_V2_URL", "https://other.invalid")
@@ -712,6 +717,11 @@ printf '%s\n' '{{"access_token":"short-lived-fixture","api_origin":"https://owne
                     "CMUX_CLOUD_ACCESS_TOKEN",
                     "CMUX_TOKEN",
                     "CMUX_VM_API_KEY",
+                    "CMUX_VM_CONFIG",
+                    "CMUX_VM_DEFAULT_CONFIG",
+                    "CMUX_VM_BASE_URL",
+                    "CMUX_VM_TEAM_ID",
+                    "CMUX_PLATFORM_ORIGIN",
                     "CMUX_CLOUD_API_URL",
                     "CMUX_CLOUD_TEAM",
                 ] {

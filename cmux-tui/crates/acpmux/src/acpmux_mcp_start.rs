@@ -276,7 +276,16 @@ async fn machine_start(args: &Value) -> Value {
     };
     let cmux = crate::login_env::cmux_cli_or(crate::tool_env::var("CMUX_BIN"));
     let mut command = cmux_process::Command::new(cmux);
-    command.args(crate::tool_env::chief_app_args()).args(&argv);
+    let mut pins = crate::tool_env::chief_app_args().peekable();
+    if crate::tool_env::var("CMUX_CHIEF_OWNER_SOCKET").is_some_and(|v| !v.is_empty()) {
+        if pins.peek().is_none() {
+            return error_result("the Chief owner app is unavailable".into());
+        }
+        // Older CLIs cannot interpret this as a headless VM action.
+        command.args(pins).args(["vm", "--require-app-socket"]).args(argv.iter().skip(1));
+    } else {
+        command.args(&argv);
+    }
     crate::tool_env::bounded_child(&mut command);
     match run_bounded(command, "cmux", &argv, None, CLI_WAIT).await {
         Ok(out) => {

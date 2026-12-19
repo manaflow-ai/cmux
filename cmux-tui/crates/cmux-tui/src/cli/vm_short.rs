@@ -531,8 +531,40 @@ fn disk_cell(disk: Option<&Value>) -> String {
 /// `Some(exit code)` when `args` is a short `vm` verb and the cmux app is here; `None` leaves
 /// it to the VM API (vm.rs).
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
-    let (mut global, command) = super::parse_globals(args).ok()?;
-    let mut short = parse(&command)?;
+    let (mut global, mut command) = super::parse_globals(args).ok()?;
+    // The MCP launcher may use an older CLI. Put the required marker
+    // before the verb, so that CLI sees no valid VM API command.
+    let required = matches!(command.as_slice(), [noun, flag, ..] if noun=="vm" && flag=="--require-app-socket");
+    if required {
+        if global.app_socket.is_none() {
+            return Some(usage(&global, "--require-app-socket requires --app-socket"));
+        }
+        command.remove(1);
+        if let [_, verb, tail @ ..] = command.as_slice()
+            && verb == "new"
+        {
+            return Some(run(&global, "cloud new-machine", tail));
+        }
+    }
+    let mut short = match parse(&command) {
+        Some(short) => short,
+        None if required => return Some(usage(&global, "expected an app VM command")),
+        None => return None,
+    };
+    let owner = std::env::var_os(super::chief_target::OWNER_KEY).is_some_and(|v| !v.is_empty());
+    if required || owner {
+        if global.app_socket.is_none() && global.socket.is_none() {
+            global.app_socket = std::env::var_os(super::chief_target::APP_CONTROL_KEY)
+                .filter(|v| !v.is_empty())
+                .map(Into::into);
+            if global.app_socket.is_none() {
+                return Some(usage(&global, "the Chief owner app is unavailable"));
+            }
+        }
+        // Includes a signed-out owner and a vm_ id absent from the list.
+        // Neither authorizes the direct API's separately stored account.
+        short.api_verb = false;
+    }
     if short.cloud_verb == "move" {
         restore_machine(&mut short, global.machine.take());
     }
@@ -553,8 +585,9 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         return Some(usage(&global, &message));
     }
     let env = |name: &str| std::env::var(name).ok();
-    let api_credential = super::vm::has_own_credential(&env)
-        || cmux_vm::token::load(&env).is_ok_and(|token| token.is_some());
+    let api_credential = short.api_verb
+        && (super::vm::has_own_credential(&env)
+            || cmux_vm::token::load(&env).is_ok_and(|token| token.is_some()));
     let listed =
         match app_list(&short, super::cloud_start_chat::app_machines(&global), api_credential) {
             Ok(listed) => listed,

@@ -108,6 +108,9 @@ pub(super) async fn prepare_chief_route(
     // discovered built-in may ask the app for a credential.
     let bundled = bridge && discovered && crate::config::bundled_cloud_v2(&profile.argv);
     cloud::check_exclusions(&p.env, bundled).map_err(RpcError::invalid_params)?;
+    if discovered && meta.harness == crate::config::CMUX_MODELS_PROFILE {
+        cloud::prepare_models(p, profile).await.map_err(RpcError::invalid_params)?;
+    }
     if bridge || profile.family.as_deref() == Some(crate::config::CLOUD_V2_PROFILE) {
         if bundled && p.argv != profile.argv {
             return Err(RpcError::invalid_params("Chief Cloud bridge arguments changed"));

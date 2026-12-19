@@ -13,6 +13,11 @@ pub(crate) const LAUNCHER_KEYS: &[&str] = &[
     "CMUX_API_TOKEN",
     "CMUX_TOKEN",
     "CMUX_VM_API_KEY",
+    "CMUX_VM_CONFIG",
+    "CMUX_VM_DEFAULT_CONFIG",
+    "CMUX_VM_BASE_URL",
+    "CMUX_VM_TEAM_ID",
+    "CMUX_PLATFORM_ORIGIN",
     "CMUX_CLOUD_API_URL",
     "CMUX_CLOUD_TEAM",
     "CMUX_PLATFORM_URL",
@@ -123,27 +128,7 @@ pub(crate) async fn prepare_bridge(
     if !bundled {
         return Ok(());
     }
-    let get = |k: &str| env.get(k).cloned();
-    let app = App::from_env(get).ok_or("no app link for the Chief Cloud bridge")?;
-    if env.get(cmux_build_space::ENV).map(String::as_str)
-        != app.space()?.as_ref().map(BuildSpace::as_str)
-    {
-        return Err("the Chief owner's build space changed during launch".into());
-    }
-    let cli = get("CMUX_BIN")
-        .filter(|s| !s.is_empty())
-        .ok_or("no bundled cmux CLI for the Chief Cloud bridge")?;
-    // The bridge fixes its destination at startup. If the socket is
-    // absent, never let a later successful mint go to its local default.
-    let mut command = tokio::process::Command::new(&cli);
-    command.arg("--app-socket").arg(&app.control);
-    for &key in LAUNCHER_KEYS {
-        command.env_remove(key);
-    }
-    command.envs(env.iter().filter(|(k, _)| super::ROUTE_KEYS.contains(&k.as_str())));
-    let origin = crate::hosted_mcp::run_mint(command, bridge_issuer)
-        .await
-        .map_err(|why| format!("Chief Cloud bridge could not verify the owner's API: {why}"))?;
+    let (cli, app, origin) = owner_issuer(env).await?;
     env.insert("CMUX_CLOUD_V2_URL".into(), format!("{origin}/v1/cloud/v2"));
     let argv = serde_json::json!([
         cli,
@@ -155,6 +140,76 @@ pub(crate) async fn prepare_bridge(
         format!("--expect-api-origin={origin}")
     ]);
     env.insert("CMUX_CLOUD_V2_TOKEN_COMMAND".into(), argv.to_string());
+    Ok(())
+}
+
+/// Cloud and built-in cmux models both have to bind their refresh
+/// commands to the same account backend that supplied the endpoint.
+#[cfg(unix)]
+async fn owner_issuer(
+    env: &std::collections::BTreeMap<String, String>,
+) -> Result<(String, App, String), String> {
+    let get = |k: &str| env.get(k).cloned();
+    let app = App::from_env(get).ok_or("no app link for the Chief app route")?;
+    if env.get(cmux_build_space::ENV).map(String::as_str)
+        != app.space()?.as_ref().map(BuildSpace::as_str)
+    {
+        return Err("the Chief owner's build space changed during launch".into());
+    }
+    let cli = get("CMUX_BIN")
+        .filter(|s| !s.is_empty())
+        .ok_or("no bundled cmux CLI for the Chief app route")?;
+    // The bridge fixes its destination at startup. If the socket is
+    // absent, never let a later successful mint go to its local default.
+    let mut command = tokio::process::Command::new(&cli);
+    command.arg("--app-socket").arg(&app.control);
+    for &key in LAUNCHER_KEYS {
+        command.env_remove(key);
+    }
+    command.envs(env.iter().filter(|(k, _)| super::ROUTE_KEYS.contains(&k.as_str())));
+    let origin = crate::hosted_mcp::run_mint(command, bridge_issuer)
+        .await
+        .map_err(|why| format!("Chief app route could not verify the owner's API: {why}"))?;
+    Ok((cli, app, origin))
+}
+
+/// Discovery captures the launcher's platform and helper before the
+/// parent app is known. Replace both for this built-in profile only.
+#[cfg(unix)]
+pub(crate) async fn prepare_models(
+    launch: &mut crate::config::HarnessProfile,
+    profile: &crate::config::HarnessProfile,
+) -> Result<(), String> {
+    use crate::run_elsewhere::shell_quote;
+    use cmux_cloud_client::backend::Backend;
+    let [_, settings, _] = profile.argv.as_slice() else {
+        return Err("unrecognized cmux models launcher".into());
+    };
+    if settings != "--settings" || launch.argv != profile.argv {
+        return Err("Chief cmux model arguments changed".into());
+    }
+    let (cli, app, origin) = owner_issuer(&launch.env).await?;
+    let backend =
+        Backend::of_owner_api(&origin).ok_or("no known cmux model backend for the owning app")?;
+    let base = crate::byo_endpoint::cmux_models_base(backend.platform());
+    let socket = app.control.to_str().ok_or("invalid Chief control path")?;
+    let helper = format!(
+        "{} --app-socket {} auth token --expect-api-origin={}",
+        shell_quote(&cli),
+        shell_quote(socket),
+        shell_quote(&origin)
+    );
+    let settings = launch.argv.last_mut().ok_or("missing cmux model settings")?;
+    *settings = crate::byo_endpoint::cmux_models_settings(&helper);
+    let exclude = launch
+        .env
+        .get(crate::agent_env::EXCLUDE_MARKER)
+        .map(|s| crate::agent_env::patterns(s))
+        .unwrap_or_default();
+    if crate::agent_env::excluded("ANTHROPIC_BASE_URL", &exclude) {
+        return Err("Chief cmux models require ANTHROPIC_BASE_URL".into());
+    }
+    launch.env.insert("ANTHROPIC_BASE_URL".into(), base);
     Ok(())
 }
 

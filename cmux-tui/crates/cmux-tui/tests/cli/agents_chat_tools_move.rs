@@ -251,3 +251,50 @@ print('{"status":"moved","place":"cloud"}')
         assert!(!run(&p.join("missing.sock"), !socket).status.success());
     }
 }
+
+#[test]
+fn a_pinned_machine_never_contacts_the_vm_api_when_its_owner_is_gone() {
+    let home = tempfile::tempdir().unwrap();
+    let app = home.path().join("gone.sock");
+    for required in [false, true] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let contacted = std::thread::spawn(move || {
+            loop {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    return true;
+                }
+                if rx.recv_timeout(std::time::Duration::from_millis(5)).is_ok() {
+                    return listener.accept().is_ok();
+                }
+            }
+        });
+        let mut cmd = Command::new(bin());
+        cmd.env("HOME", home.path())
+            .env("CMUX_CHIEF_OWNER_SOCKET", home.path().join("owner.sock"))
+            .env("CMUX_CHIEF_HOME", home.path())
+            .env("CMUX_SOCKET_PATH", &app)
+            .env("CMUX_VM_BASE_URL", endpoint)
+            .env("CMUX_VM_TEAM_ID", "wrong-launcher")
+            .env("CMUX_VM_API_KEY", "fixture")
+            .arg("--app-socket")
+            .arg(&app)
+            .arg("vm");
+        if required {
+            cmd.arg("--require-app-socket");
+        }
+        let result = cmd.args(["resume", "vm_lost", "--json"]).output().unwrap();
+        let _ = tx.send(());
+        assert!(!contacted.join().unwrap(), "unrelated VM API contacted");
+        let text = String::from_utf8_lossy(&result.stdout).to_string()
+            + &String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success()
+                && (text.contains("gone.sock") || text.contains("socket") || text.contains("app")),
+            "{text}"
+        );
+    }
+}
