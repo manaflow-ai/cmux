@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/50444438376",
+  "recorded_at": "2026-12-19T04:47:56Z",
+  "reason": "cmux-tui 9d6ac844d06a changes the image's cmux-tui (pinned c5ba4d6eb722)",
+  "dry_run": false,
+  "cmux_tui": "9d6ac844d06ae1af24e1e481d5bb059b1bff1b99",
+  "fixes": [
+    {
+      "sha": "cbca230f684399148d7a4fe1e377dd30253f7ab0",
+      "mergedAt": "2026-12-18T20:06:37-08:00",
+      "subject": "fix(acpmux,webviews): keep live Antigravity subagents running across turn end, restart, and reload (#86535)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-19T04:47:56Z",
+    "snapshot_id": "sh-ee25449cc13749498f88777a25455ac1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 50444438376): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "bea9c83fb61d04f1a777bd014aeb58e34e582f92",
+    "image": "cloud-native-auto-9d6ac844-50444438376-1",
+    "revision": "ci-50444438376-1",
+    "at": "2026-12-19T04:47:56Z"
+  },
+  "rolled_back": false
+}
