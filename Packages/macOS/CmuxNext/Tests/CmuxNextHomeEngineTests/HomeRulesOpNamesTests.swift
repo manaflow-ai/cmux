@@ -21,6 +21,8 @@ import Testing
         var call: String
         /// Matches the wrapper's declaration line.
         var declaration: String?
+        /// Whether the wrapper executes on the global executor and is safe for a blocking op.
+        var isAsync: Bool = false
     }
 
     static let callers: [Caller] = [
@@ -31,6 +33,7 @@ import Testing
         Caller(call: #"\bHomeChiefRenameFailure\.ruled\("#, declaration: #"static func ruled\("#),
         // The instance calls add `chief_home.`; the static `rule` (#69461) takes a full name.
         Caller(call: #"\bChiefHomeRules\(\)\.call(?:JSON)?\("#, declaration: #"package func call<In: Encodable, Out: Decodable>\(_ name: String, _ input: In\) throws"#),
+        Caller(call: #"\bChiefHomeRules\(\)\.callOffMain\("#, declaration: #"package func callOffMain<In: Encodable, Out: Decodable>\(_ name: String, _ input: In\) async throws"#, isAsync: true),
         Caller(call: #"\bChiefHomeRules\.rule\("#, declaration: #"package static func rule<In: Encodable, Out: Decodable>\(_ op"#),
         Caller(call: #"\bSidebarRules\.call\("#, declaration: #"enum SidebarRules\b"#),
         Caller(call: #"\bSelf\.timing\("#, declaration: #"static func timing\(_ op: String"#),
@@ -129,11 +132,12 @@ import Testing
     }
 
     /// Every op name the app's Swift passes to a home rules caller, with the files that name it.
-    static func namedOps() throws -> [String: Set<String>] {
+    static func namedOps(synchronousOnly: Bool = false) throws -> [String: Set<String>] {
         let files = try Self.swiftFiles()
         var named: [String: Set<String>] = [:]
         var silent: [String] = []
         for caller in Self.callers {
+            if synchronousOnly && caller.isAsync { continue }
             let areas = try #require(try Self.areas(of: caller, in: files), "no declaration of \(caller.call) forwards a name to the home rules")
             #expect(areas.count == 1, "\(caller.call) adds different areas in different modules: \(areas.sorted())")
             var found = 0
@@ -168,7 +172,7 @@ import Testing
         let known = Set(try HomeRules.call("ops.list", HomeRules.Empty()) as [String])
         #expect(Set(classes.keys) == known, "ops.classes and ops.list disagree")
         #expect(Set(classes.values).isSubset(of: ["constant", "derived", "blocking"]), "\(Set(classes.values))")
-        let blocking = try Self.namedOps().keys.filter { classes[$0] == "blocking" }.sorted()
+        let blocking = try Self.namedOps(synchronousOnly: true).keys.filter { classes[$0] == "blocking" }.sorted()
         #expect(blocking.isEmpty, "blocking ops called synchronously (give each an async, nonisolated wrapper): \(blocking)")
     }
 
