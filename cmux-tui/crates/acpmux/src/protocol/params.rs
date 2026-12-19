@@ -138,6 +138,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "peerHops",
     "peerRowBatches",
     "personDecision",
+    "pinHere",
     "personKey",
     "personStop",
     "personVerified",
