@@ -16,6 +16,12 @@ public enum IPhoneConnectionKind: String, Sendable, Hashable, Codable, CaseItera
     /// The raw value of the Cable driver's ``IPhoneDriverKind`` once it joins the registry. The app counts Cable as
     /// usable only when a registered driver has it, so Automatic stays on Bluetooth until then.
     public static let cableDriverName = "cable"
+
+    /// Whether the Cable driver answered ready for one phone, from that phone's last driver readiness by driver name.
+    /// A Cable driver that is missing, needs setup (its tunnel down, say) or is unavailable leaves Automatic on Bluetooth.
+    public static func cableDriverReady(_ readiness: [String: IPhoneDriverReadiness]) -> Bool {
+        readiness[cableDriverName] == .ready
+    }
 }
 
 /// Cable's setup steps, in the order the person does them (`connection::CableStep`).
@@ -140,7 +146,7 @@ public struct IPhoneConnectionRules {
         try? PhoneRules.decode(IPhoneCableFacts.self, "facts", "iphone_cable_facts", readings.fields, what: "the Cable checks")
     }
 
-    /// The connection for a phone with `facts` under `preference`; `cableDriver`: whether this app has the Cable driver.
+    /// The connection for a phone with `facts` under `preference`; `cableDriver`: whether the Cable driver is registered and answered ready for this phone.
     public static func status(_ facts: IPhoneCableFacts, preference: IPhoneConnectionPreference, cableDriver: Bool) -> IPhoneConnectionStatus? {
         struct Reply: Decodable {
             struct Step: Decodable { let id: IPhoneCableStep; let state: IPhoneConnectionStatus.StepState }

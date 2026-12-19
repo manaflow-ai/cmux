@@ -349,7 +349,8 @@ pub struct Choice {
 }
 
 /// Picks the connection: the person's choice when they made one, else Cable when every Cable step
-/// is done and this app has the Cable driver (`cable_driver`), else Bluetooth. A Cable choice is
+/// is done and the Cable driver is registered and answered ready for the phone (`cable_driver`),
+/// else Bluetooth. A Cable choice is
 /// kept even while its steps are not done (no silent switch to Bluetooth); `step` says which is left.
 pub fn choose(preference: Preference, facts: &CableFacts, cable_driver: bool) -> Choice {
     let blocker = facts.blocker();

@@ -9,9 +9,18 @@ extension PhoneService {
         drivers.drivers.all.contains { $0.kind.rawValue == IPhoneConnectionKind.cableDriverName }
     }
 
+    /// Whether phone `udid` can use Cable now: a registered Cable driver that answered ready for it when last asked.
+    /// Registered alone is not enough: Automatic stays on Bluetooth while the driver itself needs setup.
+    public func cableDriverReady(_ udid: String?) -> Bool {
+        guard let udid, hasCableDriver else { return false }
+        let readiness = Dictionary(drivers.lastReadiness(udid).map { ($0.key.rawValue, $0.value) }) { $1 }
+        return IPhoneConnectionKind.cableDriverReady(readiness)
+    }
+
     /// The status phone's connection and why (nil before Cable's checks are read, or with rules that don't answer).
     public var connectionStatus: IPhoneConnectionStatus? {
-        cableFacts.flatMap { IPhoneConnectionRules.status($0, preference: connectionPreference(), cableDriver: hasCableDriver) }
+        let ready = cableDriverReady(Self.statusPhone(devices)?.id.raw)
+        return cableFacts.flatMap { IPhoneConnectionRules.status($0, preference: connectionPreference(), cableDriver: ready) }
     }
 
     /// `device`'s connection, its Cable checks read now (`phone.status`). Nil for a phone that isn't a real iPhone,
@@ -19,7 +28,7 @@ extension PhoneService {
     public func connectionStatus(for device: PhoneDevice, trusted: Bool?, developerMode: Bool?) async -> IPhoneConnectionStatus? {
         guard device.mode == .device,
               let facts = await readCableFacts(device, trusted: trusted, developerMode: developerMode) else { return nil }
-        return IPhoneConnectionRules.status(facts, preference: connectionPreference(), cableDriver: hasCableDriver)
+        return IPhoneConnectionRules.status(facts, preference: connectionPreference(), cableDriver: cableDriverReady(device.id.raw))
     }
 
     /// Cable's checks for `phone` (nil: no real iPhone, checked as such), or nil without a reader.

@@ -116,7 +116,18 @@ import Testing
         let service = PhoneService(backend: XcodePhoneBackend(runner: FakePhoneRunner()), recordings: folder.appending(path: "recordings"),
                                    scratch: folder.appending(path: "scratch"))
         #expect(!service.hasCableDriver)
+        #expect(!service.cableDriverReady("00008140-0000000000000001"), "no Cable driver: Automatic is Bluetooth")
         #expect(service.connectionStatus == nil, "nothing read yet")
+    }
+
+    /// Automatic counts on Cable only when its driver answered ready for that phone: a driver that is missing, needs
+    /// setup or is unavailable leaves the phone on Bluetooth, and Bluetooth's readiness never stands in for it.
+    @Test func cableCountsOnlyWhenItsDriverIsReady() {
+        #expect(!IPhoneConnectionKind.cableDriverReady([:]))
+        #expect(!IPhoneConnectionKind.cableDriverReady(["bluetooth": .ready]))
+        #expect(!IPhoneConnectionKind.cableDriverReady(["cable": .needsSetup("Open Xcode once.")]))
+        #expect(!IPhoneConnectionKind.cableDriverReady(["cable": .unavailable("No Xcode.")]))
+        #expect(IPhoneConnectionKind.cableDriverReady(["cable": .ready]))
     }
 
     /// An absent or untrusted phone is asked nothing but devicectl's version; a trusted one its details and its
