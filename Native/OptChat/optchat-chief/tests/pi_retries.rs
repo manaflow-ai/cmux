@@ -1,0 +1,186 @@
+//! The stock pi-acp adapter sends retry notices on the same channel
+//! as the answer and can finish with end_turn after the last failure.
+mod common;
+
+use common::*;
+use optchat_chief::acpmux::Family;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+const START: &str = "Retrying (attempt 1/3, waiting 2s)...";
+const END: &str = "Retry finished, resuming.";
+
+fn chunk(text: &str) -> Value {
+    update(
+        "agent_message_chunk",
+        json!({"content":{"type":"text","text":text}}),
+    )
+}
+
+fn drive(exe: &str, events: Vec<Value>) -> (String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Arc::new(Mutex::new(Owner {
+        summary: Some(summary()),
+        ..Default::default()
+    }));
+    let mut cfg = settings(dir.path());
+    cfg.harness = "personal-pi".into();
+    cfg.effort = None;
+    cfg.families.insert("personal-pi".into(), Family::Other);
+    cfg.other_preset = Some("optchat-chief-other-1a2b3c4d".into());
+    let mut h = Harness::configured(
+        dir,
+        Box::new(move |_, _| {
+            let mut out = vec![json!({"dir":"mux","kind":"turn_started","msg":{}})];
+            out.extend(events.clone());
+            out.push(json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}));
+            out
+        }),
+        owner,
+        cfg,
+        Arc::new(|_| {}),
+    );
+    let mut profiles = catalog();
+    profiles["harnesses"]["personal-pi"] = json!({"kind":"acp","argv":[exe],"family":"pi"});
+    h.agents.inner.lock().unwrap().catalog = Some(profiles);
+    h.connect();
+    h.say("user_local", "Check the report.");
+    h.step_to_prompts(1);
+    h.settle_posts();
+    assert_eq!(h.agents.inner.lock().unwrap().prompts.len(), 1);
+    let posts = h.owner.lock().unwrap().sends();
+    assert_eq!(posts.len(), 1, "{posts:?}");
+    let memory = h
+        .log()
+        .into_iter()
+        .map(|(_, t)| t)
+        .collect::<Vec<_>>()
+        .join("\n");
+    (posts[0].1.clone(), memory)
+}
+
+fn exhausted() -> Vec<Value> {
+    vec![
+        chunk(START),
+        chunk("Retrying (attempt 2/3, waiting 4s)..."),
+        chunk("Retrying (attempt 3/3, waiting 8s)..."),
+        chunk(END),
+    ]
+}
+
+#[test]
+fn an_exhausted_pi_retry_is_a_visible_failure_not_a_fake_success() {
+    let (post, memory) = drive("/opt/bin/pi-acp", exhausted());
+    assert!(post.contains("Pi") && post.contains("no answer"), "{post}");
+    assert!(
+        !post.contains("429"),
+        "the adapter never identified the cause"
+    );
+    assert!(!memory.contains(START) && !memory.contains(END), "{memory}");
+}
+
+#[test]
+fn a_pi_retry_that_succeeds_keeps_the_actual_answer() {
+    for middle in [true, false] {
+        let mut events = vec![chunk(START)];
+        if middle {
+            events.push(chunk("IVY-704"));
+        }
+        events.push(chunk(END));
+        if !middle {
+            events.push(chunk("IVY-704"));
+        }
+        let (post, memory) = drive("pi-acp", events);
+        assert_eq!(post, "IVY-704");
+        assert!(
+            memory.contains("IVY-704") && !memory.contains(START) && !memory.contains(END),
+            "{memory}"
+        );
+    }
+}
+
+#[test]
+fn an_exhausted_retry_after_a_tool_cannot_promote_earlier_progress() {
+    let mut events = vec![
+        chunk("Checking now."),
+        update(
+            "tool_call",
+            json!({"toolCallId":"x","status":"in_progress","title":"Bash","rawInput":{"command":"date"}}),
+        ),
+        update(
+            "tool_call_update",
+            json!({"toolCallId":"x","status":"completed","rawOutput":{"exit_code":0}}),
+        ),
+    ];
+    events.extend(exhausted());
+    let (post, memory) = drive("pi-acp", events);
+    assert!(
+        post.contains("no answer") && !post.contains("Checking now."),
+        "{post}"
+    );
+    assert!(memory.contains("date") && !memory.contains(END), "{memory}");
+}
+
+#[test]
+fn other_adapters_quoted_notices_and_identified_messages_remain_text() {
+    assert!(drive("/alt/pi", exhausted()).0.contains(END));
+    assert_eq!(
+        drive(
+            "pi-acp",
+            vec![chunk("The text was: Retry finished, resuming.")]
+        )
+        .0,
+        "The text was: Retry finished, resuming."
+    );
+    assert_eq!(drive("pi-acp", vec![chunk(END)]).0, END);
+    let mut literal = chunk(START);
+    literal["msg"]["params"]["update"]["messageId"] = json!("m-1");
+    assert_eq!(drive("pi-acp", vec![literal]).0, START);
+}
+
+#[test]
+fn adopting_a_pi_retry_skips_progress_even_when_the_profile_changed_during_restart() {
+    use optchat_chief::turn::{Orphan, adopt_orphan};
+    for before in [1, 2, 3] {
+        for text in [false, true] {
+            let h = Harness::new(default_script());
+            let orphan = Orphan {
+                session: "orphan-pi".into(),
+                after: before,
+                owner_stopped: true,
+            };
+            let mut events = vec![
+                json!({"dir":"mux","kind":"turn_started","msg":{}}),
+                chunk(START),
+                chunk(END),
+            ];
+            if text {
+                events.push(chunk("real answer"));
+            }
+            events.push(json!({"dir":"mux","kind":"turn_end","msg":{"stopReason":"end_turn"}}));
+            h.agents.append_events(&orphan.session, events);
+            let key = "fold-pi/orphan-pi";
+            let mut writes = vec![(key.into(), Some("1".to_owned()))];
+            if before > 1 {
+                writes.push(("fold-reply/orphan-pi".into(), Some("1".into())));
+            }
+            h.chat.put_state(&writes).unwrap();
+            h.agents.inner.lock().unwrap().events_error = Some("lost page".into());
+            assert!(adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).is_err());
+            assert!(h.chat.state(key).unwrap().is_some());
+            h.agents.inner.lock().unwrap().events_error = None;
+            adopt_orphan(&*h.agents, &h.chat, &orphan, &|_| {}).unwrap();
+            let log = h.log();
+            assert!(
+                !log.iter()
+                    .any(|(_, line)| line.contains(START) || line.contains(END)),
+                "{before}: {log:?}"
+            );
+            assert_eq!(
+                log.iter().filter(|(_, line)| line == "real answer").count(),
+                usize::from(text)
+            );
+            assert!(h.chat.state(key).unwrap().is_none());
+        }
+    }
+}

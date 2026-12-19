@@ -506,6 +506,13 @@ fn fold_orphan(
         .chain(following.filter(|v| *v <= after))
         .min();
     let mut fold = TurnFold::after(replay.unwrap_or(after));
+    if chat
+        .state(&crate::state::pi_key(&orphan.session))
+        .map_err(|e| e.to_string())?
+        .is_some()
+    {
+        fold.pi_adapter();
+    }
     let mut restoring = replay.is_some();
     let mut resume = |fold: &mut TurnFold| {
         if std::mem::take(&mut restoring) {

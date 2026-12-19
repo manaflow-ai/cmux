@@ -86,9 +86,16 @@ pub(crate) fn background_key(session: &str) -> String {
     format!("fold-background/{session}")
 }
 
-pub(crate) fn forget_fold(session: &str) -> [StateWrite; 10] {
+/// Remember the original adapter across a crash without re-resolving a
+/// profile that could have been changed by the time recovery runs.
+pub(crate) fn pi_key(session: &str) -> String {
+    format!("fold-pi/{session}")
+}
+
+pub(crate) fn forget_fold(session: &str) -> [StateWrite; 11] {
     [
         (fold_key(session), None),
+        (pi_key(session), None),
         (terminal_key(session), None),
         (active_key(session), None),
         (observed_work_key(session), None),

@@ -11,6 +11,7 @@ use cmux_chief::acp::AcpmuxEvent;
 use optchat_core::Kind;
 use serde_json::Value;
 
+mod pi;
 mod terminal;
 use terminal::TerminalOutput;
 
@@ -122,6 +123,7 @@ struct Stream {
 #[derive(Debug, Default)]
 pub struct TurnFold {
     last_seq: u64,
+    pi: Option<pi::Retry>,
     /// Every model request seen, in order (Claude harnesses only).
     requests: Vec<Request>,
     /// Finished tool calls not yet taken by the trace.
@@ -258,6 +260,17 @@ impl TurnFold {
 
     pub(crate) fn reply_after(&self) -> Option<u64> {
         self.talk_after
+            .into_iter()
+            .chain(self.pi.as_ref().and_then(|s| s.after))
+            .min()
+    }
+
+    pub(crate) fn pi_adapter(&mut self) {
+        self.pi = Some(pi::Retry::default());
+    }
+
+    pub(crate) fn retry_failure(&self) -> Option<String> {
+        self.pi.as_ref().and_then(pi::Retry::failure)
     }
 
     /// Restore open buffers and remember terminal results we already
@@ -272,6 +285,7 @@ impl TurnFold {
         terminal: bool,
         active: bool,
     ) {
+        self.pi = prior.pi;
         if reply {
             self.talk = prior.talk;
             self.talk_message = prior.talk_message;
@@ -504,6 +518,9 @@ impl TurnFold {
 
     /// The turn's final assistant text: its last finished reply.
     pub fn final_text(&self) -> Option<String> {
+        if self.retry_failure().is_some() {
+            return None;
+        }
         let parts: Vec<&str> = self
             .answered
             .iter()
@@ -697,6 +714,11 @@ impl TurnFold {
                     && content.get("type").and_then(Value::as_str) == Some("text")
                     && let Some(text) = content.get("text").and_then(Value::as_str)
                 {
+                    if let Some(pi) = &mut self.pi
+                        && pi.notice(update, text, event.seq)
+                    {
+                        return out;
+                    }
                     if !text.trim().is_empty() {
                         self.denied_call = None;
                     }
@@ -818,6 +840,9 @@ impl TurnFold {
                 }
             }
             ("mux", kind @ ("turn_end" | "turn_error")) => {
+                if let Some(pi) = &mut self.pi {
+                    pi.after = None;
+                }
                 self.finish_talk(&mut out);
                 // The shared rule (cmux_chief::acp::turn_error_text): the same
                 // text the TypeScript brain posts; an empty error is none.

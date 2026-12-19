@@ -837,6 +837,12 @@ pub fn run_with_drafts(
         None => 0,
     };
     let mut fold = TurnFold::after(after);
+    let pi = std::path::Path::new(&admitted.argv0)
+        .file_name()
+        .is_some_and(|name| name == "pi-acp");
+    if pi {
+        fold.pi_adapter();
+    }
     // acpmux resolves a name that is also a family through its preference
     // list: the session's own harness is what answers.
     let admitted = match crate::harness_gate::session_harness(agents, &session, &admitted) {
@@ -940,7 +946,8 @@ pub fn run_with_drafts(
     // The session is on record before it can act: a host that stops from
     // here on folds what it did at the next start, even if the brain never
     // saved the id (it hears of it through `progress`, later).
-    if append_folded(chat, &session, &[], after, Vec::new(), log).is_err() {
+    let adapter = vec![(crate::state::pi_key(&session), pi.then(|| "1".to_owned()))];
+    if append_folded(chat, &session, &[], after, adapter, log).is_err() {
         let _ = agents.end_session(&session);
         return TurnOutcome {
             error: Some("I couldn’t save the request to memory, so I didn’t start it.".into()),
@@ -1862,7 +1869,9 @@ pub fn run_with_drafts(
             None => crate::acpmux::UNCONFIRMED.to_owned(),
         })
     } else {
-        fold.ended().and_then(|e| e.error.clone())
+        fold.ended()
+            .and_then(|e| e.error.clone())
+            .or_else(|| fold.retry_failure())
     };
     let cancelled = is_cancelled(error.as_deref());
     // A clean end keeps the session, and so does a cancel at a point the
@@ -1998,7 +2007,11 @@ pub fn run_with_drafts(
         done_draft,
         cancelled,
         unstarted: false,
-        no_replay: no_replay || unconfirmed || moved_work || ordinary_report,
+        no_replay: no_replay
+            || fold.retry_failure().is_some()
+            || unconfirmed
+            || moved_work
+            || ordinary_report,
         drain_only,
         ordinary_report,
         follow_after: fold
